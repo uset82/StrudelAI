@@ -14,6 +14,7 @@
     "studio:mcp": "tsx tools/studio-mcp.ts",
     "studio:pairing": "tsx tools/studio-pairing.ts",
     "test:studio-cli": "tsx --test test_studio_cli.ts",
+    "test:studio-hosted": "node --test \"tools/studio-hosted/tests/*.test.mjs\"",
     "test:studio": "tsx --test test_studio_commands.ts test_studio_strudel.ts test_studio_mixer.ts test_studio_arrangement.ts test_studio_garden.ts test_studio_ssnn.ts test_studio_voice.ts test_studio_dj.ts test_studio_dj_phase.ts test_studio_dj_transition.ts test_studio_dj_set.ts test_studio_dj_analysis.ts test_studio_dj_cue.ts test_studio_dj_routing.ts test_studio_dj_recording.ts test_studio_discovery.ts test_studio_pairing.ts test_studio_scenarios.ts test_studio_browser_scenarios.ts"
   },
   "dependencies": {
