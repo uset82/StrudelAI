@@ -7,6 +7,8 @@ import {
     type StoredHostedSession,
 } from './store';
 import {
+    DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
+    DEFAULT_HOSTED_GLOBAL_RATE_LIMITS,
     HostedPairingError,
     type HostedRateLimitAction,
     type HostedRateLimitDecision,
@@ -485,28 +487,60 @@ export interface PostgresHostedRateLimiterOptions {
     tableName?: string;
     windowMs?: number;
     limits?: Partial<Record<HostedRateLimitAction, number>>;
+    globalLimits?: Partial<Record<HostedRateLimitAction, number>>;
+    /** Enable bounded automatic pruning of expired windows (default `true`). */
+    autoPrune?: boolean;
+    /** Minimum time elapsed before automatic pruning runs again on this instance (default `60_000` ms). */
+    pruneIntervalMs?: number;
+    /** Number of allowed checks on this instance before running a bounded prune (default `64`). */
+    pruneEveryChecks?: number;
+    /** Maximum expired rows deleted per automatic prune cycle (default `500`). */
+    pruneBatchLimit?: number;
 }
 
-const DEFAULT_PG_RATE_LIMITS: Record<HostedRateLimitAction, number> = {
-    pair_start: 20,
-    pair_redeem: 20,
-    owner_sync: 240,
-    owner_revoke: 30,
-    agent_read: 180,
-    agent_draft: 60,
-    agent_status: 240,
-};
+const DEFAULT_RATE_LIMIT_PRUNE_INTERVAL_MS = 60_000;
+const DEFAULT_RATE_LIMIT_PRUNE_EVERY_CHECKS = 64;
+const DEFAULT_RATE_LIMIT_PRUNE_BATCH_LIMIT = 500;
+
+function assertPositiveRateLimitInt(name: string, value: number): number {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new Error(`PostgresHostedRateLimiter option "${name}" must be a positive integer.`);
+    }
+    return value;
+}
+
+interface CombinedRateLimitRow {
+    client_count: number | string;
+    client_reset_at: number | string;
+    global_count: number | string | null;
+    global_reset_at: number | string | null;
+}
 
 /**
  * Shared PostgreSQL fixed-window rate limiter safe across parallel serverless function instances.
- * Uses a single atomic `INSERT ... ON CONFLICT DO UPDATE` statement per check and maps missing
- * tables or backend errors to redacted `503 storage_unavailable`.
+ *
+ * - Enforces both a per-client bucket (`<action>:c:<key>`) and a higher global backup bucket
+ *   (`<action>:global`) in a **single atomic CTE statement** per check.
+ * - Per-client denial short-circuits the global CTE so a single abusive client cannot exhaust
+ *   the global backup bucket for honest clients.
+ * - Automatically prunes expired rows in bounded batches (`LIMIT pruneBatchLimit`) on a periodic
+ *   interval / check-count cadence (and once on cold-start `pair_start`) without adding a `DELETE`
+ *   query to every request.
+ * - Maps missing tables or backend errors to redacted `503 storage_unavailable`.
  */
 export class PostgresHostedRateLimiter implements HostedRateLimiter {
     private readonly sql: HostedSqlExecutor;
     private readonly table: string;
     private readonly windowMs: number;
     private readonly limits: Record<HostedRateLimitAction, number>;
+    private readonly globalLimits: Record<HostedRateLimitAction, number>;
+    private readonly autoPrune: boolean;
+    private readonly pruneIntervalMs: number;
+    private readonly pruneEveryChecks: number;
+    private readonly pruneBatchLimit: number;
+    private lastPruneAt: number | null = null;
+    private checksSincePrune = 0;
+    private pruning = false;
 
     constructor(options: PostgresHostedRateLimiterOptions) {
         if (!options?.sql || typeof options.sql.query !== 'function') {
@@ -514,8 +548,74 @@ export class PostgresHostedRateLimiter implements HostedRateLimiter {
         }
         this.sql = options.sql;
         this.table = assertSqlIdentifier(options.tableName ?? 'hosted_pairing_rate_limits', 'tableName');
-        this.windowMs = options.windowMs ?? 60_000;
-        this.limits = { ...DEFAULT_PG_RATE_LIMITS, ...options.limits };
+        this.windowMs = assertPositiveRateLimitInt('windowMs', options.windowMs ?? 60_000);
+        this.autoPrune = options.autoPrune ?? true;
+        this.pruneIntervalMs = assertPositiveRateLimitInt(
+            'pruneIntervalMs',
+            options.pruneIntervalMs ?? DEFAULT_RATE_LIMIT_PRUNE_INTERVAL_MS,
+        );
+        this.pruneEveryChecks = assertPositiveRateLimitInt(
+            'pruneEveryChecks',
+            options.pruneEveryChecks ?? DEFAULT_RATE_LIMIT_PRUNE_EVERY_CHECKS,
+        );
+        this.pruneBatchLimit = assertPositiveRateLimitInt(
+            'pruneBatchLimit',
+            options.pruneBatchLimit ?? DEFAULT_RATE_LIMIT_PRUNE_BATCH_LIMIT,
+        );
+
+        const clientLimits: Record<HostedRateLimitAction, number> = {
+            ...DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
+            ...options.limits,
+        };
+        const resolvedGlobalLimits = {} as Record<HostedRateLimitAction, number>;
+        for (const action of Object.keys(DEFAULT_HOSTED_CLIENT_RATE_LIMITS) as HostedRateLimitAction[]) {
+            const clientLimit = assertPositiveRateLimitInt(`limits.${action}`, clientLimits[action]);
+            const explicitGlobal = options.globalLimits?.[action];
+            const globalLimit =
+                explicitGlobal !== undefined
+                    ? explicitGlobal
+                    : Math.max(DEFAULT_HOSTED_GLOBAL_RATE_LIMITS[action], clientLimit);
+            if (!Number.isSafeInteger(globalLimit) || globalLimit < clientLimit) {
+                throw new Error(
+                    `PostgresHostedRateLimiter global backup limit for "${action}" must be an integer >= per-client limit (${clientLimit}).`,
+                );
+            }
+            resolvedGlobalLimits[action] = globalLimit;
+        }
+        this.limits = clientLimits;
+        this.globalLimits = resolvedGlobalLimits;
+    }
+
+    private shouldRunAutoPrune(action: HostedRateLimitAction, now: number, allowed: boolean): boolean {
+        if (!this.autoPrune || this.pruning) return false;
+        if (this.lastPruneAt === null) {
+            if (action === 'pair_start' && allowed) {
+                return true;
+            }
+            this.lastPruneAt = now;
+            this.checksSincePrune = allowed ? 1 : 0;
+            return false;
+        }
+        if (allowed) {
+            this.checksSincePrune += 1;
+        }
+        if (now - this.lastPruneAt >= this.pruneIntervalMs) {
+            return true;
+        }
+        return allowed && this.checksSincePrune >= this.pruneEveryChecks;
+    }
+
+    private async runBoundedAutoPrune(now: number): Promise<void> {
+        this.pruning = true;
+        this.lastPruneAt = now;
+        this.checksSincePrune = 0;
+        try {
+            await this.pruneExpired(now, this.pruneBatchLimit);
+        } catch {
+            // Best-effort maintenance must never fail an otherwise valid request.
+        } finally {
+            this.pruning = false;
+        }
     }
 
     async check({
@@ -527,20 +627,55 @@ export class PostgresHostedRateLimiter implements HostedRateLimiter {
         action: HostedRateLimitAction;
         now: number;
     }): Promise<HostedRateLimitDecision> {
-        const bucketKey = `${action}:${key}`;
-        const limit = this.limits[action];
+        const clientBucketKey = `${action}:c:${key}`;
+        const globalBucketKey = `${action}:global`;
+        const clientLimit = this.limits[action];
+        const globalLimit = this.globalLimits[action];
         const nextResetAt = now + this.windowMs;
 
-        let result: HostedSqlQueryResult<{ count: number | string; reset_at: number | string }>;
+        let result: HostedSqlQueryResult<CombinedRateLimitRow>;
         try {
-            result = await this.sql.query<{ count: number | string; reset_at: number | string }>(
-                `INSERT INTO ${this.table} (bucket_key, count, reset_at)
-                 VALUES ($1, 1, $2)
-                 ON CONFLICT (bucket_key) DO UPDATE
-                 SET count = CASE WHEN ${this.table}.reset_at <= $3 THEN 1 ELSE ${this.table}.count + 1 END,
-                     reset_at = CASE WHEN ${this.table}.reset_at <= $3 THEN $2 ELSE ${this.table}.reset_at END
-                 RETURNING count, reset_at`,
-                [bucketKey, nextResetAt, now],
+            result = await this.sql.query<CombinedRateLimitRow>(
+                `WITH client_bucket AS (
+                    INSERT INTO ${this.table} (bucket_key, count, reset_at)
+                    VALUES ($1, 1, $2)
+                    ON CONFLICT (bucket_key) DO UPDATE
+                    SET count = CASE
+                            WHEN ${this.table}.reset_at <= $3 THEN 1
+                            WHEN ${this.table}.count > $5 THEN ${this.table}.count
+                            ELSE ${this.table}.count + 1
+                        END,
+                        reset_at = CASE
+                            WHEN ${this.table}.reset_at <= $3 THEN $2
+                            ELSE ${this.table}.reset_at
+                        END
+                    RETURNING count, reset_at
+                ),
+                global_bucket AS (
+                    INSERT INTO ${this.table} (bucket_key, count, reset_at)
+                    SELECT $4, 1, $2
+                    FROM client_bucket
+                    WHERE client_bucket.count <= $5
+                    ON CONFLICT (bucket_key) DO UPDATE
+                    SET count = CASE
+                            WHEN ${this.table}.reset_at <= $3 THEN 1
+                            WHEN ${this.table}.count > $6 THEN ${this.table}.count
+                            ELSE ${this.table}.count + 1
+                        END,
+                        reset_at = CASE
+                            WHEN ${this.table}.reset_at <= $3 THEN $2
+                            ELSE ${this.table}.reset_at
+                        END
+                    RETURNING count, reset_at
+                )
+                SELECT
+                    c.count AS client_count,
+                    c.reset_at AS client_reset_at,
+                    g.count AS global_count,
+                    g.reset_at AS global_reset_at
+                FROM client_bucket c
+                LEFT JOIN global_bucket g ON TRUE`,
+                [clientBucketKey, nextResetAt, now, globalBucketKey, clientLimit, globalLimit],
             );
         } catch {
             throw storageUnavailableError();
@@ -549,16 +684,51 @@ export class PostgresHostedRateLimiter implements HostedRateLimiter {
         if (result.rows.length !== 1) {
             throw storageUnavailableError();
         }
-        const count = Number(result.rows[0].count);
-        const resetAt = Number(result.rows[0].reset_at);
-        if (count > limit) {
-            return { allowed: false, retryAfterMs: Math.max(0, resetAt - now) };
+
+        const row = result.rows[0];
+        const clientCount = Number(row.client_count);
+        const clientResetAt = Number(row.client_reset_at);
+        let decision: HostedRateLimitDecision;
+        if (clientCount > clientLimit) {
+            decision = { allowed: false, retryAfterMs: Math.max(0, clientResetAt - now) };
+        } else {
+            if (row.global_count === null || row.global_reset_at === null) {
+                throw storageUnavailableError();
+            }
+            const globalCount = Number(row.global_count);
+            const globalResetAt = Number(row.global_reset_at);
+            if (globalCount > globalLimit) {
+                decision = { allowed: false, retryAfterMs: Math.max(0, globalResetAt - now) };
+            } else {
+                decision = { allowed: true };
+            }
         }
-        return { allowed: true };
+
+        if (this.shouldRunAutoPrune(action, now, decision.allowed)) {
+            await this.runBoundedAutoPrune(now);
+        }
+
+        return decision;
     }
 
-    async pruneExpired(now: number): Promise<number> {
+    async pruneExpired(now: number, maxRows?: number): Promise<number> {
         try {
+            if (maxRows !== undefined) {
+                const bounded = assertPositiveRateLimitInt('maxRows', maxRows);
+                const result = await this.sql.query<{ bucket_key: string }>(
+                    `DELETE FROM ${this.table}
+                     WHERE bucket_key IN (
+                         SELECT bucket_key
+                         FROM ${this.table}
+                         WHERE reset_at <= $1
+                         ORDER BY reset_at ASC
+                         LIMIT $2
+                     )
+                     RETURNING bucket_key`,
+                    [now, bounded],
+                );
+                return effectiveRowCount(result);
+            }
             const result = await this.sql.query<{ bucket_key: string }>(
                 `DELETE FROM ${this.table} WHERE reset_at <= $1 RETURNING bucket_key`,
                 [now],

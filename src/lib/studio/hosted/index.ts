@@ -1,5 +1,7 @@
 export {
     copyHostedSnapshot,
+    DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
+    DEFAULT_HOSTED_GLOBAL_RATE_LIMITS,
     HOSTED_PAIRING_DEFAULTS,
     hostedAckSchema,
     hostedBearerSchema,
@@ -87,13 +89,18 @@ export {
 
 export {
     createHostedPairingNextRoute,
+    deriveHostedRateLimitClientKey,
+    extractTrustedHostedClientIp,
     handleHostedPairingNextRequest,
     HOSTED_PAIRING_DATABASE_URL_ENV,
     HOSTED_PAIRING_DEV_STORE_PATH_ENV,
     HOSTED_PAIRING_ENABLED_ENV,
     HOSTED_PAIRING_ORIGINS_ENV,
+    HOSTED_PAIRING_RATE_KEY_SECRET_ENV,
     HOSTED_PAIRING_TRUST_PROXY_ENV,
     isProductionOrServerlessEnv,
+    MIN_HOSTED_RATE_KEY_SECRET_LENGTH,
+    NETLIFY_CLIENT_IP_HEADER,
     NETLIFY_DATABASE_URL_ENV,
     parseHostedPairingOriginsEnv,
     resetDefaultHostedPairingNextRoute,

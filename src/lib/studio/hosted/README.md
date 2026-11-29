@@ -54,10 +54,14 @@ When `AETHER_HOSTED_PAIRING=1` is set alongside `AETHER_HOSTED_PAIRING_DATABASE_
    ```sh
    npx tsx src/lib/studio/hosted/postgresMigrate.ts
    ```
-2. Set the server-only environment variables (`AETHER_HOSTED_PAIRING=1`, `AETHER_HOSTED_PAIRING_ORIGINS=<exact origins>`, and `AETHER_HOSTED_PAIRING_DATABASE_URL` or `NETLIFY_DATABASE_URL`).
+2. Set the server-only environment variables (`AETHER_HOSTED_PAIRING=1`, `AETHER_HOSTED_PAIRING_ORIGINS=<exact origins>`, `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET=<at least 16 random chars>`, and `AETHER_HOSTED_PAIRING_DATABASE_URL` or `NETLIFY_DATABASE_URL`).
 3. **Fail-closed guarantees:**
    - Without `AETHER_HOSTED_PAIRING=1`, every route returns `404 not_found` without touching the database or loading `@neondatabase/serverless`.
-   - In production (`NODE_ENV=production`) or any serverless runtime (`NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, `CONTEXT`, `VERCEL`, etc.) without a DB URL (or if tables are missing / DB is unreachable), the route returns **`503 storage_unavailable`** without falling back to local/temp files and without exposing the connection URL or driver details.
+   - In production (`NODE_ENV=production`) or any serverless runtime (`NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, `CONTEXT`, `VERCEL`, etc.) without a DB URL, without `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` (>= 16 chars), or if tables are missing / DB is unreachable, the route returns **`503 storage_unavailable`** without falling back to local/temp files and without exposing the connection URL, secret, raw client IP, or driver details.
+4. **Per-client HMAC rate limiting, global backup cap, and bounded pruning:**
+   - Client identity on Netlify is read exclusively from Netlify's platform-injected `x-nf-client-connection-ip` header (which Netlify's edge strips/overwrites so clients cannot spoof it; `X-Forwarded-For` / `Client-IP` are ignored). IPv4/IPv6 values are canonicalized and hashed with HMAC-SHA256 using `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` (or an ephemeral process-local random secret in local development when unset). Raw IP addresses are never stored in Postgres, logs, or HTTP responses.
+   - Each action enforces a per-client fixed-window limit (`<action>:c:<hmac>`) AND a higher global backup cap (`<action>:global`) in a **single atomic PostgreSQL CTE statement**. Per-client denials short-circuit the global CTE so one abusive IP cannot exhaust the global bucket for honest clients.
+   - `PostgresHostedRateLimiter` automatically prunes expired rows from `hosted_pairing_rate_limits` in bounded batches (`LIMIT 500`, oldest `reset_at` first) on a periodic cooldown (`pruneIntervalMs = 60_000`, `pruneEveryChecks = 64` allowed checks, or once on a cold-start `pair_start`) without adding a `DELETE` query on every request.
 
 ### How `PostgresHostedPairingStore` guarantees strict concurrency over stateless HTTP
 

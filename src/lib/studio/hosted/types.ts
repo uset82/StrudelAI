@@ -123,6 +123,26 @@ export type HostedRateLimitAction =
     | 'agent_draft'
     | 'agent_status';
 
+export const DEFAULT_HOSTED_CLIENT_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
+    pair_start: 20,
+    pair_redeem: 20,
+    owner_sync: 240,
+    owner_revoke: 30,
+    agent_read: 180,
+    agent_draft: 60,
+    agent_status: 240,
+});
+
+export const DEFAULT_HOSTED_GLOBAL_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
+    pair_start: 200,
+    pair_redeem: 200,
+    owner_sync: 2_400,
+    owner_revoke: 300,
+    agent_read: 1_800,
+    agent_draft: 600,
+    agent_status: 2_400,
+});
+
 export interface HostedRateLimitDecision {
     allowed: boolean;
     retryAfterMs?: number;

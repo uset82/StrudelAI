@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { FileHostedPairingStore } from './fileStore';
 import {
@@ -22,8 +23,15 @@ import { STUDIO_HOSTED_API_PREFIX, type HostedPairingAuditEvent, type HostedRate
 
 export const HOSTED_PAIRING_ENABLED_ENV = 'AETHER_HOSTED_PAIRING' as const;
 export const HOSTED_PAIRING_ORIGINS_ENV = 'AETHER_HOSTED_PAIRING_ORIGINS' as const;
+export const HOSTED_PAIRING_RATE_KEY_SECRET_ENV = 'AETHER_HOSTED_PAIRING_RATE_KEY_SECRET' as const;
 export const HOSTED_PAIRING_DEV_STORE_PATH_ENV = 'AETHER_HOSTED_PAIRING_STORE_PATH' as const;
 export const HOSTED_PAIRING_TRUST_PROXY_ENV = 'AETHER_HOSTED_PAIRING_TRUST_PROXY_PROTO' as const;
+/**
+ * Platform-injected Netlify client IP header. Netlify's edge strips/overwrites any client-supplied
+ * value before invoking serverless functions, unlike `X-Forwarded-For` which clients can spoof.
+ */
+export const NETLIFY_CLIENT_IP_HEADER = 'x-nf-client-connection-ip' as const;
+export const MIN_HOSTED_RATE_KEY_SECRET_LENGTH = 16;
 export { HOSTED_PAIRING_DATABASE_URL_ENV, NETLIFY_DATABASE_URL_ENV, resolveHostedPairingDatabaseUrl };
 
 export interface HostedPairingNextRouteOptions {
@@ -107,6 +115,66 @@ function hashEnvFingerprint(value: string | undefined): string {
     return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+const IPV4_MAPPED_DECIMAL_PATTERN = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
+const IPV4_MAPPED_HEX_PATTERN = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
+
+function normalizeIpLiteral(raw: string): string | null {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 64) return null;
+    const unbracketed =
+        trimmed.startsWith('[') && trimmed.endsWith(']') ? trimmed.slice(1, -1).trim() : trimmed;
+    const family = isIP(unbracketed);
+    if (family === 4) {
+        return unbracketed;
+    }
+    if (family !== 6) {
+        return null;
+    }
+
+    const mappedDecimal = unbracketed.match(IPV4_MAPPED_DECIMAL_PATTERN);
+    if (mappedDecimal && isIP(mappedDecimal[1]) === 4) {
+        return mappedDecimal[1];
+    }
+
+    try {
+        const canonical = new URL(`http://[${unbracketed}]/`).hostname.slice(1, -1).toLowerCase();
+        const mappedHex = canonical.match(IPV4_MAPPED_HEX_PATTERN);
+        if (mappedHex) {
+            const hi = Number.parseInt(mappedHex[1], 16);
+            const lo = Number.parseInt(mappedHex[2], 16);
+            return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        }
+        return canonical;
+    } catch {
+        return unbracketed.toLowerCase();
+    }
+}
+
+/**
+ * Extract the verified client IP exclusively from Netlify's platform-controlled
+ * `x-nf-client-connection-ip` header. Never trusts client-spoofable headers such as
+ * `X-Forwarded-For`, `X-Real-IP`, or `Client-IP`.
+ */
+export function extractTrustedHostedClientIp(request: Request): string | null {
+    const raw = request.headers.get(NETLIFY_CLIENT_IP_HEADER);
+    if (!raw) return null;
+    return normalizeIpLiteral(raw);
+}
+
+/**
+ * Compute an opaque, non-reversible HMAC-SHA256 rate-limit key for a request using a
+ * server-only secret. Raw IP addresses are never returned, persisted, logged, or echoed.
+ */
+export function deriveHostedRateLimitClientKey(
+    request: Request,
+    secret: string,
+    options?: { fallbackTag?: string },
+): string {
+    const ip = extractTrustedHostedClientIp(request);
+    const input = ip ? `ip:${ip}` : `fallback:${options?.fallbackTag ?? 'missing-ip'}`;
+    return createHmac('sha256', secret).update(input, 'utf8').digest('base64url').slice(0, 32);
+}
+
 interface CachedHandler {
     cacheKey: string;
     handler: HostedPairingHttpHandler;
@@ -121,13 +189,17 @@ interface CachedHandler {
  * - Uses Postgres via `@neondatabase/serverless` when `AETHER_HOSTED_PAIRING_DATABASE_URL`
  *   (or `NETLIFY_DATABASE_URL`) is configured.
  * - Fails closed with `503 storage_unavailable` in production or serverless environments
- *   whenever no durable store backend or DB URL is configured, or if tables are missing /
- *   connection fails — never falling back to temp files and never leaking the DB URL.
+ *   whenever no durable store backend or DB URL is configured, whenever
+ *   `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` is missing/too short, or if tables are missing /
+ *   connection fails — never falling back to temp files and never leaking secrets or raw IPs.
+ * - Derives per-client rate-limit keys exclusively from HMAC-SHA256 of Netlify's trusted
+ *   `x-nf-client-connection-ip` header so one client cannot exhaust limits for everyone else.
  * - Reads allowed browser origins strictly from `AETHER_HOSTED_PAIRING_ORIGINS` (never `NEXT_PUBLIC_*`).
  */
 export function createHostedPairingNextRoute(options: HostedPairingNextRouteOptions = {}) {
     const getEnv = options.getEnv ?? (() => process.env);
     let cached: CachedHandler | null = null;
+    let devEphemeralRateKeySecret: string | null = null;
 
     const handleRequest = async (request: Request): Promise<Response> => {
         const env = getEnv();
@@ -151,7 +223,25 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
             );
         }
 
-        // 3. Server-only allowed browser origins (never read NEXT_PUBLIC_*).
+        // 3. Per-client HMAC rate-limit secret (fail closed in production/serverless if missing or weak).
+        const configuredRateKeySecret = env[HOSTED_PAIRING_RATE_KEY_SECRET_ENV]?.trim() ?? '';
+        if (
+            (productionOrServerless && configuredRateKeySecret.length < MIN_HOSTED_RATE_KEY_SECRET_LENGTH) ||
+            (configuredRateKeySecret.length > 0 && configuredRateKeySecret.length < MIN_HOSTED_RATE_KEY_SECRET_LENGTH)
+        ) {
+            return errorJsonResponse(
+                503,
+                'storage_unavailable',
+                'Hosted studio pairing requires a configured rate-limit key secret in production or serverless environments.',
+                isHead,
+            );
+        }
+        const effectiveRateKeySecret =
+            configuredRateKeySecret.length >= MIN_HOSTED_RATE_KEY_SECRET_LENGTH
+                ? configuredRateKeySecret
+                : (devEphemeralRateKeySecret ??= randomBytes(32).toString('hex'));
+
+        // 4. Server-only allowed browser origins (never read NEXT_PUBLIC_*).
         const allowedOrigins = parseHostedPairingOriginsEnv(env);
         if (allowedOrigins.length === 0 || allowedOrigins.some((origin) => !isValidConfiguredOrigin(origin))) {
             return errorJsonResponse(
@@ -182,6 +272,7 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
             trustProxyProto,
             hasDurableFactory: Boolean(options.createDurableStore),
             dbHash: useNeonPostgres ? hashEnvFingerprint(databaseUrl) : '',
+            rateKeySecretHash: hashEnvFingerprint(effectiveRateKeySecret),
         });
 
         let activeHandler: HostedPairingHttpHandler;
@@ -240,10 +331,13 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
                 rateLimiter: resolvedRateLimiter,
                 onEvent: options.onEvent,
             });
+            const fallbackTag = productionOrServerless ? 'missing-ip' : 'local-dev';
             activeHandler = createHostedPairingHttpHandler(service, {
                 allowedOrigins,
                 prefix: STUDIO_HOSTED_API_PREFIX,
                 trustProxyProto,
+                getClientKey: (incoming) =>
+                    deriveHostedRateLimitClientKey(incoming, effectiveRateKeySecret, { fallbackTag }),
             });
             cached = { cacheKey, handler: activeHandler };
         }
@@ -253,6 +347,7 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
 
     const resetCache = () => {
         cached = null;
+        devEphemeralRateKeySecret = null;
     };
 
     return { handleRequest, resetCache };
