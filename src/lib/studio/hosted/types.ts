@@ -1,0 +1,187 @@
+import { z } from 'zod';
+import { STUDIO_TRACKS } from '../commands';
+import type { StudioPairingAck, StudioPairingDraft } from '../browser-pairing-types';
+
+export const STUDIO_HOSTED_API_PREFIX = '/api/studio/v1' as const;
+
+export const HOSTED_PAIRING_DEFAULTS = Object.freeze({
+    sessionTtlMs: 20 * 60_000,
+    pairTtlMs: 2 * 60_000,
+    commandTtlMs: 30_000,
+    browserLeaseMs: 30_000,
+    maxActiveSessions: 128,
+    maxRequestsPerSession: 40,
+    ownerBodyLimitBytes: 1_100_000,
+    agentBodyLimitBytes: 65_536,
+});
+
+export const hostedPairCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{24}$/);
+export const hostedSessionIdSchema = z.uuid();
+export const hostedProjectIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
+export const hostedBearerSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const hostedRequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
+export const hostedRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const hostedTrackSourceSchema = z.string().max(32_768);
+export const hostedScopeSchema = z.enum(['read', 'draft']);
+export const hostedDraftStatusSchema = z.enum(['pending', 'staged', 'rejected', 'expired']);
+
+export const hostedTracksSchema = z.strictObject({
+    drums: hostedTrackSourceSchema,
+    bass: hostedTrackSourceSchema,
+    melody: hostedTrackSourceSchema,
+    voice: hostedTrackSourceSchema,
+    fx: hostedTrackSourceSchema,
+});
+
+export const hostedSnapshotSchema = z.strictObject({
+    revision: hostedRevisionSchema,
+    tracks: hostedTracksSchema,
+});
+
+export const hostedStartPairingSchema = z.strictObject({
+    scopes: z
+        .array(hostedScopeSchema)
+        .min(1)
+        .max(2)
+        .refine((scopes) => new Set(scopes).size === scopes.length, 'Scopes must be unique.'),
+    snapshot: hostedSnapshotSchema,
+    projectId: hostedProjectIdSchema.optional(),
+});
+
+export const hostedRedeemSchema = z.strictObject({
+    code: hostedPairCodeSchema,
+});
+
+export const hostedDraftRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    trackId: z.enum(STUDIO_TRACKS),
+    source: z.string().max(4096),
+    baseRevision: hostedRevisionSchema,
+});
+
+export const hostedAckSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    status: z.enum(['staged', 'rejected']),
+    reason: z.string().max(120).optional(),
+});
+
+export const hostedSyncSchema = z.strictObject({
+    snapshot: hostedSnapshotSchema,
+    ack: hostedAckSchema.optional(),
+});
+
+export type HostedPairingScope = z.infer<typeof hostedScopeSchema>;
+export type HostedDraftStatus = z.infer<typeof hostedDraftStatusSchema>;
+export type HostedPairingSnapshot = z.infer<typeof hostedSnapshotSchema>;
+export type HostedStartPairingInput = z.infer<typeof hostedStartPairingSchema>;
+export type HostedDraftInput = z.infer<typeof hostedDraftRequestSchema>;
+export type HostedSyncInput = z.infer<typeof hostedSyncSchema>;
+export type HostedPairingAck = StudioPairingAck;
+export type HostedPairingDraft = StudioPairingDraft;
+
+export interface HostedStartPairingResult {
+    sessionId: string;
+    ownerToken: string;
+    code: string;
+    expiresAt: number;
+    pairExpiresAt: number;
+}
+
+export interface HostedRedeemResult {
+    sessionId: string;
+    token: string;
+    scopes: HostedPairingScope[];
+    expiresAt: number;
+}
+
+export interface HostedDraftReceipt {
+    requestId: string;
+    status: HostedDraftStatus;
+    expiresAt: number;
+    reason?: string;
+}
+
+export interface HostedSyncResult {
+    paired: boolean;
+    pending: HostedPairingDraft | null;
+}
+
+export interface HostedRevokeResult {
+    revoked: true;
+}
+
+export type HostedApiSuccess<T> = { ok: true; result: T };
+export type HostedApiFailure = { ok: false; error: { code: string; message: string } };
+export type HostedApiEnvelope<T> = HostedApiSuccess<T> | HostedApiFailure;
+
+export type HostedRateLimitAction =
+    | 'pair_start'
+    | 'pair_redeem'
+    | 'owner_sync'
+    | 'owner_revoke'
+    | 'agent_read'
+    | 'agent_draft'
+    | 'agent_status';
+
+export interface HostedRateLimitDecision {
+    allowed: boolean;
+    retryAfterMs?: number;
+}
+
+export interface HostedRateLimiter {
+    check(input: {
+        key: string;
+        action: HostedRateLimitAction;
+        now: number;
+    }): Promise<HostedRateLimitDecision> | HostedRateLimitDecision;
+}
+
+/** Redacted structured audit event. Never contains bearer tokens, owner tokens, pair codes, or raw source. */
+export interface HostedPairingAuditEvent {
+    event:
+        | 'pair_started'
+        | 'pair_redeemed'
+        | 'pair_redeem_failed'
+        | 'project_read'
+        | 'draft_submitted'
+        | 'draft_deduplicated'
+        | 'draft_status_read'
+        | 'browser_synced'
+        | 'draft_acknowledged'
+        | 'draft_auto_rejected'
+        | 'session_revoked'
+        | 'auth_rejected'
+        | 'scope_rejected'
+        | 'origin_rejected'
+        | 'rate_limited';
+    at: number;
+    sessionId?: string;
+    projectId?: string;
+    requestId?: string;
+    status?: HostedDraftStatus;
+    errorCode?: string;
+}
+
+export class HostedPairingError extends Error {
+    constructor(
+        readonly code: string,
+        message: string,
+        readonly status: number,
+    ) {
+        super(message);
+        this.name = 'HostedPairingError';
+    }
+}
+
+export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
+    return {
+        revision: snapshot.revision,
+        tracks: {
+            drums: snapshot.tracks.drums,
+            bass: snapshot.tracks.bass,
+            melody: snapshot.tracks.melody,
+            voice: snapshot.tracks.voice,
+            fx: snapshot.tracks.fx,
+        },
+    };
+}
