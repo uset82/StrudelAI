@@ -170,6 +170,14 @@ export default function SonicInterface() {
         analyser,
         isAudioReady,
         isThinking,
+        playbackStatus,
+        playbackError,
+        isRefining,
+        variation,
+        auditionVariation,
+        keepVariation,
+        discardVariation,
+        revertVariation,
         setCurrentCode,
         toggleMute,
         toggleSolo: toggleSoloTrack,
@@ -344,9 +352,10 @@ export default function SonicInterface() {
     }, []);
 
     const handleRunCode = useCallback((code: string) => {
+        discardVariation();
         console.log('[SonicInterface] Running code manually:', code);
-        evalStrudelCode(code);
-    }, []);
+        void evalStrudelCode(code).catch((error: unknown) => console.warn('[SonicInterface] Manual playback failed:', error));
+    }, [discardVariation]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -607,7 +616,30 @@ export default function SonicInterface() {
     const activeView = VIEW_MODE_META[viewMode];
     const trackEntries = state?.tracks ? Object.entries(state.tracks) : [];
     const activeTrackCount = trackEntries.filter(([, track]) => Boolean(track.pattern?.trim()) && !track.muted).length;
-    const isPlaying = Boolean(state?.isPlaying);
+    const isPlaying = playbackStatus === 'playing';
+    const playbackControls = (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300" aria-live="polite">
+            {playbackStatus === 'loading' && <span>Preparing audio…</span>}
+            {playbackStatus === 'locked' && <span>Start audio to hear this take.</span>}
+            {playbackStatus === 'error' && (
+                <>
+                    <span role="alert">{playbackError}</span>
+                    <button type="button" onClick={handleInitClick} className="rounded border border-white/20 px-2 py-1 text-amber-300">Retry audio</button>
+                </>
+            )}
+            {isRefining && <span>Preparing an AI variation…</span>}
+            {variation === 'ready' && (
+                <button type="button" onClick={auditionVariation} className="rounded border border-amber-400/40 px-2 py-1 text-amber-300">Audition variation</button>
+            )}
+            {variation === 'auditioning' && (
+                <>
+                    <span>Auditioning AI variation</span>
+                    <button type="button" onClick={keepVariation} className="rounded border border-amber-400/40 px-2 py-1 text-amber-300">Keep</button>
+                    <button type="button" onClick={revertVariation} className="rounded border border-white/20 px-2 py-1">Revert</button>
+                </>
+            )}
+        </div>
+    );
     // Keep the panel mounted only while it is open or the user has explicitly
     // chosen to run SSNN. This keeps its worker and audio graph out of normal
     // music playback, while an intentionally running SSNN can continue when
@@ -676,6 +708,8 @@ export default function SonicInterface() {
                         isThinking={isThinking}
                         isPlaying={isPlaying}
                         bpm={bpm || 120}
+                        playbackControls={playbackControls}
+                        latestReply={chatMessages.findLast((message) => message.role === 'assistant' || message.role === 'error')?.body}
                         onSelectView={setViewMode}
                         onSendCommand={sendCommand}
                         onInitAudio={handleInitClick}
@@ -812,7 +846,7 @@ export default function SonicInterface() {
                         <div className="flex flex-col gap-2.5">
                             {chatMessages.length === 0 && !isThinking && (
                                 <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.015] px-3 py-4 text-xs leading-5 text-slate-500 font-mono">
-                                    // Awaiting music instruction. Type any style, genre, or remix prompt below.
+                                    {`// Awaiting music instruction. Type any style, genre, or remix prompt below.`}
                                 </div>
                             )}
 
@@ -926,6 +960,7 @@ export default function SonicInterface() {
                                 <Send className="h-3.5 w-3.5" />
                             </button>
                         </form>
+                        <div className="mt-2">{playbackControls}</div>
                         {speechError && (
                             <p className="mt-1.5 text-[11px] font-mono text-rose-400">{speechError}</p>
                         )}
@@ -953,7 +988,7 @@ export default function SonicInterface() {
                     </div>
                 ) : (
                     <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.015] px-3 py-3 text-xs text-slate-500 font-mono">
-                        // Start audio session to populate channel strips.
+                        {`// Start audio session to populate channel strips.`}
                     </div>
                 )}
             </section>

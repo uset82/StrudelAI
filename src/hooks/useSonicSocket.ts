@@ -3,6 +3,15 @@ import { io, Socket } from 'socket.io-client';
 import { ClientToServerEvents, ServerToClientEvents, SonicSessionState, InstrumentType } from '@/types/sonic';
 import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode } from '../lib/strudel/engine';
+import type { TrackMap } from '@/lib/music/genreTemplates';
+import { getMeterChannels } from '@/lib/audio/studioMeter';
+import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement';
+import { isPureChatGreeting } from '@/lib/music/musicIntent';
+import { isDirectTrackRequest, isRawStrudelRequest } from '@/lib/agent/requestIntent';
+
+type Take = { bpm: number; tracks: TrackMap; thought?: string };
+type Variation = { preview: SonicSessionState; candidate: Take; auditioning: boolean };
+type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'locked' | 'error';
 
 function resolveSocketUrl() {
     const fallback = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -139,20 +148,34 @@ export function useSonicSocket() {
     const audioInitPromiseRef = useRef<Promise<void> | null>(null);
     const lastDisplayedRef = useRef<string>('');
     const lastAppliedRef = useRef<string>('');
-    const lastMessageTimeRef = useRef<number>(0);
+    const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('idle');
+    const [playbackError, setPlaybackError] = useState('');
+    const [playbackRetry, setPlaybackRetry] = useState(0);
+    const [variation, setVariation] = useState<Variation | null>(null);
+    const [isRefining, setIsRefining] = useState(false);
+    const activeRequestRef = useRef<AbortController | null>(null);
+    const refinementRef = useRef<AbortController | null>(null);
+    const atBarTransitionRef = useRef<SonicSessionState | null>(null);
     const stateRef = useRef<SonicSessionState | null>(null);
     const socketErrorNotifiedRef = useRef(false);
 
     // Frequency analysis state for AI context
-    const [frequencyData, setFrequencyData] = useState({
-        rms: 0,
-        peakFrequency: 0,
-        spectralCentroid: 0,
-        lowEnergy: 0,
-        midEnergy: 0,
-        highEnergy: 0
-    });
-    const frequencyDataRef = useRef(frequencyData);
+    const frequencyDataRef = useRef<{
+        rms: number; peakDbfs: number; rmsDbfs: number; peakFrequency: number; spectralCentroid: number;
+        lowEnergy: number; midEnergy: number; highEnergy: number;
+    } | null>(null);
+
+    const discardVariation = useCallback(() => {
+        refinementRef.current?.abort();
+        refinementRef.current = null;
+        setIsRefining(false);
+        setVariation(null);
+    }, []);
+
+    useEffect(() => () => {
+        activeRequestRef.current?.abort();
+        refinementRef.current?.abort();
+    }, []);
 
     // Keep stateRef in sync
     useEffect(() => {
@@ -300,128 +323,71 @@ export function useSonicSocket() {
 
         // Build code for display (but don't trigger re-renders until we need to)
         const displayCode = state.isPlaying ? buildStrudelCode(state) : '// Audio Paused';
-        const trackPatterns = Object.entries(state.tracks || {})
-            .map(([k, v]) => {
-                const fxHash = v.fx ? `${v.fx.lpf ?? 0}:${v.fx.reverb ?? 0}:${v.fx.delay ?? 0}:${v.fx.speed ?? 0.5}:${v.fx.pitch ?? 0.5}` : '0:0:0:0.5:0.5';
-                return `${k}:${v?.pattern || ''}:${v?.muted}:${v?.solo}:${v?.volume?.toFixed(2)}:${fxHash}`;
-            })
-            .sort()
-            .join('|');
-        const hash = `${state.bpm}:${state.isPlaying}:${trackPatterns}`;
+        const hash = JSON.stringify([state.bpm, state.isPlaying, displayCode]);
 
         if (hash !== lastDisplayedRef.current) {
             lastDisplayedRef.current = hash;
             setCurrentCode(displayCode);
         }
 
-        if (isAudioReady) {
-            try {
-                // Only update if hash changed
-                if (hash !== lastAppliedRef.current) {
-                    lastAppliedRef.current = hash;
-
-                    // Apply to Strudel engine (don't pass setCurrentCode - we already set it)
-                    updateStrudel(state);
-
-                    // Throttle "Engine applied" messages heavily to avoid spam (5 second minimum)
-                    const now = Date.now();
-                    if (now - lastMessageTimeRef.current > 5000) {
-                        lastMessageTimeRef.current = now;
-                        setMessages(prev => [...prev, `System: Engine applied (bpm ${state.bpm}, ${state.isPlaying ? 'playing' : 'stopped'})`]);
-                    }
-
-                    // Refresh analyser after the engine attaches analysis internally.
-                    setTimeout(async () => {
-                        const node = await refreshAnalyser();
-                        if (node) setAnalyser(node);
-                    }, 200);
-                }
-            } catch {
-                console.warn('[SonicSocket] Strudel not ready yet.');
-            }
+        const wantsPlayback = state.isPlaying && displayCode !== 'silence';
+        if (!isAudioReady) {
+            setPlaybackStatus(wantsPlayback ? 'locked' : 'idle');
+            return;
         }
-    }, [state, isAudioReady]); // ensureAudioReady removed as it's not needed here
+        if (hash === lastAppliedRef.current) return;
+
+        // An older scheduling attempt must never acknowledge a newer take.
+        let current = true;
+        const atBarBoundary = atBarTransitionRef.current === state;
+        atBarTransitionRef.current = null;
+        lastAppliedRef.current = '';
+        setPlaybackError('');
+        if (wantsPlayback && !atBarBoundary) setPlaybackStatus('loading');
+        void updateStrudel(state, undefined, atBarBoundary).then(async (playing) => {
+            if (!current) return;
+            lastAppliedRef.current = hash;
+            setPlaybackStatus(playing ? 'playing' : 'idle');
+            const node = await refreshAnalyser();
+            if (current) setAnalyser(node);
+        }).catch((error: unknown) => {
+            if (!current) return;
+            setPlaybackError(error instanceof Error ? error.message : 'Audio playback failed.');
+            setPlaybackStatus('error');
+        });
+        return () => { current = false; };
+    }, [state, isAudioReady, playbackRetry]);
 
     // Effect 3: analyser loop
     useEffect(() => {
-        if (!analyser) return;
-        const freqData = new Uint8Array(analyser.frequencyBinCount);
-        const timeData = new Uint8Array(analyser.fftSize);
-        let raf: number;
-        let lastEmit = 0;
+        if (!analyser) {
+            frequencyDataRef.current = null;
+            return;
+        }
+        const taps = getMeterChannels(analyser);
+        const channels = taps.map((tap) => new Float32Array(tap.fftSize));
         const update = () => {
-            analyser.getByteFrequencyData(freqData);
-            analyser.getByteTimeDomainData(timeData);
-
-            // Calculate RMS (amplitude)
-            let sumSquares = 0;
-            for (let i = 0; i < timeData.length; i++) {
-                const sample = (timeData[i] - 128) / 128;
-                sumSquares += sample * sample;
+            if (analyser.context.state !== 'running') {
+                frequencyDataRef.current = null;
+                return;
             }
-            const rms = Math.sqrt(sumSquares / timeData.length);
-
-            // Find peak frequency
-            let peakIndex = 0;
-            for (let i = 1; i < freqData.length; i++) {
-                if (freqData[i] > freqData[peakIndex]) peakIndex = i;
-            }
-            const peakFrequency = (peakIndex * analyser.context.sampleRate) / (2 * freqData.length);
-
-            // Calculate spectral centroid (weighted average frequency)
-            let weightedSum = 0;
-            let magnitudeSum = 0;
-            for (let i = 0; i < freqData.length; i++) {
-                const freq = (i * analyser.context.sampleRate) / (2 * freqData.length);
-                weightedSum += freq * freqData[i];
-                magnitudeSum += freqData[i];
-            }
-            const spectralCentroid = magnitudeSum > 0 ? weightedSum / magnitudeSum : 0;
-
-            // Calculate energy in different frequency bands
-            const thirdLength = Math.floor(freqData.length / 3);
-            let lowEnergy = 0, midEnergy = 0, highEnergy = 0;
-
-            for (let i = 0; i < thirdLength; i++) {
-                lowEnergy += freqData[i];
-            }
-            for (let i = thirdLength; i < 2 * thirdLength; i++) {
-                midEnergy += freqData[i];
-            }
-            for (let i = 2 * thirdLength; i < freqData.length; i++) {
-                highEnergy += freqData[i];
-            }
-
-            // Normalize energies
-            lowEnergy /= thirdLength;
-            midEnergy /= thirdLength;
-            highEnergy /= (freqData.length - 2 * thirdLength);
-
-            // Store frequency data for AI (throttled updates)
-            const now = performance.now();
-            if (now - lastEmit > 500) {  // Update every 500ms
-                const newFreqData = {
-                    rms,
-                    peakFrequency,
-                    spectralCentroid,
-                    lowEnergy,
-                    midEnergy,
-                    highEnergy
-                };
-                frequencyDataRef.current = newFreqData;
-                setFrequencyData(newFreqData);
-
-                // Also emit to socket
-                if (socketRef.current?.connected) {
-                    socketRef.current.emit('sonic:analysis', newFreqData);
-                }
-                lastEmit = now;
-            }
-
-            raf = requestAnimationFrame(update);
+            taps.forEach((tap, index) => tap.getFloatTimeDomainData(channels[index]));
+            const levels = measurePcmLevel(channels);
+            const spectrum = measurePcmSpectrum({ channels, sampleRate: analyser.context.sampleRate });
+            const profile = {
+                ...levels,
+                peakFrequency: spectrum.peakFrequencyHz ?? 0,
+                spectralCentroid: spectrum.spectralCentroid,
+                lowEnergy: spectrum.bassEnergy,
+                midEnergy: spectrum.midEnergy,
+                highEnergy: spectrum.highEnergy,
+            };
+            frequencyDataRef.current = profile;
+            if (socketRef.current?.connected) socketRef.current.emit('sonic:analysis', profile);
         };
-        raf = requestAnimationFrame(update);
-        return () => cancelAnimationFrame(raf);
+        update();
+        const timer = window.setInterval(update, 500);
+        return () => window.clearInterval(timer);
     }, [analyser]);
 
     const normalizeQuotes = (text: string) => text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
@@ -445,12 +411,12 @@ export function useSonicSocket() {
 
     const applyAgentTrackUpdate = useCallback((
         baseState: SonicSessionState,
-        data: { bpm?: unknown; thought?: unknown; tracks?: unknown }
+        data: { bpm?: unknown; thought?: unknown; tracks?: unknown; statePatch?: unknown }
     ): SonicSessionState => {
         const nextState: SonicSessionState = {
             ...baseState,
             tracks: { ...baseState.tracks },
-            trackDescription: typeof data.thought === 'string' ? data.thought : baseState.trackDescription,
+            trackDescription: !data.statePatch && typeof data.thought === 'string' ? data.thought : baseState.trackDescription,
         };
 
         if (typeof data.bpm === 'number' && Number.isFinite(data.bpm)) {
@@ -464,6 +430,7 @@ export function useSonicSocket() {
         if (incomingTracks) {
             Object.entries(incomingTracks).forEach(([key, pattern]) => {
                 if (!(key in nextState.tracks)) return;
+                if (data.statePatch && typeof pattern !== 'string') return;
 
                 const trackId = key as InstrumentType;
                 const patternText = typeof pattern === 'string' ? pattern : String(pattern ?? '');
@@ -479,11 +446,11 @@ export function useSonicSocket() {
                     return;
                 }
 
-                if (lowered === 'silence' || lowered === 'null') {
+                if (lowered === 'silence' || lowered === 'null' || (data.statePatch && !trimmed)) {
                     nextState.tracks[trackId] = {
                         ...nextState.tracks[trackId],
                         pattern: 'expr:silence',
-                        muted: false,
+                        muted: data.statePatch ? nextState.tracks[trackId].muted : false,
                     };
                 }
             });
@@ -505,9 +472,11 @@ export function useSonicSocket() {
             Object.entries(incoming.tracks).forEach(([key, trackPatch]) => {
                 if (!(key in next.tracks) || !trackPatch || typeof trackPatch !== 'object') return;
                 const trackId = key as InstrumentType;
+                const fields = trackPatch as Partial<SonicSessionState['tracks'][InstrumentType]>;
                 next.tracks[trackId] = {
                     ...next.tracks[trackId],
-                    ...(trackPatch as Partial<SonicSessionState['tracks'][InstrumentType]>),
+                    ...fields,
+                    ...(fields.fx ? { fx: { ...next.tracks[trackId].fx, ...fields.fx } } : {}),
                     id: trackId,
                     name: next.tracks[trackId].name,
                 };
@@ -524,24 +493,81 @@ export function useSonicSocket() {
         return next;
     }, []);
 
+    const requestVariation = useCallback(async (prompt: string, preview: Take, previewState: SonicSessionState) => {
+        const controller = new AbortController();
+        refinementRef.current = controller;
+        setIsRefining(true);
+        try {
+            const response = await fetch(resolveApiUrl('/api/agent'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({ prompt, currentState: previewState, generationMode: 'variation', preview }),
+            });
+            if (!response.ok || controller.signal.aborted) return;
+            const data = await response.json();
+            if (!controller.signal.aborted && data.type === 'update_tracks' && data.tracks) {
+                setVariation({ preview: previewState, candidate: data, auditioning: false });
+            }
+        } catch (error) {
+            if (!controller.signal.aborted) console.warn('[SonicSocket] Variation unavailable:', error);
+        } finally {
+            if (refinementRef.current === controller) {
+                refinementRef.current = null;
+                setIsRefining(false);
+            }
+        }
+    }, []);
+
+    const auditionVariation = useCallback(() => {
+        if (!variation || variation.auditioning) return;
+        const current = stateRef.current ?? variation.preview;
+        const next = applyAgentTrackUpdate(current, variation.candidate);
+        next.bpm = current.bpm;
+        next.isPlaying = current.isPlaying;
+        Object.entries(current.tracks).forEach(([key, track]) => {
+            const id = key as InstrumentType;
+            next.tracks[id] = { ...track, pattern: next.tracks[id].pattern };
+        });
+        atBarTransitionRef.current = next;
+        setState(next);
+        setVariation({ ...variation, preview: current, auditioning: true });
+    }, [applyAgentTrackUpdate, variation]);
+
+    const revertVariation = useCallback(() => {
+        if (!variation?.auditioning) return;
+        const current = stateRef.current ?? variation.preview;
+        const tracks = { ...current.tracks };
+        for (const id of Object.keys(tracks) as InstrumentType[]) {
+            tracks[id] = { ...tracks[id], pattern: variation.preview.tracks[id].pattern };
+        }
+        const restored = { ...current, tracks, trackDescription: variation.preview.trackDescription };
+        atBarTransitionRef.current = restored;
+        setState(restored);
+        setVariation({ ...variation, auditioning: false });
+    }, [variation]);
+
     // ... (existing code)
 
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
         if (!trimmed) return;
+        activeRequestRef.current?.abort();
+        discardVariation();
+        setIsThinking(false);
         setMessages(prev => [...prev, `You: ${trimmed}`]);
 
         // Check if it's a direct command (track: pattern or bpm: number)
         // or if it looks like raw Strudel code (s("..."), note(...), etc.)
-        const isDirectCommand = /^(drums|bass|melody|fx|voice|bpm):/i.test(trimmed);
-        const isRawCode = /^(s\(|note\(|stack\(|silence|sound\(|sample\(|n\(|m\(|\(\(\)\s*=>)/.test(trimmed);
+        const isDirectCommand = isDirectTrackRequest(trimmed) || /^bpm\s*:\s*\d/i.test(trimmed);
+        const isRawCode = isRawStrudelRequest(trimmed);
 
         if (isRawCode) {
             setCurrentCode(formatStrudelDisplayCode(trimmed));
         }
 
         // Ensure audio is ready before doing anything
-        if (!isAudioReady) {
+        if (!isAudioReady && !isPureChatGreeting(trimmed)) {
             console.log('[SonicSocket] Audio not ready, attempting init...');
             const shouldBlockForAudio = isDirectCommand || isRawCode;
             const audioReadyPromise = ensureAudioReady().catch((err) => {
@@ -620,20 +646,25 @@ export function useSonicSocket() {
         }
 
         // Otherwise, treat as natural language and ask the AI
+        const controller = new AbortController();
+        activeRequestRef.current = controller;
         setIsThinking(true);
         try {
             const response = await fetch(resolveApiUrl('/api/agent'), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
                 body: JSON.stringify({
                     prompt: trimmed,
                     currentCode: currentCodeRef.current,
                     currentState: stateRef.current,
+                    generationMode: 'preview',
                     frequencyData: frequencyDataRef.current  // Send frequency analysis to AI
                 }),
             });
 
             const data = await response.json();
+            if (controller.signal.aborted) return;
 
             if (!response.ok) {
                 const message = data?.error || 'Agent failed';
@@ -702,6 +733,9 @@ export function useSonicSocket() {
                 console.log('[useSonicSocket] Updated state from tracks:', nextState);
                 setState(nextState);
                 setCurrentCode(buildStrudelCode(nextState));
+                if (data.variationAvailable === true) {
+                    void requestVariation(trimmed, { bpm: data.bpm, tracks: data.tracks, thought: data.thought }, nextState);
+                }
 
                 // Check if this was a YouTube analysis
                 if (data.youtube) {
@@ -747,6 +781,7 @@ export function useSonicSocket() {
                         const fixResponse = await fetch(resolveApiUrl('/api/agent'), {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
+                            signal: controller.signal,
                             body: JSON.stringify({
                                 prompt: fixPrompt,
                                 currentCode: generatedCode,
@@ -779,7 +814,7 @@ export function useSonicSocket() {
                     } catch (fixErr: unknown) {
                         console.error('[SonicSocket] Auto-fix failed:', fixErr);
                     } finally {
-                        setIsThinking(false);
+                        if (!controller.signal.aborted) setIsThinking(false);
                     }
                 }
             }
@@ -788,40 +823,42 @@ export function useSonicSocket() {
             // socketRef.current?.emit('sonic:code', generatedCode);
 
         } catch (err: unknown) {
+            if (controller.signal.aborted) return;
             const errMsg = err instanceof Error ? err.message : 'Unknown error';
             console.error('[SonicSocket] Agent error:', err);
             setMessages(prev => [...prev, `Error: ${errMsg}`]);
         } finally {
-            setIsThinking(false);
+            if (activeRequestRef.current === controller) {
+                activeRequestRef.current = null;
+                setIsThinking(false);
+            }
         }
-    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch]);
+    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation]);
 
     const startSession = useCallback(async () => {
         try {
-            await ensureAudioReady();
-        } catch {
-            console.warn('[SonicSocket] Audio init failed');
+            if (isAudioReady) {
+                const { getAudioContext } = await import('@strudel/webaudio');
+                const context: AudioContext = getAudioContext();
+                if (context.state === 'suspended') await context.resume();
+            } else {
+                await ensureAudioReady();
+            }
+            lastAppliedRef.current = '';
+            setPlaybackRetry((attempt) => attempt + 1);
+        } catch (error) {
+            setPlaybackStatus('error');
+            setPlaybackError(error instanceof Error ? error.message : 'Audio could not be started.');
         }
-    }, [ensureAudioReady]);
+    }, [ensureAudioReady, isAudioReady]);
 
     const togglePlayback = useCallback(() => {
-        // Control local Strudel scheduler
-        // @ts-expect-error Strudel scheduler is attached to window by the engine
-        const scheduler = window.scheduler || window.__strudelScheduler__;
-        if (scheduler) {
-            if (scheduler.started) {
-                if (typeof scheduler.stop === 'function') scheduler.stop();
-                else if (typeof scheduler.pause === 'function') scheduler.pause();
-            } else {
-                if (typeof scheduler.start === 'function') scheduler.start();
-            }
-
-            // Optimistically update UI state
-            setState(prev => prev ? { ...prev, isPlaying: !prev.isPlaying } : null);
-        } else {
-            console.warn('[SonicSocket] No scheduler found to toggle');
+        if (!isAudioReady || playbackStatus === 'error' || playbackStatus === 'locked') {
+            void startSession();
+            return;
         }
-    }, []);
+        setState(prev => prev ? { ...prev, isPlaying: !prev.isPlaying } : null);
+    }, [isAudioReady, playbackStatus, startSession]);
 
     const toggleMute = useCallback((trackId: InstrumentType) => {
         setState(prev => {
@@ -879,7 +916,7 @@ export function useSonicSocket() {
         });
     }, []);
 
-    const setTrackFx = useCallback((trackId: InstrumentType, fxType: 'lpf' | 'reverb' | 'delay' | 'speed' | 'pitch', val: number) => {
+    const setTrackFx = useCallback((trackId: InstrumentType, fxType: keyof NonNullable<SonicSessionState['tracks'][InstrumentType]['fx']>, val: number) => {
         console.log(`[useSonicSocket] setTrackFx: ${trackId} ${fxType} = ${val}`);
         setState(prev => {
             if (!prev) return null;
@@ -907,6 +944,7 @@ export function useSonicSocket() {
     }, []);
 
     const setTrackPattern = useCallback((trackId: InstrumentType, pattern: string) => {
+        discardVariation();
         // UI-triggered pattern changes should be treated as a user gesture: ensure audio is initialized so
         // actions like Synplant "Quick Build-Ups / Drops" actually make sound even if the user started in DJ mode.
         if (!isAudioReady) {
@@ -932,7 +970,7 @@ export function useSonicSocket() {
 
             return next;
         });
-    }, [createBaseState, ensureAudioReady, isAudioReady, normalizeLocalPattern]);
+    }, [createBaseState, discardVariation, ensureAudioReady, isAudioReady, normalizeLocalPattern]);
 
     const setSsnnState = useCallback((ssnnState: Partial<SSNNState>) => {
         setState(prev => {
@@ -958,6 +996,14 @@ export function useSonicSocket() {
         analyser,
         isAudioReady,
         isThinking,
+        playbackStatus,
+        playbackError,
+        isRefining,
+        variation: variation ? (variation.auditioning ? 'auditioning' as const : 'ready' as const) : null,
+        auditionVariation,
+        keepVariation: discardVariation,
+        discardVariation,
+        revertVariation,
         setCurrentCode, // Expose setter for manual editing
         toggleMute,
         toggleSolo,

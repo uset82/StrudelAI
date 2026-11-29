@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as strudelCore from '@strudel/core';
+import * as strudelMini from '@strudel/mini';
 import { readFileSync } from 'node:fs';
 import {
     GENRE_TEMPLATES,
@@ -530,7 +532,22 @@ assert.ok(hasTrack(localRockPipeline.tracks.drums), 'local pipeline rock needs d
 assert.ok(hasTrack(localRockPipeline.tracks.bass), 'local pipeline rock needs bass');
 assert.ok(hasTrack(localRockPipeline.tracks.melody), 'local pipeline rock needs guitar-like melody');
 assert.notEqual(localRockPipeline.tracks.melody, GENRE_TEMPLATES.rock.tracks.melody, 'local pipeline should not only copy the rock template melody');
-assert.match(localRockPipeline.tracks.melody || '', /distort|sawtooth|square/i, 'local rock pipeline should sound guitar-like');
+assert.match(localRockPipeline.tracks.drums || '', /aether_rock_snare:2.*aether_rock_snare:3/i, 'rock backbeats must alternate recorded snare takes');
+assert.match(localRockPipeline.tracks.bass || '', /aether_rock_bass/, 'rock must use recorded electric bass');
+assert.match(localRockPipeline.tracks.melody || '', /aether_rock_guitar/, 'rock must use recorded electric guitar');
+const repairedRecordedRock = buildLocalMusicAgentPipeline({
+    prompt: 'try again',
+    context: buildMusicContext({ currentState: { bpm: localRockPipeline.bpm, tracks: localRockPipeline.tracks } as unknown as SonicSessionState }),
+    enableOpenRouter: false,
+});
+assert.match(repairedRecordedRock.tracks.melody || '', /aether_rock_guitar/, 'repair must keep the recorded rock sound bank');
+assert.equal(routeMusicIntent('make rock at 135 bpm', buildMusicContext()).kind, 'create_full_style');
+
+const electronicDemo = buildLocalMusicAgentPipeline({ prompt: 'make a dark electronic beat', enableOpenRouter: false });
+assert.equal(electronicDemo.validation.valid, true, JSON.stringify(electronicDemo.validation.issues));
+assert.match(electronicDemo.tracks.drums || '', /\.penv\(/, 'electronic kick should have a pitch transient');
+assert.match(electronicDemo.tracks.bass || '', /note\(/, 'electronic beat should keep a pitched bass');
+assert.match(electronicDemo.tracks.fx || '', /pink.*bpf/, 'electronic beat should keep a filtered noise sweep');
 
 const oneWordRockPipeline = buildLocalMusicAgentPipeline({ prompt: 'rock', enableOpenRouter: false });
 assert.equal(oneWordRockPipeline.brief.genre, 'rock', 'a one-word rock request should keep its genre through the pipeline');
@@ -1026,4 +1043,22 @@ assert.equal(blinkResp.bpm, 176, 'Blink-182 should use punk tempo (176 BPM)');
 assert.ok(hasTrack(blinkResp.tracks.drums), 'Blink-182 needs drums');
 assert.ok(hasTrack(blinkResp.tracks.melody), 'Blink-182 needs guitar chords');
 
-console.log('Music quality regression tests passed.');
+async function verifyStudioPlaybackPatterns() {
+    await strudelCore.evalScope(strudelCore, strudelMini);
+    strudelMini.miniAllStrings();
+    for (const arrangement of [localRockPipeline, electronicDemo]) {
+        for (const [role, code] of Object.entries(arrangement.tracks)) {
+            if (!code || code === 'silence') continue;
+            const { pattern } = await strudelCore.evaluate(code);
+            const haps = pattern.queryArc(0, 2);
+            assert.ok(haps.length > 0, `${arrangement.brief.genre} ${role} should schedule events in the installed engine`);
+        }
+    }
+}
+
+void verifyStudioPlaybackPatterns().then(() => {
+    console.log('Music quality regression tests passed.');
+}).catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+});

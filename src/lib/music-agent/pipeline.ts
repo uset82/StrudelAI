@@ -5,7 +5,9 @@ import {
     GenreKey,
     TrackMap,
     buildIntentFallback,
+    isElectronicBeatPrompt,
 } from '@/lib/music/genreTemplates';
+import { isStudioSoundId, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting } from '@/lib/music/musicIntent';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
@@ -189,7 +191,11 @@ function buildQualityTarget(params: {
 }
 
 export function buildMusicBrief(prompt: string, context: MusicContext, intent: MusicIntent): MusicBrief {
-    const templateId = intent.templateId || 'generic';
+    const recordedRock = intent.kind === 'repair_current_context'
+        && studioSoundIdsInCode(context.tracks.melody ?? '').includes('aether_rock_guitar')
+        && studioSoundIdsInCode(context.tracks.bass ?? '').includes('aether_rock_bass')
+        && studioSoundIdsInCode(context.tracks.drums ?? '').length > 0;
+    const templateId = recordedRock ? 'clean_rock' : intent.templateId || 'generic';
     const template = GENRE_TEMPLATES[templateId] || GENRE_TEMPLATES.generic;
     const traits = GENRE_STYLE_TRAITS[templateId];
     const fallbackTraits = traits || GENRE_STYLE_TRAITS.generic;
@@ -364,6 +370,11 @@ export function buildSoundPlan(brief: MusicBrief, theory: TheoryPlan): SoundPlan
         effectiveMelodyPalette = ['sine pad', 'ethereal texture', 'filtered long tones'];
     }
     return {
+        instrumentIds: brief.genre === 'rock' || brief.genre === 'clean_rock' || brief.genre === 'humanized_rock'
+            ? { kick: 'aether_rock_kick', snare: 'aether_rock_snare', hat: 'aether_rock_hat', bass: 'aether_rock_bass', guitar: 'aether_rock_guitar' }
+            : brief.genre === 'techno' && isElectronicBeatPrompt(brief.prompt)
+                ? { kick: 'sine', snare: 'aether_rock_snare', hat: 'aether_rock_hat', bass: 'sawtooth', noise: 'pink' }
+                : undefined,
         drumPalette: drumPalette.length ? drumPalette : ['sample-safe kick/snare/hat roles'],
         bassPalette: bassPalette.length ? bassPalette : ['filtered low bass'],
         melodyPalette: effectiveMelodyPalette,
@@ -392,6 +403,38 @@ const silenceClears = (tracks: TrackMap, clearTracks: InstrumentType[]) => {
 
 function emptyTracks(): TrackMap {
     return { drums: null, bass: null, melody: null, voice: null, fx: null };
+}
+
+export function preservesStudioInstruments(reference: TrackMap, candidate: TrackMap): boolean {
+    return TRACK_IDS.every((role) => {
+        const required = studioSoundIdsInCode(reference[role] ?? '');
+        const actual = new Set(studioSoundIdsInCode(candidate[role] ?? ''));
+        return [...required].every((id) => isStudioSoundId(id) && actual.has(id));
+    });
+}
+
+function studioTracks(brief: MusicBrief, sound: SoundPlan): TrackMap | null {
+    const instruments = sound.instrumentIds;
+    if (!instruments) return null;
+    const { kick, snare, hat, bass, guitar, noise } = instruments;
+    const vary = brief.variationSeed % 2 !== 0;
+    if (guitar) {
+        const riff = vary ? 'e2 ~ g2 a2 ~ b2 a2 ~' : 'e2 g2 ~ a2 ~ g2 b2 ~';
+        const bassline = vary ? 'e1 ~ e1 g1 a1 ~ d2 ~' : 'e1 e1 ~ g1 a1 ~ g1 ~';
+        return {
+            ...emptyTracks(),
+            drums: `stack(s('${kick}:2 ~ ${kick}:0 ~ ~ ${kick}:3 ~ ${kick}:1').gain(0.7), s('~ ${snare}:2 ~ ${snare}:3').gain(0.68), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 ${hat}:0').gain(0.38))`,
+            bass: `note(m('${bassline}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.09).lpf(1200).gain(0.52)`,
+            melody: `note(m('${riff}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.12).hpf(95).gain(0.43)`,
+        };
+    }
+    return {
+        ...emptyTracks(),
+        drums: `stack(note(m('g1*4')).s('${kick}').penv(30).pdec(0.045).patt(0.001).att(0.001).decay(0.18).sustain(0).rel(0.04).gain(0.72), s('~ ${snare}:2 ~ ${snare}:3').hpf(650).gain(0.2), s('~ ${hat}:0 ~ ${hat}:1').hpf(6200).gain(0.28))`,
+        bass: `note(m('~ c2 ~ c2 ~ eb2 ~ bb1')).s('${bass}').att(0.006).decay(0.16).lpf(610).lpenv(1.5).lpdecay(0.13).gain(0.48)`,
+        melody: "note(m('c4 ~ ~ eb4 ~ bb3 ~ ~')).s('triangle').att(0.01).decay(0.14).delay(0.18).gain(0.16)",
+        fx: `s('~ ~ ~ ${noise}').bpf(600).bpenv(3).bpattack(0.22).bpdecay(0.1).att(0.16).decay(0.22).room(0.23).gain(0.52)`,
+    };
 }
 
 function templateTracks(genre: GenreKey) {
@@ -552,8 +595,13 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     }
 
     const drumTemplate = composeDrumTemplateTracks(brief);
-    const baseTracks = drumTemplate || genreTracks(brief);
+    const baseTracks = drumTemplate || studioTracks(brief, sound) || genreTracks(brief);
     let tracks = silenceClears({ ...emptyTracks(), ...baseTracks }, intent.clearTracks);
+    if (brief.requestedScope === 'repair' && sound.instrumentIds?.guitar) {
+        for (const id of ['voice', 'fx'] as const) {
+            if (!intent.clearTracks.includes(id)) tracks[id] = context.tracks[id];
+        }
+    }
 
     // Provide clean idiomatic voice when requested and not already set
     if ((brief.instruments.includes('voice') || brief.targetTracks.includes('voice')) &&
@@ -577,7 +625,11 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     // 2.2: build more specific thought that includes artist/concept when references or genre indicate mapped request.
     // e.g. prevents the generic "Aether thought" for tiesto/ufo.
     const refStr2 = (brief.references || []).join(' ').toLowerCase();
-    if (/tiesto/.test(refStr2) || (brief.genre === 'trance' && /tiesto|uplifting/.test(refStr2))) {
+    if (sound.instrumentIds?.guitar) {
+        thought = `Rock at ${theory.bpm} BPM with recorded drums, electric bass, and a clean guitar riff.`;
+    } else if (sound.instrumentIds?.noise) {
+        thought = `Dark electronic groove at ${theory.bpm} BPM with a pitched kick, offbeat synth bass, and filtered noise.`;
+    } else if (/tiesto/.test(refStr2) || (brief.genre === 'trance' && /tiesto|uplifting/.test(refStr2))) {
         thought = `Tiësto-inspired uplifting trance: driving 909 kick, offbeat bass and bright supersaw layers at ${theory.bpm} BPM.`;
     } else if (/ufo|cosmic|alien/.test(refStr2) || (brief.genre === 'ambient' && /ufo|cosmic/.test(refStr2))) {
         thought = `UFO communication signals: slow ethereal pads, sparse pulses and atmospheric FX at ${theory.bpm} BPM.`;
@@ -682,9 +734,9 @@ export function reviewMusicQuality(brief: MusicBrief, generated: GeneratedTrackS
         improvements.push('Add rests, contour, or a shorter hook instead of repeated identical notes.');
     }
 
-    if (brief.genre === 'rock' && !/distort\(|sawtooth|square/i.test(generated.tracks.melody || '')) {
+    if (brief.genre === 'rock' && !/aether_rock_guitar|distort\(|sawtooth|square/i.test(generated.tracks.melody || '')) {
         problems.push('Rock output lacks guitar-like texture.');
-        improvements.push('Use layered root/fifth saw or square parts with controlled distortion.');
+        improvements.push('Use a recorded electric guitar riff with rests, accents, and controlled drive.');
     }
 
     if (excessiveRockDistortion) {
@@ -732,13 +784,15 @@ export function refineGeneratedTracks(
     const tracks = { ...generated.tracks };
     if (hasRoboticMelody(tracks)) {
         if (brief.genre === 'rock') {
-            tracks.melody = rockFamilyTracks({ ...brief, variationSeed: brief.variationSeed + 3 }).melody;
+            const varied = { ...brief, variationSeed: brief.variationSeed + 3 };
+            tracks.melody = (studioTracks(varied, buildSoundPlan(varied, buildTheoryPlan(varied))) || rockFamilyTracks(varied)).melody;
         } else {
             tracks.melody = "note(m('c4 ~ eb4 g4 ~ bb4 g4 ~')).s('sine').att(0.01).decay(0.18).room(0.22).gain(0.28).slow(2)";
         }
     }
     if (hasExcessiveControlledRockDistortion(brief, tracks)) {
-        tracks.melody = rockFamilyTracks({ ...brief, genre: 'rock', variationSeed: brief.variationSeed + 5 }).melody;
+        const repaired = { ...brief, genre: 'rock' as const, variationSeed: brief.variationSeed + 5 };
+        tracks.melody = (studioTracks(repaired, buildSoundPlan(repaired, buildTheoryPlan(repaired))) || rockFamilyTracks(repaired)).melody;
     }
     // Always re-clean after refinement
     const cleaned: TrackMap = {

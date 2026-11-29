@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import fs from 'fs';
 import path from 'path';
-import { InstrumentType } from '@/types/sonic';
+import { z } from 'zod';
+import { InstrumentType, SonicSessionState } from '@/types/sonic';
 import {
     OPENROUTER_API_KEY,
     OPENROUTER_HEADERS,
@@ -17,12 +18,13 @@ import {
     buildTemplateGrounding,
     getTemplateForPrompt,
 } from '@/lib/music/genreTemplates';
-import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting } from '@/lib/music/musicIntent';
+import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply } from '@/lib/music/musicIntent';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
-import { runMusicAgentPipeline } from '@/lib/music-agent';
+import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema } from '@/lib/music-agent';
 import { validateStrudelCode } from '@/agents/StrudelCodeAudioValidationAgent';
 import { tryRuleBasedUpdate } from '@/lib/agent/runtime';
+import { classifyAgentRequest, detectYouTubeURL, getMusicGenStem, TRACK_IDS } from '@/lib/agent/requestIntent';
 import { VoiceStyle, VoiceEffectSettings, AmbienceType, VoiceGenerationCommand } from '@/lib/voice-synthesizer/types';
 
 // MusicGen server URL
@@ -73,47 +75,6 @@ export async function OPTIONS() {
     return new NextResponse(null, { status: 204, headers: corsHeaders });
 }
 
-// Check if MusicGen is requested
-function detectMusicGenRequest(prompt: string): { shouldGenerate: boolean; type?: string; description?: string } {
-    const p = prompt.toLowerCase();
-
-    // Keywords that suggest user wants AI-generated real audio (not synthesized tones)
-    const musicGenTriggers = [
-        // Explicit MusicGen requests
-        /\b(musicgen|ai\s+music|neural\s+audio)/i,
-        /\b(generate|create|make)\s+(real|actual|ai)\s+(music|audio|sound)/i,
-        /\bgenerate\s+a?\s*(sample|loop|beat)/i,
-        // "real X" triggers
-        /\b(real|actual)\s+(drums?|bass|melody|voice|choir|pad|orchestra|strings|guitar|piano)/i,
-        /\b(real)\s+(kick|snare|hihat|hi-hat|cymbal|tom)/i,
-        // "ai X" triggers
-        /\bai\s+(drums?|bass|melody|synth|beat|music)/i,
-        // Simple phrases that indicate desire for realistic audio
-        /\b(realistic|authentic)\s+(drums?|bass|beat|music|sound)/i,
-        /\breal\s+sounding/i,
-        /\bnot\s+synth(esized)?/i,
-        /\blike\s+real\s+(drums?|instruments?)/i,
-        // Orchestra and choir
-        /\b(orchestra|orchestral|strings|choir|angelic|angel|vocal)/i,
-    ];
-
-    for (const trigger of musicGenTriggers) {
-        if (trigger.test(p)) {
-            // Determine what type of stem to generate
-            let type = 'drums';
-            if (/bass/i.test(p)) type = 'bass';
-            else if (/melody|lead|synth|piano|guitar/i.test(p)) type = 'melody';
-            else if (/voice|vocal|choir|angel|angelic|orchestra|strings/i.test(p)) type = 'voice';
-            else if (/pad|ambient|fx|atmosphere/i.test(p)) type = 'fx';
-            else if (/kick|snare|hihat|hi-hat|cymbal|tom|drum/i.test(p)) type = 'drums';
-
-            return { shouldGenerate: true, type, description: prompt };
-        }
-    }
-
-    return { shouldGenerate: false };
-}
-
 // Generate audio via MusicGen server
 async function generateMusicGenSample(type: string, prompt: string): Promise<{ audio_base64: string; duration: number; generation_time: number } | null> {
     try {
@@ -140,6 +101,7 @@ async function generateMusicGenSample(type: string, prompt: string): Promise<{ a
                 bpm: 128,
                 duration: 8,
             }),
+            signal: AbortSignal.timeout(45_000),
         });
 
         if (!response.ok) {
@@ -184,26 +146,6 @@ function extractMood(prompt: string): string {
     if (/ethereal|dreamy|heavenly/i.test(p)) return 'ethereal';
     if (/sad|melancholic/i.test(p)) return 'melancholic';
     return 'energetic';
-}
-
-// Detect YouTube URLs in prompt
-function detectYouTubeURL(prompt: string): string | null {
-    // Match various YouTube URL formats
-    const patterns = [
-        /(?:https?:\/\/)?(?:www\.)?youtube\.com\/watch\?v=([a-zA-Z0-9_-]{11})/,
-        /(?:https?:\/\/)?(?:www\.)?youtu\.be\/([a-zA-Z0-9_-]{11})/,
-        /(?:https?:\/\/)?(?:www\.)?youtube\.com\/embed\/([a-zA-Z0-9_-]{11})/,
-        /(?:https?:\/\/)?(?:www\.)?youtube\.com\/v\/([a-zA-Z0-9_-]{11})/,
-    ];
-
-    for (const pattern of patterns) {
-        const match = prompt.match(pattern);
-        if (match) {
-            // Return full URL
-            return `https://www.youtube.com/watch?v=${match[1]}`;
-        }
-    }
-    return null;
 }
 
 // Analyze YouTube video and generate Strudel code
@@ -263,23 +205,8 @@ async function analyzeYouTubeVideo(url: string, duration: number = 30): Promise<
 }
 
 // Detect and parse Voice Synthesizer requests
-function detectVoiceRequest(prompt: string): { 
-    shouldHandle: boolean; 
-    thought?: string; 
-    command?: VoiceGenerationCommand; 
-} {
+function buildVoiceRequest(prompt: string): { thought: string; command: VoiceGenerationCommand } {
     const p = prompt.toLowerCase();
-    
-    // Core triggers that indicate a Voice Lab request
-    const voiceTriggers = [
-        /\b(voice|speech|speak|say|tts|pronounce|vocalize|impersonate|clone)\b/i,
-        /\b(robotic|deep|alien|monster|lion|radio|telephone|glitch|whisper|thunder|demon|cartoon|emergency|announcer|broadcast)\s+voice\b/i
-    ];
-    
-    const isVoice = voiceTriggers.some(t => t.test(p));
-    if (!isVoice) {
-        return { shouldHandle: false };
-    }
     
     // Determine style
     let voiceStyle: VoiceStyle = 'neutral';
@@ -379,7 +306,6 @@ function detectVoiceRequest(prompt: string): {
     if (/\bsiren\b/i.test(p)) ambience.push('siren');
 
     return {
-        shouldHandle: true,
         thought,
         command: {
             mode: text ? 'voice_generation' : 'voice_transform',
@@ -861,74 +787,111 @@ Input: "batucada" or "brazilian drums" or "samba" or "carnival" or "ANNA" or "Vi
 }
 `;
 
+const VariationPreviewSchema = z.object({
+    bpm: z.number().int().min(40).max(240),
+    tracks: TrackMapSchema,
+});
+
+function getControlState(current: Partial<SonicSessionState> | null | undefined, bpm: number): SonicSessionState {
+    const tracks = {} as SonicSessionState['tracks'];
+    for (const id of TRACK_IDS) {
+        const track = current?.tracks?.[id];
+        tracks[id] = {
+            ...track,
+            id,
+            name: typeof track?.name === 'string' ? track.name : id,
+            pattern: typeof track?.pattern === 'string' ? track.pattern : '',
+            muted: track?.muted === true,
+            volume: typeof track?.volume === 'number' && Number.isFinite(track.volume) ? track.volume : 1,
+        };
+    }
+    return { ...current, bpm, scale: current?.scale || 'C minor', isPlaying: current?.isPlaying === true, tracks };
+}
+
 export async function POST(req: Request) {
     try {
-        const { prompt, currentCode, currentState, frequencyData } = await req.json();
+        const { prompt, currentCode, currentState, frequencyData, generationMode, preview } = await req.json();
 
-        if (!prompt) {
+        if (typeof prompt !== 'string' || !prompt.trim()) {
             return jsonWithCors({ error: 'Prompt is required' }, { status: 400 });
         }
 
-        // Run rule-based checks first to intercept SSNN/playback/tempo commands
-        if (currentState) {
-            const quick = tryRuleBasedUpdate(prompt, currentState);
+        const request = classifyAgentRequest(prompt);
+        const context = buildMusicContext({ currentState, currentCode });
+        const intent = routeMusicIntent(prompt, context);
+
+        if (generationMode === 'variation') {
+            const parsed = VariationPreviewSchema.safeParse(preview);
+            if (request !== 'session' || intent.kind !== 'create_full_style' || !parsed.success) {
+                return jsonWithCors({ error: 'An arrangement preview is required for an AI variation.' }, { status: 400 });
+            }
+            const variation = await runMusicAgentVariation({
+                prompt,
+                currentCode,
+                currentState,
+                context,
+                intent,
+                preview: parsed.data,
+                signal: req.signal,
+            });
+            return jsonWithCors(variation ?? {
+                type: 'chat',
+                message: 'No AI variation is available. Your local preview is still playing.',
+            });
+        }
+
+        if (request === 'session' || request === 'direct_track') {
+            const controlState = getControlState(currentState, context.currentBpm);
+            const quick = tryRuleBasedUpdate(prompt, controlState);
             if (quick.changed) {
-                console.log(`[API/Agent] Rule-based update triggered for prompt: "${prompt}"`);
+                if (quick.messageOnly) return jsonWithCors({ type: 'chat', message: quick.response });
+
+                const patterns = {} as TrackMap;
+                const trackPatch: Partial<SonicSessionState['tracks']> = {};
+                for (const id of TRACK_IDS) {
+                    const before = controlState.tracks[id];
+                    const after = quick.newState.tracks[id];
+                    patterns[id] = before.pattern === after.pattern ? null : after.pattern || 'silence';
+                    if (JSON.stringify(before) !== JSON.stringify(after)) trackPatch[id] = after;
+                }
+                const ssnn = JSON.stringify(controlState.ssnn) === JSON.stringify(quick.newState.ssnn)
+                    ? undefined : quick.newState.ssnn;
                 return jsonWithCors({
                     type: 'update_tracks',
                     thought: quick.response,
                     bpm: quick.newState.bpm,
-                    tracks: Object.fromEntries(
-                        Object.entries(quick.newState.tracks).map(([k, v]) => [k, v.pattern])
-                    ),
-                    ssnn: quick.newState.ssnn,
+                    tracks: patterns,
+                    ssnn,
                     statePatch: {
                         bpm: quick.newState.bpm,
                         scale: quick.newState.scale,
                         isPlaying: quick.newState.isPlaying,
-                        tracks: Object.fromEntries(
-                            Object.entries(quick.newState.tracks).map(([key, track]) => [key, {
-                                muted: track.muted,
-                                solo: track.solo,
-                                volume: track.volume,
-                                fx: track.fx,
-                            }])
-                        ),
-                        ssnn: quick.newState.ssnn,
+                        tracks: trackPatch,
+                        ssnn,
                     },
                 });
             }
         }
 
-        const context = buildMusicContext({ currentState, currentCode });
-        const intent = routeMusicIntent(prompt, context);
-
-        // Early conversational gate — "hi", "hello", short chat should not force music generation
-        if (isPureChatGreeting(prompt)) {
-            const reply = /^(hi|hello|hey|yo)/i.test(prompt.trim())
-                ? "Hey! What kind of track do you want to build?"
-                : "Got it — what would you like to create or change?";
+        if (request === 'chat') {
+            const reply = getMultilingualChatReply(prompt);
             return jsonWithCors({ type: 'chat', message: reply });
         }
 
-        // Check if this is a MusicGen request
-        const musicGenCheck = detectMusicGenRequest(prompt);
-        if (musicGenCheck.shouldGenerate) {
-            console.log(`[API/Agent] MusicGen request detected: ${musicGenCheck.type}`);
+        if (request === 'direct_code') return jsonWithCors({ type: 'code', code: prompt.trim() });
 
-            const result = await generateMusicGenSample(
-                musicGenCheck.type || 'drums',
-                musicGenCheck.description || prompt
-            );
+        if (request === 'musicgen') {
+            const stemType = getMusicGenStem(prompt);
+            const result = await generateMusicGenSample(stemType, prompt);
 
             if (result) {
                 return jsonWithCors({
                     type: 'musicgen',
-                    stemType: musicGenCheck.type,
+                    stemType,
                     audio_base64: result.audio_base64,
                     duration: result.duration,
                     generation_time: result.generation_time,
-                    message: `Generated ${musicGenCheck.type} sample in ${result.generation_time.toFixed(1)}s`,
+                    message: `Generated ${stemType} sample in ${result.generation_time.toFixed(1)}s`,
                 });
             } else {
                 // Fallback to Strudel if MusicGen fails
@@ -936,19 +899,10 @@ export async function POST(req: Request) {
             }
         }
 
-        // Check if this is a Voice Synthesizer request
-        const voiceCheck = detectVoiceRequest(prompt);
-        if (voiceCheck.shouldHandle) {
-            console.log('[API/Agent] Voice Synthesizer request detected:', prompt);
-            return jsonWithCors({
-                type: 'voice_command',
-                thought: voiceCheck.thought,
-                command: voiceCheck.command
-            });
-        }
+        if (request === 'voice') return jsonWithCors({ type: 'voice_command', ...buildVoiceRequest(prompt) });
 
         // Check if prompt contains a YouTube URL
-        const youtubeUrl = detectYouTubeURL(prompt);
+        const youtubeUrl = request === 'youtube' ? detectYouTubeURL(prompt) : null;
         if (youtubeUrl) {
             console.log(`[API/Agent] YouTube URL detected: ${youtubeUrl}`);
 
@@ -999,19 +953,20 @@ export async function POST(req: Request) {
             }
         }
 
-        if (process.env.MUSIC_AGENT_PIPELINE !== 'legacy') {
-            // Verified for 2.4: full runMusicAgentPipeline is called with the (now artist-aware) intent
-            // that carries referenceStyle, templateId etc from musicIntent detection.
+        if (generationMode === 'preview' || process.env.MUSIC_AGENT_PIPELINE !== 'legacy') {
             const musicAgentResponse = await runMusicAgentPipeline({
                 prompt,
                 currentCode,
                 currentState,
                 context,
                 intent,
-                enableOpenRouter: true,
+                enableOpenRouter: generationMode !== 'preview' && request !== 'musicgen',
                 includeDebug: MUSIC_AGENT_DEBUG,
+                signal: req.signal,
             });
-            return jsonWithCors(musicAgentResponse);
+            const offerVariation = generationMode === 'preview' && request === 'session'
+                && intent.kind === 'create_full_style' && !!OPENROUTER_API_KEY && musicAgentResponse.type === 'update_tracks';
+            return jsonWithCors(offerVariation ? { ...musicAgentResponse, variationAvailable: true } : musicAgentResponse);
         }
 
         const deterministicResponse = buildDeterministicMusicResponse(intent, context);
@@ -1031,23 +986,24 @@ export async function POST(req: Request) {
 
         // Build audio analysis context for the AI
         let audioContext = '';
-        if (frequencyData) {
+        if (frequencyData && ['rms', 'peakFrequency', 'spectralCentroid', 'lowEnergy', 'midEnergy', 'highEnergy'].every((field) => Number.isFinite(frequencyData[field]))) {
             const { rms, peakFrequency, spectralCentroid, lowEnergy, midEnergy, highEnergy } = frequencyData;
+            const measured = Number.isFinite(frequencyData.rmsDbfs) && Number.isFinite(frequencyData.peakDbfs);
+            const describeEnergy = (value: number) => measured ? `${(value * 100).toFixed(1)}% of spectral energy` : `${value.toFixed(1)} relative units`;
             audioContext = `
 
-Current Audio Analysis:
-- RMS Level: ${(rms * 100).toFixed(1)}%
+Current playback snapshot (the previously playing audio):
+- Level: ${measured ? `${frequencyData.rmsDbfs.toFixed(1)} dBFS RMS, ${frequencyData.peakDbfs.toFixed(1)} dBFS peak` : `${(rms * 100).toFixed(1)}% RMS amplitude`}
 - Peak Frequency: ${peakFrequency.toFixed(0)} Hz
 - Spectral Centroid: ${spectralCentroid.toFixed(0)} Hz (tonal center)
-- Low Frequencies (bass): ${lowEnergy.toFixed(1)} energy
-- Mid Frequencies: ${midEnergy.toFixed(1)} energy
-- High Frequencies (treble): ${highEnergy.toFixed(1)} energy
+- Low Frequencies: ${describeEnergy(lowEnergy)}
+- Mid Frequencies: ${describeEnergy(midEnergy)}
+- High Frequencies: ${describeEnergy(highEnergy)}
 
 CRITICAL - TIMING AND RHYTHM AWARENESS:
 The user expects precise timing. Use standard Strudel rhythm notation (e.g. "*4", "/2", "[a b]", "c(3,8)") to ensure no sync errors.
 Avoid complex polyrhythms unless explicitly requested.
-Listen to the spectral centroid: if it's too high (>3000Hz), the sound might be harsh/distorted.
-If low energy is high (>100), the bass might be muddy. Ensure frequency separation between Bass and Kick.
+Consider the spectral distribution together with the arrangement; a level or centroid alone does not determine sound quality. Keep kick and bass distinct.
 
 If the user mentions desync, clashing, or balance issues, analyze these values to understand the frequency distribution.`;
         }

@@ -63,7 +63,7 @@ function checkDrumProfile(
   hasOnsets: boolean,
 ): DrumCheckResult {
   if (!profile) {
-    return { matches: true, reason: 'No frequency profile available (stub mode).' };
+    return { matches: true, reason: 'No measured frequency profile available.' };
   }
 
   switch (expectedRole) {
@@ -133,17 +133,23 @@ export function compareExpectedVsDetectedAudio(
     detectedNotes: audio.detectedNotes,
     scale: parsed.scale,
     instrument: null,
+    audioStatus: audio.captured ? 'measured' : 'unavailable',
     frequencyProfile: audio.frequencyProfile,
   };
 
-  // If audio was not captured (stub mode), reduce confidence but don't fail
+  // Syntax validation still applies when the browser has not rendered PCM.
   if (!audio.captured) {
     warnings.push({
-      type: 'stub_mode',
-      message: 'Audio validation is in stub mode — real audio was not captured. Set ENABLE_AUDIO_VALIDATION=true to enable.',
+      type: 'audio_unavailable',
+      message: 'Audio measurement is unavailable. Capture the browser preview to measure playback.',
     });
     confidence = 0.75;
     return { valid: true, confidence, errors, warnings, analysis };
+  }
+
+  if (audio.frequencyProfile?.rms === 0 && (parsed.hasPitchedPattern || parsed.hasSamplePattern)) {
+    errors.push({ type: 'audio_mismatch', message: 'The measured preview is silent.' });
+    return { valid: false, confidence: 0.4, errors, warnings, analysis };
   }
 
   // ── Determine instrument being validated ──────────────────────────────────

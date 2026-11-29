@@ -10,6 +10,7 @@
  */
 
 import type { ParsedStrudelIntent, CorrectionReport, ValidationWarning } from '../types';
+import { isStudioSoundId, STUDIO_SOUNDS } from '@/lib/audio/studioSoundCatalog';
 
 // ─── Sample Bank Registry ─────────────────────────────────────────────────────
 
@@ -99,6 +100,18 @@ const SAMPLE_BANKS: Record<string, BankDefinition> = {
       snare: 4,
       hat: 4,
       hihat: 4,
+      crash: 4,
+      cr: 4,
+      cymbal: 4,
+      ride: 4,
+      rd: 4,
+      tom: 4,
+      cb: 4,
+      cowbell: 4,
+      clave: 4,
+      perc: 4,
+      shaker: 4,
+      tamb: 4,
       // Pitched synth waveforms (always available)
       sine: 999,
       square: 999,
@@ -109,6 +122,7 @@ const SAMPLE_BANKS: Record<string, BankDefinition> = {
       piano: 1,
       // Misc
       pink: 999,
+      white: 999,
     },
   },
 };
@@ -119,10 +133,12 @@ const GLOBAL_SAMPLE_TOKENS = new Set([
   ...Object.keys(SAMPLE_BANKS.default.samples),
   // Also accept fully qualified bank_token patterns like RolandTR909_bd
   'RolandTR909_bd', 'RolandTR909_sd', 'RolandTR909_hh', 'RolandTR909_oh',
-  'RolandTR909_cp', 'RolandTR909_rd', 'RolandTR909_rim',
+  'RolandTR909_cp', 'RolandTR909_rd', 'RolandTR909_rim', 'RolandTR909_perc',
   'RolandTR808_bd', 'RolandTR808_sd', 'RolandTR808_hh', 'RolandTR808_oh',
   'RolandTR808_cp', 'RolandTR808_mt', 'RolandTR808_lt', 'RolandTR808_ht',
-  'RolandTR808_cb', 'RolandTR808_clap',
+  'RolandTR808_cb', 'RolandTR808_clap', 'RolandTR808_clave',
+  // Drum and cymbal tokens
+  'crash', 'cr', 'cymbal', 'ride', 'rd', 'tom', 'cb', 'cowbell', 'clave', 'perc', 'shaker', 'tamb',
   // Pitched instrument names used in s() — always valid
   'cello', 'piano', 'guitar', 'violin', 'bass', 'lead', 'pad', 'synth',
   'flute', 'trumpet', 'organ', 'harp', 'strings',
@@ -146,6 +162,8 @@ const GLOBAL_SAMPLE_TOKENS = new Set([
  */
 function resolveSlotCount(token: string, bankName: string | null): number | null {
   const lower = token.toLowerCase();
+  const base = lower.split(':')[0];
+  if (isStudioSoundId(base)) return STUDIO_SOUNDS[base].variants;
 
   // Handle fully qualified tokens: RolandTR909_bd → use bank definition
   const prefixMatch = token.match(/^(Roland(?:TR909|TR808))_(.+)$/i);
@@ -202,6 +220,13 @@ export function validateSampleMap(parsed: ParsedStrudelIntent): SampleMapValidat
 
   // ── 2. Validate sample tokens ─────────────────────────────────────────────
   for (const sound of parsed.sounds) {
+    const [base, variant] = sound.split(':');
+    if (isStudioSoundId(base)) {
+      if (variant !== undefined && (!/^\d+$/.test(variant) || Number(variant) >= STUDIO_SOUNDS[base].variants)) {
+        errors.push({ type: 'sample_not_found', message: `Sample variant "${sound}" is outside the recorded bank.` });
+      }
+      continue;
+    }
     // Skip waveform names (they are always valid as s() arguments)
     if (/^(sine|square|triangle|sawtooth|supersaw|piano|pink)$/i.test(sound)) {
       continue;

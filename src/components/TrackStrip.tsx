@@ -1,15 +1,26 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { InstrumentType, TrackState } from '@/types/sonic';
+import { readStudioStemLevel } from '@/lib/audio/studioMeter';
 
 interface TrackStripProps {
     track: TrackState;
     onMute: (id: InstrumentType) => void;
     onSolo: (id: InstrumentType) => void;
     onVolumeChange: (id: InstrumentType, val: number) => void;
-    onTrackFx?: (id: InstrumentType, type: 'lpf' | 'reverb' | 'delay' | 'speed' | 'pitch', val: number) => void;
+    onTrackFx?: (id: InstrumentType, type: keyof NonNullable<TrackState['fx']>, val: number) => void;
 }
 
 export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }: TrackStripProps) {
+    const meter = useRef<HTMLOutputElement>(null);
+    useEffect(() => {
+        const update = () => {
+            const level = readStudioStemLevel(track.id);
+            if (meter.current) meter.current.textContent = level ? `${level.peakDbfs.toFixed(1)} dBFS` : '— dBFS';
+        };
+        update();
+        const timer = window.setInterval(update, 100);
+        return () => window.clearInterval(timer);
+    }, [track.id]);
     const trackThemes: Record<InstrumentType, { dot: string; text: string; accent: string; rail: string }> = {
         drums: { dot: 'bg-cyan-300', text: 'text-cyan-200', accent: 'accent-cyan-300', rail: 'bg-cyan-300/10' },
         bass: { dot: 'bg-violet-300', text: 'text-violet-200', accent: 'accent-violet-300', rail: 'bg-violet-300/10' },
@@ -29,6 +40,7 @@ export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }:
                 </span>
                 <div className={`h-2 w-2 rounded-full ${track.muted ? 'bg-slate-700' : theme.dot}`} />
             </div>
+            <output ref={meter} className="mb-2 block text-[10px] tabular-nums text-slate-400" title="Post-effects sample peak">— dBFS</output>
 
             <div className="mb-3 grid grid-cols-2 gap-1.5">
                 <button
@@ -78,7 +90,7 @@ export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }:
                         value={track.fx?.lpf || 0}
                         onChange={(e) => onTrackFx?.(track.id, 'lpf', parseFloat(e.target.value))}
                         className={commonSliderClass}
-                        title={`Low Pass: ${((track.fx?.lpf || 0) * 100).toFixed(0)}%`}
+                        title={`Low pass: ${Math.round(20000 - (track.fx?.lpf || 0) * 19500)} Hz`}
                     />
                 </div>
 
@@ -108,6 +120,13 @@ export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }:
                         className={commonSliderClass}
                         title={`Delay: ${((track.fx?.delay || 0) * 100).toFixed(0)}%`}
                     />
+                </div>
+
+                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
+                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Drive</span>
+                    <input type="range" min="0" max="1" step="0.05" value={track.fx?.distortion ?? 0}
+                        aria-label={`${track.name} drive`} title="Drive (zero bypasses)"
+                        onChange={(e) => onTrackFx?.(track.id, 'distortion', Number(e.target.value))} className={commonSliderClass} />
                 </div>
 
                 <div className="grid grid-cols-[32px_1fr] items-center gap-2">

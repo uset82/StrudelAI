@@ -11,6 +11,7 @@ import {
     isRepairPrompt,
 } from './genreTemplates';
 import type { MusicIntent } from './musicIntent';
+import { isStudioSoundId, STUDIO_SOUNDS, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 
 export type TrackValidationIssue = {
     trackId: InstrumentType;
@@ -34,7 +35,8 @@ const UNSUPPORTED_METHODS = [
     /\bcpm\s*\(/i,
 ];
 const UNSAFE_TIME_FACTORS = /\.(?:fast|slow)\(\s*(?!0\.5\s*\)|1\s*\)|2\s*\)|4\s*\)|8\s*\)|16\s*\))(-?\d+(?:\.\d+)?)\s*\)/i;
-const KNOWN_SAMPLE_TOKEN = /^(?:~|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|bd|sd|sn|cp|hh|oh|rim|kick|snare|clap|hat|hihat)$/i;
+const KNOWN_SAMPLE_TOKEN = /^(?:~|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat)$/i;
+const KNOWN_SYNTH_TOKEN = /^(?:sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
 
 function hasBalancedDelimiters(value: string) {
     const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' };
@@ -73,13 +75,15 @@ function sampleTokensLookKnown(value: string) {
     const sampleCalls = value.matchAll(/\bs\(\s*(['"])(.*?)\1\s*\)/gi);
     for (const call of sampleCalls) {
         const body = call[2];
-        if (/^(?:sine|square|triangle|sawtooth|supersaw|pink|piano)$/i.test(body.trim())) continue;
         const tokens = body
             .replace(/[\[\]<>(),!*?/]/g, ' ')
             .split(/\s+/)
             .filter(Boolean);
         for (const token of tokens) {
             if (/^\d+$/.test(token)) continue;
+            const [name, index] = token.split(':');
+            if (isStudioSoundId(name) && (index === undefined || (/^[0-9]+$/.test(index) && Number(index) < STUDIO_SOUNDS[name].variants))) continue;
+            if (KNOWN_SYNTH_TOKEN.test(token)) continue;
             if (!KNOWN_SAMPLE_TOKEN.test(token)) return false;
         }
     }
@@ -156,7 +160,7 @@ function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate,
         if (!trackHasPattern(tracks.drums) || !trackHasPattern(tracks.bass) || !trackHasPattern(tracks.melody)) {
             issues.push({ trackId: 'melody', reason: 'rock-family requests need drums, bass, and riff/chord melody tracks' });
         }
-        if (!includesAny(joined, [/distort\(/, /sawtooth/, /power/, /e1|e2|a1|a2|g1|g2/])) {
+        if (!includesAny(joined, [/aether_rock_guitar/, /distort\(/, /sawtooth/, /power/, /e1|e2|a1|a2|g1|g2/])) {
             issues.push({ trackId: 'melody', reason: 'rock-family output needs a guitar-like riff or power-chord texture' });
         }
         if (includesAny(joined, [/rolandtr909_bd\*4.*rolandtr909_hh\*16.*resonance\(1[0-9]/])) {
@@ -383,13 +387,20 @@ function extractMiniNotationPatterns(code: string): string[] {
 
 function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationIssue[] {
     const issues: TrackValidationIssue[] = [];
+    for (const [role, code] of Object.entries(tracks)) {
+        for (const id of studioSoundIdsInCode(code ?? '')) {
+            if (STUDIO_SOUNDS[id].role !== role) {
+                issues.push({ trackId: role as InstrumentType, reason: `${STUDIO_SOUNDS[id].label} belongs on the ${STUDIO_SOUNDS[id].role} track` });
+            }
+        }
+    }
     const drums = (tracks.drums || '').toLowerCase();
     const bass = (tracks.bass || '').toLowerCase();
     const melody = (tracks.melody || '').toLowerCase();
     const fx = (tracks.fx || '').toLowerCase();
 
     if (drums && drums !== 'silence') {
-        const hasDrumRole = /rolandtr(?:808|909)_(?:bd|sd|cp|hh|oh)|\b(?:bd|sd|sn|cp|hh|kick|snare|clap|hat)\b|\.s\(['"](?:square|pink)['"]\)/i.test(drums);
+        const hasDrumRole = /aether_rock_(?:kick|snare|hat)|rolandtr(?:808|909)_(?:bd|sd|cp|hh|oh)|\b(?:bd|sd|sn|cp|hh|kick|snare|clap|hat)\b|\.s\(['"](?:square|pink)['"]\)/i.test(drums);
         const tonalSynthDrums = /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[a-g][^>]*[a-g]|[a-g][4-7]/i.test(drums);
         if (!hasDrumRole || tonalSynthDrums) {
             issues.push({ trackId: 'drums', reason: 'drums track must contain kick/snare/hat roles, not tonal melodic synth material' });

@@ -3,9 +3,10 @@ import { AGENT_TOOLS, executeTool } from './tool-bridge';
 import { ContextManager } from './context-manager';
 import { SonicSessionState, ChatMessage } from '../../types/sonic';
 import { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
-import { applyTrackMapToState, buildLocalMusicAgentPipeline, toAgentUpdateResponse } from '../music-agent';
-import { isPureChatGreeting } from '../music/musicIntent';
+import { applyTrackMapToState, runMusicAgentPipeline } from '../music-agent';
+import { getMultilingualChatReply } from '../music/musicIntent';
 import { createDefaultSSNNState } from '../ssnn/engine';
+import { classifyAgentRequest, TRACK_IDS } from './requestIntent';
 
 const ACTION_KEYWORDS = [
     'play', 'stop', 'start', 'pause', 'faster', 'slower', 'tempo', 'bpm', 'speed',
@@ -26,15 +27,6 @@ function requiresToolCall(text: string) {
 
 function cloneState(state: SonicSessionState): SonicSessionState {
     return JSON.parse(JSON.stringify(state));
-}
-
-function shouldUseSharedMusicPipeline(text: string) {
-    const lowered = text.toLowerCase();
-    if (/^(stop|pause|silence)\b/.test(lowered)) return false;
-    if (/\b(mute|unmute|solo|delete|clear|louder|quieter|volume|balance|reverb|delay|low[ -]?pass|filter|pitch|playback)\b/.test(lowered)) return false;
-    if (/\b(ssnn|spiking|neural|neuron|bernoulli|sweight|spec\s*listen|spike\s*q|wet\s*dry)\b/.test(lowered)) return false;
-    if (/^(drums|bass|melody|fx|voice)\s*:/i.test(text)) return false;
-    return /\b(play|make|create|generate|give|music|song|loop|beat|drums?|bass|melody|lead|riff|guitar|groove|rock|punk|metal|funk|jazz|hip\s*hop|hip-hop|hiphop|rap(?:per)?|boom\s*bap|trap|eminem|eminen|slim\s+shady|house|techno|ambient|dnb|drum\s*(?:and|&)\s*bass|reggae|latin|trance|acid|minimal|horrible|harsh|muddy|human|humanize|clean|less\s+even|not\s+even)\b/i.test(text);
 }
 
 /**
@@ -72,31 +64,38 @@ function normalizePattern(trackId: keyof SonicSessionState['tracks'], pattern: s
     return `expr:note(m("${escaped}")).s("${synth[trackId]}")`;
 }
 
-export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { changed: boolean; newState: SonicSessionState; response: string } {
-    const lowered = text.toLowerCase();
+export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { changed: boolean; newState: SonicSessionState; response: string; messageOnly?: boolean } {
+    const lowered = text.trim().toLowerCase();
     const newState = cloneState(state);
     let changed = false;
 
     const includesAll = (words: string[]) => words.every((w) => lowered.includes(w));
-    const currentCode = Object.values(state.tracks)
-        .map((track) => track.pattern)
-        .filter(Boolean)
-        .join('\n');
-
     const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
     const ensureSsnn = () => {
         if (!newState.ssnn) newState.ssnn = createDefaultSSNNState();
         return newState.ssnn;
     };
 
+    const directCodeMatch = text.trim().match(/^(?:set\s+(?:the\s+)?)?(drums|bass|melody|voice|fx)\s*(?::\s*|\s+to\s+)([\s\S]+)$/i);
+    if (directCodeMatch) {
+        const trackId = directCodeMatch[1].toLowerCase() as keyof SonicSessionState['tracks'];
+        const pattern = directCodeMatch[2].trim();
+        if (pattern && newState.tracks[trackId]) {
+            newState.tracks[trackId].pattern = normalizePattern(trackId, pattern);
+            newState.tracks[trackId].muted = false;
+            newState.isPlaying = true;
+            return { changed: true, newState, response: `Updated the ${trackId} pattern.` };
+        }
+    }
+
     // Mixer/control commands must run before prompt-to-music generation. These
     // mutations are returned to the client as a state patch by /api/agent.
     const mixerTrackAliases: Array<{ pattern: RegExp; id: keyof SonicSessionState['tracks'] }> = [
         { pattern: /\bdrums?\b|\bpercussion\b/, id: 'drums' },
         { pattern: /\bbass(?:line)?\b|\bsub\b/, id: 'bass' },
-        { pattern: /\bmelody\b|\blead\b/, id: 'melody' },
+        { pattern: /\b(?:melody|lead|guitar|guitarra)\b/, id: 'melody' },
         { pattern: /\bvoice\b|\bvocal(?:s)?\b/, id: 'voice' },
-        { pattern: /\bfx\b|\beffects?\b/, id: 'fx' },
+        { pattern: /\b(?:fx|effects?\s+track)\b/, id: 'fx' },
     ];
     const mentionedTracks = mixerTrackAliases.filter(({ pattern }) => pattern.test(lowered)).map(({ id }) => id);
     const targetTracks = mentionedTracks.length > 0
@@ -123,7 +122,8 @@ export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { ch
         return { changed, newState, response: 'Balanced the mixer with headroom for drums and bass and lower supporting melody, voice, and FX levels.' };
     }
 
-    if (targetTracks.length > 0 && (/\b(volume|level|gain|louder|quieter|turn\s+up|turn\s+down)\b/.test(lowered))) {
+    if (targetTracks.length > 0 && (/\b(volume|level|gain|louder|quieter|turn\s+up|turn\s+down)\b/.test(lowered))
+        && !/\b(distortion|distort|drive|reverb|delay|filter|low[ -]?pass|lpf)\b/.test(lowered)) {
         targetTracks.forEach((id) => {
             const current = Number.isFinite(newState.tracks[id].volume) ? newState.tracks[id].volume : 1;
             newState.tracks[id].volume = normalizedLevel ?? clamp(current + (/\b(quieter|lower|turn\s+down|reduce)\b/.test(lowered) ? -0.15 : 0.15), 0, 1.5);
@@ -142,15 +142,42 @@ export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { ch
         return { changed, newState, response: disableSolo ? 'Cleared track soloing.' : `Soloed ${targetTracks.join(', ')}.` };
     }
 
-    const fxMatch = lowered.match(/\b(reverb|delay|low[ -]?pass|lpf|speed|pitch)\b/);
-    if (targetTracks.length > 0 && fxMatch) {
-        const fxKey = fxMatch[1].startsWith('low') || fxMatch[1] === 'lpf' ? 'lpf' : fxMatch[1] as 'reverb' | 'delay' | 'speed' | 'pitch';
-        const value = normalizedLevel ?? (/\b(?:off|remove|disable|no)\b/.test(lowered) ? 0 : 0.5);
-        targetTracks.forEach((id) => {
-            newState.tracks[id].fx = { ...(newState.tracks[id].fx || {}), [fxKey]: clamp(value, 0, 1) };
+    const mute = lowered.match(/^(?:please\s+)?(unmute|mute|silence)\b/);
+    if (mute && targetTracks.length > 0) {
+        targetTracks.forEach(id => { newState.tracks[id].muted = mute[1] !== 'unmute'; });
+        return { changed: true, newState, response: `${mute[1] === 'unmute' ? 'Unmuted' : 'Muted'} ${targetTracks.join(', ')}.` };
+    }
+
+    const fxMatch = lowered.match(/\b(reverb|delay|filter|low[ -]?pass|lpf|speed|pitch|distortion|distort(?:ed)?|overdrive|drive)\b/);
+    const editingFx = /\b(?:add|set|more|less|lower|raise|increase|decrease|remove|disable|enable|off|bypass|turn)\b/.test(lowered)
+        || /^\s*(?:reverb|delay|distortion|overdrive|filter)\s+(?:on|for)\b/.test(lowered);
+    if (targetTracks.length > 0 && fxMatch && editingFx) {
+        const fxKey = /^(?:low|lpf|filter)/.test(fxMatch[1]) ? 'lpf'
+            : /^(?:distort|drive|overdrive)/.test(fxMatch[1]) ? 'distortion'
+            : fxMatch[1] as 'reverb' | 'delay' | 'speed' | 'pitch';
+        const addressedGuitar = /\b(?:guitar|guitarra)\b/.test(lowered);
+        if (addressedGuitar && (
+            !newState.tracks.melody.pattern
+            || !/guitar|rock|punk|metal/i.test(`${newState.tracks.melody.pattern} ${newState.trackDescription || ''}`)
+        )) {
+            return {
+                changed: true, newState, messageOnly: true,
+                response: 'There is no guitar part in this session. Create a rock track or select a different track to edit.',
+            };
+        }
+        const disable = /\b(?:off|remove|disable|bypass|no|dry)\b/.test(lowered);
+        const direction = /\b(?:less|lower|decrease|down)\b/.test(lowered) ? -1
+            : /\b(?:more|raise|increase|up)\b/.test(lowered) ? 1 : 0;
+        const smallAmount = /\b(?:little|subtle|slight(?:ly)?)\b/.test(lowered);
+        const effectTracks = addressedGuitar ? ['melody'] as const : targetTracks;
+        effectTracks.forEach((id) => {
+            const previous = newState.tracks[id].fx?.[fxKey] ?? 0;
+            const step = smallAmount || fxKey === 'distortion' ? 0.1 : 0.2;
+            const value = disable ? 0 : normalizedLevel ?? (direction ? previous + direction * step : smallAmount || fxKey === 'distortion' ? 0.15 : 0.5);
+            newState.tracks[id].fx = { ...newState.tracks[id].fx, [fxKey]: clamp(value, 0, 1) };
         });
         changed = true;
-        return { changed, newState, response: `Updated ${fxKey} on ${targetTracks.join(', ')}.` };
+        return { changed, newState, response: `Updated ${fxKey} on ${addressedGuitar ? 'the guitar' : targetTracks.join(', ')}.` };
     }
 
     // General SSNN controls. This deterministic parser makes the web chat path
@@ -321,21 +348,6 @@ export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { ch
         };
     }
 
-    if (shouldUseSharedMusicPipeline(text)) {
-        const local = buildLocalMusicAgentPipeline({
-            prompt: text,
-            currentCode,
-            currentState: state,
-            enableOpenRouter: false,
-        });
-        const response = toAgentUpdateResponse(local);
-        return {
-            changed: true,
-            newState: applyTrackMapToState(response, newState),
-            response: response.type === 'update_tracks' ? (response.thought || '') : response.message,
-        };
-    }
-
     // Clear/delete commands wipe patterns and stop
     if ((/\b(delete|clear)\b/.test(lowered) && /\b(code|song|everything|all)\b/.test(lowered)) || includesAll(['delete', 'code'])) {
         Object.values(newState.tracks).forEach((t) => {
@@ -351,140 +363,22 @@ export function tryRuleBasedUpdate(text: string, state: SonicSessionState): { ch
         };
     }
 
-    // Direct Code Injection: "track: pattern"
-    // Regex matches: (drums|bass|melody|fx) : (anything)
-    const directCodeMatch = text.match(/^(drums|bass|melody|voice|fx)\s*:\s*(.+)$/i);
-    if (directCodeMatch) {
-        const trackId = directCodeMatch[1].toLowerCase() as keyof SonicSessionState['tracks'];
-        const pattern = directCodeMatch[2].trim();
-
-        if (newState.tracks[trackId]) {
-            // Normalize the pattern to use synthetic sounds
-            newState.tracks[trackId].pattern = normalizePattern(trackId, pattern);
-            newState.tracks[trackId].muted = false;
-            newState.isPlaying = true; // Auto-play on code change
-            changed = true;
-            return {
-                changed,
-                newState,
-                response: `Updated ${trackId} pattern to: ${pattern}`
-            };
-        }
+    const tempo = lowered.match(/^(?:(?:set|change|adjust)\s+(?:the\s+)?)?(?:(?:tempo|bpm)\s*(?:to|=|:)?\s*)?(\d{2,3})(?:\s*bpm)?[.!]?$/);
+    const tempoChange = lowered.match(/^(?:make\s+it\s+)?(faster|slower|speed\s+up|slow\s+down)[.!?]?$/);
+    const relativeTempo = lowered.match(/^(increase|decrease|raise|lower)\s+(?:the\s+)?(?:tempo|bpm)[.!?]?$/);
+    if ((tempo && /\b(?:bpm|tempo)\b/.test(lowered)) || tempoChange || relativeTempo) {
+        const step = /slow|decrease|lower/.test(tempoChange?.[1] ?? relativeTempo?.[1] ?? '') ? -10 : 10;
+        newState.bpm = clamp(tempo ? Number(tempo[1]) : newState.bpm + step, 40, 240);
+        return { changed: true, newState, response: `Tempo set to ${newState.bpm} BPM.` };
     }
 
-    const bpmMatch = lowered.match(/(\d{2,3})\s*bpm/);
-    const tempoMatch = lowered.match(/tempo\s*(?:to)?\s*(\d{2,3})/);
-
-    if (bpmMatch || tempoMatch) {
-        const bpm = parseInt(bpmMatch?.[1] || tempoMatch?.[1] || '', 10);
-        if (!isNaN(bpm)) {
-            newState.bpm = bpm;
-            newState.isPlaying = true;
-            changed = true;
-        }
-    } else if (lowered.includes('faster') || lowered.includes('fast')) {
-        newState.bpm = Math.min((newState.bpm || 120) + 10, 220);
-        newState.isPlaying = true;
-        changed = true;
-    } else if (lowered.includes('slower')) {
-        newState.bpm = Math.max((newState.bpm || 120) - 10, 60);
-        newState.isPlaying = true;
-        changed = true;
+    const playback = lowered.match(/^(?:please\s+)?(play|start|resume|pause|stop)(?:\s+(?:the\s+)?(?:playback|music|track|transport))?[.!?]?$/);
+    if (playback) {
+        newState.isPlaying = !/^(stop|pause)$/.test(playback[1]);
+        return { changed: true, newState, response: newState.isPlaying ? 'Playback started.' : 'Playback stopped.' };
     }
 
-    const setPattern = (trackId: keyof SonicSessionState['tracks'], pattern: string) => {
-        newState.tracks[trackId].pattern = normalizePattern(trackId, pattern);
-        newState.tracks[trackId].muted = false;
-        newState.isPlaying = true;
-        changed = true;
-    };
-
-    const trackKeys: Array<{ key: string; id: keyof SonicSessionState['tracks'] }> = [
-        { key: 'drum', id: 'drums' },
-        { key: 'bass', id: 'bass' },
-        { key: 'melody', id: 'melody' },
-        { key: 'lead', id: 'melody' },
-        { key: 'fx', id: 'fx' },
-        { key: 'voice', id: 'voice' },
-        { key: 'vocal', id: 'voice' },
-    ];
-
-    for (const { key, id } of trackKeys) {
-        const idx = lowered.indexOf(`${key}s to`);
-        if (idx !== -1) {
-            const slice = text.slice(idx).split('to')[1];
-            if (slice) {
-                const pat = slice.replace(/["“”]/g, '').trim();
-                if (pat.length > 0) {
-                    setPattern(id, pat);
-                    break;
-                }
-            }
-        }
-    }
-
-    // Genre/intent shortcuts
-    if (lowered.includes('techno')) {
-        newState.bpm = Math.max(newState.bpm || 130, 130);
-        setPattern('drums', 'expr:stack(s("RolandTR909_bd*4"), s("~ RolandTR909_cp ~ RolandTR909_cp"), s("RolandTR909_hh*16").gain(0.35))');
-    }
-    if (lowered.includes('lofi')) {
-        newState.bpm = 85;
-        setPattern('drums', 'expr:note(m("c3 ~ ~ c3 ~")).s("square").slow(2)');
-        setPattern('bass', 'expr:note(m("c2 ~ c2 ~")).s("triangle").sustain(0.3)');
-    }
-    if (lowered.includes('bassline') || lowered.includes('add bass') || lowered.includes('dark bass')) {
-        setPattern('bass', 'expr:note(m("c2 ~ c2 ~")).s("triangle").gain(0.6)');
-    }
-    if (lowered.includes('melody')) {
-        setPattern('melody', 'expr:note(m("c4 e4 g4 b4")).s("sawtooth").slow(2).gain(0.6)');
-    }
-
-    const mutePairs: Array<{ phrase: string; id: keyof SonicSessionState['tracks']; value: boolean }> = [
-        { phrase: 'mute drums', id: 'drums', value: true },
-        { phrase: 'unmute drums', id: 'drums', value: false },
-        { phrase: 'mute bass', id: 'bass', value: true },
-        { phrase: 'unmute bass', id: 'bass', value: false },
-        { phrase: 'mute melody', id: 'melody', value: true },
-        { phrase: 'unmute melody', id: 'melody', value: false },
-        { phrase: 'mute fx', id: 'fx', value: true },
-        { phrase: 'unmute fx', id: 'fx', value: false },
-        { phrase: 'mute voice', id: 'voice', value: true },
-        { phrase: 'unmute voice', id: 'voice', value: false },
-        { phrase: 'mute vocals', id: 'voice', value: true },
-        { phrase: 'unmute vocals', id: 'voice', value: false },
-    ];
-
-    for (const m of mutePairs) {
-        if (lowered.includes(m.phrase)) {
-            newState.tracks[m.id].muted = m.value;
-            changed = true;
-        }
-    }
-
-    // Simple "low code" / "bass" fallback to seed a bass pattern
-    if (includesAll(['low', 'code']) || lowered.includes('bass code') || lowered.includes('give me bass')) {
-        setPattern('bass', 'c2 ~ g1 ~');
-        newState.isPlaying = true;
-        changed = true;
-    }
-
-    if (lowered.includes('play')) {
-        newState.isPlaying = true;
-        changed = true;
-    }
-    if (lowered.includes('stop') || lowered.includes('pause')) {
-        newState.isPlaying = false;
-        changed = true;
-    }
-
-    return {
-        changed,
-        newState,
-        response: changed
-            ? `Applied quick change: bpm=${newState.bpm}, patterns updated if specified.`
-            : 'No quick rule-based change applied.'
-    };
+    return { changed: false, newState: state, response: '' };
 }
 
 export class AgentRuntime {
@@ -508,10 +402,16 @@ export class AgentRuntime {
 
         let finalState = currentState;
 
-        // Greeting / pure chat short-circuit — do not generate music for "hi", "hello" etc.
-        if (isPureChatGreeting(userMessage)) {
+        const request = classifyAgentRequest(userMessage);
+        if (request === 'chat') {
             return {
-                response: 'Hey! What kind of music are you feeling today?',
+                response: getMultilingualChatReply(userMessage),
+                newState: finalState,
+            };
+        }
+        if (request === 'musicgen' || request === 'voice' || request === 'youtube' || request === 'direct_code') {
+            return {
+                response: 'Open the studio chat or code editor to run this request.',
                 newState: finalState,
             };
         }
@@ -523,6 +423,14 @@ export class AgentRuntime {
                 response: quick.response,
                 newState: quick.newState,
             };
+        }
+
+        if (!/\b(?:ssnn|spiking|neural|scale)\b/i.test(userMessage)) {
+            const currentCode = TRACK_IDS.map(id => finalState.tracks[id].pattern).filter(Boolean).join('\n');
+            const response = await runMusicAgentPipeline({ prompt: userMessage, currentCode, currentState: finalState });
+            return response.type === 'chat'
+                ? { response: response.message, newState: finalState }
+                : { response: response.thought, newState: applyTrackMapToState(response, finalState) };
         }
 
         try {
@@ -602,16 +510,6 @@ export class AgentRuntime {
                     const finalMessage = secondCompletion.choices[0].message;
                     this.history.push(finalMessage as unknown as ChatMessage);
                     return { response: finalMessage.content || "Action completed.", newState: finalState };
-                }
-            }
-
-            if (needsAction) {
-                const fallback = tryRuleBasedUpdate(userMessage, finalState);
-                if (fallback.changed) {
-                    return {
-                        response: fallback.response,
-                        newState: fallback.newState,
-                    };
                 }
             }
 

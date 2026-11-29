@@ -81,7 +81,8 @@ export interface TrackState {
     fx?: {
         lpf?: number;    // 0 to 1 (mapped to 200Hz - 20000Hz)
         reverb?: number; // 0 to 1 (room size)
-        delay?: number;  // 0 to 1 (feedback/mix)
+        delay?: number;  // 0 to 1 (wet mix)
+        distortion?: number; // 0 to 1 drive, zero bypasses the effect
         speed?: number;  // 0 to 1 (mapped to 0.5x - 2x)
         pitch?: number;  // 0 to 1 (mapped to -12 to +12 semitones)
     };

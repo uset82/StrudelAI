@@ -6,7 +6,7 @@ import {
     OPENROUTER_TIMEOUT_MS,
     getOpenRouterModelCandidates,
 } from '@/lib/ai/openrouter-config';
-import { buildMusicContext, routeMusicIntent, isPureChatGreeting, type MusicContext, type MusicIntent } from '@/lib/music/musicIntent';
+import { buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply, type MusicContext, type MusicIntent } from '@/lib/music/musicIntent';
 import type { SonicSessionState, InstrumentType } from '@/types/sonic';
 import type { AgentUpdateResponse, TrackMap } from '@/lib/music/genreTemplates';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
@@ -14,11 +14,13 @@ import { validateStrudelCode } from '@/agents/StrudelCodeAudioValidationAgent';
 import { GENRE_STYLE_TRAITS } from './styleTraits';
 import {
     TrackMapSchema,
+    TRACK_IDS,
     type MusicAgentPipelineResult,
 } from './types';
 import {
     buildLocalMusicAgentPipeline,
     formatAgentGrounding,
+    preservesStudioInstruments,
     toAgentUpdateResponse,
 } from './pipeline';
 import {
@@ -41,17 +43,7 @@ type MusicAgentDebugMetadata = {
 };
 
 function getFriendlyChatReply(prompt: string): string {
-    const p = prompt.toLowerCase().trim();
-    if (/^hi|hello|hey|yo/.test(p)) {
-        return "Hey! What kind of music are you feeling today?";
-    }
-    if (/good (morning|afternoon|evening)/.test(p)) {
-        return "Good one! Ready to make some tracks?";
-    }
-    if (/thanks?|thank you/.test(p)) {
-        return "You're welcome! Anything else you'd like to tweak?";
-    }
-    return "Got it. Tell me what kind of vibe or changes you're after.";
+    return getMultilingualChatReply(prompt);
 }
 
 type AgentUpdateResponseWithDebug = AgentUpdateResponse & {
@@ -175,7 +167,7 @@ function createTools(prompt: string, currentCode: string | undefined, intent: Mu
                 if (!code || code === 'silence') continue;
                 try {
                     const agentResult = await validateStrudelCode(code, {
-                        userPrompt: prompt,
+                        userPrompt: intent.targetTracks.length === 1 && intent.targetTracks[0] === trackId ? prompt : undefined,
                         enableAudioValidation: false,
                     });
                     if (!agentResult.approved) {
@@ -232,12 +224,16 @@ export async function refineWithOpenRouterAgent(params: {
     context: MusicContext;
     intent: MusicIntent;
     local: MusicAgentPipelineResult;
+    preview?: { bpm: number; tracks: TrackMap };
+    signal?: AbortSignal;
 }): Promise<AgentUpdateResponse | null> {
     if (!OPENROUTER_API_KEY) return null;
     if (params.intent.kind === 'tempo_change' || params.intent.kind === 'track_only') return null;
+    const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, OPENROUTER_TIMEOUT_MS)));
+    const signal = params.signal ? AbortSignal.any([params.signal, deadline]) : deadline;
 
     const grounding = formatAgentGrounding(params.prompt, params.local.brief, params.local.theory, params.local.sound);
-    const candidate = toAgentUpdateResponse(params.local);
+    const candidate = params.preview ?? toAgentUpdateResponse(params.local);
     const tools = createTools(params.prompt, params.currentCode, params.intent);
     const input = [
         'You are a small agent team for generating enjoyable Strudel music code.',
@@ -246,17 +242,21 @@ export async function refineWithOpenRouterAgent(params: {
         'Use examples and traits as reference material only. Do not simply copy examples unless the deterministic candidate is already the best musical answer.',
         'Avoid robotic repetition, random notes, unsupported helpers, fake genre claims, and muddy gain stacking.',
         'For rock-family requests, include realistic backbeat drums, bass, and a guitar-like riff/chord track.',
+        'When the candidate uses registered studio sounds, retain those sound IDs and vary the rhythms, notes, accents, or effects within the track.',
         'For rock and hard rock, harder means tighter rhythm, stronger backbeat, and E-minor root/fifth pairs such as E/B, G/D, and A/E; do not raise guitar distortion above 0.18.',
         'Do not add silent placeholder tracks such as s("~").gain(0) or note(m("c4")).gain(0); use null instead.',
         'Before final JSON, use validate_tracks when you change any track.',
+        'MULTILINGUAL AWARENESS: If the user prompt is in Spanish or another language, understand the musical requests and write the "thought" explanation in that same language.',
         'CRITICAL FOR ARTIST/GENRE/CONCEPT: Respect explicit artist references (e.g. tiesto) or abstract concepts (e.g. UFO communication) from the user request and grounding. Produce DISTINCT output matching the requested style (trance arps for tiesto, ethereal pads/FX for ufo) rather than falling back to generic C-minor balanced beat unless user literally asked for generic.',
         grounding,
-        `Current deterministic candidate:\n${JSON.stringify(candidate)}`,
+        params.preview ? 'Compose one alternate take of this exact preview. Keep its BPM, active tracks and instrument choices. Make an audible musical change.' : '',
+        `Current candidate:\n${JSON.stringify(candidate)}`,
         `User request: ${params.prompt}`,
-    ].join('\n\n');
+    ].filter(Boolean).join('\n\n');
 
     let lastError: unknown;
     for (const model of getOpenRouterModelCandidates()) {
+        if (signal.aborted) return null;
         try {
             const result = callModel(agentClient, {
                 model,
@@ -266,8 +266,9 @@ export async function refineWithOpenRouterAgent(params: {
                 maxOutputTokens: 1400,
                 stopWhen: [stepCountIs(3), maxCost(0.04)],
                 allowFinalResponse: 'Return the final validated JSON response now.',
-            });
+            }, { signal, retries: { strategy: 'none' } });
             const text = await result.getText();
+            if (signal.aborted) return null;
             let parsed: z.infer<typeof AgentResponseSchema> | null = null;
             let tracks: TrackMap | null = null;
             let bpm = params.intent.nextBpm || params.context.currentBpm || 120;
@@ -301,7 +302,7 @@ export async function refineWithOpenRouterAgent(params: {
                 tracks = mergedTracks;
                 bpm = parsed.bpm;
                 thought = parsed.thought;
-            } else {
+            } else if (!params.preview) {
                 // JSON parsing failed or wasn't in the correct format. Let's try raw code extraction fallback.
                 const rawCode = extractCodeFromMarkdown(text);
                 if (rawCode) {
@@ -327,6 +328,8 @@ export async function refineWithOpenRouterAgent(params: {
                 continue;
             }
 
+            for (const id of params.intent.preserveTracks) tracks[id] = params.context.tracks[id];
+            if (!preservesStudioInstruments(candidate.tracks, tracks)) continue;
             const validation = validateGeneratedTracks(tracks, params.prompt, params.currentCode, params.intent);
             if (!validation.valid) {
                 console.warn('[MusicAgent] OpenRouter refinement rejected by legacy validation:', validation.issues);
@@ -335,12 +338,12 @@ export async function refineWithOpenRouterAgent(params: {
 
             // Run agent validation and patch if needed
             let approved = true;
-            for (const trackId of ['drums', 'bass', 'melody', 'voice', 'fx'] as const) {
+            for (const trackId of TRACK_IDS) {
                 const trackCode = tracks[trackId];
                 if (!trackCode || trackCode === 'silence') continue;
                 try {
                     const agentResult = await validateStrudelCode(trackCode, {
-                        userPrompt: params.prompt,
+                        userPrompt: params.intent.targetTracks.length === 1 && params.intent.targetTracks[0] === trackId ? params.prompt : undefined,
                         enableAudioValidation: false,
                     });
                     if (!agentResult.approved) {
@@ -355,6 +358,7 @@ export async function refineWithOpenRouterAgent(params: {
                     }
                 } catch (err) {
                     console.warn(`[ValidationAgent] Error validating track "${trackId}" in OpenRouter flow:`, err);
+                    approved = false;
                 }
             }
 
@@ -362,15 +366,21 @@ export async function refineWithOpenRouterAgent(params: {
                 continue;
             }
 
-            return applyIntentClears({
+            const refined = applyIntentClears({
                 type: 'update_tracks',
                 thought: thought || parsed?.thought || '',
-                bpm,
+                bpm: params.preview?.bpm ?? bpm,
                 tracks,
             }, params.intent);
+            if (signal.aborted) return null;
+            if (params.preview && !isGenuineVariation(params.preview.tracks, refined.tracks)) continue;
+            if (!preservesStudioInstruments(candidate.tracks, refined.tracks)
+                || !validateGeneratedTracks(refined.tracks, params.prompt, params.currentCode, params.intent).valid) continue;
+            return refined;
         } catch (err) {
+            if (signal.aborted) return null;
             lastError = err;
-            console.warn(`[MusicAgent] OpenRouter agent failed (${model})`, err);
+            console.warn(`[MusicAgent] OpenRouter agent failed (${model}).`);
         }
     }
 
@@ -381,6 +391,37 @@ export async function refineWithOpenRouterAgent(params: {
     return null;
 }
 
+function comparisonPattern(value: string | null) {
+    const compact = value?.replace(/^expr:\s*/i, '').replace(/\s+/g, '').replace(/['`]/g, '"') ?? '';
+    return compact === 'silence' ? '' : compact;
+}
+
+export function isGenuineVariation(preview: TrackMap, variation: TrackMap): boolean {
+    const pairs = TRACK_IDS.map(id => [comparisonPattern(preview[id]), comparisonPattern(variation[id])]);
+    return pairs.every(([before, after]) => Boolean(before) === Boolean(after))
+        && pairs.some(([before, after]) => before !== after)
+        && preservesStudioInstruments(preview, variation);
+}
+
+export async function runMusicAgentVariation(params: {
+    prompt: string;
+    currentCode?: string | null;
+    currentState?: Partial<SonicSessionState> | null;
+    context: MusicContext;
+    intent: MusicIntent;
+    preview: { bpm: number; tracks: TrackMap };
+    signal?: AbortSignal;
+}): Promise<AgentUpdateResponse | null> {
+    if (!OPENROUTER_API_KEY || params.signal?.aborted || params.intent.kind !== 'create_full_style') return null;
+    if (!validateGeneratedTracks(params.preview.tracks, params.prompt, params.currentCode ?? undefined, params.intent).valid) return null;
+    const local = buildLocalMusicAgentPipeline({ ...params, enableOpenRouter: false });
+    return refineWithOpenRouterAgent({
+        ...params,
+        currentCode: params.currentCode || undefined,
+        local,
+    });
+}
+
 export async function runMusicAgentPipeline(params: {
     prompt: string;
     currentCode?: string | null;
@@ -389,12 +430,13 @@ export async function runMusicAgentPipeline(params: {
     intent?: MusicIntent;
     enableOpenRouter?: boolean;
     includeDebug?: boolean;
+    signal?: AbortSignal;
 }): Promise<AgentUpdateResponseWithDebug> {
     const context = params.context || buildMusicContext({ currentState: params.currentState, currentCode: params.currentCode });
     const intent = params.intent || routeMusicIntent(params.prompt, context);
 
     // Early exit for pure chat/greetings — do not force music generation
-    if (isPureChatGreeting(params.prompt)) {
+    if (!params.intent && isPureChatGreeting(params.prompt)) {
         const reply = getFriendlyChatReply(params.prompt);
         // Return a chat-shaped response (UI handles type: 'chat' and ignores extra music fields)
         return { type: 'chat', message: reply } as AgentUpdateResponseWithDebug;
@@ -415,6 +457,7 @@ export async function runMusicAgentPipeline(params: {
             context,
             intent,
             local,
+            signal: params.signal,
         });
 
         if (refined) {
@@ -433,7 +476,7 @@ export async function runMusicAgentPipeline(params: {
         if (!trackCode || trackCode === 'silence') continue;
         try {
             const agentResult = await validateStrudelCode(trackCode, {
-                userPrompt: params.prompt,
+                userPrompt: intent.targetTracks.length === 1 && intent.targetTracks[0] === trackId ? params.prompt : undefined,
                 enableAudioValidation: false,
             });
             if (!agentResult.approved) {
@@ -455,7 +498,7 @@ export async function runMusicAgentPipeline(params: {
     }
 
     const finalValidation = validateGeneratedTracks(finalResponse.tracks, params.prompt, params.currentCode || undefined, intent);
-    if (!finalValidation.valid) {
+    if (!finalValidation.valid || !preservesStudioInstruments(localResponse.tracks, finalResponse.tracks)) {
         console.warn('[MusicAgent] Final response rejected by legacy validation; returning local pipeline output:', finalValidation.issues);
         finalResponse = applyIntentClears(localResponse, intent);
         finalSource = local.source;

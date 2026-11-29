@@ -41,6 +41,10 @@ This file is the source of truth for the implementation pass.
 
 Use this table during manual listening passes after automated tests pass.
 
+Browser engine baseline for the current revision: `rock` used TR909-labelled oscillator/noise aliases, sawtooth bass, and saw/square guitar. `make a dark electronic beat` resolved to a drum-only loop with the bass, melody and FX explicitly cleared. `add a little distortion to the guitar` could replace the arrangement. The tests now target recorded instrument IDs, real signal capture, a scoped FX edit, and a full electronic beat. Subjective comparison needs level-matched eight-bar masters and stems, with independent ratings of realism, groove, and harshness.
+
+Run `node tools/test-studio-audio-browser.mjs http://localhost:3000` against the local dev server to capture playback and baseline pattern fixtures through the same audio graph. It writes stereo WAV masters and stems, matched listening copies, and `measurements.json` to the output directory it prints. `AETHER_QA_FAST=1` uses shorter captures and checks retry after a simulated failed sample download. For auditioning individual recorded instruments in the dev studio, open `/?audioQA=1`, initialize audio, then run `await window.aetherAudioQA.audition('aether_rock_guitar')` in the browser console. See the sample-bank catalog for the other IDs.
+
 | Prompt | Expected Traits | Generated Code Summary | Genre Match | Listenability | Issues | Pass/Fail |
 | --- | --- | --- | --- | --- | --- | --- |
 | play some rock | Backbeat, bass, guitar-like riff, controlled distortion | TBD | TBD | TBD | TBD | TBD |

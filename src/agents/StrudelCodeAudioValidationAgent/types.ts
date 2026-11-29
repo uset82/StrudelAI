@@ -3,6 +3,8 @@
  * All TypeScript interfaces used across the agent's skills.
  */
 
+import type { PcmCapture } from '@/lib/audio/pcmMeasurement';
+
 // ─── Parsed Intent ─────────────────────────────────────────────────────────────
 
 /**
@@ -67,11 +69,14 @@ export interface ValidationWarning {
 // ─── Audio Analysis ────────────────────────────────────────────────────────────
 
 /**
- * Frequency profile derived from Meyda audio feature extraction.
+ * Frequency profile measured from preview PCM.
  */
 export interface FrequencyProfile {
-  /** RMS loudness, 0–1 */
+  /** Linear RMS amplitude */
   rms: number;
+  rmsDbfs?: number;
+  peakDbfs?: number;
+  peakFrequencyHz?: number | null;
   /** Spectral centroid (Hz) */
   spectralCentroid: number;
   /** Ratio of bass-band energy (< 250 Hz), 0–1 */
@@ -88,13 +93,13 @@ export interface FrequencyProfile {
  * Result from audio rendering and feature extraction.
  */
 export interface AudioAnalysisResult {
-  /** Whether audio was actually captured (false = stub mode) */
+  /** Whether the caller supplied captured PCM */
   captured: boolean;
   /** Notes detected by pitch detection (pitchfinder / basic-pitch) */
   detectedNotes: string[];
   /** Fundamental frequency in Hz (for monophonic detection) */
   fundamentalHz: number | null;
-  /** Frequency profile from Meyda */
+  /** Frequency profile from the captured audio */
   frequencyProfile: FrequencyProfile | null;
   /** Whether onsets were detected (transient present) */
   hasOnsets: boolean;
@@ -112,6 +117,7 @@ export interface ValidationAnalysis {
   detectedNotes: string[];
   scale: string | null;
   instrument: string | null;
+  audioStatus?: 'measured' | 'unavailable';
   frequencyProfile?: FrequencyProfile | null;
 }
 
@@ -186,6 +192,8 @@ export interface ValidationContext {
   targetKey?: string;
   /** Whether to run audio rendering & analysis (requires Web Audio) */
   enableAudioValidation?: boolean;
+  /** PCM from this candidate's isolated browser preview */
+  audioPreview?: PcmCapture | null;
   /** Max correction retries (default 3) */
   maxRetries?: number;
 }

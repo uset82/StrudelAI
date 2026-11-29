@@ -128,7 +128,9 @@ export async function validateStrudelCode(
   }
 
   // ── Step 6: Audio rendering + analysis (if enabled) ───────────────────────
-  const audioResult = await renderPreviewAndAnalyze(code, parsed);
+  const audioResult = await renderPreviewAndAnalyze(
+    code, parsed, 2, context.enableAudioValidation !== false ? context.audioPreview : undefined,
+  );
 
   // ── Step 7: Expected vs Detected comparison ────────────────────────────────
   const comparisonResult = compareExpectedVsDetectedAudio(parsed, audioResult, userPrompt);

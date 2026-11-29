@@ -1,223 +1,75 @@
-/**
- * Skill 6 — renderPreviewAndAnalyze
- *
- * Renders 1–2 bars of Strudel code and extracts audio features.
- *
- * Phase 9A: Stub implementation — returns a mock AudioAnalysisResult.
- * Phase 9B: Real audio capture via Web Audio API + Meyda + pitchfinder.
- *
- * The ENABLE_AUDIO_VALIDATION environment flag controls which path is used.
- * In a Node.js / Next.js API route environment (no Web Audio), the stub is used.
- * In a browser environment with the flag set, real analysis is attempted.
- */
+import { measurePcmLevel, measurePcmSpectrum, type PcmCapture } from '@/lib/audio/pcmMeasurement';
+import type { AudioAnalysisResult, ParsedStrudelIntent } from '../types';
 
-import type { AudioAnalysisResult, FrequencyProfile, ParsedStrudelIntent } from '../types';
+const NOTE_NAMES = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'];
 
-// ─── Environment detection ─────────────────────────────────────────────────────
+export function hzToNoteName(hz: number): string {
+    if (!Number.isFinite(hz) || hz <= 0) return 'unknown';
+    const midi = Math.round(12 * Math.log2(hz / 440)) + 69;
+    const octave = Math.floor(midi / 12) - 1;
+    return `${NOTE_NAMES[(midi % 12 + 12) % 12]}${octave}`;
+}
 
-const IS_BROWSER = typeof window !== 'undefined' && typeof AudioContext !== 'undefined';
-const ENABLE_AUDIO_VALIDATION =
-  typeof process !== 'undefined'
-    ? process.env.ENABLE_AUDIO_VALIDATION === 'true'
-    : false;
+function detectOnsets({ channels, sampleRate }: PcmCapture, peakDbfs: number) {
+    const frames = channels[0].length;
+    const windowSize = Math.round(sampleRate / 100);
+    let previousDbfs = -120;
+    for (let start = 0; start + windowSize <= frames; start += windowSize) {
+        const level = measurePcmLevel(channels.map((channel) => channel.subarray(start, start + windowSize))).rmsDbfs;
+        if (level > -65 && level > peakDbfs - 30 && level - previousDbfs > 10) return true;
+        previousDbfs = level;
+    }
+    return false;
+}
 
-// ─── Stub result ──────────────────────────────────────────────────────────────
-
-/**
- * Returns a mock AudioAnalysisResult for environments where real audio
- * capture is not available (Node.js server, no Web Audio).
- */
-function stubAnalysis(parsed: ParsedStrudelIntent): AudioAnalysisResult {
-  // Build a plausible stub based on the parsed intent
-  const isDrum = parsed.hasSamplePattern && !parsed.hasPitchedPattern;
-
-  return {
-    captured: false,
-    detectedNotes: parsed.notes.length > 0 ? [...parsed.notes] : [],
-    fundamentalHz: null,
-    frequencyProfile: isDrum
-      ? {
-          rms: 0.5,
-          spectralCentroid: 800,
-          bassEnergy: 0.6,  // Stub: assume kick-like profile for drums
-          midEnergy: 0.3,
-          highEnergy: 0.1,
+async function detectFirstPitch({ channels, sampleRate }: PcmCapture) {
+    try {
+        const { default: pitchfinder } = await import('pitchfinder');
+        const detect = pitchfinder.AMDF({ sampleRate });
+        const frames = Math.round(sampleRate * 0.065);
+        const stride = Math.round(sampleRate * 0.02);
+        for (let start = 0; start + frames <= channels[0].length; start += stride) {
+            for (const channel of channels) {
+                const chunk = channel.subarray(start, start + frames);
+                if (measurePcmLevel([chunk]).rmsDbfs < -48) continue;
+                const hz = detect(chunk);
+                if (hz !== null && Number.isFinite(hz) && hz > 0) return hz;
+            }
         }
-      : {
-          rms: 0.3,
-          spectralCentroid: 1200,
-          bassEnergy: 0.1,
-          midEnergy: 0.5,
-          highEnergy: 0.4,
-        },
-    hasOnsets: isDrum,
-    detectedBpm: parsed.bpm ?? null,
-  };
-}
-
-// ─── Hz to note conversion ────────────────────────────────────────────────────
-
-const A4_HZ = 440.0;
-const NOTE_NAMES_CHROMATIC = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'];
-
-/**
- * Convert a frequency in Hz to the closest note name with octave.
- * e.g. 261.63 → "c4"
- */
-function hzToNoteName(hz: number): string {
-  if (hz <= 0) return 'unknown';
-  const semitones = 12 * Math.log2(hz / A4_HZ);
-  const midiNote = Math.round(semitones) + 69; // A4 = MIDI 69
-  const octave = Math.floor(midiNote / 12) - 1;
-  const noteIndex = ((midiNote % 12) + 12) % 12;
-  return `${NOTE_NAMES_CHROMATIC[noteIndex]}${octave}`;
-}
-
-// ─── Pitchfinder integration ──────────────────────────────────────────────────
-
-/**
- * Detect the fundamental frequency of a Float32Array audio buffer using pitchfinder.
- * Returns Hz or null if no pitch detected.
- *
- * Only called in browser or Node environments where pitchfinder is available.
- */
-async function detectPitch(buffer: Float32Array, sampleRate: number): Promise<number | null> {
-  try {
-    // Dynamic import to avoid breaking SSR
-    const { default: pitchfinderModule } = await import('pitchfinder');
-    const detectFn = pitchfinderModule.AMDF({ sampleRate });
-    const pitch = detectFn(buffer);
-    return pitch ?? null;
-  } catch {
+    } catch {
+        // Pitch detection is optional. The measured PCM levels remain available.
+    }
     return null;
-  }
 }
 
-// ─── Meyda integration ────────────────────────────────────────────────────────
-
-/**
- * Extract audio features from a buffer using Meyda.
- * Only callable in environments where Meyda is available.
- */
-async function extractMeydaFeatures(
-  buffer: Float32Array,
-  sampleRate: number,
-): Promise<FrequencyProfile | null> {
-  try {
-    const Meyda = (await import('meyda')).default;
-
-    const features = Meyda.extract(
-      ['rms', 'spectralCentroid', 'mfcc', 'energy', 'perceptualSpread'],
-      buffer,
-    );
-
-    if (!features) return null;
-
-    // Compute band energies by FFT magnitude split
-    // Using a simple approximation: low = spectral centroid < 250 Hz means high bass
-    const centroid = (features.spectralCentroid as number) ?? 1000;
-    const rms = (features.rms as number) ?? 0;
-
-    // Approximate band energy split from centroid position
-    const maxFreq = sampleRate / 2;
-    const bassRatio = Math.min(1, Math.max(0, 1 - centroid / 500));
-    const highRatio = Math.min(1, Math.max(0, (centroid - 2000) / (maxFreq - 2000)));
-    const midRatio = Math.max(0, 1 - bassRatio - highRatio);
-
-    return {
-      rms,
-      spectralCentroid: centroid,
-      bassEnergy: bassRatio,
-      midEnergy: midRatio,
-      highEnergy: highRatio,
-      mfcc: features.mfcc as number[] | undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-// ─── Web Audio capture (browser only) ────────────────────────────────────────
-
-/**
- * Attempt to capture audio from a running Strudel engine via Web Audio.
- * This is a best-effort capture using OfflineAudioContext or MediaStream recording.
- *
- * NOTE: In Phase 9B full implementation, this function would connect to the
- * Strudel Web Audio graph, render 1–2 bars, and return a Float32Array.
- * For now it returns null to trigger fallback to stub.
- */
-async function captureStrudelAudio(
-  _code: string,
-  _durationBars: number,
-  _bpm: number,
-): Promise<{ buffer: Float32Array; sampleRate: number } | null> {
-  // Phase 9B TODO: Implement real capture
-  // 1. Create an OfflineAudioContext
-  // 2. Feed code to Strudel engine via the JS API
-  // 3. Render _durationBars of audio at _bpm
-  // 4. Return the rendered buffer
-  void _code;
-  void _durationBars;
-  void _bpm;
-  return null;
-}
-
-// ─── Main skill ───────────────────────────────────────────────────────────────
-
-/**
- * Render a short preview of Strudel code and analyze the audio.
- *
- * In Phase 9A (current): Returns a stub analysis based on parsed intent.
- * In Phase 9B (future): Captures real audio and runs Meyda + pitchfinder.
- *
- * @param code - The validated Strudel code to analyze
- * @param parsed - Pre-parsed Strudel intent (used for stub mode)
- * @param durationBars - Number of bars to render (default 2)
- */
+// The caller supplies PCM from the requested preview's actual render or tap.
+// A server-side code review cannot infer detected notes or levels from text.
 export async function renderPreviewAndAnalyze(
-  code: string,
-  parsed: ParsedStrudelIntent,
-  durationBars = 2,
+    code: string,
+    parsed: ParsedStrudelIntent,
+    durationBars = 2,
+    capture?: PcmCapture | null,
 ): Promise<AudioAnalysisResult> {
-  // If audio validation is disabled or not in browser — use stub
-  if (!ENABLE_AUDIO_VALIDATION || !IS_BROWSER) {
-    return stubAnalysis(parsed);
-  }
+    // Kept for the validator's existing call signature. Measurements are
+    // determined by the captured audio and its audio-clocked duration.
+    void code;
+    void durationBars;
+    if (!capture || !Number.isFinite(capture.sampleRate) || capture.sampleRate <= 0 || !capture.channels[0]?.length) {
+        return {
+            captured: false, detectedNotes: [], fundamentalHz: null,
+            frequencyProfile: null, hasOnsets: false, detectedBpm: null,
+        };
+    }
 
-  // Attempt real audio capture
-  const bpm = parsed.bpm ?? 120;
-  const captured = await captureStrudelAudio(code, durationBars, bpm);
-
-  if (!captured) {
-    // Capture failed — fall back to stub
-    return stubAnalysis(parsed);
-  }
-
-  const { buffer, sampleRate } = captured;
-
-  // Run pitch detection
-  const fundamentalHz = await detectPitch(buffer, sampleRate);
-  const detectedNotes: string[] = [];
-  if (fundamentalHz !== null) {
-    detectedNotes.push(hzToNoteName(fundamentalHz));
-  }
-
-  // Run Meyda feature extraction
-  const frequencyProfile = await extractMeydaFeatures(buffer, sampleRate);
-
-  // Onset detection (simple RMS threshold approach for Phase 9B)
-  const hasOnsets = (frequencyProfile?.rms ?? 0) > 0.05;
-
-  return {
-    captured: true,
-    detectedNotes,
-    fundamentalHz,
-    frequencyProfile,
-    hasOnsets,
-    detectedBpm: null, // Phase 9B: integrate aubio for tempo detection
-  };
+    const { rms, rmsDbfs, peakDbfs } = measurePcmLevel(capture.channels);
+    const spectrum = measurePcmSpectrum(capture);
+    const fundamentalHz = parsed.hasPitchedPattern ? await detectFirstPitch(capture) : null;
+    return {
+        captured: true,
+        detectedNotes: fundamentalHz === null ? [] : [hzToNoteName(fundamentalHz)],
+        fundamentalHz,
+        frequencyProfile: { rms, rmsDbfs, peakDbfs, ...spectrum },
+        hasOnsets: detectOnsets(capture, peakDbfs),
+        detectedBpm: null,
+    };
 }
-
-// Export helpers for testing
-export { hzToNoteName, stubAnalysis };

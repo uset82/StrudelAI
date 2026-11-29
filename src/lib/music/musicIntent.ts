@@ -57,22 +57,31 @@ const normalizePrompt = (prompt: string) =>
         .replace(/[“”]/g, '"')
         .trim();
 
-const MUSIC_SIGNALS = /\b(rockl?|rokc|rocl|jazz|jaz|lo-?fi|trap|edm|drill|ambient|disco|funk|fnuk|metal|metall|metla|house|hous|techno|tekno|tehno|pop|dnb|folk|classical|synthwave|punk|pnuk|blink[-\s]*182|blink182|green\s*day|sum\s*41|ramones|offspring|nirvana|metallica|daft\s*punk|eminem|latin|reggae|dubstep|rnb|r&b|soul|blues|chiptune|8-?bit|acoustic|indie|guitar|piano|synth|bass|drums?|vocals?|voice|violin|trumpet|organ|saxophone|flute|horns?|brass|strings?|pad|lead|pluck|kick|snare|hats?|hi-?hat|clap|cymbal|beat|beats|track|tracks|sound|sounds|music|song|songs|loop|loops|drop|rhythm|riff|chords?|arpeggio|tempo|bpm|fast|slow|chill|dark|happy|sad|heavy|calm|relaxing|mellow|energetic|clean|distort|reverb|delay|filter|lpf|hpf|mute|solo|volume|play|start|stop|generate|make|create|build|change|add|remove|faster|slower|heavier|softer)\b/i;
+import { analyzeMultilingualChat, getMultilingualChatReply } from './multilingualChat';
+
+export { getMultilingualChatReply };
+
+const MUSIC_SIGNALS = /\b(rockl?|rokc|rocl|jazz|jaz|lo-?fi|trap|edm|drill|ambient|disco|funk|fnuk|metal|metall|metla|house|hous|techno|tekno|tehno|pop|dnb|folk|classical|synthwave|punk|pnuk|blink[-\s]*182|blink182|green\s*day|sum\s*41|ramones|offspring|nirvana|metallica|daft\s*punk|eminem|latin|reggae|reggaet[oó]n|cumbia|salsa|bachata|dubstep|rnb|r&b|soul|blues|chiptune|8-?bit|acoustic|indie|guitar|guitarra|piano|synth|sintetizador|bass|bajo|drums?|bater[íi]a|vocals?|voces?|voice|voz|violin|viol[íi]n|trumpet|trompeta|organ|[oó]rgano|saxophone|saxof[oó]n|flute|flauta|horns?|brass|strings?|cuerdas?|pad|lead|pluck|kick|bombo|snare|caja|hats?|hi-?hat|clap|platillos?|cymbal|beat|beats|track|tracks|pista|sound|sounds|sonido|sonidos|music|m[uú]sica|song|songs|canci[oó]n|canciones|tema|temas|loop|loops|bucle|drop|rhythm|ritmo|riff|chords?|acordes?|arpeggio|arpegio|tempo|bpm|fast|r[aá]pido|slow|lento|chill|tranquilo|dark|oscuro|happy|feliz|alegre|sad|triste|heavy|pesado|calm|relaxing|relajante|mellow|energetic|en[eé]rgico|clean|limpio|distort|distorsi[oó]n|distorsionado|reverb|reverberaci[oó]n|delay|eco|filter|filtro|lpf|hpf|mute|silencia|mutear|solo|volume|volumen|play|reproduce|start|inicia|stop|para|det[eé]n|generate|genera|make|haz|create|crea|build|construye|change|cambia|add|a[ñn]ade|agrega|remove|quita|elimina|faster|m[aá]s\s+r[aá]pido|slower|m[aá]s\s+lento|heavier|m[aá]s\s+pesado|softer|m[aá]s\s+suave)\b/i;
 
 const GREETING_PATTERNS = [
-    /^(hi|hello|hey|yo|sup|hiya|howdy|hola|greetings)(\s+(there|buddy|friend|aether|bot|assistant|everyone|all|man|dude))?[!?. ,]*$/,
-    /^(hi|hello|hey|yo|sup|hiya)?\s*(good\s+(morning|afternoon|evening|day|night))[!?. ,]*$/,
-    /^(hi|hello|hey|yo|sup|hiya)?\s*(what'?s up|how'?s it going|how are you|how are ya|how do you do|how's everything|how are you doing)[!?. ,]*$/,
-    /^(thanks?|thank you|thx|cheers|appreciate it|nice one|thank you so much)[!?. ,]*$/,
-    /^(ok|okay|got it|understood|sure thing|no problem|alright|all right|yep|yeah|cool|nice|awesome|great|sweet|dope|lit|sure)[!?. ,]*$/,
-    /^(help|what can you do|who are you|what is this)[!?. ,]*$/,
-    /^(really\??|what\??|huh\??|why\??)$/,
+    /^(hi|hello|hey|yo|sup|hiya|howdy|hola|buenas|saludos|greetings)(\s+(there|buddy|friend|amigo|aether|bot|assistant|everyone|all|man|dude))?[!?. ,]*$/,
+    /^(hi|hello|hey|yo|sup|hiya)?\s*(good\s+(morning|afternoon|evening|day|night)|buenos?\s+(d[ií]as|tardes|noches)|bonjour|guten\s+(tag|morgen|abend))[!?. ,]*$/,
+    /^(hi|hello|hey|yo|sup|hiya)?\s*(what'?s up|how'?s it going|how are you|how are ya|how do you do|how's everything|how are you doing|c[oó]mo\s+est[aá]s|qu[eé]\s+tal|c[oó]mo\s+te\s+va)[!?. ,]*$/,
+    /^(thanks?|thank you|thx|cheers|appreciate it|nice one|thank you so much|gracias|muchas\s+gracias|merci|danke|obrigad[oa]|grazie)[!?. ,]*$/,
+    /^(ok|okay|got it|understood|sure thing|no problem|alright|all right|yep|yeah|cool|nice|awesome|great|sweet|dope|lit|sure|vale|entendido|de\s+acuerdo|perfecto|genial)[!?. ,]*$/,
+    /^(help|what can you do|who are you|what is this|ayuda|qu[eé]\s+puedes\s+hacer|qui[eé]n\s+eres|c[oó]mo\s+funciona)[!?. ,]*$/,
+    /^(hablas?\s+(espa[ñn]ol|ingl[eé]s)|do\s+you\s+speak\s+(spanish|english))[!?. ,]*$/,
+    /^(really\??|what\??|huh\??|why\??|de\s+verdad\??|qu[eé]\??)$/,
     /^\?+$/,
 ];
 
 export function isPureChatGreeting(prompt: string): boolean {
     const p = normalizePrompt(prompt);
     if (!p) return false;
+
+    // Check conversational queries and studio feature questions FIRST
+    const chatAnalysis = analyzeMultilingualChat(prompt);
+    if (chatAnalysis && chatAnalysis.isChat) return true;
 
     // Musical terms and recognized styles always express musical intent and must not be intercepted
     if (MUSIC_SIGNALS.test(p)) return false;
@@ -201,8 +210,11 @@ function isComplaintPrompt(prompt: string) {
 }
 
 function isTempoPrompt(prompt: string) {
+    const bpm = parseRequestedBpm(prompt);
+    const namesArrangement = Boolean(detectGenre(prompt)) || /\b(?:beat|loop|song|drums?|bassline|track|riff|chords?)\b/i.test(prompt);
+    const requestsTempoOnly = /^(?:set|change|adjust|raise|lower)\s+(?:the\s+)?(?:tempo|bpm)\b/i.test(prompt);
     return (
-        parseRequestedBpm(prompt) !== null ||
+        (bpm !== null && (!namesArrangement || requestsTempoOnly)) ||
         /^(faster|slower|speed\s+up|slow\s+down)$/i.test(prompt.trim()) ||
         /\b(make\s+it\s+faster|make\s+it\s+slower|increase\s+(?:the\s+)?tempo|decrease\s+(?:the\s+)?tempo|raise\s+(?:the\s+)?bpm|lower\s+(?:the\s+)?bpm)\b/i.test(prompt)
     );

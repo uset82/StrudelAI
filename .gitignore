@@ -53,6 +53,7 @@ venv/
 
 # Generated audio files
 *.wav
+!/public/studio-sounds/rock-v1/*.wav
 *.mp3
 generated_samples/
 training_data/strudel_prompt_code/bad_generations.log.jsonl

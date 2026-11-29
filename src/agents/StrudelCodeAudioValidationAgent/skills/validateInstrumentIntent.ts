@@ -56,7 +56,7 @@ export function validateInstrumentIntent(
 
   // Check s() sounds for known drum/sample aliases
   for (const sound of parsed.sounds) {
-    const profile = getProfileByAlias(sound);
+    const profile = getProfileByAlias(sound.split(':')[0]);
     if (profile) {
       detectedInstrument = profile.name;
       detectedAlias = sound;

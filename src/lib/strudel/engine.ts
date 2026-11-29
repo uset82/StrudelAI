@@ -2,9 +2,13 @@ import { initAudio as initStrudelAudio, webaudioRepl } from '@strudel/webaudio';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
 import * as superdough from 'superdough';
-import { registerSynthSounds, soundAlias, getAnalyserById } from 'superdough';
+import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
 import { workletUrl as supradoughWorkletUrl } from 'supradough';
+import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
+import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+
+export { prepareStudioSamples };
 
 const EXPR_PREFIX = 'expr:';
 const DEFAULT_BEATS_PER_CYCLE = 4;
@@ -172,7 +176,6 @@ export function clearMusicGenCache(): void {
 }
 
 let isInitialized = false;
-let analyser: AnalyserNode | null = null;
 let synthsRegistered = false;
 let drumSamplesLoaded = false;
 let tempoLockBpm: number | null = null;
@@ -234,7 +237,7 @@ export function unlockTempoBpm() {
     }
 }
 
-function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState['tracks']]): string {
+function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState['tracks']], bpm: number, forPlayback: boolean): string {
     if (!track) return '';
     if (track.muted) return '';
     const raw = (track.pattern ?? '').trim();
@@ -245,30 +248,25 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
         let out = expr;
         const vol = typeof track.volume === 'number' ? track.volume : 1;
         if (!Number.isNaN(vol) && vol !== 1) {
-            out = `(${out}).gain(${vol.toFixed(3)})`;
+            out = `(${out}).postgain(${vol.toFixed(3)})`;
         }
 
         // Apply FX if present
         if (track.fx) {
             if (track.fx.lpf && track.fx.lpf > 0) {
-                // Map 0-1 to 20000Hz-200Hz (inverted for intuitive feel? No, usually 0=open, 1=closed? 
-                // Let's do standard: 0 = no filter (open), 1 = max filtering (low cutoff)
-                // Actually, standard UI is usually Cutoff Frequency. 
-                // Let's map 0-1 slider to 200Hz - 20000Hz. 
-                // But wait, "Filter Amount" usually implies applying the filter.
-                // Let's assume the slider is "Cutoff": 1.0 = Open (20kHz), 0.0 = Closed (200Hz)
-                // Default should be 1.0 (Open).
-                // If the slider is "Low Pass Amount", then 0 = Open, 1 = Closed.
-                // Let's go with "Low Pass Amount" (0 = no effect, 1 = heavy muffling)
-                // So cutoff = 20000 - (val * 19800)
-                const cutoff = 20000 - (track.fx.lpf * 19500);
+                const cutoff = 20000 - clampNumber(track.fx.lpf, 0, 1) * 19500;
                 out = `(${out}).lpf(${cutoff.toFixed(0)})`;
             }
             if (track.fx.reverb && track.fx.reverb > 0) {
                 out = `(${out}).room(${track.fx.reverb.toFixed(2)})`;
             }
             if (track.fx.delay && track.fx.delay > 0) {
-                out = `(${out}).delay(${track.fx.delay.toFixed(2)})`;
+                const eighthNoteSeconds = 30 / clampNumber(bpm, 40, 240);
+                out = `(${out}).delay(${track.fx.delay.toFixed(2)}).delaytime(${eighthNoteSeconds.toFixed(4)}).delayfeedback(0.34)`;
+            }
+            if (track.fx.distortion && track.fx.distortion > 0) {
+                const drive = clampNumber(track.fx.distortion, 0, 1);
+                out = `(${out}).distort(${(drive * 4).toFixed(3)}).distortvol(${(1 / (1 + drive * 1.25)).toFixed(3)})`;
             }
 
             // Speed control: affects pattern tempo
@@ -291,7 +289,7 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
             }
         }
         console.log(`[engine] formatTrack ${track.name}: ${out}`);
-        return out;
+        return forPlayback ? `(${out}).orbit(${STUDIO_ORBITS[track.id]})` : out;
     };
 
     if (raw.startsWith(EXPR_PREFIX)) {
@@ -755,7 +753,7 @@ export function formatStrudelDisplayCode(code: string) {
     return `stack(\n${lines.join('\n')}\n)`;
 }
 
-export function buildStrudelCode(state: SonicSessionState) {
+export function buildStrudelCode(state: SonicSessionState, forPlayback = false) {
     // If arrangement mode is enabled, use the arrangement builder
     if (state.useArrangement && state.arrangement) {
         return buildArrangementCode(state.arrangement);
@@ -763,7 +761,7 @@ export function buildStrudelCode(state: SonicSessionState) {
 
     const sections = DISPLAY_TRACK_ORDER
         .map((trackId) => {
-            const code = formatTrack(state.tracks[trackId]);
+            const code = formatTrack(state.tracks[trackId], state.bpm, forPlayback);
             if (!isAudibleDisplayCode(code)) return null;
             return {
                 trackId,
@@ -989,6 +987,85 @@ async function ensureSynths() {
         safeAlias('pink', 'vinyl');
         safeAlias('pink', 'starfield');
 
+        // Drums & Percussion (Kick, Snare, Hi-Hat, Open Hat, Crash, Ride, Clap, Rim, Cowbell, Toms)
+        safeAlias('sbd', 'bd');
+        safeAlias('sbd', 'kick');
+        safeAlias('sbd', 'RolandTR909_bd');
+        safeAlias('sbd', 'RolandTR808_bd');
+        safeAlias('sbd', 'LinnDrum_bd');
+        safeAlias('sbd', 'linn_bd');
+        safeAlias('sbd', 'dmx_bd');
+
+        safeAlias('pink', 'sd');
+        safeAlias('pink', 'snare');
+        safeAlias('pink', 'sn');
+        safeAlias('pink', 'RolandTR909_sd');
+        safeAlias('pink', 'RolandTR808_sd');
+        safeAlias('pink', 'LinnDrum_sd');
+        safeAlias('pink', 'linn_sd');
+        safeAlias('pink', 'dmx_sd');
+
+        safeAlias('white', 'hh');
+        safeAlias('white', 'hat');
+        safeAlias('white', 'hihat');
+        safeAlias('white', 'RolandTR909_hh');
+        safeAlias('white', 'RolandTR808_hh');
+        safeAlias('white', 'LinnDrum_hh');
+        safeAlias('white', 'linn_hh');
+        safeAlias('white', 'dmx_hh');
+
+        safeAlias('white', 'oh');
+        safeAlias('white', 'openhat');
+        safeAlias('white', 'RolandTR909_oh');
+        safeAlias('white', 'RolandTR808_oh');
+        safeAlias('white', 'LinnDrum_oh');
+        safeAlias('white', 'linn_oh');
+        safeAlias('white', 'dmx_oh');
+
+        safeAlias('white', 'crash');
+        safeAlias('white', 'cr');
+        safeAlias('white', 'cymbal');
+        safeAlias('white', 'ride');
+        safeAlias('white', 'rd');
+        safeAlias('white', 'RolandTR909_rd');
+        safeAlias('white', 'LinnDrum_cr');
+        safeAlias('white', 'dmx_cr');
+
+        safeAlias('pink', 'cp');
+        safeAlias('pink', 'clap');
+        safeAlias('pink', 'RolandTR909_cp');
+        safeAlias('pink', 'RolandTR808_cp');
+        safeAlias('pink', 'RolandTR808_clap');
+        safeAlias('pink', 'LinnDrum_cp');
+        safeAlias('pink', 'linn_cp');
+        safeAlias('pink', 'dmx_cp');
+
+        safeAlias('pink', 'rim');
+        safeAlias('pink', 'rimshot');
+        safeAlias('pink', 'rs');
+        safeAlias('pink', 'RolandTR909_rim');
+        safeAlias('pink', 'LinnDrum_rim');
+
+        safeAlias('triangle', 'cb');
+        safeAlias('triangle', 'cowbell');
+        safeAlias('triangle', 'clave');
+        safeAlias('triangle', 'RolandTR808_cb');
+        safeAlias('triangle', 'RolandTR808_clave');
+
+        safeAlias('sbd', 'tom');
+        safeAlias('sbd', 'lt');
+        safeAlias('sbd', 'mt');
+        safeAlias('sbd', 'ht');
+        safeAlias('sbd', 'RolandTR808_lt');
+        safeAlias('sbd', 'RolandTR808_mt');
+        safeAlias('sbd', 'RolandTR808_ht');
+
+        safeAlias('pink', 'perc');
+        safeAlias('pink', 'shaker');
+        safeAlias('pink', 'tamb');
+        safeAlias('pink', 'RolandTR909_perc');
+        safeAlias('pink', 'LinnDrum_perc');
+
         // Common shorthand/syntax aliases
         safeAlias('square', 'square*2');
         safeAlias('supersaw', 'supersawtooth');
@@ -996,23 +1073,38 @@ async function ensureSynths() {
         safeAlias('triangle', 'tri');
         safeAlias('sine', 'sin');
 
-        // NOTE: External sample loading from strudel.cc is DISABLED because:
-        // 1. Network failures cause "Failed to fetch" errors
-        // 2. Many networks/firewalls block these requests
-        // 3. The app needs to work offline
-        //
-        // SOLUTION: Use MusicGen AI for real instrument sounds!
-        // Start the MusicGen server: python tools/musicgen_server.py
-        // Then say "generate AI drums" or "create AI orchestra"
-        //
-        // The synthetic fallback system uses oscillators which won't
-        // sound like real drums/instruments, but will work reliably.
+        registerStudioSounds();
+
+        // Global fallback proxy on soundMap so any unknown sound never crashes
+        if (soundMap && typeof soundMap.get === 'function') {
+            const currentMap = soundMap.get() || {};
+            const proxyMap = new Proxy(currentMap, {
+                get(target, prop, receiver) {
+                    if (typeof prop === 'string') {
+                        const key = prop.toLowerCase();
+                        if (key in target) return target[key];
+                        if (key.startsWith('aether_rock_')) return undefined;
+                        if (/crash|cymbal|ride|hat|hh|oh|\bcr\b|\brd\b/i.test(key)) {
+                            return target['white'] || target['pink'] || target['triangle'];
+                        }
+                        if (/kick|bd|tom|sub/i.test(key)) {
+                            return target['sbd'] || target['sine'] || target['triangle'];
+                        }
+                        if (/snare|sd|clap|cp|rim|perc|noise/i.test(key)) {
+                            return target['pink'] || target['white'] || target['triangle'];
+                        }
+                        return target['triangle'] || target['sine'] || target['sawtooth'];
+                    }
+                    return Reflect.get(target, prop, receiver);
+                }
+            });
+            soundMap.set(proxyMap);
+        }
 
         drumSamplesLoaded = false;
 
         synthsRegistered = true;
-        console.log('[strudel] ✅ Synths registered');
-        console.log('[strudel] ℹ️ For real instrument sounds, use MusicGen: python tools/musicgen_server.py');
+        console.log('[strudel] Synths, compatibility aliases, and recorded studio instruments registered');
     } catch (err) {
         console.error('[strudel] Failed to register synth waveforms:', err);
         // Don't throw - continue with fallback synths
@@ -1102,6 +1194,7 @@ export async function initAudio() {
 
         const { scheduler, evaluate: replEvaluate } = webaudioRepl({
             getTime: () => ctx.currentTime,
+            editPattern: switchAtStudioBar,
         });
 
         // @ts-expect-error - attaching to window
@@ -1109,23 +1202,19 @@ export async function initAudio() {
         // @ts-expect-error - attaching to window
         window.__strudelEvaluate__ = replEvaluate;
 
-        // Create and register analyser for spectrum visualization
+        // The analyser taps the actual post-effects output.
         await getAnalyser();
         console.log('[initAudio] Analyser registered for spectrum visualization');
+        if (process.env.NODE_ENV !== 'production' && new URLSearchParams(window.location.search).get('audioQA') === '1') {
+            const { attachStudioAudioQa } = await import('@/lib/audio/studioAudioQa');
+            attachStudioAudioQa();
+        }
 
         console.log('[initAudio] REPL initialized, testing with simple sound...');
         await replEvaluate('s("~")');
 
         isInitialized = true;
         console.log('[initAudio] ✅ SUCCESS - Strudel fully initialized');
-
-        // Test basic functionality with a synth (not a sample, since samples are disabled)
-        try {
-            await replEvaluate('s("triangle").decay(0.1)');
-            console.log('[initAudio] Test sound played successfully');
-        } catch (testErr) {
-            console.warn('[initAudio] Test sound failed, but engine initialized:', testErr);
-        }
 
     } catch (e) {
         console.error('[initAudio] ❌ FAILED at initialization:', e);
@@ -1140,35 +1229,46 @@ export async function initAudio() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const audioLayers = new Map<string, string>();
+const pendingAudioLayers = new Map<string, symbol>();
+let layerUpdateQueue: Promise<unknown> = Promise.resolve();
 
 /**
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
  */
-export async function updateAudioLayer(layerId: string, code: string) {
-    // If code is empty or silence, remove the layer
-    if (!code || code.trim() === '' || code === 'silence') {
-        audioLayers.delete(layerId);
-    } else {
-        audioLayers.set(layerId, code);
-    }
+export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false } = {}) {
+    if (typeof window === 'undefined') return;
 
-    if (typeof window !== 'undefined' && !isInitialized) {
-        try {
-            await initAudio();
-        } catch (e) {
-            console.warn('[updateAudioLayer] Auto-init audio failed:', e);
-        }
-    }
+    const pending = Symbol(layerId);
+    pendingAudioLayers.set(layerId, pending);
+    try {
+        if (!isInitialized) await initAudio();
+        await prepareStudioSamples(code);
 
-    await evaluateLayers();
+        const update = layerUpdateQueue.then(async () => {
+            if (pendingAudioLayers.get(layerId) !== pending) return;
 
-    if (typeof window !== 'undefined') {
-        // @ts-expect-error - accessing window
-        const scheduler = window.__strudelScheduler__;
-        if (scheduler && !scheduler.started) {
-            scheduler.start();
-        }
+            const previous = audioLayers.get(layerId);
+            if (!code.trim() || code === 'silence') audioLayers.delete(layerId);
+            else audioLayers.set(layerId, code);
+
+            try {
+                if (atBarBoundary) requestBarBoundaryTransition();
+                await evaluateLayers();
+            } catch (error) {
+                if (pendingAudioLayers.has(layerId)) {
+                    if (previous === undefined) audioLayers.delete(layerId);
+                    else audioLayers.set(layerId, previous);
+                }
+                throw error;
+            } finally {
+                studioBarRequested = false;
+            }
+        });
+        layerUpdateQueue = update.catch(() => {});
+        await update;
+    } finally {
+        if (pendingAudioLayers.get(layerId) === pending) pendingAudioLayers.delete(layerId);
     }
 }
 
@@ -1220,6 +1320,7 @@ async function evaluateLayers() {
  * Clear all layers and stop audio (Global Stop)
  */
 export function stopAudio() {
+    pendingAudioLayers.clear();
     audioLayers.clear();
     if (typeof window !== 'undefined') {
         // @ts-expect-error - accessing window
@@ -1287,7 +1388,7 @@ export function startTransitionSweep(layerId: string = 'main', durationBars: num
         const progress = getTransitionSweepProgress();
 
         // Re-evaluate layers to update the HPF frequency
-        evaluateLayers();
+        void evaluateLayers().catch(console.warn);
 
         if (progress >= 1) {
             console.log('[TransitionSweep] Sweep complete - bass fully removed, ready for drop!');
@@ -1317,7 +1418,7 @@ export function cancelTransitionSweep() {
     }
 
     // Force re-evaluation of layers to remove the HPF
-    evaluateLayers();
+    void evaluateLayers().catch(console.warn);
 
     return wasActive;
 }
@@ -1351,37 +1452,50 @@ export function isTransitionSweepActive(): boolean {
     return transitionSweep?.active || false;
 }
 
-// Legacy updateStrudel: Redirects to 'main' layer
-export function updateStrudel(state: SonicSessionState, onCodeUpdate?: (code: string) => void) {
+type PatternQuery = { query(state: PatternQueryState): unknown[] };
+type PatternQueryState = {
+    span: { begin: { valueOf(): number }; end: { valueOf(): number } };
+    withSpan(fn: (span: PatternQueryState['span']) => PatternQueryState['span']): PatternQueryState;
+};
+
+let studioBarRequested = false;
+
+function requestBarBoundaryTransition() {
+    studioBarRequested = true;
+}
+
+function switchAtStudioBar(next: PatternQuery): PatternQuery {
+    if (!studioBarRequested) return next;
+    studioBarRequested = false;
+    const scheduler = getScheduler();
+    const previous: PatternQuery | undefined = scheduler?.pattern;
+    if (!scheduler?.started || !previous || !Number.isFinite(scheduler.lastEnd)) return next;
+    // Use the scheduler's query position, including events already queued.
+    const boundary = Math.ceil(scheduler.lastEnd);
+    let prior: PatternQuery | undefined = previous;
+    return new core.Pattern((query: PatternQueryState) => {
+        const { begin, end } = query.span;
+        if (begin.valueOf() >= boundary) prior = undefined;
+        if (!prior) return next.query(query);
+        if (end.valueOf() <= boundary) return prior.query(query);
+        return [
+            ...prior.query(query.withSpan(() => new core.TimeSpan(begin, boundary))),
+            ...next.query(query.withSpan(() => new core.TimeSpan(boundary, end))),
+        ];
+    });
+}
+
+export async function updateStrudel(state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false) {
     if (typeof window === 'undefined') return;
-    // Always lock scheduler tempo to the session BPM to prevent drift/tempo distortion.
     lockTempoBpm(state.bpm);
-    const code = buildStrudelCode(state);
-
-    if (!state.isPlaying) {
-        // Don't stop ALL audio, just clear the main layer specific to this state
-        // user might want DJ to keep playing
-        updateAudioLayer('main', 'silence');
-        onCodeUpdate?.('// Audio Paused');
-        return;
+    const code = state.isPlaying ? buildStrudelCode(state, true) : 'silence';
+    const context: AudioContext = superdough.getAudioContext();
+    if (code !== 'silence' && context.state !== 'running') {
+        throw new Error('Audio is suspended. Select Start audio to hear the current take.');
     }
-
-    onCodeUpdate?.(code);
-
-    if (!isInitialized) {
-        console.warn('[updateStrudel] Cannot update - Strudel not initialized');
-        return;
-    }
-
-    // Update the 'main' layer
-    updateAudioLayer('main', code);
-
-    // Ensure scheduler is running
-    // @ts-expect-error - accessing window
-    const scheduler = window.__strudelScheduler__;
-    if (scheduler && !scheduler.started) {
-        scheduler.start();
-    }
+    await updateAudioLayer('main', code, { atBarBoundary });
+    onCodeUpdate?.(state.isPlaying ? buildStrudelCode(state) : '// Audio Paused');
+    return code !== 'silence' && Boolean(getScheduler()?.started);
 }
 
 // Wrapper for manual code evaluation: Redirects to 'main' layer
@@ -1418,58 +1532,22 @@ async function internalEvaluate(code: string) {
         return replEvaluate('s("~")');
     }
 
-    const hasAnalyzeInCode = prepared.includes('.analyze(');
-    const isAlreadyIife = prepared.startsWith('(() =>');
     const startsWithDeclaration = /^(const|let|var|function)\s/.test(prepared);
 
     const flattenCode = (src: string) =>
         src.replace(/\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
     const flatPrepared = flattenCode(prepared);
 
-    let codeToEval: string;
-    if (startsWithDeclaration) {
-        // Wrap declarations so evaluation doesn't choke on top-level const/let.
-        codeToEval = `(() => { ${flatPrepared}; })()`;
-    } else if (isAlreadyIife || hasAnalyzeInCode) {
-        codeToEval = flatPrepared;
-    } else {
-        codeToEval = `(${flatPrepared}).analyze(1)`;
-    }
+    // Wrap declarations so evaluation doesn't choke on top-level const/let.
+    const codeToEval = startsWithDeclaration ? `(() => { ${flatPrepared}; })()` : flatPrepared;
 
     console.log('[AudioEngine] Evaluating Combined Stack:', codeToEval);
 
-    let result: unknown;
-    try {
-        result = await replEvaluate(codeToEval);
-    } catch (err) {
-        console.warn('[AudioEngine] Eval failed, retrying raw:', err);
-        try {
-            await replEvaluate(flatPrepared);
-        } catch (e) {
-            console.error('[AudioEngine] Fatal eval error:', e);
-        }
+    let result = await replEvaluate(codeToEval);
+    if (!result && flatPrepared !== codeToEval) {
+        result = await replEvaluate(flatPrepared);
     }
-
-    // Always try to connect the analyser - even if analyze was in code it may not have run.
-    if (result && typeof (result as { analyze?: (id: number) => unknown }).analyze === 'function') {
-        try {
-            result = (result as { analyze: (id: number) => unknown }).analyze(1);
-        } catch (err) {
-            console.warn('[AudioEngine] Failed to run analyze on result:', err);
-        }
-    }
-
-    // After successful evaluation, refresh the analyser reference
-    const tryRefresh = (attempts: number) => {
-        refreshAnalyser().then(() => {
-            if (attempts > 0) {
-                setTimeout(() => tryRefresh(attempts - 1), 300);
-            }
-        }).catch(() => { });
-    };
-
-    // Start retrying after a short delay
-    setTimeout(() => tryRefresh(5), 400);
+    if (!result) throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
 
     // Ensure scheduler is running
     // @ts-expect-error - accessing window
@@ -1481,91 +1559,13 @@ async function internalEvaluate(code: string) {
 }
 
 export async function getAnalyser(): Promise<AnalyserNode | null> {
-    if (typeof window === 'undefined') return null;
-
-    // If we already have a valid analyser, return it
-    if (analyser && analyser.context?.state !== 'closed') {
-        return analyser;
-    }
-
-    return refreshAnalyser();
+    return getStudioMasterAnalyser();
 }
 
-// Force refresh the analyser (call after pattern evaluation)
 export async function refreshAnalyser(): Promise<AnalyserNode | null> {
-    if (typeof window === 'undefined') return null;
-
-    try {
-        // superdough exposes analysers by numeric id when patterns call .analyze(id)
-        // We use fftSize 8192 to match Strudel's default (fft=8 -> 2^(8+5) = 8192)
-        const targetFftSize = 8192;
-
-        // Helper to try getting analyser by ID
-        const tryGetById = (id: number): AnalyserNode | null => {
-            // 1. Try window.getAnalyserById
-            // @ts-expect-error - accessing window
-            if (typeof window.getAnalyserById === 'function') {
-                // @ts-expect-error - accessing window
-                const node = window.getAnalyserById(id, targetFftSize, 0.8);
-                if (node) return node;
-            }
-
-            // 2. Try window.superdough.getAnalyserById
-            // @ts-expect-error - accessing window
-            if (window.superdough && typeof window.superdough.getAnalyserById === 'function') {
-                // @ts-expect-error - accessing window
-                const node = window.superdough.getAnalyserById(id, targetFftSize, 0.8);
-                if (node) return node;
-            }
-
-            // 3. Try imported getAnalyserById
-            if (typeof getAnalyserById === 'function') {
-                try {
-                    const node = getAnalyserById(id, targetFftSize, 0.8);
-                    if (node) return node;
-                } catch { /* ignore */ }
-            }
-
-            return null;
-        };
-
-        // Try ID 1 (default) then ID 0 (fallback)
-        const newAnalyser = tryGetById(1) || tryGetById(0);
-
-        if (newAnalyser) {
-            newAnalyser.minDecibels = -90;
-            newAnalyser.maxDecibels = -10;
-            analyser = newAnalyser;
-            console.log(`[refreshAnalyser] ✅ Linked to superdough analyser (fftSize: ${newAnalyser.fftSize})`);
-            return analyser;
-        }
-
-        // 4. Fallback: Create our own analyser if superdough's isn't available
-        // NOTE: This will only work if we can somehow inject it, which we can't easily do with Strudel's architecture.
-        // So this is mostly a placeholder to prevent null crashes, but won't show audio unless manually connected.
-        if (!analyser) {
-            console.warn('[refreshAnalyser] ⚠️ superdough.getAnalyserById not available, creating standalone analyser');
-            const { getAudioContext } = await import('@strudel/webaudio');
-            const ctx = getAudioContext();
-            if (ctx && ctx.state !== 'closed') {
-                const fallbackAnalyser = ctx.createAnalyser();
-                fallbackAnalyser.fftSize = targetFftSize;
-                fallbackAnalyser.smoothingTimeConstant = 0.8;
-                fallbackAnalyser.minDecibels = -90;
-                fallbackAnalyser.maxDecibels = -10;
-                analyser = fallbackAnalyser;
-                console.log('[refreshAnalyser] Created standalone analyser (disconnected)');
-            }
-        }
-
-        return analyser;
-    } catch {
-        console.error('Failed to refresh analyser:');
-        return analyser;
-    }
+    return getStudioMasterAnalyser();
 }
 
-// Helper to inject analyser into pattern execution
 export function getAnalyserForPattern() {
-    return analyser;
+    return getStudioMasterAnalyser();
 }

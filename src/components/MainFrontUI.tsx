@@ -7,7 +7,6 @@ import { BorderBeam } from './ui/BorderBeam';
 import {
     Sparkles,
     Play,
-    Square,
     Mic,
     Code,
     Layers,
@@ -36,6 +35,8 @@ interface MainFrontUIProps {
     onInitAudio: () => void;
     onTogglePlayback: () => void;
     onApplyTemplate: (templateName: string) => void;
+    playbackControls?: React.ReactNode;
+    latestReply?: string;
 }
 
 const GENRE_PILLS = [
@@ -132,6 +133,8 @@ const STARTER_PRESETS = [
 ];
 
 export function MainFrontUI({
+    playbackControls,
+    latestReply,
     state,
     isConnected,
     isAudioReady,
@@ -141,8 +144,6 @@ export function MainFrontUI({
     onSelectView,
     onSendCommand,
     onInitAudio,
-    onTogglePlayback,
-    onApplyTemplate,
 }: MainFrontUIProps) {
     const [inputPrompt, setInputPrompt] = useState('');
     const [justTriggered, setJustTriggered] = useState<string | null>(null);
@@ -256,6 +257,8 @@ export function MainFrontUI({
                             )}
                         </button>
                     </form>
+                    {latestReply && <p role="status" className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">{latestReply}</p>}
+                    {playbackControls}
 
                     {/* Quick Style Selectors */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">

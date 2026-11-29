@@ -985,17 +985,17 @@ const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
     ['italo_80s', /\b(italo|italo\s*disco|80s\s*techno|techno\s+italo\s+80s|italo\s+80s)\b/i],
     ['hiphop', /\b(hip\s*hop|hip-hop|rap|boom\s*bap|trap|eminem|eminen|slim\s+shady|lo-?fi|lofi|drill|tupac|2pac|biggie|notorious\s+big|dr\s+dre|snoop\s+dogg|kanye|travis\s+scott|drake|kendrick(?:\s+lamar)?|j\s*cole)\b/i],
     ['punk', /\b(punk|pnuk|pop\s*punk|blink[-\s]*182|blink182|green\s*day|sum\s*41|nofx|ramones|the\s*offspring|offspring|fall\s*out\s*boy|paramore|my\s*chemical\s*romance|mcr|good\s*charlotte|bad\s*religion|sex\s*pistols|clash)\b/i],
-    ['metal', /\b(metal|metall|metla|heavy\s*metal|chug|double\s*kick|metallica|iron\s*maiden|megadeth|slayer|black\s*sabbath|pantera|slipknot|avenged\s*sevenfold|judas\s*priest|system\s+of\s+a\s+down|soad|rammstein)\b/i],
-    ['rock', /\b(rockl?|rokc|rocl|rokk|guitar|riff|power\s*chords?|distorted\s*guitar|grunge|hard\s*rock|folk|acoustic|indie|alternative|nirvana|foo\s*fighters|ac\/?dc|led\s*zeppelin|queen|the\s*beatles|beatles|arctic\s*monkeys|radiohead|weezer|red\s*hot\s*chili\s*peppers|rhcp|oasis|pink\s*floyd|rolling\s*stones|deep\s*purple)\b/i],
-    ['techno', /\b(techno|tekno|tehno|rave|industrial|tech house|daft\s*punk|kraftwerk|deadmau5|justice)\b/i],
+    ['metal', /\b(metal|metall|metla|heavy\s*metal|metal\s*pesado|chug|double\s*kick|metallica|iron\s*maiden|megadeth|slayer|black\s*sabbath|pantera|slipknot|avenged\s*sevenfold|judas\s*priest|system\s+of\s+a\s+down|soad|rammstein)\b/i],
+    ['rock', /\b(rockl?|rokc|rocl|rokk|rock\s*en\s*espa[ñn]ol|guitar|guitarra|riff|power\s*chords?|distorted\s*guitar|guitarra\s*distorsionada|grunge|hard\s*rock|rock\s*pesado|folk|acoustic|ac[uú]stico|indie|alternative|nirvana|foo\s*fighters|ac\/?dc|led\s*zeppelin|queen|the\s*beatles|beatles|arctic\s*monkeys|radiohead|weezer|red\s*hot\s*chili\s*peppers|rhcp|oasis|pink\s*floyd|rolling\s*stones|deep\s*purple)\b/i],
+    ['techno', /\b(techno|tekno|tehno|rave|industrial|tech house|electr[oó]nica|m[uú]sica\s*electr[oó]nica|daft\s*punk|kraftwerk|deadmau5|justice)\b/i],
     ['jazz', /\b(jazz|jaz|jazzy|swing|blues|bossa(?:\s*nova)?|miles\s*davis|coltrane)\b/i],
     ['funk', /\b(funk|fnuk|funky|groove|disco|nu-?disco|earth\s*wind\s*(?:and|&)\s*fire|chic|parliament|funkadelic)\b/i],
-    ['latin', /\b(latin|salsa|cumbia|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee)\b/i],
+    ['latin', /\b(latin|latino|m[uú]sica\s*latina|salsa|cumbia|reggaet[oó]n|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee|rosal[íi]a)\b/i],
     ['reggae', /\b(reggae|dub(?!\s*step)|ska|bob\s*marley)\b/i],
     ['trance', /\b(trance|uplifting|euphoric|edm|progressive|big room|festival|dubstep|bass\s*music|tiesto|tiësto|armin\s+van\s+buuren|skrillex|calvin\s*harris|david\s*guetta|avicii)\b/i],
     ['acid', /\b(acid|303|squelchy)\b/i],
-    ['minimal', /\b(minimal|hypnotic)\b/i],
-    ['ambient', /\b(ambient|atmospheric|chill|relax|calm|peaceful|dreamy|ethereal|soundscape|drone|meditation|brian\s*eno)\b/i],
+    ['minimal', /\b(minimal|hypnotic|hipn[oó]tico)\b/i],
+    ['ambient', /\b(ambient|ambiental|m[uú]sica\s*ambiental|atmospheric|atmosf[eé]rico|chill|relax|relajante|calm|tranquilo|peaceful|dreamy|ethereal|soundscape|drone|meditation|meditaci[oó]n|brian\s*eno)\b/i],
     ['house', /\b(house|hous|deep\s*house|groovy)\b/i],
     ['pop', /\b(pop|catchy|radio|taylor\s*swift|dua\s*lipa|billie\s*eilish|lady\s*gaga)\b/i],
 ];
@@ -1013,7 +1013,12 @@ export function detectGenre(prompt: string): GenreKey | null {
     for (const [genre, pattern] of GENRE_PATTERNS) {
         if (pattern.test(prompt)) return genre;
     }
+    if (isElectronicBeatPrompt(prompt)) return 'techno';
     return null;
+}
+
+export function isElectronicBeatPrompt(prompt: string) {
+    return /\belectronic\b/i.test(prompt) && /\b(?:beat|loop|track|music)\b/i.test(prompt);
 }
 
 export function isRepairPrompt(prompt: string) {
@@ -1040,7 +1045,7 @@ export function isDrumOnlyPrompt(prompt: string) {
     const drumIntent = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|snare|hi-?hat|hats?)\b/.test(p);
     const fullArrangementSignals = /\b(?:bassline|bass|guitar|riff|melody|chords?|song|full|complete)\b/.test(p);
     const drumAndBassGenre = /\bdrum\s*(?:and|&)\s*bass\b/.test(p) && !/\b(?:dnb|jungle|breakbeat)\s+drums?\b/.test(p);
-    return explicitOnly || (drumIntent && !fullArrangementSignals && !drumAndBassGenre);
+    return explicitOnly || (drumIntent && !fullArrangementSignals && !drumAndBassGenre && !isElectronicBeatPrompt(p));
 }
 
 export function isDoubleTapDrumPrompt(prompt: string) {

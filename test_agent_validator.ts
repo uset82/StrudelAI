@@ -312,12 +312,12 @@ test('waveform tokens (sine, square) always pass', () => {
 
 console.log('\n📦 Phase 9A — renderPreviewAndAnalyze (stub mode)');
 
-test('stub returns AudioAnalysisResult shape', async () => {
+test('uncaptured audio exposes unavailable measurements', async () => {
   const parsed = parseStrudelCode("note('c4 d4 eb4').s('cello')");
   const r = await renderPreviewAndAnalyze("note('c4 d4 eb4').s('cello')", parsed);
   expect(r.captured).toBeFalse();
-  expect(Array.isArray(r.detectedNotes)).toBeTrue();
-  expect(r.frequencyProfile !== undefined).toBeTrue();
+  expect(r.detectedNotes.length).toBe(0);
+  expect(r.frequencyProfile).toBe(null);
 });
 
 test('hzToNoteName — A4 (440 Hz) → a4', () => {
@@ -390,7 +390,7 @@ test('kick intent but hihat profile → rejected', () => {
   expect(r.valid).toBeFalse();
 });
 
-test('stub mode → always valid with warning', () => {
+test('unavailable preview leaves syntax validation and reports the measurement status', () => {
   const parsed = parseStrudelCode("s('bd*4')");
   const audio = {
     captured: false,
@@ -402,7 +402,7 @@ test('stub mode → always valid with warning', () => {
   };
   const r = compareExpectedVsDetectedAudio(parsed, audio, 'kick');
   expect(r.valid).toBeTrue();
-  expect(r.warnings.some(w => w.type === 'stub_mode')).toBeTrue();
+  expect(r.warnings.some(w => w.type === 'audio_unavailable')).toBeTrue();
 });
 
 // ─── Phase 11+12: Full Pipeline Integration ───────────────────────────────────
@@ -548,11 +548,13 @@ async function main() {
 (async () => {
   // Re-run async tests with await properly
   const asyncCases: Array<[string, () => Promise<void>]> = [
-    ['stub returns AudioAnalysisResult shape', async () => {
+    ['uncaptured audio exposes unavailable measurements', async () => {
       const parsed = parseStrudelCode("note('c4 d4 eb4').s('cello')");
       const r = await renderPreviewAndAnalyze("note('c4 d4 eb4').s('cello')", parsed);
       if (r.captured !== false) throw new Error(`Expected captured=false, got ${r.captured}`);
-      if (!Array.isArray(r.detectedNotes)) throw new Error('Expected array for detectedNotes');
+      if (r.detectedNotes.length || r.frequencyProfile !== null) {
+        throw new Error('Unavailable audio must not fabricate detected notes or measurements.');
+      }
     }],
     ['valid cello melody → approved (async)', async () => {
       const r = await validateStrudelCode("note('c d eb f').s('cello').reverb(0.3)", {

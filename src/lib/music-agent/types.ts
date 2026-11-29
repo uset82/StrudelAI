@@ -64,6 +64,9 @@ export const TheoryPlanSchema = z.object({
 });
 
 export const SoundPlanSchema = z.object({
+    instrumentIds: z.object({
+        kick: z.string(), snare: z.string(), hat: z.string(), bass: z.string(), guitar: z.string().optional(), noise: z.string().optional(),
+    }).optional(),
     drumPalette: z.array(z.string()),
     bassPalette: z.array(z.string()),
     melodyPalette: z.array(z.string()),
