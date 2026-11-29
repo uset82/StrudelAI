@@ -1,0 +1,805 @@
+{
+  "version": 1,
+  "sampleRate": 48000,
+  "frames": 1034912,
+  "durationSeconds": 21.560666666666666,
+  "stopReason": "user",
+  "assets": [
+    {
+      "id": "dj-demo-extended",
+      "title": "Extended",
+      "deck": "A",
+      "source": "cc0-demo",
+      "artist": "Tricks & Traps",
+      "sourcePage": "https://opengameart.org/content/free-rhythm-game-music-pack-2",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    {
+      "id": "dj-demo-drama",
+      "title": "Drama",
+      "deck": "B",
+      "source": "cc0-demo",
+      "artist": "Tricks & Traps",
+      "sourcePage": "https://opengameart.org/content/free-rhythm-game-music-pack-2",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    }
+  ],
+  "marks": [
+    {
+      "type": "pause",
+      "deck": "A",
+      "assetId": "dj-demo-extended",
+      "offsetSeconds": 0
+    },
+    {
+      "type": "pause",
+      "deck": "B",
+      "assetId": "dj-demo-drama",
+      "offsetSeconds": 0
+    },
+    {
+      "type": "crossfade",
+      "value": -1,
+      "offsetSeconds": 0
+    },
+    {
+      "type": "play",
+      "deck": "A",
+      "assetId": "dj-demo-extended",
+      "offsetSeconds": 0
+    },
+    {
+      "type": "play",
+      "deck": "B",
+      "assetId": "dj-demo-drama",
+      "offsetSeconds": 1.8193333333333332
+    },
+    {
+      "type": "crossfade",
+      "value": -0.9996666666666667,
+      "offsetSeconds": 3.4113333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.9846666666666667,
+      "offsetSeconds": 3.5313333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.971,
+      "offsetSeconds": 3.6513333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": -0.9573333333333334,
+      "offsetSeconds": 3.75
+    },
+    {
+      "type": "crossfade",
+      "value": -0.9436666666666667,
+      "offsetSeconds": 3.8593333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.931,
+      "offsetSeconds": 3.9793333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.916,
+      "offsetSeconds": 4.080666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.9036666666666667,
+      "offsetSeconds": 4.179333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8886666666666667,
+      "offsetSeconds": 4.299333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.876,
+      "offsetSeconds": 4.400666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8636666666666667,
+      "offsetSeconds": 4.499333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8496666666666667,
+      "offsetSeconds": 4.6193333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8373333333333334,
+      "offsetSeconds": 4.720666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8246666666666668,
+      "offsetSeconds": 4.819333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.8096666666666666,
+      "offsetSeconds": 4.931333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7946666666666667,
+      "offsetSeconds": 5.051333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.781,
+      "offsetSeconds": 5.171333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7686666666666667,
+      "offsetSeconds": 5.27
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7560000000000001,
+      "offsetSeconds": 5.371333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7436666666666666,
+      "offsetSeconds": 5.47
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7286666666666667,
+      "offsetSeconds": 5.5793333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": -0.7160000000000001,
+      "offsetSeconds": 5.680666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.701,
+      "offsetSeconds": 5.800666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6886666666666666,
+      "offsetSeconds": 5.899333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.676,
+      "offsetSeconds": 6.000666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6636666666666667,
+      "offsetSeconds": 6.099333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6496666666666667,
+      "offsetSeconds": 6.219333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6373333333333334,
+      "offsetSeconds": 6.320666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6246666666666666,
+      "offsetSeconds": 6.419333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.6110000000000001,
+      "offsetSeconds": 6.520666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5973333333333334,
+      "offsetSeconds": 6.640666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5846666666666668,
+      "offsetSeconds": 6.739333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5696666666666667,
+      "offsetSeconds": 6.851333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5559999999999999,
+      "offsetSeconds": 6.960666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5436666666666666,
+      "offsetSeconds": 7.07
+    },
+    {
+      "type": "crossfade",
+      "value": -0.531,
+      "offsetSeconds": 7.171333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5173333333333333,
+      "offsetSeconds": 7.27
+    },
+    {
+      "type": "crossfade",
+      "value": -0.5046666666666667,
+      "offsetSeconds": 7.371333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.491,
+      "offsetSeconds": 7.491333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.4760000000000001,
+      "offsetSeconds": 7.600666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.4660000000000001,
+      "offsetSeconds": 7.702
+    },
+    {
+      "type": "crossfade",
+      "value": -0.45099999999999996,
+      "offsetSeconds": 7.811333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.43866666666666665,
+      "offsetSeconds": 7.91
+    },
+    {
+      "type": "crossfade",
+      "value": -0.42366666666666675,
+      "offsetSeconds": 8.019333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.4109999999999999,
+      "offsetSeconds": 8.120666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.3986666666666666,
+      "offsetSeconds": 8.219333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.3846666666666666,
+      "offsetSeconds": 8.339333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.3723333333333333,
+      "offsetSeconds": 8.440666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.3573333333333334,
+      "offsetSeconds": 8.55
+    },
+    {
+      "type": "crossfade",
+      "value": -0.34233333333333327,
+      "offsetSeconds": 8.67
+    },
+    {
+      "type": "crossfade",
+      "value": -0.32966666666666666,
+      "offsetSeconds": 8.771333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.31733333333333336,
+      "offsetSeconds": 8.87
+    },
+    {
+      "type": "crossfade",
+      "value": -0.30366666666666664,
+      "offsetSeconds": 8.99
+    },
+    {
+      "type": "crossfade",
+      "value": -0.29100000000000004,
+      "offsetSeconds": 9.091333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.27866666666666673,
+      "offsetSeconds": 9.211333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.261,
+      "offsetSeconds": 9.320666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": -0.2486666666666667,
+      "offsetSeconds": 9.419333333333332
+    },
+    {
+      "type": "crossfade",
+      "value": -0.2346666666666667,
+      "offsetSeconds": 9.539333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.2196666666666668,
+      "offsetSeconds": 9.659333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.20466666666666666,
+      "offsetSeconds": 9.771333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.19099999999999995,
+      "offsetSeconds": 9.891333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.17733333333333345,
+      "offsetSeconds": 10.000666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.16233333333333333,
+      "offsetSeconds": 10.11
+    },
+    {
+      "type": "crossfade",
+      "value": -0.14966666666666673,
+      "offsetSeconds": 10.219333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.136,
+      "offsetSeconds": 10.331333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.12100000000000011,
+      "offsetSeconds": 10.440666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.1086666666666668,
+      "offsetSeconds": 10.539333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.09366666666666668,
+      "offsetSeconds": 10.659333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.07966666666666666,
+      "offsetSeconds": 10.771333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": -0.06733333333333336,
+      "offsetSeconds": 10.87
+    },
+    {
+      "type": "crossfade",
+      "value": -0.052333333333333454,
+      "offsetSeconds": 10.99
+    },
+    {
+      "type": "crossfade",
+      "value": -0.03866666666666674,
+      "offsetSeconds": 11.099333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": -0.026000000000000134,
+      "offsetSeconds": 11.200666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": -0.01100000000000001,
+      "offsetSeconds": 11.320666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.0013333333333331865,
+      "offsetSeconds": 11.419333333333332
+    },
+    {
+      "type": "crossfade",
+      "value": 0.01633333333333331,
+      "offsetSeconds": 11.539333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.028999999999999915,
+      "offsetSeconds": 11.640666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.04133333333333322,
+      "offsetSeconds": 11.739333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.055333333333333456,
+      "offsetSeconds": 11.859333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.07033333333333314,
+      "offsetSeconds": 11.971333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.08266666666666644,
+      "offsetSeconds": 12.07
+    },
+    {
+      "type": "crossfade",
+      "value": 0.09533333333333349,
+      "offsetSeconds": 12.171333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.11033333333333317,
+      "offsetSeconds": 12.291333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.12400000000000011,
+      "offsetSeconds": 12.411333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.13900000000000023,
+      "offsetSeconds": 12.520666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.15133333333333354,
+      "offsetSeconds": 12.619333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.16633333333333322,
+      "offsetSeconds": 12.739333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.18033333333333346,
+      "offsetSeconds": 12.859333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.19533333333333358,
+      "offsetSeconds": 12.971333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.2076666666666669,
+      "offsetSeconds": 13.07
+    },
+    {
+      "type": "crossfade",
+      "value": 0.22266666666666657,
+      "offsetSeconds": 13.19
+    },
+    {
+      "type": "crossfade",
+      "value": 0.23533333333333362,
+      "offsetSeconds": 13.291333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.24766666666666692,
+      "offsetSeconds": 13.39
+    },
+    {
+      "type": "crossfade",
+      "value": 0.2613333333333334,
+      "offsetSeconds": 13.51
+    },
+    {
+      "type": "crossfade",
+      "value": 0.274,
+      "offsetSeconds": 13.619333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.28900000000000015,
+      "offsetSeconds": 13.720666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.30133333333333345,
+      "offsetSeconds": 13.83
+    },
+    {
+      "type": "crossfade",
+      "value": 0.3163333333333336,
+      "offsetSeconds": 13.939333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.3290000000000002,
+      "offsetSeconds": 14.040666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.3413333333333335,
+      "offsetSeconds": 14.139333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.3540000000000001,
+      "offsetSeconds": 14.240666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.3676666666666666,
+      "offsetSeconds": 14.360666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.38033333333333363,
+      "offsetSeconds": 14.459333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.39266666666666694,
+      "offsetSeconds": 14.560666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.40533333333333355,
+      "offsetSeconds": 14.659333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.41900000000000004,
+      "offsetSeconds": 14.779333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.43533333333333335,
+      "offsetSeconds": 14.891333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.44766666666666666,
+      "offsetSeconds": 14.99
+    },
+    {
+      "type": "crossfade",
+      "value": 0.46033333333333326,
+      "offsetSeconds": 15.11
+    },
+    {
+      "type": "crossfade",
+      "value": 0.4753333333333334,
+      "offsetSeconds": 15.211333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.4889999999999999,
+      "offsetSeconds": 15.331333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.504,
+      "offsetSeconds": 15.440666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5176666666666669,
+      "offsetSeconds": 15.560666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5313333333333334,
+      "offsetSeconds": 15.659333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5453333333333332,
+      "offsetSeconds": 15.779333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5576666666666665,
+      "offsetSeconds": 15.880666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5726666666666667,
+      "offsetSeconds": 16.000666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.5876666666666668,
+      "offsetSeconds": 16.11
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6013333333333333,
+      "offsetSeconds": 16.23
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6139999999999999,
+      "offsetSeconds": 16.331333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.629,
+      "offsetSeconds": 16.440666666666665
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6413333333333333,
+      "offsetSeconds": 16.55
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6563333333333334,
+      "offsetSeconds": 16.659333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.669,
+      "offsetSeconds": 16.760666666666665
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6826666666666665,
+      "offsetSeconds": 16.880666666666666
+    },
+    {
+      "type": "crossfade",
+      "value": 0.6976666666666667,
+      "offsetSeconds": 16.99
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7103333333333333,
+      "offsetSeconds": 17.091333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7226666666666666,
+      "offsetSeconds": 17.200666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7376666666666667,
+      "offsetSeconds": 17.31
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7503333333333333,
+      "offsetSeconds": 17.411333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7626666666666666,
+      "offsetSeconds": 17.51
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7763333333333335,
+      "offsetSeconds": 17.63
+    },
+    {
+      "type": "crossfade",
+      "value": 0.7890000000000001,
+      "offsetSeconds": 17.731333333333332
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8040000000000003,
+      "offsetSeconds": 17.840666666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.819,
+      "offsetSeconds": 17.96066666666667
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8313333333333333,
+      "offsetSeconds": 18.059333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8440000000000003,
+      "offsetSeconds": 18.171333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8576666666666668,
+      "offsetSeconds": 18.280666666666665
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8713333333333333,
+      "offsetSeconds": 18.379333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8853333333333335,
+      "offsetSeconds": 18.499333333333333
+    },
+    {
+      "type": "crossfade",
+      "value": 0.8976666666666668,
+      "offsetSeconds": 18.611333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.912666666666667,
+      "offsetSeconds": 18.71
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9276666666666666,
+      "offsetSeconds": 18.83
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9413333333333336,
+      "offsetSeconds": 18.939333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9563333333333333,
+      "offsetSeconds": 19.059333333333335
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9690000000000003,
+      "offsetSeconds": 19.160666666666668
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9813333333333336,
+      "offsetSeconds": 19.259333333333334
+    },
+    {
+      "type": "crossfade",
+      "value": 0.9940000000000002,
+      "offsetSeconds": 19.371333333333332
+    },
+    {
+      "type": "crossfade",
+      "value": 1,
+      "offsetSeconds": 19.411333333333335
+    }
+  ]
+}

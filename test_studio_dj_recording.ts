@@ -229,6 +229,20 @@ test('cue sheet exports the catalog credit and change notice without attributing
     assert.equal(cueSheet.marks[0].assetId, catalogRecording.id, 'Cue events still use the session asset ID.');
 });
 
+test('rapid crossfade cue deduplication keeps newly reached endpoints', async () => {
+    const { context, begin } = fixture();
+    const recorder = await begin();
+    const node = context.node;
+    assert.ok(node);
+    for (let i = 0; i < 24; i++) assert.ok(node.feed(0.25, -0.5));
+    for (const value of [0.99, 0.995, 1, 1, -0.99, -1, -1]) {
+        recorder.mark({ type: 'crossfade', value });
+        assert.ok(node.feed(0.25, -0.5));
+    }
+    const { cueSheet } = await recorder.stop();
+    assert.deepEqual(cueSheet.marks.map(({ value }) => value), [0.99, 1, -0.99, -1]);
+});
+
 test('automatic limit spans multiple blocks and cancellation yields no result', async () => {
     const { context, rawSource, begin } = fixture(44100);
     const recorder = await begin();

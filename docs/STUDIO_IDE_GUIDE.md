@@ -58,9 +58,10 @@ For a browser check, start `npm run dev` in a separate terminal and run the foll
 
 ```sh
 npm run --silent studio -- test browser voice-render --url http://127.0.0.1:3000
+npm run --silent studio -- test browser dj-audio --url http://127.0.0.1:3000
 ```
 
-Browser checks are CLI-only and run against the specified local Studio origin in a fresh browser profile. They do not use a paired session or call a live model. A passing `voice-render` verifies measured PCM from fixture WAV renders, not speaker output or musical quality. The other browser checks verify UI behavior and report browser audio as `not_tested`.
+Browser checks are CLI-only and run against the specified local Studio origin in a fresh browser profile. They do not use a paired session or call a live model. A passing `voice-render` measures PCM from fixture WAV renders. `dj-audio` records a complete eight-bar fade between the bundled decks, checks the stereo WAV and the cue sheet, and measures the isolated browser cue stream. Its beat markers are test inputs, not verified musical downbeats. Neither check tests speaker or headphone hardware or rates musical quality. The other browser checks verify UI behavior and report browser audio as `not_tested`.
 
 The silent CLI prints one JSON result to stdout. Exit `0` means passed, `1` means a check or operation failed, `2` means bad input or usage, and `3` means a browser check skipped because a prerequisite was unavailable. A failed or skipped check gives a reason without returning raw browser logs.
 

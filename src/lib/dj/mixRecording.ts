@@ -316,8 +316,11 @@ export async function startDjMixRecording({
                 cue.trackOffsetSeconds = event.trackOffsetSeconds;
             }
             const previous = marks.at(-1);
-            if (previous?.type === 'crossfade' && cue.type === 'crossfade' && cue.frame - previous.frame < sampleRate / 20 &&
-                Math.abs((cue.value ?? 0) - (previous.value ?? 0)) < 0.03) return;
+            // Keep an exact endpoint even when the prior ramp sample is close.
+            // It tells the exported cue sheet which deck finally held the master.
+            const reachedEndpoint = (cue.value === -1 || cue.value === 1) && previous?.value !== cue.value;
+            if (previous?.type === 'crossfade' && cue.type === 'crossfade' && !reachedEndpoint &&
+                cue.frame - previous.frame < sampleRate / 20 && Math.abs((cue.value ?? 0) - (previous.value ?? 0)) < 0.03) return;
             marks.push(cue);
         },
         stop() {

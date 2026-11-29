@@ -77,15 +77,30 @@ try {
     socket.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
         if (!message.id) return;
-        const resume = pending.get(message.id);
+        const task = pending.get(message.id);
         pending.delete(message.id);
-        resume?.(message);
+        if (task) {
+            clearTimeout(task.timeout);
+            task.resolve(message);
+        }
+    });
+    socket.addEventListener('close', () => {
+        for (const { timeout, reject } of pending.values()) {
+            clearTimeout(timeout);
+            reject(new Error('Chromium disconnected before the audio QA command completed.'));
+        }
+        pending.clear();
     });
     async function send(method, params = {}) {
         const id = ++commandId;
-        const message = await new Promise((success) => {
-            pending.set(id, success);
-            socket.send(JSON.stringify({ id, method, params }));
+        const message = await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                pending.delete(id);
+                reject(new Error(`Chromium did not respond to ${method} within 45 seconds.`));
+            }, 45_000);
+            pending.set(id, { timeout, resolve, reject });
+            try { socket.send(JSON.stringify({ id, method, params })); }
+            catch (error) { clearTimeout(timeout); pending.delete(id); reject(error); }
         });
         if (message.error) throw new Error(message.error.message);
         return message.result;
@@ -218,7 +233,19 @@ try {
     async function checkTrackDraft(bpm) {
         const chatDraft = 'document.getElementById("studio-draft-chat")';
         const codeDraft = 'document.getElementById("studio-draft-code")';
+        const codePanel = 'document.querySelector(\'[aria-label="Track drafts in Code"]\')';
         const action = (placement, label) => `Array.from(document.getElementById("studio-draft-${placement}").closest('section').querySelectorAll('button')).find(item => item.textContent === ${JSON.stringify(label)})`;
+        const panelAction = label => `Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === ${JSON.stringify(label)})`;
+        const exportSnapshot = async label => {
+            const directory = await mkdtemp(join(output, `project-${label}-`));
+            const path = join(directory, 'studio-project.json');
+            await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+            await click(panelAction('Export snapshot'));
+            const snapshot = await waitFor(async () => {
+                try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; }
+            }, `${label} browser snapshot`);
+            return { snapshot, path };
+        };
         const original = await evaluate('window.qaScheduled.at(-1)');
         const initialTurnCount = await evaluate('window.qaTurns.length');
         await typePrompt('show me the bass code');
@@ -231,6 +258,7 @@ try {
         await click(action('chat', 'Open in Code'));
         await waitFor(() => evaluate(`${codeDraft}?.getClientRects().length`), 'Code workspace');
         assert.equal(await evaluate(`${codeDraft}.value`), edited);
+        const { snapshot: before } = await exportSnapshot('before-bass-edit');
         const replaceDraft = async (value) => {
             await click(codeDraft);
             await evaluate(`${codeDraft}.select()`);
@@ -257,18 +285,19 @@ try {
         await click(action('code', 'Apply draft'));
         await waitFor(() => evaluate(`!${codeDraft} && document.body.textContent.includes('Draft applied to the track.')`), 'draft committed');
         assert.equal(await evaluate('window.__strudelScheduler__?.started'), true, 'apply preserves transport');
-        const codePanel = 'document.querySelector(\'[aria-label="Track drafts in Code"]\')';
-        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'Undo')`);
-        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'bass')`);
+        const { snapshot: applied } = await exportSnapshot('applied-bass-edit');
+        assert.equal(applied.revision, before.revision + 1, 'apply advances the revision once');
+        assert.notEqual(applied.tracks.bass, before.tracks.bass, 'apply changed the bass');
+        for (const role of ['drums', 'melody', 'voice', 'fx']) {
+            assert.equal(applied.tracks[role], before.tracks[role], `apply preserved ${role} source byte-for-byte`);
+        }
+        await click(panelAction('Undo'));
+        await click(panelAction('bass'));
         assert.equal(await evaluate(`${codeDraft}.value`), source, 'undo restored the previous bass document');
         await click(action('code', 'Discard'));
-        const snapshotDir = await mkdtemp(join(output, 'cli-roundtrip-'));
-        const snapshotPath = join(snapshotDir, 'studio-project.json');
-        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: snapshotDir });
-        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'Export snapshot')`);
-        const snapshot = await waitFor(async () => {
-            try { return JSON.parse(await readFile(snapshotPath, 'utf8')); } catch { return null; }
-        }, 'exported browser snapshot');
+        const { snapshot, path: snapshotPath } = await exportSnapshot('undone-bass-edit');
+        assert.equal(snapshot.revision, applied.revision + 1, 'undo advances the revision once');
+        assert.deepEqual(snapshot.tracks, before.tracks, 'undo restores all five track documents');
         const cliSource = 'note("e1 ~ e1 ~").s("triangle").gain(0.35)';
         const staged = spawnSync(process.execPath, ['--import', 'tsx', 'tools/studio-cli.ts', 'code', 'patch', '--file', snapshotPath, '--input', '-'], {
             input: JSON.stringify({ trackId: 'bass', source: cliSource, baseRevision: snapshot.revision }),

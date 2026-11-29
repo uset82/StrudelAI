@@ -18,6 +18,9 @@ The first release should let a musician type **“give me a rock groove, show me
 
 ## Delivery order
 
+Parallel assignments, shared API contract, and acceptance tests: [Antigravity, Zocde and Codex handoff (ES)](STUDIO_REPARTO_PARALELO.md).
+The [DJ listening and joined bass acceptance guide (ES)](STUDIO_BETA_LISTENING_AND_HANDOFF.md) explains how to reproduce the WAVs and test the remaining hardware and hosted workflow separately.
+
 | Milestone | Work | Demonstrable exit |
 | --- | --- | --- |
 | M1: one complete editing journey | T01–T04 | Chat, Code and a local CLI edit the same bass track; invalid edits leave playback intact; undo works. No cloud key required. |
@@ -48,6 +51,8 @@ T01 is first. After T02, the editor work and media-source work can proceed in pa
 **Named test follow-up implemented locally:** chat, the CLI and MCP discover and run the same disposable fixtures for bass edits, mixer behavior, DJ plans, phrase timing and PCM calibration. The CLI additionally lists and runs an allowlist of browser checks against a local Studio in a fresh profile. Reports distinguish simulated PCM from browser-rendered audio and mark unavailable prerequisites as skipped. The hosted runner, artifact polling and real-device listening checks remain separate release work.
 
 **DJ download catalog implemented locally:** Studio, standalone DJ, chat, CLI and MCP list individually reviewed tracks from BarkTunes and Kevin MacLeod. The catalog stores only artist-page links and track metadata. After a manual download, users can assign the matching credit when they import; recording and export still require separate confirmation. Accepted credit travels with the mix cue sheet, and the bundled demos remain independent.
+
+**Beta browser check:** Chromium ran `hi → rock → change only the last bass bar` using local generation with no live model call and measured browser PCM. An invalid draft left playback intact. Applying changed only the bass and advanced the revision once; Undo restored all five track sources. The `dj-audio` harness recorded an approved eight-bar transition between the bundled decks; the cue sheet showed the fade lasted about 16 seconds. It exposed a bug where deduplication could drop the final fader position; both exact endpoints are now preserved and covered by a recording test. The stereo WAV contained signal at the start, middle and end of the fade, and a separate cue-only capture confirmed that the browser cue did not leak into the master. Subjective listening, physical headphone isolation, verified musical downbeats and hosted preview remain open.
 
 **Next:** durable authenticated hosted pairing (T05), hosted tool execution (T06), and exposing live workspace controls through the registry (T07). Automatic phrase/downbeat recognition remains outside the current estimator. The current transition only schedules a fade for two already-playing file decks; remote proposals do not execute the rest of the set.
 

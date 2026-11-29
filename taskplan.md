@@ -47,6 +47,7 @@ Run `node tools/test-studio-audio-browser.mjs http://localhost:3000` against the
 
 | Prompt | Expected Traits | Generated Code Summary | Genre Match | Listenability | Issues | Pass/Fail |
 | --- | --- | --- | --- | --- | --- | --- |
+| hi → rock → change only the last bass bar | Greeting remains chat; play a rock arrangement with recorded drum, bass and guitar samples. Only the bass changes; Undo restores the take. | Chromium exercised chat and Code, measured the bass audition (about −29.3 dBFS RMS), and compared all five source documents before Apply and after Undo. | Recorded rock sample roles verified in code | Pending human listening | PCM confirms a signal, not groove or timbre. Listen for a steady backbeat and a last-bar bass variation that fits the guitar. | Browser regression passed; listening pending |
 | play some rock | Backbeat, bass, guitar-like riff, controlled distortion | TBD | TBD | TBD | TBD | TBD |
 | hard rock | Stronger backbeat and E-minor root/fifth riff, distortion still controlled at 0.18 or lower | Reject OpenRouter refinements that raise guitar distortion to 0.2+ | TBD | TBD | Prior output sounded over-distorted and out of tune | TBD |
 | make a guitar riff | Riff-focused rock texture, root/fifth relationship | TBD | TBD | TBD | TBD | TBD |

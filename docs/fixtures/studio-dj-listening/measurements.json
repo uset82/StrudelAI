@@ -1,0 +1,78 @@
+{
+  "ok": true,
+  "route": "/dj",
+  "waveformCount": 2,
+  "measuredDeckAPeakDbfs": -34.4,
+  "measuredDeckBPeakDbfs": -20,
+  "thirdPartyRequestsBlocked": true,
+  "capturedFrames": 70944,
+  "measuredPhase": [
+    {
+      "sampleRate": 44100,
+      "bars": 32,
+      "beats": 128,
+      "maxDeviationMs": 0.022675736961451247
+    },
+    {
+      "sampleRate": 48000,
+      "bars": 32,
+      "beats": 128,
+      "maxDeviationMs": 0.020833333333333332
+    }
+  ],
+  "recordedPhrase": {
+    "bars": 8,
+    "fadeSeconds": 16.002667111185197,
+    "capturedFrames": 1034912,
+    "sampleRate": 48000,
+    "estimatedFadeStartSeconds": 3.4086662221481383,
+    "middleCueSeconds": 11.419333333333332,
+    "deckBOnlyCueSeconds": 19.411333333333335
+  },
+  "cueControl": {
+    "frames": 31776,
+    "sampleRate": 48000,
+    "peakPcm16": 0,
+    "device": "emulated"
+  },
+  "physicalHeadphonesVerified": false,
+  "musicalDownbeatsVerified": false,
+  "estimatedFixtureBpm": 124,
+  "mixIncludesStrudelAndFile": true,
+  "patternSignal": -21.3,
+  "nonDjOutputExcluded": true,
+  "cuePcmPeak": 0.04488033056259155,
+  "transitionPcm": {
+    "duration": 16,
+    "finished": {
+      "start": [
+        0.5,
+        0
+      ],
+      "middle": [
+        0.3535533845424652,
+        0.3535533845424652
+      ],
+      "after": [
+        0,
+        0.5
+      ],
+      "heldFraction": null
+    },
+    "cancelled": {
+      "start": [
+        0.5,
+        0
+      ],
+      "middle": [
+        0.3535533845424652,
+        0.3535533845424652
+      ],
+      "after": [
+        0.35350704193115234,
+        0.3535996079444885
+      ],
+      "heldFraction": 0.5000833333333333
+    }
+  }
+}

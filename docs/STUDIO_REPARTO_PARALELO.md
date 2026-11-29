@@ -1,0 +1,45 @@
+# Reparto del trabajo: Antigravity, Zocde y Codex
+
+**Base común publicada:** `ccc6294` en `origin/codex/browser-audio-pipeline`. Cada colaborador arranca desde ese commit en **su propio checkout**. No cambies de rama en la carpeta de otro colaborador: la de Codex tiene cambios locales de la beta de audio y notas ajenas sin commit. Este reparto no requiere subirlos primero.
+
+La primera entrega conjunta es pequeña y comprobable: **un IDE autorizado lee el bajo, propone un cambio y el músico lo revisa en el navegador**. No incluye reproducción remota. Antigravity y Zocde pueden empezar en paralelo. Pasa a cada uno su encargo y el contrato común de abajo.
+
+## Contrato común para trabajar en paralelo
+
+Este es el contrato propuesto para el primer corte, **no una API ya desplegada**. Los nombres de herramientas, cargas y respuestas deben conservar la semántica del broker local (`src/lib/studio/pairing-http.ts` y `pairing.ts`). Para los clientes, prefijo propuesto: `/api/studio/v1`.
+
+| Operación | Contrato mínimo |
+| --- | --- |
+| Leer | `GET /sessions/{sessionId}/project` con permiso `read`. Devuelve la instantánea autorizada y su revisión. |
+| Proponer | `POST /sessions/{sessionId}/drafts` con permiso `draft`. Ejemplo: `{"requestId":"bass-01","trackId":"bass","baseRevision":3,"source":"note(\"e2 g2\").s(\"triangle\")"}`. Devuelve `pending`; no cambia el bajo ni el transporte. |
+| Consultar | `GET /sessions/{sessionId}/requests/{requestId}`. El navegador puede confirmar `staged` o `rejected`; una solicitud caducada puede ser `expired`. **`staged` no significa `applied`**. Tras la aprobación manual, se verifica la nueva revisión con otra lectura. |
+
+Usar el sobre `{ok:true,result:…}` / `{ok:false,error:{code,message}}`. Ambas ramas deben probar el mismo ejemplo: revisión 3, reintento idéntico sin duplicado, mismo ID con otro contenido → `409 request_conflict`, revisión antigua con un ID nuevo → `409 revision_conflict`. Añadir `401` para credencial inválida/revocada y `403` para permiso insuficiente. No poner tokens en ejemplos, URLs ni logs. Si algún lado necesita cambiar el contrato, comunicarlo antes de modificarlo unilateralmente.
+
+## Encargo para Antigravity — servidor y sesiones (T05)
+
+> Trabaja desde `ccc6294` en una rama separada, sugerida `codex/antigravity-hosted-pairing`. Implementa el lado servidor del contrato: emparejamiento de un solo uso, separación entre navegador propietario y cliente IDE, permisos `read`/`draft`, caducidad, revocación y recepción del acuse del navegador. Entrega el manejador HTTP y la interfaz de almacenamiento en archivos nuevos bajo `src/lib/studio/hosted/`, con pruebas propias. Mantén intacto el broker local. No publiques rutas activas por defecto.
+
+**Entrega verificable:** probar con dos proyectos que una sesión no lee ni modifica la otra. Reiniciar el servicio sobre el mismo almacén de prueba y comprobar que se conservan la revisión y la deduplicación. Un almacén en memoria no acredita esta prueba; una base local de pruebas tampoco acredita durabilidad en Netlify. Devuelve el commit o parche, el comando de prueba y qué falta para conectar un almacén real. No contratar servicios, crear credenciales ni desplegar.
+
+## Encargo para Zocde — clientes y compatibilidad IDE (T06)
+
+> Trabaja desde `ccc6294` en otra rama, sugerida `codex/zocde-hosted-clients`. Implementa el cliente HTTP y el adaptador MCP para leer el bajo, proponer el borrador y consultar su estado. Usa archivos nuevos bajo `tools/studio-hosted/`, pruebas propias y ejemplos de configuración sin secretos. Arranca con un transporte simulado e inyectable que implemente el contrato común: no esperes a que exista el servidor de Antigravity. Reutiliza los esquemas del proyecto y no dupliques el broker ni cambies el CLI/MCP local.
+
+**Entrega verificable:** ejecutar la misma propuesta desde un cliente HTTP sin MCP y desde el SDK MCP; comprobar igualdad de resultados y distinguir falta de permiso, conflicto, expiración y servidor desconectado. Si el transporte usa credenciales, enviarlas solo al origen HTTPS configurado, nunca tras una redirección. Entrega instrucciones reproducibles para dos IDE y una tabla que distinga **probado contra simulador**, **probado contra servidor** y **probado en el IDE real**. Una configuración escrita no es una prueba ejecutada. Devuelve commit o parche y comandos de prueba.
+
+## Encargo para Codex — beta e integración (T01–T04, T07–T11)
+
+- Guía para reproducir las capturas, verificar auriculares físicos y repetir la aceptación del bajo: [Pruebas de escucha DJ e integración](STUDIO_BETA_LISTENING_AND_HANDOFF.md).
+- Mientras los otros dos trabajan: conservar los avances locales, cerrar las comprobaciones pendientes de la beta y registrar por separado medición de audio y escucha humana. La edición `hi → rock → último compás del bajo` y el WAV de ocho compases ya pasaron en Chromium; repetirlos si cambia la ruta de audio. La salida física de auriculares sigue pendiente de una persona con el equipo.
+- Codex es el único que modifica los puntos compartidos de integración: registro de comandos, descubrimiento/OpenAPI, entradas del CLI/MCP existentes, panel de emparejamiento, `package.json`/lockfile y plan general. Si otra rama necesita una dependencia o una modificación ahí, que indique exactamente cuál.
+- Integrar primero el servidor, luego ejecutar las pruebas de Zocde **contra ese servidor**. Conectar el panel del navegador y comprobar que la aprobación cambia solo el bajo, una vez, y que `undo` lo revierte. Después migrar los controles restantes de T07 por espacio; no dar acceso remoto implícito al micrófono, ejecución de SSNN, archivos ni exportación.
+- Para cerrar T05/T06 faltan la prueba en una *preview* con dos IDE reales y un cliente HTTP, revocación y reinicio en el entorno alojado. Antes de aprovisionar o desplegar, acordar con Carlos almacenamiento, cuotas y retención. `main` y producción quedan fuera de este reparto.
+
+## Siguiente ronda: conectar las dos primeras entregas
+
+Las ramas de servidor (`codex/antigravity-hosted-pairing`) y cliente (`codex/zocde-hosted-clients`) tienen ya sus primeras entregas. Cada agente sigue en su propia rama; no necesita volver a crearla ni esperar a que se fusione la otra.
+
+- **Antigravity:** prepara un arranque local de pruebas del manejador HTTP real con el almacén temporal y documenta cómo iniciar el emparejamiento, sincronizar el navegador y revocar. No actives las rutas en Netlify en este paso.
+- **Zocde:** ajusta cliente HTTP, MCP y simulador al contrato del servidor: `tracks.bass` es texto, los códigos son `request_conflict`, `revision_conflict`, `unauthorized` y `insufficient_scope`, y los estados de propuesta son `pending`, `staged`, `rejected` y `expired`. Confirma la aplicación leyendo la nueva revisión, no buscando un estado `applied`. Empieza contra el simulador mientras Antigravity termina el arranque local.
+- **Codex:** conecta ambos trabajos al [test de aceptación del bajo](STUDIO_BETA_LISTENING_AND_HANDOFF.md#probar-ide--borrador--navegador--deshacer) y comprueba HTTP y MCP por separado en el navegador. El resultado de las suites aisladas no acredita esta prueba conjunta.

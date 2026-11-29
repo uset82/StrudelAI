@@ -6,8 +6,9 @@ import { createStudioBrowserScenarioRunner, isStudioBrowserDiscovery, listStudio
 
 const expected = [
     ['mixer-review', 'mixer'], ['arrangement-review', 'arrangement'], ['garden-review', 'garden'],
-    ['ssnn-lifecycle', 'ssnn'], ['voice-render', 'voice'], ['dj-set-review', 'dj-set'],
+    ['ssnn-lifecycle', 'ssnn'], ['voice-render', 'voice'], ['dj-set-review', 'dj-set'], ['dj-audio', 'dj'],
 ] as const;
+const pcmScenarios = new Set(['voice-render', 'dj-audio']);
 
 test('lists only known loopback workflows, with honest audio coverage', () => {
     const listed = listStudioBrowserScenarios();
@@ -16,11 +17,11 @@ test('lists only known loopback workflows, with honest audio coverage', () => {
         assert.equal(scenario.mode, 'browser');
         assert.equal(scenario.scenarioVersion, 1);
         assert.ok(scenario.description.length > 0);
-        assert.equal(scenario.audioCoverage, scenario.id === 'voice-render' ? 'pcm' : 'none');
+        assert.equal(scenario.audioCoverage, pcmScenarios.has(scenario.id) ? 'pcm' : 'none');
     }
     // Metadata is a copy, not executable registry state.
     listed.pop();
-    assert.equal(listStudioBrowserScenarios().length, 6);
+    assert.equal(listStudioBrowserScenarios().length, expected.length);
 });
 
 test('each public name maps only to its absolute, existing harness with an exact origin', async () => {
@@ -37,7 +38,8 @@ test('each public name maps only to its absolute, existing harness with an exact
         assert.equal(calls, 1);
         assert.equal(result.scenarioId, id);
         assert.equal(result.status, 'passed');
-        assert.equal(result.browserAudio, id === 'voice-render' ? 'tested' : 'not_tested');
+        assert.equal(result.browserAudio, pcmScenarios.has(id) ? 'tested' : 'not_tested');
+        if (id === 'dj-audio') assert.match(result.reason, /Physical outputs and listening were not tested/);
         assert.equal(result.versions.scenario, 1);
         assert.equal(result.versions.tool, 1);
         assert.equal(result.versions.node, process.version);
@@ -73,10 +75,12 @@ test('malformed IDs and URL tricks never reach the executor and are never echoed
 test('capability skips and all failures never claim tested audio or report raw errors', async () => {
     for (const outcome of ['missing_browser', 'missing_node', 'unavailable', 'wrong_studio', 'failed', 'missing_harness', 'timeout', 'interrupted'] as const) {
         const run = createStudioBrowserScenarioRunner(async () => outcome);
-        const report = await run('voice-render', 'http://localhost:3000');
-        assert.equal(report.status, ['missing_browser', 'missing_node', 'unavailable'].includes(outcome) ? 'skipped' : 'failed');
-        assert.equal(report.browserAudio, 'not_tested');
-        assert.ok(report.reason.length > 0);
+        for (const id of pcmScenarios) {
+            const report = await run(id, 'http://localhost:3000');
+            assert.equal(report.status, ['missing_browser', 'missing_node', 'unavailable'].includes(outcome) ? 'skipped' : 'failed');
+            assert.equal(report.browserAudio, 'not_tested');
+            assert.ok(report.reason.length > 0);
+        }
     }
     const error = createStudioBrowserScenarioRunner(async () => { throw new Error('super-secret'); });
     const report = await error('voice-render', 'http://127.0.0.1');

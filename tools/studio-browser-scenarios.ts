@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { request } from 'node:http';
-import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Only maintained, local browser harnesses. In particular, the model/audio QA
@@ -13,6 +15,7 @@ const scenarios = [
     ['ssnn-lifecycle', 'Verify idle DSP, explicit worker start and teardown during transport.', 'ssnn', 'none'],
     ['voice-render', 'Render and measure two non-silent local voice WAV fixtures.', 'voice', 'pcm'],
     ['dj-set-review', 'Stage and silently load a DJ set, including failed asset recovery.', 'dj-set', 'none'],
+    ['dj-audio', 'Measure DJ deck PCM, isolated cue stream and a recorded eight-bar fade with WAV and cue sheet. No physical output test.', 'dj', 'pcm'],
 ] as const;
 
 export function listStudioBrowserScenarios() {
@@ -64,7 +67,9 @@ export function createStudioBrowserScenarioRunner(execute: Harness) {
         const status = result === 'passed' ? 'passed' as const
             : ['missing_node', 'missing_browser', 'unavailable'].includes(result) ? 'skipped' as const : 'failed' as const;
         return {
-            scenarioId: entry?.[0] ?? 'unknown', mode: 'browser' as const, status, reason: reasons[result],
+            scenarioId: entry?.[0] ?? 'unknown', mode: 'browser' as const, status,
+            reason: result === 'passed' && entry?.[0] === 'dj-audio'
+                ? 'Browser PCM and DJ WAV/cue-sheet checks passed for a full eight-bar fade. Physical outputs and listening were not tested.' : reasons[result],
             versions: { report: 1, scenario: entry ? 1 : null, tool: 1, node: process.version },
             browserAudio: result === 'passed' && entry?.[3] === 'pcm' ? 'tested' as const : 'not_tested' as const,
         };
@@ -150,6 +155,23 @@ async function executeHarness(script: string, origin: string): Promise<Result> {
     const service = await checkStudio(origin);
     if (service !== 'ready') return service;
     const env = harnessEnv(browser);
+    if (basename(script) !== 'test-studio-dj-browser.mjs') return runHarnessProcess(script, origin, env);
+
+    // This harness downloads fixture WAVs into its disposable browser profile.
+    // Own their temp parent so even a forced harness stop leaves no WAVs behind.
+    const tempRoot = resolve(tmpdir());
+    const tempPrefix = 'aether-dj-scenario-';
+    const scratch = resolve(await mkdtemp(join(tempRoot, tempPrefix)));
+    try {
+        return await runHarnessProcess(script, origin, { ...env, TMP: scratch, TEMP: scratch, TMPDIR: scratch });
+    } finally {
+        if (dirname(scratch) === tempRoot && basename(scratch).startsWith(tempPrefix)) {
+            await rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+        }
+    }
+}
+
+function runHarnessProcess(script: string, origin: string, env: NodeJS.ProcessEnv): Promise<Result> {
     return new Promise(resolve => {
         const win = process.platform === 'win32';
         const child = spawn(process.execPath, [script, origin], {

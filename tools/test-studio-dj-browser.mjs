@@ -1,16 +1,21 @@
-// Local smoke: node tools/test-studio-dj-browser.mjs http://localhost:3000
+// Local smoke: node tools/test-studio-dj-browser.mjs http://localhost:3000 [--save-listening]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { renderDjPhaseFixtures, renderDjTransitionFixture } from './dj-phase-browser-fixture.mjs';
 
-const base = new URL(process.argv[2] ?? 'http://localhost:3000');
-assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'DJ QA is loopback only');
+const input = process.argv[2] ?? 'http://localhost:3000';
+assert.ok(input === input.trim() && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?\/?$/.test(input), 'DJ QA requires an exact HTTP loopback origin');
+const base = new URL(input);
+const flags = process.argv.slice(3);
+assert.ok(flags.length === 0 || (flags.length === 1 && flags[0] === '--save-listening'), 'Optional flag: --save-listening');
+const saveListening = flags.includes('--save-listening');
 const chrome = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
     ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
     : 'chromium');
@@ -18,8 +23,8 @@ assert.ok(chrome, 'Set AETHER_QA_BROWSER to a local Chromium executable');
 const profile = await mkdtemp(join(tmpdir(), 'aether-dj-browser-'));
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-extensions', '--no-proxy-server', '--remote-debugging-port=0', '--window-size=1400,1100', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', windowsHide: true });
 
-const waitFor = async (description, check) => {
-    const deadline = Date.now() + 18000;
+const waitFor = async (description, check, timeout = 18000) => {
+    const deadline = Date.now() + timeout;
     let lastError;
     while (Date.now() < deadline) {
         try {
@@ -39,13 +44,17 @@ try {
     await new Promise((resolve, reject) => { cdp.onopen = resolve; cdp.onerror = reject; });
     try {
         let seq = 0;
+        let providerAttempts = 0;
         const pending = new Map();
         cdp.onmessage = ({ data }) => {
             const message = JSON.parse(data);
             if (message.method === 'Fetch.requestPaused') {
                 const { requestId, request } = message.params;
-                const external = /^https?:/i.test(request.url) && new URL(request.url).origin !== base.origin;
-                void send(external ? 'Fetch.failRequest' : 'Fetch.continueRequest', external
+                const url = new URL(request.url);
+                const modelEndpoint = url.origin === base.origin && /^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname);
+                if (modelEndpoint) providerAttempts++;
+                const blocked = url.origin !== base.origin || modelEndpoint;
+                void send(blocked ? 'Fetch.failRequest' : 'Fetch.continueRequest', blocked
                     ? { requestId, errorReason: 'BlockedByClient' } : { requestId }).catch(() => {});
                 return;
             }
@@ -178,7 +187,9 @@ try {
         await status('Extended on Deck A, Drama on Deck B');
         assert.equal(await run(`document.querySelectorAll('[aria-label="Decoded audio waveform"]').length`), 2);
         assert.equal(await peak(), 'Silent', 'Loading demo decks must not play');
-        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
+        const cueTestOutput = join(profile, 'cue-control');
+        await mkdir(cueTestOutput);
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: cueTestOutput });
         await click(byText('Choose headphones'), 'open separate output using emulated device picker');
         await waitFor('cue stream routed', () => run('!!window.qaCueStream'));
         const cueScope = 'document.querySelector(\'[aria-label="DJ headphone cue"]\')';
@@ -202,6 +213,8 @@ try {
                 for (const sample of pcm) window.qaCuePeak = Math.max(window.qaCuePeak, Math.abs(sample));
             }, 8);
         })()`);
+        // The recorder opens with 50ms audio-clock lookahead; capture before the tone starts.
+        await delay(150);
         await click(byText('Test cue'), 'play tone only into the isolated cue stream');
         const cuePcmPeak = await waitFor('real PCM measured in cue stream', () => run('window.qaCuePeak > 0.005 && window.qaCuePeak'));
         assert.equal(await peak(), 'Silent', 'cue-only tone must not reach DJ master');
@@ -210,6 +223,23 @@ try {
         await delay(390);
         await click(byText('Turn cue off'), 'disconnect isolated cue');
         await run('clearInterval(window.qaCueTimer)');
+        await click(byText('Stop recording'), 'finish the cue-only control take');
+        await click(byText('Download WAV'), 'export the cue-only master WAV');
+        const cueControlWav = await waitFor('read cue-only WAV', () => readFile(join(cueTestOutput, 'strudel-dj-mix.wav')));
+        assert.equal(cueControlWav.toString('ascii', 0, 4), 'RIFF');
+        assert.equal(cueControlWav.readUInt16LE(22), 2);
+        const cueControlFrames = cueControlWav.readUInt32LE(40) / 4;
+        const cueControlRate = cueControlWav.readUInt32LE(24);
+        assert.equal(cueControlWav.length, 44 + cueControlFrames * 4);
+        assert.ok(cueControlFrames >= cueControlRate * 0.25, 'capture a separate cue-only control with both decks stopped');
+        let cueControlPeak = 0;
+        for (let i = 44; i < cueControlWav.length; i += 2) {
+            cueControlPeak = Math.max(cueControlPeak, Math.abs(cueControlWav.readInt16LE(i)));
+        }
+        assert.ok(cueControlPeak <= 3, 'cue-only tone leaked to the stereo master WAV');
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
+        await click(byText('Start recording'), 'arm a separate file deck take');
+        await waitFor('file deck recorder ready', () => run(`!!${byText('Stop recording')}`));
         await click(byText('Play'), 'deck A play');
         const signal = await waitFor('measurable deck output', async () => {
             const value = parseFloat(await peak());
@@ -246,14 +276,11 @@ try {
         assert.equal(capturedMix.toString('ascii', 0, 4), 'RIFF');
         assert.equal(capturedMix.readUInt16LE(22), 2, 'capture has two channels');
         assert.equal(capturedMix.readUInt32LE(40), cueSheet.frames * 4);
-        for (let index = 44; index < 44 + Math.floor(cueSheet.sampleRate * 0.30) * 4; index += 2) {
-            assert.ok(Math.abs(capturedMix.readInt16LE(index)) <= 3, 'cue-only test tone leaked to WAV');
-        }
         let capturedPeak = 0;
         for (let i = 44; i + 1 < capturedMix.length; i += 2) {
             capturedPeak = Math.max(capturedPeak, Math.abs(capturedMix.readInt16LE(i)));
         }
-        assert.ok(capturedPeak > 30 && capturedPeak < 32767, 'physical WAV capture is neither silent nor clipping');
+        assert.ok(capturedPeak > 30 && capturedPeak < 32767, 'browser WAV capture is neither silent nor clipping');
         assert.deepEqual(cueSheet.assets.map(({ title }) => title), ['Extended', 'Drama']);
         assert.ok(cueSheet.assets.every(({ license }) => license === 'CC0-1.0'));
         assert.ok(cueSheet.marks.some(({ type, deck }) => type === 'play' && deck === 'A'));
@@ -279,12 +306,57 @@ try {
         await waitFor('browsed second demo', () => run(`${browse}.value === ${browse}.max && document.body.textContent.includes('Artist tempo, downbeat not set')`));
         await setMarker();
         // Zero markers exercise scheduling only; they are not published measurements of these recordings.
+        const phraseOutput = join(profile, 'approved-phrase');
+        await mkdir(phraseOutput);
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: phraseOutput });
+        await crossfadeTo('Home', -1);
+        await click(byText('Start recording'), 'arm a full phrase recording');
+        await waitFor('phrase recorder ready', () => run(`!!${byText('Stop recording')}`));
         await click(byText('Play'), 'play reference deck');
+        if (saveListening) await delay(1_800); // Leave a recognizable solo reference before the fade.
         await click(byText('Play'), 'play follower deck');
         await click(byText('Beat Match'), 'schedule phase alignment');
         await waitFor('audio-clock phase scheduled', () => run(`document.body.textContent.includes('Phase alignment scheduled at the next safe beat.')`));
-        await crossfadeTo('Home', -1);
         await delay(650);
+        await click(byText('Preview transition'), 'review an eight-bar recording take');
+        await click(byText('Confirm next bar'), 'approve the recorded eight-bar transition');
+        await waitFor('phrase completes on deck B', () => run(`document.body.textContent.includes('Transition complete. Deck B is on the master.')`), 24000);
+        await delay(saveListening ? 2_000 : 300);
+        await click(byText('Stop recording'), 'finish the eight-bar WAV');
+        await click(byText('Download WAV'), 'export completed phrase WAV');
+        await click(byText('Download cue sheet'), 'export completed phrase cue sheet');
+        const [phraseWav, phraseCue] = await Promise.all([
+            waitFor('read phrase WAV', () => readFile(join(phraseOutput, 'strudel-dj-mix.wav'))),
+            waitFor('read phrase cue sheet', async () => JSON.parse(await readFile(join(phraseOutput, 'strudel-dj-cue-sheet.json'), 'utf8'))),
+        ]);
+        assert.equal(phraseWav.toString('ascii', 0, 4), 'RIFF');
+        assert.equal(phraseWav.readUInt16LE(22), 2, 'completed take is stereo');
+        assert.equal(phraseWav.readUInt32LE(40), phraseCue.frames * 4);
+        assert.equal(phraseWav.length, 44 + phraseCue.frames * 4);
+        assert.deepEqual(phraseCue.assets.map(({ title }) => title), ['Extended', 'Drama']);
+        assert.deepEqual(phraseCue.marks.filter(mark => mark.type === 'play').map(mark => mark.deck), ['A', 'B']);
+        const fadeMarks = phraseCue.marks.filter(mark => mark.type === 'crossfade');
+        // The cue sheet samples the UI fader, not every audio quantum. Fit the
+        // duration from an observed early position instead of requiring a mark
+        // in the first 1.2 seconds, which a throttled headless window can skip.
+        const start = fadeMarks.find(mark => mark.value > -1 && mark.value < -0.35);
+        assert.ok(start, `cue sheet contains an early fader mark (${fadeMarks.length} marks)`);
+        const middle = fadeMarks.filter(mark => Math.abs(mark.value) < 0.3 && mark.offsetSeconds > start.offsetSeconds)
+            .sort((a, b) => Math.abs(a.value) - Math.abs(b.value))[0];
+        assert.ok(middle, `cue sheet contains a middle fader mark (${fadeMarks.length} marks)`);
+        const end = fadeMarks.find(mark => mark.value === 1 && mark.offsetSeconds > middle.offsetSeconds);
+        assert.ok(end, `cue sheet contains the final deck B fader mark (${fadeMarks.length} marks)`);
+        const phraseFadeSeconds = 2 * (end.offsetSeconds - start.offsetSeconds) / (1 - start.value);
+        assert.ok(Math.abs(phraseFadeSeconds - 16) < 0.6, `expected an eight-bar fade near 16s, got ${phraseFadeSeconds}s`);
+        assert.ok(phraseCue.durationSeconds > end.offsetSeconds, 'recorded through the end of the fade');
+        for (const offset of [start.offsetSeconds, middle.offsetSeconds, end.offsetSeconds]) {
+            const first = Math.floor(offset * phraseCue.sampleRate) * 4 + 44;
+            const stop = Math.min(phraseWav.length, first + Math.round(0.23 * phraseCue.sampleRate) * 4);
+            let pcmPeak = 0;
+            for (let i = first; i < stop; i += 2) pcmPeak = Math.max(pcmPeak, Math.abs(phraseWav.readInt16LE(i)));
+            assert.ok(pcmPeak > 30 && pcmPeak < 32767, `expected non-silent, non-clipping master PCM at ${offset}s`);
+        }
+        await crossfadeTo('Home', -1);
         await click(byText('Preview transition'), 'preview the matched transition');
         await waitFor('ready for user confirmation', () => run(`!${byText('Confirm next bar')}.disabled`));
         assert.equal(await run(`!!${byText('Cancel transition')}`), false, 'preview did not schedule any audio');
@@ -408,11 +480,34 @@ try {
             [transitionPcm.finished.after, [0, 0.5]],
             [transitionPcm.cancelled.after, [0.5 * Math.SQRT1_2, 0.5 * Math.SQRT1_2]],
         ]) actual.forEach((value, i) => tolerance(value, expected[i]));
-        process.stdout.write(JSON.stringify({
+        assert.equal(providerAttempts, 0, 'The DJ audio scenario must not request model routes.');
+        const report = {
             ok: true, route: '/dj', waveformCount: 2, measuredDeckAPeakDbfs: signal, measuredDeckBPeakDbfs: signalB,
             thirdPartyRequestsBlocked: true, capturedFrames: cueSheet.frames, measuredPhase,
+            recordedPhrase: {
+                bars: 8, fadeSeconds: phraseFadeSeconds, capturedFrames: phraseCue.frames, sampleRate: phraseCue.sampleRate,
+                estimatedFadeStartSeconds: end.offsetSeconds - phraseFadeSeconds,
+                middleCueSeconds: middle.offsetSeconds, deckBOnlyCueSeconds: end.offsetSeconds,
+            },
+            cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
+            physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
-        }) + '\n');
+        };
+        let listeningDirectory;
+        if (saveListening) {
+            const repo = await realpath(fileURLToPath(new URL('..', import.meta.url)));
+            const scratch = join(repo, 'scratch');
+            await mkdir(scratch, { recursive: true });
+            assert.equal(await realpath(scratch), scratch, 'Listening artifacts require a local scratch directory');
+            listeningDirectory = await mkdtemp(join(scratch, 'studio-dj-listening-'));
+            await Promise.all([
+                writeFile(join(listeningDirectory, 'demo-mix.wav'), phraseWav, { flag: 'wx' }),
+                writeFile(join(listeningDirectory, 'demo-cue-sheet.json'), JSON.stringify(phraseCue, null, 2) + '\n', { flag: 'wx' }),
+                writeFile(join(listeningDirectory, 'cue-only-master.wav'), cueControlWav, { flag: 'wx' }),
+                writeFile(join(listeningDirectory, 'measurements.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' }),
+            ]);
+        }
+        process.stdout.write(JSON.stringify({ ...report, ...(listeningDirectory ? { listeningDirectory } : {}) }) + '\n');
     } finally {
         cdp.close();
     }
