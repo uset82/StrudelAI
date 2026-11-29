@@ -58,25 +58,25 @@ await withMock(async (mock) => {
         process.stdout.write('PASS tools/list\n');
 
         const bass = await client.callTool({ name: 'hosted_bass_read', arguments: {} });
-        assert.deepEqual(bass.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass.source });
-        process.stdout.write('PASS hosted_bass_read\n');
+        assert.deepEqual(bass.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass });
+        process.stdout.write('PASS hosted_bass_read (text track)\n');
 
         const draft = { requestId: 'sdk-conf-1', trackId: 'bass', baseRevision: 3, source: 'note("e2 e2 g2 b2").s("triangle")' };
         const proposed = await client.callTool({ name: 'hosted_draft_propose', arguments: draft });
         assert.equal(proposed.isError, false);
         assert.equal(proposed.structuredContent.status, 'pending');
-        assert.equal(proposed.structuredContent.applied, false);
-        process.stdout.write('PASS hosted_draft_propose stages as pending (applied=false)\n');
+        assert.equal('applied' in proposed.structuredContent, false);
+        process.stdout.write('PASS hosted_draft_propose stages as pending (no applied field)\n');
 
         const status = await client.callTool({ name: 'hosted_request_status', arguments: { requestId: 'sdk-conf-1' } });
         assert.equal(status.structuredContent.status, 'pending');
         assert.equal(status.structuredContent.applied, false);
-        process.stdout.write('PASS hosted_request_status\n');
+        process.stdout.write('PASS hosted_request_status: pending does not mean applied\n');
 
         const stale = await client.callTool({ name: 'hosted_draft_propose', arguments: { ...draft, requestId: 'sdk-conf-stale', baseRevision: 2 } });
         assert.equal(stale.isError, true);
-        assert.equal(stale.structuredContent.error.code, 'stale_revision');
-        process.stdout.write('PASS stale_revision surfaces as isError tool result\n');
+        assert.equal(stale.structuredContent.error.code, 'revision_conflict');
+        process.stdout.write('PASS revision_conflict surfaces as isError tool result\n');
 
         process.stdout.write('SDK conformance: all checks passed.\n');
     } finally {

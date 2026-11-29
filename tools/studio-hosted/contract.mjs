@@ -1,6 +1,12 @@
 // Shared contract for the hosted Studio clients (HTTP + MCP) and the simulated server.
-// Single source of truth for routes, field rules and the applied-status invariant:
-// pending and staged NEVER mean applied; only status "applied" does.
+// Single source of truth for routes, field rules, status semantics and error codes.
+//
+// Server contract:
+// - tracks values are plain Strudel source text: tracks.bass is a string, not an object.
+// - draft statuses are pending, staged, rejected and expired. There is NO applied
+//   status: application is checked by reading the project revision against the
+//   draft's baseRevision.
+// - error codes: unauthorized, insufficient_scope, request_conflict, revision_conflict.
 
 export const API_PREFIX = '/api/studio/v1';
 
@@ -10,17 +16,26 @@ export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
 export const MAX_SOURCE_CHARS = 4096;
 
-export const DRAFT_STATUSES = Object.freeze(['pending', 'staged', 'applied', 'rejected']);
+export const DRAFT_STATUSES = Object.freeze(['pending', 'staged', 'rejected', 'expired']);
 
-// The client derives `applied` from `status` alone and ignores any server-sent
-// boolean, so a broken or hostile reply can never make pending look applied.
-export function appliedFromStatus(status) {
-    return status === 'applied';
+// Open statuses are the live ones: they can still become applied. rejected and
+// expired are terminal and never apply.
+export const OPEN_STATUSES = Object.freeze(['pending', 'staged']);
+
+// Application is derived from the NEW revision, never from a status field: an open
+// draft whose baseRevision is behind the current project revision has been applied.
+export function deriveApplied(request, revision) {
+    if (!request || !OPEN_STATUSES.includes(request.status)) return false;
+    return Number.isInteger(revision) && Number.isInteger(request.baseRevision) && revision > request.baseRevision;
 }
 
-// Copy of a raw request view with the normalized `applied` flag.
+// Server views carry no applied field; strip any stray one so a broken server
+// cannot smuggle application state into client views.
 export function normalizeRequestView(view) {
-    return { ...view, applied: appliedFromStatus(view?.status) };
+    if (!view || typeof view !== 'object') return view;
+    const rest = { ...view };
+    delete rest.applied;
+    return rest;
 }
 
 export function validateDraftInput(draft) {

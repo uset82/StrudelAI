@@ -15,8 +15,9 @@ import { MAX_SOURCE_CHARS, TRACK_IDS } from './contract.mjs';
 const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.1.0' };
 const INSTRUCTIONS =
     'Read the hosted Studio project or propose single-track drafts for review. ' +
-    'Proposing only stages a draft: pending and staged never mean applied. ' +
-    'A draft is applied in the hosted session after human review; check request status before claiming success.';
+    'Proposing only stages a draft; there is no applied status on the server. ' +
+    'Check application by reading the project revision against the draft baseRevision: ' +
+    'pending and staged never mean applied on their own, and rejected and expired never apply.';
 
 const INPUT_SCHEMAS = {
     hosted_project_read: { type: 'object', properties: {}, additionalProperties: false },
@@ -26,7 +27,7 @@ const INPUT_SCHEMAS = {
         properties: {
             requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Idempotency key. Retrying the same requestId with the same payload is safe.' },
             trackId: { type: 'string', enum: [...TRACK_IDS] },
-            baseRevision: { type: 'integer', minimum: 0, description: 'Project revision the draft was written against. A stale value is rejected with stale_revision.' },
+            baseRevision: { type: 'integer', minimum: 0, description: 'Project revision the draft was written against. A stale value is rejected with revision_conflict.' },
             source: { type: 'string', maxLength: MAX_SOURCE_CHARS, description: 'Strudel source for the track.' },
         },
         required: ['requestId', 'trackId', 'baseRevision', 'source'],
@@ -57,13 +58,16 @@ const TOOLS = [
         name: 'hosted_draft_propose',
         title: 'Propose a track draft',
         description: 'Stage a single-track draft for review with requestId, trackId, baseRevision and source. ' +
-            'Staging never applies the draft and never starts playback: pending and staged never mean applied.',
+            'Staging never applies the draft and never starts playback: pending and staged never mean applied on their own. ' +
+            'Check application with hosted_request_status or by reading the project revision.',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
     {
         name: 'hosted_request_status',
         title: 'Read a draft request status',
-        description: 'Read the status of a proposed draft. applied is true only for status "applied"; pending and staged never mean applied.',
+        description: 'Read a draft request status and whether it has been applied. The server has no applied status: ' +
+            'applied is derived by reading the current project revision against the draft baseRevision. ' +
+            'pending and staged never mean applied on their own; rejected and expired never apply.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
 ];
@@ -103,7 +107,7 @@ async function main() {
         hosted_project_read: () => client.getProject(),
         hosted_bass_read: () => client.getBass(),
         hosted_draft_propose: (args) => client.proposeDraft(args ?? {}),
-        hosted_request_status: (args) => client.getRequest(args?.requestId),
+        hosted_request_status: (args) => client.isApplied(args?.requestId),
     };
 
     const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

@@ -1,10 +1,10 @@
 // Tests for the MCP stdio server against the simulated hosted server.
-// The harness speaks newline-delimited JSON-RPC 2.0 exactly like an IDE would.
+// The harness in mcp-harness.mjs speaks newline-delimited JSON-RPC 2.0 like an IDE would.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { FIXTURE, TEST_SESSION, TEST_TOKEN, makeClient, withMock } from './helpers.mjs';
+import { FIXTURE, TEST_READONLY_TOKEN, TEST_SESSION, TEST_TOKEN, makeClient, withMock } from './helpers.mjs';
 import { handshake, MCP_SERVER_PATH, startMcp } from './mcp-harness.mjs';
 
 const DRAFT = { requestId: 'mcp-1', trackId: 'bass', baseRevision: 3, source: 'note("e2 e2 g2 b2").s("triangle")' };
@@ -16,6 +16,7 @@ test('handshake, tool listing and annotations', async () => {
             const init = await handshake(mcp);
             assert.equal(init.serverInfo.name, 'strudel-studio-hosted');
             assert.equal(init.protocolVersion, '2024-11-05');
+            assert.match(init.instructions, /no applied status/);
             assert.match(init.instructions, /pending and staged never mean applied/);
 
             const tools = await mcp.request('tools/list');
@@ -24,6 +25,7 @@ test('handshake, tool listing and annotations', async () => {
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.equal(byName.hosted_bass_read.annotations.readOnlyHint, true);
             assert.equal(byName.hosted_draft_propose.annotations.readOnlyHint, false);
+            assert.match(byName.hosted_request_status.description, /no applied status/);
             assert.deepEqual(byName.hosted_draft_propose.inputSchema.required, ['requestId', 'trackId', 'baseRevision', 'source']);
         } finally {
             await mcp.stop();
@@ -31,7 +33,7 @@ test('handshake, tool listing and annotations', async () => {
     });
 });
 
-test('reads the project and the bass track through MCP tools', async () => {
+test('reads the project and the bass track (text tracks) through MCP tools', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
         try {
@@ -39,15 +41,16 @@ test('reads the project and the bass track through MCP tools', async () => {
             const project = await mcp.request('tools/call', { name: 'hosted_project_read', arguments: {} });
             assert.equal(project.result.isError, false);
             assert.equal(project.result.structuredContent.revision, 3);
+            assert.equal(typeof project.result.structuredContent.tracks.bass, 'string');
             const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
-            assert.deepEqual(bass.result.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass.source });
+            assert.deepEqual(bass.result.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass });
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('proposes a draft, then tracks its status: pending and staged never mean applied', async () => {
+test('proposes a draft and tracks it: pending and staged never mean applied, the revision does', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
         try {
@@ -55,7 +58,7 @@ test('proposes a draft, then tracks its status: pending and staged never mean ap
             const proposed = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
             assert.equal(proposed.result.isError, false);
             assert.equal(proposed.result.structuredContent.status, 'pending');
-            assert.equal(proposed.result.structuredContent.applied, false);
+            assert.equal('applied' in proposed.result.structuredContent, false);
 
             let status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'mcp-1' } });
             assert.equal(status.result.structuredContent.status, 'pending');
@@ -66,9 +69,10 @@ test('proposes a draft, then tracks its status: pending and staged never mean ap
             assert.equal(status.result.structuredContent.status, 'staged');
             assert.equal(status.result.structuredContent.applied, false, 'staged never means applied');
 
-            await mock.control({ action: 'advance', requestId: 'mcp-1', to: 'applied' });
+            await mock.control({ action: 'apply', requestId: 'mcp-1' });
             status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'mcp-1' } });
-            assert.equal(status.result.structuredContent.status, 'applied');
+            assert.equal(status.result.structuredContent.status, 'staged', 'no applied status exists');
+            assert.equal(status.result.structuredContent.revision, 4);
             assert.equal(status.result.structuredContent.applied, true);
         } finally {
             await mcp.stop();
@@ -90,14 +94,13 @@ test('HTTP and MCP propose the SAME draft: the requestId makes it an idempotent 
             assert.equal(view.replay, true);
             assert.equal(view.requestId, DRAFT.requestId);
             assert.equal(view.status, 'pending');
-            assert.equal(view.applied, false);
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('a stale baseRevision surfaces as an isError tool result with code stale_revision', async () => {
+test('a stale baseRevision surfaces as an isError tool result with code revision_conflict', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
         try {
@@ -105,7 +108,7 @@ test('a stale baseRevision surfaces as an isError tool result with code stale_re
             const reply = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: { ...DRAFT, requestId: 'mcp-stale', baseRevision: 2 } });
             assert.equal(reply.result.isError, true);
             assert.equal(reply.result.structuredContent.ok, false);
-            assert.equal(reply.result.structuredContent.error.code, 'stale_revision');
+            assert.equal(reply.result.structuredContent.error.code, 'revision_conflict');
             assert.equal(reply.result.structuredContent.error.currentRevision, 3);
         } finally {
             await mcp.stop();
@@ -113,23 +116,28 @@ test('a stale baseRevision surfaces as an isError tool result with code stale_re
     });
 });
 
-test('access denied flows through MCP as a typed tool error', async () => {
+test('a wrong token flows through MCP as unauthorized; a read-only token as insufficient_scope', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: 'wrong-token' } });
+        const unauthorized = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: 'wrong-token' } });
         try {
-            await handshake(mcp);
-            for (const name of ['hosted_project_read', 'hosted_bass_read', 'hosted_request_status']) {
-                const reply = await mcp.request('tools/call', {
-                    name,
-                    arguments: name === 'hosted_request_status' ? { requestId: 'mcp-1' } : {},
-                });
-                assert.equal(reply.result.isError, true, name);
-                assert.equal(reply.result.structuredContent.error.code, 'access_denied', name);
-            }
-            const propose = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
-            assert.equal(propose.result.structuredContent.error.code, 'access_denied');
+            await handshake(unauthorized);
+            const reply = await unauthorized.request('tools/call', { name: 'hosted_project_read', arguments: {} });
+            assert.equal(reply.result.isError, true);
+            assert.equal(reply.result.structuredContent.error.code, 'unauthorized');
         } finally {
-            await mcp.stop();
+            await unauthorized.stop();
+        }
+
+        const readonly = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_READONLY_TOKEN } });
+        try {
+            await handshake(readonly);
+            const bass = await readonly.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
+            assert.equal(bass.result.isError, false, 'read-only tokens keep read access');
+            const propose = await readonly.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
+            assert.equal(propose.result.isError, true);
+            assert.equal(propose.result.structuredContent.error.code, 'insufficient_scope');
+        } finally {
+            await readonly.stop();
         }
     });
 });
@@ -165,7 +173,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
-            assert.equal(bass.result.structuredContent.source, FIXTURE.bass.source);
+            assert.equal(bass.result.structuredContent.source, FIXTURE.bass);
         } finally {
             await mcp.stop();
         }

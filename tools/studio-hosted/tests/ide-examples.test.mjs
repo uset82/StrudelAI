@@ -56,7 +56,7 @@ async function runRecipe(mock, label, entry) {
             arguments: { ...DRAFT, baseRevision: revision },
         });
         assert.equal(proposed.result.structuredContent.status, 'pending', label);
-        assert.equal(proposed.result.structuredContent.applied, false, label);
+        assert.equal('applied' in proposed.result.structuredContent, false, label);
 
         const status = await mcp.request('tools/call', {
             name: 'hosted_request_status',

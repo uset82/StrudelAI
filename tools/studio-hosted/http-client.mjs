@@ -1,11 +1,14 @@
 // HTTP client for the hosted Studio API (/api/studio/v1).
 // Zero dependencies: works on Node >= 18 (built-in fetch) and in browsers.
 // Errors are typed StudioHostedError values with a stable `code`.
+//
+// Contract: statuses are pending, staged, rejected and expired — there is NO applied
+// status. Application is derived by reading the project revision (see isApplied).
 
 import {
     API_PREFIX,
     REQUEST_ID_PATTERN,
-    appliedFromStatus,
+    deriveApplied,
     normalizeRequestView,
     validateDraftInput,
 } from './contract.mjs';
@@ -43,7 +46,7 @@ export class StudioHostedHttpClient {
         this.#fetchImpl = fetchImpl;
     }
 
-    // GET /sessions/{id}/project — full project snapshot.
+    // GET /sessions/{id}/project — tracks are plain text: tracks.bass is a string.
     async getProject() {
         return this.#send('/project');
     }
@@ -51,11 +54,11 @@ export class StudioHostedHttpClient {
     // The bass track is derived client-side from the project snapshot.
     async getBass() {
         const project = await this.getProject();
-        const bass = project?.tracks?.bass;
-        if (!bass || typeof bass.source !== 'string') {
+        const source = project?.tracks?.bass;
+        if (typeof source !== 'string' || source.length === 0) {
             throw new StudioHostedError('track_missing', 'The hosted project has no bass track.');
         }
-        return { revision: project.revision, trackId: 'bass', source: bass.source };
+        return { revision: project.revision, trackId: 'bass', source };
     }
 
     // POST /sessions/{id}/drafts — { requestId, trackId, baseRevision, source }.
@@ -67,14 +70,28 @@ export class StudioHostedHttpClient {
         return normalizeRequestView(result);
     }
 
-    // GET /sessions/{id}/requests/{requestId} — normalized view: `applied` is
-    // derived from `status` only (pending/staged/unknown never count as applied).
+    // GET /sessions/{id}/requests/{requestId} — status is pending, staged, rejected
+    // or expired. Any stray server-sent applied field is stripped.
     async getRequest(requestId) {
         if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
             throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
         }
         const result = await this.#send(`/requests/${encodeURIComponent(requestId)}`);
         return normalizeRequestView(result);
+    }
+
+    // There is no applied status on the server: application is checked by reading the
+    // NEW revision against the draft's baseRevision. Open drafts (pending/staged)
+    // whose baseRevision is behind the current revision have been applied; rejected
+    // and expired drafts never apply. pending and staged never mean applied on
+    // their own.
+    async isApplied(requestId) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const request = await this.getRequest(requestId);
+        const project = await this.getProject();
+        return { ...request, revision: project.revision, applied: deriveApplied(request, project.revision) };
     }
 
     async #send(path, { method = 'GET', body } = {}) {
@@ -116,9 +133,8 @@ export class StudioHostedHttpClient {
             return new StudioHostedError(code, message ?? 'Request rejected by the hosted Studio API.', { status: response.status, ...rest });
         }
         const details = { status: response.status };
-        if (response.status === 401 || response.status === 403) {
-            return new StudioHostedError('access_denied', 'The hosted Studio API rejected the credentials.', details);
-        }
+        if (response.status === 401) return new StudioHostedError('unauthorized', 'The hosted Studio API rejected the credentials.', details);
+        if (response.status === 403) return new StudioHostedError('insufficient_scope', 'The token lacks the required scope for this operation.', details);
         if (response.status === 404) return new StudioHostedError('not_found', 'The hosted session or request was not found.', details);
         if (response.status === 409) return new StudioHostedError('conflict', 'The request conflicts with the hosted session state.', details);
         if (response.status >= 500) return new StudioHostedError('unavailable', 'The hosted Studio API failed server-side.', details);
@@ -126,5 +142,5 @@ export class StudioHostedHttpClient {
     }
 }
 
-// Re-exported so MCP and tests share the same invariant helper.
-export { appliedFromStatus };
+// Re-exported so MCP and tests share the same application-derivation helper.
+export { deriveApplied };
