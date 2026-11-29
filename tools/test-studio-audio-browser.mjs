@@ -14,7 +14,8 @@ const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
 const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
-const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN;
+// No override means the browser and the IDE must use Studio's own Next.js route.
+const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
     assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
@@ -80,12 +81,20 @@ try {
     });
     let commandId = 0;
     const pending = new Map();
+    const ownerRequests = new Set();
     socket.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
         if (joinedTransport && message.method === 'Fetch.requestPaused') {
             const { requestId, request } = message.params;
             const url = new URL(request.url);
-            const allowed = url.origin === joinedRelay || (url.origin === app.origin && !/^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname));
+            const modelRoute = /^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname);
+            const hostedRoute = /^\/api\/studio\/v1\//.test(url.pathname);
+            const allowed = !modelRoute && (url.origin === app.origin || (url.origin === joinedRelay && hostedRoute));
+            if (allowed && url.origin === joinedRelay && request.method === 'POST') {
+                if (url.pathname === '/api/studio/v1/pair/start') ownerRequests.add('start');
+                if (/^\/api\/studio\/v1\/owner\/[^/]+\/sync$/.test(url.pathname)) ownerRequests.add('sync');
+                if (/^\/api\/studio\/v1\/owner\/[^/]+\/revoke$/.test(url.pathname)) ownerRequests.add('revoke');
+            }
             void send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
             return;
         }
@@ -215,7 +224,8 @@ try {
                 },
             },
         });
-        console.log(JSON.stringify(report));
+        assert.ok(['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'Chromium must use the configured v1 owner route to start, sync and revoke.');
+        console.log(JSON.stringify({ ...report, pairingRoute: joinedRelay === app.origin ? 'same_origin' : 'loopback_fixture' }));
         if (!report.joined.ok || report.bassRead !== 'passed' || report.disconnect !== 'confirmed') process.exitCode = 1;
     } else {
     await click(button('initialize audio'));

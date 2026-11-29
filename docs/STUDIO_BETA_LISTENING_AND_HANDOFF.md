@@ -66,3 +66,20 @@ El informe distingue `joined` (flujo desde lectura de instantánea hasta Undo), 
 El harness crea un bajo no vacío en Code antes de emparejar, sin iniciar la reproducción. Con los commits de cierre, añade `$env:AETHER_QA_ASSERT_HOSTED_APPLIED = '1'` para la comprobación estricta de MCP: la herramienta debe devolver `false` después de `staged`, `true` después de que se publique el bajo aprobado y antes de Undo. Esto no añade un campo `applied` al recibo HTTP v1. Para repetir la prueba de la ruta del mismo origen, activa la ruta con `AETHER_HOSTED_PAIRING=1` y los orígenes autorizados según la entrega del servidor, y usa el origen exacto de Studio como `AETHER_QA_JOINED_RELAY_ORIGIN`.
 
 Resultado de la ronda 3 con servidor `d526a6d` y cliente `3cf8b5a`, integrados en `93bfae3`: **HTTP pasó** y **MCP pasó** en sesiones separadas de Chromium contra el servidor local real. La lectura dedicada del bajo coincidió con la instantánea. `staged` dejó intactas las cinco pistas y la revisión; **Apply** cambió solo el bajo (`1 → 2`), **Undo** restauró las cinco pistas (`2 → 3`) y la revocación se confirmó en ambos recorridos. Es la aceptación por revisión y fuente, no por el indicador derivado MCP: en `3cf8b5a` ese indicador aún devuelve `false` tras Apply. Queda repetir con los commits de cierre para comprobar ese indicador y la ruta del mismo origen. No se probaron auriculares físicos, Netlify ni IDE reales.
+
+### Ronda 3, parte A: ruta del mismo origen
+
+En desarrollo, arranca Studio en `http://127.0.0.1:3000` con `AETHER_HOSTED_PAIRING=1` y `AETHER_HOSTED_PAIRING_ORIGINS=http://127.0.0.1:3000`. No configures `NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN` ni arranques el broker separado para esta prueba. Para aislar sesiones, puedes apuntar `AETHER_HOSTED_PAIRING_STORE_PATH` a un archivo de pruebas nuevo fuera del repositorio.
+
+En otra terminal, desde la carpeta integrada, ejecuta:
+
+```powershell
+$env:AETHER_QA_JOINED_TRANSPORT = 'http'
+$env:AETHER_QA_JOINED_RELAY_ORIGIN = ''  # Usar el mismo origen de Studio.
+$env:AETHER_QA_JOINED_CLIENTS_CHECKOUT = (Get-Location).Path
+node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
+```
+
+Con el servidor `00ee1f1` integrado en `808fb28` y el cliente HTTP `3cf8b5a`, Chromium confirmó `pairingRoute: "same_origin"`, lectura del bajo, Apply y Undo (`1 → 2 → 3`) y revocación. El arnés comprueba los POST del navegador a `pair/start`, `sync` y `revoke` y bloquea las rutas de proveedor. El indicador `applied` de MCP se reserva para la parte B.
+
+Con `AETHER_HOSTED_PAIRING=0`, `capabilities` respondió `disabled`, `POST /api/studio/v1/pair/start` devolvió `404 not_found` y no se creó el almacén de pruebas. El broker local siguió funcionando: `AETHER_QA_PAIRING=1` en `tools/test-studio-mixer-browser.mjs` verificó revisión, Apply, Undo y revocación sin arrancar audio.

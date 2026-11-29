@@ -10,7 +10,7 @@ import { runJoinedBassAcceptance, type JoinedBassClient } from './test-studio-jo
 
 type HostedHttpClass = new (options: { baseUrl: string; session: string; token: string }) => JoinedBassHttpTransport & { getBass(): Promise<unknown> };
 
-/** Local, disposable browser smoke against the actual separate hosted server and Zocde checkout. */
+/** Disposable browser smoke against the local Next.js route or the separate hosted test server. */
 export async function runHostedBrowserAcceptance(options: {
     appOrigin: string;
     relayOrigin: string;
