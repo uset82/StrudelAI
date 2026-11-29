@@ -1,0 +1,18 @@
+{
+  "//": "Example for Cursor. Copy this file to .cursor/mcp.json in the project (or ~/.cursor/mcp.json for global) and replace the absolute path with your checkout path. Start the simulated server first: node tools/studio-hosted/mock-server.mjs --port 8431. Reload Cursor and enable the server in MCP settings.",
+  "mcpServers": {
+    "strudel-studio-hosted": {
+      "command": "node",
+      "args": [
+        "D:/Proyectos/StrudelAI-main/StrudelAI-main/tools/studio-hosted/mcp-server.mjs",
+        "--base-url",
+        "http://127.0.0.1:8431",
+        "--session",
+        "demo-session"
+      ],
+      "env": {
+        "STUDIO_HOSTED_TOKEN": "hosted-demo-token"
+      }
+    }
+  }
+}
