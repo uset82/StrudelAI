@@ -73,3 +73,14 @@ export {
     type HostedPairingHttpHandler,
     type HostedPairingHttpOptions,
 } from './http';
+
+export {
+    DEFAULT_HOSTED_LOCAL_HOST,
+    DEFAULT_HOSTED_LOCAL_ORIGINS,
+    DEFAULT_HOSTED_LOCAL_PORT,
+    parseHostedLocalServerArgs,
+    startHostedLocalServer,
+    type HostedLocalServerOptions,
+    type ParsedHostedLocalServerArgs,
+    type RunningHostedLocalServer,
+} from './server';

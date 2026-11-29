@@ -27,6 +27,22 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | `POST /api/studio/v1/owner/{id}/sync` | Same `Origin` + `Bearer <ownerToken>` | Refreshes browser lease, publishes monotonic snapshots, delivers pending drafts, and accepts `{ requestId, status: 'staged' \| 'rejected', reason? }` acknowledgements. |
 | `POST /api/studio/v1/owner/{id}/revoke` | Same `Origin` + `Bearer <ownerToken>` | Immediately deletes the session, invalidating client tokens, unredeemed codes, and pending drafts. |
 
+## Run the Real HTTP Server Locally (Temporary Storage)
+
+Start the real `/api/studio/v1` server on loopback (`127.0.0.1:43762` by default) backed by a fresh temporary `FileHostedPairingStore` in `os.tmpdir()` (cleaned up on graceful exit; Netlify routes remain disabled):
+
+```sh
+npx tsx src/lib/studio/hosted/server.ts
+```
+
+Optional flags:
+
+- `--port <0-65535>` (default `43762`; use `0` for an ephemeral port)
+- `--origin <origin>` (repeatable; defaults to `http://localhost:3000` and `http://127.0.0.1:3000`)
+- `--store <filePath>` (use an explicit local JSON store file to test restarts)
+- `--json` (emit a single readiness JSON line on stdout)
+- `--audit` (emit redacted audit events without secrets on stderr)
+
 ## Production Storage Requirements (Netlify)
 
 `FileHostedPairingStore` proves durability and deduplication across local service and OS-process restarts, **not** durability across stateless Netlify serverless functions. Before enabling hosted pairing on a deploy preview:

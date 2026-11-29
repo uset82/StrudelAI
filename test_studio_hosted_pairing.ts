@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { request as httpRequest, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
@@ -15,6 +15,8 @@ import {
     FixedWindowRateLimiter,
     HostedPairingError,
     HostedPairingService,
+    parseHostedLocalServerArgs,
+    startHostedLocalServer,
     STUDIO_HOSTED_API_PREFIX,
     type HostedApiEnvelope,
     type HostedDraftReceipt,
@@ -1486,6 +1488,305 @@ test('trustProxyProto setting and Node HTTP edge cases (OPTIONS 204, traversal, 
             assert.deepEqual(await readRes.json(), { ok: true, result: snap3 });
         } finally {
             await srv.close();
+        }
+    });
+});
+
+
+interface SpawnedCliServer {
+    ready: {
+        ready: true;
+        url: string;
+        prefix: string;
+        allowedOrigins: string[];
+        storePath: string;
+        temporaryStore: boolean;
+    };
+    getStderr(): string;
+    stop(): Promise<void>;
+}
+
+async function spawnHostedCliServer(extraArgs: string[] = []): Promise<SpawnedCliServer> {
+    const tsxCliPath = join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
+    const serverEntry = join(process.cwd(), 'src', 'lib', 'studio', 'hosted', 'server.ts');
+    const child = spawn(process.execPath, [tsxCliPath, serverEntry, '--port', '0', '--json', ...extraArgs], {
+        cwd: process.cwd(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdoutBuf = '';
+    let stderrBuf = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+        stderrBuf += chunk.toString('utf8');
+    });
+
+    const ready = await new Promise<SpawnedCliServer['ready']>((resolveReady, rejectReady) => {
+        const timer = setTimeout(() => {
+            child.kill();
+            rejectReady(new Error(`Timed out waiting for hosted CLI server readiness. stderr=${stderrBuf}`));
+        }, 10_000);
+
+        child.once('error', (err) => {
+            clearTimeout(timer);
+            rejectReady(err);
+        });
+        child.once('exit', (code) => {
+            clearTimeout(timer);
+            rejectReady(new Error(`Hosted CLI server exited early with code ${code}. stderr=${stderrBuf}`));
+        });
+        child.stdout.on('data', (chunk: Buffer) => {
+            stdoutBuf += chunk.toString('utf8');
+            const newlineIdx = stdoutBuf.indexOf('\n');
+            if (newlineIdx === -1) return;
+            const firstLine = stdoutBuf.slice(0, newlineIdx).trim();
+            clearTimeout(timer);
+            try {
+                resolveReady(JSON.parse(firstLine) as SpawnedCliServer['ready']);
+            } catch (err) {
+                rejectReady(err);
+            }
+        });
+    });
+
+    const stop = async () => {
+        if (child.exitCode === null && !child.killed) {
+            child.kill();
+            await once(child, 'exit');
+        }
+        if (ready.temporaryStore) {
+            await rm(dirname(ready.storePath), { recursive: true, force: true }).catch(() => {});
+        }
+    };
+
+    return {
+        ready,
+        getStderr: () => stderrBuf,
+        stop,
+    };
+}
+
+test('real localhost CLI server with temporary storage demonstrates pairing, read, draft submission, browser staging confirmation, and revocation', async () => {
+    const cli = await spawnHostedCliServer(['--audit']);
+    try {
+        assert.equal(cli.ready.ready, true);
+        assert.equal(cli.ready.prefix, PREFIX);
+        assert.equal(cli.ready.temporaryStore, true);
+        assert.match(cli.ready.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+        const baseUrl = cli.ready.url;
+        const snapshotRev3 = buildSnapshot(3, 'note("e2 e2 g2 a2").s("triangle")');
+        const bassDraft = {
+            requestId: 'bass-01',
+            trackId: 'bass' as const,
+            baseRevision: 3,
+            source: 'note("e2 g2").s("triangle")',
+        };
+
+        // 1. Pairing: browser creates single-use code, IDE redeems it once.
+        const started = await fetchJson<HostedStartPairingResult>(baseUrl, `${PREFIX}/pair/start`, {
+            headers: { Origin: LOCAL_BROWSER_ORIGIN },
+            body: { projectId: 'localhost-demo', scopes: ['read', 'draft'], snapshot: snapshotRev3 },
+        });
+        assert.equal(started.status, 200);
+        assert.ok(started.payload.ok);
+        const owner = started.payload.result;
+
+        const redeemed = await fetchJson<HostedRedeemResult>(baseUrl, `${PREFIX}/pair/redeem`, {
+            body: { code: owner.code },
+        });
+        assert.equal(redeemed.status, 200);
+        assert.ok(redeemed.payload.ok);
+        const client = redeemed.payload.result;
+
+        const replayCode = await fetchJson(baseUrl, `${PREFIX}/pair/redeem`, { body: { code: owner.code } });
+        assert.equal(replayCode.status, 401);
+        assert.equal(replayCode.payload.ok === false && replayCode.payload.error.code, 'invalid_pair_code');
+
+        const ideHeaders = { Authorization: `Bearer ${client.token}` };
+        const ownerHeaders = { Origin: LOCAL_BROWSER_ORIGIN, Authorization: `Bearer ${owner.ownerToken}` };
+
+        // 2. Read: authorized IDE reads project revision 3 and bass track.
+        const readRes = await fetchJson<HostedPairingSnapshot>(baseUrl, `${PREFIX}/sessions/${client.sessionId}/project`, {
+            headers: ideHeaders,
+        });
+        assert.equal(readRes.status, 200);
+        assert.deepEqual(readRes.payload, { ok: true, result: snapshotRev3 });
+
+        // 3. Submit draft: returns pending, deduplicates retry, leaves bass unchanged.
+        const submitRes = await fetchJson<HostedDraftReceipt>(baseUrl, `${PREFIX}/sessions/${client.sessionId}/drafts`, {
+            headers: ideHeaders,
+            body: bassDraft,
+        });
+        assert.equal(submitRes.status, 200);
+        assert.ok(submitRes.payload.ok);
+        assert.equal(submitRes.payload.result.status, 'pending');
+
+        const retryRes = await fetchJson<HostedDraftReceipt>(baseUrl, `${PREFIX}/sessions/${client.sessionId}/drafts`, {
+            headers: ideHeaders,
+            body: bassDraft,
+        });
+        assert.equal(retryRes.status, 200);
+        assert.deepEqual(retryRes.payload, submitRes.payload);
+
+        // 4. Browser delivery & staging confirmation (`staged` = received for review, not applied).
+        const browserSync = await fetchJson<HostedSyncResult>(baseUrl, `${PREFIX}/owner/${owner.sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: snapshotRev3 },
+        });
+        assert.equal(browserSync.status, 200);
+        assert.ok(browserSync.payload.ok);
+        assert.equal(browserSync.payload.result.pending?.requestId, 'bass-01');
+        assert.equal(browserSync.payload.result.pending?.source, bassDraft.source);
+
+        const browserAck = await fetchJson<HostedSyncResult>(baseUrl, `${PREFIX}/owner/${owner.sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: snapshotRev3, ack: { requestId: 'bass-01', status: 'staged' } },
+        });
+        assert.equal(browserAck.status, 200);
+        assert.deepEqual(browserAck.payload, { ok: true, result: { paired: true, pending: null } });
+
+        const statusRes = await fetchJson<HostedDraftReceipt>(
+            baseUrl,
+            `${PREFIX}/sessions/${client.sessionId}/requests/bass-01`,
+            { headers: ideHeaders },
+        );
+        assert.equal(statusRes.status, 200);
+        assert.ok(statusRes.payload.ok);
+        assert.equal(statusRes.payload.result.status, 'staged');
+
+        const projectStillRev3 = await fetchJson<HostedPairingSnapshot>(
+            baseUrl,
+            `${PREFIX}/sessions/${client.sessionId}/project`,
+            { headers: ideHeaders },
+        );
+        assert.deepEqual(projectStillRev3.payload, { ok: true, result: snapshotRev3 });
+
+        // 5. Revocation: browser revokes access; IDE immediately loses read, draft, and status access.
+        const revokeRes = await fetchJson(baseUrl, `${PREFIX}/owner/${owner.sessionId}/revoke`, {
+            headers: ownerHeaders,
+            body: {},
+        });
+        assert.equal(revokeRes.status, 200);
+        assert.deepEqual(revokeRes.payload, { ok: true, result: { revoked: true } });
+
+        assert.equal(
+            (await fetchJson(baseUrl, `${PREFIX}/sessions/${client.sessionId}/project`, { headers: ideHeaders })).status,
+            401,
+        );
+        assert.equal(
+            (
+                await fetchJson(baseUrl, `${PREFIX}/sessions/${client.sessionId}/drafts`, {
+                    headers: ideHeaders,
+                    body: bassDraft,
+                })
+            ).status,
+            401,
+        );
+        assert.equal(
+            (await fetchJson(baseUrl, `${PREFIX}/sessions/${client.sessionId}/requests/bass-01`, { headers: ideHeaders }))
+                .status,
+            401,
+        );
+
+        // Audit stderr stream must never leak bearer tokens, owner tokens, or pair codes.
+        const auditLog = cli.getStderr();
+        assert.equal(auditLog.includes(owner.ownerToken), false);
+        assert.equal(auditLog.includes(owner.code), false);
+        assert.equal(auditLog.includes(client.token), false);
+        assert.match(auditLog, /"event":"pair_started"/);
+        assert.match(auditLog, /"event":"draft_acknowledged"/);
+        assert.match(auditLog, /"event":"session_revoked"/);
+    } finally {
+        await cli.stop();
+    }
+});
+
+test('local server argument validation, automatic temporary store cleanup on close, and restart persistence via --store', async () => {
+    assert.throws(() => parseHostedLocalServerArgs(['--host', '0.0.0.0']), /loopback/);
+    assert.throws(() => parseHostedLocalServerArgs(['--port', '70000']), /--port/);
+
+    // Programmatic startHostedLocalServer creates a temporary store dir and removes it on close().
+    const running = await startHostedLocalServer({ port: 0 });
+    const tempDir = dirname(running.storePath);
+    assert.equal(running.temporaryStore, true);
+    const snap3 = buildSnapshot(3, 'note("e2").s("triangle")');
+    const started = await fetchJson<HostedStartPairingResult>(running.url, `${PREFIX}/pair/start`, {
+        headers: { Origin: LOCAL_BROWSER_ORIGIN },
+        body: { scopes: ['read'], snapshot: snap3 },
+    });
+    assert.equal(started.status, 200);
+    await stat(running.storePath);
+    await running.close();
+    await assert.rejects(() => stat(tempDir));
+
+    // Real CLI process restarted on the same --store file preserves revision and deduplication.
+    await withTempStorePath(async (storePath) => {
+        const draft = {
+            requestId: 'bass-01',
+            trackId: 'bass' as const,
+            baseRevision: 3,
+            source: 'note("e2 g2").s("triangle")',
+        };
+        let sessionId = '';
+        let clientToken = '';
+        let receiptExpiresAt = 0;
+
+        const cli1 = await spawnHostedCliServer(['--store', storePath]);
+        try {
+            assert.equal(cli1.ready.temporaryStore, false);
+            const s = await fetchJson<HostedStartPairingResult>(cli1.ready.url, `${PREFIX}/pair/start`, {
+                headers: { Origin: LOCAL_BROWSER_ORIGIN },
+                body: { scopes: ['read', 'draft'], snapshot: snap3 },
+            });
+            assert.ok(s.payload.ok);
+            const r = await fetchJson<HostedRedeemResult>(cli1.ready.url, `${PREFIX}/pair/redeem`, {
+                body: { code: s.payload.result.code },
+            });
+            assert.ok(r.payload.ok);
+            sessionId = r.payload.result.sessionId;
+            clientToken = r.payload.result.token;
+
+            const d = await fetchJson<HostedDraftReceipt>(cli1.ready.url, `${PREFIX}/sessions/${sessionId}/drafts`, {
+                headers: { Authorization: `Bearer ${clientToken}` },
+                body: draft,
+            });
+            assert.ok(d.payload.ok);
+            receiptExpiresAt = d.payload.result.expiresAt;
+        } finally {
+            await cli1.stop();
+        }
+
+        const cli2 = await spawnHostedCliServer(['--store', storePath]);
+        try {
+            const headers = { Authorization: `Bearer ${clientToken}` };
+            const readAfterRestart = await fetchJson<HostedPairingSnapshot>(
+                cli2.ready.url,
+                `${PREFIX}/sessions/${sessionId}/project`,
+                { headers },
+            );
+            assert.deepEqual(readAfterRestart.payload, { ok: true, result: snap3 });
+
+            const dedupAfterRestart = await fetchJson<HostedDraftReceipt>(
+                cli2.ready.url,
+                `${PREFIX}/sessions/${sessionId}/drafts`,
+                { headers, body: draft },
+            );
+            assert.deepEqual(dedupAfterRestart.payload, {
+                ok: true,
+                result: { requestId: 'bass-01', status: 'pending', expiresAt: receiptExpiresAt },
+            });
+
+            const conflictAfterRestart = await fetchJson(cli2.ready.url, `${PREFIX}/sessions/${sessionId}/drafts`, {
+                headers,
+                body: { ...draft, source: 'note("e2 b2").s("triangle")' },
+            });
+            assert.equal(conflictAfterRestart.status, 409);
+            assert.equal(
+                conflictAfterRestart.payload.ok === false && conflictAfterRestart.payload.error.code,
+                'request_conflict',
+            );
+        } finally {
+            await cli2.stop();
         }
     });
 });
