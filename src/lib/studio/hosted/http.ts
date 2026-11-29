@@ -503,8 +503,12 @@ export function createHostedPairingHttpServer(
                 webResponse.headers.forEach((value, key) => {
                     res.setHeader(key, value);
                 });
-                const payload = Buffer.from(await webResponse.arrayBuffer());
-                res.end(payload);
+                if (webResponse.status === 204 || method === 'HEAD') {
+                    res.end();
+                } else {
+                    const payload = Buffer.from(await webResponse.arrayBuffer());
+                    res.end(payload);
+                }
             } catch (error) {
                 if (!req.complete) {
                     res.setHeader('Connection', 'close');

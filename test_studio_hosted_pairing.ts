@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import type { Server } from 'node:http';
+import { mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { request as httpRequest, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -1234,5 +1234,258 @@ test('constructor rejects wildcard or non-loopback plain HTTP allowedOrigins and
         );
         assert.equal(oversized.status, 413);
         assert.equal((await oversized.json()).error.code, 'body_limit');
+    });
+});
+
+
+test('delivered draft can be acknowledged alongside a local apply advancing revision 3 -> 4', async () => {
+    await withTempStorePath(async (storePath) => {
+        const store = new FileHostedPairingStore({ filePath: storePath });
+        const service = new HostedPairingService({ store });
+        const snap3 = buildSnapshot(3, 'note("e2 e2 g2 a2").s("triangle")');
+        const owner = await service.startPairing(BROWSER_ORIGIN, { scopes: ['read', 'draft'], snapshot: snap3 });
+        const client = await service.redeemPairing({ code: owner.code });
+        const draft = {
+            requestId: 'bass-apply-ack',
+            trackId: 'bass' as const,
+            baseRevision: 3,
+            source: 'note("e2 g2").s("triangle")',
+        };
+        await service.submitDraft(owner.sessionId, client.token, draft);
+        const delivered = await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap3 });
+        assert.equal(delivered.pending?.requestId, draft.requestId);
+
+        const localProject = { ...createStudioProject(snap3.tracks), revision: 3 };
+        const staged = dispatchStudioCommand(localProject, 'code_patch', draft);
+        assert.ok(staged.ok && staged.project.draft);
+        const applied = dispatchStudioCommand(staged.project, 'code_apply', {
+            draftId: staged.project.draft.id,
+            baseRevision: 3,
+        });
+        assert.ok(applied.ok);
+        const snap4: HostedPairingSnapshot = { revision: applied.project.revision, tracks: applied.project.tracks };
+
+        // Browser sends both the post-apply revision 4 snapshot and the `staged` ack in one sync.
+        const ack = { requestId: draft.requestId, status: 'staged' as const };
+        assert.deepEqual(
+            await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack }),
+            { paired: true, pending: null },
+        );
+        assert.deepEqual(
+            await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack }),
+            { paired: true, pending: null },
+        );
+        assert.equal((await service.getRequestStatus(owner.sessionId, client.token, draft.requestId)).status, 'staged');
+        assert.deepEqual(await service.getProject(owner.sessionId, client.token), snap4);
+    });
+});
+
+test('capacity limits, per-session request cap, pruneExpired, stale lock recovery, and corrupt store rejection', async () => {
+    await withTempStorePath(async (storePath) => {
+        let now = 20_000;
+        const store = new FileHostedPairingStore({ filePath: storePath, staleLockMs: 500 });
+        const service = new HostedPairingService({
+            store,
+            now: () => now,
+            sessionTtlMs: 10_000,
+            pairTtlMs: 1_000,
+            browserLeaseMs: 1_000,
+            maxActiveSessions: 2,
+            maxRequestsPerSession: 2,
+        });
+        const snap3 = buildSnapshot(3, 'note("e2").s("triangle")');
+
+        // Fill capacity to 2 sessions; 3rd fails with 429 capacity.
+        const s1 = await service.startPairing(BROWSER_ORIGIN, { scopes: ['read', 'draft'], snapshot: snap3 });
+        const c1 = await service.redeemPairing({ code: s1.code });
+        await service.startPairing(BROWSER_ORIGIN, { scopes: ['read'], snapshot: snap3 });
+        await assert.rejects(
+            () => service.startPairing(BROWSER_ORIGIN, { scopes: ['read'], snapshot: snap3 }),
+            expectHostedCode('capacity', 429),
+        );
+
+        // Enforce per-session request cap (2 requests max).
+        for (const reqId of ['req-1', 'req-2']) {
+            await service.submitDraft(s1.sessionId, c1.token, {
+                requestId: reqId,
+                trackId: 'bass',
+                baseRevision: 3,
+                source: 'note("e2 g2").s("triangle")',
+            });
+            await service.syncBrowser(s1.sessionId, BROWSER_ORIGIN, s1.ownerToken, { snapshot: snap3 });
+            await service.syncBrowser(s1.sessionId, BROWSER_ORIGIN, s1.ownerToken, {
+                snapshot: snap3,
+                ack: { requestId: reqId, status: 'staged' },
+            });
+        }
+        await assert.rejects(
+            () =>
+                service.submitDraft(s1.sessionId, c1.token, {
+                    requestId: 'req-3',
+                    trackId: 'bass',
+                    baseRevision: 3,
+                    source: 'note("e2 g2").s("triangle")',
+                }),
+            expectHostedCode('session_limit', 429),
+        );
+
+        // Once leases expire, pruneExpired removes expired sessions and capacity recovers.
+        now += 1_000;
+        assert.equal(await service.pruneExpired(), 2);
+        const s3 = await service.startPairing(BROWSER_ORIGIN, { scopes: ['read'], snapshot: snap3 });
+        assert.ok(s3.sessionId);
+
+        // Stale lockfile left by a crashed process is automatically recovered.
+        const lockPath = `${storePath}.lock`;
+        await writeFile(lockPath, JSON.stringify({ pid: 999_999, at: 1 }), 'utf8');
+        const oldDate = new Date(Date.now() - 5_000);
+        await utimes(lockPath, oldDate, oldDate);
+        const recovered = await store.getSession(s3.sessionId);
+        assert.equal(recovered?.sessionId, s3.sessionId);
+
+        // Corrupted store JSON fails loudly with 500 store_corrupt instead of silently wiping state.
+        await writeFile(storePath, '{not-valid-json', 'utf8');
+        await assert.rejects(() => store.getSession(s3.sessionId), expectHostedCode('store_corrupt', 500));
+    });
+});
+
+test('trustProxyProto setting and Node HTTP edge cases (OPTIONS 204, traversal, empty JSON, lowercase headers, streaming body limit)', async () => {
+    await withTempStorePath(async (storePath) => {
+        const store = new FileHostedPairingStore({ filePath: storePath });
+        const service = new HostedPairingService({ store });
+        const snap3 = buildSnapshot(3, 'note("e2").s("triangle")');
+
+        // 1. trustProxyProto: false (default) ignores spoofed X-Forwarded-Proto: https.
+        const untrustedHandler = createHostedPairingHttpHandler(service, {
+            allowedOrigins: [BROWSER_ORIGIN],
+        });
+        const spoofed = await untrustedHandler.handleRequest(
+            new Request(`http://internal.local${PREFIX}/pair/start`, {
+                method: 'POST',
+                headers: {
+                    Origin: BROWSER_ORIGIN,
+                    'Content-Type': 'application/json',
+                    'X-Forwarded-Proto': 'https',
+                },
+                body: JSON.stringify({ scopes: ['read'], snapshot: snap3 }),
+            }),
+        );
+        assert.equal(spoofed.status, 403);
+        assert.equal((await spoofed.json()).error.code, 'insecure_transport');
+
+        // 2. trustProxyProto: true accepts X-Forwarded-Proto: https and rejects http.
+        const trustedHandler = createHostedPairingHttpHandler(service, {
+            allowedOrigins: [BROWSER_ORIGIN],
+            trustProxyProto: true,
+        });
+        const proxiedHttps = await trustedHandler.handleRequest(
+            new Request(`http://internal.local${PREFIX}/pair/start`, {
+                method: 'POST',
+                headers: {
+                    Origin: BROWSER_ORIGIN,
+                    'Content-Type': 'application/json',
+                    'X-Forwarded-Proto': 'https, http',
+                },
+                body: JSON.stringify({ scopes: ['read'], snapshot: snap3 }),
+            }),
+        );
+        assert.equal(proxiedHttps.status, 200);
+
+        const proxiedHttp = await trustedHandler.handleRequest(
+            new Request(`http://internal.local${PREFIX}/pair/start`, {
+                method: 'POST',
+                headers: {
+                    Origin: BROWSER_ORIGIN,
+                    'Content-Type': 'application/json',
+                    'X-Forwarded-Proto': 'http',
+                },
+                body: JSON.stringify({ scopes: ['read'], snapshot: snap3 }),
+            }),
+        );
+        assert.equal(proxiedHttp.status, 403);
+
+        // 3. Real TCP Node HTTP server checks.
+        const srv = await startNodeServer(service, {
+            allowedOrigins: [LOCAL_BROWSER_ORIGIN],
+            ownerBodyLimitBytes: 16_384,
+            agentBodyLimitBytes: 512,
+        });
+        try {
+            // OPTIONS preflight returns 204 with empty body and exact CORS grant.
+            const preflight = await fetch(`${srv.baseUrl}${PREFIX}/pair/start`, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: LOCAL_BROWSER_ORIGIN,
+                    'Access-Control-Request-Method': 'POST',
+                    'Access-Control-Request-Headers': 'authorization, content-type',
+                },
+            });
+            assert.equal(preflight.status, 204);
+            assert.equal(await preflight.text(), '');
+            assert.equal(preflight.headers.get('access-control-allow-origin'), LOCAL_BROWSER_ORIGIN);
+
+            // Raw path traversal (`..` and `%2f`) rejected with 404 before URL normalization.
+            const rawGet = (rawPath: string) =>
+                new Promise<{ status: number; body: string }>((resolve, reject) => {
+                    const url = new URL(srv.baseUrl);
+                    const req = httpRequest(
+                        { hostname: url.hostname, port: url.port, path: rawPath, method: 'GET' },
+                        (res) => {
+                            const chunks: Buffer[] = [];
+                            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+                            res.on('end', () =>
+                                resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }),
+                            );
+                        },
+                    );
+                    req.on('error', reject);
+                    req.end();
+                });
+
+            const dotDot = await rawGet(`${PREFIX}/sessions/../pair/redeem`);
+            assert.equal(dotDot.status, 404);
+            assert.equal(JSON.parse(dotDot.body).error.code, 'not_found');
+
+            const encodedSlash = await rawGet(`${PREFIX}/sessions/00000000-0000-4000-8000-000000000000%2fproject`);
+            assert.equal(encodedSlash.status, 404);
+
+            // Empty JSON body -> 400 invalid_json; oversized payload -> 413 body_limit.
+            const emptyJson = await fetch(`${srv.baseUrl}${PREFIX}/pair/redeem`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: '',
+            });
+            assert.equal(emptyJson.status, 400);
+            assert.equal((await emptyJson.json()).error.code, 'invalid_json');
+
+            const hugeBody = await fetch(`${srv.baseUrl}${PREFIX}/pair/redeem`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ code: 'A'.repeat(2_000) }),
+            });
+            assert.equal(hugeBody.status, 413);
+            assert.equal((await hugeBody.json()).error.code, 'body_limit');
+
+            // Lowercase headers (`authorization`, `content-type`) and `redirect: 'error'` match client convention.
+            const started = await fetchJson<HostedStartPairingResult>(srv.baseUrl, `${PREFIX}/pair/start`, {
+                headers: { origin: LOCAL_BROWSER_ORIGIN },
+                body: { scopes: ['read', 'draft'], snapshot: snap3 },
+            });
+            assert.ok(started.payload.ok);
+            const redeemed = await fetchJson<HostedRedeemResult>(srv.baseUrl, `${PREFIX}/pair/redeem`, {
+                body: { code: started.payload.result.code },
+            });
+            assert.ok(redeemed.payload.ok);
+            const readRes = await fetch(`${srv.baseUrl}${PREFIX}/sessions/${redeemed.payload.result.sessionId}/project`, {
+                method: 'GET',
+                headers: { authorization: `Bearer ${redeemed.payload.result.token}` },
+                redirect: 'error',
+                cache: 'no-store',
+            });
+            assert.equal(readRes.status, 200);
+            assert.deepEqual(await readRes.json(), { ok: true, result: snap3 });
+        } finally {
+            await srv.close();
+        }
     });
 });

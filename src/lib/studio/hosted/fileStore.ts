@@ -79,11 +79,10 @@ export class FileHostedPairingStore implements HostedPairingStore {
         await previous;
         try {
             await mkdir(dirname(this.filePath), { recursive: true });
-            const lockHandle = await this.acquireFileLock();
+            await this.acquireFileLock();
             try {
                 return await operation();
             } finally {
-                await lockHandle.close().catch(() => {});
                 await unlink(this.lockPath).catch(() => {});
             }
         } finally {
@@ -91,13 +90,17 @@ export class FileHostedPairingStore implements HostedPairingStore {
         }
     }
 
-    private async acquireFileLock() {
+    private async acquireFileLock(): Promise<void> {
         const deadline = Date.now() + this.lockTimeoutMs;
         while (true) {
             try {
                 const handle = await open(this.lockPath, 'wx');
-                await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
-                return handle;
+                try {
+                    await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }), 'utf8');
+                } finally {
+                    await handle.close();
+                }
+                return;
             } catch (error) {
                 if (!isErrno(error, ['EEXIST'])) throw error;
                 try {
