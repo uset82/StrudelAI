@@ -57,7 +57,7 @@ node tools/studio-hosted/mock-server.mjs --port 8431 --token hosted-demo-token -
 
 ## Test commands
 
-Simulator test suite (30 tests — no dependencies, no build step):
+Simulator test suite (34 tests — no dependencies, no build step):
 
 ```sh
 node --test "tools/studio-hosted/tests/*.test.mjs"
@@ -97,13 +97,19 @@ pending→staged→applied lifecycle with `applied:false` until `applied`, idemp
 replay of the same draft from HTTP **and** MCP, `access_denied` on all routes,
 `stale_revision` with `currentRevision`, disconnect (refused port, mid-request
 socket teardown, client timeout), the lying-`applied` invariant, malformed drafts,
-MCP handshake (`initialize`/`tools/list`/`tools/call`), MCP error surfacing as
-`isError` results, and MCP disconnect. The MCP server is additionally driven by the
-official `@modelcontextprotocol/sdk` client (`tests/sdk-conformance.mjs`).
+MCP handshake (`initialize`/`tools/list`/`tools/call`), MCP protocol errors
+(-32700 / -32601 / -32602), MCP error surfacing as `isError` results, and MCP
+disconnect. The MCP server is additionally driven by the official
+`@modelcontextprotocol/sdk` client (`tests/sdk-conformance.mjs`), and the exact
+launch recipes in `examples/vscode-mcp.json` and `examples/cursor-mcp.json` are
+executed by the suite (`tests/ide-examples.test.mjs`): the JSON is parsed and the
+server is spawned with the file's command, args and env, then driven through
+handshake, tool listing, bass read, draft propose and request status. Only the
+checkout-dependent script path and simulator URL are resolved at test time.
 
-**NOT validated here:** a real hosted backend does not exist yet, and the VS Code /
-Cursor configurations have not been exercised inside a live IDE session in this
-environment. To validate manually: start the simulator, load the example config in
-your IDE, confirm the server lists 4 tools, ask the agent to "read the bass track"
-and "propose a bass draft", and confirm `hosted_request_status` reports
+**NOT validated here:** a real hosted backend does not exist yet, and the examples
+have not been exercised inside the VS Code / Cursor UI itself in this environment.
+To validate manually: start the simulator, load the example config in your IDE,
+confirm the server lists 4 tools, ask the agent to "read the bass track" and
+"propose a bass draft", and confirm `hosted_request_status` reports
 `applied:false` for `pending`/`staged`.

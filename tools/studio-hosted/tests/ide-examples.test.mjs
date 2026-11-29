@@ -1,0 +1,87 @@
+// Executes the MCP launch recipes from examples/vscode-mcp.json and examples/cursor-mcp.json
+// exactly as the IDE hosts would: parse the JSON, take command/args/env from the file,
+// resolve only the checkout-dependent values (script path, simulator URL), and drive a
+// full session. What this does NOT cover is the IDE UI integration itself.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { DEMO_SESSION, DEMO_TOKEN } from '../mock-server.mjs';
+import { withMock } from './helpers.mjs';
+import { handshake, startMcp } from './mcp-harness.mjs';
+
+const EXAMPLES_DIR = fileURLToPath(new URL('../examples/', import.meta.url));
+const REPO_ROOT = path.resolve(EXAMPLES_DIR, '..', '..', '..');
+const DRAFT = { requestId: 'ide-example-1', trackId: 'bass', source: 'note("e2 e2 g2 b2").s("triangle")' };
+
+function readExample(name) {
+    return JSON.parse(readFileSync(path.join(EXAMPLES_DIR, name), 'utf8'));
+}
+
+function resolveRecipe(entry, mock) {
+    // VS Code expands ${workspaceFolder}; Cursor users write the absolute path. Both
+    // resolve to the running checkout here, and --base-url points at the mock.
+    const args = entry.args.map((arg) => arg.replaceAll('${workspaceFolder}', REPO_ROOT.replaceAll('\\', '/')));
+    const scriptIndex = args.findIndex((arg) => arg.endsWith('mcp-server.mjs'));
+    assert.ok(scriptIndex >= 0, 'recipe must launch mcp-server.mjs');
+    args[scriptIndex] = path.join(REPO_ROOT, 'tools', 'studio-hosted', 'mcp-server.mjs');
+    const baseUrlIndex = args.indexOf('--base-url');
+    assert.ok(baseUrlIndex >= 0, 'recipe must pass --base-url');
+    args[baseUrlIndex + 1] = mock.url;
+    return { command: entry.command, serverArgs: args.slice(scriptIndex + 1), env: entry.env ?? {} };
+}
+
+async function runRecipe(mock, label, entry) {
+    const recipe = resolveRecipe(entry, mock);
+    assert.equal(recipe.command, 'node', `${label}: command must be node`);
+    assert.equal(recipe.env.STUDIO_HOSTED_TOKEN, DEMO_TOKEN, `${label}: token must match the simulator defaults`);
+    assert.ok(recipe.serverArgs.includes('--session'), `${label}: must pass --session`);
+
+    const mcp = startMcp({ args: recipe.serverArgs, env: recipe.env });
+    try {
+        const init = await handshake(mcp);
+        assert.equal(init.serverInfo.name, 'strudel-studio-hosted', label);
+
+        const tools = await mcp.request('tools/list');
+        assert.equal(tools.result.tools.length, 4, label);
+
+        const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
+        assert.equal(bass.result.isError, false, label);
+        const revision = bass.result.structuredContent.revision;
+
+        const proposed = await mcp.request('tools/call', {
+            name: 'hosted_draft_propose',
+            arguments: { ...DRAFT, baseRevision: revision },
+        });
+        assert.equal(proposed.result.structuredContent.status, 'pending', label);
+        assert.equal(proposed.result.structuredContent.applied, false, label);
+
+        const status = await mcp.request('tools/call', {
+            name: 'hosted_request_status',
+            arguments: { requestId: DRAFT.requestId },
+        });
+        assert.equal(status.result.structuredContent.status, 'pending', label);
+        assert.equal(status.result.structuredContent.applied, false, label);
+    } finally {
+        await mcp.stop();
+    }
+}
+
+test('vscode-mcp.json launches a working MCP session against the simulator', async () => {
+    await withMock(async (mock) => {
+        const entry = readExample('vscode-mcp.json').servers?.['strudel-studio-hosted'];
+        assert.ok(entry, 'example must define servers["strudel-studio-hosted"]');
+        assert.equal(entry.type, 'stdio');
+        await runRecipe(mock, 'vscode', entry);
+    }, { token: DEMO_TOKEN, session: DEMO_SESSION });
+});
+
+test('cursor-mcp.json launches a working MCP session against the simulator', async () => {
+    await withMock(async (mock) => {
+        const entry = readExample('cursor-mcp.json').mcpServers?.['strudel-studio-hosted'];
+        assert.ok(entry, 'example must define mcpServers["strudel-studio-hosted"]');
+        await runRecipe(mock, 'cursor', entry);
+    }, { token: DEMO_TOKEN, session: DEMO_SESSION });
+});
