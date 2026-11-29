@@ -1,0 +1,534 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { HostedPairingService } from './service';
+import {
+    HOSTED_PAIRING_DEFAULTS,
+    HostedPairingError,
+    STUDIO_HOSTED_API_PREFIX,
+    type HostedApiEnvelope,
+    type HostedRateLimitAction,
+    type HostedRateLimitDecision,
+    type HostedRateLimiter,
+} from './types';
+
+const UUID_PATTERN = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
+const REQUEST_ID_PATTERN = '[A-Za-z0-9_-]{1,80}';
+const SAFE_PATH_PATTERN = /^[A-Za-z0-9_/-]+$/;
+const BEARER_HEADER_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
+const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke)$`);
+const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
+const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
+const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
+
+export interface HostedPairingHttpOptions {
+    /**
+     * Exact allowed browser origins for owner routes (`pair/start`, `owner/{id}/sync`, `owner/{id}/revoke`).
+     * Each entry must be an exact `https://` origin, or an exact loopback `http://` origin for local testing.
+     */
+    allowedOrigins: readonly string[];
+    /** Route prefix. Defaults to `/api/studio/v1`. */
+    prefix?: string;
+    /**
+     * Enforce HTTPS transport on incoming requests.
+     * Defaults to `true` when all `allowedOrigins` use `https:`, or `false` if a loopback `http:` origin is configured.
+     */
+    requireHttps?: boolean;
+    /** Trust the `X-Forwarded-Proto` header when deployed behind a TLS-terminating proxy (default `false`). */
+    trustProxyProto?: boolean;
+    /** Optional extractor for a non-secret rate-limiting client key (for example, a hashed client IP). */
+    getClientKey?: (request: Request) => string;
+    /** Max JSON body size in bytes for browser owner endpoints (default 1,100,000). */
+    ownerBodyLimitBytes?: number;
+    /** Max JSON body size in bytes for IDE/agent endpoints (default 65,536). */
+    agentBodyLimitBytes?: number;
+}
+
+export interface HostedPairingHttpHandler {
+    readonly prefix: string;
+    handleRequest(request: Request): Promise<Response>;
+}
+
+export interface FixedWindowRateLimiterOptions {
+    windowMs?: number;
+    limits?: Partial<Record<HostedRateLimitAction, number>>;
+    maxBuckets?: number;
+}
+
+const DEFAULT_RATE_LIMITS: Record<HostedRateLimitAction, number> = {
+    pair_start: 20,
+    pair_redeem: 20,
+    owner_sync: 240,
+    owner_revoke: 30,
+    agent_read: 180,
+    agent_draft: 60,
+    agent_status: 240,
+};
+
+/**
+ * Simple bounded in-memory fixed-window rate limiter for local verification and single-instance use.
+ * Multi-instance production deployments on Netlify should supply a shared store or edge rate limiter.
+ */
+export class FixedWindowRateLimiter implements HostedRateLimiter {
+    private readonly windowMs: number;
+    private readonly limits: Record<HostedRateLimitAction, number>;
+    private readonly maxBuckets: number;
+    private readonly buckets = new Map<string, { count: number; resetAt: number }>();
+
+    constructor(options: FixedWindowRateLimiterOptions = {}) {
+        this.windowMs = options.windowMs ?? 60_000;
+        this.limits = { ...DEFAULT_RATE_LIMITS, ...options.limits };
+        this.maxBuckets = options.maxBuckets ?? 2_048;
+    }
+
+    check({ key, action, now }: { key: string; action: HostedRateLimitAction; now: number }): HostedRateLimitDecision {
+        if (this.buckets.size >= this.maxBuckets) {
+            for (const [bucketKey, entry] of this.buckets) {
+                if (entry.resetAt <= now) this.buckets.delete(bucketKey);
+            }
+        }
+        const bucketKey = `${action}:${key}`;
+        const limit = this.limits[action];
+        const existing = this.buckets.get(bucketKey);
+        if (!existing || existing.resetAt <= now) {
+            this.buckets.set(bucketKey, { count: 1, resetAt: now + this.windowMs });
+            return { allowed: true };
+        }
+        if (existing.count >= limit) {
+            return { allowed: false, retryAfterMs: Math.max(0, existing.resetAt - now) };
+        }
+        existing.count += 1;
+        return { allowed: true };
+    }
+}
+
+function isAllowedOriginSyntax(origin: string): { ok: boolean; isHttps: boolean } {
+    try {
+        const parsed = new URL(origin);
+        if (parsed.origin !== origin) return { ok: false, isHttps: false };
+        if (parsed.protocol === 'https:') return { ok: true, isHttps: true };
+        if (parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
+            return { ok: true, isHttps: false };
+        }
+        return { ok: false, isHttps: false };
+    } catch {
+        return { ok: false, isHttps: false };
+    }
+}
+
+function normalizePrefix(prefix: string): string {
+    if (!prefix || !prefix.startsWith('/') || prefix.endsWith('/') || !SAFE_PATH_PATTERN.test(prefix) || prefix.includes('//')) {
+        throw new Error('Hosted pairing HTTP prefix must start with "/", omit trailing "/", and contain only safe path characters.');
+    }
+    return prefix;
+}
+
+function readBearerToken(authorizationHeader: string | null): string | undefined {
+    const match = authorizationHeader?.match(BEARER_HEADER_PATTERN);
+    return match?.[1];
+}
+
+function securityHeaders(allowOrigin?: string, extra?: Record<string, string>): Headers {
+    const headers = new Headers({
+        'Cache-Control': 'no-store',
+        Pragma: 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        Vary: 'Origin',
+        ...extra,
+    });
+    if (allowOrigin) {
+        headers.set('Access-Control-Allow-Origin', allowOrigin);
+    }
+    return headers;
+}
+
+function jsonResponse<T>(status: number, body: HostedApiEnvelope<T>, allowOrigin?: string, extra?: Record<string, string>): Response {
+    const headers = securityHeaders(allowOrigin, {
+        'Content-Type': 'application/json; charset=utf-8',
+        ...extra,
+    });
+    return new Response(JSON.stringify(body), { status, headers });
+}
+
+async function readJsonBody(request: Request, limitBytes: number): Promise<unknown> {
+    const contentType = request.headers.get('content-type') ?? '';
+    if (!/^application\/json(?:;|$)/i.test(contentType)) {
+        throw new HostedPairingError('invalid_content_type', 'Studio pairing requires application/json.', 415);
+    }
+
+    const declaredLength = request.headers.get('content-length');
+    if (declaredLength !== null) {
+        const parsedLength = Number(declaredLength);
+        if (Number.isFinite(parsedLength) && parsedLength > limitBytes) {
+            throw new HostedPairingError('body_limit', 'Studio pairing body is too large.', 413);
+        }
+    }
+
+    if (!request.body) {
+        throw new HostedPairingError('invalid_json', 'Studio pairing request is not valid JSON.', 400);
+    }
+
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value) continue;
+            totalBytes += value.byteLength;
+            if (totalBytes > limitBytes) {
+                await reader.cancel().catch(() => {});
+                throw new HostedPairingError('body_limit', 'Studio pairing body is too large.', 413);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+
+    const combined = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+
+    try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(combined);
+        return JSON.parse(text) as unknown;
+    } catch {
+        throw new HostedPairingError('invalid_json', 'Studio pairing request is not valid JSON.', 400);
+    }
+}
+
+type MatchedRoute =
+    | { channel: 'owner'; action: 'pair_start'; allow: string }
+    | { channel: 'owner'; action: 'owner_sync'; sessionId: string; allow: string }
+    | { channel: 'owner'; action: 'owner_revoke'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'pair_redeem'; allow: string }
+    | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string };
+
+function matchRoute(subpath: string): MatchedRoute | null {
+    if (subpath === '/pair/start') return { channel: 'owner', action: 'pair_start', allow: 'POST, OPTIONS' };
+    if (subpath === '/pair/redeem') return { channel: 'agent', action: 'pair_redeem', allow: 'POST' };
+
+    const ownerMatch = subpath.match(OWNER_ROUTE_PATTERN);
+    if (ownerMatch) {
+        return {
+            channel: 'owner',
+            action: ownerMatch[2] === 'sync' ? 'owner_sync' : 'owner_revoke',
+            sessionId: ownerMatch[1],
+            allow: 'POST, OPTIONS',
+        };
+    }
+
+    const projectMatch = subpath.match(SESSION_PROJECT_PATTERN);
+    if (projectMatch) return { channel: 'agent', action: 'project', sessionId: projectMatch[1], allow: 'GET' };
+
+    const draftsMatch = subpath.match(SESSION_DRAFTS_PATTERN);
+    if (draftsMatch) return { channel: 'agent', action: 'drafts', sessionId: draftsMatch[1], allow: 'POST' };
+
+    const requestMatch = subpath.match(SESSION_REQUEST_PATTERN);
+    if (requestMatch) {
+        return {
+            channel: 'agent',
+            action: 'request_status',
+            sessionId: requestMatch[1],
+            requestId: requestMatch[2],
+            allow: 'GET',
+        };
+    }
+
+    return null;
+}
+
+/**
+ * Create a Web Standard Fetch (`Request` -> `Response`) HTTP handler for the hosted Studio
+ * pairing contract under `/api/studio/v1`.
+ *
+ * This handler is transport-agnostic so Next.js Route Handlers (Netlify) and local Node HTTP
+ * servers share identical routing, origin enforcement, authorization, and error envelopes.
+ */
+export function createHostedPairingHttpHandler(
+    service: HostedPairingService,
+    options: HostedPairingHttpOptions,
+): HostedPairingHttpHandler {
+    if (!options.allowedOrigins.length) {
+        throw new Error('Hosted pairing HTTP handler requires at least one allowed browser origin.');
+    }
+    const allowedOrigins = new Set<string>();
+    let allHttps = true;
+    for (const origin of options.allowedOrigins) {
+        const checked = isAllowedOriginSyntax(origin);
+        if (!checked.ok) {
+            throw new Error(`Invalid allowed origin for hosted pairing: expected exact https:// or loopback http:// origin.`);
+        }
+        if (!checked.isHttps) allHttps = false;
+        allowedOrigins.add(origin);
+    }
+
+    const prefix = normalizePrefix(options.prefix ?? STUDIO_HOSTED_API_PREFIX);
+    const requireHttps = options.requireHttps ?? allHttps;
+    const trustProxyProto = options.trustProxyProto ?? false;
+    const ownerBodyLimitBytes = options.ownerBodyLimitBytes ?? HOSTED_PAIRING_DEFAULTS.ownerBodyLimitBytes;
+    const agentBodyLimitBytes = options.agentBodyLimitBytes ?? HOSTED_PAIRING_DEFAULTS.agentBodyLimitBytes;
+
+    const handleRequest = async (request: Request): Promise<Response> => {
+        let corsOrigin: string | undefined;
+        let allowHeader: string | undefined;
+
+        try {
+            let url: URL;
+            try {
+                url = new URL(request.url);
+            } catch {
+                throw new HostedPairingError('invalid_input', 'Malformed request URL.', 400);
+            }
+
+            if (requireHttps) {
+                const forwarded = trustProxyProto
+                    ? request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+                    : undefined;
+                if (url.protocol !== 'https:' && forwarded !== 'https') {
+                    throw new HostedPairingError('insecure_transport', 'Hosted studio pairing requires HTTPS.', 403);
+                }
+            }
+
+            if (url.search !== '') {
+                throw new HostedPairingError(
+                    'invalid_input',
+                    'Query parameters and URL credentials are not permitted on studio pairing endpoints.',
+                    400,
+                );
+            }
+
+            const pathname = url.pathname;
+            if (!pathname.startsWith(`${prefix}/`) || !SAFE_PATH_PATTERN.test(pathname) || pathname.includes('//')) {
+                throw new HostedPairingError('not_found', 'This studio pairing endpoint is unavailable.', 404);
+            }
+
+            const subpath = pathname.slice(prefix.length);
+            const route = matchRoute(subpath);
+            if (!route) {
+                throw new HostedPairingError('not_found', 'This studio pairing endpoint is unavailable.', 404);
+            }
+
+            const method = request.method.toUpperCase();
+            const origin = request.headers.get('origin');
+
+            if (route.channel === 'owner') {
+                if (!origin || !allowedOrigins.has(origin)) {
+                    throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
+                }
+                corsOrigin = origin;
+
+                if (method === 'OPTIONS') {
+                    const reqMethod = request.headers.get('access-control-request-method')?.toUpperCase();
+                    if (reqMethod !== 'POST') {
+                        allowHeader = route.allow;
+                        throw new HostedPairingError('invalid_method', 'This browser endpoint requires POST.', 405);
+                    }
+                    const privateNetworkHeader =
+                        request.headers.get('access-control-request-private-network') === 'true'
+                            ? { 'Access-Control-Allow-Private-Network': 'true' }
+                            : undefined;
+                    return new Response(null, {
+                        status: 204,
+                        headers: securityHeaders(corsOrigin, {
+                            'Access-Control-Allow-Methods': 'POST',
+                            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+                            ...privateNetworkHeader,
+                        }),
+                    });
+                }
+
+                if (method !== 'POST') {
+                    allowHeader = route.allow;
+                    throw new HostedPairingError('method_not_allowed', 'Method not allowed for this pairing endpoint.', 405);
+                }
+            } else {
+                // External IDE / agent routes never emit CORS headers and reject browser Origin contexts.
+                if (origin !== null) {
+                    throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
+                }
+                const expectedMethod = route.action === 'project' || route.action === 'request_status' ? 'GET' : 'POST';
+                if (method !== expectedMethod) {
+                    allowHeader = route.allow;
+                    throw new HostedPairingError('method_not_allowed', 'Method not allowed for this pairing endpoint.', 405);
+                }
+            }
+
+            const token = readBearerToken(request.headers.get('authorization'));
+            const callContext = options.getClientKey ? { rateLimitKey: options.getClientKey(request) } : undefined;
+
+            let result: unknown;
+            if (route.action === 'pair_start') {
+                const body = await readJsonBody(request, ownerBodyLimitBytes);
+                result = await service.startPairing(corsOrigin!, body, callContext);
+            } else if (route.action === 'owner_sync') {
+                const body = await readJsonBody(request, ownerBodyLimitBytes);
+                result = await service.syncBrowser(route.sessionId, corsOrigin!, token, body, callContext);
+            } else if (route.action === 'owner_revoke') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.revokeSession(route.sessionId, corsOrigin!, token, callContext);
+            } else if (route.action === 'pair_redeem') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.redeemPairing(body, callContext);
+            } else if (route.action === 'project') {
+                result = await service.getProject(route.sessionId, token, callContext);
+            } else if (route.action === 'drafts') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitDraft(route.sessionId, token, body, callContext);
+            } else {
+                result = await service.getRequestStatus(route.sessionId, token, route.requestId, callContext);
+            }
+
+            return jsonResponse(200, { ok: true, result }, corsOrigin);
+        } catch (error) {
+            const failure =
+                error instanceof HostedPairingError
+                    ? error
+                    : new HostedPairingError('internal_error', 'The hosted studio pairing service could not fulfill this request.', 500);
+            const extra = allowHeader ? { Allow: allowHeader } : undefined;
+            const responseCorsOrigin = failure.code === 'invalid_origin' ? undefined : corsOrigin;
+            return jsonResponse(
+                failure.status,
+                { ok: false, error: { code: failure.code, message: failure.message } },
+                responseCorsOrigin,
+                extra,
+            );
+        }
+    };
+
+    return { prefix, handleRequest };
+}
+
+function sendNodeError(response: ServerResponse, status: number, code: string, message: string): void {
+    response.statusCode = status;
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Pragma', 'no-cache');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Vary', 'Origin');
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.end(JSON.stringify({ ok: false, error: { code, message } }));
+}
+
+async function readNodeRequestBody(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
+    const declaredLength = Number(request.headers['content-length']);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        throw new HostedPairingError('body_limit', 'Studio pairing body is too large.', 413);
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += buf.length;
+        if (total > maxBytes) {
+            throw new HostedPairingError('body_limit', 'Studio pairing body is too large.', 413);
+        }
+        chunks.push(buf);
+    }
+    return Buffer.concat(chunks);
+}
+
+/**
+ * Wrap the hosted Fetch HTTP handler in a Node `http.Server` for local integration,
+ * client compatibility, and restart verification tests.
+ */
+export function createHostedPairingHttpServer(
+    service: HostedPairingService,
+    options: HostedPairingHttpOptions,
+): Server {
+    const handler = createHostedPairingHttpHandler(service, options);
+    const maxBodyBytes = Math.max(
+        options.ownerBodyLimitBytes ?? HOSTED_PAIRING_DEFAULTS.ownerBodyLimitBytes,
+        options.agentBodyLimitBytes ?? HOSTED_PAIRING_DEFAULTS.agentBodyLimitBytes,
+    );
+
+    const server = createServer(
+        { requestTimeout: 8_000, headersTimeout: 5_000, keepAliveTimeout: 3_000 },
+        async (req: IncomingMessage, res: ServerResponse) => {
+            try {
+                const rawUrl = req.url ?? '/';
+                const queryIndex = rawUrl.indexOf('?');
+                const rawPath = queryIndex === -1 ? rawUrl : rawUrl.slice(0, queryIndex);
+                if (!SAFE_PATH_PATTERN.test(rawPath) || rawPath.includes('//') || rawPath.includes('..')) {
+                    if (!req.complete) {
+                        res.setHeader('Connection', 'close');
+                        req.resume();
+                    }
+                    sendNodeError(res, 404, 'not_found', 'This studio pairing endpoint is unavailable.');
+                    return;
+                }
+
+                const rawHost = req.headers.host;
+                if (!rawHost || /[\s/\\]/.test(rawHost)) {
+                    if (!req.complete) {
+                        res.setHeader('Connection', 'close');
+                        req.resume();
+                    }
+                    sendNodeError(res, 400, 'invalid_host', 'Missing or invalid Host header.');
+                    return;
+                }
+
+                const method = (req.method ?? 'GET').toUpperCase();
+                const headers = new Headers();
+                for (const [key, value] of Object.entries(req.headers)) {
+                    if (value === undefined) continue;
+                    if (Array.isArray(value)) {
+                        for (const item of value) headers.append(key, item);
+                    } else {
+                        headers.set(key, value);
+                    }
+                }
+
+                const isTlsSocket = 'encrypted' in req.socket && Boolean((req.socket as { encrypted?: boolean }).encrypted);
+                const protocol = isTlsSocket ? 'https' : 'http';
+                const fullUrl = `${protocol}://${rawHost}${rawUrl}`;
+
+                let body: ArrayBuffer | undefined;
+                if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+                    const buf = await readNodeRequestBody(req, maxBodyBytes);
+                    body = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+                } else {
+                    req.resume();
+                }
+
+                const webRequest = new Request(fullUrl, {
+                    method,
+                    headers,
+                    ...(body !== undefined ? { body } : {}),
+                });
+
+                const webResponse = await handler.handleRequest(webRequest);
+                res.statusCode = webResponse.status;
+                webResponse.headers.forEach((value, key) => {
+                    res.setHeader(key, value);
+                });
+                if (webResponse.status === 204 || method === 'HEAD') {
+                    res.end();
+                } else {
+                    const payload = Buffer.from(await webResponse.arrayBuffer());
+                    res.end(payload);
+                }
+            } catch (error) {
+                if (!req.complete) {
+                    res.setHeader('Connection', 'close');
+                    req.resume();
+                }
+                const failure =
+                    error instanceof HostedPairingError
+                        ? error
+                        : new HostedPairingError('internal_error', 'The hosted studio pairing service could not fulfill this request.', 500);
+                sendNodeError(res, failure.status, failure.code, failure.message);
+            }
+        },
+    );
+
+    server.setTimeout(8_000, (socket) => socket.destroy());
+    server.maxConnections = 64;
+    return server;
+}
