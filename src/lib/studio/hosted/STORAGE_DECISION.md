@@ -1,6 +1,6 @@
 # Decisión de almacenamiento duradero para emparejamiento alojado (T05)
 
-> **Estado:** documento técnico de decisión. **No** se ha contratado ningún servicio, **no** se han creado credenciales y **no** se ha activado el emparejamiento alojado en Netlify. La ruta `src/app/api/studio/v1/[...path]/route.ts` permanece apagada por defecto (`404 not_found`) y falla cerrado (`503 storage_unavailable`) en producción o entornos serverless si no existe un backend duradero.
+> **Estado:** decisión aprobada por el dueño — **Postgres serverless (Neon / Netlify DB)** con la política de retención basada en `HOSTED_PAIRING_DEFAULTS`. **No** se ha contratado ningún servicio, **no** se han creado bases de datos ni credenciales y **no** se ha desplegado en Netlify. La ruta `src/app/api/studio/v1/[...path]/route.ts` permanece apagada por defecto (`404 not_found`) y falla cerrado (`503 storage_unavailable`) en producción/serverless sin URL de base de datos o sin tablas migradas.
 
 ## 1. Requisitos del contrato `HostedPairingStore`
 
@@ -56,3 +56,12 @@ Todos los parámetros siguientes son una propuesta inicial alineada con `HOSTED_
 - **Borrado físico de sesiones expiradas o revocadas:** eliminación inmediata al revocar y purga automática de expiradas en `<= 5 minutos` (vía TTL nativo o `pruneExpired` programado/lazy); **0 retención** de pistas Strudel tras revocación o expiración *(pendiente de aprobación del dueño)*.
 - **Secretos y auditoría:** nunca se almacenan `ownerToken`, `clientToken` ni `code` en texto claro (solo hashes SHA-256). Los eventos de auditoría redactados (sin código fuente ni tokens) se retendrían como máximo **7 días** en logs de plataforma *(pendiente de aprobación del dueño)*.
 - **Cuotas y presupuesto mensual:** confirmar tope duro de créditos/comandos (Free tier vs. tope mensual en USD) y separación estricta entre *Deploy Preview* y producción antes de crear cualquier recurso *(pendiente de aprobación del dueño)*.
+
+---
+
+## 5. Implementación completada (`postgresStore.ts`, `postgresMigrate.ts`, `nextRoute.ts`)
+
+- `src/lib/studio/hosted/postgresStore.ts`: `PostgresHostedPairingStore` (interfaz SQL mínima `HostedSqlExecutor` compatible con Neon HTTP `@neondatabase/serverless` sin sockets ni transacciones interactivas y con `@electric-sql/pglite`), capacidad concurrente estricta mediante `slot_index` único en `[0, maxActiveSessions - 1]`, CAS optimista acotado en `redeemByCodeHash` y `updateSession`, y `PostgresHostedRateLimiter` con upsert atómico por ventana.
+- `src/lib/studio/hosted/postgresMigrate.ts`: script idempotente `npx tsx src/lib/studio/hosted/postgresMigrate.ts` que lee `AETHER_HOSTED_PAIRING_DATABASE_URL` (o `NETLIFY_DATABASE_URL`) y nunca imprime la URL ni detalles de conexión.
+- `src/lib/studio/hosted/nextRoute.ts`: conecta automáticamente `@neondatabase/serverless` cuando `AETHER_HOSTED_PAIRING=1` y existe URL de base de datos; sin URL o si falta la tabla (`42P01`) responde `503 storage_unavailable` redactado; sin flag sigue devolviendo `404 not_found`.
+- **Pendiente de Codex:** añadir `@neondatabase/serverless` (dependencia de ejecución) y `@electric-sql/pglite` (devDependency para tests) en `package.json`/`package-lock.json`.

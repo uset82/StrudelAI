@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { FileHostedPairingStore } from './fileStore';
 import {
@@ -5,6 +6,16 @@ import {
     FixedWindowRateLimiter,
     type HostedPairingHttpHandler,
 } from './http';
+import {
+    HOSTED_PAIRING_DATABASE_URL_ENV,
+    NETLIFY_DATABASE_URL_ENV,
+    resolveHostedPairingDatabaseUrl,
+} from './postgresMigrate';
+import {
+    createNeonHttpSqlExecutor,
+    PostgresHostedPairingStore,
+    PostgresHostedRateLimiter,
+} from './postgresStore';
 import { HostedPairingService } from './service';
 import type { HostedPairingStore } from './store';
 import { STUDIO_HOSTED_API_PREFIX, type HostedPairingAuditEvent, type HostedRateLimiter } from './types';
@@ -13,20 +24,21 @@ export const HOSTED_PAIRING_ENABLED_ENV = 'AETHER_HOSTED_PAIRING' as const;
 export const HOSTED_PAIRING_ORIGINS_ENV = 'AETHER_HOSTED_PAIRING_ORIGINS' as const;
 export const HOSTED_PAIRING_DEV_STORE_PATH_ENV = 'AETHER_HOSTED_PAIRING_STORE_PATH' as const;
 export const HOSTED_PAIRING_TRUST_PROXY_ENV = 'AETHER_HOSTED_PAIRING_TRUST_PROXY_PROTO' as const;
+export { HOSTED_PAIRING_DATABASE_URL_ENV, NETLIFY_DATABASE_URL_ENV, resolveHostedPairingDatabaseUrl };
 
 export interface HostedPairingNextRouteOptions {
     /** Inject a process-env reader for deterministic testing (defaults to `() => process.env`). */
     getEnv?: () => NodeJS.ProcessEnv;
     /**
-     * Optional durable store factory (e.g., Neon Postgres or Upstash Redis adapter).
-     * Called lazily only when `AETHER_HOSTED_PAIRING=1` and origins are valid.
-     * When omitted or returning `null`, production and serverless runtimes fail closed
-     * with `503 storage_unavailable`.
+     * Optional durable store factory (for example, PGlite in tests or a custom store adapter).
+     * When omitted, `AETHER_HOSTED_PAIRING_DATABASE_URL` (or `NETLIFY_DATABASE_URL`) is used
+     * with `@neondatabase/serverless`. Without either, production and serverless runtimes fail
+     * closed with `503 storage_unavailable`.
      */
-    createDurableStore?: (env: NodeJS.ProcessEnv) => HostedPairingStore | null;
-    /** Optional shared rate limiter factory (defaults to in-memory `FixedWindowRateLimiter` for local dev). */
-    createRateLimiter?: (env: NodeJS.ProcessEnv) => HostedRateLimiter;
-    /** Optional default local dev store file path (used only outside production/serverless). */
+    createDurableStore?: (env: NodeJS.ProcessEnv) => Promise<HostedPairingStore | null> | HostedPairingStore | null;
+    /** Optional shared rate limiter factory. */
+    createRateLimiter?: (env: NodeJS.ProcessEnv) => Promise<HostedRateLimiter> | HostedRateLimiter;
+    /** Optional default local dev store file path (used only outside production/serverless when no DB URL is set). */
     defaultDevStorePath?: string;
     /** Optional clock override for tests. */
     now?: () => number;
@@ -90,6 +102,11 @@ function isValidConfiguredOrigin(origin: string): boolean {
     }
 }
 
+function hashEnvFingerprint(value: string | undefined): string {
+    if (!value) return '';
+    return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
 interface CachedHandler {
     cacheKey: string;
     handler: HostedPairingHttpHandler;
@@ -101,8 +118,11 @@ interface CachedHandler {
  * Security & operational invariants:
  * - Off by default: without `AETHER_HOSTED_PAIRING=1`, always returns `404 not_found`
  *   and never initializes or touches any store.
+ * - Uses Postgres via `@neondatabase/serverless` when `AETHER_HOSTED_PAIRING_DATABASE_URL`
+ *   (or `NETLIFY_DATABASE_URL`) is configured.
  * - Fails closed with `503 storage_unavailable` in production or serverless environments
- *   whenever no durable store backend is configured; never falls back to temp files.
+ *   whenever no durable store backend or DB URL is configured, or if tables are missing /
+ *   connection fails — never falling back to temp files and never leaking the DB URL.
  * - Reads allowed browser origins strictly from `AETHER_HOSTED_PAIRING_ORIGINS` (never `NEXT_PUBLIC_*`).
  */
 export function createHostedPairingNextRoute(options: HostedPairingNextRouteOptions = {}) {
@@ -119,9 +139,10 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
         }
 
         const productionOrServerless = isProductionOrServerlessEnv(env);
+        const databaseUrl = resolveHostedPairingDatabaseUrl(env);
 
-        // 2. Fail closed immediately in production/serverless if no durable store factory exists.
-        if (productionOrServerless && !options.createDurableStore) {
+        // 2. Fail closed immediately in production/serverless if neither a durable store factory nor a DB URL is configured.
+        if (productionOrServerless && !options.createDurableStore && !databaseUrl) {
             return errorJsonResponse(
                 503,
                 'storage_unavailable',
@@ -141,43 +162,82 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
             );
         }
 
-        const configuredDevStorePath = !productionOrServerless
-            ? resolve(
-                  env[HOSTED_PAIRING_DEV_STORE_PATH_ENV]?.trim() ||
-                      options.defaultDevStorePath ||
-                      resolve(process.cwd(), 'scratch', 'hosted-pairing-dev.json'),
-              )
-            : '';
+        const useNeonPostgres = !options.createDurableStore && Boolean(databaseUrl);
+        const configuredDevStorePath =
+            !productionOrServerless && !options.createDurableStore && !databaseUrl
+                ? resolve(
+                      env[HOSTED_PAIRING_DEV_STORE_PATH_ENV]?.trim() ||
+                          options.defaultDevStorePath ||
+                          resolve(process.cwd(), 'scratch', 'hosted-pairing-dev.json'),
+                  )
+                : '';
 
-        const trustProxyProto = Boolean(options.createDurableStore) || env[HOSTED_PAIRING_TRUST_PROXY_ENV] === '1';
+        const trustProxyProto =
+            Boolean(options.createDurableStore) || useNeonPostgres || env[HOSTED_PAIRING_TRUST_PROXY_ENV] === '1';
+
         const cacheKey = JSON.stringify({
             allowedOrigins,
             configuredDevStorePath,
             productionOrServerless,
             trustProxyProto,
             hasDurableFactory: Boolean(options.createDurableStore),
+            dbHash: useNeonPostgres ? hashEnvFingerprint(databaseUrl) : '',
         });
 
         let activeHandler: HostedPairingHttpHandler;
         if (cached && cached.cacheKey === cacheKey) {
             activeHandler = cached.handler;
         } else {
-            const durableStore = options.createDurableStore ? options.createDurableStore(env) : null;
-            if (productionOrServerless && !durableStore) {
-                return errorJsonResponse(
-                    503,
-                    'storage_unavailable',
-                    'Hosted studio pairing requires a configured durable store in production or serverless environments.',
-                    isHead,
-                );
+            let store: HostedPairingStore | null = null;
+            let rateLimiter: HostedRateLimiter | null = null;
+
+            if (options.createDurableStore) {
+                store = await options.createDurableStore(env);
+                if (productionOrServerless && !store) {
+                    return errorJsonResponse(
+                        503,
+                        'storage_unavailable',
+                        'Hosted studio pairing requires a configured durable store in production or serverless environments.',
+                        isHead,
+                    );
+                }
+            } else if (databaseUrl) {
+                try {
+                    const { neon } = await import('@neondatabase/serverless');
+                    const sql = createNeonHttpSqlExecutor(neon(databaseUrl));
+                    store = new PostgresHostedPairingStore({ sql });
+                    rateLimiter = options.createRateLimiter
+                        ? await options.createRateLimiter(env)
+                        : new PostgresHostedRateLimiter({ sql });
+                } catch {
+                    return errorJsonResponse(
+                        503,
+                        'storage_unavailable',
+                        'Hosted studio pairing storage is unavailable.',
+                        isHead,
+                    );
+                }
             }
 
-            const store = durableStore ?? new FileHostedPairingStore({ filePath: configuredDevStorePath });
-            const rateLimiter = options.createRateLimiter ? options.createRateLimiter(env) : new FixedWindowRateLimiter();
+            if (!store) {
+                if (productionOrServerless) {
+                    return errorJsonResponse(
+                        503,
+                        'storage_unavailable',
+                        'Hosted studio pairing requires a configured durable store in production or serverless environments.',
+                        isHead,
+                    );
+                }
+                store = new FileHostedPairingStore({ filePath: configuredDevStorePath });
+            }
+
+            const resolvedRateLimiter =
+                rateLimiter ?? (options.createRateLimiter ? await options.createRateLimiter(env) : new FixedWindowRateLimiter());
+
             const service = new HostedPairingService({
                 store,
                 now: options.now,
-                rateLimiter,
+                rateLimiter: resolvedRateLimiter,
                 onEvent: options.onEvent,
             });
             activeHandler = createHostedPairingHttpHandler(service, {
