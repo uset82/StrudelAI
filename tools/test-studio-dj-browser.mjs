@@ -1,0 +1,428 @@
+// Local smoke: node tools/test-studio-dj-browser.mjs http://localhost:3000
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import ts from 'typescript';
+import { renderDjPhaseFixtures, renderDjTransitionFixture } from './dj-phase-browser-fixture.mjs';
+
+const base = new URL(process.argv[2] ?? 'http://localhost:3000');
+assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'DJ QA is loopback only');
+const chrome = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
+    ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
+    : 'chromium');
+assert.ok(chrome, 'Set AETHER_QA_BROWSER to a local Chromium executable');
+const profile = await mkdtemp(join(tmpdir(), 'aether-dj-browser-'));
+const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-extensions', '--no-proxy-server', '--remote-debugging-port=0', '--window-size=1400,1100', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', windowsHide: true });
+
+const waitFor = async (description, check) => {
+    const deadline = Date.now() + 18000;
+    let lastError;
+    while (Date.now() < deadline) {
+        try {
+            const result = await check();
+            if (result) return result;
+        } catch (error) { lastError = error; }
+        await delay(120);
+    }
+    throw new Error(`Timed out: ${description}`, { cause: lastError });
+};
+
+try {
+    const port = await waitFor('Chromium debugging port', async () => (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim());
+    const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then(result => result.json());
+    const { webSocketDebuggerUrl } = pages.find(page => page.type === 'page' && page.url === 'about:blank') ?? pages.find(page => page.type === 'page');
+    const cdp = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { cdp.onopen = resolve; cdp.onerror = reject; });
+    try {
+        let seq = 0;
+        const pending = new Map();
+        cdp.onmessage = ({ data }) => {
+            const message = JSON.parse(data);
+            if (message.method === 'Fetch.requestPaused') {
+                const { requestId, request } = message.params;
+                const external = /^https?:/i.test(request.url) && new URL(request.url).origin !== base.origin;
+                void send(external ? 'Fetch.failRequest' : 'Fetch.continueRequest', external
+                    ? { requestId, errorReason: 'BlockedByClient' } : { requestId }).catch(() => {});
+                return;
+            }
+            const task = pending.get(message.id);
+            if (task) {
+                pending.delete(message.id);
+                clearTimeout(task.timer);
+                if (message.error) task.reject(new Error(message.error.message));
+                else task.resolve(message.result);
+            }
+        };
+        const send = (method, params = {}) => new Promise((resolve, reject) => {
+            const id = ++seq;
+            const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP ${method} timed out`)); }, 15000);
+            pending.set(id, { resolve, reject, timer });
+            cdp.send(JSON.stringify({ id, method, params }));
+        });
+        const run = async expression => {
+            const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+            if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text);
+            return result.value;
+        };
+        async function loadDjTestModule(file) {
+            const source = await readFile(new URL(file, import.meta.url), 'utf8');
+            const compiled = ts.transpileModule(source, {
+                compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+            }).outputText;
+            return `((exports) => { ${compiled}; return exports; })({})`;
+        }
+        const byText = label => `Array.from(document.querySelectorAll('button')).find(b => b.getClientRects().length && b.textContent.trim() === ${JSON.stringify(label)})`;
+        const click = async (element, description) => {
+            const point = await waitFor(description, () => run(`(async () => {
+                const node = ${element};
+                if (!node || node.matches(':disabled,[aria-disabled=true]') || !node.getClientRects().length) return null;
+                const style = getComputedStyle(node);
+                if (style.visibility !== 'visible') return null;
+                node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                if (!node.isConnected || node.matches(':disabled,[aria-disabled=true]') || !node.getClientRects().length) return null;
+                const r = node.getBoundingClientRect();
+                let target = null;
+                for (const vertical of [0.5, 0.25, 0.75]) {
+                    for (const horizontal of [0.5, 0.25, 0.75]) {
+                        const x = r.x + r.width * horizontal, y = r.y + r.height * vertical;
+                        const hit = document.elementFromPoint(x, y);
+                        if (hit === node || node.contains(hit)) { target = { x, y }; break; }
+                    }
+                    if (target) break;
+                }
+                // An overlapping fixed panel can obscure a valid workspace button.
+                // Use its native keyboard activation, never an untrusted .click().
+                if (!target && node.matches('button,summary') &&
+                    r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) {
+                    node.focus({ preventScroll: true });
+                    if (document.activeElement === node) target = { keyboard: true };
+                }
+                if (!target) return null;
+                window.qaDjActivation?.controller.abort();
+                const controller = new AbortController();
+                const tracking = { controller, received: false, target: null };
+                window.qaDjActivation = tracking;
+                document.addEventListener('click', event => {
+                    tracking.received ||= event.isTrusted && (event.target === node || node.contains(event.target));
+                    tracking.target = event.target instanceof Element ? event.target.closest('button,summary,input')?.tagName ?? event.target.tagName : null;
+                }, { capture: true, signal: controller.signal });
+                return target;
+            })()`));
+            if (point.keyboard) {
+                await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            } else {
+                await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+                await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+            }
+            const event = await run(`(() => {
+                const activated = window.qaDjActivation;
+                activated?.controller.abort();
+                return activated && { received: activated.received, target: activated.target };
+            })()`);
+            assert.equal(event?.received, true, `${description} did not receive a native activation (hit ${event?.target ?? 'nothing'}).`);
+        };
+        const peak = () => run(`document.querySelector('[aria-label="DJ master peak"]')?.textContent`);
+        const area = `document.querySelector('section[aria-label="DJ audio sources"]')`;
+        const status = text => waitFor(text, () => run(`${area}?.textContent.includes(${JSON.stringify(text)})`));
+        const drop = contents => run(`(() => {
+            const transfer = new DataTransfer();
+            ${contents}
+            ${area}.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+        })()`);
+
+        await send('Page.enable');
+        await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
+        // Emulate the browser's device picker, not the audio graph. The actual
+        // cue MediaStream is read as PCM below; no hardware is used by this test.
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+            if (!navigator.mediaDevices) return;
+            const speakers = { kind: 'audiooutput', deviceId: 'default', groupId: 'qa-speakers' };
+            const headphones = { kind: 'audiooutput', deviceId: 'qa-headphones', groupId: 'qa-headphones' };
+            Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => [speakers, headphones], configurable: true });
+            Object.defineProperty(navigator.mediaDevices, 'selectAudioOutput', { value: async () => headphones, configurable: true });
+            const mediaProto = HTMLMediaElement.prototype;
+            const play = mediaProto.play;
+            Object.defineProperty(mediaProto, 'sinkId', { get() { return this.qaSinkId ?? ''; }, configurable: true });
+            Object.defineProperty(mediaProto, 'setSinkId', { value: async function(id) { this.qaSinkId = id; }, configurable: true });
+            mediaProto.play = function() {
+                if (this.qaSinkId === headphones.deviceId && this.srcObject instanceof MediaStream) {
+                    this.muted = true;
+                    window.qaCueStream = this.srcObject;
+                }
+                return play.call(this);
+            };
+        })()` });
+        const navigation = await send('Page.navigate', { url: new URL('/dj', base).href });
+        assert.equal(navigation.errorText, undefined, 'Chromium navigation failed');
+        await waitFor('DJ sources', async () => {
+            const state = await run(`({ ready: document.readyState, present: !!${area}, title: document.title })`);
+            if (state.ready !== 'complete') return false;
+            assert.ok(state.present, `DJ app did not render (${state.title})`);
+            return state.present;
+        });
+        assert.equal(await peak(), '—', 'Pattern meter must not invent a PCM level');
+        await drop(`transfer.setData('text/uri-list', 'https://youtu.be/example');`);
+        await status('YouTube links are not mixable');
+        await drop(`transfer.items.add(new File(['invalid'], 'test.wav', { type: 'audio/wav' }));`);
+        await status('Confirm that you have permission');
+        await click(`${area}.querySelector('input[type=checkbox]')`, 'rights checkbox');
+        await drop(`transfer.items.add(new File(['invalid wav'], 'broken.wav', { type: 'audio/wav' }));`);
+        await status('not recognized as audio');
+        await click(byText('Load demo decks'), 'load demo button');
+        await status('Extended on Deck A, Drama on Deck B');
+        assert.equal(await run(`document.querySelectorAll('[aria-label="Decoded audio waveform"]').length`), 2);
+        assert.equal(await peak(), 'Silent', 'Loading demo decks must not play');
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile });
+        await click(byText('Choose headphones'), 'open separate output using emulated device picker');
+        await waitFor('cue stream routed', () => run('!!window.qaCueStream'));
+        const cueScope = 'document.querySelector(\'[aria-label="DJ headphone cue"]\')';
+        await waitFor('cue output enabled', () => run(`!!${byText('Test cue')}`));
+        assert.equal(await run(`${byText('Cue B')}.disabled`), true, 'real deck cue is disabled until listening verification');
+        await click(byText('Start recording'), 'record file master');
+        await waitFor('recorder ready', () => run(`!!${byText('Stop recording')}`));
+        assert.equal(await run(`${byText('Load demo decks')}.disabled`), true, 'source changes are locked while recording');
+        await run(`(() => {
+            const context = window.getStudioAudioOutput().context;
+            const source = context.createMediaStreamSource(window.qaCueStream);
+            const analyser = context.createAnalyser();
+            analyser.fftSize = 1024;
+            const silent = context.createGain();
+            silent.gain.value = 0;
+            source.connect(analyser).connect(silent).connect(context.destination);
+            const pcm = new Float32Array(analyser.fftSize);
+            window.qaCuePeak = 0;
+            window.qaCueTimer = setInterval(() => {
+                analyser.getFloatTimeDomainData(pcm);
+                for (const sample of pcm) window.qaCuePeak = Math.max(window.qaCuePeak, Math.abs(sample));
+            }, 8);
+        })()`);
+        await click(byText('Test cue'), 'play tone only into the isolated cue stream');
+        const cuePcmPeak = await waitFor('real PCM measured in cue stream', () => run('window.qaCuePeak > 0.005 && window.qaCuePeak'));
+        assert.equal(await peak(), 'Silent', 'cue-only tone must not reach DJ master');
+        await click(`${cueScope}.querySelector('input[type="checkbox"]')`, 'confirm independently heard cue');
+        assert.equal(await run(`${byText('Cue B')}.disabled`), false);
+        await delay(390);
+        await click(byText('Turn cue off'), 'disconnect isolated cue');
+        await run('clearInterval(window.qaCueTimer)');
+        await click(byText('Play'), 'deck A play');
+        const signal = await waitFor('measurable deck output', async () => {
+            const value = parseFloat(await peak());
+            return Number.isFinite(value) && value > -60 ? value : null;
+        });
+        await click(byText('Pause'), 'pause deck A');
+        await waitFor('silence after pause', async () => (await peak()) === 'Silent');
+        const crossfadeTo = async (key, expected) => {
+            const crossfader = 'document.querySelector(\'[aria-label="crossfader"]\')';
+            await run(`${crossfader}.focus()`);
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: key === 'Home' ? 36 : 35 });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: key === 'Home' ? 36 : 35 });
+            await waitFor(`crossfader ${key}`, () => run(`${crossfader}.getAttribute('aria-valuenow') === '${expected}'`));
+        };
+        await crossfadeTo('Home', -1);
+        await click(`Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim() === 'Play')[1]`, 'deck B play');
+        await waitFor('deck B moving while cut by crossfader', () => run(`!!${byText('Pause')}`));
+        await delay(300);
+        assert.equal(await peak(), 'Silent', 'An excluded deck must not appear in the file master');
+        await crossfadeTo('End', 1);
+        const signalB = await waitFor('measurable deck B output', async () => {
+            const value = parseFloat(await peak());
+            return Number.isFinite(value) && value > -60 ? value : null;
+        });
+        await click(byText('Pause'), 'pause deck B');
+        await waitFor('silence after deck B pause', async () => (await peak()) === 'Silent');
+        await click(byText('Stop recording'), 'finish capture');
+        await click(byText('Download WAV'), 'export actual file master WAV');
+        await click(byText('Download cue sheet'), 'export cue sheet');
+        const [capturedMix, cueSheet] = await Promise.all([
+            waitFor('download WAV', () => readFile(join(profile, 'strudel-dj-mix.wav'))),
+            waitFor('download cue sheet', async () => JSON.parse(await readFile(join(profile, 'strudel-dj-cue-sheet.json'), 'utf8'))),
+        ]);
+        assert.equal(capturedMix.toString('ascii', 0, 4), 'RIFF');
+        assert.equal(capturedMix.readUInt16LE(22), 2, 'capture has two channels');
+        assert.equal(capturedMix.readUInt32LE(40), cueSheet.frames * 4);
+        for (let index = 44; index < 44 + Math.floor(cueSheet.sampleRate * 0.30) * 4; index += 2) {
+            assert.ok(Math.abs(capturedMix.readInt16LE(index)) <= 3, 'cue-only test tone leaked to WAV');
+        }
+        let capturedPeak = 0;
+        for (let i = 44; i + 1 < capturedMix.length; i += 2) {
+            capturedPeak = Math.max(capturedPeak, Math.abs(capturedMix.readInt16LE(i)));
+        }
+        assert.ok(capturedPeak > 30 && capturedPeak < 32767, 'physical WAV capture is neither silent nor clipping');
+        assert.deepEqual(cueSheet.assets.map(({ title }) => title), ['Extended', 'Drama']);
+        assert.ok(cueSheet.assets.every(({ license }) => license === 'CC0-1.0'));
+        assert.ok(cueSheet.marks.some(({ type, deck }) => type === 'play' && deck === 'A'));
+        assert.ok(cueSheet.marks.some(({ type, deck }) => type === 'play' && deck === 'B'));
+        assert.ok(cueSheet.marks.some(({ type, value }) => type === 'crossfade' && value === 1));
+        const selectDeckAReference = 'document.querySelector(\'[aria-label="Prefer Deck A as the Beat Match reference"]\')';
+        await click(selectDeckAReference, 'select deck A reference');
+        await click(byText('Beat Match'), 'tempo-only match without downbeats');
+        await waitFor('grid requirement', () => run(`document.body.textContent.includes('Phase requires two file decks with downbeats set.')`));
+        const setMarker = async () => {
+            const summary = `Array.from(document.querySelectorAll('summary')).find(el => el.textContent.startsWith('Edit grid'))`;
+            if (!await run(`${summary}.parentElement.open`)) await click(summary, 'edit beatgrid');
+            await click('document.querySelector(\'input[name="downbeatSec"]\')', 'choose downbeat');
+            await send('Input.insertText', { text: '0' });
+            await click(byText('Save grid'), 'save synthetic test marker');
+            await waitFor('marker saved', () => run(`${summary}.textContent.includes('User-supplied grid')`));
+        };
+        await setMarker();
+        const browse = 'document.querySelector(\'[aria-label="Browse library"]\')';
+        await run(`${browse}.focus()`);
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await waitFor('browsed second demo', () => run(`${browse}.value === ${browse}.max && document.body.textContent.includes('Artist tempo, downbeat not set')`));
+        await setMarker();
+        // Zero markers exercise scheduling only; they are not published measurements of these recordings.
+        await click(byText('Play'), 'play reference deck');
+        await click(byText('Play'), 'play follower deck');
+        await click(byText('Beat Match'), 'schedule phase alignment');
+        await waitFor('audio-clock phase scheduled', () => run(`document.body.textContent.includes('Phase alignment scheduled at the next safe beat.')`));
+        await crossfadeTo('Home', -1);
+        await delay(650);
+        await click(byText('Preview transition'), 'preview the matched transition');
+        await waitFor('ready for user confirmation', () => run(`!${byText('Confirm next bar')}.disabled`));
+        assert.equal(await run(`!!${byText('Cancel transition')}`), false, 'preview did not schedule any audio');
+        await crossfadeTo('End', 1);
+        await click(byText('Confirm next bar'), 'try confirming a stale proposal');
+        await waitFor('stale preview rejected', () => run(`document.body.textContent.includes('crossfader is already on the destination deck')`));
+        await crossfadeTo('Home', -1);
+        await click(byText('Preview transition'), 'review from the correct endpoint');
+        await click(byText('Confirm next bar'), 'approve the eight-bar fade');
+        await waitFor('fade scheduled', () => run(`!!${byText('Cancel transition')}`));
+        await crossfadeTo('End', 1);
+        await waitFor('manual takeover cancels automation', () => run(`document.body.textContent.includes('cancelled by the manual crossfader')`));
+        await crossfadeTo('Home', -1);
+        await click(byText('Preview transition'), 'review again');
+        await click(byText('Confirm next bar'), 'approve the fade again');
+        await waitFor('active crossfade', () => run(`document.body.textContent.includes('Transition running')`));
+        await click(byText('Stop DJ decks'), 'stop the active transition and both decks');
+        await waitFor('stop remains in control', () => run(`document.body.textContent.includes('DJ decks stopped') && !${byText('Pause')}`));
+        await waitFor('silence after phase smoke', async () => (await peak()) === 'Silent');
+        await drop(`const samples = 44100 * 13;
+            const bytes = new ArrayBuffer(44 + samples * 2);
+            const wav = new DataView(bytes);
+            const text = (offset, chars) => [...chars].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
+            text(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true); text(8, 'WAVE');
+            text(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+            wav.setUint32(24, 44100, true); wav.setUint32(28, 88200, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+            text(36, 'data'); wav.setUint32(40, samples * 2, true);
+            for (let start = 0.24; start < 12; start += 60 / 124) {
+                const renderStart = Math.round(start * 44100);
+                for (let i = 0; i < 441; i++) wav.setInt16(44 + (renderStart + i) * 2, Math.round(23000 * Math.sin(i * 0.18) * Math.exp(-i / 76)), true);
+            }
+            transfer.items.add(new File([bytes], 'local fixture.wav', { type: 'audio/wav' }));`);
+        await status('Recording added to the library');
+        assert.equal(await run(`document.body.innerText.includes('BPM unknown')`), true);
+        assert.equal(await run(`document.body.innerText.includes('Deck A: Extended · Deck B: Drama')`), true, 'Import must leave both decks unchanged');
+        await click(byText('Load A'), 'load local audio for rights check');
+        assert.equal(await run(`${byText('Start recording')}.disabled`), true, 'mix permission alone cannot start local-file capture');
+        const recorder = 'document.querySelector(\'[aria-label="DJ mix recorder"]\')';
+        await click(`${recorder}.querySelector('input[type=checkbox]')`, 'record/export permission');
+        await click(byText('Start recording'), 'record authorized local file');
+        await waitFor('local recorder ready', () => run(`!!${byText('Stop recording')}`));
+        await click(byText('Cancel recording'), 'cancel and discard');
+        assert.equal(await run(`!!${byText('Download WAV')}`), false, 'cancel must not leave an export');
+        const gridEditor = `Array.from(document.querySelectorAll('summary')).find(el => el.textContent.startsWith('Edit grid'))`;
+        if (!await run(`${gridEditor}.parentElement.open`)) await click(gridEditor, 'open the local beatgrid');
+        await click(byText('Suggest beatgrid'), 'estimate local fixture beatgrid');
+        const estimate = await waitFor('browser worker detected test pulse', () => run(`document.querySelector('[aria-label="DJ beat estimate"] [role="status"]')?.textContent.match(/Estimated ([\\d.]+) BPM/)?.[1]`));
+        assert.ok(Math.abs(Number(estimate) - 124) < 1, `expected 124 BPM, got ${estimate}`);
+        assert.equal(await run(`document.querySelector('input[name="bpm"]').value`), '', 'suggestion must not edit the current grid');
+        await click(byText('Use estimate as grid'), 'use estimated grid');
+        await waitFor('estimated grid saved', () => run(`Number(document.querySelector('input[name="bpm"]').value) > 123`));
+
+        // Replace A with its built-in pattern. B remains a licensed file.
+        await run(`${browse}.focus()`);
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
+        await click(byText('Load A'), 'load Strudel on A');
+        await waitFor('pattern selected', () => run(`document.body.textContent.includes('Deck A: Techno Tool · Deck B: Drama')`));
+        const mixedOutput = join(profile, 'mixed');
+        await mkdir(mixedOutput);
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: mixedOutput });
+        const studioTone = await run(`(() => {
+            const master = window.getStudioAudioOutput?.();
+            if (!master) return false;
+            const tone = master.context.createOscillator();
+            const gain = master.context.createGain();
+            tone.frequency.value = 1537;
+            gain.gain.value = 0.25;
+            tone.connect(gain).connect(master);
+            tone.start();
+            window.djTestNonDjTone = { tone, gain };
+            return true;
+        })()`);
+        assert.ok(studioTone, 'inject a tone into the separate regular Studio master');
+        await crossfadeTo('Home', -1);
+        await click(byText('Start recording'), 'record shared pattern/file master');
+        await waitFor('mixed recorder ready', () => run(`!!${byText('Stop recording')}`));
+        await delay(420);
+        await click(byText('Play'), 'play pattern deck');
+        const patternSignal = await waitFor('Strudel pattern reaches DJ master', async () => {
+            const value = parseFloat(await peak());
+            return Number.isFinite(value) && value > -55 ? value : null;
+        });
+        await delay(300);
+        await click(byText('Pause'), 'pause only pattern deck');
+        await waitFor('no pattern tail', async () => (await peak()) === 'Silent');
+        await waitFor('studio output is still excluded', () => run(`${recorder}.textContent.includes('Recording the DJ master')`));
+        await run(`window.djTestNonDjTone.tone.stop(); window.djTestNonDjTone.tone.disconnect(); window.djTestNonDjTone.gain.disconnect()`);
+        await crossfadeTo('End', 1);
+        await click(`Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim() === 'Play')[1]`, 'play decoded file during mixed take');
+        await waitFor('decoded deck reaches same master', async () => parseFloat(await peak()) > -55);
+        await click(byText('Stop recording'), 'finish mixed recording');
+        await click(byText('Download WAV'), 'download mixed WAV');
+        await click(byText('Download cue sheet'), 'download mixed cue sheet');
+        const mixedWav = await waitFor('read mixed WAV', () => readFile(join(mixedOutput, 'strudel-dj-mix.wav')));
+        const mixedCue = await waitFor('read mixed cue sheet', async () => JSON.parse(await readFile(join(mixedOutput, 'strudel-dj-cue-sheet.json'), 'utf8')));
+        assert.deepEqual(mixedCue.assets.map(asset => asset.source), ['studio-pattern', 'cc0-demo']);
+        assert.ok(mixedCue.marks.some(mark => mark.type === 'play' && mark.deck === 'A'));
+        assert.ok(mixedCue.marks.some(mark => mark.type === 'play' && mark.deck === 'B'));
+        const earlyBytes = Math.min(mixedWav.length, 44 + Math.floor(mixedCue.sampleRate * 0.25) * 4);
+        for (let index = 44; index + 1 < earlyBytes; index += 2) {
+            assert.ok(Math.abs(mixedWav.readInt16LE(index)) <= 3, 'regular Studio tone leaked into the DJ master');
+        }
+        const [deckModule, beatgridModule, transitionModule] = await Promise.all([
+            loadDjTestModule('../src/lib/dj/audio-deck.ts'),
+            loadDjTestModule('../src/lib/dj/beatgrid.ts'),
+            loadDjTestModule('../src/lib/dj/transition.ts'),
+        ]);
+        const measuredPhase = await run(`(${renderDjPhaseFixtures.toString()})(${deckModule}.AudioDeck, ${beatgridModule}.planDjPhaseAlignment)`);
+        assert.equal(measuredPhase.length, 2);
+        for (const report of measuredPhase) {
+            assert.equal(report.beats, 128);
+            assert.ok(report.maxDeviationMs <= 10, JSON.stringify(report));
+        }
+        const transitionPcm = await run(`(${renderDjTransitionFixture.toString()})(${transitionModule})`);
+        assert.equal(transitionPcm.duration, 16, 'eight bars at 120 BPM');
+        const tolerance = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.002, `received ${actual}, expected ${expected}`);
+        for (const [actual, expected] of [
+            [transitionPcm.finished.start, [0.5, 0]],
+            [transitionPcm.finished.middle, [0.5 * Math.SQRT1_2, 0.5 * Math.SQRT1_2]],
+            [transitionPcm.finished.after, [0, 0.5]],
+            [transitionPcm.cancelled.after, [0.5 * Math.SQRT1_2, 0.5 * Math.SQRT1_2]],
+        ]) actual.forEach((value, i) => tolerance(value, expected[i]));
+        process.stdout.write(JSON.stringify({
+            ok: true, route: '/dj', waveformCount: 2, measuredDeckAPeakDbfs: signal, measuredDeckBPeakDbfs: signalB,
+            thirdPartyRequestsBlocked: true, capturedFrames: cueSheet.frames, measuredPhase,
+            estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
+        }) + '\n');
+    } finally {
+        cdp.close();
+    }
+} finally {
+    if (browser.exitCode === null) {
+        const closed = new Promise(resolve => browser.once('exit', resolve));
+        browser.kill();
+        await Promise.race([closed, delay(2000)]);
+    }
+    if (dirname(resolve(profile)) === resolve(tmpdir()) && basename(profile).startsWith('aether-dj-browser-')) {
+        await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {});
+    }
+}

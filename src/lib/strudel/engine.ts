@@ -7,6 +7,8 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
+import { STUDIO_TRACKS } from '@/lib/studio/commands';
 
 export { prepareStudioSamples };
 
@@ -237,7 +239,7 @@ export function unlockTempoBpm() {
     }
 }
 
-function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState['tracks']], bpm: number, forPlayback: boolean): string {
+function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState['tracks']], bpm: number, forPlayback: boolean, draftSlots?: ReadonlyMap<number, PatternQuery>): string {
     if (!track) return '';
     if (track.muted) return '';
     const raw = (track.pattern ?? '').trim();
@@ -291,6 +293,9 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
         console.log(`[engine] formatTrack ${track.name}: ${out}`);
         return forPlayback ? `(${out}).orbit(${STUDIO_ORBITS[track.id]})` : out;
     };
+
+    const draftSlot = STUDIO_TRACKS.indexOf(track.id);
+    if (forPlayback && draftSlots?.has(draftSlot)) return applyMix(`studioDraftPattern(${draftSlot})`);
 
     if (raw.startsWith(EXPR_PREFIX)) {
         let expr = raw.slice(EXPR_PREFIX.length).trim();
@@ -753,15 +758,17 @@ export function formatStrudelDisplayCode(code: string) {
     return `stack(\n${lines.join('\n')}\n)`;
 }
 
-export function buildStrudelCode(state: SonicSessionState, forPlayback = false) {
+export function buildStrudelCode(state: SonicSessionState, forPlayback = false, draftSlots?: ReadonlyMap<number, PatternQuery>) {
     // If arrangement mode is enabled, use the arrangement builder
     if (state.useArrangement && state.arrangement) {
         return buildArrangementCode(state.arrangement);
     }
 
+    const hasSolo = Object.values(state.tracks).some(track => track.solo);
     const sections = DISPLAY_TRACK_ORDER
+        .filter(trackId => !hasSolo || state.tracks[trackId]?.solo === true)
         .map((trackId) => {
-            const code = formatTrack(state.tracks[trackId], state.bpm, forPlayback);
+            const code = formatTrack(state.tracks[trackId], state.bpm, forPlayback, draftSlots);
             if (!isAudibleDisplayCode(code)) return null;
             return {
                 trackId,
@@ -1196,6 +1203,11 @@ export async function initAudio() {
             getTime: () => ctx.currentTime,
             editPattern: switchAtStudioBar,
         });
+        // These bindings contain compiled musical patterns, not draft JavaScript.
+        // Only engine-generated fixed slot numbers enter the legacy layer expression.
+        await core.evalScope({
+            studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
+        });
 
         // @ts-expect-error - attaching to window
         window.__strudelScheduler__ = scheduler;
@@ -1230,13 +1242,17 @@ export async function initAudio() {
 
 const audioLayers = new Map<string, string>();
 const pendingAudioLayers = new Map<string, symbol>();
+let activeDraftSlots: ReadonlyMap<number, PatternQuery> = new Map();
 let layerUpdateQueue: Promise<unknown> = Promise.resolve();
+let studioUpdateGeneration = 0;
 
 /**
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
  */
-export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false } = {}) {
+export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots }: {
+    atBarBoundary?: boolean; draftSlots?: ReadonlyMap<number, PatternQuery>;
+} = {}) {
     if (typeof window === 'undefined') return;
 
     const pending = Symbol(layerId);
@@ -1249,6 +1265,8 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             if (pendingAudioLayers.get(layerId) !== pending) return;
 
             const previous = audioLayers.get(layerId);
+            const previousDraftSlots = activeDraftSlots;
+            if (layerId === 'main') activeDraftSlots = draftSlots ?? new Map();
             if (!code.trim() || code === 'silence') audioLayers.delete(layerId);
             else audioLayers.set(layerId, code);
 
@@ -1259,6 +1277,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 if (pendingAudioLayers.has(layerId)) {
                     if (previous === undefined) audioLayers.delete(layerId);
                     else audioLayers.set(layerId, previous);
+                    if (layerId === 'main') activeDraftSlots = previousDraftSlots;
                 }
                 throw error;
             } finally {
@@ -1320,8 +1339,10 @@ async function evaluateLayers() {
  * Clear all layers and stop audio (Global Stop)
  */
 export function stopAudio() {
+    studioUpdateGeneration++;
     pendingAudioLayers.clear();
     audioLayers.clear();
+    activeDraftSlots = new Map();
     if (typeof window !== 'undefined') {
         // @ts-expect-error - accessing window
         const scheduler = window.__strudelScheduler__;
@@ -1485,21 +1506,52 @@ function switchAtStudioBar(next: PatternQuery): PatternQuery {
     });
 }
 
-export async function updateStrudel(state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false) {
+type DraftAudioPattern = PatternQuery & Record<string, (value: unknown) => DraftAudioPattern>;
+const miniValue = (value: string | number) => typeof value === 'string' ? mini.m(value) : value;
+
+export async function updateStrudel(
+    state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false,
+    draftTracks: Partial<Record<InstrumentType, string>> = {},
+) {
     if (typeof window === 'undefined') return;
+    const updateGeneration = ++studioUpdateGeneration;
     lockTempoBpm(state.bpm);
-    const code = state.isPlaying ? buildStrudelCode(state, true) : 'silence';
+    const draftSlots = new Map<number, PatternQuery>();
+    if (state.isPlaying && !state.useArrangement) {
+        const hasSolo = Object.values(state.tracks).some(track => track.solo);
+        for (const [slot, trackId] of STUDIO_TRACKS.entries()) {
+            const source = draftTracks[trackId];
+            const track = state.tracks[trackId];
+            if (!source || source !== track.pattern || track.muted || (hasSolo && !track.solo)) continue;
+            const pattern = interpretStrudelDraft<DraftAudioPattern>(source, {
+                sound: (value) => core.s(mini.m(value)),
+                note: (value) => core.note(miniValue(value)),
+                index: (value) => core.n(miniValue(value)),
+                stack: (patterns) => core.stack(...patterns),
+                slowcat: (patterns) => core.slowcat(...patterns),
+                method: (pattern, name, value) => {
+                    if (typeof pattern[name] !== 'function') throw new Error(`The audio engine does not support ${name} on this track.`);
+                    return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);
+                },
+            });
+            await prepareStudioSamples(source);
+            if (updateGeneration !== studioUpdateGeneration) return;
+            draftSlots.set(slot, pattern);
+        }
+    }
+    const code = state.isPlaying ? buildStrudelCode(state, true, draftSlots) : 'silence';
     const context: AudioContext = superdough.getAudioContext();
     if (code !== 'silence' && context.state !== 'running') {
         throw new Error('Audio is suspended. Select Start audio to hear the current take.');
     }
-    await updateAudioLayer('main', code, { atBarBoundary });
+    await updateAudioLayer('main', code, { atBarBoundary, draftSlots });
     onCodeUpdate?.(state.isPlaying ? buildStrudelCode(state) : '// Audio Paused');
     return code !== 'silence' && Boolean(getScheduler()?.started);
 }
 
 // Wrapper for manual code evaluation: Redirects to 'main' layer
 export async function evalStrudelCode(code: string) {
+    studioUpdateGeneration++;
     // Use 'main' layer for manual code evaluation to coexist with DJ layer
     await updateAudioLayer('main', code);
 }

@@ -36,6 +36,7 @@ interface MainFrontUIProps {
     onTogglePlayback: () => void;
     onApplyTemplate: (templateName: string) => void;
     playbackControls?: React.ReactNode;
+    draftEditor?: React.ReactNode;
     latestReply?: string;
 }
 
@@ -134,6 +135,7 @@ const STARTER_PRESETS = [
 
 export function MainFrontUI({
     playbackControls,
+    draftEditor,
     latestReply,
     state,
     isConnected,
@@ -258,6 +260,7 @@ export function MainFrontUI({
                         </button>
                     </form>
                     {latestReply && <p role="status" className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-200">{latestReply}</p>}
+                    {draftEditor}
                     {playbackControls}
 
                     {/* Quick Style Selectors */}

@@ -81,56 +81,75 @@ function writeString(view: DataView, offset: number, string: string) {
     }
 }
 
-/**
- * Renders the AudioBuffer offline with Tone.js effects applied.
- */
-export async function renderProcessedAudio(
-    audioUrl: string,
-    settings: VoiceEffectSettings
-): Promise<Blob> {
+export const VOICE_FILE_LIMIT = 12 * 1024 * 1024;
+export const VOICE_SECONDS_LIMIT = 60;
+const VOICE_RENDER_RATE = 48_000;
+
+export async function decodeVoiceClip(blob: Blob) {
+    if (blob.size === 0 || blob.size > VOICE_FILE_LIMIT) throw new Error('Select a nonempty audio clip no larger than 12 MiB.');
+    const decoder = new OfflineAudioContext(1, 1, VOICE_RENDER_RATE);
+    const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
+    if (audio.numberOfChannels > 2 || !Number.isFinite(audio.duration) || audio.duration <= 0 || audio.duration > VOICE_SECONDS_LIMIT) {
+        throw new Error('Select a mono or stereo audio clip up to 60 seconds long.');
+    }
+    return audio;
+}
+
+/** Preview, export, and sample registration render the same snapshot of the clip and settings. */
+export async function renderVoiceBuffer(blob: Blob, settings: VoiceEffectSettings): Promise<AudioBuffer> {
+    const source = await decodeVoiceClip(blob);
     const Tone = await import('tone');
-    
-    // Load buffer to know duration
-    const tempBuffer = new Tone.ToneAudioBuffer();
-    await tempBuffer.load(audioUrl);
-    
-    const duration = tempBuffer.duration * (1 / settings.speed);
-    
-    // Render offline
-    const renderedBuffer = await Tone.Offline(async () => {
-        // Reconstruct the exact chain inside the offline context
-        const player = new Tone.Player(tempBuffer);
-        const pitchShift = new Tone.PitchShift({ pitch: settings.pitch });
-        const highpassFilter = new Tone.Filter({ frequency: settings.lowCut, type: 'highpass' });
-        const lowpassFilter = new Tone.Filter({ frequency: settings.highCut, type: 'lowpass' });
-        const distortion = new Tone.Distortion({ distortion: 0.4 + settings.distortion * 0.6, wet: settings.distortion });
-        const bitcrusher = new Tone.BitCrusher({ 
-            bits: Math.max(3, Math.round(16 - settings.bitcrusher * 13))
-        });
-        bitcrusher.wet.value = settings.bitcrusher;
-        const chorus = new Tone.Chorus({ frequency: 1.5, delayTime: 3.5, depth: 0.7, wet: settings.chorus }).start();
-        const tremolo = new Tone.Tremolo({ frequency: 5, depth: 0.75, wet: settings.tremolo }).start();
-        const delay = new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.3, wet: settings.delay });
-        const reverb = new Tone.Reverb({ decay: 1.5, wet: settings.reverb });
-        const outputVolume = new Tone.Volume({ volume: Tone.gainToDb(settings.gain * settings.wetDry) });
-        
-        // Connect
-        player.connect(pitchShift);
-        pitchShift.connect(highpassFilter);
-        highpassFilter.connect(lowpassFilter);
-        lowpassFilter.connect(distortion);
-        distortion.connect(bitcrusher);
-        bitcrusher.connect(chorus);
-        chorus.connect(tremolo);
-        tremolo.connect(delay);
-        delay.connect(reverb);
-        reverb.connect(outputVolume);
-        outputVolume.toDestination();
-        
+    const tail = settings.reverb > 0 || settings.delay > 0 ? 1.8 : settings.pitch ? 0.1 : 0;
+    const duration = source.duration / settings.speed + tail;
+    const context = new Tone.OfflineContext(2, duration, VOICE_RENDER_RATE);
+    const nodes: Array<{ dispose(): unknown }> = [];
+    try {
+        const player = new Tone.Player({ context, url: source, playbackRate: settings.speed });
+        const highpassFilter = new Tone.Filter({ context, frequency: settings.lowCut, type: 'highpass' });
+        const lowpassFilter = new Tone.Filter({ context, frequency: settings.highCut, type: 'lowpass' });
+        const preMix = new Tone.Gain({ context });
+        const dry = new Tone.Gain({ context, gain: 1 - settings.wetDry });
+        const wet = new Tone.Gain({ context, gain: settings.wetDry });
+        const output = new Tone.Gain({ context, gain: settings.gain });
+        const limiter = new Tone.Limiter({ context, threshold: -1 });
+        nodes.push(player, highpassFilter, lowpassFilter, preMix, dry, wet, output, limiter);
+        const pitchShift = settings.pitch ? new Tone.PitchShift({ context, pitch: settings.pitch, windowSize: 0.05 }) : null;
+        if (pitchShift) {
+            nodes.push(pitchShift);
+            player.chain(pitchShift, preMix);
+        } else player.connect(preMix);
+        preMix.chain(dry, output);
+        preMix.chain(highpassFilter, lowpassFilter);
+        const effects: Array<ToneAudioEffect> = [];
+        if (settings.distortion > 0) effects.push(new Tone.Distortion({ context, distortion: 0.4 + settings.distortion * 0.6, wet: settings.distortion }));
+        if (settings.bitcrusher > 0) {
+            const crusher = new Tone.BitCrusher({ context, bits: Math.max(3, Math.round(16 - settings.bitcrusher * 13)) });
+            crusher.wet.value = settings.bitcrusher;
+            effects.push(crusher);
+        }
+        if (settings.chorus > 0) effects.push(new Tone.Chorus({ context, frequency: 1.5, delayTime: 3.5, depth: 0.7, wet: settings.chorus }).start(0));
+        if (settings.tremolo > 0) effects.push(new Tone.Tremolo({ context, frequency: 5, depth: 0.75, wet: settings.tremolo }).start(0));
+        if (settings.delay > 0) effects.push(new Tone.FeedbackDelay({ context, delayTime: 0.25, feedback: 0.3, wet: settings.delay }));
+        const reverb = settings.reverb > 0 ? new Tone.Reverb({ context, decay: 1.5, wet: settings.reverb }) : null;
+        if (reverb) effects.push(reverb);
+        nodes.push(...effects);
+        lowpassFilter.chain(...effects, wet, output);
+        output.chain(limiter, context.destination);
+        if (reverb) await reverb.ready;
         player.start(0);
-    }, duration);
-    
-    return audioBufferToWav(renderedBuffer.get() as AudioBuffer);
+        const result = (await context.render()).get();
+        if (!result) throw new Error('No processed audio was rendered.');
+        return result;
+    } finally {
+        for (const node of nodes.reverse()) node.dispose();
+        context.dispose();
+    }
+}
+
+type ToneAudioEffect = import('tone').ToneAudioNode;
+
+export async function renderProcessedAudio(blob: Blob, settings: VoiceEffectSettings): Promise<Blob> {
+    return audioBufferToWav(await renderVoiceBuffer(blob, settings));
 }
 
 /**

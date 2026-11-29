@@ -2,13 +2,27 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSonicSocket } from '@/hooks/useSonicSocket';
+import { useArrangementDraft } from '@/hooks/useArrangementDraft';
+import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
+import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
 import { Mic, MicOff, Play, Square, Code, Layers, LayoutGrid, Sprout, Disc3, ChevronLeft, ChevronRight, GripVertical, Send, Brain, Sparkles, X } from 'lucide-react';
 import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView } from './StrudelCodeView';
+import { StudioDraftPanel } from './StudioDraftPanel';
+import { StudioPairingPanel } from './StudioPairingPanel';
+import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
+import type { DJSetProposal } from './DJSetDraftPanel';
+import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
+import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
+import { GardenPatchPanel } from './GardenPatchPanel';
 import { SSNNSynthesizer } from './SSNNSynthesizer';
+import { SsnnPresetDraftPanel } from './SsnnPresetDraftPanel';
+import { listStudioSsnnPresets } from '@/lib/studio/ssnnPlan';
 import { VoiceSynthesizer } from './VoiceSynthesizer';
+import { VoicePresetDraftPanel } from './VoicePresetDraftPanel';
+import { listStudioVoicePresets } from '@/lib/studio/voicePlan';
 import { StrudelLogo } from './StrudelLogo';
 import { ThinkingOrb, OrbState } from './ui/ThinkingOrb';
 import { BorderBeam } from './ui/BorderBeam';
@@ -16,7 +30,7 @@ import { MainFrontUI } from './MainFrontUI';
 import { evalStrudelCode, buildArrangementCode, buildStrudelCode, setTempoBpm } from '@/lib/strudel/engine';
 import { TrackStrip } from './TrackStrip';
 import { ArrangementView, createDefaultArrangement } from './ArrangementView';
-import { ArrangementState } from '@/types/sonic';
+import { ArrangementDraftPanel } from './ArrangementDraftPanel';
 
 const RIGHT_PANEL_DEFAULT_WIDTH = 520;
 const RIGHT_PANEL_MAX_WIDTH = 900;
@@ -159,11 +173,28 @@ type AudioWindow = Window &
     };
 
 export default function SonicInterface() {
+    const ssnn = useSsnnPresetDraft();
+    const { stop: stopSsnn, preview: previewSsnn } = ssnn;
+    const voice = useVoicePresetDraft();
+    const stageVoice = voice.stage;
+    const [voiceTextSuggestion, setVoiceTextSuggestion] = useState<{ text: string } | null>(null);
     const {
         state,
+        studioProject,
+        transitionProposal,
+        studioFeedback,
+        studioAuditioning,
+        openStudioDraft,
+        setStudioDraftSource,
+        controlStudioDraft,
+        importStudioDraft,
+        stagePairedDraft,
+        mixer,
         isConnected,
         messages,
-        sendCommand,
+        sendCommand: sendMusicCommand,
+        logLocalExchange,
+        stageGardenPatch,
         startSession,
         togglePlayback,
         currentCode,
@@ -185,8 +216,7 @@ export default function SonicInterface() {
         setTrackFx,
         setBpm,
         setTrackPattern,
-        setSsnnState,
-    } = useSonicSocket();
+    } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming });
 
     const [isRecording, setIsRecording] = useState(false);
     const [, setTranscript] = useState('');
@@ -203,7 +233,121 @@ export default function SonicInterface() {
 
     // View mode: 'hub' (Front UI), 'simple' (tracks), 'arrangement' (Ableton-style), 'garden' (Synplant), 'djmixer', 'ssnn', or 'voice'
     const [viewMode, setViewMode] = useState<ViewMode>('hub');
-    const [arrangement, setArrangement] = useState<ArrangementState>(() => createDefaultArrangement());
+    const stageMixer = mixer.stage;
+    const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
+    useEffect(() => { if (transitionProposal) setViewMode('djmixer'); }, [transitionProposal]);
+    const studioDraftProps = {
+        project: studioProject, feedback: studioFeedback, auditioning: studioAuditioning,
+        onOpen: openStudioDraft, onEdit: setStudioDraftSource, onAction: controlStudioDraft, onImport: importStudioDraft,
+    };
+    const {
+        arrangement, updateArrangement: handleArrangementUpdate, controls: arrangementDraftControls,
+        snapshot: arrangementSnapshot, stagePairedArrangement, stageFromChat,
+    } = useArrangementDraft(createDefaultArrangement);
+    const sendCommand = useCallback((text: string) => {
+        const prompt = text.trim();
+        if (/^\/mix(?:\s|$)/i.test(prompt)) {
+            const json = prompt.slice('/mix'.length).trim();
+            let reply: string;
+            try {
+                if (json.length > 4096) throw new Error('Mixer plan too large');
+                const result = stageMixer(JSON.parse(json) as unknown, true);
+                reply = result.ok ? `Prepared a mixer draft with ${result.changes} changes. Review it in Hub or Code. Nothing has changed or played.` : result.message;
+            } catch { reply = 'Use /mix {"operations":[{"type":"set_tempo","bpm":96}]} to prepare a mixer draft.'; }
+            logLocalExchange(prompt.slice(0, 4100), reply);
+            return;
+        }
+        if (isDjDownloadCatalogRequest(prompt)) {
+            const names = describeDjDownloadCatalog().tracks.map(({ title, artist }) => `“${title}” by ${artist}`).join('; ');
+            logLocalExchange(prompt, `Try ${names}. Open DJ → Find downloadable music for the download and license links. Download on the artist’s site, then import the saved file into a deck.`);
+            return;
+        }
+        if (/^\/dj(?:\s|$)/i.test(prompt)) {
+            const json = prompt.slice('/dj'.length).trim();
+            let reply: string;
+            if (/^list$/i.test(json)) {
+                reply = `Bundled CC0 recordings: ${listStudioDjTracks().map(({ id, title, bpm }) => `${title} (${bpm} BPM; ${id})`).join('; ')}.`;
+            } else {
+                try {
+                    if (json.length > 4096) throw new Error('Plan too large');
+                    const input: unknown = JSON.parse(json);
+                    const plan = input && typeof input === 'object' && !Array.isArray(input) ? { version: 1, ...input } : input;
+                    const validated = buildStudioDjSetPlan(plan);
+                    if (validated.ok) {
+                        setDjSetProposal({ id: crypto.randomUUID(), plan: validated.plan });
+                        reply = `Prepared ${validated.tracks.A.title} on A and ${validated.tracks.B.title} on B in DJ → DJ set drafts. Nothing has been loaded or played.`;
+                    } else reply = validated.message;
+                } catch {
+                    reply = 'Use /dj list for bundled tracks, /dj downloads for artist downloads, or put a DJ set JSON plan after /dj to prepare it for review.';
+                }
+            }
+            logLocalExchange(prompt.slice(0, 4100), reply);
+            return;
+        }
+        if (/^\/voice(?:\s|$)/i.test(prompt)) {
+            const json = prompt.slice('/voice'.length).trim();
+            let reply: string;
+            if (/^list$/i.test(json)) {
+                reply = `Voice effect presets: ${listStudioVoicePresets().map(({ id }) => id).join(', ')}.`;
+            } else {
+                try {
+                    if (json.length > 2048) throw new Error('Plan too large');
+                    const result = stageVoice(JSON.parse(json) as unknown, true);
+                    reply = result.ok ? `Prepared ${result.preset.label} in Voice → Voice effect drafts. Nothing has been applied or played.` : result.message;
+                } catch {
+                    reply = 'Use /voice list to see presets, or /voice {"presetId":"old_telephone"} to prepare one for review.';
+                }
+            }
+            logLocalExchange(prompt.slice(0, 2055), reply);
+            return;
+        }
+        if (/^\/ssnn(?:\s|$)/i.test(prompt)) {
+            const json = prompt.slice('/ssnn'.length).trim();
+            let reply: string;
+            if (/^list$/i.test(json)) {
+                reply = `Factory presets: ${listStudioSsnnPresets().map(({ id, name }) => `${id} · ${name}`).join('; ')}. Use /ssnn {"presetId":2} to prepare one for review.`;
+            } else {
+                try {
+                    if (json.length > 2048) throw new Error('Plan too large');
+                    const result = previewSsnn(JSON.parse(json) as unknown, true);
+                    reply = result.ok ? `Prepared ${result.preset.name} in SSNN → SSNN preset drafts. No settings or listening permissions have changed.` : result.message;
+                } catch {
+                    reply = 'Use /ssnn list to see factory presets, or /ssnn {"presetId":2} to prepare one without starting SSNN.';
+                }
+            }
+            logLocalExchange(prompt.slice(0, 2055), reply);
+            return;
+        }
+        if (/^(?:stop|disable|deactivate|turn off)\s+(?:the\s+)?ssnn[.!]?$/i.test(prompt)) {
+            stopSsnn();
+            logLocalExchange(prompt, 'SSNN is stopped. The studio transport is unchanged.');
+            return;
+        }
+        if (/^(?:start|run|enable|activate|turn on)\s+(?:the\s+)?(?:ssnn|spec\s*listen)[.!]?$/i.test(prompt)) {
+            logLocalExchange(prompt, 'Open SSNN and use Run SSNN or the separate listening controls. Chat does not start SSNN or enable listening.');
+            return;
+        }
+        if (/^\/arrange(?:\s|$)/i.test(prompt)) {
+            logLocalExchange(prompt.slice(0, 4105), stageFromChat(prompt.slice('/arrange'.length).trim()));
+            return;
+        }
+        if (/^\/garden(?:\s|$)/i.test(prompt)) {
+            const json = prompt.slice('/garden'.length).trim();
+            let reply: string;
+            try {
+                if (json.length > 2048) throw new Error('Patch is too large');
+                const input: unknown = JSON.parse(json);
+                const plan = input && typeof input === 'object' && !Array.isArray(input) ? { version: 1, ...input } : input;
+                const patch = stageGardenPatch(plan);
+                reply = patch.ok ? `Prepared the ${patch.plan.trackId} patch “${patch.plan.seed}” in Garden → Patches and Track drafts. Playback is unchanged.` : patch.message;
+            } catch {
+                reply = 'After /garden, paste the patch settings as JSON, for example: {"trackId":"bass","seed":"subsoil","depth":"gentle","branch":0}.';
+            }
+            logLocalExchange(prompt.slice(0, 2056), reply);
+            return;
+        }
+        return sendMusicCommand(text);
+    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isCompactViewport, setIsCompactViewport] = useState(false);
     const lastLiveCodeRef = useRef<string | null>(null);
@@ -303,29 +447,38 @@ export default function SonicInterface() {
         };
     }, [isResizingRightPanel]);
 
-    // Switch view to Voice Lab when voice command received from AI
+    // Compatibility with the natural-language voice endpoint. Treat its payload
+    // as a proposal, never as permission to play ambience, speak, or use a file.
     useEffect(() => {
-        const handleVoiceCommand = () => {
-            setViewMode('voice');
+        const handleVoiceCommand = (event: Event) => {
+            const command = (event as CustomEvent<unknown>).detail;
+            if (!command || typeof command !== 'object') return;
+            const { voiceStyle, effects, text } = command as Record<string, unknown>;
+            const fields = effects && typeof effects === 'object' ? effects as Record<string, unknown> : {};
+            const overrides = Object.fromEntries(['pitch', 'speed', 'lowCut', 'highCut', 'distortion', 'reverb', 'delay', 'gain']
+                .filter(key => Object.hasOwn(fields, key)).map(key => [key, fields[key]]));
+            stageVoice({ presetId: voiceStyle, ...(Object.keys(overrides).length ? { overrides } : {}) }, true);
+            if (typeof text === 'string' && text.trim()) setVoiceTextSuggestion({ text: text.slice(0, 2000) });
         };
         window.addEventListener('aether:voice_command', handleVoiceCommand);
         return () => {
             window.removeEventListener('aether:voice_command', handleVoiceCommand);
         };
-    }, []);
+    }, [stageVoice]);
 
-    // When switching to the Garden tab, automatically ensure SSNN is stopped so it doesn't sound over the garden
+    // SSNN is a local, foreground instrument. Returning does not re-arm it.
     useEffect(() => {
-        if (viewMode === 'garden' && state?.ssnn?.isEnabled) {
-            setSsnnState({ isEnabled: false });
-        }
-    }, [viewMode, state?.ssnn?.isEnabled, setSsnnState]);
+        if (viewMode !== 'ssnn') stopSsnn();
+    }, [viewMode, stopSsnn]);
+
+    // Timeline-only edits do not touch the shared audio tempo or transport.
+    useEffect(() => {
+        if (viewMode === 'arrangement' && isAudioReady) setTempoBpm(arrangement.bpm);
+    }, [arrangement.bpm, viewMode, isAudioReady]);
 
     // Sync arrangement playback with audio
     useEffect(() => {
         if (viewMode !== 'arrangement' || !isAudioReady) return;
-
-        setTempoBpm(arrangement.bpm);
 
         if (arrangement.isPlaying) {
             if (!lastLiveCodeRef.current) {
@@ -347,14 +500,10 @@ export default function SonicInterface() {
         }
     }, [arrangement, viewMode, isAudioReady, currentCode, state, setCurrentCode]);
 
-    const handleArrangementUpdate = useCallback((newArrangement: ArrangementState) => {
-        setArrangement(newArrangement);
-    }, []);
-
     const handleRunCode = useCallback((code: string) => {
         discardVariation();
         console.log('[SonicInterface] Running code manually:', code);
-        void evalStrudelCode(code).catch((error: unknown) => console.warn('[SonicInterface] Manual playback failed:', error));
+        return evalStrudelCode(code);
     }, [discardVariation]);
 
     // Simple Web Speech API wrapper
@@ -615,7 +764,8 @@ export default function SonicInterface() {
 
     const activeView = VIEW_MODE_META[viewMode];
     const trackEntries = state?.tracks ? Object.entries(state.tracks) : [];
-    const activeTrackCount = trackEntries.filter(([, track]) => Boolean(track.pattern?.trim()) && !track.muted).length;
+    const soloActive = trackEntries.some(([, track]) => track.solo);
+    const activeTrackCount = trackEntries.filter(([, track]) => Boolean(track.pattern?.trim()) && !track.muted && (!soloActive || track.solo)).length;
     const isPlaying = playbackStatus === 'playing';
     const playbackControls = (
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300" aria-live="polite">
@@ -640,14 +790,14 @@ export default function SonicInterface() {
             )}
         </div>
     );
-    // Keep the panel mounted only while it is open or the user has explicitly
-    // chosen to run SSNN. This keeps its worker and audio graph out of normal
-    // music playback, while an intentionally running SSNN can continue when
-    // the user changes views.
-    const shouldMountSsnn = viewMode === 'ssnn' || Boolean(state?.ssnn?.isEnabled);
     const bpm = state?.bpm ?? 0;
     const shouldCollapseRightPanel = isRightPanelCollapsed && !isCompactViewport;
     const [isMobileAssistantOpen, setIsMobileAssistantOpen] = useState(false);
+    const showStudioDraftInCode = () => {
+        setViewMode('simple');
+        setIsMobileAssistantOpen(false);
+        requestAnimationFrame(() => document.getElementById('studio-draft-code')?.focus());
+    };
 
     if (viewMode === 'hub') {
         return (
@@ -658,8 +808,8 @@ export default function SonicInterface() {
                         <StrudelLogo variant="full" isPlaying={isPlaying} size="md" />
                     </div>
 
-                    <div className="flex items-center justify-center overflow-x-auto studio-scrollbar">
-                        <div className="flex rounded-lg border border-white/10 bg-[#06080c] p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                    <nav aria-label="Studio workspaces" className="flex min-w-0 items-center overflow-x-auto studio-scrollbar">
+                        <div className="mx-auto flex w-max shrink-0 rounded-lg border border-white/10 bg-[#06080c] p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                             {(Object.entries(VIEW_MODE_META) as Array<[ViewMode, typeof activeView]>).map(([mode, meta]) => {
                                 const Icon = meta.Icon;
                                 const active = viewMode === mode;
@@ -681,12 +831,12 @@ export default function SonicInterface() {
                                 );
                             })}
                         </div>
-                    </div>
+                    </nav>
 
                     <div className="flex items-center gap-3">
                         <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-sm:hidden">
                             <span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                            <span>{isConnected ? 'Linked' : 'Offline'}</span>
+                            <span>{isConnected ? 'Socket linked' : 'Socket offline'}</span>
                         </div>
                         <button
                             type="button"
@@ -709,6 +859,10 @@ export default function SonicInterface() {
                         isPlaying={isPlaying}
                         bpm={bpm || 120}
                         playbackControls={playbackControls}
+                        draftEditor={<>
+                            <StudioDraftPanel {...studioDraftProps} placement="chat" onShowCode={showStudioDraftInCode} />
+                            <MixerDraftPanel {...mixer.controls} />
+                        </>}
                         latestReply={chatMessages.findLast((message) => message.role === 'assistant' || message.role === 'error')?.body}
                         onSelectView={setViewMode}
                         onSendCommand={sendCommand}
@@ -806,7 +960,7 @@ export default function SonicInterface() {
                             </div>
                             <div className="min-w-0 flex-1">
                                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100">Initialize Audio Engine</h2>
-                                <p className="mt-0.5 text-xs text-slate-400">Unlock WebAudio playback, microphone input, and neural synthesizer.</p>
+                                <p className="mt-0.5 text-xs text-slate-400">Unlock local playback. Microphone and SSNN stay off until you use them.</p>
                             </div>
                         </div>
                         <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 max-sm:grid-cols-1 font-mono">
@@ -896,6 +1050,7 @@ export default function SonicInterface() {
                         </div>
                     </div>
 
+                    <StudioDraftPanel {...studioDraftProps} placement="chat" onShowCode={showStudioDraftInCode} />
                     <div className="shrink-0 border-t border-white/10 p-2.5 bg-[#0a0d13]">
                         <form
                             onSubmit={(e) => {
@@ -1050,8 +1205,8 @@ export default function SonicInterface() {
                         </div>
 
                         {/* Desktop View Mode Switcher */}
-                        <div className="hidden lg:flex min-w-0 flex-1 items-center justify-center">
-                            <div className="flex rounded-lg border border-white/10 bg-[#090b0f] p-1 shadow-inner">
+                        <nav aria-label="Studio workspaces" className="hidden min-w-0 flex-1 items-center overflow-x-auto lg:flex studio-scrollbar">
+                            <div className="mx-auto flex w-max shrink-0 rounded-lg border border-white/10 bg-[#090b0f] p-1 shadow-inner">
                                 {(Object.entries(VIEW_MODE_META) as Array<[ViewMode, typeof activeView]>).map(([mode, meta]) => {
                                     const Icon = meta.Icon;
                                     const active = viewMode === mode;
@@ -1072,7 +1227,7 @@ export default function SonicInterface() {
                                     );
                                 })}
                             </div>
-                        </div>
+                        </nav>
 
                         {/* Mobile Quick Transport & AI Toggle */}
                         <div className="flex items-center gap-1.5 sm:gap-2 lg:hidden">
@@ -1112,13 +1267,13 @@ export default function SonicInterface() {
 
                         {/* Desktop Right Header Controls */}
                         <div className="hidden lg:flex items-center gap-3">
-                            {state?.ssnn?.isEnabled && (
+                            {ssnn.state.isEnabled && (
                                 <div className="flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">
                                     <div className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
                                     <span className="font-semibold text-[11px] uppercase tracking-wider">SSNN Active</span>
                                     <button
                                         type="button"
-                                        onClick={() => setSsnnState({ isEnabled: false })}
+                                        onClick={stopSsnn}
                                         className="flex items-center gap-1 rounded bg-rose-500/25 px-2 py-0.5 text-[10px] font-bold text-rose-100 hover:bg-rose-500/40 transition-colors"
                                         title="Stop SSNN sound"
                                     >
@@ -1129,7 +1284,7 @@ export default function SonicInterface() {
                             )}
                             <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5">
                                 <div className={`h-2 w-2 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                                <span className="text-xs font-medium text-slate-400">{isConnected ? 'Linked' : 'Offline'}</span>
+                                <span className="text-xs font-medium text-slate-400">{isConnected ? 'Socket linked' : 'Socket offline'}</span>
                             </div>
                             <button
                                 type="button"
@@ -1162,6 +1317,10 @@ export default function SonicInterface() {
                                         {isConnected ? 'Socket linked' : 'Standalone mode'}
                                     </div>
                                 </div>
+                                <StudioDraftPanel {...studioDraftProps} placement="code" />
+                                <MixerDraftPanel {...mixer.controls} />
+                                <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot} stageDraft={stagePairedDraft}
+                                    stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired} />
                                 <div className="min-h-0 flex-1 p-2 max-sm:p-2">
                                     <StrudelCodeView
                                         code={currentCode}
@@ -1190,10 +1349,12 @@ export default function SonicInterface() {
                         </div>
 
                         <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'arrangement' ? '' : 'hidden'}`}>
+                            <ArrangementDraftPanel {...arrangementDraftControls} />
                             <ArrangementView
                                 arrangement={arrangement}
                                 onUpdate={handleArrangementUpdate}
                                 onBuildCode={buildArrangementCode}
+                                active={viewMode === 'arrangement'}
                                 sessionState={state}
                                 isAudioReady={isAudioReady}
                             />
@@ -1203,27 +1364,35 @@ export default function SonicInterface() {
                             <SynplantGarden
                                 state={state}
                                 onApplyPattern={setTrackPattern}
+                                patches={<>
+                                    <GardenPatchPanel stagePatch={stageGardenPatch} />
+                                    <StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode} />
+                                </>}
                             />
                         </div>
 
                         <div className={`min-h-[620px] overflow-y-auto overflow-x-hidden lg:h-full lg:min-h-0 ${viewMode === 'djmixer' ? '' : 'hidden'}`}>
-                            <DJMixerView bpm={bpm || 120} />
+                            <DJMixerView bpm={bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal} djSetProposal={djSetProposal}
+                                onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)} />
                         </div>
 
-                        {shouldMountSsnn && (
-                            <div className={`min-h-[620px] overflow-hidden lg:h-full lg:min-h-0 ${viewMode === 'ssnn' ? '' : 'hidden'}`}>
+                        {viewMode === 'ssnn' && (
+                            <div className="min-h-[620px] overflow-hidden lg:h-full lg:min-h-0">
                                 <SSNNSynthesizer
                                     sessionBpm={bpm || 128}
                                     isPlaying={isPlaying}
                                     workstationAnalyser={analyser}
-                                    ssnnState={state?.ssnn}
-                                    onStateChange={setSsnnState}
+                                    ssnnState={ssnn.state}
+                                    onStateChange={ssnn.updateLocal}
+                                    presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls} />}
                                 />
                             </div>
                         )}
 
                         <div className={`min-h-[620px] overflow-hidden lg:h-full lg:min-h-0 ${viewMode === 'voice' ? '' : 'hidden'}`}>
-                            <VoiceSynthesizer />
+                            <VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects}
+                                onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect} textSuggestion={voiceTextSuggestion}
+                                presetDrafts={<VoicePresetDraftPanel {...voice.controls} />} />
                         </div>
                     </div>
                 </section>

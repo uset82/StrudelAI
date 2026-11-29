@@ -6,7 +6,7 @@ import { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { applyTrackMapToState, runMusicAgentPipeline } from '../music-agent';
 import { getMultilingualChatReply } from '../music/musicIntent';
 import { createDefaultSSNNState } from '../ssnn/engine';
-import { classifyAgentRequest, TRACK_IDS } from './requestIntent';
+import { classifyAgentRequest, STUDIO_MEDIA_IMPORT_GUIDANCE, TRACK_IDS } from './requestIntent';
 
 const ACTION_KEYWORDS = [
     'play', 'stop', 'start', 'pause', 'faster', 'slower', 'tempo', 'bpm', 'speed',
@@ -409,7 +409,8 @@ export class AgentRuntime {
                 newState: finalState,
             };
         }
-        if (request === 'musicgen' || request === 'voice' || request === 'youtube' || request === 'direct_code') {
+        if (request === 'media_link') return { response: STUDIO_MEDIA_IMPORT_GUIDANCE, newState: finalState };
+        if (request === 'musicgen' || request === 'voice' || request === 'direct_code') {
             return {
                 response: 'Open the studio chat or code editor to run this request.',
                 newState: finalState,

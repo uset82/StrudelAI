@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    ArrangementMarker,
     ArrangementState,
     Clip,
     Lane,
@@ -15,6 +14,7 @@ import {
     formatBarTime,
     updateLaneInArrangement,
 } from '@/lib/arrangement/sessionSync';
+import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arrangement/commands';
 import {
     Play, Pause, Square, Plus, Trash2, Copy, Scissors, Wand2, Music,
     Drum, Guitar, Sparkles, Mic, RefreshCw, Code, MapPin, GripVertical,
@@ -307,6 +307,7 @@ interface ArrangementViewProps {
     onBuildCode: (arrangement: ArrangementState) => string;
     sessionState?: SonicSessionState | null;
     isAudioReady?: boolean;
+    active?: boolean;
 }
 
 export const ArrangementView: React.FC<ArrangementViewProps> = ({
@@ -315,17 +316,30 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
     onBuildCode,
     sessionState,
     isAudioReady = false,
+    active = true,
 }) => {
     const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
     const [playheadBar, setPlayheadBar] = useState(arrangement.currentBar);
     const [context, setContext] = useState<{ clip: Clip; x: number; y: number } | null>(null);
     const [clipboard, setClipboard] = useState<Clip | null>(null);
+    const [editIssue, setEditIssue] = useState('');
     const timelineRef = useRef<HTMLDivElement>(null);
     const lanes = useMemo(() => flattenLanes(arrangement), [arrangement]);
     const selectedClip = useMemo(() => lanes.find((lane) => lane.clips.some((clip) => clip.id === selectedClipId))?.clips.find((clip) => clip.id === selectedClipId) ?? null, [lanes, selectedClipId]);
 
     const updateLane = useCallback((laneId: string, updater: (lane: Lane) => Lane) => {
         onUpdate(updateLaneInArrangement(arrangement, laneId, updater));
+    }, [arrangement, onUpdate]);
+
+    const editArrangement = useCallback((command: ArrangementCommand) => {
+        const reply = dispatchArrangementCommand(arrangement, command);
+        if (!reply.ok) {
+            setEditIssue(reply.error.message);
+            return false;
+        }
+        setEditIssue('');
+        if (reply.changed) onUpdate(reply.arrangement);
+        return true;
     }, [arrangement, onUpdate]);
 
     const addClipAtBar = useCallback((laneId: string, bar: number) => {
@@ -383,23 +397,14 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
     }, [arrangement, onUpdate]);
 
     const deleteClip = useCallback((clipId: string) => {
-        onUpdate({
-            ...arrangement,
-            groups: arrangement.groups.map((group) => ({
-                ...group,
-                lanes: group.lanes.map((lane) => ({
-                    ...lane,
-                    clips: lane.clips.filter((clip) => clip.id !== clipId),
-                })),
-            })),
-        });
-        if (selectedClipId === clipId) setSelectedClipId(null);
-    }, [arrangement, selectedClipId, onUpdate]);
+        if (editArrangement({ type: 'delete_clip', clipId }) && selectedClipId === clipId) setSelectedClipId(null);
+    }, [editArrangement, selectedClipId]);
 
     useEffect(() => {
+        if (!active) return;
         const onKeyDown = (event: KeyboardEvent) => {
             const target = event.target as HTMLElement | null;
-            if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
+            if (target?.closest('input, textarea, select, button, summary, a, [contenteditable], [role="slider"]')) return;
             if (event.code === 'Space') {
                 event.preventDefault();
                 onUpdate({ ...arrangement, isPlaying: !arrangement.isPlaying });
@@ -419,7 +424,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [arrangement, selectedClip, clipboard, deleteClip, onUpdate, updateClip]);
+    }, [active, arrangement, selectedClip, clipboard, deleteClip, onUpdate, updateClip]);
 
     const addLane = useCallback(() => {
         const preset = DAW_LANE_PRESETS[lanes.length % DAW_LANE_PRESETS.length];
@@ -450,14 +455,14 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
     }, [arrangement, lanes.length, onUpdate]);
 
     const addMarkerAtBar = useCallback((bar: number) => {
-        const marker: ArrangementMarker = {
-            id: generateId(),
+        editArrangement({
+            type: 'add_marker',
+            markerId: generateId(),
             name: `Marker ${arrangement.markers.length + 1}`,
             bar,
             color: '#eab308',
-        };
-        onUpdate({ ...arrangement, markers: [...arrangement.markers, marker] });
-    }, [arrangement, onUpdate]);
+        });
+    }, [arrangement.markers.length, editArrangement]);
 
     const syncFromSession = useCallback(() => {
         onUpdate(createArrangementFromSession(sessionState ?? null, arrangement));
@@ -504,6 +509,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
 
     return (
         <div className="flex h-full min-h-0 flex-col bg-[#07090c] text-slate-100">
+            {editIssue && <p role="status" className="shrink-0 border-b border-amber-300/20 px-3 py-2 text-xs text-amber-200">{editIssue}</p>}
             <div className="shrink-0 border-b border-white/10 bg-[#10131a]">
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <div className="flex items-center gap-1 rounded-md border border-white/10 bg-black/20 p-1">
@@ -732,15 +738,13 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
                                                 clip={clip}
                                                 selected={selectedClipId === clip.id}
                                                 onSelect={() => setSelectedClipId(clip.id)}
-                                                onChange={(updated) => updateClip(clip.id, updated)}
+                                                onChange={(updated) => {
+                                                    if (updated.lengthBars !== clip.lengthBars) editArrangement({ type: 'resize_clip', clipId: clip.id, startBar: updated.startBar, lengthBars: updated.lengthBars });
+                                                    else if (updated.startBar !== clip.startBar) editArrangement({ type: 'move_clip', clipId: clip.id, startBar: updated.startBar });
+                                                }}
                                                 onDelete={() => deleteClip(clip.id)}
                                                 onDuplicate={() => {
-                                                    updateClip(clip.id, {
-                                                        ...clip,
-                                                        id: generateId(),
-                                                        name: `${clip.name} copy`,
-                                                        startBar: clip.startBar + clip.lengthBars,
-                                                    });
+                                                    editArrangement({ type: 'duplicate_clip', clipId: clip.id, newClipId: generateId() });
                                                 }}
                                                 onAction={handleClipAction}
                                                 openContextMenu={(selectedClip, x, y) => setContext({ clip: selectedClip, x, y })}

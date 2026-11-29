@@ -1,8 +1,24 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Disc3, Gauge, Headphones, ListMusic, Pause, Play, SlidersHorizontal, Sparkles, Upload, Zap } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Activity, Crosshair, Disc3, Gauge, ListMusic, Pause, Play, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
 import { AudioDeck } from '@/lib/dj/audio-deck';
+import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
+import demoTracks from '@/lib/dj/demo-tracks.json';
+import { getDjDownload } from '@/lib/dj/downloadCatalog';
+import { DJ_FILE_ACCEPT, DJ_FILE_DECODE_SAMPLE_RATE, djPcmBytes, djWaveformPeaks, hasDjAudioFileSignature, validateDjDecodedAudio, validateDjLocalFile, type DjFileOrigin } from '@/lib/dj/media';
+import { attachDjPcmMeter } from '@/lib/dj/pcm-meter';
+import { SILENCE_FLOOR_DBFS } from '@/lib/audio/pcmMeasurement';
+import { DJRecordingPanel } from './DJRecordingPanel';
+import { DJBeatSuggestion } from './DJBeatSuggestion';
+import { DJCuePanel } from './DJCuePanel';
+import { DJDownloadCatalog } from './DJDownloadCatalog';
+import { DJTransitionPanel } from './DJTransitionPanel';
+import { DJSetDraftPanel, type DJSetProposal } from './DJSetDraftPanel';
+import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
+import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
+import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
+import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
 
 type DeckId = 'A' | 'B';
 type PadMode = 'hotcue' | 'loop' | 'fx' | 'sampler';
@@ -45,54 +61,6 @@ function applyPadFx(expr: string, fx: PadFx) {
     }
 }
 
-// Browseable "tracks" (synthetic only — no external samples required).
-const TRACK_LIBRARY: Array<{ name: string; bpm: number; pattern: string }> = [
-    {
-        name: 'Techno Tool',
-        bpm: 128,
-        pattern:
-            'stack(' +
-            'note("c2*4").s("square").decay(0.12).lpf(140).gain(1.1),' +
-            'note("~ c4 ~ c4").s("pink").hpf(1400).decay(0.04).gain(0.45),' +
-            'note("c6*8").s("pink").hpf(7500).decay(0.02).gain(0.35),' +
-            'note("c2 ~ c2 ~").s("sawtooth").lpf(260).decay(0.2).gain(0.55)' +
-            ')',
-    },
-    {
-        name: 'Hard Groove',
-        bpm: 132,
-        pattern:
-            'stack(' +
-            'note("c2*4").s("square").decay(0.11).lpf(150).gain(1.1),' +
-            'note("~ ~ c3 ~ ~ ~ c3 ~").s("square").hpf(500).decay(0.08).gain(0.55),' +
-            'note("c6*16").s("pink").hpf(9000).decay(0.01).gain(0.25),' +
-            'note("c2 eb2 g2 bb2").s("sawtooth").lpf(320).decay(0.18).gain(0.5)' +
-            ')',
-    },
-    {
-        name: 'Electro Pulse',
-        bpm: 124,
-        pattern:
-            'stack(' +
-            'note("c2 ~ c2 c2").s("square").decay(0.12).lpf(140).gain(1.1),' +
-            'note("~ c3 ~ c3").s("square").hpf(500).decay(0.08).gain(0.6),' +
-            'note("c6*16").s("pink").hpf(8000).decay(0.01).gain(0.35),' +
-            'note("c4 ~ e4 ~ g4 ~ e4 ~").s("triangle").decay(0.05).hpf(500).gain(0.28)' +
-            ')',
-    },
-    {
-        name: 'Acid Driver',
-        bpm: 140,
-        pattern:
-            'stack(' +
-            'note("c2*4").s("square").decay(0.12).lpf(140).gain(1.1),' +
-            'note("c6*16").s("pink").hpf(8500).decay(0.01).gain(0.3),' +
-            'note("c3 c3 g3 c4").s("sawtooth").lpf(sine.range(300, 2200).slow(2)).decay(0.12).gain(0.45).distort(0.22),' +
-            'note("~ ~ c5 ~ ~ ~ c5 ~").s("pink").hpf(1800).decay(0.02).gain(0.18)' +
-            ')',
-    },
-];
-
 type SyntheticLibraryItem = { kind: 'synthetic'; id: string; name: string; bpm: number; pattern: string };
 type UploadedLibraryItem = {
     kind: 'uploaded';
@@ -100,10 +68,14 @@ type UploadedLibraryItem = {
     name: string;
     bpm: number | null;
     downbeatSec: number | null;
+    gridSource?: 'artist-tempo' | 'user-grid';
     audioBuffer: AudioBuffer;
+    waveform: number[];
+    origin: DjFileOrigin;
 };
 type LibraryItem = SyntheticLibraryItem | UploadedLibraryItem;
 type DeckSource = { kind: 'synthetic'; index: number } | { kind: 'uploaded'; id: string };
+type BrowseGridInfo = DjBeatgrid & Pick<UploadedLibraryItem, 'id' | 'gridSource' | 'audioBuffer'>;
 
 const SYNTH_LIBRARY: SyntheticLibraryItem[] = TRACK_LIBRARY.map((t, idx) => ({
     kind: 'synthetic',
@@ -119,16 +91,22 @@ type DjChannel = {
     mid: BiquadFilterNode;
     high: BiquadFilterNode;
     filter: BiquadFilterNode;
-    out: GainNode;
+    postMix: GainNode;
+    crossMix: GainNode;
     deck: AudioDeck;
+    meter: ReturnType<typeof attachDjPcmMeter>;
 };
 
 type DjAudio = {
     ctx: AudioContext;
     master: GainNode;
+    masterMeter: ReturnType<typeof attachDjPcmMeter>;
     deckA: DjChannel;
     deckB: DjChannel;
+    releasePatternRouting?: () => void;
 };
+
+const INITIAL_PCM_LEVEL = { a: SILENCE_FLOOR_DBFS, b: SILENCE_FLOOR_DBFS, master: SILENCE_FLOOR_DBFS };
 
 // Synthetic pad sounds (full expressions, not sample names)
 const PADS_A = [
@@ -155,35 +133,6 @@ function makeId(prefix: string) {
         }
     } catch { /* ignore */ }
     return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
-}
-
-type BeatgridImport = {
-    bpm: number | null;
-    downbeatSec: number | null;
-};
-
-function parseBeatgridImport(payload: unknown): BeatgridImport | null {
-    if (!payload || typeof payload !== 'object') return null;
-    const obj = payload as Record<string, unknown>;
-
-    const rawBpm = obj.bpm;
-    const bpm =
-        typeof rawBpm === 'number' && Number.isFinite(rawBpm) && rawBpm > 0
-            ? clamp(rawBpm, 40, 240)
-            : null;
-
-    const rawDownbeat =
-        (typeof obj.downbeatSec === 'number' ? obj.downbeatSec : null) ??
-        (typeof obj.downbeat === 'number' ? obj.downbeat : null) ??
-        (typeof obj.downbeatMs === 'number' ? obj.downbeatMs / 1000 : null);
-
-    const downbeatSec =
-        typeof rawDownbeat === 'number' && Number.isFinite(rawDownbeat) && rawDownbeat >= 0
-            ? rawDownbeat
-            : null;
-
-    if (bpm === null && downbeatSec === null) return null;
-    return { bpm, downbeatSec };
 }
 
 function eqToGain(v: number) {
@@ -282,12 +231,62 @@ function buildDeckExpr(base: string, opts: {
 
 interface DJMixerViewProps {
     bpm?: number;
+    active?: boolean;
+    ownsClock?: boolean;
+    transitionProposal?: { id: string; intent: DjTransitionIntent } | null;
+    djSetProposal?: DJSetProposal | null;
+    onDismissDjSet?: (id: string) => void;
 }
 
-export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
+const DJ_HEADROOM_GAIN = 10 ** (-3 / 20);
+
+async function readShippedDjTrack(track: typeof demoTracks[number], signal: AbortSignal) {
+    const url = new URL(track.path, window.location.origin);
+    if (url.origin !== window.location.origin || !url.pathname.startsWith('/dj-demo/') || url.search || url.hash) {
+        throw new Error('Invalid bundled audio origin.');
+    }
+    const response = await fetch(url, { signal, redirect: 'error', credentials: 'same-origin' });
+    if (!response.ok || !response.body || Number(response.headers.get('content-length')) > track.bytes) {
+        throw new Error('Demo recording is unavailable.');
+    }
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(track.bytes);
+    let offset = 0;
+    try {
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            signal.throwIfAborted();
+            if (offset + value.byteLength > bytes.byteLength) throw new Error('Invalid bundled audio length.');
+            bytes.set(value, offset);
+            offset += value.byteLength;
+        }
+    } catch (error) {
+        void reader.cancel().catch(() => {});
+        throw error;
+    } finally {
+        reader.releaseLock();
+    }
+    if (offset !== bytes.byteLength || !hasDjAudioFileSignature(bytes.subarray(0, 12))) {
+        throw new Error('Demo recording is unavailable.');
+    }
+    const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const digest = Array.from(fingerprint, value => value.toString(16).padStart(2, '0')).join('');
+    if (digest !== track.sha256) throw new Error('Demo recording failed its integrity check.');
+    signal.throwIfAborted();
+    return bytes.buffer;
+}
+
+export function DJMixerView({ bpm = 120, active = true, ownsClock = false, transitionProposal, djSetProposal, onDismissDjSet }: DJMixerViewProps) {
+    const djLayerId = `dj-${useId()}`;
     const [beatMatchStatus, setBeatMatchStatus] = useState<string | null>(null);
 
     const [crossfader, setCrossfader] = useState(0);
+    const crossfaderRef = useRef(0);
+    const transitionRef = useRef<DjTransitionPlan | null>(null);
+    const [transition, setTransition] = useState<DjTransitionPlan | null>(null);
+    const [transitionStatus, setTransitionStatus] = useState('');
+    const [loadedSetPhrase, setLoadedSetPhrase] = useState<{ id: string; intent: DjTransitionIntent; previousChatId: string | undefined } | null>(null);
 
     const [deckAPlaying, setDeckAPlaying] = useState(false);
     const [deckBPlaying, setDeckBPlaying] = useState(false);
@@ -300,7 +299,27 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
     const [masterPitch, setMasterPitch] = useState(0.5);
     const [browseIndex, setBrowseIndex] = useState(0);
     const [uploadedTracks, setUploadedTracks] = useState<UploadedLibraryItem[]>([]);
+    const [canMixLocal, setCanMixLocal] = useState(false);
+    const [nextDownloadCreditId, setNextDownloadCreditId] = useState('');
+    const [mediaBusy, setMediaBusy] = useState(false);
+    const [mediaStatus, setMediaStatus] = useState<{ message: string; error?: boolean } | null>(null);
     const [djAudioVersion, setDjAudioVersion] = useState(0);
+    const [pcmLevel, setPcmLevel] = useState(INITIAL_PCM_LEVEL);
+    const recordingLock = useRef(false);
+    const [recordingActive, setRecordingActive] = useState(false);
+    const demoLoadRequest = useRef<AbortController | null>(null);
+    const cancelPendingDemo = useCallback((message: string) => {
+        const request = demoLoadRequest.current;
+        if (!request || request.signal.aborted) return;
+        request.abort();
+        setMediaStatus({ message });
+    }, []);
+
+    const lockDeckSources = useCallback((locked: boolean) => {
+        if (locked) cancelPendingDemo('Set load cancelled because recording started. Your decks are unchanged.');
+        recordingLock.current = locked;
+        setRecordingActive(locked);
+    }, [cancelPendingDemo]);
 
     const [deckASource, setDeckASource] = useState<DeckSource>({ kind: 'synthetic', index: 0 });
     const [deckBSource, setDeckBSource] = useState<DeckSource>({ kind: 'synthetic', index: 1 });
@@ -349,11 +368,63 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
     const applySeqRef = useRef(0);
     const audioInitPromiseRef = useRef<Promise<void> | null>(null);
     const importAudioRef = useRef<HTMLInputElement | null>(null);
+    const mediaRequest = useRef<AbortController | null>(null);
     const importBeatgridRef = useRef<HTMLInputElement | null>(null);
     const djAudioRef = useRef<DjAudio | null>(null);
     const djAudioInitPromiseRef = useRef<Promise<DjAudio> | null>(null);
     const loadedUploadARef = useRef<string | null>(null);
     const loadedUploadBRef = useRef<string | null>(null);
+    const mixerMounted = useRef(true);
+
+    const setFaderPosition = useCallback((position: number) => {
+        crossfaderRef.current = position;
+        setCrossfader(position);
+    }, []);
+
+    const cancelTransition = useCallback((reason = 'Transition cancelled. The mixer holds the current crossfader position.') => {
+        const plan = transitionRef.current;
+        if (!plan) return;
+        transitionRef.current = null;
+        const audio = djAudioRef.current;
+        if (audio) {
+            const position = cancelDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain, audio.ctx.currentTime);
+            setFaderPosition(position * 2 - 1);
+        }
+        setTransition(null);
+        setTransitionStatus(reason);
+    }, [setFaderPosition]);
+
+    const moveCrossfader = useCallback((position: number) => {
+        cancelTransition('Transition cancelled by the manual crossfader.');
+        setFaderPosition(clamp(position, -1, 1));
+    }, [cancelTransition, setFaderPosition]);
+
+    useEffect(() => {
+        mixerMounted.current = true;
+        return () => {
+            mixerMounted.current = false;
+            mediaRequest.current?.abort();
+            mediaRequest.current = null;
+            demoLoadRequest.current = null;
+            const audio = djAudioRef.current;
+            if (!audio) return;
+            audio.releasePatternRouting?.();
+            if (appliedCodeRef.current && appliedCodeRef.current !== 'silence') {
+                void loadStrudelEngine().then(({ updateAudioLayer }) => updateAudioLayer(djLayerId, 'silence')).catch(() => {});
+            }
+            audio.deckA.deck.load(null);
+            audio.deckB.deck.load(null);
+            audio.deckA.meter.disconnect();
+            audio.deckB.meter.disconnect();
+            audio.masterMeter.disconnect();
+            audio.deckA.postMix.disconnect();
+            audio.deckB.postMix.disconnect();
+            audio.deckA.crossMix.disconnect();
+            audio.deckB.crossMix.disconnect();
+            audio.master.disconnect();
+            djAudioRef.current = null;
+        };
+    }, [djLayerId]);
 
     const beginAudioInit = useCallback(() => {
         if (audioInitPromiseRef.current) return audioInitPromiseRef.current;
@@ -378,11 +449,14 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         const promise = (async () => {
             const { getSampleAudioContext } = await loadStrudelEngine();
             const ctx = await getSampleAudioContext();
+            if (!mixerMounted.current) throw new Error('Mixer closed');
             const master = ctx.createGain();
-            master.gain.value = 1;
+            // Leave 3 dB for overlapping signals at the center of the equal-power fade.
+            // This is headroom, not a limiter; large EQ boosts can still clip.
+            master.gain.value = DJ_HEADROOM_GAIN;
             master.connect(ctx.destination);
 
-            const createChannel = (): DjChannel => {
+            const createChannel = (onTrackEnded: () => void): DjChannel => {
                 const input = ctx.createGain();
 
                 const low = ctx.createBiquadFilter();
@@ -406,25 +480,35 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                 filter.frequency.value = 20000;
                 filter.Q.value = 0.7;
 
-                const out = ctx.createGain();
-                out.gain.value = 0;
+                const postMix = ctx.createGain();
+                postMix.gain.value = 0;
+                const crossMix = ctx.createGain();
+                crossMix.gain.value = Math.SQRT1_2;
 
                 input.connect(low);
                 low.connect(mid);
                 mid.connect(high);
                 high.connect(filter);
-                filter.connect(out);
-                out.connect(master);
+                filter.connect(postMix);
+                postMix.connect(crossMix);
+                crossMix.connect(master);
 
-                const deck = new AudioDeck(ctx, input);
-                return { input, low, mid, high, filter, out, deck };
+                const deck = new AudioDeck(ctx, input, onTrackEnded);
+                return { input, low, mid, high, filter, postMix, crossMix, deck, meter: attachDjPcmMeter(crossMix) };
             };
 
             const engine: DjAudio = {
                 ctx,
                 master,
-                deckA: createChannel(),
-                deckB: createChannel(),
+                masterMeter: attachDjPcmMeter(master),
+                deckA: createChannel(() => {
+                    cancelTransition('Transition stopped because Deck A reached the end.');
+                    setDeckAPlaying(false);
+                }),
+                deckB: createChannel(() => {
+                    cancelTransition('Transition stopped because Deck B reached the end.');
+                    setDeckBPlaying(false);
+                }),
             };
 
             djAudioRef.current = engine;
@@ -438,21 +522,90 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         } finally {
             djAudioInitPromiseRef.current = null;
         }
-    }, [beginAudioInit]);
+    }, [beginAudioInit, cancelTransition]);
+
+    const getRecordingSource = useCallback(async () => {
+        if (mediaRequest.current) throw new Error('Wait for the audio source change to finish.');
+        return (await ensureDjAudio()).master;
+    }, [ensureDjAudio]);
+
+    const getCueGraph = useCallback(() => ensureDjAudio().then(({ ctx, deckA, deckB }) => ({
+        context: ctx, sourceA: deckA.filter, sourceB: deckB.filter,
+    })), [ensureDjAudio]);
+
+    const cancelPhaseJump = useCallback(() => {
+        cancelTransition('Transition cancelled after a deck timing or source change.');
+        const audio = djAudioRef.current;
+        const cancelledA = audio?.deckA.deck.cancelScheduledSeek();
+        const cancelledB = audio?.deckB.deck.cancelScheduledSeek();
+        if (cancelledA || cancelledB) setBeatMatchStatus('Pending phase alignment cancelled.');
+    }, [cancelTransition]);
+
+    const toggleReference = useCallback((deck: DeckId) => {
+        cancelPhaseJump();
+        setCueDeck(current => current === deck ? null : deck);
+    }, [cancelPhaseJump]);
 
     const toggleDeckAPlay = useCallback(() => {
+        cancelPendingDemo('Set load cancelled after a transport change. Your deck selections are unchanged.');
+        cancelPhaseJump();
         void beginAudioInit();
         setDeckAPlaying(p => !p);
-    }, [beginAudioInit]);
+    }, [beginAudioInit, cancelPendingDemo, cancelPhaseJump]);
 
     const toggleDeckBPlay = useCallback(() => {
+        cancelPendingDemo('Set load cancelled after a transport change. Your deck selections are unchanged.');
+        cancelPhaseJump();
         void beginAudioInit();
         setDeckBPlaying(p => !p);
-    }, [beginAudioInit]);
+    }, [beginAudioInit, cancelPendingDemo, cancelPhaseJump]);
+
+    useEffect(() => {
+        if (!transition) return;
+        const audio = djAudioRef.current;
+        if (!audio) return;
+        let raf = 0;
+        let running = false;
+        const stateChanged = () => {
+            if (audio.ctx.state !== 'running') cancelTransition('Transition cancelled because browser audio stopped.');
+        };
+        const tick = () => {
+            if (transitionRef.current !== transition) return;
+            if (audio.ctx.state !== 'running') { stateChanged(); return; }
+            const time = audio.ctx.currentTime;
+            if (time >= transition.end) {
+                transitionRef.current = null;
+                setFaderPosition(transition.endFraction * 2 - 1);
+                setTransition(null);
+                setTransitionStatus(`Transition complete. Deck ${transition.intent.from === 'A' ? 'B' : 'A'} is on the master.`);
+                return;
+            }
+            if (time >= transition.when && !running) {
+                running = true;
+                setTransitionStatus(`Transition running · ${transition.intent.bars} bars.`);
+            }
+            // React observes the clock for the UI and cue sheet. DSP is already scheduled.
+            setFaderPosition(getDjTransitionFraction(transition, time) * 2 - 1);
+            raf = requestAnimationFrame(tick);
+        };
+        audio.ctx.addEventListener('statechange', stateChanged);
+        raf = requestAnimationFrame(tick);
+        return () => { cancelAnimationFrame(raf); audio.ctx.removeEventListener('statechange', stateChanged); };
+    }, [transition, cancelTransition, setFaderPosition]);
+
+    useLayoutEffect(() => {
+        if (!active) {
+            cancelPendingDemo('Set load cancelled when you left the DJ workspace. Your decks are unchanged.');
+        }
+    }, [active, cancelPendingDemo]);
+
+    useEffect(() => {
+        if (!active) cancelTransition('Transition cancelled when you left the DJ workspace.');
+    }, [active, cancelTransition]);
 
     useEffect(() => {
         if (!beatMatchStatus) return;
-        const t = window.setTimeout(() => setBeatMatchStatus(null), 1400);
+        const t = window.setTimeout(() => setBeatMatchStatus(null), 4600);
         return () => window.clearTimeout(t);
     }, [beatMatchStatus]);
 
@@ -479,30 +632,95 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         return uploadedTracks.find(t => t.id === deckBSource.id) ?? SYNTH_LIBRARY[Math.min(1, SYNTH_LIBRARY.length - 1)];
     }, [deckBSource, uploadedTracks]);
 
-    const deckABaseBpm = deckAItem.kind === 'uploaded' ? (deckAItem.bpm ?? bpm) : deckAItem.bpm;
-    const deckBBaseBpm = deckBItem.kind === 'uploaded' ? (deckBItem.bpm ?? bpm) : deckBItem.bpm;
+    const tempoKnown = deckAItem.bpm !== null && deckBItem.bpm !== null;
+    const deckABaseBpm = deckAItem.bpm ?? bpm;
+    const deckBBaseBpm = deckBItem.bpm ?? bpm;
     const deckAName = deckAItem.name;
     const deckBName = deckBItem.name;
-    const bpmA = deckABaseBpm * deckASpeed;
-    const bpmB = deckBBaseBpm * deckBSpeed;
     const deckAIsUploaded = deckASource.kind === 'uploaded' && deckAItem.kind === 'uploaded';
     const deckBIsUploaded = deckBSource.kind === 'uploaded' && deckBItem.kind === 'uploaded';
+    const masterDetuneCents = Math.round((masterPitch - 0.5) * 2400);
+    const pitchRateA = deckAIsUploaded ? 2 ** ((masterDetuneCents + pitchPlayCentsA) / 1200) : 1;
+    const pitchRateB = deckBIsUploaded ? 2 ** ((masterDetuneCents + pitchPlayCentsB) / 1200) : 1;
+    const bpmA = deckABaseBpm * deckASpeed * pitchRateA;
+    const bpmB = deckBBaseBpm * deckBSpeed * pitchRateB;
+
+    const prepareTransition = useCallback((intent: DjTransitionIntent) => {
+        const audio = djAudioRef.current;
+        const fail = (note: string) => ({ ready: false as const, note, stamp: '' });
+        if (!active || !audio || audio.ctx.state !== 'running') return fail('Start both file decks to review the transition.');
+        if (deckAItem.kind !== 'uploaded' || deckBItem.kind !== 'uploaded') return fail('Load a file on each deck. Automatic fades use two measured file timelines.');
+        const playerA = audio.deckA.deck;
+        const playerB = audio.deckB.deck;
+        if (!playerA.isPlaying() || !playerB.isPlaying() || !deckAPlaying || !deckBPlaying) return fail('Start both file decks, then preview again.');
+        if (playerA.hasScheduledSeek() || playerB.hasScheduledSeek()) return fail('Wait for Beat Match to finish, then preview again.');
+        const now = audio.ctx.currentTime;
+        const timeline = (item: UploadedLibraryItem, deck: AudioDeck) => ({
+            bpm: item.bpm ?? NaN, downbeatSec: item.downbeatSec ?? NaN,
+            positionSec: deck.getCurrentTimeSec(now), durationSec: deck.getDurationSec(),
+            playbackRate: deck.getEffectivePlaybackRate(), playing: true, looping: deck.isLooping(),
+        });
+        const A = timeline(deckAItem, playerA);
+        const B = timeline(deckBItem, playerB);
+        const result = planDjTransition(intent, {
+            now, crossfadeFraction: (crossfaderRef.current + 1) / 2,
+            leader: intent.from === 'A' ? A : B, follower: intent.from === 'A' ? B : A,
+        });
+        if (!result.ok) return fail(result.message);
+        const { plan } = result;
+        const stamp = JSON.stringify([intent, deckAItem.id, deckBItem.id, A.bpm, B.bpm, A.downbeatSec, B.downbeatSec,
+            A.playbackRate, B.playbackRate, plan.startFraction]);
+        const note = `Ready: about ${plan.duration.toFixed(1)} s, starting at the leader’s next safe bar after confirmation.${plan.followerBarAligned ? '' : ' The follower’s beats match, but its bar starts do not line up.'}`;
+        return { ready: true as const, note, stamp, plan, audio };
+    }, [active, deckAItem, deckAPlaying, deckBItem, deckBPlaying]);
+
+    const confirmTransition = useCallback((intent: DjTransitionIntent, stamp: string) => {
+        if (transitionRef.current) return false;
+        const prepared = prepareTransition(intent);
+        if (!prepared.ready || prepared.stamp !== stamp) {
+            setTransitionStatus(prepared.ready ? 'The decks or fader changed. Preview again before confirming.' : prepared.note);
+            return false;
+        }
+        const { plan, audio } = prepared;
+        try {
+            scheduleDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain);
+        } catch {
+            setTransitionStatus('The audio engine could not schedule this fade. You can still use the crossfader.');
+            return false;
+        }
+        transitionRef.current = plan;
+        setTransition(plan);
+        setTransitionStatus(`Transition scheduled at Deck ${intent.from} bar ${plan.leaderBar} · ${intent.bars} bars.`);
+        return true;
+    }, [prepareTransition]);
 
     useEffect(() => {
-        if (!tempoSyncA) return;
-        const targetBpm = deckBBaseBpm * deckBSpeed;
-        const next = clamp(targetBpm / deckABaseBpm, 0.5, 2);
-        const snapped = clamp(Math.round(next / 0.001) * 0.001, 0.5, 2);
-        setDeckASpeed((prev) => (Math.abs(prev - snapped) < 0.0009 ? prev : snapped));
-    }, [deckABaseBpm, deckBBaseBpm, deckBSpeed, tempoSyncA]);
+        const audio = djAudioRef.current;
+        if (!audio) return;
+        const update = () => {
+            if (audio.ctx.state !== 'running') {
+                setPcmLevel(INITIAL_PCM_LEVEL);
+                return;
+            }
+            const next = { a: audio.deckA.meter.read(), b: audio.deckB.meter.read(), master: audio.masterMeter.read() };
+            setPcmLevel(previous => previous.a === next.a && previous.b === next.b && previous.master === next.master ? previous : next);
+        };
+        update();
+        const id = window.setInterval(update, 100);
+        return () => window.clearInterval(id);
+    }, [djAudioVersion]);
 
     useEffect(() => {
-        if (!tempoSyncB) return;
-        const targetBpm = deckABaseBpm * deckASpeed;
-        const next = clamp(targetBpm / deckBBaseBpm, 0.5, 2);
-        const snapped = clamp(Math.round(next / 0.001) * 0.001, 0.5, 2);
-        setDeckBSpeed((prev) => (Math.abs(prev - snapped) < 0.0009 ? prev : snapped));
-    }, [deckABaseBpm, deckASpeed, deckBBaseBpm, tempoSyncB]);
+        if (!tempoSyncA || !tempoKnown) return;
+        const next = bpmB / (deckABaseBpm * pitchRateA);
+        if (next >= 0.5 && next <= 2) setDeckASpeed(prev => Math.abs(prev - next) < 0.000001 ? prev : next);
+    }, [bpmB, deckABaseBpm, pitchRateA, tempoKnown, tempoSyncA]);
+
+    useEffect(() => {
+        if (!tempoSyncB || !tempoKnown) return;
+        const next = bpmA / (deckBBaseBpm * pitchRateB);
+        if (next >= 0.5 && next <= 2) setDeckBSpeed(prev => Math.abs(prev - next) < 0.000001 ? prev : next);
+    }, [bpmA, deckBBaseBpm, pitchRateB, tempoKnown, tempoSyncB]);
 
     useEffect(() => {
         if (!deckAIsUploaded || padModeA !== 'hotcue' || !shiftA) {
@@ -525,14 +743,20 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
             return;
         }
 
-        if (deckAItem.kind !== 'uploaded') return;
-        if (loadedUploadARef.current === deckAItem.id && audio?.deckA.deck.isLoaded()) return;
-        loadedUploadARef.current = deckAItem.id;
-
-        void ensureDjAudio().then((engine) => {
-            engine.deckA.deck.load(deckAItem.audioBuffer);
+        if (deckAItem.kind !== 'uploaded' || (!audio && !deckAPlaying)) return;
+        let cancelled = false;
+        const sync = (engine: DjAudio) => {
+            if (cancelled) return;
+            if (loadedUploadARef.current !== deckAItem.id) {
+                engine.deckA.deck.load(deckAItem.audioBuffer);
+                loadedUploadARef.current = deckAItem.id;
+            }
             if (deckAPlaying) engine.deckA.deck.play();
-        });
+            else engine.deckA.deck.pause();
+        };
+        if (audio) sync(audio);
+        else void ensureDjAudio().then(sync).catch(() => { if (!cancelled) setDeckAPlaying(false); });
+        return () => { cancelled = true; };
     }, [deckAItem, deckAPlaying, deckASource.kind, ensureDjAudio]);
 
     useEffect(() => {
@@ -544,31 +768,21 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
             return;
         }
 
-        if (deckBItem.kind !== 'uploaded') return;
-        if (loadedUploadBRef.current === deckBItem.id && audio?.deckB.deck.isLoaded()) return;
-        loadedUploadBRef.current = deckBItem.id;
-
-        void ensureDjAudio().then((engine) => {
-            engine.deckB.deck.load(deckBItem.audioBuffer);
-            if (deckBPlaying) engine.deckB.deck.play();
-        });
-    }, [deckBItem, deckBPlaying, deckBSource.kind, ensureDjAudio]);
-
-    useEffect(() => {
-        if (deckASource.kind !== 'uploaded') return;
-        void ensureDjAudio().then((engine) => {
-            if (deckAPlaying) engine.deckA.deck.play();
-            else engine.deckA.deck.pause();
-        });
-    }, [deckAPlaying, deckASource.kind, ensureDjAudio]);
-
-    useEffect(() => {
-        if (deckBSource.kind !== 'uploaded') return;
-        void ensureDjAudio().then((engine) => {
+        if (deckBItem.kind !== 'uploaded' || (!audio && !deckBPlaying)) return;
+        let cancelled = false;
+        const sync = (engine: DjAudio) => {
+            if (cancelled) return;
+            if (loadedUploadBRef.current !== deckBItem.id) {
+                engine.deckB.deck.load(deckBItem.audioBuffer);
+                loadedUploadBRef.current = deckBItem.id;
+            }
             if (deckBPlaying) engine.deckB.deck.play();
             else engine.deckB.deck.pause();
-        });
-    }, [deckBPlaying, deckBSource.kind, ensureDjAudio]);
+        };
+        if (audio) sync(audio);
+        else void ensureDjAudio().then(sync).catch(() => { if (!cancelled) setDeckBPlaying(false); });
+        return () => { cancelled = true; };
+    }, [deckBItem, deckBPlaying, deckBSource.kind, ensureDjAudio]);
 
     useEffect(() => {
         const audio = djAudioRef.current;
@@ -617,30 +831,21 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         pendingEvalRef.current = requestAnimationFrame(() => {
             pendingEvalRef.current = null;
 
-            const t = (crossfader + 1) / 2; // 0..1
-            const xfA = Math.cos(t * Math.PI / 2);
-            const xfB = Math.sin(t * Math.PI / 2);
-
-            const gainA = deckAVolume * deckAFader * masterVolume * xfA;
-            const gainB = deckBVolume * deckBFader * masterVolume * xfB;
-
             const exitA = reverbExitA ? 1 : 0;
             const exitB = reverbExitB ? 1 : 0;
-            const exitGainA = gainA * (exitA ? 0.35 : 1);
-            const exitGainB = gainB * (exitB ? 0.35 : 1);
 
             const parts: string[] = [];
 
             const deckAPads = PADS_A.filter((_, i) => samplerPadsA[i]);
             const deckAHasPattern = deckAPlaying && deckAItem.kind === 'synthetic';
-            if ((deckAHasPattern || deckAPads.length > 0) && exitGainA > 0.001) {
+            if (deckAHasPattern || deckAPads.length > 0) {
                 const baseA = bpm > 0 ? deckABaseBpm / bpm : 1;
                 const speedA = clamp(baseA * deckASpeed, 0.25, 4);
                 const exprs: string[] = [];
 
                 if (deckAHasPattern) {
                     let expr = buildDeckExpr(deckAItem.pattern, {
-                        gain: exitGainA,
+                        gain: 0.7,
                         speed: speedA,
                         filter: deckAFilter,
                         eqLow: deckAEqLow,
@@ -655,7 +860,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
 
                 for (const expr of deckAPads) {
                     let out = buildDeckExpr(expr, {
-                        gain: exitGainA * 0.9,
+                        gain: 0.63,
                         speed: speedA,
                         filter: deckAFilter,
                         eqLow: deckAEqLow,
@@ -674,20 +879,20 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         if (!fxPadsA[i]) continue;
                         deckOut = applyPadFx(deckOut, padFxAssignA[i] ?? 'reverb');
                     }
-                    parts.push(deckOut);
+                    parts.push(`(${deckOut}).orbit(${DJ_STRUDEL_ORBITS.A})`);
                 }
             }
 
             const deckBPads = PADS_B.filter((_, i) => samplerPadsB[i]);
             const deckBHasPattern = deckBPlaying && deckBItem.kind === 'synthetic';
-            if ((deckBHasPattern || deckBPads.length > 0) && exitGainB > 0.001) {
+            if (deckBHasPattern || deckBPads.length > 0) {
                 const baseB = bpm > 0 ? deckBBaseBpm / bpm : 1;
                 const speedB = clamp(baseB * deckBSpeed, 0.25, 4);
                 const exprs: string[] = [];
 
                 if (deckBHasPattern) {
                     let expr = buildDeckExpr(deckBItem.pattern, {
-                        gain: exitGainB,
+                        gain: 0.7,
                         speed: speedB,
                         filter: deckBFilter,
                         eqLow: deckBEqLow,
@@ -702,7 +907,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
 
                 for (const expr of deckBPads) {
                     let out = buildDeckExpr(expr, {
-                        gain: exitGainB * 0.9,
+                        gain: 0.63,
                         speed: speedB,
                         filter: deckBFilter,
                         eqLow: deckBEqLow,
@@ -721,7 +926,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         if (!fxPadsB[i]) continue;
                         deckOut = applyPadFx(deckOut, padFxAssignB[i] ?? 'reverb');
                     }
-                    parts.push(deckOut);
+                    parts.push(`(${deckOut}).orbit(${DJ_STRUDEL_ORBITS.B})`);
                 }
             }
 
@@ -739,23 +944,25 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
             const seq = ++applySeqRef.current;
 
             const apply = async () => {
-                const initPromise = audioInitPromiseRef.current;
-                if (code !== 'silence' && initPromise) {
-                    try {
-                        await initPromise;
-                    } catch {
-                        return;
+                try {
+                    if (code === 'silence' && (!appliedCodeRef.current || appliedCodeRef.current === 'silence')) return;
+                    const audio = code !== 'silence' ? await ensureDjAudio() : djAudioRef.current;
+                    const { setTempoBpm, updateAudioLayer } = await loadStrudelEngine();
+                    if (!mixerMounted.current || seq !== applySeqRef.current) return;
+                    const latest = desiredCodeRef.current;
+                    if (latest === appliedCodeRef.current) return;
+                    if (latest !== 'silence' && audio && !audio.releasePatternRouting) {
+                        audio.releasePatternRouting = acquireDjStrudelRouting({ A: audio.deckA.postMix, B: audio.deckB.postMix });
+                    }
+                    if (ownsClock && latest !== 'silence') setTempoBpm(bpm);
+                    appliedCodeRef.current = latest;
+                    await updateAudioLayer(djLayerId, latest);
+                } catch {
+                    if (mixerMounted.current && seq === applySeqRef.current) {
+                        appliedCodeRef.current = '';
+                        setMediaStatus({ message: 'Could not route the Strudel deck to the DJ master. File decks are still available.', error: true });
                     }
                 }
-
-                if (seq !== applySeqRef.current) return;
-                const latest = desiredCodeRef.current;
-                if (latest === appliedCodeRef.current) return;
-
-                appliedCodeRef.current = latest;
-                const { updateAudioLayer } = await loadStrudelEngine();
-                updateAudioLayer('dj', latest)
-                    .catch((e) => console.error('[DJ] Eval error:', e));
             };
 
             void apply();
@@ -769,14 +976,10 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         };
     }, [
         bpm,
-        crossfader,
+        djLayerId,
+        ownsClock,
         deckAPlaying,
         deckBPlaying,
-        deckAVolume,
-        deckBVolume,
-        deckAFader,
-        deckBFader,
-        masterVolume,
         deckASpeed,
         deckBSpeed,
         deckAFilter,
@@ -800,25 +1003,23 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         masterPitch,
         reverbExitA,
         reverbExitB,
+        ensureDjAudio,
     ]);
 
-    // Apply the same mixer controls to uploaded audio decks (WebAudio) when present.
+    // Separate mixer gain from crossfade automation; moving EQ never rewrites a scheduled curve.
     useEffect(() => {
         const audio = djAudioRef.current;
         if (!audio) return;
 
         const now = audio.ctx.currentTime;
-        const t = (crossfader + 1) / 2; // 0..1
-        const xfA = Math.cos(t * Math.PI / 2);
-        const xfB = Math.sin(t * Math.PI / 2);
-
-        const gainA = deckAVolume * deckAFader * masterVolume * xfA;
-        const gainB = deckBVolume * deckBFader * masterVolume * xfB;
+        const gainA = deckAVolume * deckAFader;
+        const gainB = deckBVolume * deckBFader;
         const exitGainA = gainA * (reverbExitA ? 0.35 : 1);
         const exitGainB = gainB * (reverbExitB ? 0.35 : 1);
 
-        audio.deckA.out.gain.setTargetAtTime(deckASource.kind === 'uploaded' ? exitGainA : 0, now, 0.01);
-        audio.deckB.out.gain.setTargetAtTime(deckBSource.kind === 'uploaded' ? exitGainB : 0, now, 0.01);
+        audio.deckA.postMix.gain.setTargetAtTime(exitGainA, now, 0.01);
+        audio.deckB.postMix.gain.setTargetAtTime(exitGainB, now, 0.01);
+        audio.master.gain.setTargetAtTime(masterVolume * DJ_HEADROOM_GAIN, now, 0.01);
 
         audio.deckA.low.gain.setValueAtTime(eqToDb(deckAEqLow), now);
         audio.deckA.mid.gain.setValueAtTime(eqToDb(deckAEqMid), now);
@@ -830,26 +1031,32 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         audio.deckB.high.gain.setValueAtTime(eqToDb(deckBEqHigh), now);
         applyFilterToNode(audio.deckB.filter, deckBFilter);
     }, [
-        crossfader,
         deckAFader,
         deckAFilter,
         deckAEqHigh,
         deckAEqLow,
         deckAEqMid,
         deckAVolume,
-        deckASource.kind,
         deckBFader,
         deckBFilter,
         deckBEqHigh,
         deckBEqLow,
         deckBEqMid,
         deckBVolume,
-        deckBSource.kind,
         masterVolume,
         reverbExitA,
         reverbExitB,
         djAudioVersion,
     ]);
+
+    useEffect(() => {
+        const audio = djAudioRef.current;
+        if (!audio || transitionRef.current) return;
+        const gains = djTransitionGains((crossfader + 1) / 2);
+        const now = audio.ctx.currentTime;
+        audio.deckA.crossMix.gain.setTargetAtTime(gains.a, now, 0.01);
+        audio.deckB.crossMix.gain.setTargetAtTime(gains.b, now, 0.01);
+    }, [crossfader, djAudioVersion]);
 
     const clearDeckPads = useCallback((deck: DeckId) => {
         if (deck === 'A') {
@@ -860,6 +1067,19 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         setSamplerPadsB([false, false, false, false]);
         setFxPadsB([false, false, false, false]);
     }, []);
+
+    const stopDjDecks = useCallback(() => {
+        cancelPendingDemo('Set load cancelled by Stop. Your deck selections are unchanged.');
+        cancelTransition('Transition cancelled. DJ decks stopped.');
+        cancelPhaseJump();
+        const audio = djAudioRef.current;
+        audio?.deckA.deck.pause();
+        audio?.deckB.deck.pause();
+        setDeckAPlaying(false);
+        setDeckBPlaying(false);
+        clearDeckPads('A');
+        clearDeckPads('B');
+    }, [cancelPendingDemo, cancelPhaseJump, cancelTransition, clearDeckPads]);
 
     const setPadMode = useCallback((deck: DeckId, mode: PadMode) => {
         clearDeckPads(deck);
@@ -887,12 +1107,19 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
     }, []);
 
     const handlePadPress = useCallback((deck: DeckId, padIndex: number) => {
-        void beginAudioInit();
-
+        cancelPendingDemo('Set load cancelled after a performance pad action. Your deck selections are unchanged.');
         const mode = deck === 'A' ? padModeA : padModeB;
         const isShift = deck === 'A' ? shiftA : shiftB;
         const isUploaded = deck === 'A' ? deckAIsUploaded : deckBIsUploaded;
-        const baseBpm = deck === 'A' ? deckABaseBpm : deckBBaseBpm;
+        const item = deck === 'A' ? deckAItem : deckBItem;
+        const grid = item.kind === 'uploaded' && item.bpm !== null && item.downbeatSec !== null
+            ? { bpm: item.bpm, downbeatSec: item.downbeatSec } : null;
+        if (isUploaded && (mode === 'loop' || mode === 'fx') && !grid) {
+            setBeatMatchStatus('Set BPM and the first downbeat before using beat-grid pads.');
+            return;
+        }
+        if (mode !== 'sampler') cancelPhaseJump();
+        void beginAudioInit();
 
         const toggle = (arr: boolean[]) => arr.map((v, i) => (i === padIndex ? !v : v));
         const setPlaying = (playing: boolean) => {
@@ -958,7 +1185,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         }
 
         if (mode === 'loop') {
-            if (!isUploaded) return;
+            if (!isUploaded || !grid) return;
 
             const beatsByPad = [1, 2, 4, 8] as const;
             const beats = beatsByPad[clamp(padIndex, 0, beatsByPad.length - 1)];
@@ -967,21 +1194,18 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                 const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
                 if (!audioDeck.isLoaded()) return;
 
-                const beatLenSec = baseBpm > 0 ? 60 / baseBpm : 0.5;
+                const beatLenSec = 60 / grid.bpm;
                 const t = audioDeck.getCurrentTimeSec();
-                const item = deck === 'A' ? deckAItem : deckBItem;
-                const downbeat = item.kind === 'uploaded' ? item.downbeatSec : null;
-
-                let start = t;
-                if (typeof downbeat === 'number') {
-                    const beatsFromDownbeat = (t - downbeat) / beatLenSec;
-                    start = downbeat + Math.round(beatsFromDownbeat) * beatLenSec;
-                } else {
-                    start = t - (t % beatLenSec);
-                }
-
+                const beatsFromDownbeat = Math.max(0, Math.floor((t - grid.downbeatSec) / beatLenSec));
+                const start = grid.downbeatSec + beatsFromDownbeat * beatLenSec;
                 const end = start + beats * beatLenSec;
-                audioDeck.setLoop({ enabled: true, startSec: start, endSec: end });
+                if (end <= audioDeck.getDurationSec()) {
+                    audioDeck.setLoop({ enabled: true, startSec: start, endSec: end });
+                    if (t < start || t >= end) audioDeck.seek(start);
+                } else {
+                    (deck === 'A' ? setLoopPadA : setLoopPadB)(null);
+                    setBeatMatchStatus('This loop would run past the end of the track.');
+                }
             });
 
             if (deck === 'A') setLoopPadA(padIndex);
@@ -996,19 +1220,17 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                 else setFxPadsB(toggle);
                 return;
             }
+            if (!grid) return;
 
             void ensureDjAudio().then((engine) => {
                 const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
                 if (!audioDeck.isLoaded()) return;
 
-                const beatLenSec = baseBpm > 0 ? 60 / baseBpm : 0.5;
+                const beatLenSec = 60 / grid.bpm;
                 const t = audioDeck.getCurrentTimeSec();
-                const item = deck === 'A' ? deckAItem : deckBItem;
-                const downbeat = item.kind === 'uploaded' && item.downbeatSec != null ? item.downbeatSec : 0;
-
-                const beatsFromDownbeat = (t - downbeat) / beatLenSec;
-                const bar = Math.floor(beatsFromDownbeat / 4);
-                const barStart = downbeat + bar * 4 * beatLenSec;
+                const beatsFromDownbeat = (t - grid.downbeatSec) / beatLenSec;
+                const bar = Math.max(0, Math.floor(beatsFromDownbeat / 4));
+                const barStart = grid.downbeatSec + bar * 4 * beatLenSec;
                 const target = barStart + clamp(padIndex, 0, 3) * beatLenSec;
 
                 audioDeck.seek(target);
@@ -1019,11 +1241,11 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         }
     }, [
         beginAudioInit,
+        cancelPendingDemo,
+        cancelPhaseJump,
         deckAIsUploaded,
-        deckABaseBpm,
         deckAItem,
         deckBIsUploaded,
-        deckBBaseBpm,
         deckBItem,
         ensureDjAudio,
         hotcuesA,
@@ -1076,168 +1298,110 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
         window.setTimeout(() => setReverbExitB(false), resetDelayMs);
     }, [beginAudioInit, clearDeckPads]);
 
-    const syncA = useCallback(() => {
-        void beginAudioInit();
-        const targetBpm = deckBBaseBpm * deckBSpeed;
-        const next = clamp(targetBpm / deckABaseBpm, 0.5, 2);
-        setDeckASpeed(clamp(Math.round(next / 0.001) * 0.001, 0.5, 2));
-    }, [beginAudioInit, deckABaseBpm, deckBBaseBpm, deckBSpeed]);
-
-    const syncB = useCallback(() => {
-        void beginAudioInit();
-        const targetBpm = deckABaseBpm * deckASpeed;
-        const next = clamp(targetBpm / deckBBaseBpm, 0.5, 2);
-        setDeckBSpeed(clamp(Math.round(next / 0.001) * 0.001, 0.5, 2));
-    }, [beginAudioInit, deckABaseBpm, deckASpeed, deckBBaseBpm]);
-
-    const toggleTempoSyncA = useCallback(() => {
-        void beginAudioInit();
-        setTempoSyncB(false);
-        setTempoSyncA((prev) => {
-            const next = !prev;
-            if (!prev) syncA();
-            return next;
-        });
-    }, [beginAudioInit, syncA]);
-
-    const toggleTempoSyncB = useCallback(() => {
-        void beginAudioInit();
-        setTempoSyncA(false);
-        setTempoSyncB((prev) => {
-            const next = !prev;
-            if (!prev) syncB();
-            return next;
-        });
-    }, [beginAudioInit, syncB]);
+    const toggleTempoFollow = useCallback((follower: DeckId) => {
+        cancelPhaseJump();
+        const follows = follower === 'A' ? tempoSyncA : tempoSyncB;
+        if (follows) {
+            setTempoSyncA(false);
+            setTempoSyncB(false);
+            setBeatMatchStatus('Tempo follow off.');
+            return;
+        }
+        if (!tempoKnown) {
+            setBeatMatchStatus('Add BPM for both decks before matching tempo.');
+            return;
+        }
+        const next = follower === 'A' ? bpmB / (deckABaseBpm * pitchRateA) : bpmA / (deckBBaseBpm * pitchRateB);
+        if (next < 0.5 || next > 2) {
+            setBeatMatchStatus('Target tempo is outside the deck speed range.');
+            return;
+        }
+        setTempoSyncA(follower === 'A');
+        setTempoSyncB(follower === 'B');
+        setBeatMatchStatus(`Deck ${follower} follows tempo only; no phase alignment.`);
+    }, [bpmA, bpmB, cancelPhaseJump, deckABaseBpm, deckBBaseBpm, pitchRateA, pitchRateB, tempoKnown, tempoSyncA, tempoSyncB]);
 
     const setDeckASpeedFromUi = useCallback((v: number) => {
-        void beginAudioInit();
+        cancelPhaseJump();
         setTempoSyncA(false);
         setDeckASpeed(v);
-    }, [beginAudioInit]);
+    }, [cancelPhaseJump]);
 
     const setDeckBSpeedFromUi = useCallback((v: number) => {
-        void beginAudioInit();
+        cancelPhaseJump();
         setTempoSyncB(false);
         setDeckBSpeed(v);
-    }, [beginAudioInit]);
+    }, [cancelPhaseJump]);
 
     const aiBeatMatch = useCallback(() => {
-        void beginAudioInit();
-
-        const t = (crossfader + 1) / 2; // 0..1
-        let xfA = Math.cos(t * Math.PI / 2);
-        let xfB = Math.sin(t * Math.PI / 2);
-
-        if (cueDeck === 'A') {
-            xfA = 1;
-            xfB = 0;
-        } else if (cueDeck === 'B') {
-            xfA = 0;
-            xfB = 1;
+        if (!cueDeck) {
+            setBeatMatchStatus('Choose Ref on the deck that should lead.');
+            return;
         }
-
-        const gainA = deckAVolume * deckAFader * masterVolume * xfA;
-        const gainB = deckBVolume * deckBFader * masterVolume * xfB;
-
-        const pickMaster = (): DeckId => {
-            if (deckAPlaying && !deckBPlaying) return 'A';
-            if (deckBPlaying && !deckAPlaying) return 'B';
-            if (deckAPlaying && deckBPlaying) return gainA >= gainB ? 'A' : 'B';
-            return gainA >= gainB ? 'A' : 'B';
-        };
-
-        const master = pickMaster();
-
-        const masterBpm = master === 'A' ? deckABaseBpm * deckASpeed : deckBBaseBpm * deckBSpeed;
-        const otherTrackBpm = master === 'A' ? deckBBaseBpm : deckABaseBpm;
-        const otherCurrent = master === 'A' ? deckBSpeed : deckASpeed;
-
-        const inRange = (v: number) => v >= 0.5 && v <= 2;
-        const exact = masterBpm / otherTrackBpm;
-        const halfTime = (masterBpm * 0.5) / otherTrackBpm;
-        const doubleTime = (masterBpm * 2) / otherTrackBpm;
-
-        let next = exact;
-        if (!inRange(next)) {
-            const candidates = [halfTime, doubleTime].filter(inRange);
-            if (candidates.length === 1) {
-                next = candidates[0];
-            } else if (candidates.length === 2) {
-                next = Math.abs(candidates[0] - otherCurrent) <= Math.abs(candidates[1] - otherCurrent) ? candidates[0] : candidates[1];
-            }
+        const leadIsA = cueDeck === 'A';
+        const leader = leadIsA ? deckAItem : deckBItem;
+        const follower = leadIsA ? deckBItem : deckAItem;
+        const followerId = leadIsA ? 'B' : 'A';
+        if (leader.bpm === null || follower.bpm === null) {
+            setBeatMatchStatus('Add BPM for both decks first. No tempo or phase change applied.');
+            return;
         }
-
-        const snapped = clamp(Math.round(clamp(next, 0.5, 2) / 0.001) * 0.001, 0.5, 2);
-        const other: DeckId = master === 'A' ? 'B' : 'A';
-        const otherBefore = other === 'A' ? deckASpeed : deckBSpeed;
-        const changed = Math.abs(otherBefore - snapped) > 0.0009;
-
-        if (master === 'A') setDeckBSpeed(snapped);
-        else setDeckASpeed(snapped);
-
-        if (deckASource.kind === 'uploaded' && deckBSource.kind === 'uploaded') {
-            void ensureDjAudio().then(() => {
-                const audio = djAudioRef.current;
-                if (!audio) return;
-
-                const masterItem = master === 'A' ? deckAItem : deckBItem;
-                const otherItem = master === 'A' ? deckBItem : deckAItem;
-                if (masterItem.kind !== 'uploaded' || otherItem.kind !== 'uploaded') return;
-                if (!masterItem.bpm || !otherItem.bpm) return;
-                if (masterItem.downbeatSec == null || otherItem.downbeatSec == null) return;
-
-                const masterDeck = master === 'A' ? audio.deckA.deck : audio.deckB.deck;
-                const otherDeck = master === 'A' ? audio.deckB.deck : audio.deckA.deck;
-
-                const frac = (x: number) => ((x % 1) + 1) % 1;
-                const masterBeats = (masterDeck.getCurrentTimeSec() - masterItem.downbeatSec) * masterItem.bpm / 60;
-                const otherBeats = (otherDeck.getCurrentTimeSec() - otherItem.downbeatSec) * otherItem.bpm / 60;
-
-                let delta = frac(masterBeats) - frac(otherBeats);
-                if (delta > 0.5) delta -= 1;
-                if (delta < -0.5) delta += 1;
-
-                if (Math.abs(delta) > 0.0005) {
-                    const deltaSec = delta * (60 / otherItem.bpm);
-                    otherDeck.seek(otherDeck.getCurrentTimeSec() + deltaSec);
-                }
-            });
+        const audio = djAudioRef.current;
+        const leadDeck = audio && (leadIsA ? audio.deckA.deck : audio.deckB.deck);
+        const followDeck = audio && (leadIsA ? audio.deckB.deck : audio.deckA.deck);
+        const pcmPlaying = audio?.ctx.state === 'running' && leader.kind === 'uploaded' && follower.kind === 'uploaded' &&
+            Boolean(leadDeck?.isPlaying() && followDeck?.isPlaying());
+        const leadBpm = pcmPlaying && leadDeck ? leader.bpm * leadDeck.getEffectivePlaybackRate() : (leadIsA ? bpmA : bpmB);
+        const followerPitch = pcmPlaying && followDeck ? followDeck.getRateMultiplierFromPitch() : (leadIsA ? pitchRateB : pitchRateA);
+        const next = leadBpm / (follower.bpm * followerPitch);
+        if (next < 0.5 || next > 2) {
+            setBeatMatchStatus('Target tempo is outside the deck speed range; no change applied.');
+            return;
         }
-
-        setBeatMatchStatus(changed ? `${master}\u2192${other} @ ${Math.round(masterBpm)} BPM` : `Already matched @ ${Math.round(masterBpm)} BPM`);
-    }, [
-        beginAudioInit,
-        crossfader,
-        cueDeck,
-        deckAPlaying,
-        deckBPlaying,
-        deckASpeed,
-        deckBSpeed,
-        deckAVolume,
-        deckBVolume,
-        deckAFader,
-        deckBFader,
-        masterVolume,
-        deckABaseBpm,
-        deckBBaseBpm,
-        deckASource.kind,
-        deckBSource.kind,
-        deckAItem,
-        deckBItem,
-        ensureDjAudio,
-    ]);
+        cancelPhaseJump();
+        setTempoSyncA(false);
+        setTempoSyncB(false);
+        (leadIsA ? setDeckBSpeed : setDeckASpeed)(next);
+        const tempoMatched = `${cueDeck} → ${followerId} · Tempo ${leadBpm.toFixed(1)} BPM.`;
+        if (leader.kind !== 'uploaded' || follower.kind !== 'uploaded' || leader.downbeatSec === null || follower.downbeatSec === null) {
+            setBeatMatchStatus(`${tempoMatched} Phase requires two file decks with downbeats set.`);
+            return;
+        }
+        if (!audio || !leadDeck || !followDeck || !pcmPlaying) {
+            setBeatMatchStatus(`${tempoMatched} Start both decks to align their phase.`);
+            return;
+        }
+        followDeck.setPlaybackRate(next);
+        if (leadDeck.isLooping() || followDeck.isLooping()) {
+            setBeatMatchStatus(`${tempoMatched} Leave loops before aligning phase.`);
+            return;
+        }
+        const now = audio.ctx.currentTime;
+        const phase = planDjPhaseAlignment(now, {
+            bpm: leader.bpm, downbeatSec: leader.downbeatSec, positionSec: leadDeck.getCurrentTimeSec(now),
+            durationSec: leadDeck.getDurationSec(), playbackRate: leadDeck.getEffectivePlaybackRate(),
+        }, {
+            bpm: follower.bpm, downbeatSec: follower.downbeatSec, positionSec: followDeck.getCurrentTimeSec(now),
+            durationSec: followDeck.getDurationSec(), playbackRate: followDeck.getEffectivePlaybackRate(),
+        });
+        const scheduled = phase && followDeck.scheduleSeek(phase.when, phase.followerOffsetSec);
+        setBeatMatchStatus(scheduled ? `${tempoMatched} Phase alignment scheduled at the next safe beat.` : `${tempoMatched} No safe upcoming beat pair to align.`);
+    }, [bpmA, bpmB, cueDeck, cancelPhaseJump, deckAItem, deckBItem, pitchRateA, pitchRateB]);
 
     const deckAHotcueIndex = deckASource.kind === 'synthetic' ? deckASource.index : -1;
     const deckBHotcueIndex = deckBSource.kind === 'synthetic' ? deckBSource.index : -1;
 
     const browseCount = libraryItems.length;
     const browseLabel = browseItem?.name ?? 'Track';
-    const browseTrackBpm = browseItem.kind === 'uploaded' ? (browseItem.bpm ?? bpm) : browseItem.bpm;
+    const browseTrackBpm = browseItem.bpm;
+    const browseOrigin = browseItem.kind === 'uploaded' ? browseItem.origin : undefined;
+    const canRemoveLocal = browseOrigin?.kind === 'local' &&
+        !(deckASource.kind === 'uploaded' && deckASource.id === browseItem.id) &&
+        !(deckBSource.kind === 'uploaded' && deckBSource.id === browseItem.id);
 
     const openImportAudio = useCallback(() => {
-        importAudioRef.current?.click();
-    }, []);
+        if (canMixLocal && !mediaRequest.current) importAudioRef.current?.click();
+    }, [canMixLocal]);
 
     const openImportBeatgrid = useCallback(() => {
         if (browseItem.kind !== 'uploaded') return;
@@ -1245,77 +1409,243 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
     }, [browseItem.kind]);
 
     const importAudioFile = useCallback(async (file: File) => {
-        const newBrowseIndex = SYNTH_LIBRARY.length + uploadedTracks.length;
+        if (mediaRequest.current) return;
+        const problem = validateDjLocalFile(file, canMixLocal);
+        if (problem) {
+            setMediaStatus({ message: problem, error: true });
+            return;
+        }
+        const credit = nextDownloadCreditId ? getDjDownload(nextDownloadCreditId) : undefined;
+        const request = new AbortController();
+        mediaRequest.current = request;
+        setMediaBusy(true);
+        setMediaStatus({ message: 'Reading the recording on your device…' });
         try {
-            await beginAudioInit();
-            const { getSampleAudioContext } = await loadStrudelEngine();
-            const ctx = await getSampleAudioContext();
-            const buf = await file.arrayBuffer();
-            const audioBuffer = await ctx.decodeAudioData(buf.slice(0));
-            const name = file.name.replace(/\.[^/.]+$/, '');
+            const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+            if (request.signal.aborted) return;
+            if (!hasDjAudioFileSignature(header)) {
+                setMediaStatus({ message: 'This file is not recognized as audio.', error: true });
+                return;
+            }
+            const bytes = await file.arrayBuffer();
+            if (request.signal.aborted) return;
+            // Decode without waking the shared playback graph or requesting audio output.
+            const audioBuffer = await new OfflineAudioContext(1, 1, DJ_FILE_DECODE_SAMPLE_RATE).decodeAudioData(bytes);
+            if (request.signal.aborted) return;
+            const decodeProblem = validateDjDecodedAudio(audioBuffer, uploadedTracks.reduce((sum, track) => sum + djPcmBytes(track.audioBuffer), 0));
+            if (decodeProblem) {
+                setMediaStatus({ message: decodeProblem, error: true });
+                return;
+            }
+            const name = file.name.replace(/\.[^/.]+$/, '').trim().slice(0, 120) || 'Local recording';
 
             const nextTrack: UploadedLibraryItem = {
                 kind: 'uploaded',
                 id: makeId('upload'),
-                name,
+                name: credit?.title ?? name,
                 bpm: null,
                 downbeatSec: null,
                 audioBuffer,
+                waveform: djWaveformPeaks(audioBuffer),
+                origin: { kind: 'local', permission: 'user-confirmed-mix', ...(credit ? { catalogId: credit.id } : {}) },
             };
 
             setUploadedTracks(prev => [...prev, nextTrack]);
-            setBrowseIndex(newBrowseIndex);
-        } catch (err) {
-            console.error('[DJ] Failed to import audio track:', err);
+            setBrowseIndex(SYNTH_LIBRARY.length + uploadedTracks.length);
+            setCanMixLocal(false);
+            setNextDownloadCreditId('');
+            setMediaStatus({ message: credit
+                ? `Recording added with credit to ${credit.artist}. Choose Load A or Load B.`
+                : 'Recording added to the library. Choose Load A or Load B.' });
+        } catch {
+            if (!request.signal.aborted) {
+                setMediaStatus({ message: 'Could not decode this recording. Try an unprotected MP3 or WAV file.', error: true });
+            }
+        } finally {
+            if (mediaRequest.current === request) {
+                mediaRequest.current = null;
+                setMediaBusy(false);
+            }
         }
-    }, [beginAudioInit, uploadedTracks.length]);
+    }, [canMixLocal, nextDownloadCreditId, uploadedTracks]);
+
+    const assignDeckSource = useCallback((deck: DeckId, source: DeckSource, origin: 'manual' | 'verified-demo' = 'manual') => {
+        if (recordingLock.current) {
+            setMediaStatus({ message: 'Stop or cancel the recording before replacing a deck source.', error: true });
+            return;
+        }
+        if (origin === 'manual') cancelPendingDemo('Set load cancelled after you replaced a deck. The new selection is unchanged.');
+        cancelPhaseJump();
+        const first = deck === 'A';
+        const playing = first ? setDeckAPlaying : setDeckBPlaying;
+        const select = first ? setDeckASource : setDeckBSource;
+        setTempoSyncA(false);
+        setTempoSyncB(false);
+        (first ? setDeckASpeed : setDeckBSpeed)(1);
+        (first ? setPitchPlayCentsA : setPitchPlayCentsB)(0);
+        (first ? setHotcuesA : setHotcuesB)([null, null, null, null]);
+        (first ? setLoopPadA : setLoopPadB)(null);
+        (first ? setFxPadsA : setFxPadsB)([false, false, false, false]);
+        // Replacing a source should stop that deck, never start it.
+        const audioDeck = first ? djAudioRef.current?.deckA.deck : djAudioRef.current?.deckB.deck;
+        audioDeck?.load(null);
+        (first ? loadedUploadARef : loadedUploadBRef).current = null;
+        playing(false);
+        select(source);
+    }, [cancelPendingDemo, cancelPhaseJump]);
+
+    const loadDemoTracks = useCallback(async (plan?: StudioDjSetPlan, signal?: AbortSignal): Promise<boolean> => {
+        if (signal?.aborted || !active || !mixerMounted.current) return false;
+        if (mediaRequest.current) {
+            setMediaStatus({ message: 'Wait for the current audio source change to finish.', error: true });
+            return false;
+        }
+        const audio = djAudioRef.current;
+        if (recordingLock.current || transitionRef.current || deckAPlaying || deckBPlaying || audio?.deckA.deck.isPlaying() || audio?.deckB.deck.isPlaying() ||
+            samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)) {
+            setMediaStatus({ message: 'Stop the DJ decks, pads and recording before loading a set. Your decks are unchanged.', error: true });
+            return false;
+        }
+        const trackA = plan ? demoTracks.find(track => track.id === plan.decks.A) : demoTracks[0];
+        const trackB = plan ? demoTracks.find(track => track.id === plan.decks.B) : demoTracks[1];
+        if (!trackA || !trackB || trackA.id === trackB.id || (plan && plan.version !== 1)) {
+            setMediaStatus({ message: 'Choose two different bundled recordings. Your decks are unchanged.', error: true });
+            return false;
+        }
+        const request = new AbortController();
+        mediaRequest.current = request;
+        demoLoadRequest.current = request;
+        const abortWithPlan = () => {
+            if (!request.signal.aborted) {
+                request.abort();
+                if (mixerMounted.current) setMediaStatus({ message: 'Set load cancelled. Your decks are unchanged.' });
+            }
+        };
+        signal?.addEventListener('abort', abortWithPlan, { once: true });
+        setMediaBusy(true);
+        setMediaStatus({ message: 'Loading two CC0 recordings from the studio…' });
+        const timeout = window.setTimeout(() => {
+            if (request.signal.aborted) return;
+            request.abort();
+            setMediaStatus({ message: 'The demo download timed out. Your current decks are unchanged.', error: true });
+        }, 30_000);
+        try {
+            let libraryBytes = uploadedTracks.reduce((sum, track) => sum + djPcmBytes(track.audioBuffer), 0);
+            const additions: UploadedLibraryItem[] = [];
+            const decoder = new OfflineAudioContext(1, 1, DJ_FILE_DECODE_SAMPLE_RATE);
+            for (const demo of [trackA, trackB]) {
+                if (uploadedTracks.some(track => track.id === demo.id)) continue;
+                const audioBytes = await readShippedDjTrack(demo, request.signal);
+                const audioBuffer = await decoder.decodeAudioData(audioBytes);
+                if (request.signal.aborted) return false;
+                const problem = validateDjDecodedAudio(audioBuffer, libraryBytes);
+                if (problem) throw new Error(problem);
+                libraryBytes += djPcmBytes(audioBuffer);
+                additions.push({
+                    kind: 'uploaded',
+                    id: demo.id,
+                    name: demo.title,
+                    bpm: demo.bpm,
+                    downbeatSec: null,
+                    gridSource: 'artist-tempo',
+                    audioBuffer,
+                    waveform: djWaveformPeaks(audioBuffer),
+                    origin: { kind: 'cc0-demo', artist: demo.artist, sourcePage: demo.sourcePage, license: 'CC0-1.0' },
+                });
+            }
+            if (request.signal.aborted || !mixerMounted.current || recordingLock.current || transitionRef.current || mediaRequest.current !== request ||
+                djAudioRef.current?.deckA.deck.isPlaying() || djAudioRef.current?.deckB.deck.isPlaying()) return false;
+            // Commit both selections in the same browser callback after both files have been verified and decoded.
+            setUploadedTracks(prev => [...prev, ...additions]);
+            assignDeckSource('A', { kind: 'uploaded', id: trackA.id }, 'verified-demo');
+            assignDeckSource('B', { kind: 'uploaded', id: trackB.id }, 'verified-demo');
+            const index = uploadedTracks.findIndex(track => track.id === trackA.id);
+            setBrowseIndex(SYNTH_LIBRARY.length + (index >= 0 ? index : uploadedTracks.length));
+            setMediaStatus({ message: `${trackA.title} on Deck A, ${trackB.title} on Deck B. Press Play when ready.` });
+            return true;
+        } catch (error) {
+            if (!request.signal.aborted) {
+                const specific = error instanceof Error && (error.message.startsWith('The DJ library') || error.message === 'Demo recording failed its integrity check.');
+                setMediaStatus({ message: specific
+                    ? `${error.message} Your current decks are unchanged.`
+                    : 'Could not load the demo recordings. Your current decks are unchanged. Try again.',
+                error: true });
+            }
+            return false;
+        } finally {
+            window.clearTimeout(timeout);
+            signal?.removeEventListener('abort', abortWithPlan);
+            if (demoLoadRequest.current === request) demoLoadRequest.current = null;
+            if (mediaRequest.current === request) {
+                mediaRequest.current = null;
+                setMediaBusy(false);
+            }
+        }
+    }, [active, assignDeckSource, deckAPlaying, deckBPlaying, samplerPadsA, samplerPadsB, uploadedTracks]);
+
+    const cancelMediaLoad = useCallback(() => {
+        mediaRequest.current?.abort();
+        setMediaStatus({ message: 'Load cancelled. Your current decks are unchanged.' });
+    }, []);
+
+    const removeLocalTrack = useCallback(() => {
+        if (!canRemoveLocal || mediaRequest.current) return;
+        setUploadedTracks(prev => prev.filter(track => track.id !== browseItem.id));
+        setBrowseIndex(0);
+        setMediaStatus({ message: 'Recording removed from this session.' });
+    }, [browseItem.id, canRemoveLocal]);
+
+    const updateBrowseGrid = useCallback((data: unknown) => {
+        if (browseItem.kind !== 'uploaded') return;
+        const parsed = parseDjBeatgrid(data, browseItem.audioBuffer.duration);
+        if (!parsed) {
+            setMediaStatus({ message: 'Invalid beatgrid. Enter BPM from 40 to 240 or a downbeat within the recording.', error: true });
+            return;
+        }
+        cancelPhaseJump();
+        setUploadedTracks(prev => prev.map(t => t.id === browseItem.id ? {
+            ...t,
+            bpm: parsed.bpm ?? t.bpm,
+            downbeatSec: parsed.downbeatSec ?? t.downbeatSec,
+            gridSource: 'user-grid',
+        } : t));
+        setMediaStatus({ message: `Grid updated for ${browseItem.name}. This grid is user-supplied, not measured.` });
+    }, [browseItem, cancelPhaseJump]);
 
     const importBeatgridFile = useCallback(async (file: File) => {
         if (browseItem.kind !== 'uploaded') return;
-
         try {
+            if (file.size > 16384) throw new Error('Too large');
             const text = await file.text();
-            const parsedJson = JSON.parse(text) as unknown;
-            const parsed = parseBeatgridImport(parsedJson);
-            if (!parsed) return;
-
-            setUploadedTracks(prev => prev.map(t => {
-                if (t.id !== browseItem.id) return t;
-                return {
-                    ...t,
-                    bpm: parsed.bpm ?? t.bpm,
-                    downbeatSec: parsed.downbeatSec ?? t.downbeatSec,
-                };
-            }));
-        } catch (err) {
-            console.error('[DJ] Failed to import beatgrid JSON:', err);
+            updateBrowseGrid(JSON.parse(text));
+        } catch {
+            setMediaStatus({ message: 'Invalid beatgrid. Provide JSON with BPM or a downbeat within the recording.', error: true });
         }
-    }, [browseItem, setUploadedTracks]);
+    }, [browseItem.kind, updateBrowseGrid]);
 
     const loadBrowseToDeckA = useCallback(() => {
-        void beginAudioInit();
         if (browseItem.kind === 'synthetic') {
-            setDeckASource({ kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
+            assignDeckSource('A', { kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
         } else {
-            setDeckASource({ kind: 'uploaded', id: browseItem.id });
+            assignDeckSource('A', { kind: 'uploaded', id: browseItem.id });
         }
-    }, [beginAudioInit, browseIndex, browseItem]);
+    }, [assignDeckSource, browseIndex, browseItem]);
 
     const loadBrowseToDeckB = useCallback(() => {
-        void beginAudioInit();
         if (browseItem.kind === 'synthetic') {
-            setDeckBSource({ kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
+            assignDeckSource('B', { kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
         } else {
-            setDeckBSource({ kind: 'uploaded', id: browseItem.id });
+            assignDeckSource('B', { kind: 'uploaded', id: browseItem.id });
         }
-    }, [beginAudioInit, browseIndex, browseItem]);
+    }, [assignDeckSource, browseIndex, browseItem]);
 
     return (
         <div className="min-h-full w-full overflow-x-hidden bg-[#0b0f14] p-4 text-slate-100 max-sm:p-3">
             <input
                 ref={importAudioRef}
                 type="file"
-                accept="audio/*"
+                accept={DJ_FILE_ACCEPT}
+                aria-label="Choose local DJ audio"
                 className="hidden"
                 onChange={(e) => {
                     const file = e.target.files?.[0];
@@ -1361,6 +1691,70 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                     </div>
                 </div>
 
+                <section
+                    aria-label="DJ audio sources"
+                    className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-white/10 bg-[#10161d] p-3"
+                    onDragOver={event => {
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = !mediaBusy && canMixLocal && event.dataTransfer.types.includes('Files') ? 'copy' : 'none';
+                    }}
+                    onDrop={event => {
+                        event.preventDefault();
+                        const files = event.dataTransfer.files;
+                        if (files.length === 1) void importAudioFile(files[0]);
+                        else setMediaStatus({ message: files.length ? 'Drop one recording at a time.' : 'Drop a local audio file. Web and YouTube links are not mixable sources.', error: true });
+                    }}
+                >
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs text-slate-400">
+                        <h3 className="font-semibold text-slate-100">DJ audio sources</h3>
+                        <p>Load two full CC0 tracks by Tricks &amp; Traps, or drop a cleared audio file here. Local files stay on this device for this session.</p>
+                        <label className="flex items-start gap-2 text-slate-300">
+                            <input type="checkbox" className="mt-0.5 accent-cyan-300" checked={canMixLocal} disabled={mediaBusy} onChange={event => setCanMixLocal(event.currentTarget.checked)} />
+                            I have permission to mix the local recording.
+                        </label>
+                        {mediaStatus ? <p role={mediaStatus.error ? 'alert' : 'status'} className={mediaStatus.error ? 'text-rose-300' : 'text-cyan-100'}>{mediaStatus.message}</p> : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" onClick={openImportAudio} disabled={mediaBusy || !canMixLocal} className="min-h-9 rounded-md border border-white/15 px-3 text-xs font-semibold text-slate-100 disabled:opacity-40">Choose audio file</button>
+                        <button type="button" onClick={() => void loadDemoTracks()} disabled={mediaBusy || recordingActive || deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)} title="Replace both stopped deck selections without starting playback" className="min-h-9 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 disabled:opacity-40">Load demo decks</button>
+                        {mediaBusy ? <button type="button" onClick={cancelMediaLoad} className="min-h-9 rounded-md border border-white/15 px-3 text-xs font-semibold text-slate-100">Cancel media load</button> : null}
+                        <a href={demoTracks[0].sourcePage} target="_blank" rel="noreferrer" className="text-xs text-slate-300 underline">Source &amp; license</a>
+                    </div>
+                    <DJDownloadCatalog selectedId={nextDownloadCreditId} onSelect={setNextDownloadCreditId} disabled={mediaBusy} />
+                </section>
+
+                <DJSetDraftPanel proposal={djSetProposal} active={active} mediaBusy={mediaBusy}
+                    blocked={recordingActive || deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)}
+                    names={{ A: deckAName, B: deckBName }} sourceIds={{ A: deckAItem.id, B: deckBItem.id }} dismiss={onDismissDjSet}
+                    load={async (plan, signal) => {
+                        const result = await loadDemoTracks(plan, signal);
+                        if (result) setLoadedSetPhrase({ id: crypto.randomUUID(), intent: { version: 1, ...plan.transition }, previousChatId: transitionProposal?.id });
+                        return result;
+                    }} />
+                <DJRecordingPanel
+                    deckA={{ id: deckAItem.id, title: deckAItem.name, origin: deckAItem.kind === 'uploaded' ? deckAItem.origin : { kind: 'studio-pattern' }, deck: 'A' }}
+                    deckB={{ id: deckBItem.id, title: deckBItem.name, origin: deckBItem.kind === 'uploaded' ? deckBItem.origin : { kind: 'studio-pattern' }, deck: 'B' }}
+                    playingA={deckAPlaying}
+                    playingB={deckBPlaying}
+                    crossfader={crossfader}
+                    mediaBusy={mediaBusy}
+                    getSource={getRecordingSource}
+                    lockDeckSources={lockDeckSources}
+                />
+                <DJCuePanel active={active} canCueA={deckAIsUploaded} canCueB={deckBIsUploaded} getGraph={getCueGraph} />
+                <DJTransitionPanel
+                    key={(loadedSetPhrase?.previousChatId === transitionProposal?.id ? loadedSetPhrase?.id : transitionProposal?.id) ?? 'mixer'}
+                    proposal={loadedSetPhrase?.previousChatId === transitionProposal?.id ? loadedSetPhrase?.intent : transitionProposal?.intent}
+                    names={{ A: deckAName, B: deckBName }}
+                    running={transition}
+                    status={transitionStatus}
+                    preview={prepareTransition}
+                    confirm={confirmTransition}
+                    cancel={() => cancelTransition()}
+                    stop={stopDjDecks}
+                    canStop={deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)}
+                />
+
                 <div className="grid w-full gap-4 xl:grid-cols-[minmax(280px,1fr)_minmax(340px,430px)_minmax(280px,1fr)]">
                     <DeckPanel
                         deckId="A"
@@ -1368,12 +1762,14 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         rotation={deckARotation}
                         isPlaying={deckAPlaying}
                         bpm={bpmA}
+                        bpmKnown={deckAItem.bpm !== null}
+                        waveform={deckAItem.kind === 'uploaded' ? deckAItem.waveform : undefined}
                         trackName={deckAName}
                         patternIndex={deckAHotcueIndex}
                         onTogglePlay={toggleDeckAPlay}
                         speed={deckASpeed}
                         onSpeedChange={setDeckASpeedFromUi}
-                        onSync={toggleTempoSyncA}
+                        onSync={() => toggleTempoFollow('A')}
                         onReverbExit={() => triggerReverbExit('A')}
                         tempoSync={tempoSyncA}
                         shift={shiftA}
@@ -1388,7 +1784,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         hotcues={hotcuesA}
                         loopPad={loopPadA}
                         isCueActive={cueDeck === 'A'}
-                        onToggleCue={() => setCueDeck(c => c === 'A' ? null : 'A')}
+                        onToggleCue={() => toggleReference('A')}
                         onPadPress={(i) => handlePadPress('A', i)}
                         onPadRelease={(i) => handlePadRelease('A', i)}
                     />
@@ -1400,18 +1796,21 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         deckBName={deckBName}
                         deckAPlaying={deckAPlaying}
                         deckBPlaying={deckBPlaying}
+                        filePeakA={djAudioVersion ? pcmLevel.a : deckAIsUploaded ? SILENCE_FLOOR_DBFS : null}
+                        filePeakB={djAudioVersion ? pcmLevel.b : deckBIsUploaded ? SILENCE_FLOOR_DBFS : null}
+                        filePeakMaster={djAudioVersion ? pcmLevel.master : deckAIsUploaded || deckBIsUploaded ? SILENCE_FLOOR_DBFS : null}
                         cueAActive={cueDeck === 'A'}
                         cueBActive={cueDeck === 'B'}
-                        onCueA={() => setCueDeck(c => c === 'A' ? null : 'A')}
-                        onCueB={() => setCueDeck(c => c === 'B' ? null : 'B')}
+                        onCueA={() => toggleReference('A')}
+                        onCueB={() => toggleReference('B')}
                         trimA={deckAVolume}
                         trimB={deckBVolume}
                         onTrimA={setDeckAVolume}
                         onTrimB={setDeckBVolume}
                         faderA={deckAFader}
                         faderB={deckBFader}
-                        onFaderA={setDeckAFader}
-                        onFaderB={setDeckBFader}
+                        onFaderA={value => { cancelTransition('Transition cancelled by the manual Deck A fader.'); setDeckAFader(value); }}
+                        onFaderB={value => { cancelTransition('Transition cancelled by the manual Deck B fader.'); setDeckBFader(value); }}
                         eqA={{ low: deckAEqLow, mid: deckAEqMid, high: deckAEqHigh }}
                         eqB={{ low: deckBEqLow, mid: deckBEqMid, high: deckBEqHigh }}
                         onEqA={{ low: setDeckAEqLow, mid: setDeckAEqMid, high: setDeckAEqHigh }}
@@ -1423,9 +1822,9 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         master={masterVolume}
                         onMaster={setMasterVolume}
                         masterPitch={masterPitch}
-                        onMasterPitch={setMasterPitch}
+                        onMasterPitch={value => { cancelPhaseJump(); setMasterPitch(value); }}
                         crossfader={crossfader}
-                        onCrossfader={setCrossfader}
+                        onCrossfader={moveCrossfader}
                         tempoBpm={bpm}
                         onAiBeatMatch={aiBeatMatch}
                         beatMatchStatus={beatMatchStatus}
@@ -1433,10 +1832,17 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         browseIndex={browseIndex}
                         browseLabel={browseLabel}
                         browseTrackBpm={browseTrackBpm}
+                        browseOrigin={browseOrigin}
+                        browseGrid={browseItem.kind === 'uploaded' ? {
+                            id: browseItem.id, bpm: browseItem.bpm, downbeatSec: browseItem.downbeatSec,
+                            gridSource: browseItem.gridSource,
+                            audioBuffer: browseItem.audioBuffer,
+                        } : undefined}
+                        onEditGrid={updateBrowseGrid}
                         onBrowseIndex={setBrowseIndex}
                         onLoadA={loadBrowseToDeckA}
                         onLoadB={loadBrowseToDeckB}
-                        onImportAudio={openImportAudio}
+                        onRemoveLocal={canRemoveLocal && !mediaBusy ? removeLocalTrack : undefined}
                         onImportBeatgrid={openImportBeatgrid}
                         canImportBeatgrid={browseItem.kind === 'uploaded'}
                     />
@@ -1447,12 +1853,14 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         rotation={deckBRotation}
                         isPlaying={deckBPlaying}
                         bpm={bpmB}
+                        bpmKnown={deckBItem.bpm !== null}
+                        waveform={deckBItem.kind === 'uploaded' ? deckBItem.waveform : undefined}
                         trackName={deckBName}
                         patternIndex={deckBHotcueIndex}
                         onTogglePlay={toggleDeckBPlay}
                         speed={deckBSpeed}
                         onSpeedChange={setDeckBSpeedFromUi}
-                        onSync={toggleTempoSyncB}
+                        onSync={() => toggleTempoFollow('B')}
                         onReverbExit={() => triggerReverbExit('B')}
                         tempoSync={tempoSyncB}
                         shift={shiftB}
@@ -1467,7 +1875,7 @@ export function DJMixerView({ bpm = 120 }: DJMixerViewProps) {
                         hotcues={hotcuesB}
                         loopPad={loopPadB}
                         isCueActive={cueDeck === 'B'}
-                        onToggleCue={() => setCueDeck(c => c === 'B' ? null : 'B')}
+                        onToggleCue={() => toggleReference('B')}
                         onPadPress={(i) => handlePadPress('B', i)}
                         onPadRelease={(i) => handlePadRelease('B', i)}
                     />
@@ -1483,6 +1891,8 @@ function DeckPanel({
     rotation,
     isPlaying,
     bpm,
+    bpmKnown,
+    waveform,
     trackName,
     patternIndex,
     onTogglePlay,
@@ -1512,6 +1922,8 @@ function DeckPanel({
     rotation: number;
     isPlaying: boolean;
     bpm: number;
+    bpmKnown: boolean;
+    waveform?: number[];
     trackName: string;
     patternIndex: number;
     onTogglePlay: () => void;
@@ -1577,7 +1989,7 @@ function DeckPanel({
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                         <span className="tabular-nums">
                             <span className="text-slate-400">BPM</span>{' '}
-                            <span className="font-semibold" style={{ color: accent }}>{bpm.toFixed(1)}</span>
+                            <span className="font-semibold" style={{ color: accent }}>{bpmKnown ? bpm.toFixed(1) : 'Unknown'}</span>
                         </span>
                         <span className="tabular-nums">
                             <span className="text-slate-400">Tempo</span>{' '}
@@ -1612,7 +2024,8 @@ function DeckPanel({
                     accent={accent}
                     rotation={rotation}
                     isPlaying={isPlaying}
-                    bpm={bpm}
+                    bpm={bpmKnown ? bpm : null}
+                    waveform={waveform}
                     trackName={trackName}
                     patternIndex={patternIndex}
                     onTogglePlay={onTogglePlay}
@@ -1711,13 +2124,17 @@ function DeckPanel({
             <div className="grid w-full grid-cols-4 gap-2 pt-1 max-sm:grid-cols-2">
                 <button
                     onClick={onSync}
+                    type="button"
+                    aria-label={`Deck ${deckId} tempo follow`}
+                    aria-pressed={tempoSync}
+                    title="Follow the other deck's tempo; does not align phase"
                     className={`flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold uppercase transition-colors
                         ${tempoSync
                             ? 'border-cyan-300/60 bg-cyan-300/16 text-cyan-100 shadow-[0_0_18px_rgba(34,211,238,0.16)]'
                             : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-cyan-300/35 hover:text-cyan-100'}`}
                 >
                     <Zap className="h-3.5 w-3.5" />
-                    Sync
+                    Tempo
                 </button>
                 <button
                     onClick={onReverbExit}
@@ -1728,13 +2145,17 @@ function DeckPanel({
                 </button>
                 <button
                     onClick={onToggleCue}
+                    type="button"
+                    title="Prefer this deck as the Beat Match reference; no separate headphone output"
+                    aria-label={`Prefer Deck ${deckId} as the Beat Match reference`}
+                    aria-pressed={isCueActive}
                     className={`flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold uppercase transition-colors
                         ${isCueActive
                             ? 'border-amber-300/60 bg-amber-300/16 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.16)]'
                             : 'border-white/10 bg-white/[0.03] text-slate-300 hover:border-amber-300/35 hover:text-amber-100'}`}
                 >
-                    <Headphones className="h-3.5 w-3.5" />
-                    {isCueActive ? 'Cue On' : 'Cue'}
+                    <Crosshair className="h-3.5 w-3.5" />
+                    Ref
                 </button>
                 <button
                     onClick={onTogglePlay}
@@ -1757,6 +2178,7 @@ function Platter({
     rotation,
     isPlaying,
     bpm,
+    waveform,
     trackName,
     patternIndex,
     onTogglePlay,
@@ -1765,7 +2187,8 @@ function Platter({
     accent: string;
     rotation: number;
     isPlaying: boolean;
-    bpm: number;
+    bpm: number | null;
+    waveform?: number[];
     trackName: string;
     patternIndex: number;
     onTogglePlay: () => void;
@@ -1869,12 +2292,12 @@ function Platter({
                 <div className="max-w-[72px] truncate text-[10px] font-semibold text-slate-200">{trackLabel}</div>
                 <div className="text-[9px] text-slate-600 -mt-0.5">Live deck</div>
                 <div className="mt-1">
-                    <MiniWaveform accent={accent} isPlaying={isPlaying} />
+                    {waveform ? <MiniWaveform accent={accent} peaks={waveform} /> : <div className="text-[9px] text-slate-400">Pattern</div>}
                 </div>
                 <div className="mt-1 text-[10px] text-slate-300">
                     <span className="text-[9px] text-slate-600 mr-1">BPM</span>
                     <span className="font-bold tabular-nums" style={{ color: accent }}>
-                        {bpm.toFixed(1)}
+                        {bpm === null ? '—' : bpm.toFixed(1)}
                     </span>
                 </div>
             </div>
@@ -1882,59 +2305,15 @@ function Platter({
     );
 }
 
-function MiniWaveform({ accent, isPlaying }: { accent: string; isPlaying: boolean }) {
-    const [bars, setBars] = useState<number[]>(() =>
-        Array.from({ length: 30 }, (_, i) => 0.18 + Math.abs(Math.sin(i * 1.7)) * 0.7)
-    );
-
-    useEffect(() => {
-        if (!isPlaying) return;
-        const id = setInterval(() => {
-            setBars(prev =>
-                prev.map((_, i) => 0.12 + Math.abs(Math.sin(Date.now() / 190 + i * 0.45)) * 0.6 + Math.random() * 0.18)
-            );
-        }, 90);
-        return () => clearInterval(id);
-    }, [isPlaying]);
-
+function MiniWaveform({ accent, peaks }: { accent: string; peaks: number[] }) {
     return (
-        <div className="relative w-24 h-9">
-            <div
-                className="absolute inset-0 opacity-30"
-                style={{
-                    backgroundImage:
-                        'linear-gradient(transparent 0%, transparent 48%, rgba(255,255,255,0.18) 48%, rgba(255,255,255,0.18) 52%, transparent 52%, transparent 100%),' +
-                        'repeating-linear-gradient(90deg, rgba(255,255,255,0.08) 0px, rgba(255,255,255,0.08) 1px, transparent 1px, transparent 10px)',
-                }}
-                aria-hidden="true"
-            />
-            <div className="absolute inset-0 flex items-center justify-center gap-[1px]">
-                {bars.map((h, i) => {
-                    const amp = clamp(h, 0.05, 1);
-                    const color = i % 9 === 0 ? '#ef4444' : accent;
-                    const barHeight = `${(amp * 45).toFixed(4)}%`;
-                    return (
-                        <div key={i} className="w-[2px] h-full flex flex-col justify-center">
-                            <div
-                                className="rounded-sm"
-                                style={{
-                                    height: barHeight,
-                                    backgroundImage: `linear-gradient(to top, ${color}, ${color}55)`,
-                                }}
-                            />
-                            <div className="h-[1px] bg-white/10 my-[1px]" aria-hidden="true" />
-                            <div
-                                className="rounded-sm"
-                                style={{
-                                    height: barHeight,
-                                    backgroundImage: `linear-gradient(to bottom, ${color}, ${color}55)`,
-                                }}
-                            />
-                        </div>
-                    );
-                })}
-            </div>
-        </div>
+        <svg role="img" aria-label="Decoded audio waveform" className="h-6 w-16" viewBox="0 0 72 20">
+            <path d="M0 10H72" stroke="currentColor" className="text-white/20" />
+            <path d={peaks.map((peak, index) => {
+                const x = (index + 0.5) * 72 / peaks.length;
+                return `M${x} ${10 - peak * 9}V${10 + peak * 9}`;
+            }).join(' ')} stroke={accent} strokeWidth="0.9" />
+        </svg>
     );
 }
 
@@ -1945,6 +2324,9 @@ function MixerPanel({
     deckBName,
     deckAPlaying,
     deckBPlaying,
+    filePeakA,
+    filePeakB,
+    filePeakMaster,
     cueAActive,
     cueBActive,
     onCueA,
@@ -1978,10 +2360,13 @@ function MixerPanel({
     browseIndex,
     browseLabel,
     browseTrackBpm,
+    browseOrigin,
+    browseGrid,
+    onEditGrid,
     onBrowseIndex,
     onLoadA,
     onLoadB,
-    onImportAudio,
+    onRemoveLocal,
     onImportBeatgrid,
     canImportBeatgrid,
 }: {
@@ -1991,6 +2376,9 @@ function MixerPanel({
     deckBName: string;
     deckAPlaying: boolean;
     deckBPlaying: boolean;
+    filePeakA: number | null;
+    filePeakB: number | null;
+    filePeakMaster: number | null;
     cueAActive: boolean;
     cueBActive: boolean;
     onCueA: () => void;
@@ -2023,22 +2411,19 @@ function MixerPanel({
     browseCount: number;
     browseIndex: number;
     browseLabel: string;
-    browseTrackBpm: number;
+    browseTrackBpm: number | null;
+    browseOrigin?: DjFileOrigin;
+    browseGrid?: BrowseGridInfo;
+    onEditGrid: (values: DjBeatgrid) => void;
     onBrowseIndex: (idx: number) => void;
     onLoadA: () => void;
     onLoadB: () => void;
-    onImportAudio: () => void;
+    onRemoveLocal?: () => void;
     onImportBeatgrid: () => void;
     canImportBeatgrid: boolean;
 }) {
     const safeBrowseCount = Math.max(1, browseCount);
     const browseValue = safeBrowseCount <= 1 ? 0 : clamp(browseIndex / (safeBrowseCount - 1), 0, 1);
-    const crossfadePosition = clamp((crossfader + 1) / 2, 0, 1);
-    const crossA = Math.cos(crossfadePosition * Math.PI / 2);
-    const crossB = Math.sin(crossfadePosition * Math.PI / 2);
-    const levelA = clamp((deckAPlaying ? 0.75 : 0.18) * trimA * faderA * master * crossA, 0, 1);
-    const levelB = clamp((deckBPlaying ? 0.75 : 0.18) * trimB * faderB * master * crossB, 0, 1);
-    const masterLevel = clamp(levelA + levelB, 0, 1);
     const semis = Math.round((masterPitch - 0.5) * 24);
 
     return (
@@ -2067,20 +2452,20 @@ function MixerPanel({
                                 {browseLabel || `Track ${String(clamp(browseIndex, 0, safeBrowseCount - 1) + 1).padStart(2, '0')}`}
                             </div>
                             <div className="text-[11px] text-slate-500 tabular-nums">
-                                {Math.round(browseTrackBpm)} BPM
+                                {browseTrackBpm === null ? 'BPM unknown' : `${Math.round(browseTrackBpm)} BPM`}
+                                {browseOrigin?.kind === 'cc0-demo' ? ' · Tricks & Traps · CC0' : browseOrigin?.kind === 'local' ? ' · Local' : ' · Pattern'}
                             </div>
                         </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                        <button
+                        {onRemoveLocal ? <button
                             type="button"
-                            onClick={onImportAudio}
+                            onClick={onRemoveLocal}
                             className="flex h-9 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 text-xs font-semibold text-slate-300 transition-colors hover:border-cyan-300/35 hover:text-cyan-100"
-                            title="Import audio track"
+                            title="Remove local recording from this session"
                         >
-                            <Upload className="h-3.5 w-3.5" />
-                            Audio
-                        </button>
+                            Remove
+                        </button> : null}
                         <button
                             type="button"
                             onClick={onImportBeatgrid}
@@ -2090,7 +2475,7 @@ function MixerPanel({
                                 : 'cursor-not-allowed border-white/5 bg-white/[0.02] text-slate-600'}`}
                             title={canImportBeatgrid ? 'Import beatgrid JSON for selected track' : 'Select an uploaded track to import beatgrid'}
                         >
-                            Grid
+                            Import grid
                         </button>
                     </div>
                 </div>
@@ -2130,6 +2515,7 @@ function MixerPanel({
                         Load B
                     </button>
                 </div>
+                {browseGrid ? <DjBeatgridEditor grid={browseGrid} onSave={onEditGrid} /> : null}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -2138,7 +2524,7 @@ function MixerPanel({
                     accent={accentA}
                     trackName={deckAName}
                     isPlaying={deckAPlaying}
-                    level={levelA}
+                    level={filePeakA}
                     cueActive={cueAActive}
                     onCue={onCueA}
                     trim={trimA}
@@ -2155,7 +2541,7 @@ function MixerPanel({
                     accent={accentB}
                     trackName={deckBName}
                     isPlaying={deckBPlaying}
-                    level={levelB}
+                    level={filePeakB}
                     cueActive={cueBActive}
                     onCue={onCueB}
                     trim={trimB}
@@ -2188,7 +2574,7 @@ function MixerPanel({
                 </div>
 
                 {beatMatchStatus ? (
-                    <div className="mb-3 rounded-md border border-emerald-300/20 bg-emerald-300/8 px-2.5 py-2 text-xs font-medium text-emerald-100">
+                    <div role="status" className="mb-3 rounded-md border border-emerald-300/20 bg-emerald-300/8 px-2.5 py-2 text-xs font-medium text-emerald-100">
                         {beatMatchStatus}
                     </div>
                 ) : null}
@@ -2199,7 +2585,7 @@ function MixerPanel({
                     <div className="min-w-0">
                         <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase text-slate-500">
                             <span>Crossfader</span>
-                            <span className="tabular-nums">Master {Math.round(masterLevel * 100)}%</span>
+                            <span className="tabular-nums" title="Measured DJ master peak">DJ peak <output aria-label="DJ master peak">{formatDjPeak(filePeakMaster)}</output></span>
                         </div>
                         <Crossfader
                             value={crossfader}
@@ -2212,6 +2598,41 @@ function MixerPanel({
                 </div>
             </div>
         </section>
+    );
+}
+
+function DjBeatgridEditor({ grid, onSave }: { grid: BrowseGridInfo; onSave: (values: DjBeatgrid) => void }) {
+    const status = grid.gridSource === 'artist-tempo' ? 'Artist tempo, downbeat not set'
+        : grid.bpm !== null && grid.downbeatSec !== null ? 'User-supplied grid'
+        : grid.bpm !== null || grid.downbeatSec !== null ? 'Incomplete user grid' : 'No beatgrid';
+    return (
+        <details className="mt-3 rounded-md border border-white/10 px-2.5 py-2 text-xs text-slate-300">
+            <summary className="cursor-pointer"><span className="font-semibold">Edit grid</span> · {status}</summary>
+            <form
+                key={`${grid.id}:${grid.bpm}:${grid.downbeatSec}`}
+                className="mt-2 flex flex-wrap items-end gap-2"
+                onSubmit={event => {
+                    event.preventDefault();
+                    const data = new FormData(event.currentTarget);
+                    const number = (key: string) => {
+                        const text = data.get(key);
+                        return typeof text === 'string' && text.trim() ? Number(text) : null;
+                    };
+                    onSave({ bpm: number('bpm'), downbeatSec: number('downbeatSec') });
+                }}
+            >
+                <label className="min-w-20 flex-1">BPM
+                    <input name="bpm" type="number" inputMode="decimal" step="any" min={DJ_GRID_MIN_BPM} max={DJ_GRID_MAX_BPM}
+                        defaultValue={grid.bpm ?? ''} className="mt-1 block w-full rounded border border-white/15 bg-black/35 px-2 py-1" />
+                </label>
+                <label className="min-w-28 flex-1">First beat or downbeat (s)
+                    <input name="downbeatSec" type="number" inputMode="decimal" step="any" min="0"
+                        defaultValue={grid.downbeatSec ?? ''} className="mt-1 block w-full rounded border border-white/15 bg-black/35 px-2 py-1" />
+                </label>
+                <button type="submit" className="rounded border border-cyan-300/30 bg-cyan-300/10 px-2 py-1 font-semibold text-cyan-100">Save grid</button>
+            </form>
+            <DJBeatSuggestion key={grid.id} audio={grid.audioBuffer} onApply={onSave} />
+        </details>
     );
 }
 
@@ -2236,7 +2657,7 @@ function ChannelStrip({
     accent: string;
     trackName: string;
     isPlaying: boolean;
-    level: number;
+    level: number | null;
     cueActive: boolean;
     onCue: () => void;
     trim: number;
@@ -2274,12 +2695,15 @@ function ChannelStrip({
                     <button
                         type="button"
                         onClick={onCue}
+                        title="Prefer this deck as the Beat Match reference"
+                        aria-label={`Prefer channel ${label} as the Beat Match reference`}
+                        aria-pressed={cueActive}
                         className={`flex min-h-9 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-semibold uppercase transition-colors ${cueActive
                             ? 'border-amber-300/55 bg-amber-300/14 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.14)]'
                             : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-amber-300/35 hover:text-amber-100'}`}
                     >
-                        <Headphones className="h-3.5 w-3.5" />
-                        Cue
+                        <Crosshair className="h-3.5 w-3.5" />
+                        Ref
                     </button>
                 </div>
 
@@ -2299,11 +2723,17 @@ function ChannelStrip({
     );
 }
 
-function LevelMeter({ level, accent }: { level: number; accent: string }) {
-    const lit = Math.round(clamp(level, 0, 1) * 12);
+function formatDjPeak(level: number | null) {
+    if (level === null) return '—';
+    if (level <= SILENCE_FLOOR_DBFS) return 'Silent';
+    return `${level.toFixed(1)} dBFS`;
+}
+
+function LevelMeter({ level, accent }: { level: number | null; accent: string }) {
+    const lit = level === null ? 0 : Math.round(clamp((level + 60) / 60, 0, 1) * 12);
 
     return (
-        <div className="flex h-16 w-3 flex-col-reverse gap-0.5 rounded-full bg-black/40 p-0.5" aria-hidden="true">
+        <div className="flex h-16 w-3 flex-col-reverse gap-0.5 rounded-full bg-black/40 p-0.5" title={level === null ? 'DJ audio is not initialized' : `Channel peak: ${formatDjPeak(level)}`} aria-hidden="true">
             {Array.from({ length: 12 }).map((_, i) => {
                 const active = i < lit;
                 const color = i > 9 ? '#fb7185' : i > 7 ? '#facc15' : accent;

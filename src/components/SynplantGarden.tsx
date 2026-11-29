@@ -87,10 +87,11 @@ const BUILD_UP_PRESETS: Array<{ id: string; label: string; icon: React.ReactNode
 
 interface SynplantGardenProps {
     state: SonicSessionState | null;
-    onApplyPattern: (trackId: InstrumentType, pattern: string) => void;
+    onApplyPattern: (trackId: InstrumentType, pattern: string, play?: boolean) => void;
+    patches: React.ReactNode;
 }
 
-type GardenPage = 'grow' | 'dna' | 'genopatch' | 'perform';
+type GardenPage = 'patches' | 'grow' | 'dna' | 'genopatch' | 'perform';
 
 interface GenopatchCandidate {
     id: string;
@@ -137,6 +138,7 @@ const TRACK_LABELS: Record<InstrumentType, string> = {
 
 const NOTE_RING = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const PAGE_TABS: Array<{ id: GardenPage; label: string; icon: React.ReactNode }> = [
+    { id: 'patches', label: 'Patches', icon: <Music2 className="h-3.5 w-3.5" /> },
     { id: 'grow', label: 'Grow', icon: <Sprout className="h-3.5 w-3.5" /> },
     { id: 'dna', label: 'DNA', icon: <Dna className="h-3.5 w-3.5" /> },
     { id: 'genopatch', label: 'Genopatch', icon: <Upload className="h-3.5 w-3.5" /> },
@@ -211,7 +213,7 @@ function miniPattern(g: TrackGenome) {
     return g.notes.length > 56 ? `${g.notes.slice(0, 56)}...` : g.notes;
 }
 
-export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
+export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGardenProps) {
     const initialGarden = useMemo(() => {
         const seeded = randomGenome('voice', 'wild');
         const growthAll = 0.45;
@@ -224,7 +226,7 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
         };
     }, []);
 
-    const [page, setPage] = useState<GardenPage>('grow');
+    const [page, setPage] = useState<GardenPage>('patches');
     const [activeTrack, setActiveTrack] = useState<InstrumentType>('voice');
     const [depth, setDepth] = useState<MutationDepth>('wild');
     const [parent, setParent] = useState<TrackGenome>(initialGarden.seeded);
@@ -245,8 +247,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
     const [genopatchFeatures, setGenopatchFeatures] = useState<AudioFeatures | null>(null);
     const [genopatchCandidates, setGenopatchCandidates] = useState<GenopatchCandidate[]>([]);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
-    const previewRef = useRef<{ trackId: InstrumentType; pattern: string } | null>(null);
-    const previewIdRef = useRef<string | null>(null);
 
     useEffect(() => {
         const id = setInterval(() => {
@@ -269,31 +269,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
         onApplyPattern(trackId, genomeToPattern({ ...g, trackId }));
     }, [onApplyPattern]);
 
-    const cancelPreview = useCallback(() => {
-        previewRef.current = null;
-        previewIdRef.current = null;
-    }, []);
-
-    const previewGenome = useCallback((g: TrackGenome, trackOverride?: InstrumentType) => {
-        const targetTrack = trackOverride ?? g.trackId ?? activeTrack;
-        if (!previewRef.current) {
-            previewRef.current = {
-                trackId: targetTrack,
-                pattern: state?.tracks?.[targetTrack]?.pattern || genomeToPattern({ ...parent, trackId: targetTrack }),
-            };
-        }
-        previewIdRef.current = g.id;
-        applyGenome(targetTrack, mutateGenome({ ...g, trackId: targetTrack }, 'gentle'));
-    }, [activeTrack, applyGenome, parent, state]);
-
-    const clearPreview = useCallback((id?: string) => {
-        if (!previewRef.current) return;
-        if (id && previewIdRef.current && previewIdRef.current !== id) return;
-        onApplyPattern(previewRef.current.trackId, previewRef.current.pattern);
-        previewRef.current = null;
-        previewIdRef.current = null;
-    }, [onApplyPattern]);
-
     const regenerateBulb = useCallback((base: TrackGenome, growthValue: number, selectedIdx = 0) => {
         const g = clamp(growthValue, 0, 1);
         setGrowthAll(g);
@@ -303,42 +278,36 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
     }, []);
 
     const selectGenome = useCallback((g: TrackGenome, trackOverride: InstrumentType = g.trackId ?? activeTrack) => {
-        cancelPreview();
         const nextGenome = { ...g, trackId: trackOverride };
         if (trackOverride !== activeTrack) setActiveTrack(trackOverride);
         setParent(nextGenome);
-        applyGenome(trackOverride, nextGenome);
         const nextForest = makeForest(nextGenome, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
         regenerateBulb(nextGenome, growthAll);
         setBreedPick(null);
         showStatus(`${TRACK_LABELS[trackOverride]} seed planted`);
-    }, [activeTrack, applyGenome, cancelPreview, depth, growthAll, regenerateBulb, showStatus]);
+    }, [activeTrack, depth, growthAll, regenerateBulb, showStatus]);
 
     const switchTrack = useCallback((t: InstrumentType) => {
-        cancelPreview();
         const seeded = randomGenome(t, depth);
         setActiveTrack(t);
         setParent(seeded);
-        applyGenome(t, seeded);
         const nextForest = makeForest(seeded, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
         regenerateBulb(seeded, growthAll);
         setBreedPick(null);
         showStatus(`${TRACK_LABELS[t]} seed generated`);
-    }, [applyGenome, cancelPreview, depth, growthAll, regenerateBulb, showStatus]);
+    }, [depth, growthAll, regenerateBulb, showStatus]);
 
     const growForestAction = useCallback((base: TrackGenome = parent, depthOverride: MutationDepth = depth) => {
-        cancelPreview();
         const nextForest = makeForest(base, depthOverride);
         setForest(nextForest);
         const first = nextForest[0];
         setSelectedForestId(first?.id ?? null);
-        if (first) applyGenome(activeTrack, first);
-        showStatus(`${DEPTH_META[depthOverride].label} forest grown and previewing #1`);
-    }, [activeTrack, applyGenome, cancelPreview, depth, parent, showStatus]);
+        showStatus(`${DEPTH_META[depthOverride].label} forest grown. Select a variant to review it.`);
+    }, [depth, parent, showStatus]);
 
     const changeDepth = useCallback((d: MutationDepth) => {
         setDepth(d);
@@ -363,7 +332,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
     const isFavorite = useCallback((g: TrackGenome) => favorites.some(f => f.id === g.id), [favorites]);
 
     const handleBreed = useCallback((g: TrackGenome) => {
-        cancelPreview();
         if (!breedPick) {
             setBreedPick(g);
             showStatus('First parent marked for breeding');
@@ -373,20 +341,14 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
         setBreedPick(null);
         selectGenome(child, activeTrack);
         showStatus('Bred seed planted');
-    }, [activeTrack, breedPick, cancelPreview, selectGenome, showStatus]);
+    }, [activeTrack, breedPick, selectGenome, showStatus]);
 
     const selectBranch = useCallback((idx: number) => {
-        cancelPreview();
         setSelectedBranch(idx);
-        const branch = bulbBranches[idx];
-        if (branch) {
-            applyGenome(activeTrack, branch);
-            showStatus(`${NOTE_RING[idx]} branch applied`);
-        }
-    }, [activeTrack, applyGenome, bulbBranches, cancelPreview, showStatus]);
+        showStatus(`${NOTE_RING[idx]} branch selected`);
+    }, [showStatus]);
 
     const setBranchGrowth = useCallback((idx: number, value: number) => {
-        cancelPreview();
         const g = clamp(value, 0, 1);
         const nextGrowth = bulbGrowth.slice();
         nextGrowth[idx] = g;
@@ -394,9 +356,8 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
         nextBranches[idx] = evolveGenome(parent, g);
         setBulbGrowth(nextGrowth);
         setBulbBranches(nextBranches);
-        applyGenome(activeTrack, nextBranches[idx]);
         showStatus(`${NOTE_RING[idx]} branch growth ${g.toFixed(2)}`);
-    }, [activeTrack, applyGenome, bulbBranches, bulbGrowth, cancelPreview, parent, showStatus]);
+    }, [bulbBranches, bulbGrowth, parent, showStatus]);
 
     const replantSelectedBranch = useCallback(() => {
         const branch = bulbBranches[selectedBranch];
@@ -409,20 +370,17 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
     const updateParent = useCallback((patch: Partial<TrackGenome>) => {
         const next: TrackGenome = { ...parent, ...patch };
         setParent(next);
-        applyGenome(activeTrack, next);
         const nextForest = makeForest(next, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
         regenerateBulb(next, growthAll, selectedBranch);
-        showStatus('DNA committed to seed');
-    }, [activeTrack, applyGenome, depth, growthAll, parent, regenerateBulb, selectedBranch, showStatus]);
+        showStatus('Seed DNA updated in Garden. Apply DNA to change the track.');
+    }, [depth, growthAll, parent, regenerateBulb, selectedBranch, showStatus]);
 
     const selectForestVariant = useCallback((g: TrackGenome) => {
-        cancelPreview();
         setSelectedForestId(g.id);
-        applyGenome(activeTrack, g);
-        showStatus('Forest variant applied');
-    }, [activeTrack, applyGenome, cancelPreview, showStatus]);
+        showStatus('Forest variant selected');
+    }, [showStatus]);
 
     const handleGenopatchFile = useCallback(async (file: File) => {
         setGenopatchStatus(`Analyzing ${file.name}...`);
@@ -451,14 +409,13 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
             setGenopatchFeatures(features);
             setGenopatchCandidates(candidates);
             setGenopatchStatus('Generated 4 candidate strands');
-            applyGenome(activeTrack, seeded);
         } catch (err) {
             console.error('[SynplantGarden] Genopatch failed:', err);
             setGenopatchFeatures(null);
             setGenopatchCandidates([]);
             setGenopatchStatus('Could not decode that file. Try a short WAV, AIFF, MP3, or browser-supported audio file.');
         }
-    }, [activeTrack, applyGenome]);
+    }, [activeTrack]);
 
     const handleDrop = useCallback((event: React.DragEvent<HTMLLabelElement>) => {
         event.preventDefault();
@@ -504,7 +461,7 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
     const selectedGenome = bulbBranches[selectedBranch] ?? parent;
     const selectedSummary = useMemo(() => summarizeGenome(selectedGenome), [selectedGenome]);
     const selectedGrowth = bulbGrowth[selectedBranch] ?? growthAll;
-    const currentTrackPattern = state?.tracks?.[activeTrack]?.pattern || genomeToPattern(parent);
+    const currentTrackPattern = state?.tracks?.[activeTrack]?.pattern || 'silence';
     const activePatternPreview = currentTrackPattern.replace(/^expr:/, '');
     const activeFx = useMemo(() => parent.fx ?? defaultFx(parent.trackId), [parent.fx, parent.trackId]);
     const meters = useMemo(() => featureMeters(genopatchFeatures), [genopatchFeatures]);
@@ -528,12 +485,12 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                             <div className="min-w-0">
                                 <h3 className="truncate text-base font-semibold tracking-tight text-white">Synplant Garden</h3>
                                 <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                                    {parentSummary.vibe} {parentSummary.synth} seed
+                                    {page === 'patches' ? 'Reproducible track patches' : `${parentSummary.vibe} ${parentSummary.synth} seed`}
                                 </p>
                             </div>
                         </div>
 
-                        <div className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar">
+                        {page !== 'patches' && <div className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar">
                             {TRACKS.map(t => {
                                 const active = activeTrack === t;
                                 return (
@@ -551,7 +508,7 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                     </button>
                                 );
                             })}
-                        </div>
+                        </div>}
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -577,12 +534,13 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                         </nav>
 
                         <div className="min-w-0 flex-1 truncate rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-md:w-full max-md:flex-none">
-                            {actionStatus}
+                            {page === 'patches' ? 'Local patch planning · no model or sample upload required' : actionStatus}
                         </div>
                     </div>
                 </header>
 
                 <main className="min-h-0 flex-1 overflow-hidden p-3">
+                    {page === 'patches' && <div className="studio-scrollbar h-full overflow-y-auto rounded-lg border border-white/10 bg-[#0e1218]">{patches}</div>}
                     {page === 'grow' && (
                         <div className="studio-scrollbar grid h-full min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(290px,0.82fr)_minmax(340px,1.18fr)] md:overflow-hidden">
                             <section className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0d1218] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] md:min-h-0">
@@ -629,8 +587,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                                     key={`${g.id}-${idx}`}
                                                     type="button"
                                                     onClick={() => selectBranch(idx)}
-                                                    onMouseEnter={() => previewGenome(g, activeTrack)}
-                                                    onMouseLeave={() => clearPreview(g.id)}
                                                     className={`absolute flex h-13 w-13 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border text-center transition-all max-sm:h-11 max-sm:w-11 ${picked
                                                         ? 'border-fuchsia-300 bg-fuchsia-300/16 text-fuchsia-50 shadow-[0_0_28px_rgba(217,70,239,0.42)]'
                                                         : 'border-white/12 bg-black/55 text-slate-400 hover:border-cyan-300/50 hover:text-cyan-100'
@@ -664,10 +620,10 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                         <div className="grid grid-cols-2 gap-2">
                                             <button
                                                 type="button"
-                                                onClick={() => selectBranch(selectedBranch)}
+                                                onClick={() => { applyGenome(activeTrack, selectedGenome); showStatus(`${NOTE_RING[selectedBranch]} branch applied`); }}
                                                 className="h-9 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
                                             >
-                                                Apply
+                                                Apply branch
                                             </button>
                                             <button
                                                 type="button"
@@ -766,8 +722,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                                         <button
                                                             type="button"
                                                             onClick={() => selectForestVariant(g)}
-                                                            onMouseEnter={() => previewGenome(g, activeTrack)}
-                                                            onMouseLeave={() => clearPreview(g.id)}
                                                             className="block w-full text-left"
                                                         >
                                                             <div className="truncate text-sm font-semibold text-white">{summary.vibe} {summary.synth}</div>
@@ -777,7 +731,7 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                                                 <span>room {summary.room}</span>
                                                             </div>
                                                         </button>
-                                                        <div className="mt-2 grid grid-cols-2 gap-1.5">
+                                                        <div className="mt-2 grid grid-cols-3 gap-1.5">
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleBreed(g)}
@@ -792,6 +746,11 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                                             >
                                                                 Plant
                                                             </button>
+                                                            <button type="button" onClick={() => {
+                                                                selectForestVariant(g);
+                                                                applyGenome(activeTrack, g);
+                                                                showStatus('Forest variant applied');
+                                                            }} className="rounded-md border border-cyan-300/30 bg-cyan-300/10 py-1.5 text-[11px] font-semibold text-cyan-100 hover:border-cyan-200/50" title="Apply this variant to the active track">Apply</button>
                                                         </div>
                                                     </div>
                                                 );
@@ -813,10 +772,10 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                     </div>
                                     <button
                                         type="button"
-                                        onClick={() => selectGenome(parent, activeTrack)}
+                                        onClick={() => { applyGenome(activeTrack, parent); showStatus('Seed DNA applied to the track'); }}
                                         className="h-9 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
                                     >
-                                        Commit DNA
+                                        Apply DNA
                                     </button>
                                 </div>
 
@@ -1015,15 +974,13 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                                         <div className="mt-3 grid grid-cols-3 gap-2">
                                                             <button
                                                                 type="button"
-                                                                onMouseEnter={() => previewGenome(candidate.genome, activeTrack)}
-                                                                onMouseLeave={() => clearPreview(candidate.genome.id)}
                                                                 onClick={() => {
                                                                     applyGenome(activeTrack, candidate.genome);
                                                                     setGenopatchStatus(`${candidate.label} applied to ${TRACK_LABELS[activeTrack]}`);
                                                                 }}
                                                                 className="rounded-md border border-cyan-300/30 bg-cyan-300/10 py-2 text-[11px] font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
                                                             >
-                                                                Preview
+                                                                Apply to track
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -1065,7 +1022,7 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                         <button
                                             key={preset.id}
                                             type="button"
-                                            onClick={() => onApplyPattern('fx', `expr:${preset.pattern}`)}
+                                            onClick={() => onApplyPattern('fx', `expr:${preset.pattern}`, true)}
                                             title={preset.description}
                                             className="rounded-lg border border-fuchsia-300/25 bg-black/24 p-3 text-left transition-colors hover:border-fuchsia-200/50 hover:bg-fuchsia-300/10"
                                         >
@@ -1154,8 +1111,6 @@ export function SynplantGarden({ state, onApplyPattern }: SynplantGardenProps) {
                                             key={g.id}
                                             type="button"
                                             onClick={() => selectGenome(g, g.trackId)}
-                                            onMouseEnter={() => previewGenome(g, g.trackId)}
-                                            onMouseLeave={() => clearPreview(g.id)}
                                             className={`shrink-0 rounded-md border px-2.5 py-1.5 text-left transition-colors ${isActive
                                                 ? 'border-cyan-300/55 bg-cyan-300/12 text-cyan-100'
                                                 : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/35 hover:text-cyan-100'

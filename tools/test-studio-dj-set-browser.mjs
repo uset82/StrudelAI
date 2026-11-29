@@ -1,0 +1,303 @@
+// Native browser QA for the embedded and standalone DJ workspace.
+// Node 22+: node tools/test-studio-dj-set-browser.mjs http://127.0.0.1:3000
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3000');
+assert.ok(base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'DJ set QA is loopback only.');
+const chrome = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
+    ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
+    : 'chromium');
+assert.ok(chrome, 'Set AETHER_QA_BROWSER to a local Chromium browser executable.');
+const profile = await mkdtemp(join(tmpdir(), 'aether-dj-set-qa-'));
+const browser = spawn(chrome, [
+    '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    '--no-proxy-server', '--disable-background-networking', '--remote-debugging-port=0',
+    '--window-size=1460,1100', `--user-data-dir=${profile}`, 'about:blank',
+], { windowsHide: true, stdio: 'ignore' });
+let startupError;
+browser.on('error', (error) => { startupError = error; });
+async function waitFor(label, check, timeout = 18000) {
+    const limit = Date.now() + timeout;
+    let cause;
+    while (Date.now() < limit) {
+        if (startupError) throw startupError;
+        try {
+            const value = await check();
+            if (value) return value;
+        } catch (error) { cause = error; }
+        await delay(100);
+    }
+    throw new Error(`Timed out: ${label}`, { cause });
+}
+
+let socket;
+try {
+    const port = await waitFor('browser DevTools port', async () => (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0].trim());
+    const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+    socket = new WebSocket(pages.find((page) => page.type === 'page').webSocketDebuggerUrl);
+    await new Promise((done, fail) => {
+        socket.addEventListener('open', done, { once: true });
+        socket.addEventListener('error', fail, { once: true });
+    });
+    let seq = 0;
+    let modelCalls = 0;
+    let denyDownload = 0;
+    let denied = false;
+    let demoRequests = [];
+    const externalAudio = [];
+    const pending = new Map();
+    const send = (method, params = {}) => new Promise((done, fail) => {
+        const id = ++seq;
+        const timeout = setTimeout(() => { pending.delete(id); fail(new Error(`CDP ${method} timed out`)); }, 12000);
+        pending.set(id, { done, fail, timeout });
+        socket.send(JSON.stringify({ id, method, params }));
+    });
+    socket.addEventListener('message', ({ data }) => {
+        const message = JSON.parse(data);
+        if (message.method === 'Fetch.requestPaused') {
+            const { requestId, request, resourceType } = message.params;
+            const url = new URL(request.url);
+            const audio = /^\/dj-demo\/.+\.(mp3|wav)$/i.test(url.pathname);
+            const model = url.pathname === '/api/agent' || url.pathname === '/api/complete';
+            if (model) modelCalls++;
+            if (url.origin !== base.origin && (audio || resourceType === 'Media' || /\.(mp3|wav|ogg|flac)(?:$|\?)/i.test(request.url))) {
+                externalAudio.push(url.origin);
+            }
+            if (audio && url.origin === base.origin) {
+                demoRequests.push(url.pathname);
+                if (denyDownload === demoRequests.length) {
+                    denied = true;
+                    void send('Fetch.fulfillRequest', {
+                        requestId, responseCode: 503, responseHeaders: [{ name: 'Content-Type', value: 'text/plain' }],
+                        body: Buffer.from('QA deliberate demo download failure').toString('base64'),
+                    }).catch(() => {});
+                    return;
+                }
+            }
+            const permit = url.origin === base.origin && !model;
+            void send(permit ? 'Fetch.continueRequest' : 'Fetch.failRequest', permit
+                ? { requestId } : { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+        }
+        const task = pending.get(message.id);
+        if (!task) return;
+        pending.delete(message.id);
+        clearTimeout(task.timeout);
+        if (message.error) task.fail(new Error(message.error.message));
+        else task.done(message.result);
+    });
+    async function read(expression) {
+        const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+        if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text);
+        return result.value;
+    }
+    const visible = (selector, condition = 'true') => `Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
+        .find(el => el.getClientRects().length && (${condition}))`;
+    const text = (selector, label) => visible(selector, `el.textContent.trim() === ${JSON.stringify(label)}`);
+    const button = label => text('button', label);
+    const panel = visible('section[aria-labelledby="dj-set-drafts"]');
+    const sourceText = () => read(`(${text('h2', 'Performance Mixer')})?.nextElementSibling?.textContent?.trim()`);
+    const peak = () => read(`(${visible('[aria-label="DJ master peak"]')})?.textContent?.trim()`);
+    const phrase = () => read(`({ from: (${visible('[aria-label="Transition source deck"]')})?.value,
+        bars: (${visible('[aria-label="Transition length in bars"]')})?.value })`);
+    const audioStats = () => read('window.qaDjSetAudio()');
+    const load = button('Load planned decks');
+    async function click(locator, description) {
+        const point = await waitFor(description, () => read(`(() => {
+            const node = ${locator};
+            if (!node || !node.getClientRects().length || node.disabled) return null;
+            node.scrollIntoView({block:'center',inline:'center'});
+            const rect = node.getBoundingClientRect();
+            for (const fraction of [0.5,0.25,0.75,0.1,0.9]) {
+                const x = rect.left+rect.width*fraction, y = rect.top+rect.height/2;
+                const hit = document.elementFromPoint(x,y);
+                if (hit === node || node.contains(hit)) return {x,y};
+            }
+            if (node.matches('button,summary,input,textarea')) {
+                node.focus({preventScroll:true});
+                if (document.activeElement === node) return {keyboard:true, typing: node.matches('textarea,input')};
+            }
+            return null;
+        })()`));
+        if (point.keyboard) return point.typing ? undefined : pressEnter();
+        await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
+    }
+    async function pressEnter() {
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    }
+    async function activateStandaloneButton(locator, description) {
+        await waitFor(description, () => read(`(() => {
+            const node = ${locator};
+            if (!node || node.disabled) return false;
+            node.click();
+            return true;
+        })()`));
+    }
+    async function replaceInput(locator, input, description) {
+        await click(locator, description);
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, commands: ['selectAll'] });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 });
+        await send('Input.insertText', { text: input });
+        assert.equal(await read(`(${locator})?.value`), input);
+    }
+    const plan = (from) => ({ decks: { A: 'dj-demo-drama', B: 'dj-demo-extended' }, transition: { from, bars: 8 } });
+    const expectedSources = 'Deck A: Drama · Deck B: Extended';
+    const demoPaths = ['/dj-demo/drama.mp3', '/dj-demo/extended.mp3'];
+    async function assertIdle(baseline, description) {
+        await delay(350);
+        assert.deepEqual(await audioStats(), baseline, `${description}: no realtime deck/audio startup.`);
+        assert.ok(['—', 'Silent'].includes(await peak()), `${description}: DJ master must remain silent.`);
+        assert.equal(await read(`Boolean(${button('Cancel transition')})`), false, `${description}: must not schedule the transition.`);
+    }
+    async function checkLoaded(from) {
+        await waitFor('planned deck mapping was committed', async () => await sourceText() === expectedSources, 40000);
+        await waitFor('transition plan was copied to the phrase editor', async () => {
+            const current = await phrase();
+            return current.from === from && current.bars === '8';
+        });
+    }
+    async function navigate(path) {
+        const next = new URL(path, base);
+        next.searchParams.set('room', `dj-set-qa-${process.pid}-${path === '/dj' ? 'standalone' : 'studio'}`);
+        const navigation = await send('Page.navigate', { url: next.href });
+        assert.equal(navigation.errorText, undefined);
+    }
+
+    await send('Page.enable');
+    await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+        const observed = { resume: 0, realtimeBuffers: 0, mediaPlay: 0 };
+        const resume = AudioContext.prototype.resume;
+        AudioContext.prototype.resume = function(...args) { observed.resume++; return resume.apply(this,args); };
+        const start = AudioBufferSourceNode.prototype.start;
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            if (this.context instanceof AudioContext && this.context.state === 'running') observed.realtimeBuffers++;
+            return start.apply(this,args);
+        };
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function(...args) { observed.mediaPlay++; return play.apply(this,args); };
+        window.qaDjSetAudio = () => ({...observed});
+        const blobs = new Map();
+        const create = URL.createObjectURL;
+        const remove = URL.revokeObjectURL;
+        URL.createObjectURL = function(blob) {
+            const url = create.call(this, blob);
+            if (blob?.type === 'application/json') blobs.set(url, blob);
+            return url;
+        };
+        URL.revokeObjectURL = function(url) {
+            blobs.delete(url);
+            return remove.call(this, url);
+        };
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function(...args) {
+            const blob = blobs.get(this.href);
+            if (this.download !== 'strudel-dj-set.json' || !blob) return click.apply(this, args);
+            window.qaDjSetDownload = blob.text().then(JSON.parse);
+        };
+    })()` });
+    await navigate('/');
+    await click(text('nav[aria-label="Studio workspaces"] button', 'Code'), 'open desktop Code workspace');
+    await delay(650);
+    const quietStudio = await audioStats();
+    const chat = visible('input[aria-label="Chat command input"]');
+    await replaceInput(chat, `/dj ${JSON.stringify(plan('A'))}`, 'type a DJ set proposal in chat');
+    await pressEnter();
+    await waitFor('local chat describes a DJ set draft', () => read(`/DJ set.{0,100}(?:review|draft|staged)|(?:draft|review|prepared).{0,100}DJ set/i.test(document.body.innerText)`));
+    assert.equal(demoRequests.length, 0, 'Chat must not fetch recordings.');
+    assert.equal(await read(`Boolean(${panel})`), false, 'A staged set must not force the DJ workspace open.');
+    assert.equal(modelCalls, 0, 'Typed DJ command is local.');
+    await click(text('nav[aria-label="Studio workspaces"] button', 'DJ'), 'open embedded DJ workspace');
+    await waitFor('embedded DJ set draft controls', () => read(`Boolean(${load})`));
+    const original = await sourceText();
+    assert.ok(original && original !== expectedSources);
+    assert.equal(demoRequests.length, 0, 'Opening the DJ workspace cannot implicitly load the recordings.');
+    await assertIdle(quietStudio, 'chat set and workspace navigation');
+
+    denyDownload = 2;
+    await click(load, 'explicitly load planned demo tracks');
+    await waitFor('failed file leaves both decks unchanged', () => read(`Array.from(document.querySelectorAll('[role="alert"],[role="status"]')).some(el =>
+        el.getClientRects().length && /unchanged|unavailable|unable to load|could not load/i.test(el.textContent))`), 35000);
+    assert.ok(denied);
+    assert.equal(demoRequests.length, 2);
+    assert.deepEqual(new Set(demoRequests), new Set(demoPaths));
+    assert.equal(await sourceText(), original, 'The first successful download must not commit an incomplete set.');
+    await assertIdle(quietStudio, 'partial download failure');
+    denyDownload = 0;
+    await click(load, 'retry the same reviewed deck plan');
+    await checkLoaded('A');
+    assert.deepEqual(new Set(demoRequests.slice(2)), new Set(demoPaths));
+    await assertIdle(quietStudio, 'explicitly load an entire set');
+    console.log('Embedded DJ set passed: chat stages only, one failed asset leaves both decks unchanged, retry loads the exact pair silently.');
+
+    demoRequests = [];
+    await navigate('/dj');
+    await waitFor('hydrated standalone DJ workspace', async () => {
+        if (await read(`Boolean(${load})`)) return true;
+        await click(button('Prepare demo set'), 'stage the built-in demo fixture');
+        return false;
+    }, 30000);
+    await click(button('Discard set draft'), 'clear the built-in plan');
+    await waitFor('discarded demo set', async () => !await read(`Boolean(${load})`));
+    const disclosure = text('summary', 'Import an IDE DJ set plan');
+    await waitFor('open standalone DJ set import', async () => {
+        if (await read(`Boolean((${disclosure})?.parentElement.open)`)) return true;
+        await click(disclosure, 'open standalone DJ set import');
+        return false;
+    });
+    const editor = visible('section[aria-labelledby="dj-set-drafts"] textarea', `el.getAttribute('aria-label') === 'DJ set plan JSON' ||
+        Array.from(el.labels ?? []).some(label => label.firstChild?.textContent.trim() === 'DJ set plan JSON')`);
+    const quietStandalone = await audioStats();
+    const standaloneDecks = await sourceText();
+    const preview = button('Preview DJ set');
+    const hostile = { version: 1, ...plan('B'), mediaUrl: 'https://example.org/unapproved.wav' };
+    await replaceInput(editor, JSON.stringify(hostile), 'type an unsupported extra source field');
+    await waitFor('portable preview button enabled', async () => {
+        if (await read(`Boolean(${preview}) && !(${preview}).disabled`)) return true;
+        throw new Error(await read(`JSON.stringify({ hasButton: Boolean(${preview}), text: (${editor})?.value?.length,
+            panel: (${panel})?.innerText.slice(-100) })`));
+    }, 4000);
+    // This only parses a local JSON preview. Use the browser DOM click once
+    // for the scrolling disclosure; the actual loading still uses CDP input.
+    await read(`(${preview}).click()`);
+    await waitFor('unapproved DJ plan refused', async () => {
+        if (await read(`/(Invalid DJ set|valid version 1)/i.test((${panel})?.querySelector('[role="alert"]')?.textContent ?? '')`)) return true;
+        throw new Error(await read(`(${panel})?.querySelector('[role="status"],[role="alert"]')?.outerHTML`));
+    });
+    assert.equal(demoRequests.length, 0);
+    assert.equal(await sourceText(), standaloneDecks);
+    assert.equal(await read(`Boolean(${load})`), false);
+
+    await replaceInput(editor, JSON.stringify({ version: 1, ...plan('B') }), 'import a valid versioned local DJ set');
+    await waitFor('portable preview button ready for valid input', () => read(`Boolean(${preview}) && !(${preview}).disabled`));
+    await read(`(${preview}).click()`);
+    await waitFor('standalone planned deck mapping is ready for review', () => read(`Boolean(${load})`));
+    assert.equal(demoRequests.length, 0, 'A portable preview also performs no downloads.');
+    await assertIdle(quietStandalone, 'standalone preview');
+    await activateStandaloneButton(button('Download set plan'), 'download the reviewed portable plan');
+    const downloaded = await waitFor('approved plan exported as portable JSON', () => read('window.qaDjSetDownload ?? null'));
+    assert.deepEqual(downloaded, { version: 1, ...plan('B') }, 'The portable plan contains IDs and settings only, not media URLs.');
+    await activateStandaloneButton(load, 'approve the standalone deck assignment');
+    await checkLoaded('B');
+    assert.deepEqual(new Set(demoRequests), new Set(demoPaths));
+    assert.deepEqual(externalAudio, [], 'No external audio URLs should be attempted.');
+    await assertIdle(quietStandalone, 'standalone explicit load');
+    console.log('Standalone DJ set passed: strict portable plans, same-origin decode, explicit silent deck assignment and copied phrase settings.');
+} finally {
+    socket?.close();
+    if (browser.exitCode === null && !browser.killed) {
+        browser.kill();
+        await Promise.race([new Promise((done) => browser.once('exit', done)), delay(2000)]);
+    }
+    const target = resolve(profile);
+    if (dirname(target) === resolve(tmpdir()) && basename(target).startsWith('aether-dj-set-qa-')) {
+        await rm(target, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+    }
+}

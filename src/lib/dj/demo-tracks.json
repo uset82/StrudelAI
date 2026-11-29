@@ -1,0 +1,32 @@
+[
+  {
+    "id": "dj-demo-extended",
+    "title": "Extended",
+    "artist": "Tricks & Traps",
+    "album": "Different Reality",
+    "bpm": 120,
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourcePage": "https://opengameart.org/content/free-rhythm-game-music-pack-2",
+    "sourceFile": "https://opengameart.org/sites/default/files/5_extended.wav",
+    "sourceSha256": "e71d83f5dba0187618354847fb86ae0f497d1016d1c7ac566a96b5325b75c5e1",
+    "path": "/dj-demo/extended.mp3",
+    "sha256": "26c6fcdbb19b3d60d133dfc56ff156c735aa56dc20adce25365f7604e94e7a55",
+    "bytes": 5659444
+  },
+  {
+    "id": "dj-demo-drama",
+    "title": "Drama",
+    "artist": "Tricks & Traps",
+    "album": "Different Reality",
+    "bpm": 130,
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "sourcePage": "https://opengameart.org/content/free-rhythm-game-music-pack-2",
+    "sourceFile": "https://opengameart.org/sites/default/files/2_drama.wav",
+    "sourceSha256": "f48e8a9222556e5d028e3bf80dca649b2315b198e5ad93ae5cce269118aa013f",
+    "path": "/dj-demo/drama.mp3",
+    "sha256": "759dbc6e5b5be247621b1ef84dbfe56011f129160809f0e180234b7cc8f5d46a",
+    "bytes": 7394729
+  }
+]

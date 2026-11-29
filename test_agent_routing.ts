@@ -8,7 +8,7 @@ async function main() {
     delete process.env.OPENROUTER_KEY;
     const { POST } = await import('./src/app/api/agent/route');
     const { AgentRuntime } = await import('./src/lib/agent/runtime');
-    const { classifyAgentRequest } = await import('./src/lib/agent/requestIntent');
+    const { classifyAgentRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } = await import('./src/lib/agent/requestIntent');
     const { isGenuineVariation } = await import('./src/lib/music-agent/openrouterAgent');
     const post = (body: Record<string, unknown>) => POST(new Request('http://localhost/api/agent', {
         method: 'POST',
@@ -91,6 +91,12 @@ async function main() {
         return Response.json({ audio_base64: 'dGVzdA==', duration: 8, generation_time: 0.1 });
     };
     try {
+        for (const prompt of ['https://youtu.be/dQw4w9WgXcQ', 'mix https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://soundcloud.com/example/track']) {
+            assert.equal(classifyAgentRequest(prompt), 'media_link');
+            assert.deepEqual(await (await post({ prompt })).json(), { type: 'chat', message: STUDIO_MEDIA_IMPORT_GUIDANCE });
+            assert.equal((await new AgentRuntime().processMessage(prompt, fixture)).response, STUDIO_MEDIA_IMPORT_GUIDANCE);
+        }
+        assert.equal(requests, 0, 'media links do not reach a provider or converter');
         for (const currentState of [null, fixture]) {
             const generated = await (await post({ prompt: 'generate AI drums', currentState, generationMode: 'preview' })).json();
             assert.equal(generated.type, 'musicgen');

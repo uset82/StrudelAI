@@ -1,12 +1,14 @@
 // Local end-to-end Web Audio QA. Start the app, then run this script using
 // Node 22+ and a local Chromium browser (set AETHER_QA_BROWSER to override).
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
@@ -166,10 +168,13 @@ try {
     assert.ok(Math.abs(calibration.peakFrequencyHz - 1000) <= calibration.sampleRate / 4096, JSON.stringify(calibration));
     console.log('Master calibration', calibration);
 
-    async function submit(prompt) {
+    async function typePrompt(prompt) {
         await click(input);
         await send('Input.insertText', { text: prompt });
         await click(`${input}.form.querySelector('button[type="submit"]:enabled')`);
+    }
+    async function submit(prompt) {
+        await typePrompt(prompt);
         const result = await waitFor(() => evaluate(`window.qaTurns.find(turn => turn.prompt === ${JSON.stringify(prompt)})?.response`), prompt);
         assert.equal(await evaluate(`window.qaTurns.filter(turn => turn.prompt === ${JSON.stringify(prompt)}).length`), 1);
         return result;
@@ -210,6 +215,196 @@ try {
         console.log(label, metrics);
         return metrics;
     }
+    async function checkTrackDraft(bpm) {
+        const chatDraft = 'document.getElementById("studio-draft-chat")';
+        const codeDraft = 'document.getElementById("studio-draft-code")';
+        const action = (placement, label) => `Array.from(document.getElementById("studio-draft-${placement}").closest('section').querySelectorAll('button')).find(item => item.textContent === ${JSON.stringify(label)})`;
+        const original = await evaluate('window.qaScheduled.at(-1)');
+        const initialTurnCount = await evaluate('window.qaTurns.length');
+        await typePrompt('show me the bass code');
+        const source = await waitFor(() => evaluate(`${chatDraft}?.value`), 'bass draft from chat');
+        assert.match(source, /aether_rock_bass/);
+        await typePrompt('change only the last bass bar');
+        const edited = await waitFor(() => evaluate(`${chatDraft}?.value.startsWith('slowcat') && ${chatDraft}.value`), 'last bass bar draft');
+        assert.equal(await evaluate('window.qaScheduled.at(-1)'), original, 'staging does not change playback');
+        assert.equal(await evaluate('window.qaTurns.length'), initialTurnCount, 'local draft does not call a provider');
+        await click(action('chat', 'Open in Code'));
+        await waitFor(() => evaluate(`${codeDraft}?.getClientRects().length`), 'Code workspace');
+        assert.equal(await evaluate(`${codeDraft}.value`), edited);
+        const replaceDraft = async (value) => {
+            await click(codeDraft);
+            await evaluate(`${codeDraft}.select()`);
+            await send('Input.insertText', { text: value });
+            await waitFor(() => evaluate(`${codeDraft}.value === ${JSON.stringify(value)}`), 'draft edited');
+        };
+        await replaceDraft('s("triangle").unknownMethod()');
+        assert.equal(await evaluate(`${action('code', 'Apply draft')}.disabled`), true);
+        assert.equal(await evaluate('window.qaScheduled.at(-1)'), original, 'invalid draft leaves the audible take intact');
+        await replaceDraft(edited);
+        await click(action('code', 'Audition next bar'));
+        try {
+            await waitFor(() => evaluate('window.qaScheduled.at(-1)?.includes("studioDraftPattern(1)")'), 'interpreted bass audition', 12000);
+        } catch (error) {
+            console.error('Draft audition diagnostics', await evaluate(`({
+                panel: ${codeDraft}?.closest('section')?.textContent,
+                alerts: Array.from(document.querySelectorAll('[role="alert"]'), item => item.textContent),
+                scheduled: window.qaScheduled.at(-1),
+            })`));
+            throw error;
+        }
+        const metrics = await record('draft-bass-audition', bpm, ['bass']);
+        assert.ok(metrics.bass.rmsDbfs > -55, 'draft bass reaches the real audio bus');
+        await click(action('code', 'Apply draft'));
+        await waitFor(() => evaluate(`!${codeDraft} && document.body.textContent.includes('Draft applied to the track.')`), 'draft committed');
+        assert.equal(await evaluate('window.__strudelScheduler__?.started'), true, 'apply preserves transport');
+        const codePanel = 'document.querySelector(\'[aria-label="Track drafts in Code"]\')';
+        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'Undo')`);
+        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'bass')`);
+        assert.equal(await evaluate(`${codeDraft}.value`), source, 'undo restored the previous bass document');
+        await click(action('code', 'Discard'));
+        const snapshotDir = await mkdtemp(join(output, 'cli-roundtrip-'));
+        const snapshotPath = join(snapshotDir, 'studio-project.json');
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: snapshotDir });
+        await click(`Array.from(${codePanel}.querySelectorAll('button')).find(item => item.textContent === 'Export snapshot')`);
+        const snapshot = await waitFor(async () => {
+            try { return JSON.parse(await readFile(snapshotPath, 'utf8')); } catch { return null; }
+        }, 'exported browser snapshot');
+        const cliSource = 'note("e1 ~ e1 ~").s("triangle").gain(0.35)';
+        const staged = spawnSync(process.execPath, ['--import', 'tsx', 'tools/studio-cli.ts', 'code', 'patch', '--file', snapshotPath, '--input', '-'], {
+            input: JSON.stringify({ trackId: 'bass', source: cliSource, baseRevision: snapshot.revision }),
+            encoding: 'utf8',
+        });
+        assert.equal(staged.status, 0, staged.stderr);
+        assert.equal(JSON.parse(staged.stdout).ok, true);
+        const { root } = await send('DOM.getDocument');
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '[aria-label="Track drafts in Code"] input[type="file"]' });
+        assert.ok(nodeId);
+        await send('DOM.setFileInputFiles', { nodeId, files: [snapshotPath] });
+        await waitFor(() => evaluate(`${codeDraft}?.value === ${JSON.stringify(cliSource)}`), 'CLI draft imported back into Code');
+        await click(action('code', 'Discard'));
+        if (process.env.AETHER_QA_PAIRING === '1') await checkLivePairing(codeDraft, action);
+        await checkGardenAudio(bpm, action);
+        await click(button('Hub'));
+        await waitFor(() => evaluate(`Boolean(${input})`), 'Hub restored');
+        const previousTurns = await evaluate('window.qaTurns.length');
+        await typePrompt('plan a sixteen-bar transition from Deck B to Deck A');
+        await waitFor(() => evaluate(`document.querySelector('[aria-label="Transition source deck"]')?.value === "B"
+            && document.querySelector('[aria-label="Transition length in bars"]')?.value === "16"`), 'chat stages a DJ proposal');
+        assert.equal(await evaluate('window.qaTurns.length'), previousTurns, 'the plan does not call an AI provider');
+        assert.equal(await evaluate(`!!${button('Cancel transition')}`), false, 'chat action cannot schedule playback');
+        await click(button('Hub'));
+    }
+    async function checkGardenAudio(bpm, action) {
+        assert.equal(await evaluate('window.__strudelScheduler__?.started'), true);
+        await click(button('Garden'));
+        const gardenDraft = 'document.getElementById("studio-draft-garden")';
+        const schedulerEntries = await evaluate('window.qaScheduled.length');
+        await click(button('Prepare Garden patch'));
+        const source = await waitFor(() => evaluate(`${gardenDraft}?.value`), 'Garden bass draft');
+        assert.match(source, /note\("c2 ~ c2 ~ g1/);
+        const applied = await evaluate(`${gardenDraft}.closest('section').querySelector('details pre').textContent`);
+        assert.match(applied, /aether_rock_bass/);
+        assert.equal(await evaluate('window.qaScheduled.length'), schedulerEntries, 'preparing a Garden patch schedules nothing');
+        await click(action('garden', 'Audition next bar'));
+        await waitFor(() => evaluate(`window.qaScheduled.length > ${schedulerEntries} && window.qaScheduled.at(-1)?.includes("studioDraftPattern(1)")`), 'Garden patch scheduled through the shared bass interpreter');
+        const auditionEntries = await evaluate('window.qaScheduled.length');
+        const metrics = await record('garden-bass-audition', bpm, ['bass']);
+        assert.ok(metrics.bass.rmsDbfs > -60, 'Garden patch must reach the real Web Audio bass bus');
+        const wav = await readFile(join(output, 'garden-bass-audition-bass.wav'));
+        const frameBytes = wav.readUInt16LE(22) * 2;
+        const sampleRate = wav.readUInt32LE(24);
+        const blockSize = Math.floor(sampleRate / 4);
+        const weights = Array.from({ length: blockSize }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (blockSize - 1)));
+        function powerAt(hz) {
+            const coefficient = 2 * Math.cos(2 * Math.PI * hz / sampleRate);
+            let power = 0;
+            for (let start = 44; start + blockSize * frameBytes <= wav.length; start += blockSize * frameBytes) {
+                let previous = 0;
+                let older = 0;
+                for (let i = 0; i < blockSize; i++) {
+                    const next = wav.readInt16LE(start + i * frameBytes) * weights[i] + coefficient * previous - older;
+                    older = previous;
+                    previous = next;
+                }
+                power += previous ** 2 + older ** 2 - coefficient * previous * older;
+            }
+            return power;
+        }
+        const [lowPeak] = Array.from({ length: 57 }, (_, index) => index + 44).map(hz => [hz, powerAt(hz)]).sort((a, b) => b[1] - a[1])[0];
+        assert.ok(Math.min(Math.abs(lowPeak - 65.4), Math.abs(lowPeak - 49)) < 4, `Expected C2 or G1 in Garden bass, found ${lowPeak} Hz`);
+        console.log(`Garden bass audition: strongest bass peak ${lowPeak} Hz.`);
+        await click(action('garden', 'Return to original'));
+        await waitFor(() => evaluate(`window.qaScheduled.length > ${auditionEntries} && ${action('garden', 'Audition next bar')} != null`), 'returning to the original bass after Garden audition');
+        assert.equal(await evaluate(`${gardenDraft}.closest('section').querySelector('details pre').textContent`), applied, 'audition never overwrites the applied bass');
+        await click(action('garden', 'Discard'));
+        assert.equal(await evaluate('window.__strudelScheduler__?.started'), true, 'discard keeps playback running');
+    }
+    async function checkLivePairing(codeDraft, action) {
+        const panel = `Array.from(document.querySelectorAll('summary')).find(item => item.textContent === 'Connect an IDE locally')`;
+        await click(panel);
+        await click(`Array.from(${panel}.parentElement.querySelectorAll('label')).find(item => item.textContent.includes('Allow the IDE to propose drafts')).querySelector('input')`);
+        await click(`${panel}.parentElement.querySelector('button')`);
+        const code = await waitFor(() => evaluate('document.querySelector(\'[aria-label="IDE pairing code"]\')?.textContent'), 'browser generated a local pairing code');
+        const broker = 'http://127.0.0.1:43761';
+        const redeem = () => fetch(`${broker}/v1/pair/redeem`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+        });
+        const redeemed = await redeem();
+        assert.equal(redeemed.status, 200);
+        const { result: { sessionId, token } } = await redeemed.json();
+        assert.equal((await redeem()).status, 401, 'pair code must be single-use');
+        const call = (suffix, body) => fetch(`${broker}/v1/sessions/${sessionId}/${suffix}`, {
+            method: body ? 'POST' : 'GET',
+            headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            body: body ? JSON.stringify(body) : undefined,
+        });
+        const { result: snapshot } = await (await call('project')).json();
+        const client = new Client({ name: 'local-browser-qa', version: '1.0.0' });
+        const transport = new StdioClientTransport({
+            command: process.execPath, args: ['--import', 'tsx', resolve('tools/studio-mcp.ts'), '--live-session', sessionId, '--write'],
+            env: { STUDIO_PAIRING_TOKEN: token }, stderr: 'ignore',
+        });
+        try {
+            await client.connect(transport);
+            const { tools } = await client.listTools();
+            assert.ok(tools.some(({ name }) => name === 'code_patch'));
+            assert.ok(!tools.some(({ name }) => name === 'code_apply' || name.includes('play')));
+            const live = await client.callTool({ name: 'code_read', arguments: { trackId: 'bass' } });
+            assert.equal(live.structuredContent.result.source, snapshot.tracks.bass);
+            const source = 'note("e1 b1 ~ e1").s("triangle").gain(0.3)';
+            const requestId = 'browser-qa-bass';
+            const proposed = await client.callTool({ name: 'code_patch', arguments: { requestId, trackId: 'bass', source, baseRevision: snapshot.revision } });
+            assert.equal(proposed.structuredContent.result.status, 'pending');
+            await waitFor(async () => {
+                const result = await client.callTool({ name: 'paired_draft_status', arguments: { requestId } });
+                return result.structuredContent.result?.status === 'staged';
+            }, 'browser acknowledged local IDE draft');
+            assert.equal(await evaluate(`${codeDraft}?.value`), source);
+            assert.equal((await (await call('project')).json()).result.revision, snapshot.revision, 'an IDE draft must not auto-apply');
+            await click(action('code', 'Discard'));
+            const plan = await client.callTool({ name: 'garden_plan_patch', arguments: { trackId: 'bass', seed: 'subsoil', depth: 'gentle', branch: 0 } });
+            assert.ok(plan.structuredContent.result.browserApprovalRequired);
+            const gardenRequest = 'browser-qa-garden';
+            const garden = await client.callTool({ name: 'garden_propose_patch', arguments: { plan: plan.structuredContent.result.plan, baseRevision: snapshot.revision, requestId: gardenRequest } });
+            assert.equal(garden.structuredContent.result.status, 'pending');
+            await waitFor(async () => {
+                const result = await client.callTool({ name: 'paired_draft_status', arguments: { requestId: gardenRequest } });
+                return result.structuredContent.result?.status === 'staged';
+            }, 'browser acknowledged the IDE Garden patch');
+            assert.equal(await evaluate(`${codeDraft}?.value`), plan.structuredContent.result.source);
+            const afterGarden = (await (await call('project')).json()).result;
+            assert.equal(afterGarden.revision, snapshot.revision, 'a paired Garden draft must not auto-apply');
+            assert.deepEqual(afterGarden.tracks, snapshot.tracks);
+            await click(action('code', 'Discard'));
+            await click(`Array.from(${panel}.parentElement.querySelectorAll('button')).find(item => item.textContent === 'Disconnect IDE')`);
+            await waitFor(async () => (await call('project')).status === 401, 'revoked IDE token rejected');
+            const denied = await client.callTool({ name: 'code_read', arguments: { trackId: 'bass' } });
+            assert.equal(denied.isError, true);
+        } finally {
+            await client.close();
+        }
+        console.log('Loopback IDE pairing staged both a reviewable code draft and Garden patch, then revoked the client token.');
+    }
     assert.equal((await submit('hi')).type, 'chat');
     if (process.env.AETHER_QA_FAST === '1') await evaluate('window.qaFailSample = true');
     const rock = await submit('rock');
@@ -222,6 +417,11 @@ try {
         await click(button('Retry audio'));
     }
     await waitFor(() => evaluate(`Boolean(window.qaScheduled.at(-1)?.includes('aether_rock_guitar'))`), 'rock scheduling');
+    if (process.env.AETHER_QA_DRAFT_ONLY === '1') {
+        await checkTrackDraft(rock.bpm);
+        console.log(`Shared chat/Code draft audio verified. Capture: ${output}`);
+        process.exitCode = 0;
+    } else {
     const rockMetrics = await record('rock', rock.bpm, ['master', 'drums', 'bass', 'melody']);
     const lastCodeContains = (expression) => evaluate(`Boolean(window.qaScheduled.at(-1)?.includes(${JSON.stringify(expression)}))`);
     await waitFor(() => evaluate(`Boolean(${button('Audition variation')})`), 'AI variation');
@@ -292,6 +492,7 @@ try {
         baselineRockMetrics, baselineElectronicMetrics, listeningRmsDbfs,
     }, null, 2));
     console.log(`${bars}-bar studio captures saved to ${output}`);
+    }
 } finally {
     socket?.close();
     browser.kill();

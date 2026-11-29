@@ -2,10 +2,10 @@ import { isPureChatGreeting } from '../music/musicIntent';
 
 export const TRACK_IDS = ['drums', 'bass', 'melody', 'voice', 'fx'] as const;
 
-export function detectYouTubeURL(prompt: string): string | null {
-    const match = prompt.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:watch\?v=|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
-    return match ? `https://www.youtube.com/watch?v=${match[1]}` : null;
-}
+export const STUDIO_MEDIA_IMPORT_GUIDANCE = 'Streaming links cannot load a DJ deck. Open DJ and import a cleared WAV or MP3 file, or try the included demo tracks.';
+const isMediaLink = (prompt: string) =>
+    /\b(?:youtube\.com|youtu\.be|spotify\.com|soundcloud\.com|mixcloud\.com|vimeo\.com|bandcamp\.com)\//i.test(prompt)
+    || /^https?:\/\/\S+$/i.test(prompt.trim());
 
 export function getMusicGenStem(prompt: string): (typeof TRACK_IDS)[number] {
     if (/bass/i.test(prompt)) return 'bass';
@@ -31,9 +31,9 @@ const isVoiceRequest = (prompt: string) =>
     || /\b(?:robot(?:ic)?|deep|alien|monster|lion|radio|telephone|glitch(?:y)?|whisper|thunder|demon|cartoon|emergency|announcer|broadcast)\s+voice\b/i.test(prompt);
 
 export function classifyAgentRequest(prompt: string) {
+    if (isMediaLink(prompt)) return 'media_link';
     if (isDirectTrackRequest(prompt)) return 'direct_track';
     if (isRawStrudelRequest(prompt)) return 'direct_code';
-    if (detectYouTubeURL(prompt)) return 'youtube';
     if (isMusicGenRequest(prompt)) return 'musicgen';
     if (isVoiceRequest(prompt)) return 'voice';
     if (isPureChatGreeting(prompt) && !/^(?:play|start|stop|resume|pause|faster|slower)[.!?]?$/i.test(prompt.trim())) return 'chat';

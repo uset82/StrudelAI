@@ -6,6 +6,7 @@ import { SSNNEngine, SSNN_LAYERS, SSNN_NEURONS_PER_LAYER, createDefaultSSNNState
 import { SSNNSynthManager } from '../lib/ssnn/dsp';
 import { SSNNAudioAnalyser } from '../lib/ssnn/fft';
 import { loadAllPresets, savePreset } from '../lib/ssnn/presets';
+import { sanitizeIncomingSsnnConfig } from '../lib/ssnn/safeConfig';
 import { Brain, Save, FileAudio, RefreshCw, Square, Play, VolumeX } from 'lucide-react';
 
 interface SSNNSynthesizerProps {
@@ -14,26 +15,21 @@ interface SSNNSynthesizerProps {
     workstationAnalyser?: AnalyserNode | null;
     ssnnState?: SSNNState;
     onStateChange?: (state: Partial<SSNNState>) => void;
+    presetDrafts?: React.ReactNode;
 }
 
-export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ssnnState, onStateChange }: SSNNSynthesizerProps) {
+export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ssnnState, onStateChange, presetDrafts }: SSNNSynthesizerProps) {
     // 1. Core Synthesis State
     const [presets, setPresets] = useState<SSNNPreset[]>([]);
-    const [state, setState] = useState<SSNNState>(() => {
-        const list = loadAllPresets();
-        return {
-            ...list[0].state,
-            // A preset selects a sound; it must not silently start SSNN.
-            isEnabled: false,
-            activePreset: 1,
-            presetName: list[0].name
-        };
-    });
+    const [state, setState] = useState<SSNNState>(() => ssnnState ?? createDefaultSSNNState());
 
 
     const [activeEngineConfig, setActiveEngineConfig] = useState<SSNNEngineType>('pulse');
     const [infoText, setInfoText] = useState<string>('Ready');
     const [isSsnnAudioReady, setIsSsnnAudioReady] = useState(false);
+    const [workstationListen, setWorkstationListen] = useState(false);
+    const [micNotice, setMicNotice] = useState('');
+    const currentWorkstationAnalyser = workstationListen && isPlaying ? workstationAnalyser : null;
 
     // Audio & Neural Engine References
     const engineRef = useRef<SSNNEngine | null>(null);
@@ -41,8 +37,10 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const synthRef = useRef<SSNNSynthManager | null>(null);
     const analyserRef = useRef<SSNNAudioAnalyser | null>(null);
     const audioContextRef = useRef<AudioContext | null>(null);
+    const runGenerationRef = useRef(0);
     const microphoneSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
     const recorderNodeRef = useRef<ScriptProcessorNode | null>(null);
+    const silentMicSinkRef = useRef<GainNode | null>(null);
     const mainOutputGainRef = useRef<GainNode | null>(null);
     const animationFrameRef = useRef<number | null>(null);
     const simulationTimerRef = useRef<number | null>(null);
@@ -50,7 +48,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const spikeCountRef = useRef<HTMLSpanElement | null>(null);
     const neuralInputRef = useRef<HTMLSpanElement | null>(null);
-    const neuralInputLabelRef = useRef('AUTONOMOUS');
+    const neuralInputLabelRef = useRef('OFF');
     const feedbackRecorderRef = useRef<ScriptProcessorNode | null>(null);
     const learningFrameCounterRef = useRef<number>(0);
     const lastAudioTriggerRef = useRef<number>(0);
@@ -67,11 +65,56 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             microphoneSourceRef.current = null;
         }
         if (recorderNodeRef.current) {
+            recorderNodeRef.current.onaudioprocess = null;
             try { recorderNodeRef.current.disconnect(); } catch {}
             recorderNodeRef.current = null;
         }
+        if (silentMicSinkRef.current) {
+            try { silentMicSinkRef.current.disconnect(); } catch {}
+            silentMicSinkRef.current = null;
+        }
         analyserRef.current?.cleanup();
     }, []);
+
+    const stopLoops = useCallback(() => {
+        if (animationFrameRef.current !== null) {
+            cancelAnimationFrame(animationFrameRef.current);
+            animationFrameRef.current = null;
+        }
+        if (simulationTimerRef.current !== null) {
+            window.clearInterval(simulationTimerRef.current);
+            simulationTimerRef.current = null;
+        }
+        const worker = workerRef.current;
+        workerRef.current = null;
+        if (worker) {
+            worker.onmessage = null;
+            worker.postMessage({ type: 'STOP' });
+            worker.terminate();
+        }
+    }, []);
+
+    const releaseAudio = useCallback(() => {
+        runGenerationRef.current += 1;
+        stopLoops();
+        disconnectMicrophone();
+        if (feedbackRecorderRef.current) {
+            feedbackRecorderRef.current.onaudioprocess = null;
+            try { feedbackRecorderRef.current.disconnect(); } catch {}
+            feedbackRecorderRef.current = null;
+        }
+        if (mainOutputGainRef.current) {
+            try { mainOutputGainRef.current.disconnect(); } catch {}
+            mainOutputGainRef.current = null;
+        }
+        const context = audioContextRef.current;
+        audioContextRef.current = null;
+        if (context && context.state !== 'closed') void context.close().catch(() => {});
+        engineRef.current = null;
+        synthRef.current = null;
+        analyserRef.current = null;
+        if (spikeCountRef.current) spikeCountRef.current.textContent = '0';
+    }, [disconnectMicrophone, stopLoops]);
 
     const setNeuralInputLabel = (label: string) => {
         if (neuralInputLabelRef.current === label) return;
@@ -87,16 +130,14 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (mainOutputGainRef.current) {
             const now = audioContextRef.current?.currentTime || 0;
             mainOutputGainRef.current.gain.cancelScheduledValues(now);
-            mainOutputGainRef.current.gain.setTargetAtTime(isPlaying && nextState.isEnabled ? nextState.mgain : 0, now, 0.025);
+            mainOutputGainRef.current.gain.setTargetAtTime(nextState.isEnabled ? nextState.mgain : 0, now, 0.025);
         }
-    }, [isPlaying]);
+    }, []);
 
     const commitState = useCallback((nextState: SSNNState) => {
         syncLiveState(nextState);
         setState(nextState);
-        if (onStateChange) {
-            setTimeout(() => onStateChange(nextState), 0);
-        }
+        onStateChange?.(nextState);
     }, [onStateChange, syncLiveState]);
 
     // Synchronize parent SSNN state updates (such as AI commands)
@@ -119,133 +160,64 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     // 2. Initialize Audio Context and DSP Manager
     const initializeAudio = useCallback(async () => {
         if (audioContextRef.current) return;
+        const liveState = stateRef.current;
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new Ctx();
+        audioContextRef.current = ctx;
 
-        try {
-            const liveState = stateRef.current;
-            const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-            const ctx = new Ctx();
-            audioContextRef.current = ctx;
+        const output = ctx.createGain();
+        output.gain.value = 0;
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -12;
+        limiter.knee.value = 18;
+        limiter.ratio.value = 8;
+        limiter.attack.value = 0.004;
+        limiter.release.value = 0.18;
+        output.connect(limiter);
+        limiter.connect(ctx.destination);
+        mainOutputGainRef.current = output;
 
-            // Output gain
-            const output = ctx.createGain();
-            // Keep the output silent until the SSNN has been explicitly enabled.
-            output.gain.value = 0;
-            const limiter = ctx.createDynamicsCompressor();
-            limiter.threshold.value = -12;
-            limiter.knee.value = 18;
-            limiter.ratio.value = 8;
-            limiter.attack.value = 0.004;
-            limiter.release.value = 0.18;
-            output.connect(limiter);
-            limiter.connect(ctx.destination);
-            mainOutputGainRef.current = output;
+        engineRef.current = new SSNNEngine(liveState);
+        synthRef.current = new SSNNSynthManager(ctx, output, liveState);
+        analyserRef.current = new SSNNAudioAnalyser();
 
-            // Neural engine
-            const engine = new SSNNEngine(liveState);
-            engineRef.current = engine;
-
-            // Synthesis manager
-            const synth = new SSNNSynthManager(ctx, output, liveState);
-            synthRef.current = synth;
-
-            // Audio input analyser
-            const analyser = new SSNNAudioAnalyser();
-            analyserRef.current = analyser;
-
-            // Set up feedback recorder node to continuously record the synth's output into the granular/tape buffer
-            const feedbackRecorder = ctx.createScriptProcessor(2048, 1, 1);
-            feedbackRecorder.onaudioprocess = (e) => {
-                const inputData = e.inputBuffer.getChannelData(0);
-                // Only record feedback when NOT listening to microphone
-                if (synthRef.current && !engineRef.current?.getState().specListen) {
-                    synthRef.current.writeToRecordBuffer(inputData);
-                }
-            };
-            output.connect(feedbackRecorder);
-            // Keep the recorder alive without routing a second copy of the SSNN
-            // mix to the speakers.
-            const silentRecorderSink = ctx.createGain();
-            silentRecorderSink.gain.value = 0;
-            feedbackRecorder.connect(silentRecorderSink);
-            silentRecorderSink.connect(ctx.destination);
-            feedbackRecorderRef.current = feedbackRecorder;
-            setIsSsnnAudioReady(true);
-
-            console.log('[SSNNSynthesizer] Web Audio & LIF Engine successfully initialized.');
-        } catch (e) {
-            console.error('[SSNNSynthesizer] Failed to initialize Web Audio:', e);
-        }
+        // Feed the granular/tape buffer without sending a second copy to the speakers.
+        const feedbackRecorder = ctx.createScriptProcessor(2048, 1, 1);
+        feedbackRecorderRef.current = feedbackRecorder;
+        feedbackRecorder.onaudioprocess = (event) => {
+            if (!engineRef.current?.getState().specListen) synthRef.current?.writeToRecordBuffer(event.inputBuffer.getChannelData(0));
+        };
+        output.connect(feedbackRecorder);
+        const silentRecorderSink = ctx.createGain();
+        silentRecorderSink.gain.value = 0;
+        feedbackRecorder.connect(silentRecorderSink);
+        silentRecorderSink.connect(ctx.destination);
+        if (ctx.state === 'suspended') await ctx.resume();
+        if (audioContextRef.current !== ctx || !stateRef.current.isEnabled) return;
+        if (ctx.state !== 'running') throw new Error('SSNN audio context did not start.');
+        setIsSsnnAudioReady(true);
     }, []);
 
-    // The main transport may only initialize SSNN after the user explicitly
-    // enables it. Merely playing a Strudel track must not start this feature.
+    // The global Stop action releases the same graph as the SSNN button.
     useEffect(() => {
-        if (isPlaying && state.isEnabled) {
-            void initializeAudio().then(() => {
-                if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-                    void audioContextRef.current.resume();
-                }
-            });
+        if (!state.isEnabled) {
+            releaseAudio();
+            setIsSsnnAudioReady(false);
+            setWorkstationListen(false);
         }
-    }, [isPlaying, state.isEnabled, initializeAudio]);
-
-    // Stopping SSNN (or the transport) also suspends its dedicated audio
-    // context, so its ScriptProcessor and DSP graph do not continue working in
-    // the background.
-    useEffect(() => {
-        const ctx = audioContextRef.current;
-        if ((!isPlaying || !state.isEnabled) && ctx?.state === 'running') {
-            void ctx.suspend();
-        }
-    }, [isPlaying, state.isEnabled]);
+    }, [releaseAudio, state.isEnabled]);
+    useEffect(() => { if (!isPlaying) setWorkstationListen(false); }, [isPlaying]);
 
     // Cleanup audio context on unmount
-    useEffect(() => {
-        return () => {
-            if (animationFrameRef.current) {
-                cancelAnimationFrame(animationFrameRef.current);
-            }
-            if (simulationTimerRef.current !== null) {
-                window.clearInterval(simulationTimerRef.current);
-            }
-            if (workerRef.current) {
-                workerRef.current.postMessage({ type: 'STOP' });
-                workerRef.current.terminate();
-                workerRef.current = null;
-            }
-            disconnectMicrophone();
-            if (feedbackRecorderRef.current) {
-                try { feedbackRecorderRef.current.disconnect(); } catch {}
-            }
-            if (audioContextRef.current) {
-                void audioContextRef.current.close();
-            }
-        };
-    }, [disconnectMicrophone]);
+    useEffect(() => releaseAudio, [releaseAudio]);
 
     // 3. Run the LIF matrix in a Worker and keep rendering/audio scheduling on
     // lightweight UI-side loops. The Worker is the real neural source; the
     // /api/agent endpoint only changes its typed state.
     useEffect(() => {
-        const stopLoops = () => {
-            if (animationFrameRef.current) {
-                cancelAnimationFrame(animationFrameRef.current);
-                animationFrameRef.current = null;
-            }
-            if (simulationTimerRef.current !== null) {
-                window.clearInterval(simulationTimerRef.current);
-                simulationTimerRef.current = null;
-            }
-            if (workerRef.current) {
-                workerRef.current.postMessage({ type: 'STOP' });
-                workerRef.current.terminate();
-                workerRef.current = null;
-            }
-        };
-
-        if (!state.isEnabled || !isPlaying || !isSsnnAudioReady || !engineRef.current || !synthRef.current) {
+        if (!state.isEnabled || !isSsnnAudioReady || !engineRef.current || !synthRef.current) {
             stopLoops();
-            setNeuralInputLabel(!state.isEnabled ? 'OFF' : (isPlaying ? 'INITIALIZING' : 'ARMED'));
+            setNeuralInputLabel(state.isEnabled ? 'INITIALIZING' : 'OFF');
             return;
         }
 
@@ -361,8 +333,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             if (liveState.specListen && analyser.getAnalyserNode()) {
                 spectrum = analyser.analyze();
                 source = 'MIC FFT';
-            } else if (workstationAnalyser) {
-                spectrum = analyser.analyzeNode(workstationAnalyser);
+            } else if (currentWorkstationAnalyser) {
+                spectrum = analyser.analyzeNode(currentWorkstationAnalyser);
                 source = 'WORKSTATION FFT';
             }
 
@@ -441,18 +413,19 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         animationFrameRef.current = requestAnimationFrame(renderLoop);
 
         return stopLoops;
-    }, [isPlaying, isSsnnAudioReady, state.isEnabled, state.specListen, state.updateRate, sessionBpm, workstationAnalyser]);
+    }, [currentWorkstationAnalyser, isSsnnAudioReady, state.isEnabled, state.specListen, state.updateRate, sessionBpm, stopLoops]);
     // Handle micro/audio source connection on SpecListen toggles
     useEffect(() => {
         let cancelled = false;
         const toggleMicInput = async () => {
-            if (!state.isEnabled || !state.specListen || !audioContextRef.current || !analyserRef.current) {
+            if (!state.isEnabled || !state.specListen || !isSsnnAudioReady || !audioContextRef.current || !analyserRef.current) {
                 disconnectMicrophone();
                 return;
             }
 
+            let stream: MediaStream | undefined;
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
                 if (cancelled || !stateRef.current.isEnabled || !stateRef.current.specListen) {
                     stream.getTracks().forEach((track) => track.stop());
                     return;
@@ -468,6 +441,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
                 // Set up script recorder node to populate granular/tape loop buffers in real-time
                 const recorderNode = ctx.createScriptProcessor(2048, 1, 1);
+                recorderNodeRef.current = recorderNode;
                 recorderNode.onaudioprocess = (e) => {
                     const inputData = e.inputBuffer.getChannelData(0);
                     if (synthRef.current) {
@@ -475,36 +449,34 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     }
                 };
                 source.connect(recorderNode);
-                recorderNode.connect(ctx.destination);
-                recorderNodeRef.current = recorderNode;
+                const silentMicSink = ctx.createGain();
+                silentMicSinkRef.current = silentMicSink;
+                silentMicSink.gain.value = 0;
+                recorderNode.connect(silentMicSink);
+                silentMicSink.connect(ctx.destination);
 
                 console.log('[SSNNSynthesizer] Microphone source connected for FFT learning & recording.');
             } catch (e) {
+                stream?.getTracks().forEach((track) => track.stop());
+                if (cancelled) return;
+                disconnectMicrophone();
                 console.warn('[SSNNSynthesizer] Microphone access denied or unavailable:', e);
                 commitState({ ...stateRef.current, specListen: false });
+                setMicNotice('Microphone unavailable. SSNN remains autonomous.');
             }
         };
 
         void toggleMicInput();
         return () => {
             cancelled = true;
+            disconnectMicrophone();
         };
     }, [commitState, disconnectMicrophone, isSsnnAudioReady, state.isEnabled, state.specListen]);
-
-    // Sync transport and master volume with a short ramp so stop/start commands
-    // do not leave a resonator ringing or introduce a click.
-    useEffect(() => {
-        if (mainOutputGainRef.current) {
-            const now = audioContextRef.current?.currentTime || 0;
-            mainOutputGainRef.current.gain.cancelScheduledValues(now);
-            mainOutputGainRef.current.gain.setTargetAtTime(isPlaying && state.isEnabled ? state.mgain : 0, now, 0.025);
-        }
-    }, [isPlaying, state.isEnabled, state.mgain]);
 
     // Sync parameters to engine & synth refs
     useEffect(() => {
         syncLiveState(state);
-    }, [state, syncLiveState]);
+    }, [state, syncLiveState, isSsnnAudioReady]);
 
     // 4. Waveform Canvas Drawer
     const drawWaveformCanvas = () => {
@@ -716,37 +688,14 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         }
     };
 
-    // Resumes Web Audio Context if suspended by browser autoplay policies
-    const ensureAudioContextActive = async () => {
-        if (!audioContextRef.current) {
-            await initializeAudio();
-        }
-        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-            await audioContextRef.current.resume();
-            setInfoText('Audio Engine Active');
-            console.log('[SSNNSynthesizer] Web Audio Context resumed successfully.');
-        }
-    };
-
     const stopSsnn = useCallback(() => {
-        const next = { ...stateRef.current, isEnabled: false };
+        const next = { ...stateRef.current, isEnabled: false, specListen: false };
         commitState(next);
-        if (mainOutputGainRef.current) {
-            try {
-                const now = audioContextRef.current?.currentTime || 0;
-                mainOutputGainRef.current.gain.cancelScheduledValues(now);
-                mainOutputGainRef.current.gain.setValueAtTime(0, now);
-            } catch {}
-        }
-        if (workerRef.current) {
-            workerRef.current.postMessage({ type: 'STOP' });
-        }
-        if (audioContextRef.current && audioContextRef.current.state === 'running') {
-            void audioContextRef.current.suspend();
-        }
-        disconnectMicrophone();
+        releaseAudio();
+        setIsSsnnAudioReady(false);
+        setWorkstationListen(false);
         setInfoText('SSNN stopped');
-    }, [commitState, disconnectMicrophone]);
+    }, [commitState, releaseAudio]);
 
     const toggleSsnnRun = async () => {
         if (stateRef.current.isEnabled) {
@@ -754,20 +703,28 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         } else {
             const next = { ...stateRef.current, isEnabled: true };
             commitState(next);
-            if (isPlaying) {
-                await ensureAudioContextActive();
+            const generation = ++runGenerationRef.current;
+            try {
+                await initializeAudio();
+            } catch {
+                if (runGenerationRef.current !== generation || !stateRef.current.isEnabled) return;
+                stopSsnn();
+                setInfoText('Could not start SSNN audio. Select Run SSNN to retry.');
+                return;
             }
-            setInfoText(isPlaying ? 'SSNN running' : 'SSNN armed — start playback to run it');
+            if (runGenerationRef.current === generation && stateRef.current.isEnabled && audioContextRef.current) setInfoText('SSNN running');
         }
     };
 
     // 5. Preset operations
     const applyPreset = (preset: SSNNPreset) => {
         const next = {
-            ...preset.state,
+            ...createDefaultSSNNState(),
+            ...sanitizeIncomingSsnnConfig(preset.state),
             // Presets change the sound configuration, not the user's current
             // decision to run SSNN.
             isEnabled: stateRef.current.isEnabled,
+            specListen: stateRef.current.specListen,
             activePreset: preset.id,
             presetName: preset.name
         };
@@ -780,7 +737,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         const newPreset: SSNNPreset = {
             id: state.activePreset,
             name: customName,
-            state: { ...state, isEnabled: false }
+            state: { ...state, isEnabled: false, specListen: false }
         };
         savePreset(newPreset);
         
@@ -796,7 +753,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         const newPreset: SSNNPreset = {
             id: nextId,
             name: `${state.presetName}_dup`,
-            state: { ...state, isEnabled: false }
+            state: { ...state, isEnabled: false, specListen: false }
         };
         savePreset(newPreset);
         
@@ -889,7 +846,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     return (
         <div className="flex flex-col h-full min-h-0 bg-[#12151b] text-slate-200 select-none overflow-y-scroll studio-scrollbar max-lg:h-auto">
             {/* Header / Info bar */}
-            <header className="flex min-h-[62px] shrink-0 items-center justify-between gap-4 overflow-hidden border-b border-white/5 bg-[#171c24] px-4 py-2.5">
+            <header className="flex min-h-[62px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/5 bg-[#171c24] px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-3">
                     <Brain className="h-5 w-5 shrink-0 text-amber-500" />
                     <div className="min-w-0">
@@ -898,7 +855,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     </div>
                 </div>
                 
-                <div className="flex min-w-0 shrink-0 items-center gap-2 text-xs">
+                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs">
                     {state.isEnabled ? (
                         <button
                             type="button"
@@ -939,16 +896,17 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                         </div>
                     )}
                     <div className="w-[168px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono text-emerald-300 max-lg:hidden">
-                        INPUT: <span ref={neuralInputRef} className="font-bold">AUTONOMOUS</span>
+                        INPUT: <span ref={neuralInputRef} className="font-bold">OFF</span>
                     </div>
-                    <div className="w-[132px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-amber-300">
+                    <div className="w-[132px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-amber-300 max-sm:hidden">
                         Active Spikes: <span ref={spikeCountRef} className="inline-block min-w-[3ch] text-right font-bold">0</span>
                     </div>
-                    <div className="w-[88px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-cyan-300">
+                    <div className="w-[88px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-cyan-300 max-sm:hidden">
                         BPM: <span className="font-bold">{sessionBpm}</span>
                     </div>
                 </div>
             </header>
+            {presetDrafts}
 
             {/* main synthesiser layout split in grid */}
             <main className="grid flex-1 min-h-0 grid-cols-[260px_1fr_210px_340px] divide-x divide-white/5 max-xl:grid-cols-[240px_1fr_300px] max-lg:grid-cols-1 max-lg:divide-y max-lg:divide-x-0">
@@ -963,9 +921,11 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     <div className="flex flex-col gap-1">
                         <button
                             type="button"
-                            onClick={() => handleParameterChange('specListen', !state.specListen)}
-                            onMouseEnter={() => setInfoText('SpecListen: Enable microphone learning. FFT writes incoming audio frequencies into connection weights.')}
-                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold tracking-wide transition-colors ${
+                            disabled={!state.isEnabled || !isSsnnAudioReady}
+                            aria-pressed={state.specListen}
+                            onClick={() => { setMicNotice(''); setWorkstationListen(false); handleParameterChange('specListen', !state.specListen); }}
+                            title="Opt in to microphone FFT learning while SSNN is running."
+                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold tracking-wide transition-colors disabled:opacity-40 ${
                                 state.specListen
                                     ? 'border-amber-500 bg-amber-500/10 text-amber-200'
                                     : 'border-white/10 bg-white/[0.02] text-slate-400 hover:text-white hover:bg-white/[0.04]'
@@ -977,6 +937,12 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                             </span>
                             <span className={`h-2 w-2 rounded-full ${state.specListen ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]' : 'bg-slate-600'}`} />
                         </button>
+                        <button type="button" aria-pressed={workstationListen} disabled={!isPlaying || !state.isEnabled || !isSsnnAudioReady || !workstationAnalyser}
+                            className="rounded-lg border border-white/10 px-3 py-2 text-left text-xs text-slate-200 hover:border-amber-300/50 disabled:opacity-40"
+                            onClick={() => { if (stateRef.current.specListen) handleParameterChange('specListen', false); setWorkstationListen((on) => !on); }}>
+                            Listen to Studio mix{workstationListen ? ' · On' : ''}
+                        </button>
+                        {micNotice && <p role="status" className="text-xs text-amber-200">{micNotice}</p>}
                     </div>
 
                     {/* Left sliders */}

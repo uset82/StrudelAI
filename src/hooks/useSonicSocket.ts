@@ -1,13 +1,22 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
+import { useMixerDraft } from './useMixerDraft';
+import { listStudioScenarios, studioScenarioIdSchema } from '@/lib/studio/scenarios';
 import { io, Socket } from 'socket.io-client';
 import { ClientToServerEvents, ServerToClientEvents, SonicSessionState, InstrumentType } from '@/types/sonic';
 import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode } from '../lib/strudel/engine';
+import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import type { TrackMap } from '@/lib/music/genreTemplates';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
 import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement';
 import { isPureChatGreeting } from '@/lib/music/musicIntent';
-import { isDirectTrackRequest, isRawStrudelRequest } from '@/lib/agent/requestIntent';
+import { classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } from '@/lib/agent/requestIntent';
+import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
+import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
+import { parseStudioChat, proposeLastBassBar } from '@/lib/studio/chatDraft';
+import { parseDjChatProposal } from '@/lib/studio/djChat';
+import type { DjTransitionIntent } from '@/lib/dj/transition';
+import type { StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
 type Variation = { preview: SonicSessionState; candidate: Take; auditioning: boolean };
@@ -135,8 +144,14 @@ function hydrateSonicState(
     };
 }
 
-export function useSonicSocket() {
+export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNNState; receiveSsnn: (settings: unknown) => void }) {
     const [state, setState] = useState<SonicSessionState | null>(null);
+    const [studioProject, setStudioProject] = useState(createStudioProject);
+    const [transitionProposal, setTransitionProposal] = useState<{ id: string; intent: DjTransitionIntent } | null>(null);
+    const studioProjectRef = useRef(studioProject);
+    const studioTracksRef = useRef<Partial<Record<StudioTrack, string>>>({});
+    const [studioAudition, setStudioAudition] = useState<{ state: SonicSessionState; trackId: StudioTrack; source: string } | null>(null);
+    const previousAuditionRef = useRef(false);
     const [isConnected, setIsConnected] = useState(false);
     const [messages, setMessages] = useState<string[]>([]);
     const socketRef = useRef<Socket<ServerToClientEvents, ClientToServerEvents> | null>(null);
@@ -180,6 +195,13 @@ export function useSonicSocket() {
     // Keep stateRef in sync
     useEffect(() => {
         stateRef.current = state;
+        if (!state) return;
+        const tracks = Object.fromEntries(STUDIO_TRACKS.map((id) => [id, state.tracks[id].pattern ?? ''])) as typeof studioProjectRef.current.tracks;
+        const next = reconcileStudioTracks(studioProjectRef.current, tracks);
+        if (next === studioProjectRef.current) return;
+        for (const id of STUDIO_TRACKS) if (studioTracksRef.current[id] !== tracks[id]) delete studioTracksRef.current[id];
+        studioProjectRef.current = next;
+        setStudioProject(next);
     }, [state]);
 
     // Keep currentCodeRef in sync
@@ -283,7 +305,7 @@ export function useSonicSocket() {
 
         socket.on('sonic:state', (newState) => {
             console.log('[SonicSocket] 📡 Received state:', newState);
-            setState(hydrateSonicState(newState, false));
+            setState(hydrateSonicState({ ...newState, ssnn: undefined }, false));
         });
 
         socket.on('sonic:message', (msg) => {
@@ -323,10 +345,12 @@ export function useSonicSocket() {
 
         // Build code for display (but don't trigger re-renders until we need to)
         const displayCode = state.isPlaying ? buildStrudelCode(state) : '// Audio Paused';
-        const hash = JSON.stringify([state.bpm, state.isPlaying, displayCode]);
+        const displayHash = JSON.stringify([state.bpm, state.isPlaying, displayCode]);
+        const audition = state.isPlaying && studioAudition?.state === state ? studioAudition : null;
+        const hash = JSON.stringify([displayHash, audition?.source, audition?.trackId]);
 
-        if (hash !== lastDisplayedRef.current) {
-            lastDisplayedRef.current = hash;
+        if (displayHash !== lastDisplayedRef.current) {
+            lastDisplayedRef.current = displayHash;
             setCurrentCode(displayCode);
         }
 
@@ -336,18 +360,26 @@ export function useSonicSocket() {
             return;
         }
         if (hash === lastAppliedRef.current) return;
+        const transportArmed = state.isPlaying;
 
         // An older scheduling attempt must never acknowledge a newer take.
         let current = true;
-        const atBarBoundary = atBarTransitionRef.current === state;
+        const atBarBoundary = atBarTransitionRef.current === state || Boolean(audition) || previousAuditionRef.current;
         atBarTransitionRef.current = null;
+        previousAuditionRef.current = Boolean(audition);
         lastAppliedRef.current = '';
         setPlaybackError('');
         if (wantsPlayback && !atBarBoundary) setPlaybackStatus('loading');
-        void updateStrudel(state, undefined, atBarBoundary).then(async (playing) => {
+        const auditionState = audition ? { ...state, tracks: {
+            ...state.tracks, [audition.trackId]: { ...state.tracks[audition.trackId], pattern: audition.source },
+        } } : state;
+        const managedTracks = { ...studioTracksRef.current, ...(audition ? { [audition.trackId]: audition.source } : {}) };
+        void updateStrudel(auditionState, undefined, atBarBoundary, managedTracks).then(async (playing) => {
             if (!current) return;
             lastAppliedRef.current = hash;
-            setPlaybackStatus(playing ? 'playing' : 'idle');
+            // A mute/solo edit can make an armed transport silent; keep Stop
+            // available until the musician pauses the transport explicitly.
+            setPlaybackStatus(playing || (transportArmed && !wantsPlayback) ? 'playing' : 'idle');
             const node = await refreshAnalyser();
             if (current) setAnalyser(node);
         }).catch((error: unknown) => {
@@ -356,7 +388,7 @@ export function useSonicSocket() {
             setPlaybackStatus('error');
         });
         return () => { current = false; };
-    }, [state, isAudioReady, playbackRetry]);
+    }, [state, isAudioReady, playbackRetry, studioAudition]);
 
     // Effect 3: analyser loop
     useEffect(() => {
@@ -398,6 +430,15 @@ export function useSonicSocket() {
     const createBaseState = useCallback((prevState: SonicSessionState | null): SonicSessionState => {
         return hydrateSonicState(prevState, true);
     }, []);
+
+    const readMixerState = useCallback(() => stateRef.current ?? hydrateSonicState(null, false), []);
+    const commitMixer = useCallback((next: SonicSessionState, atBarBoundary = true) => {
+        atBarTransitionRef.current = atBarBoundary && next.isPlaying ? next : null;
+        stateRef.current = next;
+        setState(next);
+    }, []);
+    const mixer = useMixerDraft(state, readMixerState, commitMixer);
+    const editMixer = mixer.edit;
 
     const normalizeLocalPattern = useCallback((_trackId: InstrumentType, pattern: string) => {
         const p = pattern.trim();
@@ -483,13 +524,8 @@ export function useSonicSocket() {
             });
         }
 
-        if (incoming.ssnn) {
-            next.ssnn = {
-                ...(baseState.ssnn || incoming.ssnn),
-                ...incoming.ssnn,
-                columns: incoming.ssnn.columns || baseState.ssnn?.columns || [],
-            };
-        }
+        // The browser owns SSNN settings and device permissions separately.
+        next.ssnn = undefined;
         return next;
     }, []);
 
@@ -547,15 +583,197 @@ export function useSonicSocket() {
         setVariation({ ...variation, auditioning: false });
     }, [variation]);
 
-    // ... (existing code)
+    const [studioFeedback, setStudioFeedback] = useState('');
+    const setStudioDraftSource = useCallback((source: string) => {
+        const project = studioProjectRef.current;
+        if (!project.draft) return;
+        // Editing an older draft does not silently rebase it onto newer code.
+        const draft = { ...project.draft, source: source.slice(0, 4096) };
+        const validated = validateStrudelDraft(draft.source);
+        draft.diagnostics = validated.ok ? [] : validated.diagnostics;
+        const next = { ...project, draft };
+        studioProjectRef.current = next;
+        setStudioProject(next);
+        setStudioAudition(null);
+        setStudioFeedback('');
+    }, []);
+    const runStudioCommand = useCallback((id: string, input: unknown) => {
+        const project = studioProjectRef.current;
+        const reply = dispatchStudioCommand(project, id, input);
+        if (!reply.ok) {
+            setStudioFeedback(reply.error.message);
+            return reply;
+        }
+        if (reply.project !== project) {
+            studioProjectRef.current = reply.project;
+            setStudioProject(reply.project);
+        }
+        if (id === 'code_patch' || id === 'code_discard') setStudioAudition(null);
+        if (reply.project.revision !== project.revision) {
+            activeRequestRef.current?.abort();
+            setIsThinking(false);
+            discardVariation();
+            setStudioAudition(null);
+            const base = createBaseState(stateRef.current);
+            const next = { ...base, tracks: { ...base.tracks }, isPlaying: stateRef.current?.isPlaying ?? false };
+            for (const trackId of STUDIO_TRACKS) {
+                const value = reply.project.tracks[trackId];
+                if (value === project.tracks[trackId]) continue;
+                next.tracks[trackId] = { ...base.tracks[trackId], pattern: value };
+                if (value && validateStrudelDraft(value).ok) studioTracksRef.current[trackId] = value;
+                else delete studioTracksRef.current[trackId];
+            }
+            atBarTransitionRef.current = next;
+            stateRef.current = next;
+            setState(next);
+        }
+        return reply;
+    }, [discardVariation, createBaseState]);
+
+    const openStudioDraft = useCallback((trackId: StudioTrack, source?: string) => {
+        const project = studioProjectRef.current;
+        if (source === undefined && project.draft?.trackId === trackId) return true;
+        const reply = runStudioCommand('code_patch', {
+            trackId, source: source ?? (project.tracks[trackId] || 'silence'), baseRevision: project.revision,
+        });
+        if (reply.ok) setStudioFeedback('Draft open. It does not change playback until you audition or apply it.');
+        return reply.ok;
+    }, [runStudioCommand]);
+
+    const stageGardenPatch = useCallback((input: unknown) => {
+        const patch = buildStudioGardenPatch(input);
+        if (!patch.ok) return patch;
+        const project = studioProjectRef.current;
+        if (project.draft) {
+            if (project.draft.trackId === patch.plan.trackId && project.draft.source === patch.source && project.draft.baseRevision === project.revision) return patch;
+            return { ok: false as const, message: 'Apply or discard the open track draft before preparing a different patch.' };
+        }
+        if (!openStudioDraft(patch.plan.trackId, patch.source)) return { ok: false as const, message: 'The Garden patch could not be staged.' };
+        setStudioFeedback('Garden patch prepared. Audition it during playback, or apply without starting playback.');
+        return patch;
+    }, [openStudioDraft]);
+
+    const importStudioDraft = useCallback(async (file: File) => {
+        try {
+            if (file.size > 2_000_000) throw new Error('This project snapshot is too large.');
+            const imported = parseStudioProject(JSON.parse(await file.text()));
+            const current = studioProjectRef.current;
+            if (!imported.draft) throw new Error('No staged draft found. Run code patch in the CLI before importing.');
+            if (imported.draft.baseRevision !== current.revision || STUDIO_TRACKS.some((track) => imported.tracks[track] !== current.tracks[track])) {
+                throw new Error('The snapshot no longer matches this project. Export a fresh snapshot and rebase the draft.');
+            }
+            openStudioDraft(imported.draft.trackId, imported.draft.source);
+        } catch (error) {
+            setStudioFeedback(error instanceof Error && !/\b(?:expected|invalid_type|JSON)\b/i.test(error.message) ? error.message : 'Not a valid Studio snapshot.');
+        }
+    }, [openStudioDraft]);
+
+    const stagePairedDraft = useCallback((command: StudioPairingDraft): StudioPairingAck => {
+        const project = studioProjectRef.current;
+        const reject = (reason: string): StudioPairingAck => ({ requestId: command.requestId, status: 'rejected', reason });
+        if (command.expiresAt <= Date.now()) return reject('Draft expired.');
+        if (command.baseRevision !== project.revision) return reject('The browser revision changed. Read the current project and try again.');
+        if (project.draft) return reject('A draft is already open. Ask the musician to apply or discard it first.');
+        if (!validateStrudelDraft(command.source).ok) return reject('The draft did not pass the browser’s Strudel validation.');
+        if (!openStudioDraft(command.trackId, command.source)) return reject('The browser could not stage this draft.');
+        setStudioFeedback('Draft staged from the paired IDE. Review it before you test, audition, or apply.');
+        return { requestId: command.requestId, status: 'staged' };
+    }, [openStudioDraft]);
+
+    const controlStudioDraft = useCallback((action: 'test' | 'audition' | 'apply' | 'discard' | 'undo' | 'redo') => {
+        const project = studioProjectRef.current;
+        const draft = project.draft;
+        if (action === 'undo' || action === 'redo') {
+            if (runStudioCommand(`code_${action}`, { baseRevision: project.revision }).ok) setStudioFeedback(action === 'undo' ? 'Last edit undone.' : 'Edit restored.');
+        } else if (draft) {
+            if (action === 'test') {
+                const reply = runStudioCommand('code_patch', { trackId: draft.trackId, source: draft.source, baseRevision: project.revision });
+                if (reply.ok) setStudioFeedback(reply.project.draft?.diagnostics.length ? 'Fix the draft diagnostics before applying.' : 'Syntax and limits passed. Audio not tested.');
+            } else if (action === 'audition') {
+                const base = stateRef.current;
+                if (studioAudition && studioAudition.state === base) {
+                    setStudioAudition(null);
+                    setStudioFeedback('Returning to the applied track at the next bar.');
+                    return;
+                }
+                if (draft.baseRevision !== project.revision) { setStudioFeedback('Test this draft to update it to the current revision.'); return; }
+                if (!base?.isPlaying || !isAudioReady || base.useArrangement || base.tracks[draft.trackId].muted ||
+                    (Object.values(base.tracks).some(track => track.solo) && !base.tracks[draft.trackId].solo)) {
+                    setStudioFeedback('Audition needs an audible track in the playing Code mixer. Check mute and solo, or apply without playing.');
+                    return;
+                }
+                const check = validateStrudelDraft(draft.source);
+                if (!check.ok) { setStudioFeedback('Fix the draft before auditioning.'); return; }
+                setStudioAudition({ state: base, trackId: draft.trackId, source: `expr:${check.code}` });
+                setStudioFeedback('Audition queued for the next bar. Apply it or return to the original track.');
+            } else if (action === 'apply' || action === 'discard') {
+                const reply = runStudioCommand(`code_${action}`, action === 'apply'
+                    ? { draftId: draft.id, baseRevision: project.revision } : { draftId: draft.id });
+                if (reply.ok) {
+                    setStudioAudition(null);
+                    setStudioFeedback(action === 'apply' ? 'Draft applied to the track.' : 'Draft discarded.');
+                }
+            }
+        }
+    }, [runStudioCommand, isAudioReady, studioAudition]);
 
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
         if (!trimmed) return;
+        setMessages(prev => [...prev, `You: ${trimmed}`]);
+        const djProposal = parseDjChatProposal(trimmed);
+        if (djProposal) {
+            const result = dispatchStudioCommand(studioProjectRef.current, 'dj_plan_transition', djProposal);
+            if (result.ok) {
+                setTransitionProposal({ id: crypto.randomUUID(), intent: { version: 1, ...djProposal } });
+                const to = djProposal.from === 'A' ? 'B' : 'A';
+                setMessages(prev => [...prev, `Aether: Prepared a ${djProposal.bars}-bar crossfade from Deck ${djProposal.from} to Deck ${to}. Preview it in DJ, then confirm locally. I haven’t started or changed either deck.`]);
+            } else setMessages(prev => [...prev, `Error: ${result.error.message}`]);
+            return;
+        }
+        if (/^(?:\/test(?:\s|$)|test\s+(?:list|run)(?:\s|$))/i.test(trimmed)) {
+            const request = /^(?:\/test\s+(?:run\s+)?|test\s+run\s+)([a-z0-9-]+)$/i.exec(trimmed);
+            const selected = studioScenarioIdSchema.safeParse(request?.[1]?.toLowerCase());
+            const names = listStudioScenarios().map(({ scenarioId }) => scenarioId).join(', ');
+            if (!selected.success) {
+                const hint = /^(?:\/test(?:\s+list)?|test\s+list)$/i.test(trimmed) ? '' : 'Choose a named isolated test. ';
+                setMessages(prev => [...prev, `Aether: ${hint}Isolated tests: ${names}. Run one with /test run <name>.`]);
+                return;
+            }
+            const result = dispatchStudioCommand(studioProjectRef.current, 'test_run', { scenarioId: selected.data, target: 'isolated' });
+            if (!result.ok) { setMessages(prev => [...prev, `Error: ${result.error.message}`]); return; }
+            const { status, checks, diagnostics, audio } = result.result;
+            const notes = [checks, diagnostics].flatMap(items => Array.isArray(items) ? items.filter(item => typeof item === 'string') : []).join('; ');
+            const measured = audio && typeof audio === 'object' && 'status' in audio && audio.status === 'measured';
+            setMessages(prev => [...prev, `Aether: ${selected.data}: ${status === 'passed' ? 'passed' : 'failed'} in an isolated fixture.${notes ? ` ${notes}.` : ''} ${measured ? 'Measured synthetic PCM only. ' : ''}Browser audio was not tested.`]);
+            return;
+        }
+        const requestKind = classifyAgentRequest(trimmed);
+        if (requestKind === 'media_link') {
+            setMessages(prev => [...prev, `Aether: ${STUDIO_MEDIA_IMPORT_GUIDANCE}`]);
+            return;
+        }
+        const studioRequest = parseStudioChat(trimmed);
+        if (studioRequest) {
+            if (studioRequest.type === 'open') {
+                if (openStudioDraft(studioRequest.trackId, studioRequest.source)) {
+                    setMessages(prev => [...prev, `Aether: The ${studioRequest.trackId} draft is open below and in Code. Test, audition or apply it there.`]);
+                }
+            } else {
+                const source = proposeLastBassBar(studioProjectRef.current.tracks.bass);
+                if (source) {
+                    openStudioDraft('bass', source);
+                    setMessages(prev => [...prev, 'Aether: I kept the first three bars of the bass loop and changed only bar four. The draft is ready to audition.']);
+                } else {
+                    openStudioDraft('bass');
+                    setMessages(prev => [...prev, 'Aether: This bass track is empty or already uses a more complex phrase. I opened its code for a specific edit.']);
+                }
+            }
+            return;
+        }
         activeRequestRef.current?.abort();
         discardVariation();
         setIsThinking(false);
-        setMessages(prev => [...prev, `You: ${trimmed}`]);
 
         // Check if it's a direct command (track: pattern or bpm: number)
         // or if it looks like raw Strudel code (s("..."), note(...), etc.)
@@ -567,7 +785,7 @@ export function useSonicSocket() {
         }
 
         // Ensure audio is ready before doing anything
-        if (!isAudioReady && !isPureChatGreeting(trimmed)) {
+        if (!isAudioReady && requestKind !== 'voice' && !isPureChatGreeting(trimmed)) {
             console.log('[SonicSocket] Audio not ready, attempting init...');
             const shouldBlockForAudio = isDirectCommand || isRawCode;
             const audioReadyPromise = ensureAudioReady().catch((err) => {
@@ -657,7 +875,7 @@ export function useSonicSocket() {
                 body: JSON.stringify({
                     prompt: trimmed,
                     currentCode: currentCodeRef.current,
-                    currentState: stateRef.current,
+                    currentState: stateRef.current ? { ...stateRef.current, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
                     generationMode: 'preview',
                     frequencyData: frequencyDataRef.current  // Send frequency analysis to AI
                 }),
@@ -679,10 +897,7 @@ export function useSonicSocket() {
 
             // Handle different response types
             if (data.type === 'voice_command') {
-                if (data.thought) {
-                    setMessages(prev => [...prev, `AI Thought: ${data.thought}`]);
-                }
-                setMessages(prev => [...prev, `System: Voice Lab updated - Preset "${data.command?.voiceStyle || 'custom'}" applied`]);
+                setMessages(prev => [...prev, 'System: Review the proposed settings in Voice Lab. Nothing has been applied or played.']);
                 if (typeof window !== 'undefined') {
                     window.dispatchEvent(new CustomEvent('aether:voice_command', { detail: data.command }));
                 }
@@ -715,21 +930,16 @@ export function useSonicSocket() {
                     }
                 }
             } else if (data.type === 'update_tracks') {
-                if (data.thought) {
+                const ssnnConfig = data.statePatch?.ssnn ?? data.ssnn;
+                const asksForLocalPermission = ssnnConfig?.isEnabled === true || ssnnConfig?.specListen === true;
+                if (asksForLocalPermission) {
+                    setMessages(prev => [...prev, 'Aether: Run SSNN and choose listening in the SSNN workspace. This response cannot turn on the synth or microphone.']);
+                } else if (data.thought) {
                     setMessages(prev => [...prev, `AI Thought: ${data.thought}`]);
                 }
 
-                let nextState = applyAgentTrackUpdate(createBaseState(stateRef.current), data);
-                if (data.ssnn) {
-                    nextState = {
-                        ...nextState,
-                        ssnn: {
-                            ...(nextState.ssnn || {}),
-                            ...data.ssnn
-                        }
-                    };
-                }
-                nextState = applyAgentStatePatch(nextState, data.statePatch);
+                if (ssnnConfig) receiveSsnn(ssnnConfig);
+                const nextState = applyAgentStatePatch(applyAgentTrackUpdate(createBaseState(stateRef.current), data), data.statePatch);
                 console.log('[useSonicSocket] Updated state from tracks:', nextState);
                 setState(nextState);
                 setCurrentCode(buildStrudelCode(nextState));
@@ -737,16 +947,7 @@ export function useSonicSocket() {
                     void requestVariation(trimmed, { bpm: data.bpm, tracks: data.tracks, thought: data.thought }, nextState);
                 }
 
-                // Check if this was a YouTube analysis
-                if (data.youtube) {
-                    setMessages(prev => [...prev, 
-                        `🎵 YouTube Analysis: "${data.youtube.title}" by ${data.youtube.artist}`,
-                        `   BPM: ${data.youtube.bpm} | Key: ${data.youtube.key} ${data.youtube.mode}`,
-                        `System: Generated Strudel patterns from audio analysis!`
-                    ]);
-                } else {
-                    setMessages(prev => [...prev, data.statePatch ? `System: Controls updated successfully` : `System: Tracks updated successfully`]);
-                }
+                setMessages(prev => [...prev, data.statePatch ? 'System: Controls updated successfully' : 'System: Tracks updated successfully']);
 
             } else if (data.type === 'code') {
                 // Show reasoning if available
@@ -833,7 +1034,7 @@ export function useSonicSocket() {
                 setIsThinking(false);
             }
         }
-    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation]);
+    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, readSsnn, receiveSsnn]);
 
     const startSession = useCallback(async () => {
         try {
@@ -861,93 +1062,29 @@ export function useSonicSocket() {
     }, [isAudioReady, playbackStatus, startSession]);
 
     const toggleMute = useCallback((trackId: InstrumentType) => {
-        setState(prev => {
-            if (!prev) return null;
-            const track = prev.tracks[trackId];
-
-            // When manually muting/unmuting, clear all solo states
-            const newTracks = { ...prev.tracks };
-            Object.keys(newTracks).forEach((key) => {
-                const id = key as InstrumentType;
-                newTracks[id] = { ...newTracks[id], solo: false };
-            });
-            newTracks[trackId] = { ...newTracks[trackId], muted: !track.muted };
-
-            return { ...prev, tracks: newTracks };
-        });
-    }, []);
+        editMixer(state => ({ type: 'set_mute', trackId, muted: !state.tracks[trackId].muted }));
+    }, [editMixer]);
 
     const toggleSolo = useCallback((trackId: InstrumentType) => {
-        setState(prev => {
-            if (!prev) return null;
-            const track = prev.tracks[trackId];
-            const wasSolo = track.solo;
-
-            // Toggle solo state and update mute accordingly
-            const newTracks = { ...prev.tracks };
-            Object.keys(newTracks).forEach((key) => {
-                const id = key as InstrumentType;
-                if (wasSolo) {
-                    // Un-solo: restore all tracks to unmuted
-                    newTracks[id] = { ...newTracks[id], solo: false, muted: false };
-                } else {
-                    // Solo: mute all except target, mark target as solo
-                    newTracks[id] = {
-                        ...newTracks[id],
-                        solo: id === trackId,
-                        muted: id !== trackId
-                    };
-                }
-            });
-            return { ...prev, tracks: newTracks };
-        });
-    }, []);
+        editMixer(state => ({ type: 'set_solo', trackId, solo: !state.tracks[trackId].solo }));
+    }, [editMixer]);
 
     const setVolume = useCallback((trackId: InstrumentType, val: number) => {
-        setState(prev => {
-            if (!prev) return null;
-            return {
-                ...prev,
-                tracks: {
-                    ...prev.tracks,
-                    [trackId]: { ...prev.tracks[trackId], volume: val }
-                }
-            };
-        });
-    }, []);
+        editMixer({ type: 'set_gain', trackId, gain: val });
+    }, [editMixer]);
 
     const setTrackFx = useCallback((trackId: InstrumentType, fxType: keyof NonNullable<SonicSessionState['tracks'][InstrumentType]['fx']>, val: number) => {
-        console.log(`[useSonicSocket] setTrackFx: ${trackId} ${fxType} = ${val}`);
-        setState(prev => {
-            if (!prev) return null;
-            const track = prev.tracks[trackId];
-            const currentFx = track.fx || { lpf: 0, reverb: 0, delay: 0, speed: 0.5, pitch: 0.5 };
-
-            return {
-                ...prev,
-                tracks: {
-                    ...prev.tracks,
-                    [trackId]: {
-                        ...track,
-                        fx: { ...currentFx, [fxType]: val }
-                    }
-                }
-            };
-        });
-    }, []);
+        editMixer({ type: 'set_fx', trackId, effect: fxType, value: val });
+    }, [editMixer]);
 
     const setBpm = useCallback((bpm: number) => {
-        setState(prev => {
-            if (!prev) return null;
-            return { ...prev, bpm };
-        });
-    }, []);
+        editMixer({ type: 'set_tempo', bpm });
+    }, [editMixer]);
 
-    const setTrackPattern = useCallback((trackId: InstrumentType, pattern: string) => {
+    const setTrackPattern = useCallback((trackId: InstrumentType, pattern: string, play = false) => {
         discardVariation();
-        // UI-triggered pattern changes should be treated as a user gesture: ensure audio is initialized so
-        // actions like Synplant "Quick Build-Ups / Drops" actually make sound even if the user started in DJ mode.
-        if (!isAudioReady) {
+        // Only the explicitly triggered Garden performance buttons unlock audio.
+        if (play && !isAudioReady) {
             ensureAudioReady().catch((err) => {
                 console.warn('[SonicSocket] Audio init failed (setTrackPattern):', err);
             });
@@ -958,35 +1095,37 @@ export function useSonicSocket() {
             const next: SonicSessionState = {
                 ...base,
                 tracks: { ...base.tracks },
-                isPlaying: true,
+                isPlaying: play || Boolean(prev?.isPlaying),
             };
 
             next.tracks[trackId] = {
                 ...next.tracks[trackId],
                 pattern: normalizeLocalPattern(trackId, pattern),
-                muted: false,
-                solo: false,
+                ...(play ? { muted: false, solo: false } : {}),
             };
 
             return next;
         });
     }, [createBaseState, discardVariation, ensureAudioReady, isAudioReady, normalizeLocalPattern]);
 
-    const setSsnnState = useCallback((ssnnState: Partial<SSNNState>) => {
-        setState(prev => {
-            if (!prev) return null;
-            return {
-                ...prev,
-                ssnn: {
-                    ...(prev.ssnn || {}),
-                    ...ssnnState
-                }
-            } as SonicSessionState;
-        });
+    const logLocalExchange = useCallback((prompt: string, reply: string) => {
+        setMessages((previous) => [...previous, `You: ${prompt}`, `Aether: ${reply}`]);
     }, []);
 
     return {
         state,
+        studioProject,
+        logLocalExchange,
+        stageGardenPatch,
+        transitionProposal,
+        studioFeedback,
+        studioAuditioning: Boolean(studioAudition && studioAudition.state === state),
+        openStudioDraft,
+        setStudioDraftSource,
+        controlStudioDraft,
+        importStudioDraft,
+        stagePairedDraft,
+        mixer,
         isConnected,
         messages,
         sendCommand,
@@ -1011,6 +1150,5 @@ export function useSonicSocket() {
         setTrackFx,
         setBpm,
         setTrackPattern,
-        setSsnnState,
     };
 }

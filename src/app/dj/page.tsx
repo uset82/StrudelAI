@@ -28,7 +28,7 @@ export default function DJPage() {
                 </div>
             </header>
 
-            <DJMixerView bpm={128} />
+            <DJMixerView bpm={128} ownsClock />
         </main>
     );
 }

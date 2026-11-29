@@ -2,14 +2,14 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { SonicSessionState } from '@/types/sonic';
-import { evalStrudelCode, formatStrudelDisplayCode } from '@/lib/strudel/engine';
+import { formatStrudelDisplayCode } from '@/lib/strudel/engine';
 
 interface StrudelCodeViewProps {
     code?: string;
     tracks?: SonicSessionState['tracks'];
     isConnected?: boolean;
     onCodeChange?: (code: string) => void;
-    onRun?: (code: string) => void;
+    onRun?: (code: string) => void | Promise<void>;
 }
 
 function resolveApiBaseUrl() {
@@ -65,7 +65,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
     const [isLoadingCompletion, setIsLoadingCompletion] = useState(false);
     const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
     const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
-    const lastRunRef = useRef<string>('');
+    const [liveCoding, setLiveCoding] = useState(false);
     const lastSyncedPropRef = useRef<string>(formatStrudelDisplayCode(code || '').trim());
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const userEditTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -81,7 +81,6 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                 console.log('[StrudelCodeView] Syncing external code from prop');
                 queueMicrotask(() => {
                     setEditableCode(incoming);
-                    lastRunRef.current = '';
                 });
             }
         }
@@ -98,29 +97,20 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
         resizeTextarea();
     }, [editableCode, resizeTextarea]);
 
-    const isBalanced = (s: string) => {
-        let paren = 0, brace = 0, bracket = 0;
-        let inDouble = false, inSingle = false;
-        for (let i = 0; i < s.length; i++) {
-            const ch = s[i];
-            const prev = s[i - 1];
-            const escaped = prev === '\\';
-            if (!escaped) {
-                if (!inSingle && ch === '"') inDouble = !inDouble;
-                if (!inDouble && ch === "'") inSingle = !inSingle;
-                if (!inSingle && !inDouble) {
-                    if (ch === '(') paren++;
-                    else if (ch === ')') paren--;
-                    else if (ch === '{') brace++;
-                    else if (ch === '}') brace--;
-                    else if (ch === '[') bracket++;
-                    else if (ch === ']') bracket--;
-                    if (paren < 0 || brace < 0 || bracket < 0) return false;
-                }
-            }
+    const runManual = useCallback(async (source: string) => {
+        try {
+            await onRun?.(source);
+            setRunError(null);
+        } catch (error) {
+            setRunError(error instanceof Error ? error.message : 'The studio could not play this code.');
         }
-        return paren === 0 && brace === 0 && bracket === 0 && !inDouble && !inSingle;
-    };
+    }, [onRun]);
+
+    useEffect(() => () => {
+        if (userEditTimeoutRef.current) clearTimeout(userEditTimeoutRef.current);
+        if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
+        if (completionTimeoutRef.current) clearTimeout(completionTimeoutRef.current);
+    }, []);
 
     const handleCodeChange = useCallback((newValue: string, triggerAutoRun = true) => {
         setEditableCode(newValue);
@@ -137,146 +127,13 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
             setIsUserEditing(false);
         }, 1200);
 
-        if (triggerAutoRun) {
+        if (triggerAutoRun && liveCoding) {
             autoRunTimeoutRef.current = setTimeout(() => {
                 console.log('[StrudelCodeView] Auto-running code...');
-                onRun?.(newValue);
+                void runManual(newValue);
             }, 800);
         }
-    }, [onCodeChange, onRun]);
-
-    useEffect(() => {
-        const codeToRun = editableCode.trim();
-        if (!codeToRun) return;
-        let active = true;
-        const fixCommonSyntaxIssues = (code: string): string => {
-            let fixed = code;
-
-            // Strip comments and setcpm before evaluation
-            fixed = fixed.replace(/\/\*[\s\S]*?\*\//g, '');
-            fixed = fixed.replace(/\/\/.*/g, '');
-            fixed = fixed.replace(/setcpm\s*\([^)]*\)\s*;?/gi, '');
-            fixed = fixed.replace(/\bcpm\s*\([^)]*\)\s*;?/gi, '');
-
-            // Remove trailing commas before closing parentheses/brackets
-            fixed = fixed.replace(/,(\s*[\)\]])/g, '$1');
-
-            // Remove duplicate closing braces/brackets. Do not collapse "))":
-            // nested Strudel expressions commonly need adjacent closing parens.
-            fixed = fixed.replace(/\}\}/g, '}');
-            fixed = fixed.replace(/\]\]/g, ']');
-
-            // Fix common mini-notation issues
-            fixed = fixed.replace(/m\("([^"]*)\]"\)/g, (_match, content) => {
-                // Remove trailing ] before closing quote
-                return `m("${content}")`;
-            });
-
-            // Clean leading/trailing semicolons
-            fixed = fixed.replace(/^[\s;,]+/, '').replace(/[\s;,]+$/, '');
-
-            return fixed;
-        };
-
-        const validateSyntax = (code: string): { valid: boolean; error?: string } => {
-            // Declare Strudel globals as function parameters to prevent "undefined" errors
-            const strudelGlobals = 'note, m, s, n, stack, silence, sound, sample, seq, cat, sine, saw, tri, square, pink, noise, cosine, rand, setcpm, cpm';
-            try {
-                const cleaned = code
-                    .replace(/\/\*[\s\S]*?\*\//g, '')
-                    .replace(/\/\/.*/g, '')
-                    .replace(/setcpm\s*\([^)]*\)\s*;?/gi, '')
-                    .replace(/\bcpm\s*\([^)]*\)\s*;?/gi, '')
-                    .replace(/^[\s;,]+/, '')
-                    .replace(/[\s;,]+$/, '');
-
-                if (!cleaned) return { valid: true };
-
-                // Wrap code as return expression with Strudel globals defined
-                new Function(strudelGlobals, `return (${cleaned})`);
-                return { valid: true };
-            } catch (err) {
-                const message = err instanceof Error ? err.message : String(err);
-                // Ignore "is not defined" errors - those are just undefined Strudel functions we didn't list
-                if (message.includes('is not defined')) {
-                    return { valid: true };
-                }
-                return { valid: false, error: message };
-            }
-        };
-
-        const buildEvalCode = (src: string) => {
-            const t = src.trim();
-            if (!t) return 's("~")';
-
-            // If it's already an IIFE with a return statement (engine-generated), use as-is
-            if (t.startsWith('(() =>') && t.includes('return')) {
-                return t;
-            }
-
-            // Otherwise, assume it's a valid Strudel expression and return directly
-            // This handles: s("bd"), stack(...), note(...), etc.
-            return t;
-        };
-
-        const timer = setTimeout(async () => {
-            if (!active) return;
-            if (lastRunRef.current === codeToRun) return;
-            if (!isBalanced(codeToRun)) return;
-
-            // Skip evaluation of engine-generated IIFEs (they're already evaluated by updateStrudel)
-            if (codeToRun.startsWith('(() =>') && codeToRun.includes('return pattern.analyze(1)')) {
-                lastRunRef.current = codeToRun;
-                setRunError(null);
-                return;
-            }
-            // Build and fix code before evaluation
-            let codeToEval = buildEvalCode(codeToRun);
-
-            // Try to fix common syntax issues
-            const fixedCode = fixCommonSyntaxIssues(codeToEval);
-            codeToEval = fixedCode;
-
-            // Validate syntax before evaluation
-            const validation = validateSyntax(codeToEval);
-
-            if (!validation.valid) {
-                console.warn('[StrudelCodeView] Syntax validation failed:', validation.error);
-                setRunError(`Syntax error: ${validation.error}`);
-                return;
-            }
-
-            try {
-                console.log('[StrudelCodeView] Evaluating code:', codeToRun.slice(0, 100));
-                await evalStrudelCode(codeToEval);
-                lastRunRef.current = codeToRun;
-                setRunError(null);
-                console.log('[StrudelCodeView] Code evaluation successful');
-            } catch (err) {
-                console.error('[StrudelCodeView] Code evaluation error:', err);
-                console.error('[StrudelCodeView] Failed code:', codeToEval.slice(0, 200));
-
-                // Extract meaningful error message
-                let errorMsg = 'Unknown error';
-                if (err instanceof Error && err.message) {
-                    errorMsg = err.message;
-                } else if (typeof err === 'string') {
-                    errorMsg = err;
-                } else if (err && typeof (err as { toString: () => string }).toString === 'function') {
-                    errorMsg = (err as { toString: () => string }).toString();
-                }
-
-                // Clean up error message
-                errorMsg = errorMsg.replace(/^Error:\s*/i, '');
-
-                setRunError(`${errorMsg}`);
-            }
-        }, 500);
-        return () => {
-            active = false;
-            clearTimeout(timer);
-        };
-    }, [editableCode]);
+    }, [onCodeChange, runManual, liveCoding]);
 
     // Fetch AI completion
     const fetchCompletion = useCallback(async (text: string, cursorPos: number) => {
@@ -377,7 +234,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
         try {
             const text = await navigator.clipboard.readText();
             if (text) {
-                handleCodeChange(text, true);
+                handleCodeChange(text, false);
                 setPasteFeedback('Pasted!');
                 setTimeout(() => setPasteFeedback(null), 2000);
                 if (textareaRef.current) {
@@ -395,10 +252,9 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
 
     const replaceWorkspaceCode = useCallback(() => {
         const next = formatStrudelDisplayCode(code || editableCode || '');
-        handleCodeChange(next, true);
+        handleCodeChange(next, false);
         setIsUserEditing(false);
         setSuggestion('');
-        lastRunRef.current = '';
         console.log('[StrudelCodeView] Replaced workspace code from latest generated code');
     }, [code, editableCode, handleCodeChange]);
 
@@ -420,6 +276,14 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                 <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#121417] px-3">
                     <span className="text-xs text-[#8a94a6]">javascript</span>
                     <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#4b5563]">
+                        <label className="flex items-center gap-1 text-slate-400">
+                            <input type="checkbox" checked={liveCoding} onChange={(event) => {
+                                if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
+                                setLiveCoding(event.target.checked);
+                            }} />
+                            Live typing
+                        </label>
+                        <button type="button" className="rounded border border-cyan-300/30 px-1.5 py-0.5 text-cyan-100" onClick={() => void runManual(editableCode)}>Run mix</button>
                         {isLoadingCompletion && (
                             <>
                                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-lime-300" />
@@ -528,7 +392,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                                     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                                         e.preventDefault();
                                         console.log('[StrudelCodeView] Manual run triggered');
-                                        onRun?.(editableCode);
+                                        void runManual(editableCode);
                                         return;
                                     }
 
@@ -539,7 +403,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                                         if (suggestion) {
                                             // Accept AI suggestion
                                             const newValue = editableCode + suggestion;
-                                            handleCodeChange(newValue, true);
+                                            handleCodeChange(newValue, false);
 
                                             // Move cursor to end
                                             setTimeout(() => {

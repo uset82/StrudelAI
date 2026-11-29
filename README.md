@@ -45,13 +45,13 @@ Professional dual-deck DJ interface with:
 - **Filter Knob:** Resonant filter sweep for DJ transitions
 - **Crossfader:** Smooth mixing between decks
 - **Pad Performance:** 8 pads per deck with FX (Reverb, Echo, Roll, Filter)
-- **Track Library:** Built-in Techno and Acid presets
-- **Audio Upload:** Load your own audio files with BPM detection
-- **Beatgrid Import:** Sync BPM and downbeat across decks
+- **Track Library:** Built-in patterns and two CC0 demo recordings
+- **Audio Import:** Decode cleared local files and see their waveform and peak level
+- **Beatgrid Import:** Supply BPM and downbeat for tracks that do not have a verified grid
 
-### 🎬 YouTube-to-Strudel
-- Paste a YouTube link and get playable Strudel code that approximates the song
-- Automatic BPM, key, drum, bass, and melody detection
+### Track drafts and IDE tools
+- Edit, test, audition and undo Strudel track changes in chat or Code.
+- Discover and run the same track-edit commands with a local CLI or MCP host, then import the staged change for approval in the browser. See the [IDE and chat guide](docs/STUDIO_IDE_GUIDE.md).
 
 ### 🧠 MusicGen Integration
 - Generate real AI audio samples using Facebook's MusicGen model
@@ -76,7 +76,7 @@ npm install
 Create a `.env.local` file:
 
 ```env
-# Required
+# Optional: cloud model access; local track drafting and tests do not need this
 OPENROUTER_API_KEY=your_openrouter_api_key_here
 
 # Optional
@@ -116,7 +116,7 @@ The app has multiple views accessible from the navigation:
 
 ### DJ Mixer Workflow
 
-1. Load tracks to Deck A and Deck B
+1. Load the included CC0 demo recordings or import audio files you have permission to mix. YouTube and other streaming links are not supported deck sources; the Studio does not use a video player, API, or converter to load them.
 2. Use EQ and filter to shape each deck
 3. Use the crossfader to mix between decks
 4. Trigger pads for live effects and sounds
@@ -143,31 +143,15 @@ The app has multiple views accessible from the navigation:
 
 ---
 
-## 🎬 YouTube-to-Strudel Setup (Optional)
+## Local IDE tools and tests
 
-### Requirements
-
-1. **Python 3.10+** with pip
-2. **FFmpeg** (for audio conversion)
-
-### Installation
-
-```bash
-# Install FFmpeg (Windows)
-winget install Gyan.FFmpeg
-
-# Or on macOS
-brew install ffmpeg
-
-# Install Python dependencies
-pip install yt-dlp librosa flask flask-cors numpy scipy
+```sh
+npm run --silent studio -- tools list
+npm run --silent studio -- test run bass-edit-undo
+npm run test:studio-cli
 ```
 
-### Running the YouTube Server
-
-```bash
-python tools/youtube_to_strudel.py --server
-```
+Use the [IDE and chat guide](docs/STUDIO_IDE_GUIDE.md) for the browser snapshot round trip and local MCP configuration. The [Studio agent and DJ task plan](docs/STUDIO_AGENT_AND_DJ_TASK_PLAN.md) tracks the larger rollout.
 
 ---
 
@@ -228,11 +212,6 @@ python tools/musicgen_server.py
 ### Validation & Guardrails
 - **StrudelCodeAudioValidationAgent** - Multi-skill validation pipeline verifying syntax, scale alignment (target key), instrument intent (valid sample aliases vs. request), sample index limits, and expected vs. analyzed frequency energy (kick, snare, hi-hat).
 
-### Analysis Tools (Python)
-- **librosa** - Audio analysis library
-- **yt-dlp** - YouTube downloader
-- **FFmpeg** - Audio conversion
-
 ---
 
 ## 📁 Project Structure
@@ -242,7 +221,7 @@ StrudelAI/
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── agent/route.ts    # AI music generation + YouTube
+│   │   │   ├── agent/route.ts    # AI music generation
 │   │   │   └── complete/route.ts # Code autocomplete
 │   │   ├── page.tsx              # Main app entry
 │   │   └── globals.css           # Global styles
@@ -259,6 +238,7 @@ StrudelAI/
 │   │   └── useSonicSocket.ts     # WebSocket + state management
 │   ├── lib/
 │   │   ├── strudel/engine.ts     # Audio engine with layer system
+│   │   ├── studio/              # Validated drafts and shared studio commands
 │   │   ├── synplant/genome.ts    # Genetic sound algorithms
 │   │   ├── dj/audio-deck.ts      # DJ deck audio processing
 │   │   ├── gemini/client.ts      # Gemini AI client
@@ -267,7 +247,8 @@ StrudelAI/
 │   └── types/
 │       └── sonic.ts              # TypeScript interfaces
 ├── tools/
-│   ├── youtube_to_strudel.py     # YouTube audio analyzer
+│   ├── studio-cli.ts             # Local JSON command and test runner
+│   ├── studio-mcp.ts             # Local stdio MCP server
 │   ├── musicgen_server.py        # AI audio generation server
 │   └── musicgen_batch.py         # Batch audio generation
 ├── server.ts                     # Custom Socket.IO server
@@ -284,16 +265,9 @@ StrudelAI/
 2. Make sure your browser allows audio autoplay
 3. Check browser console for errors
 
-### "YouTube server not running"
-```bash
-python tools/youtube_to_strudel.py --server
-```
+### "Snapshot no longer matches this project"
 
-### "FFmpeg not found"
-```bash
-# Windows - refresh PATH after installing FFmpeg:
-$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-```
+Export a fresh snapshot in Code, check its revision, and stage the IDE draft again. The import leaves newer edits untouched.
 
 ### "Rate limited"
 - API rate limits apply. Wait a moment and try again.

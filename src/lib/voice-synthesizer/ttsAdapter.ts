@@ -46,26 +46,23 @@ export class BrowserTTSAdapter {
 
         this.cancel();
 
-        const utterance = new SpeechSynthesisUtterance(text);
-        this.currentUtterance = utterance;
-
         // Map VoiceStyle to Web Speech API parameters
         const options = this.mapStyleToUtteranceOptions(style);
-        
+        const voices = this.getVoices().filter(voice => voice.localService);
+        if (!voices.length) {
+            onError?.(new Error('No on-device speech voice is available. Install a local system voice or import an audio clip.'));
+            return;
+        }
+        const utterance = new SpeechSynthesisUtterance(text);
+        this.currentUtterance = utterance;
         utterance.pitch = options.pitch ?? 1.0;
         utterance.rate = options.rate ?? 1.0;
         utterance.lang = options.lang ?? 'en-US';
 
-        const voices = this.getVoices();
-        if (options.voiceName) {
-            const voice = voices.find(v => v.name.toLowerCase().includes(options.voiceName!.toLowerCase()));
-            if (voice) utterance.voice = voice;
-        } else {
-            // Default to an English voice if language is en-US
-            const defaultVoice = voices.find(v => v.lang.startsWith('en') && v.default) || 
-                                 voices.find(v => v.lang.startsWith('en'));
-            if (defaultVoice) utterance.voice = defaultVoice;
-        }
+        const preferredName = options.voiceName?.toLowerCase();
+        utterance.voice = (preferredName ? voices.find(v => v.name.toLowerCase().includes(preferredName)) : undefined)
+            ?? voices.find(v => v.default && v.lang.startsWith('en')) ?? voices.find(v => v.lang.startsWith('en')) ?? voices[0];
+        utterance.lang = utterance.voice.lang;
 
         utterance.onstart = () => onStart?.();
         utterance.onend = () => {
@@ -86,7 +83,7 @@ export class BrowserTTSAdapter {
     }
 
     public cancel(): void {
-        if (this.synth) {
+        if (this.synth && this.currentUtterance) {
             this.synth.cancel();
             this.currentUtterance = null;
         }

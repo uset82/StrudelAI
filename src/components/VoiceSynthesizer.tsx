@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -6,35 +5,33 @@ import {
     Mic, Play, Pause, Square, Download, Send, 
     Trash2, Sparkles, RefreshCw, Volume2, Upload 
 } from 'lucide-react';
-import { VoiceClip, VoiceStyle, VoiceEffectSettings, AmbienceType, DEFAULT_EFFECT_SETTINGS } from '../lib/voice-synthesizer/types';
-import { voicePresets, getPresetById } from '../lib/voice-synthesizer/presets';
+import { VoiceClip, VoiceStyle, VoiceEffectSettings, AmbienceType } from '../lib/voice-synthesizer/types';
+import { voicePresets } from '../lib/voice-synthesizer/presets';
 import { ttsAdapter } from '../lib/voice-synthesizer/ttsAdapter';
 import { checkVoiceSafety } from '../lib/voice-synthesizer/safety';
-import { voiceEffectsManager } from '../lib/voice-synthesizer/effectsChain';
 import { voiceAmbienceManager } from '../lib/voice-synthesizer/ambience';
-import { renderProcessedAudio, downloadBlob } from '../lib/voice-synthesizer/audioExport';
+import { decodeVoiceClip, renderProcessedAudio, renderVoiceBuffer, downloadBlob, VOICE_FILE_LIMIT, VOICE_SECONDS_LIMIT } from '../lib/voice-synthesizer/audioExport';
 
-// We import registerSound dynamically when sending to workspace
-let registerSoundFn: any = null;
-if (typeof window !== 'undefined') {
-    import('superdough').then(m => {
-        registerSoundFn = m.registerSound;
-    }).catch(err => {
-        console.warn('[VoiceSynthesizer] Failed to load superdough registerSound:', err);
-    });
-}
+type Props = {
+    active: boolean;
+    presetId: VoiceStyle;
+    effects: VoiceEffectSettings;
+    onChoosePreset: (id: VoiceStyle) => void;
+    onChangeEffect: (param: keyof VoiceEffectSettings, value: number) => void;
+    textSuggestion?: { text: string } | null;
+    presetDrafts: React.ReactNode;
+};
 
-export function VoiceSynthesizer() {
+export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, onChoosePreset, onChangeEffect, textSuggestion, presetDrafts }: Props) {
     const [clips, setClips] = useState<VoiceClip[]>([]);
     const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
     const [text, setText] = useState('');
-    const [selectedPresetId, setSelectedPresetId] = useState<VoiceStyle>('neutral');
-    const [effects, setEffects] = useState<VoiceEffectSettings>({ ...DEFAULT_EFFECT_SETTINGS });
     const [activeAmbience, setActiveAmbience] = useState<AmbienceType>('none');
     const [ambienceVol, setAmbienceVol] = useState(0.15);
 
     // Audio & Recording state
     const [isRecording, setIsRecording] = useState(false);
+    const [isRequestingMic, setIsRequestingMic] = useState(false);
     const [recordingTime, setRecordingTime] = useState(0);
     const [isPlayingProcessed, setIsPlayingProcessed] = useState(false);
     const [isPlayingClean, setIsPlayingClean] = useState(false);
@@ -48,132 +45,186 @@ export function VoiceSynthesizer() {
 
     // Refs
     const waveContainerRef = useRef<HTMLDivElement | null>(null);
-    const wavesurferRef = useRef<any>(null);
+    const wavesurferRef = useRef<import('wavesurfer.js').default | null>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const mediaStreamRef = useRef<MediaStream | null>(null);
     const audioChunksRef = useRef<Blob[]>([]);
-    const recordingTimerRef = useRef<any>(null);
-    const playheadIntervalRef = useRef<any>(null);
+    const recordingTimerRef = useRef<number | null>(null);
+    const previewContext = useRef<AudioContext | null>(null);
+    const previewSource = useRef<AudioBufferSourceNode | null>(null);
+    const viewGeneration = useRef(0);
+    const fileGeneration = useRef(0);
+    const noticeTimer = useRef<number | null>(null);
+    const clipUrls = useRef(new Set<string>());
+    const registered = useRef(new Map<string, string>());
+    const exportBusy = useRef(false);
 
     const selectedClip = clips.find(c => c.id === selectedClipId) || null;
 
     // ── WaveSurfer.js Initialization ──────────────────────────────────────────
-    const initWaveSurfer = useCallback(async () => {
-        if (!waveContainerRef.current || typeof window === 'undefined') return;
+    const releasePreview = useCallback(() => {
+        const source = previewSource.current;
+        const context = previewContext.current;
+        previewSource.current = null;
+        previewContext.current = null;
+        if (source) { source.onended = null; try { source.stop(); } catch {} source.disconnect(); }
+        if (context && context.state !== 'closed') void context.close().catch(() => {});
+    }, []);
 
-        const WaveSurfer = (await import('wavesurfer.js')).default;
-        
-        // Destroy existing
-        if (wavesurferRef.current) {
-            wavesurferRef.current.destroy();
+    const releaseRecorder = useCallback(() => {
+        const recorder = mediaRecorderRef.current;
+        mediaRecorderRef.current = null;
+        if (recorder) {
+            recorder.ondataavailable = null;
+            recorder.onstop = null;
+            if (recorder.state !== 'inactive') recorder.stop();
         }
-
-        const ws = WaveSurfer.create({
-            container: waveContainerRef.current,
-            waveColor: 'rgba(34, 211, 238, 0.25)', // Cyan tint
-            progressColor: 'rgba(34, 211, 238, 0.85)',
-            cursorColor: '#22d3ee',
-            height: 100,
-            barWidth: 2,
-            barGap: 3,
-            normalize: true,
-            backend: 'WebAudio'
-        });
-
-        ws.on('ready', () => {
-            setErrorMsg(null);
-        });
-
-        ws.on('finish', () => {
-            setIsPlayingClean(false);
-        });
-
-        wavesurferRef.current = ws;
+        mediaStreamRef.current?.getTracks().forEach(track => track.stop());
+        mediaStreamRef.current = null;
+        if (recordingTimerRef.current !== null) window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+        audioChunksRef.current = [];
     }, []);
 
     useEffect(() => {
-        initWaveSurfer();
+        if (!active) return;
         return () => {
-            if (wavesurferRef.current) {
-                wavesurferRef.current.destroy();
-            }
-            if (playheadIntervalRef.current) {
-                clearInterval(playheadIntervalRef.current);
-            }
-            voiceEffectsManager.stop();
+            viewGeneration.current += 1;
+            fileGeneration.current += 1;
+            releaseRecorder();
+            releasePreview();
+            if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+            ttsAdapter.cancel();
             voiceAmbienceManager.stop();
+            setIsRequestingMic(false);
+            setIsRecording(false);
+            setIsPlayingClean(false);
+            setIsPlayingProcessed(false);
+            setIsGeneratingTTS(false);
+            setIsTtsPlaying(false);
+            setIsRenderingExport(false);
+            exportBusy.current = false;
+            setActiveAmbience('none');
+            setSuccessMsg(null);
         };
-    }, [initWaveSurfer]);
+    }, [active, releasePreview, releaseRecorder]);
 
-    // Load active clip URL into WaveSurfer
     useEffect(() => {
-        if (wavesurferRef.current && selectedClip) {
-            wavesurferRef.current.load(selectedClip.url);
-            // Load in Tone.js player as well
-            voiceEffectsManager.loadClip(selectedClip.url).catch(err => {
-                console.error('[VoiceSynthesizer] Tone.js load error:', err);
+        const urls = clipUrls.current;
+        const samples = registered.current;
+        return () => {
+            for (const url of urls) URL.revokeObjectURL(url);
+            for (const url of samples.values()) URL.revokeObjectURL(url);
+            urls.clear(); samples.clear();
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!active || !selectedClip) return;
+        let cancelled = false;
+        let instance: import('wavesurfer.js').default | undefined;
+        void import('wavesurfer.js').then(({ default: WaveSurfer }) => {
+            if (cancelled || !waveContainerRef.current) return;
+            const ws = WaveSurfer.create({
+                container: waveContainerRef.current,
+                waveColor: 'rgba(34, 211, 238, 0.25)',
+                progressColor: 'rgba(34, 211, 238, 0.85)',
+                cursorColor: '#22d3ee',
+                height: 100,
+                barWidth: 2,
+                barGap: 3,
+                normalize: true,
             });
-        }
-    }, [selectedClip]);
+            instance = ws;
+            wavesurferRef.current = ws;
+            ws.on('finish', () => setIsPlayingClean(false));
+            return ws.load(selectedClip.url);
+        }).catch(() => { if (!cancelled) setErrorMsg('Unable to display this clip’s waveform.'); });
+        return () => {
+            cancelled = true;
+            if (wavesurferRef.current === instance) wavesurferRef.current = null;
+            instance?.destroy();
+            releasePreview();
+            setIsPlayingClean(false);
+            setIsPlayingProcessed(false);
+        };
+    }, [active, releasePreview, selectedClip]);
 
     // ── Safety & Feedback Timing ──────────────────────────────────────────────
     const showSuccess = (msg: string) => {
         setSuccessMsg(msg);
-        setTimeout(() => setSuccessMsg(null), 4000);
+        if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
+        noticeTimer.current = window.setTimeout(() => setSuccessMsg(null), 4000);
+    };
+
+    const addLocalClip = async (blob: Blob, source: 'recorded' | 'imported', name: string, generation: number) => {
+        const selection = ++fileGeneration.current;
+        try {
+            const audio = await decodeVoiceClip(blob);
+            if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
+            if (clipUrls.current.size >= 12) { setErrorMsg('Remove a clip before importing more than 12.'); return; }
+            const url = URL.createObjectURL(blob);
+            clipUrls.current.add(url);
+            const clip = { id: crypto.randomUUID(), name, source, blob, url, duration: audio.duration, createdAt: Date.now() };
+            setClips(previous => [clip, ...previous]);
+            setSelectedClipId(clip.id);
+            showSuccess(source === 'imported' ? 'Audio imported locally.' : 'Voice clip recorded locally.');
+        } catch (error) {
+            if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
+            setErrorMsg(error instanceof DOMException ? 'Could not decode audio. Import a mono or stereo WAV or MP3.' : error instanceof Error ? error.message : 'Could not import this audio.');
+        }
     };
 
     // ── Microphone Recording ──────────────────────────────────────────────────
     const startRecording = async () => {
+        if (isRequestingMic || mediaRecorderRef.current) return;
+        const generation = viewGeneration.current;
         setErrorMsg(null);
+        setIsRequestingMic(true);
         audioChunksRef.current = [];
         setRecordingTime(0);
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const recorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+            if (generation !== viewGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }
+            mediaStreamRef.current = stream;
+            const recorder = new MediaRecorder(stream);
+            let size = 0;
             
             recorder.ondataavailable = (e) => {
                 if (e.data && e.data.size > 0) {
-                    audioChunksRef.current.push(e.data);
+                    size += e.data.size;
+                    if (size <= VOICE_FILE_LIMIT) audioChunksRef.current.push(e.data);
+                    else if (recorder.state !== 'inactive') recorder.stop();
                 }
             };
 
             recorder.onstop = () => {
-                const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-                const audioUrl = URL.createObjectURL(audioBlob);
-
-                // Get audio duration
-                const tempAudio = new Audio(audioUrl);
-                tempAudio.addEventListener('loadedmetadata', () => {
-                    const newClip: VoiceClip = {
-                        id: `recorded_${Date.now()}`,
-                        name: `recorded_voice_${clips.length + 1}`,
-                        source: 'recorded',
-                        blob: audioBlob,
-                        url: audioUrl,
-                        duration: tempAudio.duration || recordingTime,
-                        createdAt: Date.now()
-                    };
-
-                    setClips(prev => [newClip, ...prev]);
-                    setSelectedClipId(newClip.id);
-                    showSuccess('Voice clip recorded successfully.');
-                });
-
-                // Stop all tracks in stream
-                stream.getTracks().forEach(t => t.stop());
+                const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType });
+                releaseRecorder();
+                if (generation !== viewGeneration.current) return;
+                setIsRecording(false);
+                if (size > VOICE_FILE_LIMIT) { setErrorMsg('Recording exceeded 12 MiB. Record a shorter clip.'); return; }
+                void addLocalClip(audioBlob, 'recorded', `recorded_voice_${clips.length + 1}`, generation);
             };
 
             mediaRecorderRef.current = recorder;
             recorder.start(250); // Get chunks every 250ms
             setIsRecording(true);
 
-            recordingTimerRef.current = setInterval(() => {
-                setRecordingTime(t => t + 1);
+            const started = performance.now();
+            recordingTimerRef.current = window.setInterval(() => {
+                const seconds = Math.floor((performance.now() - started) / 1000);
+                setRecordingTime(seconds);
+                if (seconds >= VOICE_SECONDS_LIMIT - 1 && recorder.state === 'recording') recorder.stop();
             }, 1000);
 
-        } catch (err) {
-            console.error('[VoiceSynthesizer] Recording permission denied:', err);
-            setErrorMsg('Microphone access denied or unavailable. Please check settings.');
+        } catch {
+            if (generation !== viewGeneration.current) return;
+            releaseRecorder();
+            setErrorMsg('Microphone access denied or unavailable. You can still import a local audio file.');
+        } finally {
+            if (generation === viewGeneration.current) setIsRequestingMic(false);
         }
     };
 
@@ -190,27 +241,12 @@ export function VoiceSynthesizer() {
 
     // ── File Import ───────────────────────────────────────────────────────────
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = '';
         if (!file) return;
-
-        const audioUrl = URL.createObjectURL(file);
-        const tempAudio = new Audio(audioUrl);
-        
-        tempAudio.addEventListener('loadedmetadata', () => {
-            const newClip: VoiceClip = {
-                id: `imported_${Date.now()}`,
-                name: file.name.split('.')[0].toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-                source: 'imported',
-                blob: file,
-                url: audioUrl,
-                duration: tempAudio.duration,
-                createdAt: Date.now()
-            };
-
-            setClips(prev => [newClip, ...prev]);
-            setSelectedClipId(newClip.id);
-            showSuccess(`Audio file "${file.name}" imported successfully.`);
-        });
+        setErrorMsg(null);
+        const name = file.name.replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 80) || 'voice_clip';
+        void addLocalClip(file, 'imported', name, viewGeneration.current);
     };
 
     // ── TTS Web Speech ────────────────────────────────────────────────────────
@@ -255,9 +291,9 @@ export function VoiceSynthesizer() {
         setIsGeneratingTTS(false);
     };
 
-    // ── Tone.js Processed Playback ────────────────────────────────────────────
-    const playProcessed = () => {
-        if (!selectedClip) return;
+    // ── Processed Playback ────────────────────────────────────────────────────
+    const playProcessed = async () => {
+        if (!selectedClip?.blob || previewContext.current) return;
         
         // Stop clean playback if running
         if (isPlayingClean && wavesurferRef.current) {
@@ -266,45 +302,33 @@ export function VoiceSynthesizer() {
         }
 
         setIsPlayingProcessed(true);
-
-        // Play Tone.js chain
-        voiceEffectsManager.play(effects, () => {
-            setIsPlayingProcessed(false);
-            if (playheadIntervalRef.current) {
-                clearInterval(playheadIntervalRef.current);
-            }
-            if (wavesurferRef.current) {
-                wavesurferRef.current.setTime(0);
-            }
-        });
-
-        // Sync visual playhead scanning
-        const startTime = Date.now();
-        if (playheadIntervalRef.current) {
-            clearInterval(playheadIntervalRef.current);
+        setErrorMsg(null);
+        const generation = viewGeneration.current;
+        let context: AudioContext | undefined;
+        try {
+            context = new AudioContext();
+            previewContext.current = context;
+            // Unlock in the originating click, before the offline render awaits.
+            if (context.state === 'suspended') await context.resume();
+            if (previewContext.current !== context) return;
+            const audio = await renderVoiceBuffer(selectedClip.blob, effects);
+            if (previewContext.current !== context || generation !== viewGeneration.current) return;
+            const source = context.createBufferSource();
+            previewSource.current = source;
+            source.buffer = audio;
+            source.connect(context.destination);
+            source.onended = stopProcessed;
+            source.start();
+        } catch {
+            if (generation !== viewGeneration.current || (context && previewContext.current !== context)) return;
+            stopProcessed();
+            setErrorMsg('Could not preview this audio with the current effects.');
         }
-
-        playheadIntervalRef.current = setInterval(() => {
-            if (!wavesurferRef.current) return;
-            const elapsed = (Date.now() - startTime) / 1000 * effects.speed;
-            if (elapsed >= selectedClip.duration) {
-                wavesurferRef.current.setTime(0);
-                clearInterval(playheadIntervalRef.current);
-            } else {
-                wavesurferRef.current.setTime(elapsed);
-            }
-        }, 50);
     };
 
     const stopProcessed = () => {
-        voiceEffectsManager.stop();
+        releasePreview();
         setIsPlayingProcessed(false);
-        if (playheadIntervalRef.current) {
-            clearInterval(playheadIntervalRef.current);
-        }
-        if (wavesurferRef.current) {
-            wavesurferRef.current.setTime(0);
-        }
     };
 
     // ── WaveSurfer Clean Playback ─────────────────────────────────────────────
@@ -319,8 +343,9 @@ export function VoiceSynthesizer() {
             wavesurferRef.current.pause();
             setIsPlayingClean(false);
         } else {
-            wavesurferRef.current.play();
-            setIsPlayingClean(true);
+            const current = wavesurferRef.current;
+            void current.play().then(() => { if (wavesurferRef.current === current) setIsPlayingClean(true); })
+                .catch(() => { if (wavesurferRef.current === current) setErrorMsg('Could not play this clip.'); });
         }
     };
 
@@ -342,21 +367,14 @@ export function VoiceSynthesizer() {
     };
 
     // ── Presets Handler ───────────────────────────────────────────────────────
-    const applyPreset = (presetId: VoiceStyle) => {
-        setSelectedPresetId(presetId);
-        const preset = getPresetById(presetId);
-        setEffects({ ...preset.effects });
-        
-        if (preset.ambience) {
-            toggleAmbience(preset.ambience);
-        }
+    const choosePreset = (presetId: VoiceStyle) => {
+        onChoosePreset(presetId);
+        document.getElementById('voice-drafts-title')?.focus();
     };
 
     // ── Slider Adjustments ─────────────────────────────────────────────────────
     const handleSliderChange = (param: keyof VoiceEffectSettings, val: number) => {
-        const updated = { ...effects, [param]: val };
-        setEffects(updated);
-        voiceEffectsManager.applySettings(updated);
+        onChangeEffect(param, val);
     };
 
     // ── Clip Deletion ──────────────────────────────────────────────────────────
@@ -364,6 +382,7 @@ export function VoiceSynthesizer() {
         const target = clips.find(c => c.id === id);
         if (target) {
             URL.revokeObjectURL(target.url);
+            clipUrls.current.delete(target.url);
         }
 
         const remaining = clips.filter(c => c.id !== id);
@@ -376,99 +395,53 @@ export function VoiceSynthesizer() {
 
     // ── Export Audio File ─────────────────────────────────────────────────────
     const exportAudio = async () => {
-        if (!selectedClip) return;
-        
+        if (!selectedClip?.blob || exportBusy.current) return;
+        const generation = viewGeneration.current;
+        exportBusy.current = true;
         setIsRenderingExport(true);
         setErrorMsg(null);
 
         try {
-            const wavBlob = await renderProcessedAudio(selectedClip.url, effects);
+            const wavBlob = await renderProcessedAudio(selectedClip.blob, effects);
+            if (generation !== viewGeneration.current) return;
             downloadBlob(wavBlob, `${selectedClip.name}_processed.wav`);
             showSuccess('WAV Audio rendered and exported.');
-        } catch (err) {
-            console.error('[Export] Rendering error:', err);
-            setErrorMsg('Failed to render and export audio with effects.');
+        } catch {
+            if (generation === viewGeneration.current) setErrorMsg('Failed to render and export audio with effects.');
         } finally {
-            setIsRenderingExport(false);
+            if (generation === viewGeneration.current) { exportBusy.current = false; setIsRenderingExport(false); }
         }
     };
 
     // ── Send to Workspace ─────────────────────────────────────────────────────
     const sendToWorkspace = async () => {
-        if (!selectedClip) return;
+        if (!selectedClip?.blob || exportBusy.current) return;
+        const name = `voice_${selectedClip.name.slice(0, 48)}_${selectedClip.id.slice(0, 8)}`;
+        if (!registered.current.has(name) && registered.current.size >= 12) { setErrorMsg('This page already has 12 Voice Lab samples.'); return; }
+        const generation = viewGeneration.current;
+        exportBusy.current = true;
+        setIsRenderingExport(true);
+        setErrorMsg(null);
 
         try {
-            let bufferToRegister: AudioBuffer | null = null;
-            const wavBlob = await renderProcessedAudio(selectedClip.url, effects);
-            const arrayBuffer = await wavBlob.arrayBuffer();
-
-            // Decode array buffer
-            if (typeof window !== 'undefined') {
-                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-                const ctx = new AudioCtx();
-                bufferToRegister = await ctx.decodeAudioData(arrayBuffer);
-            }
-
-            const name = `voice_${selectedClip.name}`;
-
-            if (registerSoundFn && bufferToRegister) {
-                // Register AudioBuffer directly in Superdough
-                registerSoundFn(name, bufferToRegister);
-                showSuccess(`Registered "${name}" sample. Try using s("${name}") in Code Workspace!`);
-            } else {
-                // Fallback to Blob URL registration
-                const finalWavUrl = URL.createObjectURL(wavBlob);
-                if (registerSoundFn) {
-                    registerSoundFn(name, finalWavUrl);
-                    showSuccess(`Registered "${name}" sample via URL. Try using s("${name}") in Code Workspace!`);
-                } else {
-                    throw new Error('Strudel sample register function not loaded.');
-                }
-            }
-
-        } catch (err) {
-            console.error('[Workspace] Registration error:', err);
-            setErrorMsg('Could not register sample to workstation workspace.');
+            const [{ registerSound, onTriggerSample }, wav] = await Promise.all([import('superdough'), renderProcessedAudio(selectedClip.blob, effects)]);
+            if (generation !== viewGeneration.current) return;
+            const url = URL.createObjectURL(wav);
+            const bank = [url];
+            try {
+                registerSound(name, (time: number, value: Record<string, unknown>, onended: () => void) => onTriggerSample(time, value, onended, bank, (key: string) => key),
+                    { type: 'sample', samples: bank, tag: 'Voice Lab (local)' });
+            } catch (error) { URL.revokeObjectURL(url); throw error; }
+            const prior = registered.current.get(name);
+            if (prior) URL.revokeObjectURL(prior);
+            registered.current.set(name, url);
+            showSuccess(`Registered s("${name}") for this session. No audio started.`);
+        } catch {
+            if (generation === viewGeneration.current) setErrorMsg('Could not register this local clip as a Studio sample.');
+        } finally {
+            if (generation === viewGeneration.current) { exportBusy.current = false; setIsRenderingExport(false); }
         }
     };
-
-    // ── AI Voice Command Event Handler ────────────────────────────────────────
-    useEffect(() => {
-        const handleVoiceCommand = (e: Event) => {
-            const command = (e as CustomEvent).detail;
-            if (!command) return;
-
-            console.log('[VoiceSynthesizer] Applying AI structured command:', command);
-
-            if (command.voiceStyle) {
-                applyPreset(command.voiceStyle);
-            }
-
-            if (command.effects) {
-                setEffects(prev => {
-                    const updated = { ...prev, ...command.effects };
-                    voiceEffectsManager.applySettings(updated);
-                    return updated;
-                });
-            }
-
-            if (command.ambience && command.ambience.length > 0) {
-                toggleAmbience(command.ambience[0]);
-            }
-
-            if (command.text) {
-                setText(command.text);
-            }
-
-            showSuccess(`Applied voice preset "${command.voiceStyle || 'custom'}" from chat command.`);
-        };
-
-        window.addEventListener('aether:voice_command', handleVoiceCommand);
-        return () => {
-            window.removeEventListener('aether:voice_command', handleVoiceCommand);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [effects, activeAmbience]);
 
     return (
         <div className="flex h-full flex-col gap-5 p-5 max-lg:p-3 overflow-y-auto studio-scrollbar text-slate-100 bg-[#0d1117]">
@@ -487,15 +460,16 @@ export function VoiceSynthesizer() {
                     ⚠ Fictional character clone presets only. Real-world impersonation blocked.
                 </div>
             </div>
+            {presetDrafts}
 
             {/* Error/Success Feedbacks */}
             {errorMsg && (
-                <div className="rounded border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-300 animate-shake">
+                <div role="alert" className="rounded border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-300">
                     {errorMsg}
                 </div>
             )}
             {successMsg && (
-                <div className="rounded border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-300 animate-pulse">
+                <div role="status" className="rounded border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-300">
                     {successMsg}
                 </div>
             )}
@@ -519,22 +493,23 @@ export function VoiceSynthesizer() {
                             ) : (
                                 <button
                                     onClick={startRecording}
+                                    disabled={isRequestingMic}
                                     className="flex items-center gap-2 px-4 py-2.5 bg-cyan-400 hover:bg-cyan-500 text-slate-950 active:scale-95 text-xs font-bold rounded-md shadow-md transition-all"
                                 >
                                     <Mic className="h-4.5 w-4.5" />
-                                    Record Voice
+                                    {isRequestingMic ? 'Waiting for microphone…' : 'Record Voice'}
                                 </button>
                             )}
 
                             {/* Drag & Drop Import */}
-                            <label className="flex items-center gap-2 px-4 py-2.5 bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] cursor-pointer text-xs text-slate-300 font-semibold rounded-md transition-colors">
+                            <label className="flex items-center gap-2 px-4 py-2.5 bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] focus-within:ring-2 focus-within:ring-cyan-400 cursor-pointer text-xs text-slate-300 font-semibold rounded-md transition-colors">
                                 <Upload className="h-4 w-4" />
                                 Import Audio
                                 <input
                                     type="file"
                                     accept="audio/*"
                                     onChange={handleFileUpload}
-                                    className="hidden"
+                                    className="sr-only"
                                 />
                             </label>
                         </div>
@@ -546,10 +521,12 @@ export function VoiceSynthesizer() {
                         <textarea
                             value={text}
                             onChange={(e) => setText(e.target.value)}
+                            maxLength={2000}
                             placeholder="Type a voice transcript here..."
                             rows={3}
                             className="w-full bg-[#0d1117] border border-white/10 rounded p-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-400/50 resize-none"
                         />
+                        {textSuggestion && <button className="self-start rounded border border-white/15 px-2 py-1 text-xs text-slate-200" type="button" onClick={() => setText(textSuggestion.text)}>Use text from chat</button>}
                         <div className="flex gap-2">
                             {isTtsPlaying ? (
                                 <button
@@ -654,7 +631,7 @@ export function VoiceSynthesizer() {
                                     }`}
                                 >
                                     {isPlayingProcessed ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                                    Play Processed
+                                    {isPlayingProcessed ? 'Stop Processed' : 'Play Processed'}
                                 </button>
 
                                 <div className="h-4 w-px bg-white/10 mx-1" />
@@ -662,6 +639,7 @@ export function VoiceSynthesizer() {
                                 {/* Send to Workspace */}
                                 <button
                                     onClick={sendToWorkspace}
+                                    disabled={isRenderingExport}
                                     className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-xs font-semibold rounded border border-violet-500/40 transition-colors"
                                     title="Registers sample so you can write s('voice_filename') in live-code"
                                 >
@@ -689,7 +667,7 @@ export function VoiceSynthesizer() {
                             {voicePresets.map((preset) => (
                                 <button
                                     key={preset.id}
-                                    onClick={() => applyPreset(preset.id)}
+                                    onClick={() => choosePreset(preset.id)}
                                     className={`p-2.5 rounded border text-left flex flex-col gap-1 transition-all ${preset.id === selectedPresetId 
                                         ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200 shadow-md scale-[1.01]' 
                                         : 'border-white/5 bg-white/[0.015] hover:bg-white/[0.04] text-slate-300'

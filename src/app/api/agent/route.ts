@@ -24,14 +24,12 @@ import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
 import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema } from '@/lib/music-agent';
 import { validateStrudelCode } from '@/agents/StrudelCodeAudioValidationAgent';
 import { tryRuleBasedUpdate } from '@/lib/agent/runtime';
-import { classifyAgentRequest, detectYouTubeURL, getMusicGenStem, TRACK_IDS } from '@/lib/agent/requestIntent';
+import { classifyAgentRequest, getMusicGenStem, STUDIO_MEDIA_IMPORT_GUIDANCE, TRACK_IDS } from '@/lib/agent/requestIntent';
 import { VoiceStyle, VoiceEffectSettings, AmbienceType, VoiceGenerationCommand } from '@/lib/voice-synthesizer/types';
 
 // MusicGen server URL
 const MUSICGEN_URL = process.env.MUSICGEN_URL || 'http://localhost:5001';
 
-// YouTube to Strudel server URL
-const YOUTUBE_STRUDEL_URL = process.env.YOUTUBE_STRUDEL_URL || 'http://localhost:5002';
 const MUSIC_AGENT_DEBUG = /^(1|true|yes)$/i.test(getServerEnv('MUSIC_AGENT_DEBUG'));
 // Initialize OpenRouter client (using OpenAI SDK with custom baseURL)
 const openai = new OpenAI({
@@ -146,62 +144,6 @@ function extractMood(prompt: string): string {
     if (/ethereal|dreamy|heavenly/i.test(p)) return 'ethereal';
     if (/sad|melancholic/i.test(p)) return 'melancholic';
     return 'energetic';
-}
-
-// Analyze YouTube video and generate Strudel code
-async function analyzeYouTubeVideo(url: string, duration: number = 30): Promise<{
-    code: string;
-    metadata: { title: string; artist: string; duration: number };
-    analysis: { bpm: number; key: string; mode: string };
-} | null> {
-    try {
-        // Check if YouTube-to-Strudel server is available
-        const healthCheck = await fetch(`${YOUTUBE_STRUDEL_URL}/health`, {
-            method: 'GET',
-            signal: AbortSignal.timeout(3000)
-        });
-
-        if (!healthCheck.ok) {
-            console.log('[YouTube] Audio analysis server not available');
-            return null;
-        }
-
-        console.log(`[YouTube] Sending to audio analysis server: ${url}`);
-
-        // Call the Python server that does real audio analysis
-        const response = await fetch(`${YOUTUBE_STRUDEL_URL}/convert`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url, duration }),
-            signal: AbortSignal.timeout(180000) // 3 minute timeout for download + analysis
-        });
-
-        if (!response.ok) {
-            const error = await response.text();
-            console.error('[YouTube] Audio analysis failed:', error);
-            return null;
-        }
-
-        const data = await response.json();
-        console.log(`[YouTube] Analysis complete: BPM=${data.analysis?.bpm}, Key=${data.analysis?.key}`);
-
-        return {
-            code: data.code || '',
-            metadata: {
-                title: data.metadata?.title || 'Unknown',
-                artist: data.metadata?.artist || 'Unknown',
-                duration: data.metadata?.duration || duration
-            },
-            analysis: {
-                bpm: data.analysis?.bpm || 120,
-                key: data.analysis?.key || 'C',
-                mode: data.analysis?.mode || 'minor'
-            }
-        };
-    } catch (err) {
-        console.error('[YouTube] Error:', err);
-        return null;
-    }
 }
 
 // Detect and parse Voice Synthesizer requests
@@ -324,7 +266,6 @@ import {
     extractBpmFromPrompt,
     sanitizeGeneratedCode,
     cleanStrudelCode,
-    parseStrudelCodeToTracks,
     toTrackMap,
 } from '@/lib/music/codeExtractor';
 
@@ -817,6 +758,7 @@ export async function POST(req: Request) {
         }
 
         const request = classifyAgentRequest(prompt);
+        if (request === 'media_link') return jsonWithCors({ type: 'chat', message: STUDIO_MEDIA_IMPORT_GUIDANCE });
         const context = buildMusicContext({ currentState, currentCode });
         const intent = routeMusicIntent(prompt, context);
 
@@ -900,58 +842,6 @@ export async function POST(req: Request) {
         }
 
         if (request === 'voice') return jsonWithCors({ type: 'voice_command', ...buildVoiceRequest(prompt) });
-
-        // Check if prompt contains a YouTube URL
-        const youtubeUrl = request === 'youtube' ? detectYouTubeURL(prompt) : null;
-        if (youtubeUrl) {
-            console.log(`[API/Agent] YouTube URL detected: ${youtubeUrl}`);
-
-            // Extract duration preference from prompt (default 30s)
-            const durationMatch = prompt.match(/(\d+)\s*(?:sec|seconds?|s\b)/i);
-            const duration = durationMatch ? parseInt(durationMatch[1]) : 30;
-
-            const result = await analyzeYouTubeVideo(youtubeUrl, duration);
-
-            if (result) {
-                console.log('[YouTube] Raw code from server:', result.code);
-
-                // Parse the generated code into tracks
-                const tracks = parseStrudelCodeToTracks(result.code);
-                console.log('[YouTube] Parsed tracks:', JSON.stringify(tracks, null, 2));
-
-                // Sanitize each track
-                const sanitizedTracks: Record<string, string | null> = {};
-                for (const [key, value] of Object.entries(tracks)) {
-                    if (value && typeof value === 'string') {
-                        sanitizedTracks[key] = cleanStrudelCode(sanitizeGeneratedCode(value));
-                    } else {
-                        sanitizedTracks[key] = null;
-                    }
-                }
-                console.log('[YouTube] Sanitized tracks:', JSON.stringify(sanitizedTracks, null, 2));
-
-                return jsonWithCors({
-                    type: 'update_tracks',
-                    tracks: hasAnyTrack(sanitizedTracks)
-                        ? toTrackMap(sanitizedTracks)
-                        : buildIntentFallback(intent, context, 'Generated fallback tracks because YouTube analysis returned no usable patterns.').tracks,
-                    thought: `Analyzed "${result.metadata.title}" by ${result.metadata.artist}. Detected BPM: ${result.analysis.bpm}, Key: ${result.analysis.key} ${result.analysis.mode}. Generated Strudel patterns that approximate the rhythm, bass, and melody.`,
-                    youtube: {
-                        title: result.metadata.title,
-                        artist: result.metadata.artist,
-                        bpm: result.analysis.bpm,
-                        key: result.analysis.key,
-                        mode: result.analysis.mode,
-                    }
-                });
-            } else {
-                // YouTube analysis failed, tell user
-                return jsonWithCors({
-                    type: 'chat',
-                    message: `I detected the YouTube link but couldn't analyze it. Make sure the YouTube-to-Strudel server is running on port 5002. You can start it with: python tools/youtube_to_strudel.py --server`
-                });
-            }
-        }
 
         if (generationMode === 'preview' || process.env.MUSIC_AGENT_PIPELINE !== 'legacy') {
             const musicAgentResponse = await runMusicAgentPipeline({

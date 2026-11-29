@@ -17,6 +17,8 @@ import { STRUDEL_TRAINING_CORPUS, formatTrainingExamplesForPrompt, getRelevantTr
 import { validateGeneratedTracks } from './src/lib/music/strudelValidation';
 import { buildStrudelCode, buildArrangementCode, formatStrudelDisplayCode } from './src/lib/strudel/engine';
 import { createDefaultArrangement } from './src/lib/arrangement/sessionSync';
+import { buildStudioGardenPatch } from './src/lib/studio/gardenPlan';
+import { applyStudioMixerOperations } from './src/lib/studio/mixerPlan';
 import {
     MusicBriefSchema,
     QualityReviewSchema,
@@ -1055,6 +1057,35 @@ async function verifyStudioPlaybackPatterns() {
         }
     }
 }
+
+const gardenFixture = { version: 1, seed: 'subsoil', depth: 'gentle', branch: 0 };
+const gardenTracks = { drums: '', bass: '', melody: '', voice: '', fx: '' };
+for (const trackId of ['drums', 'bass', 'melody', 'voice', 'fx'] as const) {
+    const grown = buildStudioGardenPatch({ ...gardenFixture, trackId });
+    assert.ok(grown.ok, `${trackId} Garden patch should pass the restricted Studio validator`);
+    gardenTracks[trackId] = grown.source;
+}
+const gardenValidation = validateGeneratedTracks(gardenTracks, 'garden sound design session');
+assert.ok(gardenValidation.valid, JSON.stringify(gardenValidation.issues));
+assert.match(gardenTracks.drums, /aether_rock_kick.*aether_rock_snare.*aether_rock_hat/);
+assert.match(gardenTracks.bass, /note\("c2 ~ c2 ~ g1/);
+assert.match(gardenTracks.voice, /\.vowel\(/);
+assert.match(gardenTracks.fx, /s\("~ ~ ~.*(?:pink|white)/);
+
+const mutedMixer = applyStudioMixerOperations({ ...controlState, tracks: { ...controlState.tracks,
+    drums: { ...controlState.tracks.drums, pattern: 'expr:s("RolandTR909_bd")' },
+    bass: { ...controlState.tracks.bass, pattern: 'expr:note("c2").s("triangle")' },
+} }, [{ type: 'set_mute', trackId: 'drums', muted: true }]);
+const soloMixer = applyStudioMixerOperations(mutedMixer, [{ type: 'set_solo', trackId: 'bass', solo: true }]);
+assert.match(buildStrudelCode(soloMixer), /triangle/);
+assert.doesNotMatch(buildStrudelCode(soloMixer), /RolandTR909_bd/);
+assert.doesNotMatch(buildStrudelCode(soloMixer), /\/\/\s+\d+\.\s+Melody/i, 'a non-solo channel stays out of the rendered mix');
+const clearSolo = applyStudioMixerOperations(soloMixer, [{ type: 'set_solo', trackId: 'bass', solo: false }]);
+assert.equal(clearSolo.tracks.drums.muted, true, 'clearing solo must not unmute a previously muted channel');
+assert.doesNotMatch(buildStrudelCode(clearSolo), /RolandTR909_bd/);
+assert.match(buildStrudelCode(clearSolo), /\/\/\s+\d+\.\s+Melody/i, 'clearing solo restores the other unmuted channels');
+const soloMuted = applyStudioMixerOperations(mutedMixer, [{ type: 'set_solo', trackId: 'drums', solo: true }]);
+assert.equal(buildStrudelCode(soloMuted), 'silence', 'an explicit mute remains effective even when that channel is soloed');
 
 void verifyStudioPlaybackPatterns().then(() => {
     console.log('Music quality regression tests passed.');

@@ -50,6 +50,8 @@ export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }:
                         : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100'
                         }`}
                     title="Mute"
+                    aria-label={`Mute ${track.name}`}
+                    aria-pressed={track.muted}
                 >
                     M
                 </button>
@@ -60,6 +62,8 @@ export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }:
                         : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100'
                         }`}
                     title="Solo"
+                    aria-label={`Solo ${track.name}`}
+                    aria-pressed={Boolean(track.solo)}
                 >
                     S
                 </button>

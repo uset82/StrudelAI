@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import * as core from "@strudel/core";
+import { m } from "@strudel/mini";
+import { STUDIO_SOUND_DEMOS } from "./src/lib/audio/studioSoundCatalog";
+import {
+    interpretStrudelDraft,
+    STUDIO_DRAFT_LIMITS,
+    validateStrudelDraft,
+    type StudioDraftRuntime,
+} from "./src/lib/studio/strudelDraft";
+
+type MusicPattern = ReturnType<typeof core.s>;
+const inputPattern = (value: string | number) => typeof value === "string" ? m(value) : value;
+const runtime: StudioDraftRuntime<MusicPattern> = {
+    sound: (value) => core.s(m(value)),
+    note: (value) => core.note(inputPattern(value)),
+    index: (value) => core.n(inputPattern(value)),
+    stack: (patterns) => core.stack(...patterns),
+    slowcat: (patterns) => core.slowcat(...patterns),
+    method: (pattern, method, value) => pattern[method](
+        method === "s" || method === "n" ? inputPattern(value) : value,
+    ),
+};
+
+function accept(src: string) {
+    const result = validateStrudelDraft(src);
+    assert.ok(result.ok, `${src}: ${!result.ok && result.diagnostics[0].message}`);
+    const again = validateStrudelDraft(result.code);
+    assert.deepEqual(again, result, "The display code must round-trip to the same approved pattern.");
+    return result;
+}
+
+function reject(src: string) {
+    const result = validateStrudelDraft(src);
+    assert.ok(!result.ok, src);
+    assert.equal(result.diagnostics.length, 1);
+    return result.diagnostics[0];
+}
+
+const bass = `// user note
+expr:note(m('e1 ~ a1 b1')).s('aether_rock_bass').n('1 0').att(.003).rel(.09).lpf(1200).gain(.52);`;
+const approved = accept(bass);
+assert.equal(approved.code, 'note(m("e1 ~ a1 b1")).s("aether_rock_bass").n("1 0").att(0.003).rel(0.09).lpf(1200).gain(0.52)');
+const events = interpretStrudelDraft(bass, runtime).queryArc(0, 1);
+assert.equal(events.length, 3);
+assert.equal(events[0].value.note, "e1");
+assert.equal(events[0].value.s, "aether_rock_bass");
+assert.equal(events[0].value.n, 1);
+assert.equal(events[0].value.gain, 0.52);
+assert.equal(events[2].value.note, "b1");
+
+const fourBars = `slowcat(note("e1 e1 b1 ~").s("triangle"),
+    note("e1 ~ g1 ~").s("triangle"),
+    note("a1 a1 ~ ~").s("triangle"),
+    note("b1 ~ d2 e2").s("triangle")).gain(0.5)`;
+accept(fourBars);
+assert.equal(interpretStrudelDraft(fourBars, runtime).queryArc(3, 4)[0].value.note, "b1");
+assert.deepEqual(interpretStrudelDraft("silence", runtime).queryArc(0, 1), []);
+
+for (const source of [
+    ...Object.values(STUDIO_SOUND_DEMOS),
+    'sound("[bd sd, hh*4]").gain(0.75)',
+    's("bd!2 sd").pan(-0.5)',
+    'note("<e1 [a1 b1]> g1/2 ~").s("sawtooth").decay(0.16)',
+    'note(m("g1*4")).s("sine").penv(30).pdec(0.045).patt(0.001).att(0.001).decay(0.18).sustain(0).rel(0.04).gain(0.72)',
+    'note("36 c#2 db2 f#1 127").s("square").vowel("a")',
+    'stack(s("bd*2"), s("~ sd")).fast(2)',
+    's("RolandTR909_hh*16").gain(0.2)',
+    'n(1).s("bd")',
+]) {
+    accept(source);
+    assert.ok(interpretStrudelDraft(source, runtime).queryArc(0, 1).length > 0);
+}
+
+for (const source of [
+    "", "note", "()", 's("")', 's("aether_rock_kick:4")', 's("aether_rock_unknown")',
+    's("not_an_instrument")', 's("https://example.com/test.wav")', 's("bd:1:2")',
+    's("bd*0")', 's("bd*99")', 's("bd/0")', 's("bd*2*3")', 's("[[[bd*8]*8]*8]")',
+    's("[bd,]")', 's("bd,sd")', 's("[bd <sd]")', 's("[bd")', 's("bd []")',
+    'note("g2 c11")', 'note(128)', 'n(33).s("sd")', 's("bd").n("0 32")',
+    's("bd").bank("RolandTR909")', 's("bd").orbit(16)', 's("bd").gain(2)',
+    's("bd").fast(8).fast(8).fast(8)', 's("bd").delayfeedback(1)',
+    's("bd").slow(-1)', 's("bd").slow(0.12500001)', 's("bd").gain(.8).vowel("x")',
+    's("bd"); s("sd")', 's("bd").gain(other())', 's(`bd`)',
+    's("bd").room(1) /*', 'note("a1").s("triangle").lpf(sine.range(300, 500))',
+    "s(" + '"bd"'.repeat(STUDIO_DRAFT_LIMITS.sourceLength),
+    'stack('.repeat(8) + 's("bd")' + ')'.repeat(8),
+]) reject(source);
+
+assert.deepEqual(reject('s("bd")\n  .bank("RolandTR909")'), {
+    line: 2, column: 4, message: "This method isn’t available in Studio drafts.",
+});
+assert.deepEqual(reject('s("bd invalid")').column, 7);
+let constructed = false;
+assert.throws(() => interpretStrudelDraft('s("bd"); s("sd")', {
+    ...runtime, sound: () => { constructed = true; },
+}));
+assert.equal(constructed, false, "Invalid input must never reach the trusted pattern runtime.");
+console.log("Studio Strudel drafts: parser, bounded mini-notation, diagnostics, and real Strudel pattern queries passed.");
