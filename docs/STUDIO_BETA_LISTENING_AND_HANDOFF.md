@@ -108,3 +108,9 @@ Resultado con servidor `00ee1f1` y cliente `11988b2`, integrados en `d6c6343`: H
 En una sesión nueva, el flujo MCP normal (`AETHER_QA_ASSERT_HOSTED_APPLIED=0`) confirmó Apply, Undo de las cinco pistas y revocación. Eso confirma la edición, no el indicador `applied`.
 
 **Para Zcode:** `deriveApplied` compara literalmente la fuente enviada con la almacenada. El navegador convierte la propuesta de prueba `note("e2 g2").s("triangle")` en `expr:note(m("e2 g2")).s("triangle")`. La suite en vivo publica la propuesta literal y por eso ese caso pasa. Añadir una regresión con la representación real de Code y comparar la fuente canónica, conservando el requisito de revisión avanzada y `null` para una propuesta desconocida. No cambiar el recibo HTTP v1, ni considerar suficiente una revisión nueva por sí sola.
+
+### Postgres: comprobación local de la build de producción
+
+Ejecuta `npm run build` y después `npm run test:studio-hosted-production`. La prueba inicia dos instancias temporales de Next en loopback con las variables de base de datos vacías: comprueba `404 not_found` con el flag apagado y `503 storage_unavailable` con el flag encendido. También verifica el estado anunciado por `/api/studio/capabilities` y que las trazas y los artefactos de producción no incluyan PGlite.
+
+Esta prueba no ejecuta migraciones ni conecta con Neon o Netlify. `enabled` en discovery indica que el flag está activo, no que el almacén esté listo. La suite `npm run test:studio-hosted-pairing` cubre el almacén con PGlite; la validación con Neon real y el límite por cliente siguen pendientes.
