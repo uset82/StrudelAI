@@ -1,12 +1,16 @@
 // Shared contract for the hosted Studio clients (HTTP + MCP) and the simulated server.
-// Single source of truth for routes, field rules, status semantics and error codes.
 //
-// Server contract:
-// - tracks values are plain Strudel source text: tracks.bass is a string, not an object.
-// - draft statuses are pending, staged, rejected and expired. There is NO applied
-//   status: application is checked by reading the project revision against the
-//   draft's baseRevision.
-// - error codes: unauthorized, insufficient_scope, request_conflict, revision_conflict.
+// Contract v1 (frozen; mirrors src/lib/studio/hosted on the server branch):
+// - responses: {ok:true,result} / {ok:false,error:{code,message}}.
+// - IDE routes (no Origin header; Authorization: Bearer <client token>):
+//     POST /pair/redeem {code} -> {sessionId, token, scopes, expiresAt} (single-use code)
+//     GET  /sessions/{id}/project [read] -> {revision, tracks:{drums,bass,melody,voice,fx}} (text)
+//     POST /sessions/{id}/drafts [draft] {requestId,trackId,baseRevision,source} -> receipt
+//     GET  /sessions/{id}/requests/{requestId} [draft] -> receipt (unknown -> request_not_found)
+// - Browser routes (exact Origin + owner token returned by pair/start):
+//     POST /pair/start, POST /owner/{id}/sync {snapshot, ack?}, POST /owner/{id}/revoke
+// - Receipts: {requestId, status, expiresAt, reason?} — no baseRevision, no applied.
+// - Statuses: pending | staged | rejected | expired. "staged" is NOT applied.
 
 export const API_PREFIX = '/api/studio/v1';
 
@@ -14,19 +18,33 @@ export const TRACK_IDS = Object.freeze(['drums', 'bass', 'melody', 'voice', 'fx'
 
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
+export const PAIR_CODE_PATTERN = /^[A-Za-z0-9_-]{24}$/;
+
 export const MAX_SOURCE_CHARS = 4096;
 
 export const DRAFT_STATUSES = Object.freeze(['pending', 'staged', 'rejected', 'expired']);
 
-// Open statuses are the live ones: they can still become applied. rejected and
-// expired are terminal and never apply.
+// Open statuses are the live ones. rejected and expired are terminal.
 export const OPEN_STATUSES = Object.freeze(['pending', 'staged']);
 
-// Application is derived from the NEW revision, never from a status field: an open
-// draft whose baseRevision is behind the current project revision has been applied.
-export function deriveApplied(request, revision) {
-    if (!request || !OPEN_STATUSES.includes(request.status)) return false;
-    return Number.isInteger(revision) && Number.isInteger(request.baseRevision) && revision > request.baseRevision;
+export const SCOPES = Object.freeze(['read', 'draft']);
+
+// Three-valued application detection: true / false / null (unknown).
+//
+// `sent` is {trackId, baseRevision, source} recorded in THIS process when it
+// proposed the draft. Without that memory the only safe answer is null: never
+// guess. applied:true requires ALL of:
+//   - the receipt status is still open (pending or staged),
+//   - the published revision moved past the proposed baseRevision,
+//   - the published track now equals the proposed source.
+// A revision bump caused by an edit in another track does NOT count, because the
+// published track would not match the proposed source.
+export function deriveApplied(sent, receipt, snapshot) {
+    if (!sent) return null;
+    if (!receipt || !OPEN_STATUSES.includes(receipt.status)) return false;
+    if (!snapshot || !Number.isInteger(snapshot.revision) || !snapshot.tracks) return false;
+    if (!(snapshot.revision > sent.baseRevision)) return false;
+    return snapshot.tracks[sent.trackId] === sent.source;
 }
 
 // Server views carry no applied field; strip any stray one so a broken server
@@ -36,6 +54,25 @@ export function normalizeRequestView(view) {
     const rest = { ...view };
     delete rest.applied;
     return rest;
+}
+
+// The client talks to https:// anywhere, or plain http:// on loopback only
+// (127.0.0.1, localhost, [::1]) — credentials never travel to other http hosts.
+export function validateBaseUrl(baseUrl) {
+    if (typeof baseUrl !== 'string' || baseUrl.length === 0) {
+        return { ok: false, reason: 'baseUrl is required.' };
+    }
+    let url;
+    try {
+        url = new URL(baseUrl);
+    } catch {
+        return { ok: false, reason: 'baseUrl must be a valid URL.' };
+    }
+    if (url.protocol === 'https:') return { ok: true };
+    if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+        return { ok: true };
+    }
+    return { ok: false, reason: 'baseUrl must use https:// or loopback http:// (127.0.0.1, localhost, [::1]).' };
 }
 
 export function validateDraftInput(draft) {

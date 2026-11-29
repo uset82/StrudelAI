@@ -1,7 +1,7 @@
 // Optional conformance check: drives the zero-dependency MCP server with the
 // official @modelcontextprotocol/sdk client that the repo already depends on.
 // This is NOT picked up by `node --test`; run it explicitly from a checkout that
-// has node_modules installed (main repo root):
+// has node_modules installed (repo root):
 //
 //   node tools/studio-hosted/tests/sdk-conformance.mjs
 //
@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIXTURE, TEST_SESSION, TEST_TOKEN, withMock } from './helpers.mjs';
+import { FIXTURE, makeBrowser, withMock } from './helpers.mjs';
 
 const MCP_SERVER_PATH = fileURLToPath(new URL('../mcp-server.mjs', import.meta.url));
 
@@ -40,10 +40,11 @@ const { Client } = requireFrom('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = requireFrom('@modelcontextprotocol/sdk/client/stdio.js');
 
 await withMock(async (mock) => {
+    // Tokenless launch, exactly like the shipped IDE examples.
     const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [MCP_SERVER_PATH, '--base-url', mock.url, '--session', TEST_SESSION],
-        env: { ...process.env, STUDIO_HOSTED_TOKEN: TEST_TOKEN },
+        args: [MCP_SERVER_PATH, '--base-url', mock.url],
+        env: { ...process.env },
         stderr: 'pipe',
     });
     const client = new Client({ name: 'studio-hosted-conformance', version: '0.0.0' });
@@ -54,14 +55,23 @@ await withMock(async (mock) => {
         process.stdout.write('PASS initialize handshake (official SDK client)\n');
 
         const { tools } = await client.listTools();
-        assert.deepEqual(tools.map((tool) => tool.name), ['hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status']);
-        process.stdout.write('PASS tools/list\n');
+        assert.deepEqual(tools.map((tool) => tool.name), ['hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status']);
+        process.stdout.write('PASS tools/list (5 tools)\n');
+
+        const browser = makeBrowser(mock);
+        const started = await browser.start();
+        assert.equal(started.ok, true);
+        const redeemed = await client.callTool({ name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+        assert.equal(redeemed.isError, false);
+        assert.equal('token' in redeemed.structuredContent, false);
+        assert.deepEqual(redeemed.structuredContent.scopes, ['read', 'draft']);
+        process.stdout.write('PASS hosted_pair_redeem (token stays in the MCP process)\n');
 
         const bass = await client.callTool({ name: 'hosted_bass_read', arguments: {} });
-        assert.deepEqual(bass.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass });
+        assert.deepEqual(bass.structuredContent, { revision: FIXTURE.revision, trackId: 'bass', source: FIXTURE.tracks.bass });
         process.stdout.write('PASS hosted_bass_read (text track)\n');
 
-        const draft = { requestId: 'sdk-conf-1', trackId: 'bass', baseRevision: 3, source: 'note("e2 e2 g2 b2").s("triangle")' };
+        const draft = { requestId: 'sdk-conf-1', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
         const proposed = await client.callTool({ name: 'hosted_draft_propose', arguments: draft });
         assert.equal(proposed.isError, false);
         assert.equal(proposed.structuredContent.status, 'pending');
@@ -73,7 +83,7 @@ await withMock(async (mock) => {
         assert.equal(status.structuredContent.applied, false);
         process.stdout.write('PASS hosted_request_status: pending does not mean applied\n');
 
-        const stale = await client.callTool({ name: 'hosted_draft_propose', arguments: { ...draft, requestId: 'sdk-conf-stale', baseRevision: 2 } });
+        const stale = await client.callTool({ name: 'hosted_draft_propose', arguments: { ...draft, requestId: 'sdk-conf-stale', baseRevision: FIXTURE.revision - 1 } });
         assert.equal(stale.isError, true);
         assert.equal(stale.structuredContent.error.code, 'revision_conflict');
         process.stdout.write('PASS revision_conflict surfaces as isError tool result\n');

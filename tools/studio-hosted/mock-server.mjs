@@ -1,88 +1,106 @@
 // Simulated hosted Studio API (/api/studio/v1) for the clients in tools/studio-hosted/.
-// This is a development fixture, NOT the real server: it implements the contract
-// in memory so HTTP and MCP clients can be tested before the real backend (or its
-// Antigravity runtime) is available. The /_mock/control route is a test-only fixture
-// and is not part of the contract.
+// Development fixture, NOT the real server: it mirrors the committed server contract
+// (src/lib/studio/hosted) so HTTP and MCP clients can be tested without the real
+// backend. The /_mock/control route is a test-only fixture, not part of the contract.
 //
-// Contract alignment:
-// - tracks values are plain text: tracks.bass is a string.
-// - statuses: pending, staged, rejected, expired — no applied status. The apply
-//   control bumps the project revision; superseded open drafts become expired.
-// - errors: unauthorized (401), insufficient_scope (403), request_conflict (409),
-//   revision_conflict (409, carries currentRevision).
+// Faithful behaviors: receipts {requestId, status, expiresAt, reason?} without
+// baseRevision or applied; single-use pair codes; exact-Origin browser routes that
+// reject agent Origin headers; owner-token browser routes; read/draft scopes;
+// pending -> rejected when the browser moved before the ack (auto-reject);
+// pending -> expired by time; staged stays staged; snapshot monotonicity;
+// one pending draft at a time (draft_pending); session/browser-lease expiry.
+// Known divergence: the real server validates Strudel syntax (invalid_draft 422);
+// the simulator only enforces non-empty sources.
 
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import {
     API_PREFIX,
-    DRAFT_STATUSES,
     MAX_SOURCE_CHARS,
-    OPEN_STATUSES,
+    PAIR_CODE_PATTERN,
     REQUEST_ID_PATTERN,
+    SCOPES,
     TRACK_IDS,
 } from './contract.mjs';
 
-export const DEMO_TOKEN = 'hosted-demo-token';
-export const DEMO_READONLY_TOKEN = 'hosted-demo-readonly';
-export const DEMO_SESSION = 'demo-session';
+export const DEMO_ORIGIN = 'http://localhost:3000';
 
-const MAX_BODY_BYTES = 1024 * 1024;
+const SESSION_TTL_MS = 20 * 60_000;
+const PAIR_TTL_MS = 2 * 60_000;
+const COMMAND_TTL_MS = 30_000;
+const BROWSER_LEASE_MS = 30_000;
+const MAX_REQUESTS_PER_SESSION = 40;
+const AUTO_REJECT_REASON = 'The browser project changed before the draft was acknowledged.';
+const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-const PROJECT_ROUTE = /^\/api\/studio\/v1\/sessions\/([^/]+)\/project$/;
-const DRAFTS_ROUTE = /^\/api\/studio\/v1\/sessions\/([^/]+)\/drafts$/;
-const REQUEST_ROUTE = /^\/api\/studio\/v1\/sessions\/([^/]+)\/requests\/([^/]+)$/;
+function hashSecret(secret) {
+    return createHash('sha256').update(secret, 'utf8').digest('hex');
+}
 
-export function fixtureTracks() {
+function mintToken() {
+    return randomBytes(32).toString('base64url'); // 43 chars, matches ^[A-Za-z0-9_-]{43}$
+}
+
+function mintCode() {
+    return randomBytes(18).toString('base64url'); // 24 chars, matches ^[A-Za-z0-9_-]{24}$
+}
+
+export function fixtureSnapshot() {
     return {
-        drums: 's("bd sd")',
-        bass: 'note("e2 e2 e2 e2").s("triangle")',
-        melody: 'note("g4").s("sine")',
-        voice: 'note("c3").s("sawtooth")',
-        fx: 's("noise").lpf(800)',
+        revision: 3,
+        tracks: {
+            drums: 's("bd sd")',
+            bass: 'note("e2 e2 e2 e2").s("triangle")',
+            melody: 'note("g4").s("sine")',
+            voice: 'note("c3").s("sawtooth")',
+            fx: 's("noise").lpf(800)',
+        },
     };
 }
 
-function viewRequest(request, revision) {
+function receipt(request, now) {
+    const status = request.status === 'pending' && request.draft.expiresAt <= now ? 'expired' : request.status;
     return {
-        requestId: request.requestId,
-        trackId: request.trackId,
-        baseRevision: request.baseRevision,
-        source: request.source,
-        status: request.status,
-        revision,
-        // Only present when the force_status control injects it; clients must ignore
-        // any stray applied field and derive application from the revision instead.
+        requestId: request.draft.requestId,
+        status,
+        expiresAt: request.draft.expiresAt,
+        ...(request.reason ? { reason: request.reason } : {}),
         ...(request.strayApplied !== undefined ? { applied: request.strayApplied } : {}),
-        ...(request.replay ? { replay: true } : {}),
     };
 }
 
-export function createMockStudioServer({ token = DEMO_TOKEN, readOnlyToken = DEMO_READONLY_TOKEN, session = DEMO_SESSION, revision = 3 } = {}) {
-    if (!/^[A-Za-z0-9_-]{1,80}$/.test(session)) {
-        throw new Error('mock session id must match ^[A-Za-z0-9_-]{1,80}$');
+function sweepRequestExpiries(session, now) {
+    let changed = false;
+    for (const request of session.requests.values()) {
+        if (request.status === 'pending' && request.draft.expiresAt <= now) {
+            request.status = 'expired';
+            changed = true;
+        }
     }
+    return changed;
+}
+
+function validSnapshot(input) {
+    if (!input || typeof input !== 'object' || !Number.isInteger(input.revision) || input.revision < 0) return false;
+    if (!input.tracks || typeof input.tracks !== 'object') return false;
+    return TRACK_IDS.every((id) => typeof input.tracks[id] === 'string' && input.tracks[id].length <= 32_768);
+}
+
+export function createMockStudioServer({
+    origins = [DEMO_ORIGIN, 'http://127.0.0.1:3000'],
+    sessionTtlMs = SESSION_TTL_MS,
+    pairTtlMs = PAIR_TTL_MS,
+    commandTtlMs = COMMAND_TTL_MS,
+    browserLeaseMs = BROWSER_LEASE_MS,
+    maxRequestsPerSession = MAX_REQUESTS_PER_SESSION,
+} = {}) {
+    if (origins.length === 0) throw new Error('The simulator requires at least one allowed browser origin.');
     const sessions = new Map();
     const sockets = new Set();
-    const ensureSession = (id) => {
-        if (!sessions.has(id)) {
-            sessions.set(id, {
-                revision,
-                tracks: fixtureTracks(),
-                requests: new Map(),
-                updatedAt: new Date().toISOString(),
-                pauseUntil: 0,
-            });
-        }
-        return sessions.get(id);
-    };
-    ensureSession(session);
-
-    const scopesFor = (authHeader) => {
-        const bearer = typeof authHeader === 'string' && authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length) : null;
-        if (bearer === token) return { read: true, write: true };
-        if (bearer === readOnlyToken) return { read: true, write: false };
-        return null;
-    };
+    let clockOffset = 0;
+    const now = () => Date.now() + clockOffset;
 
     const sendJson = (res, status, payload) => {
         const body = JSON.stringify(payload);
@@ -104,7 +122,7 @@ export function createMockStudioServer({ token = DEMO_TOKEN, readOnlyToken = DEM
         let size = 0;
         req.on('data', (chunk) => {
             size += chunk.length;
-            if (size > MAX_BODY_BYTES) {
+            if (size > 1024 * 1024) {
                 reject(Object.assign(new Error('payload_too_large'), { statusCode: 413 }));
                 req.destroy();
                 return;
@@ -115,23 +133,45 @@ export function createMockStudioServer({ token = DEMO_TOKEN, readOnlyToken = DEM
         req.on('error', reject);
     });
 
-    // Delays traffic-route responses (control routes are never paused) so tests can
-    // hold a client request open before disconnecting or timing out.
-    const honorPause = async (state) => {
-        const wait = state.pauseUntil - Date.now();
-        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    const bearer = (req) => {
+        const header = req.headers.authorization;
+        return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : null;
+    };
+    const originOf = (req) => (typeof req.headers.origin === 'string' && req.headers.origin.length > 0 ? req.headers.origin : null);
+
+    const parseBody = async (req, res) => {
+        const raw = await readBody(req);
+        try {
+            return JSON.parse(raw || 'null');
+        } catch {
+            fail(res, 400, 'invalid_input', 'Body must be JSON.');
+            return undefined;
+        }
     };
 
-    // Once the revision moves past a draft's baseRevision, open drafts that were not
-    // the applied one are expired (the applied one stays open; the server knows it
-    // applied it even though the status vocabulary has no applied state).
-    const expireSuperseded = (state, keepRequestId) => {
-        for (const request of state.requests.values()) {
-            if (request.requestId === keepRequestId || request.appliedOnce) continue;
-            if (OPEN_STATUSES.includes(request.status) && request.baseRevision < state.revision) {
-                request.status = 'expired';
-            }
+    // The browser lease dies without heartbeats: a session past its expiry, or one
+    // whose browser has not synced within browserLeaseMs, is gone for good.
+    const isSessionDead = (session) => now() > session.expiresAt || now() - session.lastBrowserSyncAt > browserLeaseMs;
+    const liveSession = (sessionId) => {
+        const session = sessions.get(sessionId);
+        if (!session) return null;
+        if (isSessionDead(session)) {
+            sessions.delete(sessionId);
+            return null;
         }
+        return session;
+    };
+    const authedClientSession = (sessionId, token) => {
+        if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId) || !TOKEN_PATTERN.test(token ?? '')) return null;
+        const session = liveSession(sessionId);
+        if (!session || session.clientTokenHash !== hashSecret(token)) return null;
+        return session;
+    };
+    const authedOwnerSession = (sessionId, token) => {
+        if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId) || !TOKEN_PATTERN.test(token ?? '')) return null;
+        const session = liveSession(sessionId);
+        if (!session || session.ownerTokenHash !== hashSecret(token)) return null;
+        return session;
     };
 
     async function handle(req, res) {
@@ -142,52 +182,21 @@ export function createMockStudioServer({ token = DEMO_TOKEN, readOnlyToken = DEM
 
         if (path === '/_mock/control' && req.method === 'POST') {
             req.socket.__mockTag = 'control';
-            const raw = await readBody(req);
-            let body;
-            try {
-                body = JSON.parse(raw || '{}');
-            } catch {
-                return fail(res, 400, 'invalid_json', 'Control body must be JSON.');
-            }
-            const state = ensureSession(typeof body.session === 'string' ? body.session : session);
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
             switch (body.action) {
-                case 'advance': {
-                    const request = state.requests.get(body.requestId);
-                    if (!request) return fail(res, 404, 'not_found', 'Unknown requestId.');
-                    if (!DRAFT_STATUSES.includes(body.to)) return fail(res, 400, 'invalid_status', `to must be one of: ${DRAFT_STATUSES.join(', ')}.`);
-                    request.status = body.to;
-                    return sendJson(res, 200, { ok: true, result: viewRequest(request, state.revision) });
-                }
-                case 'apply': {
-                    // Simulates the reviewer applying the draft: the revision moves and
-                    // the status stays open because there is no applied status.
-                    const request = state.requests.get(body.requestId);
-                    if (!request) return fail(res, 404, 'not_found', 'Unknown requestId.');
-                    request.appliedOnce = true;
-                    state.revision = request.baseRevision + 1;
-                    state.updatedAt = new Date().toISOString();
-                    expireSuperseded(state, request.requestId);
-                    return sendJson(res, 200, { ok: true, result: viewRequest(request, state.revision) });
-                }
-                case 'force_status': {
-                    const request = state.requests.get(body.requestId);
-                    if (!request) return fail(res, 404, 'not_found', 'Unknown requestId.');
-                    if (body.status !== undefined && !DRAFT_STATUSES.includes(body.status)) {
-                        return fail(res, 400, 'invalid_status', `status must be one of: ${DRAFT_STATUSES.join(', ')}.`);
-                    }
-                    if (body.status !== undefined) request.status = body.status;
-                    if (body.applied !== undefined) request.strayApplied = body.applied === true;
-                    return sendJson(res, 200, { ok: true, result: viewRequest(request, state.revision) });
-                }
-                case 'set_revision':
-                    if (!Number.isInteger(body.revision) || body.revision < 0) return fail(res, 400, 'invalid_revision', 'revision must be a non-negative integer.');
-                    state.revision = body.revision;
-                    expireSuperseded(state, null);
-                    return sendJson(res, 200, { ok: true, result: { revision: state.revision } });
+                case 'advance_clock':
+                    if (!Number.isInteger(body.ms) || body.ms < 0) return fail(res, 400, 'invalid_input', 'ms must be a non-negative integer.');
+                    clockOffset += body.ms;
+                    return sendJson(res, 200, { ok: true, result: { clockOffset } });
                 case 'pause':
-                    if (!Number.isInteger(body.ms) || body.ms < 0) return fail(res, 400, 'invalid_pause', 'ms must be a non-negative integer.');
-                    state.pauseUntil = Date.now() + body.ms;
-                    return sendJson(res, 200, { ok: true, result: { pausedUntil: state.pauseUntil } });
+                    if (!Number.isInteger(body.ms) || body.ms < 0) return fail(res, 400, 'invalid_input', 'ms must be a non-negative integer.');
+                    {
+                        const session = sessions.get(body.sessionId);
+                        if (!session) return fail(res, 404, 'not_found', 'Unknown sessionId.');
+                        session.pauseUntil = now() + body.ms;
+                    }
+                    return sendJson(res, 200, { ok: true, result: { paused: true } });
                 case 'disconnect': {
                     sendJson(res, 200, { ok: true, result: { disconnected: true } });
                     res.once('finish', () => {
@@ -198,107 +207,260 @@ export function createMockStudioServer({ token = DEMO_TOKEN, readOnlyToken = DEM
                     return;
                 }
                 case 'hang':
-                    // Never responds; use with a short client timeout to test timeouts.
                     return;
+                case 'force_status': {
+                    const session = sessions.get(body.sessionId);
+                    const request = session?.requests.get(body.requestId);
+                    if (!request) return fail(res, 404, 'not_found', 'Unknown requestId.');
+                    if (body.status !== undefined && !['pending', 'staged', 'rejected', 'expired'].includes(body.status)) {
+                        return fail(res, 400, 'invalid_input', 'Invalid status.');
+                    }
+                    if (body.status !== undefined) request.status = body.status;
+                    if (body.applied !== undefined) request.strayApplied = body.applied === true;
+                    return sendJson(res, 200, { ok: true, result: receipt(request, now()) });
+                }
                 case 'reset':
                     sessions.clear();
-                    ensureSession(session);
+                    clockOffset = 0;
                     return sendJson(res, 200, { ok: true, result: { reset: true } });
                 default:
-                    return fail(res, 400, 'invalid_action', 'Unknown control action.');
+                    return fail(res, 400, 'invalid_input', 'Unknown control action.');
             }
         }
 
         if (!path.startsWith(`${API_PREFIX}/`)) {
             return fail(res, 404, 'not_found', `Contract routes live under ${API_PREFIX}.`);
         }
-        const scopes = scopesFor(req.headers.authorization);
-        if (!scopes) {
-            return fail(res, 401, 'unauthorized', 'Missing or invalid bearer token.');
+        const subpath = path.slice(API_PREFIX.length);
+        const origin = originOf(req);
+        const ownerRoute = subpath === '/pair/start' || subpath.startsWith('/owner/');
+        if (ownerRoute) {
+            // Browser routes demand the exact allowed origin.
+            if (!origin || !origins.includes(origin)) {
+                return fail(res, 403, 'invalid_origin', 'This origin is not authorized for this pairing operation.');
+            }
+        } else if (origin) {
+            // IDE routes are never browser contexts: any Origin header is rejected.
+            return fail(res, 403, 'invalid_origin', 'This origin is not authorized for this pairing operation.');
+        }
+        if (req.method !== 'POST' && !(req.method === 'GET' && (subpath === '/sessions' || subpath.startsWith('/sessions/')))) {
+            return fail(res, 405, 'method_not_allowed', 'Method not allowed for this pairing endpoint.');
         }
 
-        const projectMatch = path.match(PROJECT_ROUTE);
-        const draftsMatch = path.match(DRAFTS_ROUTE);
-        const requestMatch = path.match(REQUEST_ROUTE);
+        if (subpath === '/pair/start' && req.method === 'POST') {
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
+            const { scopes, snapshot, projectId } = body ?? {};
+            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 2 || !scopes.every((scope) => SCOPES.includes(scope)) || new Set(scopes).size !== scopes.length) {
+                return fail(res, 400, 'invalid_input', 'scopes must be one or two unique values of read/draft.');
+            }
+            if (!validSnapshot(snapshot)) {
+                return fail(res, 400, 'invalid_input', 'snapshot must include a revision and all five text tracks.');
+            }
+            const expiresAt = now() + sessionTtlMs;
+            const session = {
+                sessionId: randomUUID(),
+                ownerToken: mintToken(),
+                ownerTokenHash: null,
+                pairCodeHash: null,
+                pairCode: null,
+                pairExpiresAt: Math.min(now() + pairTtlMs, expiresAt),
+                clientTokenHash: undefined,
+                scopes: [...scopes],
+                ownerOrigin: origin,
+                snapshot: { revision: snapshot.revision, tracks: { ...snapshot.tracks } },
+                requests: new Map(),
+                createdAt: now(),
+                expiresAt,
+                lastBrowserSyncAt: now(),
+                ...(typeof projectId === 'string' && projectId.length > 0 ? { projectId } : {}),
+            };
+            session.ownerTokenHash = hashSecret(session.ownerToken);
+            session.pairCode = mintCode();
+            session.pairCodeHash = hashSecret(session.pairCode);
+            sessions.set(session.sessionId, session);
+            return sendJson(res, 200, {
+                ok: true,
+                result: { sessionId: session.sessionId, ownerToken: session.ownerToken, code: session.pairCode, expiresAt, pairExpiresAt: session.pairExpiresAt },
+            });
+        }
 
-        if (projectMatch || draftsMatch || requestMatch) {
-            if (draftsMatch && req.method === 'POST' && !scopes.write) {
-                return fail(res, 403, 'insufficient_scope', 'The token lacks the draft write scope.');
+        if (subpath === '/pair/redeem' && req.method === 'POST') {
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
+            const { code } = body ?? {};
+            if (typeof code !== 'string' || !PAIR_CODE_PATTERN.test(code)) {
+                return fail(res, 400, 'invalid_input', 'code must match ^[A-Za-z0-9_-]{24}$.');
             }
-            if (!scopes.read) {
-                return fail(res, 403, 'insufficient_scope', 'The token lacks the read scope.');
-            }
-            const sessionId = decodeURIComponent((projectMatch ?? draftsMatch ?? requestMatch)[1]);
-            const state = sessions.get(sessionId);
-            if (!state) return fail(res, 403, 'insufficient_scope', 'The token has no access to this session.');
-            await honorPause(state);
-
-            if (projectMatch && req.method === 'GET') {
-                return sendJson(res, 200, {
-                    ok: true,
-                    result: { revision: state.revision, tracks: state.tracks, updatedAt: state.updatedAt },
-                });
-            }
-            if (draftsMatch && req.method === 'POST') {
-                const raw = await readBody(req);
-                let body;
-                try {
-                    body = JSON.parse(raw || 'null');
-                } catch {
-                    return fail(res, 400, 'invalid_json', 'Draft body must be JSON.');
-                }
-                if (!body || typeof body !== 'object' || Array.isArray(body)) {
-                    return fail(res, 400, 'invalid_request', 'Draft body must be an object.');
-                }
-                const known = ['requestId', 'trackId', 'baseRevision', 'source'];
-                const unknownKeys = Object.keys(body).filter((key) => !known.includes(key));
-                if (unknownKeys.length > 0) {
-                    return fail(res, 400, 'invalid_request', `Unknown draft fields: ${unknownKeys.join(', ')}.`);
-                }
-                const { requestId, trackId, baseRevision, source } = body;
-                if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
-                    return fail(res, 400, 'invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
-                }
-                if (!TRACK_IDS.includes(trackId)) {
-                    return fail(res, 400, 'invalid_track', `trackId must be one of: ${TRACK_IDS.join(', ')}.`);
-                }
-                if (!Number.isInteger(baseRevision) || baseRevision < 0) {
-                    return fail(res, 400, 'invalid_base_revision', 'baseRevision must be a non-negative integer.');
-                }
-                if (typeof source !== 'string' || source.length === 0 || source.length > MAX_SOURCE_CHARS) {
-                    return fail(res, 400, 'invalid_source', `source must be 1..${MAX_SOURCE_CHARS} characters.`);
-                }
-                const existing = state.requests.get(requestId);
-                const payloadKey = JSON.stringify([trackId, baseRevision, source]);
-                if (existing) {
-                    const existingKey = JSON.stringify([existing.trackId, existing.baseRevision, existing.source]);
-                    if (existingKey !== payloadKey) {
-                        return fail(res, 409, 'request_conflict', 'requestId was already used with a different draft payload.');
+            const codeHash = hashSecret(code);
+            for (const [sessionId, session] of sessions) {
+                if (session.pairCodeHash === codeHash) {
+                    if (isSessionDead(session) || session.pairExpiresAt <= now()) {
+                        sessions.delete(sessionId);
+                        break;
                     }
-                    // Idempotent retry of the exact same draft: replay the current state
-                    // without a revision check, so clients can retry safely.
-                    return sendJson(res, 200, { ok: true, result: viewRequest({ ...existing, replay: true }, state.revision) });
+                    const token = mintToken();
+                    session.clientTokenHash = hashSecret(token);
+                    session.pairCode = null;
+                    session.pairCodeHash = undefined;
+                    return sendJson(res, 200, {
+                        ok: true,
+                        result: { sessionId, token, scopes: [...session.scopes], expiresAt: session.expiresAt },
+                    });
                 }
-                if (baseRevision !== state.revision) {
-                    return fail(res, 409, 'revision_conflict', 'baseRevision does not match the current project revision.', { currentRevision: state.revision });
-                }
-                const request = { requestId, trackId, baseRevision, source, status: 'pending' };
-                state.requests.set(requestId, request);
-                return sendJson(res, 201, { ok: true, result: viewRequest(request, state.revision) });
             }
-            if (requestMatch && req.method === 'GET') {
-                const requestId = decodeURIComponent(requestMatch[2]);
-                const request = state.requests.get(requestId);
-                if (!request) return fail(res, 404, 'not_found', 'Unknown requestId.');
-                return sendJson(res, 200, { ok: true, result: viewRequest(request, state.revision) });
-            }
-            return fail(res, 405, 'method_not_allowed', 'Unsupported method for this route.');
+            return fail(res, 401, 'invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.');
         }
+
+        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+)?$/);
+        if (sessionMatch) {
+            const sessionId = decodeURIComponent(sessionMatch[1]);
+            const target = sessionMatch[2] ?? '';
+            const token = bearer(req);
+            if (target === '/project' && req.method === 'GET') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('read')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit read operations.');
+                await honorPause(session);
+                return sendJson(res, 200, { ok: true, result: { revision: session.snapshot.revision, tracks: session.snapshot.tracks } });
+            }
+            if (target === '/drafts' && req.method === 'POST') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('draft')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit draft operations.');
+                await honorPause(session);
+                const body = await parseBody(req, res);
+                if (body === undefined) return;
+                const { requestId, trackId, baseRevision, source } = body ?? {};
+                if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId) || !TRACK_IDS.includes(trackId) || !Number.isInteger(baseRevision) || baseRevision < 0 || typeof source !== 'string' || source.length > MAX_SOURCE_CHARS) {
+                    return fail(res, 400, 'invalid_input', 'This studio pairing request has invalid fields.');
+                }
+                sweepRequestExpiries(session, now());
+                const existing = session.requests.get(requestId);
+                if (existing) {
+                    const prior = existing.draft;
+                    if (prior.trackId !== trackId || prior.source !== source || prior.baseRevision !== baseRevision) {
+                        return fail(res, 409, 'request_conflict', 'The request ID was already used for a different draft.');
+                    }
+                    return sendJson(res, 200, { ok: true, result: receipt(existing, now()) });
+                }
+                if (baseRevision !== session.snapshot.revision) {
+                    return fail(res, 409, 'revision_conflict', 'The browser project changed; read a fresh revision before submitting.');
+                }
+                // The real server runs its Strudel draft validator here (422 invalid_draft);
+                // the simulator approximates it with the non-empty check.
+                if (source.length === 0 || !source.trim()) {
+                    return fail(res, 422, 'invalid_draft', 'Draft source did not pass Studio syntax and limits.');
+                }
+                let hasPending = false;
+                for (const request of session.requests.values()) {
+                    if (request.status === 'pending') hasPending = true;
+                }
+                if (hasPending) {
+                    return fail(res, 409, 'draft_pending', 'Wait for the browser to acknowledge the pending draft.');
+                }
+                if (session.requests.size >= maxRequestsPerSession) {
+                    return fail(res, 429, 'session_limit', `This pairing reached its ${maxRequestsPerSession}-request limit.`);
+                }
+                const request = {
+                    draft: { requestId, trackId, source, baseRevision, expiresAt: Math.min(now() + commandTtlMs, session.expiresAt) },
+                    delivered: false,
+                    status: 'pending',
+                    createdAt: now(),
+                };
+                session.requests.set(requestId, request);
+                return sendJson(res, 200, { ok: true, result: receipt(request, now()) });
+            }
+            const requestMatch = target.match(/^\/requests\/([^/]+)$/);
+            if (requestMatch && req.method === 'GET') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('draft')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit draft operations.');
+                await honorPause(session);
+                const requestId = decodeURIComponent(requestMatch[1]);
+                if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+                    return fail(res, 400, 'invalid_input', 'This studio pairing request has invalid fields.');
+                }
+                const request = session.requests.get(requestId);
+                if (!request) return fail(res, 404, 'request_not_found', 'There is no draft request with that ID in this session.');
+                return sendJson(res, 200, { ok: true, result: receipt(request, now()) });
+            }
+            return fail(res, 405, 'method_not_allowed', 'Method not allowed for this pairing endpoint.');
+        }
+
+        const ownerMatch = subpath.match(/^\/owner\/([^/]+)\/(sync|revoke)$/);
+        if (ownerMatch && req.method === 'POST') {
+            const sessionId = decodeURIComponent(ownerMatch[1]);
+            const session = authedOwnerSession(sessionId, bearer(req));
+            if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
+
+            if (ownerMatch[2] === 'revoke') {
+                sessions.delete(sessionId);
+                return sendJson(res, 200, { ok: true, result: { revoked: true } });
+            }
+
+            const { snapshot, ack } = body ?? {};
+            if (!validSnapshot(snapshot)) {
+                return fail(res, 400, 'invalid_input', 'snapshot must include a revision and all five text tracks.');
+            }
+            if (ack !== undefined && (typeof ack !== 'object' || ack === null || typeof ack.requestId !== 'string' || !REQUEST_ID_PATTERN.test(ack.requestId) || !['staged', 'rejected'].includes(ack.status) || (ack.reason !== undefined && (typeof ack.reason !== 'string' || ack.reason.length > 120)))) {
+                return fail(res, 400, 'invalid_input', 'ack must be {requestId, status: staged|rejected, reason?}.');
+            }
+            sweepRequestExpiries(session, now());
+            if (
+                snapshot.revision < session.snapshot.revision ||
+                (snapshot.revision === session.snapshot.revision && TRACK_IDS.some((id) => snapshot.tracks[id] !== session.snapshot.tracks[id]))
+            ) {
+                return fail(res, 409, 'revision_conflict', 'This browser snapshot no longer matches the latest session revision.');
+            }
+            if (ack) {
+                const targetRequest = session.requests.get(ack.requestId);
+                if (!targetRequest || !targetRequest.delivered || !['pending', 'expired', ack.status].includes(targetRequest.status)) {
+                    return fail(res, 409, 'invalid_ack', 'The browser cannot acknowledge this draft status.');
+                }
+                if (targetRequest.status === 'pending') {
+                    targetRequest.status = ack.status;
+                    targetRequest.reason = ack.reason;
+                }
+            }
+            session.snapshot = { revision: snapshot.revision, tracks: { ...snapshot.tracks } };
+            session.lastBrowserSyncAt = now();
+
+            let pending = null;
+            for (const request of session.requests.values()) {
+                if (request.status === 'pending') pending = request;
+            }
+            if (pending) {
+                if (pending.draft.baseRevision !== snapshot.revision) {
+                    pending.status = 'rejected';
+                    pending.reason = AUTO_REJECT_REASON;
+                    pending = null;
+                } else {
+                    pending.delivered = true;
+                }
+            }
+            return sendJson(res, 200, {
+                ok: true,
+                result: {
+                    paired: session.clientTokenHash !== undefined,
+                    pending: pending ? { ...pending.draft } : null,
+                },
+            });
+        }
+
         return fail(res, 404, 'not_found', 'Unknown contract route.');
+
+        async function honorPause(session) {
+            const wait = (session.pauseUntil ?? 0) - now();
+            if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        }
     }
 
     const server = createServer((req, res) => {
         handle(req, res).catch((error) => {
+            process.stderr.write(`mock-server internal error: ${error?.stack ?? error}\n`);
             if (res.writableEnded || res.destroyed) return;
             fail(res, error.statusCode ?? 500, 'internal_error', 'Simulated server failure.');
         });
@@ -345,19 +507,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         return index >= 0 ? args[index + 1] : undefined;
     };
     const port = Number(flag('port') ?? 0);
-    const token = flag('token') ?? DEMO_TOKEN;
-    const readOnlyToken = flag('read-only-token') ?? DEMO_READONLY_TOKEN;
-    const session = flag('session') ?? DEMO_SESSION;
-    const { server, url } = await startMockStudioServer({ port, token, readOnlyToken, session });
+    const { server, url } = await startMockStudioServer({ port });
     process.stdout.write(
-        `Simulated hosted Studio API listening on ${url}\n` +
-        `  session:        ${session}\n` +
-        `  token (write):  ${token}\n` +
-        `  token (read):   ${readOnlyToken}\n` +
-        `  contract: GET  ${url}${API_PREFIX}/sessions/{id}/project\n` +
-        `            POST ${url}${API_PREFIX}/sessions/{id}/drafts\n` +
-        `            GET  ${url}${API_PREFIX}/sessions/{id}/requests/{requestId}\n` +
-        `  test-only control: POST ${url}/_mock/control\n` +
+        `Simulated hosted Studio API listening on ${url}${API_PREFIX}\n` +
+        `  allowed browser origins: ${[DEMO_ORIGIN, 'http://127.0.0.1:3000'].join(', ')}\n` +
+        '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId}\n' +
+        '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke\n' +
+        '  Pair from the browser page, redeem the one-use code with the client, then propose drafts.\n' +
+        '  test-only control: POST /_mock/control\n' +
         'This is a simulator for client development, not the real hosted server.\n',
     );
     const shutdown = () => server.close(() => process.exit(0));
