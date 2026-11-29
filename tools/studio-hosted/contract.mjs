@@ -29,6 +29,72 @@ export const OPEN_STATUSES = Object.freeze(['pending', 'staged']);
 
 export const SCOPES = Object.freeze(['read', 'draft']);
 
+// Canonical form of a Studio track source for applied-detection comparisons.
+// The browser never stores proposals verbatim: it keeps "expr:" + the source
+// normalized by the draft validator (single quotes become double quotes, numbers
+// are re-printed, mini-notation is wrapped as m("...") inside note(...)). This
+// function maps any of those spellings to one comparable form and NEVER throws.
+//
+// Rules, in order:
+//   1. trim, strip a leading "expr:" and trailing ";" (repeatedly, with re-trims);
+//   2. drop whitespace outside quotes — whitespace inside quotes is preserved;
+//   3. re-emit every single/double-quoted text as JSON.stringify(value), and every
+//      number outside quotes as String(Number(n)) — so 'e2  g2' and "e2  g2" and
+//      0.70 and .5 converge;
+//   4. unwrap m("...") (identifier m, one quoted text, closing paren) to "..." —
+//      the JSON-quoted text stays, so note(m("e2 g2")) becomes note("e2 g2").
+export function canonicalStudioSource(input) {
+    let text = typeof input === 'string' ? input : String(input ?? '');
+    text = text.trim();
+    while (/^expr:/i.test(text)) text = text.slice('expr:'.length).trim();
+    while (text.endsWith(';')) text = text.slice(0, -1).trim();
+
+    let out = '';
+    let index = 0;
+    while (index < text.length) {
+        const ch = text[index];
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            let value = '';
+            index += 1;
+            while (index < text.length) {
+                if (text[index] === '\\' && index + 1 < text.length) {
+                    value += text[index] + text[index + 1];
+                    index += 2;
+                    continue;
+                }
+                if (text[index] === quote) {
+                    index += 1;
+                    break;
+                }
+                value += text[index];
+                index += 1;
+            }
+            out += JSON.stringify(value);
+            continue;
+        }
+        if (/\s/.test(ch)) {
+            index += 1;
+            continue;
+        }
+        const rest = text.slice(index);
+        const number = rest.match(/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/);
+        if (number && !/[A-Za-z0-9_$.]/.test(text[index - 1] ?? '')) {
+            out += String(Number(number[0]));
+            index += number[0].length;
+            continue;
+        }
+        out += ch;
+        index += 1;
+    }
+
+    const unwrapped = out.replace(/(^|[^A-Za-z0-9_$.])m\("((?:[^"\\]|\\.)*)"\)/g, (all, prefix, value) => `${prefix}"${value}"`);
+    // The validator rewrites the bare pattern `silence` to s("~") at the grammar
+    // level — a pure textual normalizer cannot produce that mapping, so it is
+    // aliased here (the only grammar-level rewrite seen in the reference pairs).
+    return unwrapped === 'silence' ? 's("~")' : unwrapped;
+}
+
 // Three-valued application detection: true / false / null (unknown).
 //
 // `sent` is {trackId, baseRevision, source} recorded in THIS process when it
@@ -36,7 +102,9 @@ export const SCOPES = Object.freeze(['read', 'draft']);
 // guess. applied:true requires ALL of:
 //   - the receipt status is still open (pending or staged),
 //   - the published revision moved past the proposed baseRevision,
-//   - the published track now equals the proposed source.
+//   - the published track matches the proposed source in canonical form — the
+//     browser stores its own normalization ("expr:" + validator output), so a
+//     literal comparison would never match.
 // A revision bump caused by an edit in another track does NOT count, because the
 // published track would not match the proposed source.
 export function deriveApplied(sent, receipt, snapshot) {
@@ -44,7 +112,8 @@ export function deriveApplied(sent, receipt, snapshot) {
     if (!receipt || !OPEN_STATUSES.includes(receipt.status)) return false;
     if (!snapshot || !Number.isInteger(snapshot.revision) || !snapshot.tracks) return false;
     if (!(snapshot.revision > sent.baseRevision)) return false;
-    return snapshot.tracks[sent.trackId] === sent.source;
+    const published = snapshot.tracks[sent.trackId];
+    return canonicalStudioSource(published) === canonicalStudioSource(sent.source);
 }
 
 // Server views carry no applied field; strip any stray one so a broken server

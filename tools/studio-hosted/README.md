@@ -45,6 +45,13 @@ applied**. Statuses: `pending | staged | rejected | expired`.
 - **`false`** when it clearly did not happen (terminal status, revision unchanged,
   or the track does not match — e.g. a revision bump caused by an edit in another
   track).
+
+The track comparison is done in **canonical form** (`canonicalStudioSource`): the
+browser stores `"expr:" +` the validator-normalized source (double quotes, `m("…")`
+inside `note(…)`, re-printed numbers, `silence` → `s("~")`), never the literal
+proposal. Reference pairs generated with the real validator live in
+`tests/fixtures/canonical-pairs.json` (regenerate with
+`npx tsx tools/studio-hosted/tests/fixtures/generate-canonical-pairs.ts`).
 - **`null`** when this process never proposed that `requestId`: unknown, never a
   guess. The proposal memory (`requestId → {trackId, baseRevision, source}`) lives
   in the client process (HTTP process or MCP process) and is lost on restart.
@@ -82,7 +89,16 @@ header is ever sent by the client.
 | `mock-server.mjs` | Simulated hosted server; `/_mock/control` is a test-only fixture |
 | `demo.mjs` | Browser+IDE walkthrough against the simulator |
 | `tests/` | `node:test` suites, live suite, official-SDK conformance |
-| `examples/` | Tokenless VS Code and Cursor MCP configurations |
+| `examples/vscode-mcp.json` | Tokenless MCP configuration for VS Code |
+| `examples/cursor-mcp.json` | Tokenless MCP configuration for Cursor |
+| `examples/http-powershell.md` | HTTP walkthrough with `Invoke-RestMethod`: read bass, propose a draft, poll its status; the token comes from `$env:STUDIO_HOSTED_TOKEN` and is never written anywhere |
+| `examples/draft-proposal.json` | A sendable draft proposal (`requestId`, `trackId: bass`, `baseRevision`, `source`) for models without tools, that a person can submit; validated by `tests/examples.test.mjs` |
+
+**`--token` no longer exists** on the MCP command line: any process can read another
+process' arguments, so the CLI rejects `--token` outright (exit 2 with an
+explanation). The test-only token travels exclusively via the
+`STUDIO_HOSTED_TOKEN` environment variable, and real pairings use
+`hosted_pair_redeem` at runtime.
 
 ## Test commands
 

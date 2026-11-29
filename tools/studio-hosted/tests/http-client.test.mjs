@@ -2,11 +2,17 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FIXTURE, makeBrowser, pairIde, withMock } from './helpers.mjs';
 import { StudioHostedHttpClient, StudioHostedError } from '../http-client.mjs';
 
-const DRAFT_A = { requestId: 'client-a', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
+// Reference pair generated with the real validator (fixtures/generate-canonical-pairs.ts):
+// the browser stores "expr:" + the normalized code after Apply, not the literal proposal.
+const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/canonical-pairs.json', import.meta.url), 'utf8'));
+const BASS_PAIR = pairs.find((candidate) => candidate.input === 'note("e2 g2").s("triangle")');
+assert.ok(BASS_PAIR, 'the bass reference pair must exist');
+const DRAFT_A = { requestId: 'client-a', trackId: 'bass', baseRevision: FIXTURE.revision, source: BASS_PAIR.input };
 const DRAFT_B = { requestId: 'client-b', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("d2 d2").s("triangle")' };
 const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
 
@@ -82,7 +88,8 @@ test('application detection: pending and staged never mean applied until revisio
         assert.equal(view.applied, false, 'staged with an unchanged revision is not applied');
 
         // Apply simulation: the browser publishes a new snapshot with the proposed bass.
-        await browser.publish({ bass: DRAFT_A.source }, FIXTURE.revision + 1);
+        // The browser stores its normalized form: publish the reference stored shape.
+        await browser.publish({ bass: BASS_PAIR.stored }, FIXTURE.revision + 1);
         view = await client.isApplied('client-a');
         assert.equal(view.status, 'staged', 'there is no applied status');
         assert.equal(view.revision, FIXTURE.revision + 1);
@@ -116,7 +123,8 @@ test('a superseded draft: the other proposal wins, this one reports applied:fals
         await browser.sync();
         await browser.sync({ ack: { requestId: 'client-a', status: 'staged' } });
         // Draft B proposed after A was staged, against the new revision.
-        await browser.publish({ bass: DRAFT_A.source }, FIXTURE.revision + 1);
+        // The browser stores its normalized form: publish the reference stored shape.
+        await browser.publish({ bass: BASS_PAIR.stored }, FIXTURE.revision + 1);
         await client.proposeDraft({ ...DRAFT_B, baseRevision: FIXTURE.revision + 1 });
         await browser.sync();
         await browser.sync({ ack: { requestId: 'client-b', status: 'staged' } });
@@ -156,7 +164,8 @@ test('two pairings (HTTP client and MCP process) propose the same draft independ
         // The browser drives the MCP session through to apply.
         await browser.sync();
         await browser.sync({ ack: { requestId: 'client-a', status: 'staged' } });
-        await browser.publish({ bass: DRAFT_A.source }, FIXTURE.revision + 1);
+        // The browser stores its normalized form: publish the reference stored shape.
+        await browser.publish({ bass: BASS_PAIR.stored }, FIXTURE.revision + 1);
         assert.equal((await mcp.isApplied('client-a')).applied, true);
         assert.equal((await http.isApplied('client-a')).applied, false, 'the other session is still pending');
 

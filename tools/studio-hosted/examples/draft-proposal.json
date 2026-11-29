@@ -1,0 +1,6 @@
+{
+  "requestId": "bass-patch-1",
+  "trackId": "bass",
+  "baseRevision": 3,
+  "source": "note(\"e2 e2 g2 b2\").s(\"triangle\")"
+}

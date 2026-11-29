@@ -6,9 +6,10 @@
 //
 // Config: --base-url (required; https:// anywhere or loopback http://). Pairing is
 // runtime-only: call hosted_pair_redeem with the one-use code from the browser
-// studio. For tests, STUDIO_HOSTED_TOKEN + STUDIO_HOSTED_SESSION (or --token /
-// --session) inject an existing pairing. The client token lives in this process'
-// memory and is never included in any tool result.
+// studio. For tests, STUDIO_HOSTED_TOKEN + STUDIO_HOSTED_SESSION inject an existing
+// pairing — there is deliberately no --token flag, because any process can read
+// another process' command line; secrets only travel via environment variables.
+// The client token lives in this process' memory and is never in any tool result.
 
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
@@ -101,17 +102,23 @@ function toolPayload(error) {
 }
 
 async function main() {
+    if (process.argv.slice(2).some((arg) => arg === '--token' || arg.startsWith('--token='))) {
+        process.stderr.write(
+            'strudel-studio-hosted MCP no longer accepts --token: command-line arguments are visible to every process on the machine. ' +
+            'Set the STUDIO_HOSTED_TOKEN environment variable instead (tests), or pair at runtime with hosted_pair_redeem.\n',
+        );
+        process.exit(2);
+    }
     const { values } = parseArgs({
         options: {
             'base-url': { type: 'string' },
             session: { type: 'string' },
-            token: { type: 'string' },
         },
         strict: false,
     });
     const baseUrl = values['base-url'] || process.env.STUDIO_HOSTED_BASE_URL || undefined;
     const session = values.session || process.env.STUDIO_HOSTED_SESSION || undefined;
-    const token = values.token || process.env.STUDIO_HOSTED_TOKEN || undefined;
+    const token = process.env.STUDIO_HOSTED_TOKEN || undefined;
     if (!baseUrl) {
         process.stderr.write('strudel-studio-hosted MCP is missing required config: STUDIO_HOSTED_BASE_URL (or --base-url)\n');
         process.exit(2);
