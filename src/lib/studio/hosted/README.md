@@ -3,7 +3,7 @@
 Server-side pairing, session isolation, draft queue, and storage contract for StrudelAI hosted pairing (T05).
 
 - **Local broker untouched:** `src/lib/studio/pairing.ts` and `pairing-http.ts` remain independent for loopback use.
-- **Not published by default:** this package exposes transport-agnostic handlers only; no Next.js route is enabled until wired behind a feature flag during integration.
+- **Not published by default:** this package exposes transport-agnostic handlers only; no Next.js/Netlify route is enabled until wired behind a feature flag during integration.
 - **No secrets persisted:** `ownerToken`, `clientToken`, and single-use `code` are hashed with SHA-256 and verified in constant time. Never pass credentials in URL query strings, examples, or logs.
 
 ## HTTP Contract (`/api/studio/v1`)
@@ -15,7 +15,7 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | Method & Path | Auth / Scope | Behavior |
 | --- | --- | --- |
 | `POST /api/studio/v1/pair/redeem` | None (single-use `{ code }`) | Atomically consumes the one-time pairing code and issues `{ sessionId, token, scopes, expiresAt }`. Replay or expiry returns `401 invalid_pair_code`. |
-| `GET /api/studio/v1/sessions/{id}/project` | `Bearer <clientToken>`, scope `read` | Returns `{ revision, tracks: { drums, bass, melody, voice, fx } }`. |
+| `GET /api/studio/v1/sessions/{id}/project` | `Bearer <clientToken>`, scope `read` | Returns `{ revision, tracks: { drums, bass, melody, voice, fx } }` where every track value is a plain Strudel string. |
 | `POST /api/studio/v1/sessions/{id}/drafts` | `Bearer <clientToken>`, scope `draft` | Accepts `{ requestId, trackId, baseRevision, source }`. Enqueues `pending` without mutating tracks or playback. Identical retries deduplicate without creating duplicates; differing payload with same `requestId` → `409 request_conflict`; stale `baseRevision` with new `requestId` → `409 revision_conflict`; invalid Strudel → `422 invalid_draft`. |
 | `GET /api/studio/v1/sessions/{id}/requests/{requestId}` | `Bearer <clientToken>`, scope `draft` | Returns `{ requestId, status, expiresAt, reason? }` where `status` is `pending`, `staged`, `rejected`, or `expired`. **`staged` means received for browser review, never applied.** After manual approval in the browser, verify the new revision with `GET /project`. |
 
@@ -39,9 +39,80 @@ Optional flags:
 
 - `--port <0-65535>` (default `43762`; use `0` for an ephemeral port)
 - `--origin <origin>` (repeatable; defaults to `http://localhost:3000` and `http://127.0.0.1:3000`)
-- `--store <filePath>` (use an explicit local JSON store file to test restarts)
+- `--store <filePath>` (use an explicit local JSON store file to test restarts across runs)
 - `--json` (emit a single readiness JSON line on stdout)
 - `--audit` (emit redacted audit events without secrets on stderr)
+
+## Walkthrough: Start Pairing, Sync Browser, and Revoke (Local Test)
+
+Keep returned tokens and pairing codes in memory only; never print, log, or commit them.
+
+### 1. Start pairing (browser owner)
+
+```powershell
+$api = 'http://127.0.0.1:43762/api/studio/v1'
+$origin = 'http://localhost:3000'
+$snapshot = @{
+    revision = 3
+    tracks = @{
+        drums = 's("bd sd bd sd")'
+        bass = 'note("e2 e2 g2 a2").s("triangle")'
+        melody = 'note("e4 g4 b4").s("sine")'
+        voice = ''
+        fx = ''
+    }
+}
+$owner = (Invoke-RestMethod -Uri "$api/pair/start" -Method Post `
+    -Headers @{ Origin = $origin } -ContentType 'application/json' `
+    -Body (@{ projectId = 'demo-project'; scopes = @('read', 'draft'); snapshot = $snapshot } | ConvertTo-Json -Depth 5 -Compress)).result
+```
+
+### 2. Redeem one-time code, read bass, and propose draft (IDE client, no `Origin` header)
+
+```powershell
+$client = (Invoke-RestMethod -Uri "$api/pair/redeem" -Method Post `
+    -ContentType 'application/json' `
+    -Body (@{ code = $owner.code } | ConvertTo-Json -Compress)).result
+$owner.code = $null
+
+$ideAuth = @{ Authorization = "Bearer $($client.token)" }
+$project = (Invoke-RestMethod -Uri "$api/sessions/$($client.sessionId)/project" -Headers $ideAuth).result
+$project.revision
+$project.tracks.bass
+
+$draft = @{ requestId = 'bass-01'; trackId = 'bass'; baseRevision = $project.revision; source = 'note("e2 g2").s("triangle")' }
+(Invoke-RestMethod -Uri "$api/sessions/$($client.sessionId)/drafts" -Method Post `
+    -Headers $ideAuth -ContentType 'application/json' `
+    -Body ($draft | ConvertTo-Json -Compress)).result.status   # "pending"
+```
+
+### 3. Sync browser to receive the draft and acknowledge `staged`
+
+```powershell
+$ownerHeaders = @{ Origin = $origin; Authorization = "Bearer $($owner.ownerToken)" }
+$delivery = (Invoke-RestMethod -Uri "$api/owner/$($owner.sessionId)/sync" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' `
+    -Body (@{ snapshot = $snapshot } | ConvertTo-Json -Depth 5 -Compress)).result
+$delivery.pending.requestId   # "bass-01"
+
+# Acknowledge that the draft is queued for human review (not applied).
+$null = Invoke-RestMethod -Uri "$api/owner/$($owner.sessionId)/sync" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' `
+    -Body (@{ snapshot = $snapshot; ack = @{ requestId = 'bass-01'; status = 'staged' } } | ConvertTo-Json -Depth 5 -Compress)
+
+# IDE sees `staged`; `GET /project` still reports revision 3 until the musician clicks Apply.
+(Invoke-RestMethod -Uri "$api/sessions/$($client.sessionId)/requests/bass-01" -Headers $ideAuth).result.status
+```
+
+### 4. Revoke access (browser owner)
+
+```powershell
+(Invoke-RestMethod -Uri "$api/owner/$($owner.sessionId)/revoke" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' -Body '{}').result   # @{ revoked = $true }
+$owner = $null; $client = $null; $ideAuth = $null; $ownerHeaders = $null
+```
+
+After revocation, any IDE call to `/project`, `/drafts`, or `/requests/{requestId}` immediately returns `401 unauthorized`.
 
 ## Production Storage Requirements (Netlify)
 
@@ -55,8 +126,6 @@ Optional flags:
 
 ## Integration Alignment Notes (`codex/zocde-hosted-clients`)
 
-When integrating this server with the parallel client branch (`415b561`), note these small divergences introduced by the client simulator relative to `src/lib/studio/pairing.ts` and `docs/STUDIO_REPARTO_PARALELO.md`:
+As of `404ae15` in `codex/zocde-hosted-clients`, the HTTP/MCP clients match this server on `tracks.<role>` strings, error codes (`unauthorized`, `insufficient_scope`, `request_conflict`, `revision_conflict`), and draft statuses (`pending`, `staged`, `rejected`, `expired`). One remaining client detail to note during integration:
 
-- **Track shape in `GET /sessions/{id}/project`:** this server follows `pairing.ts` (`tracks.bass` is a `string` of Strudel source), whereas `tools/studio-hosted/http-client.mjs` currently reads `project.tracks.bass.source`.
-- **Conflict error codes:** this server follows `pairing.ts` and `STUDIO_REPARTO_PARALELO.md` (`409 request_conflict`, `409 revision_conflict`, `401 unauthorized`, `403 insufficient_scope`), whereas the client simulator tests expect `duplicate_request` / `stale_revision` / `access_denied`.
-- **Draft status lifecycle:** this server uses `pending | staged | rejected | expired` and never emits `applied` (`staged` means received for review; manual apply is observed by re-reading `GET /project`).
+- **`GET /sessions/{id}/requests/{requestId}` receipt shape:** this server preserves the exact local broker receipt `{ requestId, status, expiresAt, reason? }` (no `baseRevision` field). `StudioHostedHttpClient.isApplied(requestId)` in `404ae15` currently derives `applied` via `Number.isInteger(request.baseRevision) && revision > request.baseRevision`, so without `baseRevision` on the receipt `isApplied` returns `applied: false` even after manual apply unless either the client tracks `baseRevision` from the draft submission / checks `GET /project` directly, or both sides agree to include `baseRevision` in the shared receipt contract.

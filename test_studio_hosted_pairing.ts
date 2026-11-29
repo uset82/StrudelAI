@@ -1413,18 +1413,33 @@ test('trustProxyProto setting and Node HTTP edge cases (OPTIONS 204, traversal, 
             agentBodyLimitBytes: 512,
         });
         try {
-            // OPTIONS preflight returns 204 with empty body and exact CORS grant.
+            // OPTIONS preflight returns 204 with empty body and exact CORS/PNA grant for allowed browser origin.
             const preflight = await fetch(`${srv.baseUrl}${PREFIX}/pair/start`, {
                 method: 'OPTIONS',
                 headers: {
                     Origin: LOCAL_BROWSER_ORIGIN,
                     'Access-Control-Request-Method': 'POST',
                     'Access-Control-Request-Headers': 'authorization, content-type',
+                    'Access-Control-Request-Private-Network': 'true',
                 },
             });
             assert.equal(preflight.status, 204);
             assert.equal(await preflight.text(), '');
             assert.equal(preflight.headers.get('access-control-allow-origin'), LOCAL_BROWSER_ORIGIN);
+            assert.equal(preflight.headers.get('access-control-allow-private-network'), 'true');
+
+            // Disallowed origin or IDE route never receives CORS or Private-Network grants.
+            const pnaDenied = await fetch(`${srv.baseUrl}${PREFIX}/pair/redeem`, {
+                method: 'OPTIONS',
+                headers: {
+                    Origin: LOCAL_BROWSER_ORIGIN,
+                    'Access-Control-Request-Method': 'POST',
+                    'Access-Control-Request-Private-Network': 'true',
+                },
+            });
+            assert.equal(pnaDenied.status, 403);
+            assert.equal(pnaDenied.headers.get('access-control-allow-origin'), null);
+            assert.equal(pnaDenied.headers.get('access-control-allow-private-network'), null);
 
             // Raw path traversal (`..` and `%2f`) rejected with 404 before URL normalization.
             const rawGet = (rawPath: string) =>

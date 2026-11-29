@@ -330,11 +330,16 @@ export function createHostedPairingHttpHandler(
                         allowHeader = route.allow;
                         throw new HostedPairingError('invalid_method', 'This browser endpoint requires POST.', 405);
                     }
+                    const privateNetworkHeader =
+                        request.headers.get('access-control-request-private-network') === 'true'
+                            ? { 'Access-Control-Allow-Private-Network': 'true' }
+                            : undefined;
                     return new Response(null, {
                         status: 204,
                         headers: securityHeaders(corsOrigin, {
                             'Access-Control-Allow-Methods': 'POST',
                             'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+                            ...privateNetworkHeader,
                         }),
                     });
                 }
