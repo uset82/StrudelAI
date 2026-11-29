@@ -6,9 +6,10 @@ import { arrangementPlanSchema, type StudioArrangementSnapshot } from '@/lib/stu
 import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnnPlan';
 import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/voicePlan';
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
+import { resolveBrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
 import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
 
-const LOOPBACK_RELAY = 'http://127.0.0.1:43761';
+const relayConfig = resolveBrowserPairingRelay(process.env.NODE_ENV === 'development', process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN);
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type Snapshot = Pick<StudioProject, 'tracks' | 'revision'> & { arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot; voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot };
 type OwnerSession = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number; allowDraft?: boolean; shareArrangement?: boolean; shareSsnn?: boolean; shareVoice?: boolean; shareMixer?: boolean };
@@ -16,7 +17,9 @@ type SyncReply = { pending: StudioPairingPending | null; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 
 const getSnapshot = ({ tracks, revision }: StudioProject, arrangement?: StudioArrangementSnapshot, ssnn?: StudioSsnnSnapshot, voice?: StudioVoiceSnapshot, mixer?: StudioMixerSnapshot): Snapshot => ({
-    tracks, revision, ...(arrangement ? { arrangement } : {}), ...(ssnn ? { ssnn } : {}), ...(voice ? { voice } : {}), ...(mixer ? { mixer } : {}),
+    tracks, revision, ...(!relayConfig.hostedFixture ? {
+        ...(arrangement ? { arrangement } : {}), ...(ssnn ? { ssnn } : {}), ...(voice ? { voice } : {}), ...(mixer ? { mixer } : {}),
+    } : {}),
 });
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
@@ -58,7 +61,7 @@ function isMixerDraft(value: unknown): value is StudioPairedMixerEdit {
 }
 
 async function relay<T>(path: string, body: object, { token, signal, keepalive }: RequestOptions = {}): Promise<T> {
-    const response = await fetch(`${LOOPBACK_RELAY}${path}`, {
+    const response = await fetch(`${relayConfig.origin}${relayConfig.prefix}${path}`, {
         method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal, keepalive,
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(body),
@@ -244,10 +247,12 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with a local client you choose. The client cannot apply a draft, start playback, or access your files or microphone.</p>
             {!session ? (
                 <>
-                    <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareArrangement} disabled={busy} onChange={(event) => setShareArrangement(event.currentTarget.checked)} /> Share arrangement lanes, clips and markers (no clip code)</label>
-                    <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareSsnn} disabled={busy} onChange={(event) => setShareSsnn(event.currentTarget.checked)} /> Share SSNN preset settings (no run or listening status)</label>
-                    <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareVoice} disabled={busy} onChange={(event) => setShareVoice(event.currentTarget.checked)} /> Share voice effect settings (no clips or text)</label>
-                    <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareMixer} disabled={busy} onChange={(event) => setShareMixer(event.currentTarget.checked)} /> Share mixer settings (no playback access)</label>
+                    {!relayConfig.hostedFixture && <>
+                        <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareArrangement} disabled={busy} onChange={(event) => setShareArrangement(event.currentTarget.checked)} /> Share arrangement lanes, clips and markers (no clip code)</label>
+                        <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareSsnn} disabled={busy} onChange={(event) => setShareSsnn(event.currentTarget.checked)} /> Share SSNN preset settings (no run or listening status)</label>
+                        <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareVoice} disabled={busy} onChange={(event) => setShareVoice(event.currentTarget.checked)} /> Share voice effect settings (no clips or text)</label>
+                        <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareMixer} disabled={busy} onChange={(event) => setShareMixer(event.currentTarget.checked)} /> Share mixer settings (no playback access)</label>
+                    </>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
                     <button type="button" className={button} disabled={busy} onClick={() => void start()}>Create pairing code</button>
                 </>

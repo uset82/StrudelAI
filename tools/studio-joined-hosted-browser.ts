@@ -1,0 +1,102 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { resolveBrowserPairingRelay } from '../src/lib/studio/browser-pairing-relay';
+import { createJoinedBassBrowserAdapter } from './studio-joined-browser-adapter';
+import { adaptJoinedBassHttp, adaptJoinedBassMcp, type JoinedBassHttpTransport } from './studio-joined-client-adapters';
+import { createJoinedCodeHarness, type JoinedCodeDriver } from './studio-joined-code-driver';
+import { runJoinedBassAcceptance, type JoinedBassClient } from './test-studio-joined-bass';
+
+type HostedHttpClass = new (options: { baseUrl: string; session: string; token: string }) => JoinedBassHttpTransport & { getBass(): Promise<unknown> };
+
+/** Local, disposable browser smoke against the actual separate hosted server and Zocde checkout. */
+export async function runHostedBrowserAcceptance(options: {
+    appOrigin: string;
+    relayOrigin: string;
+    clientsCheckout: string;
+    transport: 'http' | 'mcp';
+    driver: JoinedCodeDriver;
+}) {
+    const { driver, transport, relayOrigin, appOrigin, clientsCheckout } = options;
+    if (!resolveBrowserPairingRelay(true, relayOrigin).hostedFixture || !clientsCheckout) throw new Error('Configure the actual loopback server and local Zocde checkout.');
+    const codeHarness = createJoinedCodeHarness({ isolatedFixture: true, origin: appOrigin, driver });
+    const panel = `Array.from(document.querySelectorAll('summary')).find(el => el.textContent.trim() === 'Connect an IDE locally')`;
+    const bootstrap = AbortSignal.timeout(30_000);
+    const click = (locator: string, signal = bootstrap) => driver.click(`location.origin === ${JSON.stringify(appOrigin)} ? (${locator}) : null`, signal);
+    await click(`Array.from(document.querySelectorAll('button')).find(el => el.getClientRects().length && el.textContent.trim() === 'Code')`);
+    await click(panel);
+    await click(`Array.from(${panel}?.parentElement.querySelectorAll('label') ?? []).find(el => el.textContent.includes('Allow the IDE to propose drafts')).querySelector('input')`);
+    await click(`Array.from(${panel}?.parentElement.querySelectorAll('button') ?? []).find(el => el.textContent === 'Create pairing code')`);
+    let code: unknown;
+    for (;;) {
+        bootstrap.throwIfAborted();
+        code = await driver.read(`document.querySelector('[aria-label="IDE pairing code"]')?.textContent?.trim()`, bootstrap);
+        if (typeof code === 'string' && /^[A-Za-z0-9_-]{16,30}$/.test(code)) break;
+        await new Promise<void>(done => setTimeout(done, 100));
+    }
+
+    let mcp: Client | undefined;
+    let disconnect: 'confirmed' | 'unconfirmed' = 'unconfirmed';
+    let disconnectAttempted = false;
+    const revoke = async () => {
+        disconnectAttempted = true;
+        const cleanup = AbortSignal.timeout(6_000);
+        try {
+            await click(`Array.from(${panel}?.parentElement.querySelectorAll('button') ?? []).find(el => el.textContent === 'Disconnect IDE')`, cleanup);
+            for (;;) {
+                cleanup.throwIfAborted();
+                const revoked = await driver.read(`${panel}?.parentElement.querySelector('[role="status"]')?.textContent === 'The IDE pairing was revoked.'`, cleanup);
+                if (revoked === true) { disconnect = 'confirmed'; break; }
+                await new Promise<void>(done => setTimeout(done, 100));
+            }
+        } catch { /* A failed cleanup remains separately visible; do not discard the acceptance report. */ }
+    };
+    try {
+        // Pairing is setup only. The project/draft/status commands use Zocde's actual client or MCP server.
+        const response = await fetch(`${relayOrigin}/api/studio/v1/pair/redeem`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+            redirect: 'error', signal: bootstrap,
+        });
+        const { ok, result } = await response.json() as { ok?: boolean; result?: { sessionId?: string; token?: string } };
+        if (!response.ok || !ok || !result?.sessionId || !result.token) throw new Error('The hosted server did not redeem the fixture pairing.');
+        const moduleRoot = resolve(clientsCheckout, 'tools', 'studio-hosted');
+        let client: JoinedBassClient;
+        const reportBassTool = async (read: () => Promise<unknown>, transportClient: JoinedBassClient) => {
+            try {
+                const [result, response] = await Promise.all([read(), transportClient.readProject(bootstrap)]);
+                const snapshot = (response as { ok?: boolean; result?: { revision?: unknown; tracks?: { bass?: unknown } } } | null);
+                if (!snapshot?.ok || typeof snapshot.result?.tracks?.bass !== 'string' || typeof snapshot.result.revision !== 'number') return 'incompatible';
+                const bass = result as { trackId?: unknown; source?: unknown; revision?: unknown } | null;
+                return bass?.trackId === 'bass' && bass.source === snapshot.result.tracks.bass && bass.revision === snapshot.result.revision ? 'passed' : 'incompatible';
+            } catch { return 'incompatible'; }
+        };
+        let bassRead: string;
+        if (transport === 'http') {
+            const url = pathToFileURL(resolve(moduleRoot, 'http-client.mjs')).href;
+            const { StudioHostedHttpClient } = await import(url) as { StudioHostedHttpClient: HostedHttpClass };
+            const http = new StudioHostedHttpClient({ baseUrl: relayOrigin, session: result.sessionId, token: result.token });
+            client = adaptJoinedBassHttp(http);
+            bassRead = await reportBassTool(() => http.getBass(), client);
+        } else {
+            const connected = new Client({ name: 'studio-joined-bass-qa', version: '1.0.0' });
+            mcp = connected;
+            await connected.connect(new StdioClientTransport({
+                command: process.execPath, args: [resolve(moduleRoot, 'mcp-server.mjs')], stderr: 'ignore',
+                env: { STUDIO_HOSTED_BASE_URL: relayOrigin, STUDIO_HOSTED_SESSION: result.sessionId, STUDIO_HOSTED_TOKEN: result.token },
+            }), { signal: bootstrap });
+            client = adaptJoinedBassMcp(connected);
+            bassRead = await reportBassTool(async () => {
+                const result = await connected.callTool({ name: 'hosted_bass_read', arguments: {} }, undefined, { signal: bootstrap });
+                return result.isError ? null : result.structuredContent;
+            }, client);
+        }
+        const joined = await runJoinedBassAcceptance({ browser: createJoinedBassBrowserAdapter(codeHarness), client });
+        // Revoke the owner connection before leaving this browser profile.
+        await revoke();
+        return { transport, bassRead, joined, disconnect };
+    } finally {
+        if (!disconnectAttempted) await revoke();
+        await mcp?.close().catch(() => {});
+    }
+}

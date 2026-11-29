@@ -40,4 +40,27 @@ node --import tsx --test test_studio_joined_bass.ts
 
 La prueba incluida comprueba el recorrido por HTTP contra el broker local, con un navegador simulado que usa el registro real de comandos. Cuando estén los dos commits, invoca `runJoinedBassAcceptance({ client, browser })` por separado para HTTP y MCP, siempre sobre una sesión nueva. El adaptador `client` de Zocde lee la revisión, envía un borrador para el bajo y consulta `staged`; el adaptador `browser` comprueba que el borrador coincide con la propuesta y que todavía no se aplicó. Solo entonces pulsa **Apply draft** en el navegador emparejado con el servidor de Antigravity. Se comprueba desde ambos lados que el bajo es el único cambio y que la revisión subió una vez. **Undo** debe restaurar literalmente las cinco pistas y elevar la revisión otra vez. `staged` nunca cuenta como aplicado.
 
-No pongas las credenciales de la sesión en el informe. El resultado contra el servidor hospedado queda **pendiente** hasta recibir e integrar ambos cambios; pasar la prueba local no lo sustituye.
+No pongas las credenciales de la sesión en el informe. Pasar la prueba local no acredita un despliegue ni una conexión a Netlify.
+
+### Adaptadores para la prueba conjunta
+
+`npm run test:studio-joined` valida los adaptadores con un broker de bucle local y controles de prueba. No usa una instancia pública ni acredita la nueva conexión.
+
+Para integrar los dos entregables, arranca el servidor de Antigravity con un almacén desechable y el origen exacto de Studio permitido. Inicia Studio en desarrollo con `NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN` apuntando al **origen, no a la ruta**, por ejemplo `http://127.0.0.1:43762`. Este ajuste solo acepta la dirección IPv4 de bucle local y solo en desarrollo. El panel de emparejamiento sigue requiriendo consentimiento y código de un solo uso, y en este modo solo comparte las cinco pistas y la revisión. La compilación de producción no usa el ajuste.
+
+Usa `runJoinedBassTransports({ openFixture })` de `tools/test-studio-joined-transports.ts` para ejecutar **primero HTTP y después MCP**, cada uno con un proyecto desechable, un emparejamiento nuevo y un cierre que revoque su acceso. En `openFixture`, conecta el cliente de Zocde con `adaptJoinedBassHttp` o `adaptJoinedBassMcp` de `tools/studio-joined-client-adapters.ts`. Conecta `createJoinedBassBrowserAdapter(createJoinedCodeHarness(...))` al controlador local de Chromium: su puerto lee el DOM, hace clic nativo y observa las descargas de **Export snapshot**. No leas el estado interno de React ni escribas el proyecto desde el IDE. Si los dos lados todavía discrepan en el formato, corrige el contrato en su rama; el adaptador no debe convertir una forma antigua en un resultado válido.
+
+Para repetir la ejecución real en Chromium, inicia el servidor de Antigravity y configura Studio con el mismo origen tal como se describe arriba. En PowerShell, desde la carpeta de Studio:
+
+```powershell
+$env:AETHER_QA_JOINED_RELAY_ORIGIN = 'http://127.0.0.1:43762'
+$env:AETHER_QA_JOINED_CLIENTS_CHECKOUT = 'D:/ruta/a/tu/checkout-de-Zocde'
+foreach ($transporte in @('http', 'mcp')) {
+    $env:AETHER_QA_JOINED_TRANSPORT = $transporte
+    node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
+}
+```
+
+El informe distingue `joined` (flujo desde lectura de instantánea hasta Undo), `bassRead` (operación dedicada de lectura del bajo) y `disconnect` (revocación confirmada por el navegador). Una incompatibilidad en cualquiera de los tres produce código de salida distinto de cero.
+
+Resultado con servidor `bcb1e68` y cliente `06d5307`: por HTTP y por MCP, Chromium mantuvo las cinco pistas y la revisión al recibir `staged`, aplicó solo el bajo (`0 → 1`), restauró las cinco pistas al deshacer (`1 → 2`) y confirmó la revocación. En ambos transportes, la operación dedicada de lectura sigue esperando `tracks.bass.source`, aunque el servidor publica `tracks.bass` como texto. La lectura de la instantánea completa sí funciona. La aceptación total sigue abierta hasta corregir y repetir esa operación; auriculares físicos y Netlify no se probaron.

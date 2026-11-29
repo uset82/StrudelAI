@@ -3,16 +3,22 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
-app.searchParams.set('audioQA', '1');
+const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
+assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
+const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN;
+if (joinedTransport) {
+    const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
+    assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
+} else app.searchParams.set('audioQA', '1');
 app.searchParams.set('room', `audio-qa-${process.pid}`);
 
 const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
@@ -20,7 +26,7 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const output = process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
+const output = joinedTransport ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
 const browser = spawn(browserExecutable, [
@@ -76,6 +82,13 @@ try {
     const pending = new Map();
     socket.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
+        if (joinedTransport && message.method === 'Fetch.requestPaused') {
+            const { requestId, request } = message.params;
+            const url = new URL(request.url);
+            const allowed = url.origin === joinedRelay || (url.origin === app.origin && !/^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname));
+            void send(allowed ? 'Fetch.continueRequest' : 'Fetch.failRequest', allowed ? { requestId } : { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            return;
+        }
         if (!message.id) return;
         const task = pending.get(message.id);
         pending.delete(message.id);
@@ -110,19 +123,24 @@ try {
         if (exceptionDetails) throw new Error(result.description ?? exceptionDetails.text);
         return result.value;
     }
-    async function click(locator) {
-        const point = await waitFor(() => evaluate(`(() => {
+    async function click(locator, signal) {
+        const point = await waitFor(() => {
+            signal?.throwIfAborted();
+            return evaluate(`(() => {
             const button = (${locator});
             if (!button || !button.getClientRects().length) return null;
             button.scrollIntoView({ block: 'center' });
             const bounds = button.getBoundingClientRect();
             return { x: bounds.left + bounds.width/2, y: bounds.top + bounds.height/2 };
-        })()`), 'button');
+            })()`);
+        }, 'button');
+        signal?.throwIfAborted();
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mousePressed' });
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mouseReleased' });
     }
     await send('Page.enable');
-    await send('Page.addScriptToEvaluateOnNewDocument', {
+    if (joinedTransport) await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
+    else await send('Page.addScriptToEvaluateOnNewDocument', {
         source: `
             window.qaTurns = [];
             const fetchOriginal = window.fetch.bind(window);
@@ -155,6 +173,23 @@ try {
     const input = 'document.querySelector(\'input[placeholder^="e.g."]\')';
     const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
     await waitFor(() => evaluate(`Boolean(${input})`), 'studio prompt', 90000);
+    if (joinedTransport) {
+        const { runHostedBrowserAcceptance } = await import('./studio-joined-hosted-browser.ts');
+        const report = await runHostedBrowserAcceptance({
+            transport: joinedTransport, appOrigin: app.origin,
+            relayOrigin: joinedRelay,
+            clientsCheckout: process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT,
+            driver: {
+                read: evaluate, click,
+                downloadTo: (downloadPath, signal) => {
+                    signal.throwIfAborted();
+                    return send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath });
+                },
+            },
+        });
+        console.log(JSON.stringify(report));
+        if (!report.joined.ok || report.bassRead !== 'passed' || report.disconnect !== 'confirmed') process.exitCode = 1;
+    } else {
     await click(button('initialize audio'));
     await waitFor(() => evaluate('Boolean(window.aetherAudioQA && window.__strudelScheduler__)'), 'audio graph', 45000);
     await evaluate(`(() => {
@@ -522,7 +557,17 @@ try {
     }, null, 2));
     console.log(`${bars}-bar studio captures saved to ${output}`);
     }
+    }
 } finally {
     socket?.close();
-    browser.kill();
+    if (joinedTransport) {
+        if (browser.exitCode === null && browser.signalCode === null) {
+            const stopped = new Promise(done => browser.once('exit', done));
+            browser.kill();
+            await Promise.race([stopped, delay(2_000)]);
+        }
+        if (dirname(resolve(profile)) === resolve(tmpdir()) && basename(profile).startsWith('aether-browser-')) {
+            await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {});
+        }
+    } else browser.kill();
 }
