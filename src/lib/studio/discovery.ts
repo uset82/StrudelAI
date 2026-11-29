@@ -11,11 +11,14 @@ const access = {
     hostedToolCalls: false,
 } as const;
 
-export function getStudioDiscovery() {
+export type HostedPairingStatus = 'enabled' | 'disabled';
+
+export function getStudioDiscovery(hostedPairing: HostedPairingStatus = 'disabled') {
     return {
         version: discoveryVersion,
         description,
         access,
+        hostedPairing,
         links: { self: STUDIO_CAPABILITIES_PATH, openapi: STUDIO_OPENAPI_PATH },
         capabilities: STUDIO_CAPABILITIES,
         tools: STUDIO_TOOLS,
@@ -65,7 +68,7 @@ export function getStudioOpenApi() {
             schemas: {
                 StudioDiscovery: {
                     type: 'object',
-                    required: ['version', 'description', 'access', 'links', 'capabilities', 'tools'],
+                    required: ['version', 'description', 'access', 'hostedPairing', 'links', 'capabilities', 'tools'],
                     properties: {
                         version: { type: 'string', example: discoveryVersion },
                         description: { type: 'string' },
@@ -77,6 +80,10 @@ export function getStudioOpenApi() {
                                 local: { ...stringList, items: { type: 'string', enum: access.local } },
                                 hostedToolCalls: { const: false },
                             },
+                        },
+                        hostedPairing: {
+                            type: 'string', enum: ['enabled', 'disabled'],
+                            description: 'Runtime feature flag for the same-origin Studio pairing service. This flag does not enable hosted tool calls on the discovery routes.',
                         },
                         links: {
                             type: 'object',
@@ -122,7 +129,7 @@ export function studioDiscoveryJson(payload: ReturnType<typeof getStudioDiscover
     return Response.json(payload, {
         headers: {
             'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'public, max-age=300',
+            'Cache-Control': 'hostedPairing' in payload ? 'no-store' : 'public, max-age=300',
             'X-Content-Type-Options': 'nosniff',
         },
     });

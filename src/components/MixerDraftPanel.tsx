@@ -29,6 +29,7 @@ export function MixerDraftPanel({ snapshot, draft, notice, canUndo, stage, apply
             {snapshot && <details className="mt-1">
                 <summary className="w-fit cursor-pointer text-slate-300 focus-visible:outline-2 focus-visible:outline-blue-300">Current mixer settings</summary>
                 <p className="mt-1 tabular-nums">Tempo <output aria-label="Mixer tempo">{snapshot.bpm} BPM</output></p>
+                <p>Scale <output aria-label="Mixer scale">{snapshot.scale ?? 'Not set'}</output></p>
                 <dl className="my-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
                     {Object.entries(snapshot.tracks).map(([id, track]) => <div key={id} className="rounded border border-white/10 p-1.5">
                         <dt className="capitalize text-slate-100">{id}</dt>

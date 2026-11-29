@@ -1,7 +1,7 @@
 import { getStudioDiscovery, studioDiscoveryJson } from '@/lib/studio/discovery';
 
-export const dynamic = 'force-static';
+export const dynamic = 'force-dynamic';
 
 export function GET() {
-    return studioDiscoveryJson(getStudioDiscovery());
+    return studioDiscoveryJson(getStudioDiscovery(process.env.AETHER_HOSTED_PAIRING === '1' ? 'enabled' : 'disabled'));
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SonicSessionState, TrackState } from './src/types/sonic';
-import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/lib/studio/commands';
-import { applyStudioMixerOperations, getMixerSnapshot, mixerPlanSchema, mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { createStudioProject, dispatchStudioCommand, STUDIO_CAPABILITIES, STUDIO_TOOLS } from './src/lib/studio/commands';
+import { applyStudioMixerOperations, getMixerSnapshot, mixerPlanSchema, mixerSnapshotSchema, normalizeStudioScale, parseStudioScaleRequest, restoreStudioMixerSettings } from './src/lib/studio/mixerPlan';
 
 const track = (id: TrackState['id'], patch: Partial<TrackState> = {}): TrackState =>
     ({ id, name: id, muted: false, volume: 1, pattern: 's("sine")', ...patch });
@@ -44,6 +44,9 @@ test('offline mixer planning only describes bounded operations for browser appro
         { ...proposal, operations: [{ type: 'set_fx', trackId: 'voice', effect: 'osc', value: 0.5 }] },
         { ...proposal, operations: [{ type: 'set_fx', trackId: 'voice', effect: 'lpf', value: 0.5, isPlaying: true }] },
         { ...proposal, operations: [{ type: 'set_pattern', trackId: 'voice', source: 's("sine")' }] },
+        { ...proposal, operations: [{ type: 'set_scale', scale: 'H major' }] },
+        { ...proposal, operations: [{ type: 'set_scale', scale: 'D dorian\n' }] },
+        { ...proposal, operations: [{ type: 'set_scale', scale: 'D dorian', isPlaying: true }] },
         { ...proposal, play: true },
     ]) {
         const refused = dispatchStudioCommand(project, 'mixer_plan_edit', invalid);
@@ -80,7 +83,9 @@ test('mixer projection detaches scalar settings, normalizes bypass defaults, and
     const original = session();
     const snapshot = getMixerSnapshot(original, 9);
     assert.ok(snapshot);
-    assert.deepEqual(Object.keys(snapshot).sort(), ['bpm', 'revision', 'tracks']);
+    assert.deepEqual(Object.keys(snapshot).sort(), ['bpm', 'revision', 'scale', 'tracks']);
+    assert.equal(snapshot.scale, 'E major');
+    assert.ok(mixerSnapshotSchema.safeParse({ ...snapshot, scale: undefined }).success, 'older snapshots still parse');
     assert.deepEqual(snapshot.tracks.bass, {
         gain: 1.3, muted: false, solo: false,
         fx: { lpf: 0.2, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 },
@@ -92,4 +97,53 @@ test('mixer projection detaches scalar settings, normalizes bypass defaults, and
     } }).success);
     snapshot.tracks.bass.fx.lpf = 1;
     assert.equal(original.tracks.bass.fx?.lpf, 0.2);
+});
+
+test('the Hub advertises scale drafts, but not control of views or transport', () => {
+    const hub = STUDIO_CAPABILITIES.find(({ surface }) => surface === 'hub');
+    const mixerTool = STUDIO_TOOLS.find(({ id }) => id === 'mixer_plan_edit');
+    assert.ok(hub);
+    const tools: readonly string[] = hub.tools;
+    const pending: readonly string[] = hub.pending;
+    assert.ok(tools.includes('mixer_plan_edit'));
+    assert.ok(!pending.includes('scale control'));
+    assert.ok(pending.includes('transport control'));
+    assert.ok(pending.includes('external view changes'));
+    assert.match(JSON.stringify(mixerTool?.inputSchema), /set_scale/);
+
+    const project = createStudioProject({ drums: 's("bd sd")' });
+    const changes = { baseRevision: 9, operations: [{ type: 'set_scale', scale: 'D dorian' }] };
+    const result = dispatchStudioCommand(project, 'mixer_plan_edit', changes);
+    assert.ok(result.ok);
+    assert.equal(result.project, project);
+    assert.equal(result.result.browserApprovalRequired, true);
+});
+
+test('scale-only Apply and Undo preserve every track source and transport', () => {
+    const original = session();
+    const input = mixerPlanSchema.parse({ version: 1, baseRevision: 9, operations: [{ type: 'set_scale', scale: 'B♭:DORIAN' }] });
+    const applied = applyStudioMixerOperations(original, input.operations);
+    assert.equal(applied.scale, 'Bb dorian');
+    assert.equal(getMixerSnapshot(applied, 10)?.scale, 'Bb dorian');
+    assert.equal(applied.isPlaying, false);
+    assert.equal(applied.tracks, original.tracks);
+    assert.equal(applied.bpm, original.bpm);
+    assert.equal(applied.useArrangement, true);
+    assert.equal(applyStudioMixerOperations(applied, input.operations), applied);
+    assert.deepEqual(restoreStudioMixerSettings(applied, original), original);
+
+    const current = { ...applied, isPlaying: true, tracks: { ...applied.tracks, fx: { ...applied.tracks.fx, pattern: 's("pink")' } } };
+    const restoredAfterPlaying = restoreStudioMixerSettings(current, original);
+    assert.equal(restoredAfterPlaying.isPlaying, true, 'Undo is not a transport action');
+    assert.equal(restoredAfterPlaying.tracks.fx.pattern, 's("pink")', 'Undo does not roll back new track sources');
+});
+
+test('explicit chat commands recognize scale edits without swallowing music prompts', () => {
+    for (const prompt of ['set the scale to d:DoRiAn', '/scale d:DoRiAn', 'Cambia la escala a d:DoRiAn.']) {
+        assert.equal(normalizeStudioScale(parseStudioScaleRequest(prompt)), 'D dorian');
+    }
+    assert.equal(parseStudioScaleRequest('/scale'), '');
+    for (const prompt of ['Generate a rock groove in C minor', 'What is the D dorian scale?', 'Play a D dorian riff']) {
+        assert.equal(parseStudioScaleRequest(prompt), null);
+    }
 });

@@ -14,6 +14,7 @@ import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
+import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
 import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
 import { GardenPatchPanel } from './GardenPatchPanel';
@@ -246,6 +247,15 @@ export default function SonicInterface() {
     } = useArrangementDraft(createDefaultArrangement);
     const sendCommand = useCallback((text: string) => {
         const prompt = text.trim();
+        const scaleRequest = parseStudioScaleRequest(prompt);
+        if (scaleRequest !== null) {
+            const scale = normalizeStudioScale(scaleRequest);
+            const staged = scale ? stageMixer({ operations: [{ type: 'set_scale', scale }] }, true) : undefined;
+            const reply = !staged ? 'Use a root and a supported scale, for example /scale D dorian.' : staged.ok
+                ? `Scale draft ready: ${scale}. Review it in Hub or Code. Playback and track code have not changed.` : staged.message;
+            logLocalExchange(prompt.slice(0, 256), reply);
+            return;
+        }
         if (/^\/mix(?:\s|$)/i.test(prompt)) {
             const json = prompt.slice('/mix'.length).trim();
             let reply: string;

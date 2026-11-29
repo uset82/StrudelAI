@@ -6,18 +6,21 @@ import { arrangementPlanSchema, type StudioArrangementSnapshot } from '@/lib/stu
 import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnnPlan';
 import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/voicePlan';
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
-import { resolveBrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
+import { canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
+import type { HostedPairingStatus } from '@/lib/studio/discovery';
 import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
 
-const relayConfig = resolveBrowserPairingRelay(process.env.NODE_ENV === 'development', process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN);
+const development = process.env.NODE_ENV === 'development';
+const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type Snapshot = Pick<StudioProject, 'tracks' | 'revision'> & { arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot; voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot };
-type OwnerSession = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number; allowDraft?: boolean; shareArrangement?: boolean; shareSsnn?: boolean; shareVoice?: boolean; shareMixer?: boolean };
+type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean };
 type SyncReply = { pending: StudioPairingPending | null; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 
-const getSnapshot = ({ tracks, revision }: StudioProject, arrangement?: StudioArrangementSnapshot, ssnn?: StudioSsnnSnapshot, voice?: StudioVoiceSnapshot, mixer?: StudioMixerSnapshot): Snapshot => ({
-    tracks, revision, ...(!relayConfig.hostedFixture ? {
+const getSnapshot = (relay: BrowserPairingRelay, { tracks, revision }: StudioProject, arrangement?: StudioArrangementSnapshot, ssnn?: StudioSsnnSnapshot, voice?: StudioVoiceSnapshot, mixer?: StudioMixerSnapshot): Snapshot => ({
+    tracks, revision, ...(!relay.prefix ? {
         ...(arrangement ? { arrangement } : {}), ...(ssnn ? { ssnn } : {}), ...(voice ? { voice } : {}), ...(mixer ? { mixer } : {}),
     } : {}),
 });
@@ -60,23 +63,19 @@ function isMixerDraft(value: unknown): value is StudioPairedMixerEdit {
         && Number.isFinite(candidate.expiresAt) && mixerPlanSchema.safeParse(candidate.plan).success;
 }
 
-async function relay<T>(path: string, body: object, { token, signal, keepalive }: RequestOptions = {}): Promise<T> {
-    const response = await fetch(`${relayConfig.origin}${relayConfig.prefix}${path}`, {
-        method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error', signal, keepalive,
+async function relay<T>(config: BrowserPairingRelay, path: string, body: object, { token, signal, keepalive }: RequestOptions = {}): Promise<T> {
+    const response = await fetch(`${config.origin}${config.prefix}${path}`, {
+        method: 'POST', mode: config.origin ? 'cors' : 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal, keepalive,
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(body),
     });
     const payload = await response.json() as { ok: true; result: T } | { ok: false; error: { message: string } };
-    if (!response.ok || !payload.ok) throw new Error(payload.ok ? 'The local bridge refused this request.' : payload.error.message.slice(0, 160));
+    if (!response.ok || !payload.ok) throw new Error('The Studio pairing service refused this request.');
     return payload.result;
 }
 
 function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
-}
-
-function allowedLocalOrigin() {
-    return window.location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 }
 
 export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer }: {
@@ -91,6 +90,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     mixer?: StudioMixerSnapshot;
     stagePairedMixer: (draft: StudioPairedMixerEdit) => StudioPairingAck;
 }) {
+    const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canDraft, setCanDraft] = useState(false);
     const [shareArrangement, setShareArrangement] = useState(false);
     const [shareSsnn, setShareSsnn] = useState(false);
@@ -103,6 +103,16 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     const currentSession = useRef<OwnerSession | null>(null);
     const startup = useRef<AbortController | null>(null);
     const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer });
+    const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
+    const sameOriginHosted = relayConfig.origin === '';
+
+    useEffect(() => {
+        const controller = new AbortController();
+        void discoverHostedPairing(AbortSignal.any([controller.signal, AbortSignal.timeout(3000)])).then(status => {
+            if (!controller.signal.aborted) setHostedPairing(status);
+        });
+        return () => controller.abort();
+    }, []);
 
     useEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer }; },
         [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer]);
@@ -110,7 +120,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     useEffect(() => () => {
         startup.current?.abort();
         const active = currentSession.current;
-        if (active) void relay(ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
+        if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
         currentSession.current = null;
     }, []);
 
@@ -130,14 +140,14 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     currentSession.current = null;
                     setSession(null);
                     setPaired(false);
-                    setNotice('The local pairing expired. Start a new one to reconnect.');
+                    setNotice('The IDE pairing expired. Start a new one to reconnect.');
                     return;
                 }
                 if (now >= session.pairExpiresAt && !wasPaired) {
                     setNotice('If this code has not been redeemed, disconnect and create a fresh one.');
                 }
-                const result = await relay<SyncReply>(ownerPath(session, 'sync'), {
-                    snapshot: getSnapshot(currentProps.current.project, session.shareArrangement ? currentProps.current.arrangement : undefined,
+                const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
+                    snapshot: getSnapshot(session.relay, currentProps.current.project, session.shareArrangement ? currentProps.current.arrangement : undefined,
                         session.shareSsnn ? currentProps.current.ssnn : undefined, session.shareVoice ? currentProps.current.voice : undefined,
                         session.shareMixer ? currentProps.current.mixer : undefined), ...(ack ? { ack } : {}),
                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
@@ -182,7 +192,8 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             } catch (error) {
                 if (controller.signal.aborted || currentSession.current !== session) return;
                 setPaired(false);
-                setNotice(error instanceof TypeError ? 'The local bridge is unreachable. Waiting to reconnect.' : 'The local bridge did not accept this session. Disconnect and try again.');
+                const service = session.relay.origin ? 'The local bridge' : 'The Studio pairing service';
+                setNotice(error instanceof TypeError ? `${service} is unreachable. Waiting to reconnect.` : `${service} did not accept this session. Disconnect and try again.`);
                 retryDelay = Math.min(6000, Math.max(1500, retryDelay * 2));
             }
             if (!controller.signal.aborted && currentSession.current === session) timer = window.setTimeout(() => void poll(), retryDelay);
@@ -195,29 +206,38 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     }, [session]);
 
     const start = async () => {
-        if (startup.current || currentSession.current) return;
-        if (!allowedLocalOrigin()) { setNotice('Live pairing works only with a locally running copy of the Studio. Use a snapshot on this site.'); return; }
+        if (startup.current || currentSession.current || hostedPairing === null) return;
+        if (!canStartBrowserPairing(window.location, relayConfig)) {
+            setNotice(sameOriginHosted ? 'Studio pairing requires HTTPS, or HTTP on this device. Use a snapshot instead.' : 'Live pairing works only with a locally running copy of the Studio. Use a snapshot on this site.');
+            return;
+        }
         setBusy(true);
         const controller = new AbortController();
         startup.current = controller;
         try {
-            const result = await relay<OwnerSession>('/v1/pair/start', {
+            const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes: canDraft ? ['read', 'draft'] : ['read'],
-                snapshot: getSnapshot(currentProps.current.project, shareArrangement ? currentProps.current.arrangement : undefined, shareSsnn ? currentProps.current.ssnn : undefined,
+                snapshot: getSnapshot(relayConfig, currentProps.current.project, shareArrangement ? currentProps.current.arrangement : undefined, shareSsnn ? currentProps.current.ssnn : undefined,
                     shareVoice ? currentProps.current.voice : undefined, shareMixer ? currentProps.current.mixer : undefined),
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
                 || !Number.isFinite(result.expiresAt) || !Number.isFinite(result.pairExpiresAt)) {
-                throw new Error('Invalid local bridge response.');
+                throw new Error('Invalid Studio pairing response.');
             }
-            const active = { ...result, allowDraft: canDraft, shareArrangement, shareSsnn, shareVoice, shareMixer };
+            const shareExtra = !relayConfig.prefix;
+            const active = {
+                ...result, relay: relayConfig, allowDraft: canDraft, shareArrangement: shareExtra && shareArrangement,
+                shareSsnn: shareExtra && shareSsnn, shareVoice: shareExtra && shareVoice, shareMixer: shareExtra && shareMixer,
+            };
             currentSession.current = active;
             setSession(active);
             setPaired(false);
-            setNotice('Enter the one-time code in your local IDE client.');
+            setNotice('Enter the one-time code in your IDE client.');
         } catch (error) {
-            if (!controller.signal.aborted) setNotice(error instanceof TypeError ? 'Start the local Studio bridge and check its configured origin.' : 'Could not start a local pairing.');
+            if (!controller.signal.aborted) setNotice(sameOriginHosted
+                ? 'Could not start Studio pairing. Check that the server is available, or use a snapshot.'
+                : error instanceof TypeError ? 'Start the local Studio bridge and check its configured origin.' : 'Could not start a local pairing.');
         } finally {
             if (startup.current === controller) {
                 startup.current = null;
@@ -234,27 +254,27 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         setPaired(false);
         setBusy(true);
         try {
-            await relay(ownerPath(active, 'revoke'), {}, { token: active.ownerToken, signal: AbortSignal.timeout(3000) });
+            await relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, signal: AbortSignal.timeout(3000) });
             setNotice('The IDE pairing was revoked.');
         } catch {
-            setNotice('Stopped sending this tab’s state. The bridge expires idle access; stop it to revoke access immediately.');
+            setNotice(active.relay.origin ? 'Stopped sending this tab’s state. The bridge expires idle access; stop it to revoke access immediately.' : 'Stopped sending this tab’s state. The server expires idle access.');
         } finally { setBusy(false); }
     };
 
     return (
-        <details className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
-            <summary className="cursor-pointer font-medium text-slate-100">Connect an IDE locally</summary>
-            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with a local client you choose. The client cannot apply a draft, start playback, or access your files or microphone.</p>
+        <details data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
+            <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
+            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. The client cannot apply a draft, start playback, or access your files or microphone.</p>
             {!session ? (
                 <>
-                    {!relayConfig.hostedFixture && <>
+                    {!relayConfig.prefix && <>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareArrangement} disabled={busy} onChange={(event) => setShareArrangement(event.currentTarget.checked)} /> Share arrangement lanes, clips and markers (no clip code)</label>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareSsnn} disabled={busy} onChange={(event) => setShareSsnn(event.currentTarget.checked)} /> Share SSNN preset settings (no run or listening status)</label>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareVoice} disabled={busy} onChange={(event) => setShareVoice(event.currentTarget.checked)} /> Share voice effect settings (no clips or text)</label>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareMixer} disabled={busy} onChange={(event) => setShareMixer(event.currentTarget.checked)} /> Share mixer settings (no playback access)</label>
                     </>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
-                    <button type="button" className={button} disabled={busy} onClick={() => void start()}>Create pairing code</button>
+                    <button type="button" className={button} disabled={busy || hostedPairing === null} onClick={() => void start()}>Create pairing code</button>
                 </>
             ) : (
                 <div className="flex flex-wrap items-center gap-2">

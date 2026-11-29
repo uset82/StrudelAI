@@ -54,7 +54,7 @@ Para repetir la ejecución real en Chromium, inicia el servidor de Antigravity y
 
 ```powershell
 $env:AETHER_QA_JOINED_RELAY_ORIGIN = 'http://127.0.0.1:43762'
-$env:AETHER_QA_JOINED_CLIENTS_CHECKOUT = 'D:/ruta/a/tu/checkout-de-Zocde'
+$env:AETHER_QA_JOINED_CLIENTS_CHECKOUT = (Get-Location).Path
 foreach ($transporte in @('http', 'mcp')) {
     $env:AETHER_QA_JOINED_TRANSPORT = $transporte
     node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
@@ -63,4 +63,6 @@ foreach ($transporte in @('http', 'mcp')) {
 
 El informe distingue `joined` (flujo desde lectura de instantánea hasta Undo), `bassRead` (operación dedicada de lectura del bajo) y `disconnect` (revocación confirmada por el navegador). Una incompatibilidad en cualquiera de los tres produce código de salida distinto de cero.
 
-Resultado con servidor `bcb1e68` y cliente `06d5307`: por HTTP y por MCP, Chromium mantuvo las cinco pistas y la revisión al recibir `staged`, aplicó solo el bajo (`0 → 1`), restauró las cinco pistas al deshacer (`1 → 2`) y confirmó la revocación. En ambos transportes, la operación dedicada de lectura sigue esperando `tracks.bass.source`, aunque el servidor publica `tracks.bass` como texto. La lectura de la instantánea completa sí funciona. La aceptación total sigue abierta hasta corregir y repetir esa operación; auriculares físicos y Netlify no se probaron.
+El harness crea un bajo no vacío en Code antes de emparejar, sin iniciar la reproducción. Con los commits de cierre, añade `$env:AETHER_QA_ASSERT_HOSTED_APPLIED = '1'` para la comprobación estricta de MCP: la herramienta debe devolver `false` después de `staged`, `true` después de que se publique el bajo aprobado y antes de Undo. Esto no añade un campo `applied` al recibo HTTP v1. Para repetir la prueba de la ruta del mismo origen, activa la ruta con `AETHER_HOSTED_PAIRING=1` y los orígenes autorizados según la entrega del servidor, y usa el origen exacto de Studio como `AETHER_QA_JOINED_RELAY_ORIGIN`.
+
+Resultado de la ronda 3 con servidor `d526a6d` y cliente `3cf8b5a`, integrados en `93bfae3`: **HTTP pasó** y **MCP pasó** en sesiones separadas de Chromium contra el servidor local real. La lectura dedicada del bajo coincidió con la instantánea. `staged` dejó intactas las cinco pistas y la revisión; **Apply** cambió solo el bajo (`1 → 2`), **Undo** restauró las cinco pistas (`2 → 3`) y la revocación se confirmó en ambos recorridos. Es la aceptación por revisión y fuente, no por el indicador derivado MCP: en `3cf8b5a` ese indicador aún devuelve `false` tras Apply. Queda repetir con los commits de cierre para comprobar ese indicador y la ruta del mismo origen. No se probaron auriculares físicos, Netlify ni IDE reales.

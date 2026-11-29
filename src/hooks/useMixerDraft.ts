@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyStudioMixerOperations, getMixerSnapshot, mixerPlanSchema, type StudioMixerOperation, type StudioMixerPlan, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
+import { applyStudioMixerOperations, getMixerSnapshot, mixerPlanSchema, restoreStudioMixerSettings, type StudioMixerOperation, type StudioMixerPlan, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
 import type { StudioPairedMixerEdit, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 
@@ -13,6 +13,7 @@ const onOff = (value: boolean) => value ? 'on' : 'off';
 function describeChanges(before: StudioMixerSnapshot, after: StudioMixerSnapshot) {
     const changes: string[] = [];
     if (before.bpm !== after.bpm) changes.push(`Tempo: ${before.bpm} → ${after.bpm} BPM`);
+    if (before.scale !== after.scale) changes.push(`Scale: ${before.scale ?? 'Not set'} → ${after.scale ?? 'Not set'}`);
     for (const id of roles) {
         const a = before.tracks[id];
         const b = after.tracks[id];
@@ -64,7 +65,7 @@ export function useMixerDraft(state: SonicSessionState | null, readState: () => 
         const input = withRevision && raw && typeof raw === 'object' && !Array.isArray(raw)
             ? { version: 1, baseRevision: before.revision, ...raw } : raw;
         const parsed = mixerPlanSchema.safeParse(input);
-        if (!parsed.success) return { ok: false, message: 'Use a version 1 mixer plan with up to 12 bounded tempo, gain, mute, solo or FX edits.' };
+        if (!parsed.success) return { ok: false, message: 'Use a version 1 mixer plan with up to 12 bounded tempo, scale, gain, mute, solo or FX edits.' };
         const plan = parsed.data;
         if (plan.baseRevision !== before.revision) return { ok: false, message: 'The mixer changed. Read its current revision and prepare a fresh draft.' };
         const result = applyStudioMixerOperations(original, plan.operations);
@@ -111,12 +112,7 @@ export function useMixerDraft(state: SonicSessionState | null, readState: () => 
         const latest = observe(current);
         const entry = undoSlot.current;
         if (!entry || latest?.revision !== entry.revision) return;
-        const tracks = { ...current.tracks };
-        for (const id of roles) {
-            const { volume, muted, solo, fx } = entry.before.tracks[id];
-            tracks[id] = { ...tracks[id], volume, muted, solo, fx };
-        }
-        const restored = { ...current, bpm: entry.before.bpm, tracks };
+        const restored = restoreStudioMixerSettings(current, entry.before);
         commit(restored);
         observe(restored);
         setNotice('Mixer settings restored without changing code or transport.');

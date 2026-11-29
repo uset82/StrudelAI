@@ -43,3 +43,30 @@ Las ramas de servidor (`codex/antigravity-hosted-pairing`) y cliente (`codex/zoc
 - **Antigravity:** prepara un arranque local de pruebas del manejador HTTP real con el almacén temporal y documenta cómo iniciar el emparejamiento, sincronizar el navegador y revocar. No actives las rutas en Netlify en este paso.
 - **Zocde:** ajusta cliente HTTP, MCP y simulador al contrato del servidor: `tracks.bass` es texto, los códigos son `request_conflict`, `revision_conflict`, `unauthorized` y `insufficient_scope`, y los estados de propuesta son `pending`, `staged`, `rejected` y `expired`. Confirma la aplicación leyendo la nueva revisión, no buscando un estado `applied`. Empieza contra el simulador mientras Antigravity termina el arranque local.
 - **Codex:** conecta ambos trabajos al [test de aceptación del bajo](STUDIO_BETA_LISTENING_AND_HANDOFF.md#probar-ide--borrador--navegador--deshacer) y comprueba HTTP y MCP por separado en el navegador. El resultado de las suites aisladas no acredita esta prueba conjunta.
+
+## Ronda 3: ruta hospedada, aceptación y escala
+
+La integración parte de los commits fijos `d526a6d` (servidor) y `3cf8b5a` (clientes), sobre `50fc21a` de Codex. Cada agente sigue en su checkout. Para cerrar la ronda se necesitan los nuevos hashes revisados, no las ramas vivas.
+
+- **Antigravity — servidor:** mantener el servicio y pruebas en `src/lib/studio/hosted/`, `src/app/api/studio/v1/` y `test_studio_hosted_*.ts`. Entregar la ruta del mismo origen, apagada por defecto, y `STORAGE_DECISION.md` para que el dueño decida almacén, cuotas y retención. No aprovisionar ni desplegar.
+- **Zocde — clientes:** mantener `tools/studio-hosted/`. La herramienta MCP de estado puede mostrar el resultado derivado `applied` sin cambiar la respuesta HTTP: usar la propuesta original y verificar que la revisión avanzó y que el bajo publicado coincide. Un cambio de revisión en otra pista no cuenta; sin evidencia suficiente devolver `false`.
+- **Codex — integración y Hub:** reservar registro, manifiesto/OpenAPI, panel, scripts compartidos y documentación. Exponer el estado público del interruptor, conservar el broker local si está apagado y verificar HTTP y MCP por separado con Chromium. Añadir propuesta de escala al mixer con revisión y deshacer; no arrancar transporte ni cambiar fuentes. Transporte y selección remota de vista quedan pendientes del permiso `perform`.
+
+Para proponer una escala, escribe `/scale D dorian` en chat o envía `mixer_plan_edit` con `{"baseRevision":<revisión del mixer>,"operations":[{"type":"set_scale","scale":"D dorian"}]}` desde CLI/MCP (sustituye la revisión por el número del snapshot). En **Hub o Code → Mixer drafts** se revisa, aplica o deshace. El mixer sincroniza el nombre de la escala con los clientes locales autorizados; el IDE no recibe control de transporte, y el protocolo alojado v1 sigue limitado al flujo de código acordado.
+
+`/api/studio/capabilities` anuncia `hostedPairing: "enabled"|"disabled"` sin caché. Solo tras un `enabled` el panel usa `/api/studio/v1` del mismo origen. Con `disabled`, conserva el broker local; la opción QA de un origen de bucle local sigue disponible solo en desarrollo. La señal publica disponibilidad, no permisos ni credenciales.
+
+### Contrato común v1 (congelado)
+
+Prefijo `/api/studio/v1`; respuestas `{ok:true,result}` o `{ok:false,error:{code,message}}`. El IDE no envía `Origin`; presenta su credencial en la cabecera de autorización, salvo al canjear el código de un solo uso.
+
+| Operación del IDE | Entrada y resultado |
+| --- | --- |
+| `POST /pair/redeem` | `{code}` → `{sessionId, token, scopes, expiresAt}`. |
+| `GET /sessions/{id}/project` (`read`) | `{revision, tracks:{drums,bass,melody,voice,fx}}`; cada pista es texto. |
+| `POST /sessions/{id}/drafts` (`draft`) | `{requestId, trackId, baseRevision, source}` → `pending`, sin tocar pistas ni transporte. |
+| `GET /sessions/{id}/requests/{requestId}` (`draft`) | `{requestId, status, expiresAt, reason?}`; no incluye `baseRevision` ni `applied`. |
+
+El navegador usa `POST /pair/start`, `POST /owner/{id}/sync` y `POST /owner/{id}/revoke` con origen exacto y, para sync y revocación, credencial del dueño. El acuse de navegador es `staged` o `rejected`. Los estados de solicitud son `pending`, `staged`, `rejected` y `expired`. **Recibir para revisión no es aplicar**: leer la revisión y la pista para confirmarlo.
+
+Errores: `401 unauthorized`, `401 invalid_pair_code`, `403 insufficient_scope`, `409 request_conflict`, `409 revision_conflict` y `422 invalid_draft`. Flags solo de servidor: `AETHER_HOSTED_PAIRING=1` (apagado por defecto) y `AETHER_HOSTED_PAIRING_ORIGINS` (orígenes exactos, separados por comas). Nunca incluir códigos ni credenciales en URLs, ejemplos, pruebas guardadas, informes, commits o logs. Cualquier cambio de contrato se acuerda entre los tres antes de implementarlo.

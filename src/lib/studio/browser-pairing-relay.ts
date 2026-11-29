@@ -1,12 +1,43 @@
-const LOCAL_RELAY = 'http://127.0.0.1:43761';
+import type { HostedPairingStatus } from './discovery';
 
-/** The hosted relay override is for isolated local acceptance tests only. */
-export function resolveBrowserPairingRelay(development: boolean, override: string | undefined) {
+const LOCAL_RELAY = 'http://127.0.0.1:43761';
+const CAPABILITIES_PATH = '/api/studio/capabilities';
+const STUDIO_API_PREFIX = '/api/studio';
+
+/** Only a successful same-origin discovery response can select the hosted service. */
+export async function discoverHostedPairing(signal: AbortSignal, request: typeof fetch = fetch): Promise<HostedPairingStatus> {
+    try {
+        signal.throwIfAborted();
+        const response = await request(CAPABILITIES_PATH, {
+            mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
+        });
+        if (!response.ok || response.redirected) return 'disabled';
+        const payload: unknown = await response.json();
+        signal.throwIfAborted();
+        return typeof payload === 'object' && payload !== null && 'hostedPairing' in payload && payload.hostedPairing === 'enabled'
+            ? 'enabled' : 'disabled';
+    } catch {
+        return 'disabled';
+    }
+}
+
+/** The explicit loopback override is for isolated local acceptance tests only. */
+export function resolveBrowserPairingRelay(development: boolean, override: string | undefined, hostedPairing: HostedPairingStatus = 'disabled') {
+    if (hostedPairing === 'enabled') {
+        return { origin: '', prefix: STUDIO_API_PREFIX, hostedFixture: false } as const;
+    }
     if (development && override) {
         const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(override);
         if (match?.[0] === override && Number(match[1]) <= 65535) {
-            return { origin: override, prefix: '/api/studio', hostedFixture: true } as const;
+            return { origin: override, prefix: STUDIO_API_PREFIX, hostedFixture: true } as const;
         }
     }
     return { origin: LOCAL_RELAY, prefix: '', hostedFixture: false } as const;
+}
+
+export type BrowserPairingRelay = ReturnType<typeof resolveBrowserPairingRelay>;
+
+export function canStartBrowserPairing({ protocol, hostname }: { protocol: string; hostname: string }, relay: BrowserPairingRelay) {
+    if (relay.origin === '' && protocol === 'https:') return true;
+    return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 }

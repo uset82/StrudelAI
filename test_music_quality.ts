@@ -31,6 +31,7 @@ import {
 } from './src/lib/music-agent';
 import { cleanStrudelCode } from './src/lib/music/codeExtractor';
 import { tryRuleBasedUpdate } from './src/lib/agent/runtime';
+import { executeTool } from './src/lib/agent/tool-bridge';
 import { mapFftDecibelsToSsnnBands } from './src/lib/ssnn/fft';
 import { getSsnnOutputCharacter } from './src/lib/ssnn/dsp';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
@@ -1046,6 +1047,19 @@ assert.ok(hasTrack(blinkResp.tracks.drums), 'Blink-182 needs drums');
 assert.ok(hasTrack(blinkResp.tracks.melody), 'Blink-182 needs guitar chords');
 
 async function verifyStudioPlaybackPatterns() {
+    const stopped = { ...controlState, isPlaying: false };
+    const before = structuredClone(stopped);
+    const legacyScale = await executeTool('set_scale', { scale: 'd:DORIAN' }, stopped);
+    const reviewedScale = applyStudioMixerOperations(stopped, [{ type: 'set_scale', scale: 'D dorian' }]);
+    assert.ok(legacyScale.success);
+    assert.deepEqual(legacyScale.newState, reviewedScale, 'legacy scale tool uses the same state transition as a reviewed mixer edit');
+    assert.equal(legacyScale.newState?.scale, 'D dorian');
+    assert.equal(legacyScale.newState?.isPlaying, false);
+    assert.equal(legacyScale.newState?.tracks, stopped.tracks, 'scale changes must not regenerate or edit any tracks');
+    assert.deepEqual(stopped, before);
+    const malformed = await executeTool('set_scale', { scale: 'not a scale' }, stopped);
+    assert.equal(malformed.success, false);
+    assert.equal(malformed.newState, undefined);
     await strudelCore.evalScope(strudelCore, strudelMini);
     strudelMini.miniAllStrings();
     for (const arrangement of [localRockPipeline, electronicDemo]) {

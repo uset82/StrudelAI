@@ -543,6 +543,7 @@ test('artist download discovery is read-only in CLI, MCP and paired IDEs', { tim
 test('mixer proposals are identical through CLI and snapshot MCP without changing tracks or transport', { timeout: 15_000 }, async () => {
     const input = { baseRevision: 12, operations: [
         { type: 'set_tempo', bpm: 126 }, { type: 'set_gain', trackId: 'drums', gain: 0.75 },
+        { type: 'set_scale', scale: 'D dorian' },
     ] };
     const cli = run(['call', 'mixer_plan_edit', '--input', '-'], JSON.stringify(input));
     assert.equal(cli.exitCode, 0, JSON.stringify(cli.payload));
@@ -561,7 +562,7 @@ test('mixer proposals are identical through CLI and snapshot MCP without changin
 test('paired mixer tools expose read-only settings and route bounded proposals for review only', async () => {
     const session = globalThis.crypto.randomUUID();
     const track = { gain: 1, muted: false, solo: false, fx: { lpf: 0, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 } };
-    const mixer = mixerSnapshotSchema.parse({ revision: 5, bpm: 120, tracks: { drums: track, bass: track, melody: track, voice: track, fx: track } });
+    const mixer = mixerSnapshotSchema.parse({ revision: 5, bpm: 120, scale: 'C minor', tracks: { drums: track, bass: track, melody: track, voice: track, fx: track } });
     let snapshot: unknown = mixer;
     const calls: Array<{ method?: string; url: string; body: unknown }> = [];
     const request: typeof fetch = async (url, options) => {
@@ -584,7 +585,7 @@ test('paired mixer tools expose read-only settings and route bounded proposals f
     const protectedSnapshot = await reader.run('mixer_inspect', {});
     assert.ok(!protectedSnapshot.ok && protectedSnapshot.error.code === 'invalid_bridge_reply');
 
-    const input = { baseRevision: 5, operations: [{ type: 'set_solo', trackId: 'bass', solo: true }] };
+    const input = { baseRevision: 5, operations: [{ type: 'set_scale', scale: 'D dorian' }] };
     const prepared = await reader.run('mixer_plan_edit', input);
     assert.ok(prepared.ok);
     const plan = { ...input, version: 1 };

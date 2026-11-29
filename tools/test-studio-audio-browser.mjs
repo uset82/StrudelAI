@@ -124,17 +124,35 @@ try {
         return result.value;
     }
     async function click(locator, signal) {
+        const checkHit = Boolean(joinedTransport);
         const point = await waitFor(() => {
             signal?.throwIfAborted();
             return evaluate(`(() => {
             const button = (${locator});
-            if (!button || !button.getClientRects().length) return null;
+            if (!button || !button.getClientRects().length || (${checkHit} && button.disabled)) return null;
             button.scrollIntoView({ block: 'center' });
             const bounds = button.getBoundingClientRect();
+            if (${checkHit}) {
+                for (const fraction of [0.5, 0.3, 0.7]) {
+                    const x = bounds.left + bounds.width * fraction, y = bounds.top + bounds.height / 2;
+                    const hit = document.elementFromPoint(x, y);
+                    if (hit === button || button.contains(hit)) return { x, y };
+                }
+                if (button.matches('button,summary')) {
+                    button.focus({ preventScroll: true });
+                    if (document.activeElement === button) return { keyboard: true };
+                }
+                return null;
+            }
             return { x: bounds.left + bounds.width/2, y: bounds.top + bounds.height/2 };
             })()`);
         }, 'button');
         signal?.throwIfAborted();
+        if (point.keyboard) {
+            await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            return;
+        }
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mousePressed' });
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mouseReleased' });
     }
@@ -179,8 +197,18 @@ try {
             transport: joinedTransport, appOrigin: app.origin,
             relayOrigin: joinedRelay,
             clientsCheckout: process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT,
+            verifyMcpApplied: process.env.AETHER_QA_ASSERT_HOSTED_APPLIED === '1',
             driver: {
                 read: evaluate, click,
+                insertDraftText: async (text, signal) => {
+                    signal.throwIfAborted();
+                    await send('Input.dispatchKeyEvent', {
+                        type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, commands: ['selectAll'],
+                    });
+                    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
+                    signal.throwIfAborted();
+                    return send('Input.insertText', { text });
+                },
                 downloadTo: (downloadPath, signal) => {
                     signal.throwIfAborted();
                     return send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath });

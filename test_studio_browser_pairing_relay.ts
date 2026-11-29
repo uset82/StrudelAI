@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
+import { canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
 
-const fallback = { origin: 'http://127.0.0.1:43761', prefix: '', hostedFixture: false };
+const fallback = { origin: 'http://127.0.0.1:43761', prefix: '', hostedFixture: false } as const;
 
 test('only an explicit development loopback port can select the hosted acceptance relay', () => {
     const origin = 'http://127.0.0.1:43762';
@@ -14,4 +14,42 @@ test('only an explicit development loopback port can select the hosted acceptanc
         'http://127.0.0.1:8080/path', 'http://127.0.0.1:8080#hash', 'http://127.0.0.1:8080?token=x',
         'http://127.0.0.1@studio.example:8080', 'https://studio.example', 'http://10.0.0.1:8080',
     ]) assert.deepEqual(resolveBrowserPairingRelay(true, invalid), fallback);
+});
+
+test('the verified status selects a fixed same-origin URL and allows HTTPS without enabling arbitrary insecure origins', async () => {
+    const signal = new AbortController().signal;
+    const status = await discoverHostedPairing(signal, async (url, options) => {
+        assert.equal(url, '/api/studio/capabilities');
+        assert.deepEqual(options, { mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal });
+        return Response.json({ hostedPairing: 'enabled', pairingOrigin: 'https://not-studio.example' });
+    });
+    const hosted = resolveBrowserPairingRelay(true, 'http://127.0.0.1:43762', status);
+    assert.deepEqual(hosted, { origin: '', prefix: '/api/studio', hostedFixture: false });
+    assert.equal(canStartBrowserPairing({ protocol: 'https:', hostname: 'studio.example' }, hosted), true);
+    assert.equal(canStartBrowserPairing({ protocol: 'http:', hostname: 'studio.example' }, hosted), false);
+    assert.equal(canStartBrowserPairing({ protocol: 'http:', hostname: '127.0.0.1' }, hosted), true);
+    assert.equal(canStartBrowserPairing({ protocol: 'https:', hostname: 'studio.example' }, fallback), false);
+});
+
+test('missing, malformed, redirected, aborted or failed discovery keeps the local relay available', async () => {
+    const signal = new AbortController().signal;
+    const redirect = Object.defineProperty(Response.json({ hostedPairing: 'enabled' }), 'redirected', { value: true });
+    for (const response of [
+        Response.json({ hostedPairing: 'disabled' }), Response.json({ hostedPairing: true }), Response.json({}),
+        Response.json(null), Response.json({ hostedPairing: 'enabled' }, { status: 503 }), new Response('{broken'), redirect,
+    ]) {
+        const status = await discoverHostedPairing(signal, async () => response);
+        assert.deepEqual(resolveBrowserPairingRelay(false, undefined, status), fallback);
+    }
+    const aborted = AbortSignal.abort();
+    assert.equal(await discoverHostedPairing(aborted, async (_url, options) => {
+        options?.signal?.throwIfAborted();
+        return Response.json({ hostedPairing: 'enabled' });
+    }), 'disabled');
+    const cancelledDuringRequest = new AbortController();
+    assert.equal(await discoverHostedPairing(cancelledDuringRequest.signal, async () => {
+        cancelledDuringRequest.abort();
+        return Response.json({ hostedPairing: 'enabled' });
+    }), 'disabled');
+    assert.equal(await discoverHostedPairing(signal, async () => { throw new TypeError('network unavailable'); }), 'disabled');
 });

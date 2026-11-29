@@ -80,6 +80,30 @@ test('HTTP loopback checks pending, staged without changes, browser Apply and Un
     assert.deepEqual(counts(), { staged: 1, applied: 1, undone: 1 });
 });
 
+test('optional client-derived applied evidence is checked before Apply and after published revision, before Undo', async t => {
+    const { ide, browser, counts } = await fixture(t);
+    const observed: boolean[] = [];
+    const report = await runJoinedBassAcceptance({
+        client: ide, browser,
+        async readApplied() {
+            assert.equal(counts().undone, 0);
+            const { revision } = await browser.readProject(AbortSignal.timeout(500)) as { revision: number };
+            observed.push(revision === 1);
+            return observed.at(-1);
+        },
+    });
+    assert.equal(report.ok, true);
+    assert.deepEqual(observed, [false, true]);
+    assert.equal(counts().undone, 1);
+});
+
+test('a premature applied readout cannot trigger Apply', async t => {
+    const { ide, browser, counts } = await fixture(t);
+    const report = await runJoinedBassAcceptance({ client: ide, browser, async readApplied() { return true; } });
+    assert.ok(!report.ok && report.phase === 'review' && report.code === 'wrong_applied_readout');
+    assert.equal(counts().applied, 0);
+});
+
 test('detects edits applied while the proposal is still supposed to be under review', async t => {
     const { ide, browser, counts } = await fixture(t);
     const report = await runJoinedBassAcceptance({

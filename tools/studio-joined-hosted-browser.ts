@@ -16,25 +16,49 @@ export async function runHostedBrowserAcceptance(options: {
     relayOrigin: string;
     clientsCheckout: string;
     transport: 'http' | 'mcp';
-    driver: JoinedCodeDriver;
+    verifyMcpApplied?: boolean;
+    driver: JoinedCodeDriver & { insertDraftText(text: string, signal: AbortSignal): Promise<void> };
 }) {
-    const { driver, transport, relayOrigin, appOrigin, clientsCheckout } = options;
+    const { driver, transport, relayOrigin, appOrigin, clientsCheckout, verifyMcpApplied } = options;
     if (!resolveBrowserPairingRelay(true, relayOrigin).hostedFixture || !clientsCheckout) throw new Error('Configure the actual loopback server and local Zocde checkout.');
     const codeHarness = createJoinedCodeHarness({ isolatedFixture: true, origin: appOrigin, driver });
-    const panel = `Array.from(document.querySelectorAll('summary')).find(el => el.textContent.trim() === 'Connect an IDE locally')`;
+    const panel = `document.querySelector('[data-studio-pairing-panel] > summary')`;
     const bootstrap = AbortSignal.timeout(30_000);
     const click = (locator: string, signal = bootstrap) => driver.click(`location.origin === ${JSON.stringify(appOrigin)} ? (${locator}) : null`, signal);
-    await click(`Array.from(document.querySelectorAll('button')).find(el => el.getClientRects().length && el.textContent.trim() === 'Code')`);
-    await click(panel);
-    await click(`Array.from(${panel}?.parentElement.querySelectorAll('label') ?? []).find(el => el.textContent.includes('Allow the IDE to propose drafts')).querySelector('input')`);
-    await click(`Array.from(${panel}?.parentElement.querySelectorAll('button') ?? []).find(el => el.textContent === 'Create pairing code')`);
-    let code: unknown;
-    for (;;) {
-        bootstrap.throwIfAborted();
-        code = await driver.read(`document.querySelector('[aria-label="IDE pairing code"]')?.textContent?.trim()`, bootstrap);
-        if (typeof code === 'string' && /^[A-Za-z0-9_-]{16,30}$/.test(code)) break;
-        await new Promise<void>(done => setTimeout(done, 100));
-    }
+    const setup = async <T>(step: string, action: () => Promise<T>) => {
+        try { return await action(); }
+        catch { throw new Error(`Joined browser fixture did not complete: ${step}.`); }
+    };
+    await setup('open Code', () => click(`Array.from(document.querySelectorAll('header nav[aria-label="Studio workspaces"] button')).find(el => el.getClientRects().length && el.textContent.trim() === 'Code')`));
+    // Start with a real bass document without ever playing or calling a model.
+    const drafts = `document.querySelector('section[aria-label="Track drafts in Code"]')`;
+    const nativeButton = (label: string) => `Array.from(${drafts}?.querySelectorAll('button') ?? []).find(el => !el.disabled && el.textContent.trim() === ${JSON.stringify(label)})`;
+    const bassTextarea = `${drafts}?.querySelector('textarea[aria-label="bass Strudel draft"]')`;
+    await setup('open bass draft', () => click(nativeButton('bass')));
+    await setup('focus bass draft', () => click(bassTextarea));
+    await setup('enter bass fixture', async () => {
+        if (!await driver.read(`(${bassTextarea}) != null && document.activeElement === (${bassTextarea})`, bootstrap)) throw new Error('Not focused.');
+        await driver.insertDraftText('note("c2").s("triangle")', bootstrap);
+    });
+    await setup('apply bass fixture', () => click(nativeButton('Apply draft')));
+    await setup('read applied bass fixture', async () => {
+        for (;;) {
+            bootstrap.throwIfAborted();
+            if (await driver.read(`(${drafts}) != null && (${bassTextarea}) == null`, bootstrap)) return;
+            await new Promise<void>(done => setTimeout(done, 100));
+        }
+    });
+    await setup('open pairing panel', () => click(panel));
+    await setup('enable draft review scope', () => click(`Array.from(${panel}?.parentElement.querySelectorAll('label') ?? []).find(el => el.textContent.includes('Allow the IDE to propose drafts'))?.querySelector('input')`));
+    await setup('request pairing', () => click(`Array.from(${panel}?.parentElement.querySelectorAll('button') ?? []).find(el => !el.disabled && el.textContent === 'Create pairing code')`));
+    const code = await setup('wait for pairing challenge', async () => {
+        for (;;) {
+            bootstrap.throwIfAborted();
+            const value = await driver.read(`document.querySelector('[aria-label="IDE pairing code"]')?.textContent?.trim()`, bootstrap);
+            if (typeof value === 'string' && /^[A-Za-z0-9_-]{16,30}$/.test(value)) return value;
+            await new Promise<void>(done => setTimeout(done, 100));
+        }
+    });
 
     let mcp: Client | undefined;
     let disconnect: 'confirmed' | 'unconfirmed' = 'unconfirmed';
@@ -91,10 +115,16 @@ export async function runHostedBrowserAcceptance(options: {
                 return result.isError ? null : result.structuredContent;
             }, client);
         }
-        const joined = await runJoinedBassAcceptance({ browser: createJoinedBassBrowserAdapter(codeHarness), client });
+        const observedMcp = mcp;
+        const readApplied = verifyMcpApplied && observedMcp ? async (requestId: string, signal: AbortSignal) => {
+            const result = await observedMcp.callTool({ name: 'hosted_request_status', arguments: { requestId } }, undefined, { signal });
+            const value = result.structuredContent as { applied?: unknown } | undefined;
+            return result.isError ? undefined : value?.applied;
+        } : undefined;
+        const joined = await runJoinedBassAcceptance({ browser: createJoinedBassBrowserAdapter(codeHarness), client, readApplied });
         // Revoke the owner connection before leaving this browser profile.
         await revoke();
-        return { transport, bassRead, joined, disconnect };
+        return { transport, bassRead, joined, disconnect, ...(readApplied ? { appliedReadout: joined.ok ? 'passed' : 'not_verified' } : {}) };
     } finally {
         if (!disconnectAttempted) await revoke();
         await mcp?.close().catch(() => {});

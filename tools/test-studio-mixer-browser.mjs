@@ -116,9 +116,10 @@ try {
         const rawGain = await nativeState('bass gain');
         const rawTempo = await nativeState('Mixer tempo');
         const rawMute = await nativeState('voice mute');
-        assert.ok(rawGain !== null && rawTempo !== null && rawMute !== null, 'A labeled tempo, bass gain and voice mute must be rendered.');
+        const scale = await nativeState('Mixer scale');
+        assert.ok(rawGain !== null && rawTempo !== null && rawMute !== null && typeof scale === 'string', 'Labeled tempo, scale, bass gain and voice mute must be rendered.');
         const gain = value(rawGain);
-        return { bpm: value(rawTempo), gain: gain > 1.5 ? gain / 100 : gain, muted: muted(rawMute) };
+        return { bpm: value(rawTempo), scale, gain: gain > 1.5 ? gain / 100 : gain, muted: muted(rawMute) };
     }
     async function pressEnter() {
         await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -205,6 +206,7 @@ try {
     const audioBaseline = await read('window.qaMixerAudio()');
     const operations = [
         { type: 'set_tempo', bpm: 96 },
+        { type: 'set_scale', scale: 'D dorian' },
         { type: 'set_gain', trackId: 'bass', gain: 0.4 },
         { type: 'set_mute', trackId: 'voice', muted: true },
     ];
@@ -217,12 +219,12 @@ try {
     assert.deepEqual(await snapshot(), original);
     await quiet(audioBaseline, 'Staging a reviewed mixer edit');
     await click(apply, 'approve the mixer changes locally');
-    await waitFor('all three mixer settings applied to the same revision', async () => {
+    await waitFor('all mixer settings applied to the same revision', async () => {
         const current = await settings();
-        return await revision() === 1 && current.bpm === 96 && current.gain === 0.4 && current.muted;
+        return await revision() === 1 && current.bpm === 96 && current.scale === 'D dorian' && current.gain === 0.4 && current.muted;
     });
     assert.deepEqual(await snapshot(), original, 'Mixer settings may not rewrite any track code.');
-    await quiet(audioBaseline, 'Applying tempo, gain, and mute while stopped');
+    await quiet(audioBaseline, 'Applying tempo, scale, gain, and mute while stopped');
     await click(undo, 'undo the mixer edit');
     await waitFor('mixer revision advanced after undo', async () => await revision() === 2);
     assert.deepEqual(await settings(), before);
@@ -253,6 +255,7 @@ try {
             assert.equal(response.status, 200);
             const { result } = await response.json();
             assert.equal(result.mixer.revision, 2);
+            assert.equal(result.mixer.scale, before.scale);
             assert.deepEqual(result.tracks, original.tracks, 'Code is shared via its existing separate lane only.');
             assert.doesNotMatch(JSON.stringify(result.mixer), /"(pattern|source|isPlaying|transport|audio|clip|device)"/i);
             const requestId = 'mixer-browser-qa';
@@ -266,21 +269,33 @@ try {
             await waitFor('paired mixer review is available', () => presented(apply));
             assert.equal(await revision(), 2);
             assert.deepEqual(await settings(), before);
+            const staged = await call('project');
+            assert.ok(staged.ok);
+            assert.equal((await staged.json()).result.mixer.scale, before.scale);
             await quiet(audioBaseline, 'Receiving an IDE proposal');
             await click(apply, 'approve the paired mixer edit in the browser');
             await waitFor('IDE sees the new mixer revision after local approval', async () => {
                 const updated = await call('project');
                 if (!updated.ok) return false;
                 const { result: current } = await updated.json();
-                return current.mixer.revision === 3 && current.mixer.bpm === 96;
+                return current.mixer.revision === 3 && current.mixer.bpm === 96 && current.mixer.scale === 'D dorian';
             });
+            assert.equal((await settings()).scale, 'D dorian');
             assert.deepEqual(await snapshot(), original);
             await quiet(audioBaseline, 'Applying a paired IDE proposal');
+            await click(undo, 'undo the paired scale change in the browser');
+            await waitFor('both clients see scale restored after Undo', async () => {
+                const restored = await call('project');
+                return restored.ok && (await restored.json()).result.mixer.scale === before.scale &&
+                    await revision() === 4 && (await settings()).scale === before.scale;
+            });
+            assert.deepEqual(await snapshot(), original);
+            await quiet(audioBaseline, 'Undoing the paired scale change');
         } finally {
             await click(button('Disconnect IDE'), 'revoke local access');
             await waitFor('IDE token rejected after local revocation', async () => (await call('project')).status === 401);
         }
-        console.log('Mixer pairing passed: redacted settings, stage acknowledgement, local Apply, revision and revocation.');
+        console.log('Mixer pairing passed: stage acknowledgement, local Apply/Undo, matching scale on both clients, no audio start, and revocation.');
     }
     console.log('Mixer browser QA passed: Hub and Code panel, local chat staging, atomic Apply/Undo, preserved five track sources, and no audio/provider start.');
 } finally {

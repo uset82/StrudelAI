@@ -1,6 +1,7 @@
 import { ChatCompletionTool } from "openai/resources/chat/completions";
 import { SonicSessionState, InstrumentType } from "../../types/sonic";
 import { createDefaultSSNNState } from '../ssnn/engine';
+import { applyStudioMixerOperations, normalizeStudioScale } from '../studio/mixerPlan';
 
 export const AGENT_TOOLS: ChatCompletionTool[] = [
     {
@@ -68,7 +69,7 @@ export const AGENT_TOOLS: ChatCompletionTool[] = [
         type: "function",
         function: {
             name: "set_scale",
-            description: "Sets the global musical scale.",
+            description: "Sets the session's scale metadata without changing patterns or playback.",
             parameters: {
                 type: "object",
                 properties: {
@@ -219,6 +220,11 @@ export async function executeTool(
     args: ToolArgs,
     currentState: SonicSessionState
 ): Promise<{ success: boolean; message: string; newState?: SonicSessionState }> {
+    if (name === 'set_scale') {
+        const scale = normalizeStudioScale(args.scale);
+        if (!scale) return { success: false, message: 'Use a supported scale such as C minor or D dorian.' };
+        return { success: true, message: `Scale set to ${scale}`, newState: applyStudioMixerOperations(currentState, [{ type: 'set_scale', scale }]) };
+    }
     console.log(`[Agent] Executing tool: ${name}`, args);
 
     // Clone state to avoid direct mutation issues if any
@@ -245,10 +251,6 @@ export async function executeTool(
             newState.bpm = args.bpm;
             newState.isPlaying = true; // nudge playback on when tempo changes
             return { success: true, message: `Tempo set to ${args.bpm}`, newState };
-
-        case "set_scale":
-            newState.scale = args.scale;
-            return { success: true, message: `Scale set to ${args.scale}`, newState };
 
         case "control_playback":
             newState.isPlaying = args.isPlaying;

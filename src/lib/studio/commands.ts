@@ -62,7 +62,7 @@ const checkInput = z.strictObject({ trackId: track, source: inputText });
 const writeInput = { baseRevision: revision, requestId: id.optional() };
 const definitions = [
     ['studio_status', 'Read the local project status', 'hub', false, z.strictObject({})],
-    ['mixer_plan_edit', 'Plan bounded tempo, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
+    ['mixer_plan_edit', 'Plan bounded tempo, scale, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
     ['code_read', 'Read a single Strudel track document', 'code', false, z.strictObject({ trackId: track })],
     ['code_check', 'Validate a track draft without changing project or playback', 'code', false, checkInput],
     ['code_patch', 'Stage replacement text as a track draft', 'code', true, checkInput.extend(writeInput)],
@@ -90,7 +90,7 @@ export const STUDIO_TOOLS = definitions.map(([id, title, surface, mutates, schem
 }));
 
 export const STUDIO_CAPABILITIES = [
-    { surface: 'hub', entry: 'SonicInterface / TrackStrip', tools: ['studio_status', 'mixer_plan_edit'], pending: ['external view changes', 'transport control', 'scale control', 'remote metering'], userGesture: ['review and apply mixer edits in browser'] },
+    { surface: 'hub', entry: 'SonicInterface / TrackStrip', tools: ['studio_status', 'mixer_plan_edit'], pending: ['external view changes', 'transport control', 'remote metering'], userGesture: ['review and apply mixer edits, including scale, in browser'] },
     { surface: 'code', entry: 'StrudelCodeView / chat', tools: STUDIO_TOOLS.filter((x) => x.surface === 'code').map((x) => x.id), pending: ['whole-project/selection patches', 'remote audition'] },
     { surface: 'arrange', entry: 'ArrangementView', tools: ['arrange_plan_edit'], pending: ['external timeline application', 'external clip creation', 'external audition'], userGesture: ['confirm a proposed timeline edit in browser'] },
     { surface: 'garden', entry: 'SynplantGarden', tools: ['garden_plan_patch'], pending: ['remote preview', 'breeding', 'favorites', 'Genopatch'], userGesture: ['review or audition a Garden patch in browser'] },

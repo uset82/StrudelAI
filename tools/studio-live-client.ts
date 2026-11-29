@@ -61,7 +61,7 @@ const voiceProposeTool = {
 };
 const mixerInspectTool = {
     id: 'mixer_inspect', title: 'Read paired mixer settings',
-    description: 'Read the mixer revision, tempo, track gain, mute, solo and effects. Does not expose track code, transport or devices.',
+    description: 'Read the mixer revision, tempo, scale, track gain, mute, solo and effects. Does not expose track code, transport or devices.',
     surface: 'hub', mutates: false, inputSchema: z.toJSONSchema(emptyInput, { target: 'draft-7' }),
 };
 const mixerProposeTool = {

@@ -39,6 +39,7 @@ const failureMessages = {
     premature_edit: 'A proposal or staging changed a track or revision before browser approval.',
     wrong_apply: 'Apply must store the proposed bass, preserve all four other tracks, and advance one revision.',
     wrong_undo: 'Undo must restore all five original tracks and advance one revision.',
+    wrong_applied_readout: 'The client did not report false before Apply and true after the approved revision was published.',
     publication_mismatch: 'The paired client did not report the same snapshot as the browser.',
 } as const;
 
@@ -124,10 +125,12 @@ async function invoke<T>(signal: AbortSignal, action: (signal: AbortSignal) => P
 export async function runJoinedBassAcceptance(options: {
     client: JoinedBassClient;
     browser: JoinedBassBrowser;
+    /** Optional client-derived evidence; never read `applied` from the raw HTTP receipt. */
+    readApplied?: (requestId: string, signal: AbortSignal) => Promise<unknown>;
     timeoutMs?: number;
     pollIntervalMs?: number;
 }): Promise<JoinedBassReport> {
-    const { client, browser, timeoutMs = 30_000, pollIntervalMs = 150 } = options;
+    const { client, browser, readApplied, timeoutMs = 30_000, pollIntervalMs = 150 } = options;
     let phase: JoinedBassPhase = 'read';
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const controller = new AbortController();
@@ -173,6 +176,7 @@ export async function runJoinedBassAcceptance(options: {
         if (!sameSnapshot(before, await browserSnapshot()) || !sameSnapshot(before, await ideSnapshot())) fail('premature_edit');
         const draft = await invoke(signal, s => browser.readReviewedDraft(s));
         if (!isRecord(draft) || draft.trackId !== 'bass' || draft.baseRevision !== proposal.baseRevision || draft.source !== source) fail('not_staged');
+        if (readApplied && await invoke(signal, s => readApplied(proposal.requestId, s)) !== false) fail('wrong_applied_readout');
 
         phase = 'approve';
         await invoke(signal, s => browser.approveReviewedDraft(proposal, s));
@@ -180,6 +184,7 @@ export async function runJoinedBassAcceptance(options: {
         if (!sameSnapshot(applied, await browserSnapshot())) fail('wrong_apply');
         phase = 'publish_apply';
         await waitForPublication(applied);
+        if (readApplied && await invoke(signal, s => readApplied(proposal.requestId, s)) !== true) fail('wrong_applied_readout');
 
         phase = 'undo';
         await invoke(signal, s => browser.undoBassEdit(applied.revision, s));
