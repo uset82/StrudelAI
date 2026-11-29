@@ -9,9 +9,16 @@
 // Tokens and codes stay in memory and are never logged or printed.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { API_PREFIX } from '../contract.mjs';
 import { StudioHostedError, StudioHostedHttpClient } from '../http-client.mjs';
+
+// Reference pair generated with the real validator: the browser Apply publishes
+// the "expr:" + normalized stored form, so the live flow uses exactly that shape.
+const { pairs } = JSON.parse(readFileSync(new URL('./fixtures/canonical-pairs.json', import.meta.url), 'utf8'));
+const BASS_PAIR = pairs.find((candidate) => candidate.input === 'note("e2 g2").s("triangle")');
+if (!BASS_PAIR) throw new Error('the bass reference pair is missing from canonical-pairs.json');
 
 const LIVE_URL = process.env.STUDIO_HOSTED_LIVE_URL;
 const LIVE_ORIGIN = process.env.STUDIO_HOSTED_LIVE_ORIGIN ?? 'http://localhost:3000';
@@ -73,7 +80,7 @@ test('live: pair, redeem, read, propose, identical retry, staged, apply detectio
     assert.equal(typeof project.tracks.bass, 'string', 'tracks are plain text');
     const originalBass = project.tracks.bass;
 
-    const draft = { requestId: 'live-1', trackId: 'bass', baseRevision: revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
+    const draft = { requestId: 'live-1', trackId: 'bass', baseRevision: revision, source: BASS_PAIR.input };
     const receipt = await session.ide.proposeDraft(draft);
     assert.equal(receipt.status, 'pending');
     assert.deepEqual(Object.keys(receipt).filter((key) => key !== 'reason').sort(), ['expiresAt', 'requestId', 'status'], 'receipt has no baseRevision and no applied');
@@ -96,12 +103,12 @@ test('live: pair, redeem, read, propose, identical retry, staged, apply detectio
     assert.equal(view.status, 'staged');
     assert.equal(view.applied, false, 'staged never means applied');
 
-    // Apply simulation: the browser publishes a new snapshot with the proposed bass.
-    const appliedSnapshot = { revision: revision + 1, tracks: { ...INITIAL_SNAPSHOT.tracks, bass: draft.source } };
+    // Apply simulation: the browser publishes the NORMALIZED stored form ("expr:" + validator code).
+    const appliedSnapshot = { revision: revision + 1, tracks: { ...INITIAL_SNAPSHOT.tracks, bass: BASS_PAIR.stored } };
     expectOk(await sync(session, { snapshot: appliedSnapshot }), 'apply snapshot');
     const after = await session.ide.getProject();
     assert.equal(after.revision, revision + 1);
-    assert.equal(after.tracks.bass, draft.source);
+    assert.equal(after.tracks.bass, BASS_PAIR.stored);
     view = await session.ide.isApplied('live-1');
     assert.equal(view.status, 'staged', 'the server has no applied status');
     assert.equal(view.revision, revision + 1);

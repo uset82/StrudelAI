@@ -3,8 +3,12 @@
 // the flow a real pairing session would have. Run: node tools/studio-hosted/demo.mjs
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { makeBrowser, pairIde, withMock } from './tests/helpers.mjs';
 import { StudioHostedError } from './http-client.mjs';
+
+const { pairs } = JSON.parse(readFileSync(new URL('./tests/fixtures/canonical-pairs.json', import.meta.url), 'utf8'));
+const BASS_PAIR = pairs.find((candidate) => candidate.input === 'note("e2 g2").s("triangle")');
 
 const log = (title, value) => process.stdout.write(`${title}\n  ${JSON.stringify(value)}\n\n`);
 const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
@@ -21,7 +25,7 @@ await withMock(async (mock) => {
     const project = await ide.client.getProject();
     log('3. IDE: read the project — track values are plain text', project);
 
-    const draft = { requestId: 'demo-bass-1', trackId: 'bass', baseRevision: project.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
+    const draft = { requestId: 'demo-bass-1', trackId: 'bass', baseRevision: project.revision, source: BASS_PAIR.input };
     log('4. IDE: propose the draft', await ide.client.proposeDraft(draft));
 
     let view = await ide.client.isApplied(draft.requestId);
@@ -38,8 +42,8 @@ await withMock(async (mock) => {
     assert.equal(view.status, 'staged');
     assert.equal(view.applied, false);
 
-    // Apply simulation: the browser publishes a new snapshot with the proposed bass.
-    await browser.publish({ bass: draft.source }, project.revision + 1);
+    // Apply simulation: the browser publishes its normalized stored form, not the literal.
+    await browser.publish({ bass: BASS_PAIR.stored }, project.revision + 1);
     view = await ide.client.isApplied(draft.requestId);
     log('8. Applied: read from the NEW revision AND the published track', { status: view.status, revision: view.revision, applied: view.applied });
     assert.equal(view.status, 'staged');

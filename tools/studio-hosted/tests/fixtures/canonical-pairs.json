@@ -1,0 +1,33 @@
+{
+  "pairs": [
+    {
+      "input": "note(\"e2 g2\").s(\"triangle\")",
+      "stored": "expr:note(m(\"e2 g2\")).s(\"triangle\")"
+    },
+    {
+      "input": "note('e2  g2').s('triangle').gain(0.70)",
+      "stored": "expr:note(m(\"e2  g2\")).s(\"triangle\").gain(0.7)"
+    },
+    {
+      "input": "expr:note(m(\"e2 g2\")).s(\"triangle\")",
+      "stored": "expr:note(m(\"e2 g2\")).s(\"triangle\")"
+    },
+    {
+      "input": "stack(s(\"bd*4\"), s(\"~ hh\"))",
+      "stored": "expr:stack(s(\"bd*4\"), s(\"~ hh\"))"
+    },
+    {
+      "input": "note(\"c2 ~ c2 ~\").s(\"sawtooth\").lpf(400);",
+      "stored": "expr:note(m(\"c2 ~ c2 ~\")).s(\"sawtooth\").lpf(400)"
+    },
+    {
+      "input": "s(\"bd sd\").gain(.5)",
+      "stored": "expr:s(\"bd sd\").gain(0.5)"
+    },
+    {
+      "input": "silence",
+      "stored": "expr:s(\"~\")"
+    }
+  ],
+  "rejected": []
+}

@@ -45,6 +45,13 @@ applied**. Statuses: `pending | staged | rejected | expired`.
 - **`false`** when it clearly did not happen (terminal status, revision unchanged,
   or the track does not match — e.g. a revision bump caused by an edit in another
   track).
+
+The track comparison is done in **canonical form** (`canonicalStudioSource`): the
+browser stores `"expr:" +` the validator-normalized source (double quotes, `m("…")`
+inside `note(…)`, re-printed numbers, `silence` → `s("~")`), never the literal
+proposal. Reference pairs generated with the real validator live in
+`tests/fixtures/canonical-pairs.json` (regenerate with
+`npx tsx tools/studio-hosted/tests/fixtures/generate-canonical-pairs.ts`).
 - **`null`** when this process never proposed that `requestId`: unknown, never a
   guess. The proposal memory (`requestId → {trackId, baseRevision, source}`) lives
   in the client process (HTTP process or MCP process) and is lost on restart.
