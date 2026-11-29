@@ -82,7 +82,16 @@ header is ever sent by the client.
 | `mock-server.mjs` | Simulated hosted server; `/_mock/control` is a test-only fixture |
 | `demo.mjs` | Browser+IDE walkthrough against the simulator |
 | `tests/` | `node:test` suites, live suite, official-SDK conformance |
-| `examples/` | Tokenless VS Code and Cursor MCP configurations |
+| `examples/vscode-mcp.json` | Tokenless MCP configuration for VS Code |
+| `examples/cursor-mcp.json` | Tokenless MCP configuration for Cursor |
+| `examples/http-powershell.md` | HTTP walkthrough with `Invoke-RestMethod`: read bass, propose a draft, poll its status; the token comes from `$env:STUDIO_HOSTED_TOKEN` and is never written anywhere |
+| `examples/draft-proposal.json` | A sendable draft proposal (`requestId`, `trackId: bass`, `baseRevision`, `source`) for models without tools, that a person can submit; validated by `tests/examples.test.mjs` |
+
+**`--token` no longer exists** on the MCP command line: any process can read another
+process' arguments, so the CLI rejects `--token` outright (exit 2 with an
+explanation). The test-only token travels exclusively via the
+`STUDIO_HOSTED_TOKEN` environment variable, and real pairings use
+`hosted_pair_redeem` at runtime.
 
 ## Test commands
 

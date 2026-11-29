@@ -237,6 +237,17 @@ test('missing baseUrl exits with code 2 and a clear message', () => {
     assert.match(result.stderr, /STUDIO_HOSTED_BASE_URL/);
 });
 
+test('--token on the command line is rejected with a clear message', () => {
+    const result = spawnSync(process.execPath, [MCP_SERVER_PATH, '--base-url', 'http://127.0.0.1:1', '--token', 'placeholder-not-a-real-token'], {
+        env: { ...process.env, STUDIO_HOSTED_TOKEN: '' },
+        encoding: 'utf8',
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--token/);
+    assert.match(result.stderr, /STUDIO_HOSTED_TOKEN/);
+    assert.match(result.stderr, /hosted_pair_redeem/);
+});
+
 test('a non-loopback http baseUrl is rejected at startup', () => {
     const result = spawnSync(process.execPath, [MCP_SERVER_PATH, '--base-url', 'http://10.1.2.3:8000'], {
         env: { ...process.env, STUDIO_HOSTED_BASE_URL: '', STUDIO_HOSTED_SESSION: '', STUDIO_HOSTED_TOKEN: '' },
