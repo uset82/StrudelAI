@@ -1,5 +1,5 @@
 {
-  "//": "Example for VS Code (Copilot / MCP support, VS Code 1.99+). Copy this file to .vscode/mcp.json in the repo, start the simulated server (node tools/studio-hosted/mock-server.mjs --port 8431), then reload the window and enable the 'strudel-studio-hosted' server.",
+  "//": "Example for VS Code (Copilot / MCP support, VS Code 1.99+). Copy this file to .vscode/mcp.json in the repo, start the simulated server (node tools/studio-hosted/mock-server.mjs --port 8431) or point --base-url at the real hosted API, then reload the window and enable 'strudel-studio-hosted'. No secrets here: pair at runtime with the hosted_pair_redeem tool using the one-use code shown by the browser studio.",
   "servers": {
     "strudel-studio-hosted": {
       "type": "stdio",
@@ -7,13 +7,8 @@
       "args": [
         "${workspaceFolder}/tools/studio-hosted/mcp-server.mjs",
         "--base-url",
-        "http://127.0.0.1:8431",
-        "--session",
-        "demo-session"
-      ],
-      "env": {
-        "STUDIO_HOSTED_TOKEN": "hosted-demo-token"
-      }
+        "http://127.0.0.1:8431"
+      ]
     }
   }
 }

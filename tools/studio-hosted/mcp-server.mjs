@@ -4,28 +4,40 @@
 // framing (newline-delimited JSON-RPC 2.0) directly, so
 // `node tools/studio-hosted/mcp-server.mjs` is all an IDE needs.
 //
-// Config: --base-url / --session / --token flags, or STUDIO_HOSTED_BASE_URL,
-// STUDIO_HOSTED_SESSION and STUDIO_HOSTED_TOKEN environment variables.
+// Config: --base-url (required; https:// anywhere or loopback http://). Pairing is
+// runtime-only: call hosted_pair_redeem with the one-use code from the browser
+// studio. For tests, STUDIO_HOSTED_TOKEN + STUDIO_HOSTED_SESSION (or --token /
+// --session) inject an existing pairing. The client token lives in this process'
+// memory and is never included in any tool result.
 
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
 import { StudioHostedError, StudioHostedHttpClient } from './http-client.mjs';
 import { MAX_SOURCE_CHARS, TRACK_IDS } from './contract.mjs';
 
-const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.1.0' };
+const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.2.0' };
 const INSTRUCTIONS =
-    'Read the hosted Studio project or propose single-track drafts for review. ' +
-    'Proposing only stages a draft; there is no applied status on the server. ' +
-    'Check application by reading the project revision against the draft baseRevision: ' +
-    'pending and staged never mean applied on their own, and rejected and expired never apply.';
+    'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the token stays in this process. ' +
+    'Then read the hosted project or propose single-track drafts for review. Proposing only stages a draft; the server has no applied status. ' +
+    'hosted_request_status derives applied from the proposals recorded by THIS session plus the published revision and track: ' +
+    'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
+    'false when it clearly did not happen; null for requestIds this session never proposed. pending and staged never mean applied on their own.';
 
 const INPUT_SCHEMAS = {
+    hosted_pair_redeem: {
+        type: 'object',
+        properties: {
+            code: { type: 'string', pattern: '^[A-Za-z0-9_-]{24}$', description: 'One-use pairing code from the browser studio. Single-use: a retry fails with invalid_pair_code.' },
+        },
+        required: ['code'],
+        additionalProperties: false,
+    },
     hosted_project_read: { type: 'object', properties: {}, additionalProperties: false },
     hosted_bass_read: { type: 'object', properties: {}, additionalProperties: false },
     hosted_draft_propose: {
         type: 'object',
         properties: {
-            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Idempotency key. Retrying the same requestId with the same payload is safe.' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Idempotency key. Retrying the same requestId with the same payload replays the receipt; a different payload fails with request_conflict.' },
             trackId: { type: 'string', enum: [...TRACK_IDS] },
             baseRevision: { type: 'integer', minimum: 0, description: 'Project revision the draft was written against. A stale value is rejected with revision_conflict.' },
             source: { type: 'string', maxLength: MAX_SOURCE_CHARS, description: 'Strudel source for the track.' },
@@ -43,15 +55,22 @@ const INPUT_SCHEMAS = {
 
 const TOOLS = [
     {
+        name: 'hosted_pair_redeem',
+        title: 'Pair with the hosted studio',
+        description: 'Redeem the one-use pairing code from the browser studio. Returns sessionId, scopes and expiry; ' +
+            'the client token is kept in this process memory and never shown. Further tools fail with not_paired before this.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
         name: 'hosted_project_read',
         title: 'Read the hosted project',
-        description: 'Read the hosted session project: revision and the drums, bass, melody, voice and fx track sources. Read-only.',
+        description: 'Read the paired session project: revision and the drums, bass, melody, voice and fx track sources (plain text). Read-only.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
     {
         name: 'hosted_bass_read',
         title: 'Read the bass track',
-        description: 'Read the hosted project revision and the bass track source. Read-only.',
+        description: 'Read the paired project revision and the bass track source. Read-only.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
     {
@@ -59,15 +78,16 @@ const TOOLS = [
         title: 'Propose a track draft',
         description: 'Stage a single-track draft for review with requestId, trackId, baseRevision and source. ' +
             'Staging never applies the draft and never starts playback: pending and staged never mean applied on their own. ' +
-            'Check application with hosted_request_status or by reading the project revision.',
+            'Check application with hosted_request_status or by reading the project revision and track.',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
     {
         name: 'hosted_request_status',
         title: 'Read a draft request status',
-        description: 'Read a draft request status and whether it has been applied. The server has no applied status: ' +
-            'applied is derived by reading the current project revision against the draft baseRevision. ' +
-            'pending and staged never mean applied on their own; rejected and expired never apply.',
+        description: 'Read a draft receipt and whether it has been applied. The server has no applied status: ' +
+            'applied is derived from the proposal recorded by THIS session plus the published revision and track, ' +
+            'and is null for requestIds this session never proposed. pending and staged never mean applied on their own; ' +
+            'rejected and expired never apply.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
 ];
@@ -92,18 +112,20 @@ async function main() {
     const baseUrl = values['base-url'] || process.env.STUDIO_HOSTED_BASE_URL || undefined;
     const session = values.session || process.env.STUDIO_HOSTED_SESSION || undefined;
     const token = values.token || process.env.STUDIO_HOSTED_TOKEN || undefined;
-    const missing = [
-        baseUrl ? null : 'STUDIO_HOSTED_BASE_URL (or --base-url)',
-        session ? null : 'STUDIO_HOSTED_SESSION (or --session)',
-        token ? null : 'STUDIO_HOSTED_TOKEN (or --token)',
-    ].filter(Boolean);
-    if (missing.length > 0) {
-        process.stderr.write(`strudel-studio-hosted MCP is missing required config: ${missing.join(', ')}\n`);
+    if (!baseUrl) {
+        process.stderr.write('strudel-studio-hosted MCP is missing required config: STUDIO_HOSTED_BASE_URL (or --base-url)\n');
         process.exit(2);
     }
 
-    const client = new StudioHostedHttpClient({ baseUrl, session, token });
+    let client;
+    try {
+        client = new StudioHostedHttpClient({ baseUrl, session, token });
+    } catch (error) {
+        process.stderr.write(`${error?.message ?? 'Invalid strudel-studio-hosted MCP configuration.'}\n`);
+        process.exit(2);
+    }
     const handlers = {
+        hosted_pair_redeem: (args) => client.redeem(args?.code),
         hosted_project_read: () => client.getProject(),
         hosted_bass_read: () => client.getBass(),
         hosted_draft_propose: (args) => client.proposeDraft(args ?? {}),

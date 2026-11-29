@@ -1,76 +1,75 @@
 // End-to-end walkthrough against the SIMULATED hosted server (no real backend).
-// Run: node tools/studio-hosted/demo.mjs
+// Browser role (exact Origin + owner token) and IDE role (redeem + drafts) share
+// the flow a real pairing session would have. Run: node tools/studio-hosted/demo.mjs
 
 import assert from 'node:assert/strict';
-import { DEMO_READONLY_TOKEN, DEMO_SESSION, DEMO_TOKEN, startMockStudioServer } from './mock-server.mjs';
-import { StudioHostedHttpClient } from './http-client.mjs';
+import { makeBrowser, pairIde, withMock } from './tests/helpers.mjs';
+import { StudioHostedError } from './http-client.mjs';
 
 const log = (title, value) => process.stdout.write(`${title}\n  ${JSON.stringify(value)}\n\n`);
+const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
 
-const mock = await startMockStudioServer({ token: DEMO_TOKEN, readOnlyToken: DEMO_READONLY_TOKEN, session: DEMO_SESSION });
-try {
-    const client = new StudioHostedHttpClient({ baseUrl: mock.url, session: DEMO_SESSION, token: DEMO_TOKEN, timeoutMs: 1500 });
+await withMock(async (mock) => {
+    const browser = makeBrowser(mock);
 
-    log('1. Read the project — track values are plain text (simulated)', await client.getProject());
-    const bass = await client.getBass();
-    log('2. Read the bass track', bass);
+    log('1. Browser: pair/start with the exact Origin (mints a one-use code)', { origin: 'http://localhost:3000', scopes: ['read', 'draft'] });
 
-    // Two drafts against the same revision; only the applied one stays open.
-    const first = { requestId: 'demo-bass-1', trackId: 'bass', baseRevision: bass.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
-    const second = { requestId: 'demo-bass-2', trackId: 'bass', baseRevision: bass.revision, source: 'note("e2 g2 b2 e2").s("triangle")' };
-    log('3. Propose a draft (staged for review)', await client.proposeDraft(first));
-    await client.proposeDraft(second);
+    const ide = await pairIde(mock, browser);
+    log('2. IDE: redeem(code) — token stays in memory, output has none', ide.pairing);
+    assert.equal('token' in ide.pairing, false);
 
-    const pending = await client.isApplied(first.requestId);
-    log('4. Status while awaiting review — pending never means applied', pending);
-    assert.equal(pending.status, 'pending');
-    assert.equal(pending.applied, false);
+    const project = await ide.client.getProject();
+    log('3. IDE: read the project — track values are plain text', project);
 
-    await mock.control({ action: 'advance', requestId: first.requestId, to: 'staged' });
-    const staged = await client.isApplied(first.requestId);
-    log('5. Status after staging — still not applied', staged);
-    assert.equal(staged.status, 'staged');
-    assert.equal(staged.applied, false);
+    const draft = { requestId: 'demo-bass-1', trackId: 'bass', baseRevision: project.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
+    log('4. IDE: propose the draft', await ide.client.proposeDraft(draft));
 
-    // The reviewer applies it: there is no applied status, the revision moves.
-    await mock.control({ action: 'apply', requestId: first.requestId });
-    const applied = await client.isApplied(first.requestId);
-    log('6. Applied: read from the NEW revision (status stays open)', applied);
-    assert.equal(applied.status, 'staged');
-    assert.equal(applied.revision, bass.revision + 1);
-    assert.equal(applied.applied, true);
+    let view = await ide.client.isApplied(draft.requestId);
+    log('5. Status while pending — applied:false', { status: view.status, applied: view.applied });
+    assert.equal(view.applied, false);
 
-    const superseded = await client.isApplied(second.requestId);
-    log('7. The other draft was superseded and expired', superseded);
-    assert.equal(superseded.status, 'expired');
-    assert.equal(superseded.applied, false);
+    const delivered = await browser.sync();
+    log('6. Browser: sync delivers the draft for review', delivered.body.result.pending);
+    assert.equal(delivered.body.result.pending.requestId, draft.requestId);
+
+    await browser.sync({ ack: { requestId: draft.requestId, status: 'staged' } });
+    view = await ide.client.isApplied(draft.requestId);
+    log('7. Browser acks staged — still not applied', { status: view.status, applied: view.applied });
+    assert.equal(view.status, 'staged');
+    assert.equal(view.applied, false);
+
+    // Apply simulation: the browser publishes a new snapshot with the proposed bass.
+    await browser.publish({ bass: draft.source }, project.revision + 1);
+    view = await ide.client.isApplied(draft.requestId);
+    log('8. Applied: read from the NEW revision AND the published track', { status: view.status, revision: view.revision, applied: view.applied });
+    assert.equal(view.status, 'staged');
+    assert.equal(view.applied, true);
 
     try {
-        await client.proposeDraft({ ...second, requestId: 'demo-bass-3', baseRevision: bass.revision });
+        await ide.client.proposeDraft({ ...draft, requestId: 'demo-bass-2', baseRevision: project.revision - 1 });
         assert.fail('stale draft must be rejected');
     } catch (error) {
-        log('8. Old baseRevision rejected', { code: error.code, details: error.details });
+        log('9. Old baseRevision rejected', { code: error.code });
         assert.equal(error.code, 'revision_conflict');
-        assert.equal(error.details.currentRevision, bass.revision + 1);
     }
 
-    try {
-        await new StudioHostedHttpClient({ baseUrl: mock.url, session: DEMO_SESSION, token: 'wrong-token' }).getProject();
-        assert.fail('bad token must be rejected');
-    } catch (error) {
-        log('9. Unauthorized', { code: error.code });
-        assert.equal(error.code, 'unauthorized');
-    }
+    const drumsDraft = { requestId: 'demo-bass-3', trackId: 'bass', baseRevision: project.revision + 1, source: 'note("e2 g2 b2 e2").s("triangle")' };
+    await ide.client.proposeDraft(drumsDraft);
+    await browser.sync();
+    await browser.sync({ ack: { requestId: drumsDraft.requestId, status: 'staged' } });
+    await browser.publish({ drums: 's("bd hh bd sd")' }, project.revision + 2);
+    view = await ide.client.isApplied(drumsDraft.requestId);
+    log('10. Regression: staged bass + drums edit raises the revision but is NOT applied', { status: view.status, revision: view.revision, applied: view.applied });
+    assert.equal(view.applied, false);
 
-    try {
-        await new StudioHostedHttpClient({ baseUrl: mock.url, session: DEMO_SESSION, token: DEMO_READONLY_TOKEN }).proposeDraft(first);
-        assert.fail('read-only token must not write');
-    } catch (error) {
-        log('10. Read-only token lacks the draft write scope', { code: error.code });
-        assert.equal(error.code, 'insufficient_scope');
-    }
+    const outsider = await pairIde(mock, browser);
+    const unknown = await outsider.client.isApplied(draft.requestId);
+    log('11. A client that never proposed this requestId reports applied:null', unknown);
+    assert.deepEqual(unknown, { requestId: draft.requestId, status: null, applied: null });
+
+    await browser.revoke();
+    await assert.rejects(ide.client.getProject(), expectCode('unauthorized'));
+    log('12. Browser revokes the pairing — IDE access is unauthorized', { code: 'unauthorized' });
 
     process.stdout.write('Demo finished: all simulator checks passed.\n');
-} finally {
-    await mock.stop();
-}
+});

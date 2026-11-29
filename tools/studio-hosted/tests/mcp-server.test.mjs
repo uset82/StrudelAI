@@ -4,159 +4,207 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { FIXTURE, TEST_READONLY_TOKEN, TEST_SESSION, TEST_TOKEN, makeClient, withMock } from './helpers.mjs';
+import { API_PREFIX } from '../contract.mjs';
+import { FIXTURE, makeBrowser, withMock } from './helpers.mjs';
 import { handshake, MCP_SERVER_PATH, startMcp } from './mcp-harness.mjs';
 
-const DRAFT = { requestId: 'mcp-1', trackId: 'bass', baseRevision: 3, source: 'note("e2 e2 g2 b2").s("triangle")' };
+const DRAFT = { requestId: 'mcp-1', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
 
-test('handshake, tool listing and annotations', async () => {
+// Raw redeem so tests can hold a token without routing it through the client
+// (the client itself never exposes it).
+async function rawRedeem(mock, browser) {
+    const started = await browser.start();
+    assert.equal(started.ok, true);
+    const response = await fetch(`${mock.url}${API_PREFIX}/pair/redeem`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: started.body.result.code }),
+    });
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    return body.result;
+}
+
+test('handshake exposes five tools with pairing-first instructions', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
             const init = await handshake(mcp);
             assert.equal(init.serverInfo.name, 'strudel-studio-hosted');
-            assert.equal(init.protocolVersion, '2024-11-05');
+            assert.match(init.instructions, /hosted_pair_redeem/);
             assert.match(init.instructions, /no applied status/);
-            assert.match(init.instructions, /pending and staged never mean applied/);
+            assert.match(init.instructions, /null for requestIds/);
 
             const tools = await mcp.request('tools/list');
             const names = tools.result.tools.map((tool) => tool.name);
-            assert.deepEqual(names, ['hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status']);
+            assert.deepEqual(names, ['hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status']);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
+            assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
             assert.equal(byName.hosted_bass_read.annotations.readOnlyHint, true);
             assert.equal(byName.hosted_draft_propose.annotations.readOnlyHint, false);
-            assert.match(byName.hosted_request_status.description, /no applied status/);
-            assert.deepEqual(byName.hosted_draft_propose.inputSchema.required, ['requestId', 'trackId', 'baseRevision', 'source']);
+            assert.match(byName.hosted_request_status.description, /null for requestIds/);
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('reads the project and the bass track (text tracks) through MCP tools', async () => {
+test('unpaired tools fail with not_paired; redeem unlocks the rest without ever showing the token', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const browser = makeBrowser(mock);
+        const started = await browser.start();
+        assert.equal(started.ok, true);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
             await handshake(mcp);
-            const project = await mcp.request('tools/call', { name: 'hosted_project_read', arguments: {} });
-            assert.equal(project.result.isError, false);
-            assert.equal(project.result.structuredContent.revision, 3);
-            assert.equal(typeof project.result.structuredContent.tracks.bass, 'string');
+            const locked = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
+            assert.equal(locked.result.isError, true);
+            assert.equal(locked.result.structuredContent.error.code, 'not_paired');
+
+            const redeemed = await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            assert.equal(redeemed.result.isError, false);
+            const pairing = redeemed.result.structuredContent;
+            assert.equal(typeof pairing.sessionId, 'string');
+            assert.deepEqual(pairing.scopes, ['read', 'draft']);
+            assert.equal(typeof pairing.expiresAt, 'number');
+            assert.equal('token' in pairing, false, 'the client token never leaves process memory');
+
             const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
-            assert.deepEqual(bass.result.structuredContent, { revision: 3, trackId: 'bass', source: FIXTURE.bass });
+            assert.equal(bass.result.isError, false);
+            assert.deepEqual(bass.result.structuredContent, { revision: FIXTURE.revision, trackId: 'bass', source: FIXTURE.tracks.bass });
+
+            const replay = await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            assert.equal(replay.result.isError, true);
+            assert.equal(replay.result.structuredContent.error.code, 'invalid_pair_code', 'the code was single-use');
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('proposes a draft and tracks it: pending and staged never mean applied, the revision does', async () => {
+test('proposes a draft and derives application from the recorded proposal, revision and track', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const browser = makeBrowser(mock);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
             await handshake(mcp);
+            const started = await browser.start();
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+
             const proposed = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
             assert.equal(proposed.result.isError, false);
+            assert.deepEqual(Object.keys(proposed.result.structuredContent).sort(), ['expiresAt', 'requestId', 'status']);
             assert.equal(proposed.result.structuredContent.status, 'pending');
-            assert.equal('applied' in proposed.result.structuredContent, false);
 
             let status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'mcp-1' } });
             assert.equal(status.result.structuredContent.status, 'pending');
             assert.equal(status.result.structuredContent.applied, false);
 
-            await mock.control({ action: 'advance', requestId: 'mcp-1', to: 'staged' });
+            await browser.sync(); // deliver
+            await browser.sync({ ack: { requestId: 'mcp-1', status: 'staged' } });
             status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'mcp-1' } });
             assert.equal(status.result.structuredContent.status, 'staged');
             assert.equal(status.result.structuredContent.applied, false, 'staged never means applied');
 
-            await mock.control({ action: 'apply', requestId: 'mcp-1' });
+            await browser.publish({ bass: DRAFT.source }, FIXTURE.revision + 1);
             status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'mcp-1' } });
-            assert.equal(status.result.structuredContent.status, 'staged', 'no applied status exists');
-            assert.equal(status.result.structuredContent.revision, 4);
+            assert.equal(status.result.structuredContent.status, 'staged');
+            assert.equal(status.result.structuredContent.revision, FIXTURE.revision + 1);
             assert.equal(status.result.structuredContent.applied, true);
+
+            const foreign = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'never-proposed' } });
+            assert.equal(foreign.result.isError, false);
+            assert.deepEqual(foreign.result.structuredContent.applied, null, 'unknown proposals never guess');
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('HTTP and MCP propose the SAME draft: the requestId makes it an idempotent replay', async () => {
+test('a second MCP process that never proposed the draft reports applied:null', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const browser = makeBrowser(mock);
+        const { client } = await pairIdeClient(mock, browser);
+        await client.proposeDraft(DRAFT);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
             await handshake(mcp);
-            const httpProposed = await makeClient(mock).proposeDraft(DRAFT);
-            assert.equal(httpProposed.status, 'pending');
-
-            const mcpProposed = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
-            assert.equal(mcpProposed.result.isError, false);
-            const view = mcpProposed.result.structuredContent;
-            assert.equal(view.replay, true);
-            assert.equal(view.requestId, DRAFT.requestId);
-            assert.equal(view.status, 'pending');
+            const started = await browser.start();
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            const status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: DRAFT.requestId } });
+            assert.equal(status.result.isError, false);
+            assert.deepEqual(status.result.structuredContent.applied, null);
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('a stale baseRevision surfaces as an isError tool result with code revision_conflict', async () => {
+test('an injected token (env for tests) skips redeem and works directly', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const browser = makeBrowser(mock);
+        const { sessionId, token } = await rawRedeem(mock, browser);
+        const mcp = startMcp({
+            args: ['--base-url', mock.url],
+            env: { STUDIO_HOSTED_SESSION: sessionId, STUDIO_HOSTED_TOKEN: token },
+        });
         try {
             await handshake(mcp);
-            const reply = await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: { ...DRAFT, requestId: 'mcp-stale', baseRevision: 2 } });
-            assert.equal(reply.result.isError, true);
-            assert.equal(reply.result.structuredContent.ok, false);
-            assert.equal(reply.result.structuredContent.error.code, 'revision_conflict');
-            assert.equal(reply.result.structuredContent.error.currentRevision, 3);
+            const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
+            assert.equal(bass.result.isError, false, 'the env token path stays available for tests');
+            assert.deepEqual(bass.result.structuredContent.source, FIXTURE.tracks.bass);
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('a wrong token flows through MCP as unauthorized; a read-only token as insufficient_scope', async () => {
+test('conflicts and revoked sessions surface as typed isError tool results', async () => {
     await withMock(async (mock) => {
-        const unauthorized = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: 'wrong-token' } });
+        const browser = makeBrowser(mock);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
-            await handshake(unauthorized);
-            const reply = await unauthorized.request('tools/call', { name: 'hosted_project_read', arguments: {} });
-            assert.equal(reply.result.isError, true);
-            assert.equal(reply.result.structuredContent.error.code, 'unauthorized');
-        } finally {
-            await unauthorized.stop();
-        }
+            await handshake(mcp);
+            const started = await browser.start();
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
 
-        const readonly = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_READONLY_TOKEN } });
-        try {
-            await handshake(readonly);
-            const bass = await readonly.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
-            assert.equal(bass.result.isError, false, 'read-only tokens keep read access');
-            const propose = await readonly.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
-            assert.equal(propose.result.isError, true);
-            assert.equal(propose.result.structuredContent.error.code, 'insufficient_scope');
+            const stale = await mcp.request('tools/call', {
+                name: 'hosted_draft_propose',
+                arguments: { ...DRAFT, requestId: 'mcp-stale', baseRevision: FIXTURE.revision - 1 },
+            });
+            assert.equal(stale.result.isError, true);
+            assert.equal(stale.result.structuredContent.error.code, 'revision_conflict');
+
+            await mcp.request('tools/call', { name: 'hosted_draft_propose', arguments: DRAFT });
+            const second = await mcp.request('tools/call', {
+                name: 'hosted_draft_propose',
+                arguments: { ...DRAFT, requestId: 'mcp-2', source: 'note("d2 d2").s("triangle")' },
+            });
+            assert.equal(second.result.isError, true);
+            assert.equal(second.result.structuredContent.error.code, 'draft_pending');
+
+            await browser.revoke();
+            const after = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
+            assert.equal(after.result.isError, true);
+            assert.equal(after.result.structuredContent.error.code, 'unauthorized');
         } finally {
-            await readonly.stop();
+            await mcp.stop();
         }
     });
 });
 
 test('killing the MCP server disconnects the stream: later requests fail instead of hanging', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         await handshake(mcp);
         await mcp.stop();
-        await assert.rejects(
-            mcp.request('tools/list', undefined, 1500),
-            /closed|timeout|exited/,
-        );
+        await assert.rejects(mcp.request('tools/list', undefined, 1500), /closed|timeout|exited/);
     });
 });
 
 test('protocol errors: malformed JSON, unknown method and unknown tool', async () => {
     await withMock(async (mock) => {
-        const mcp = startMcp({ args: ['--base-url', mock.url, '--session', TEST_SESSION], env: { STUDIO_HOSTED_TOKEN: TEST_TOKEN } });
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
             await handshake(mcp);
 
@@ -172,19 +220,38 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
             assert.equal(unknownTool.error.code, -32602);
 
             // The server must still be healthy after all of the above.
-            const bass = await mcp.request('tools/call', { name: 'hosted_bass_read', arguments: {} });
-            assert.equal(bass.result.structuredContent.source, FIXTURE.bass);
+            const tools = await mcp.request('tools/list');
+            assert.equal(tools.result.tools.length, 5);
         } finally {
             await mcp.stop();
         }
     });
 });
 
-test('missing configuration exits with code 2 and a clear message', () => {
+test('missing baseUrl exits with code 2 and a clear message', () => {
     const result = spawnSync(process.execPath, [MCP_SERVER_PATH], {
         env: { ...process.env, STUDIO_HOSTED_BASE_URL: '', STUDIO_HOSTED_SESSION: '', STUDIO_HOSTED_TOKEN: '' },
         encoding: 'utf8',
     });
     assert.equal(result.status, 2);
-    assert.match(result.stderr, /STUDIO_HOSTED_TOKEN/);
+    assert.match(result.stderr, /STUDIO_HOSTED_BASE_URL/);
 });
+
+test('a non-loopback http baseUrl is rejected at startup', () => {
+    const result = spawnSync(process.execPath, [MCP_SERVER_PATH, '--base-url', 'http://10.1.2.3:8000'], {
+        env: { ...process.env, STUDIO_HOSTED_BASE_URL: '', STUDIO_HOSTED_SESSION: '', STUDIO_HOSTED_TOKEN: '' },
+        encoding: 'utf8',
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /https:\/\/ or loopback/);
+});
+
+// Local helper to avoid a circular import with helpers.mjs (pairIde builds clients).
+async function pairIdeClient(mock, browser) {
+    const { StudioHostedHttpClient } = await import('../http-client.mjs');
+    const started = await browser.start();
+    assert.equal(started.ok, true);
+    const client = new StudioHostedHttpClient({ baseUrl: mock.url, timeoutMs: 1500 });
+    const pairing = await client.redeem(started.body.result.code);
+    return { client, pairing };
+}
