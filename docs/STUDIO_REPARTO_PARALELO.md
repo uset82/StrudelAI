@@ -46,6 +46,8 @@ Las ramas de servidor (`codex/antigravity-hosted-pairing`) y cliente (`codex/zoc
 
 ## Ronda 3: ruta hospedada, aceptación y escala
 
+**Estado: parte A cerrada; parte B abierta.** La ruta del mismo origen (`00ee1f1`), HTTP con el cliente `11988b2` y la suite en vivo pasaron. El indicador `applied` de MCP todavía da `false` tras Apply cuando Code normaliza la fuente Strudel. El [resultado y la regresión para Zcode](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-3-parte-b-http-y-mcp-estrictos) distinguen ese fallo del flujo de edición.
+
 La integración parte de los commits fijos `d526a6d` (servidor) y `3cf8b5a` (clientes), sobre `50fc21a` de Codex. Cada agente sigue en su checkout. Para cerrar la ronda se necesitan los nuevos hashes revisados, no las ramas vivas.
 
 - **Antigravity — servidor:** mantener el servicio y pruebas en `src/lib/studio/hosted/`, `src/app/api/studio/v1/` y `test_studio_hosted_*.ts`. Entregar la ruta del mismo origen, apagada por defecto, y `STORAGE_DECISION.md` para que el dueño decida almacén, cuotas y retención. No aprovisionar ni desplegar.

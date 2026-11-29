@@ -8,7 +8,16 @@ import { adaptJoinedBassHttp, adaptJoinedBassMcp, type JoinedBassHttpTransport }
 import { createJoinedCodeHarness, type JoinedCodeDriver } from './studio-joined-code-driver';
 import { runJoinedBassAcceptance, type JoinedBassClient } from './test-studio-joined-bass';
 
-type HostedHttpClass = new (options: { baseUrl: string; session: string; token: string }) => JoinedBassHttpTransport & { getBass(): Promise<unknown> };
+type HostedHttpClass = new (options: { baseUrl: string }) => JoinedBassHttpTransport & { getBass(): Promise<unknown>; redeem(code: string): Promise<unknown> };
+
+function pairingMetadataOnly(value: unknown) {
+    if (typeof value !== 'object' || value === null) return false;
+    const metadata = value as { sessionId?: unknown; scopes?: unknown; expiresAt?: unknown };
+    return Object.keys(metadata).sort().join(',') === 'expiresAt,scopes,sessionId' &&
+        typeof metadata.sessionId === 'string' && metadata.sessionId.length > 0 &&
+        Array.isArray(metadata.scopes) && [...metadata.scopes].sort().join(',') === 'draft,read' &&
+        typeof metadata.expiresAt === 'number' && Number.isFinite(metadata.expiresAt);
+}
 
 /** Disposable browser smoke against the local Next.js route or the separate hosted test server. */
 export async function runHostedBrowserAcceptance(options: {
@@ -77,13 +86,6 @@ export async function runHostedBrowserAcceptance(options: {
         } catch { /* A failed cleanup remains separately visible; do not discard the acceptance report. */ }
     };
     try {
-        // Pairing is setup only. The project/draft/status commands use Zocde's actual client or MCP server.
-        const response = await fetch(`${relayOrigin}/api/studio/v1/pair/redeem`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
-            redirect: 'error', signal: bootstrap,
-        });
-        const { ok, result } = await response.json() as { ok?: boolean; result?: { sessionId?: string; token?: string } };
-        if (!response.ok || !ok || !result?.sessionId || !result.token) throw new Error('The hosted server did not redeem the fixture pairing.');
         const moduleRoot = resolve(clientsCheckout, 'tools', 'studio-hosted');
         let client: JoinedBassClient;
         const reportBassTool = async (read: () => Promise<unknown>, transportClient: JoinedBassClient) => {
@@ -99,7 +101,10 @@ export async function runHostedBrowserAcceptance(options: {
         if (transport === 'http') {
             const url = pathToFileURL(resolve(moduleRoot, 'http-client.mjs')).href;
             const { StudioHostedHttpClient } = await import(url) as { StudioHostedHttpClient: HostedHttpClass };
-            const http = new StudioHostedHttpClient({ baseUrl: relayOrigin, session: result.sessionId, token: result.token });
+            const http = new StudioHostedHttpClient({ baseUrl: relayOrigin });
+            await setup('redeem HTTP pairing', async () => {
+                if (!pairingMetadataOnly(await http.redeem(code))) throw new Error('Invalid public pairing result.');
+            });
             client = adaptJoinedBassHttp(http);
             bassRead = await reportBassTool(() => http.getBass(), client);
         } else {
@@ -107,8 +112,16 @@ export async function runHostedBrowserAcceptance(options: {
             mcp = connected;
             await connected.connect(new StdioClientTransport({
                 command: process.execPath, args: [resolve(moduleRoot, 'mcp-server.mjs')], stderr: 'ignore',
-                env: { STUDIO_HOSTED_BASE_URL: relayOrigin, STUDIO_HOSTED_SESSION: result.sessionId, STUDIO_HOSTED_TOKEN: result.token },
+                env: { STUDIO_HOSTED_BASE_URL: relayOrigin },
             }), { signal: bootstrap });
+            await setup('redeem MCP pairing without exposing its credential', async () => {
+                const result = await connected.callTool({ name: 'hosted_pair_redeem', arguments: { code } }, undefined, { signal: bootstrap });
+                const content = result.content;
+                if (result.isError || !pairingMetadataOnly(result.structuredContent) || !Array.isArray(content) || content.length !== 1 ||
+                    content[0].type !== 'text' || !pairingMetadataOnly(JSON.parse(content[0].text))) {
+                    throw new Error('The MCP pairing should expose metadata only.');
+                }
+            });
             client = adaptJoinedBassMcp(connected);
             bassRead = await reportBassTool(async () => {
                 const result = await connected.callTool({ name: 'hosted_bass_read', arguments: {} }, undefined, { signal: bootstrap });
@@ -116,15 +129,18 @@ export async function runHostedBrowserAcceptance(options: {
             }, client);
         }
         const observedMcp = mcp;
+        const appliedSamples: (boolean | null)[] = [];
         const readApplied = verifyMcpApplied && observedMcp ? async (requestId: string, signal: AbortSignal) => {
             const result = await observedMcp.callTool({ name: 'hosted_request_status', arguments: { requestId } }, undefined, { signal });
             const value = result.structuredContent as { applied?: unknown } | undefined;
-            return result.isError ? undefined : value?.applied;
+            const applied = result.isError ? undefined : value?.applied;
+            appliedSamples.push(typeof applied === 'boolean' ? applied : null);
+            return applied;
         } : undefined;
         const joined = await runJoinedBassAcceptance({ browser: createJoinedBassBrowserAdapter(codeHarness), client, readApplied });
         // Revoke the owner connection before leaving this browser profile.
         await revoke();
-        return { transport, bassRead, joined, disconnect, ...(readApplied ? { appliedReadout: joined.ok ? 'passed' : 'not_verified' } : {}) };
+        return { transport, bassRead, joined, disconnect, ...(readApplied ? { appliedReadout: joined.ok ? 'passed' : 'not_verified', appliedSamples } : {}) };
     } finally {
         if (!disconnectAttempted) await revoke();
         await mcp?.close().catch(() => {});

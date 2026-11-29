@@ -83,3 +83,28 @@ node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
 Con el servidor `00ee1f1` integrado en `808fb28` y el cliente HTTP `3cf8b5a`, Chromium confirmó `pairingRoute: "same_origin"`, lectura del bajo, Apply y Undo (`1 → 2 → 3`) y revocación. El arnés comprueba los POST del navegador a `pair/start`, `sync` y `revoke` y bloquea las rutas de proveedor. El indicador `applied` de MCP se reserva para la parte B.
 
 Con `AETHER_HOSTED_PAIRING=0`, `capabilities` respondió `disabled`, `POST /api/studio/v1/pair/start` devolvió `404 not_found` y no se creó el almacén de pruebas. El broker local siguió funcionando: `AETHER_QA_PAIRING=1` en `tools/test-studio-mixer-browser.mjs` verificó revisión, Apply, Undo y revocación sin arrancar audio.
+
+### Ronda 3, parte B: HTTP y MCP estrictos
+
+Con Studio iniciado en el modo del mismo origen anterior, repite la aceptación con un perfil y una sesión nuevos por transporte. El arnés usa `redeem` en HTTP y `hosted_pair_redeem` en MCP; verifica que el canje devuelve solo metadatos, sin mostrar la credencial en la respuesta de la herramienta. Comprueba `applied:false` después de recibir `staged` y `applied:true` tras publicar el bajo aprobado, antes de Undo.
+
+```powershell
+$origin = 'http://127.0.0.1:3000'
+$env:AETHER_QA_JOINED_RELAY_ORIGIN = ''
+$env:AETHER_QA_JOINED_CLIENTS_CHECKOUT = (Get-Location).Path
+$env:AETHER_QA_ASSERT_HOSTED_APPLIED = '1'
+foreach ($transporte in @('http', 'mcp')) {
+    $env:AETHER_QA_JOINED_TRANSPORT = $transporte
+    node --import tsx tools/test-studio-audio-browser.mjs $origin
+    if ($LASTEXITCODE -ne 0) { throw "Falló la aceptación de $transporte" }
+}
+$env:STUDIO_HOSTED_LIVE_URL = $origin
+$env:STUDIO_HOSTED_LIVE_ORIGIN = $origin
+node --test tools/studio-hosted/tests/live.test.mjs
+```
+
+Resultado con servidor `00ee1f1` y cliente `11988b2`, integrados en `d6c6343`: HTTP pasó en Chromium por el mismo origen, con lectura dedicada del bajo, `staged` sin cambios, Apply solo al bajo, Undo de las cinco pistas (`1 → 2 → 3`) y revocación. La suite en vivo obtuvo 4/4. MCP se emparejó con `hosted_pair_redeem` sin devolver la credencial y pasó la lectura del bajo; en modo estricto **falló en `publish_apply`**: devolvió `false` antes de Apply, pero siguió devolviendo `false` después de publicar la revisión 2 con la pista correcta.
+
+En una sesión nueva, el flujo MCP normal (`AETHER_QA_ASSERT_HOSTED_APPLIED=0`) confirmó Apply, Undo de las cinco pistas y revocación. Eso confirma la edición, no el indicador `applied`.
+
+**Para Zcode:** `deriveApplied` compara literalmente la fuente enviada con la almacenada. El navegador convierte la propuesta de prueba `note("e2 g2").s("triangle")` en `expr:note(m("e2 g2")).s("triangle")`. La suite en vivo publica la propuesta literal y por eso ese caso pasa. Añadir una regresión con la representación real de Code y comparar la fuente canónica, conservando el requisito de revisión avanzada y `null` para una propuesta desconocida. No cambiar el recibo HTTP v1, ni considerar suficiente una revisión nueva por sí sola.
