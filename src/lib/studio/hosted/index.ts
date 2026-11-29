@@ -84,3 +84,28 @@ export {
     type ParsedHostedLocalServerArgs,
     type RunningHostedLocalServer,
 } from './server';
+
+export {
+    createHostedPairingNextRoute,
+    handleHostedPairingNextRequest,
+    HOSTED_PAIRING_DEV_STORE_PATH_ENV,
+    HOSTED_PAIRING_ENABLED_ENV,
+    HOSTED_PAIRING_ORIGINS_ENV,
+    HOSTED_PAIRING_TRUST_PROXY_ENV,
+    isProductionOrServerlessEnv,
+    parseHostedPairingOriginsEnv,
+    resetDefaultHostedPairingNextRoute,
+    type HostedPairingNextRouteOptions,
+} from './nextRoute';
+
+export {
+    HOSTED_STORE_CONFORMANCE_CASES,
+    runHostedStoreConformance,
+    type CorruptStorageMode,
+    type HostedStoreConformanceCaseId,
+    type HostedStoreConformanceCaseResult,
+    type HostedStoreConformanceFactory,
+    type HostedStoreConformanceHarness,
+    type HostedStoreConformanceReport,
+    type TwoProcessRedeemOutcome,
+} from './storeConformance';

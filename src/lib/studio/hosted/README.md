@@ -1,12 +1,12 @@
 # Hosted Studio Pairing Server (`/api/studio/v1`)
 
-Server-side pairing, session isolation, draft queue, and storage contract for StrudelAI hosted pairing (T05).
+Server-side pairing, session isolation, draft queue, Next.js route adapter, and reusable storage conformance suite for StrudelAI hosted pairing (T05).
 
 - **Local broker untouched:** `src/lib/studio/pairing.ts` and `pairing-http.ts` remain independent for loopback use.
-- **Not published by default:** this package exposes transport-agnostic handlers only; no Next.js/Netlify route is enabled until wired behind a feature flag during integration.
-- **No secrets persisted:** `ownerToken`, `clientToken`, and single-use `code` are hashed with SHA-256 and verified in constant time. Never pass credentials in URL query strings, examples, or logs.
+- **Off by default:** `src/app/api/studio/v1/[...path]/route.ts` runs on `runtime = 'nodejs'`, returns `404 { ok: false, error: { code: "not_found" } }` without `AETHER_HOSTED_PAIRING=1`, and never creates a store while disabled.
+- **No secrets persisted:** `ownerToken`, `clientToken`, and single-use `code` are hashed with SHA-256 and verified in constant time. Never pass credentials in URL query strings, examples, tests, or logs.
 
-## HTTP Contract (`/api/studio/v1`)
+## Frozen Common Contract v1 (`/api/studio/v1`)
 
 All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message } }` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 
@@ -17,7 +17,7 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | `POST /api/studio/v1/pair/redeem` | None (single-use `{ code }`) | Atomically consumes the one-time pairing code and issues `{ sessionId, token, scopes, expiresAt }`. Replay or expiry returns `401 invalid_pair_code`. |
 | `GET /api/studio/v1/sessions/{id}/project` | `Bearer <clientToken>`, scope `read` | Returns `{ revision, tracks: { drums, bass, melody, voice, fx } }` where every track value is a plain Strudel string. |
 | `POST /api/studio/v1/sessions/{id}/drafts` | `Bearer <clientToken>`, scope `draft` | Accepts `{ requestId, trackId, baseRevision, source }`. Enqueues `pending` without mutating tracks or playback. Identical retries deduplicate without creating duplicates; differing payload with same `requestId` → `409 request_conflict`; stale `baseRevision` with new `requestId` → `409 revision_conflict`; invalid Strudel → `422 invalid_draft`. |
-| `GET /api/studio/v1/sessions/{id}/requests/{requestId}` | `Bearer <clientToken>`, scope `draft` | Returns `{ requestId, status, expiresAt, reason? }` where `status` is `pending`, `staged`, `rejected`, or `expired`. **`staged` means received for browser review, never applied.** After manual approval in the browser, verify the new revision with `GET /project`. |
+| `GET /api/studio/v1/sessions/{id}/requests/{requestId}` | `Bearer <clientToken>`, scope `draft` | Returns `{ requestId, status, expiresAt, reason? }` (no `baseRevision` or `applied` fields) where `status` is `pending`, `staged`, `rejected`, or `expired`. **`staged` means received for browser review, never applied.** After manual approval in the browser, verify the new revision and track with `GET /project`. |
 
 ### Browser Owner Routes (exact configured `Origin` required; `OPTIONS` preflight allowed for `POST`)
 
@@ -25,11 +25,36 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | --- | --- | --- |
 | `POST /api/studio/v1/pair/start` | Allowed browser `Origin` | Starts a session (`{ scopes, snapshot, projectId? }`) bound to that `Origin` and returns `{ sessionId, ownerToken, code, expiresAt, pairExpiresAt }`. |
 | `POST /api/studio/v1/owner/{id}/sync` | Same `Origin` + `Bearer <ownerToken>` | Refreshes browser lease, publishes monotonic snapshots, delivers pending drafts, and accepts `{ requestId, status: 'staged' \| 'rejected', reason? }` acknowledgements. |
-| `POST /api/studio/v1/owner/{id}/revoke` | Same `Origin` + `Bearer <ownerToken>` | Immediately deletes the session, invalidating client tokens, unredeemed codes, and pending drafts. |
+| `POST /api/studio/v1/owner/{id}/revoke` | Same `Origin` + `Bearer <ownerToken>` | Immediately deletes the session, invalidating client tokens, unredeemed codes, and pending/staged drafts. |
 
-## Run the Real HTTP Server Locally (Temporary Storage)
+## Activating the Next.js Route Locally (and Why NOT on Netlify Yet)
 
-Start the real `/api/studio/v1` server on loopback (`127.0.0.1:43762` by default) backed by a fresh temporary `FileHostedPairingStore` in `os.tmpdir()` (cleaned up on graceful exit; Netlify routes remain disabled):
+The App Router endpoint lives at `src/app/api/studio/v1/[...path]/route.ts` and delegates to `createHostedPairingNextRoute` (`src/lib/studio/hosted/nextRoute.ts`).
+
+### Enable locally in development (`next dev` / `npm run dev`)
+
+Set **server-only** environment variables (never `NEXT_PUBLIC_*`) before starting the local Next.js dev server:
+
+```powershell
+$env:AETHER_HOSTED_PAIRING = '1'
+$env:AETHER_HOSTED_PAIRING_ORIGINS = 'http://localhost:3000,http://127.0.0.1:3000'
+# Optional: override local dev file path (defaults to scratch/hosted-pairing-dev.json)
+$env:AETHER_HOSTED_PAIRING_STORE_PATH = 'scratch/hosted-pairing-dev.json'
+npm run dev
+```
+
+- Without `AETHER_HOSTED_PAIRING=1`, every request to `/api/studio/v1/...` returns `404 { "ok": false, "error": { "code": "not_found", ... } }` and never touches disk or initializes a store.
+- Allowed origins are read strictly from `AETHER_HOSTED_PAIRING_ORIGINS`. `NEXT_PUBLIC_*` variables are ignored.
+
+### Why NOT on Netlify yet
+
+- In production (`NODE_ENV=production`) or any detected serverless environment (`NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, `CONTEXT`, `VERCEL`, etc.), the route **never** falls back to `FileHostedPairingStore` or temporary files: without a wired durable backend it fails closed with **`503 { "ok": false, "error": { "code": "storage_unavailable", ... } }`**.
+- Local disk files do not persist across stateless Netlify Function cold starts or parallel invocations, so enabling local files in serverless would break single-use code atomicity, revision consistency, deduplication, and revocation.
+- See [`STORAGE_DECISION.md`](./STORAGE_DECISION.md) for the comparison of durable Netlify backends (Neon/Netlify DB, Upstash Redis, Netlify Blobs), required dependencies, environment variable names, and proposed retention awaiting owner approval.
+
+## Standalone Local HTTP Server CLI (Temporary Storage)
+
+You can also run the real `/api/studio/v1` server independently of Next.js on loopback (`127.0.0.1:43762` by default) backed by a fresh temporary `FileHostedPairingStore` in `os.tmpdir()` (cleaned up on graceful exit):
 
 ```sh
 npx tsx src/lib/studio/hosted/server.ts
@@ -114,18 +139,6 @@ $owner = $null; $client = $null; $ideAuth = $null; $ownerHeaders = $null
 
 After revocation, any IDE call to `/project`, `/drafts`, or `/requests/{requestId}` immediately returns `401 unauthorized`.
 
-## Production Storage Requirements (Netlify)
+## Reusable Store Conformance Suite
 
-`FileHostedPairingStore` proves durability and deduplication across local service and OS-process restarts, **not** durability across stateless Netlify serverless functions. Before enabling hosted pairing on a deploy preview:
-
-1. **Implement `HostedPairingStore` over a shared transactional backend:**
-   - **PostgreSQL / Neon / Turso:** store one row per `session_id` (`PRIMARY KEY`), a nullable `UNIQUE` index on `pair_code_hash`, `version INTEGER`, `expires_at BIGINT`, `last_browser_sync_at BIGINT`, and JSON payload. Implement `updateSession` and `redeemByCodeHash` inside transactions using row locking (`SELECT ... FOR UPDATE`) or optimistic CAS (`WHERE version = $expected`), and schedule or trigger `pruneExpired`.
-   - **Redis / Upstash:** store `session:<id>` plus an atomic code index `code:<pairCodeHash>` using Lua scripts or `WATCH`/`MULTI` CAS so concurrent redeems and draft retries remain strictly atomic.
-2. **Replace `FixedWindowRateLimiter`** with a shared store or edge/WAF rate limiter across serverless instances.
-3. **Wire behind a feature flag** (disabled by default) in a catch-all Next.js Route Handler delegating to `createHostedPairingHttpHandler(service, { allowedOrigins, trustProxyProto: true })`.
-
-## Integration Alignment Notes (`codex/zocde-hosted-clients`)
-
-As of `404ae15` in `codex/zocde-hosted-clients`, the HTTP/MCP clients match this server on `tracks.<role>` strings, error codes (`unauthorized`, `insufficient_scope`, `request_conflict`, `revision_conflict`), and draft statuses (`pending`, `staged`, `rejected`, `expired`). One remaining client detail to note during integration:
-
-- **`GET /sessions/{id}/requests/{requestId}` receipt shape:** this server preserves the exact local broker receipt `{ requestId, status, expiresAt, reason? }` (no `baseRevision` field). `StudioHostedHttpClient.isApplied(requestId)` in `404ae15` currently derives `applied` via `Number.isInteger(request.baseRevision) && revision > request.baseRevision`, so without `baseRevision` on the receipt `isApplied` returns `applied: false` even after manual apply unless either the client tracks `baseRevision` from the draft submission / checks `GET /project` directly, or both sides agree to include `baseRevision` in the shared receipt contract.
+Any new `HostedPairingStore` backend (Neon/Postgres, Upstash Redis, etc.) must pass `runHostedStoreConformance(createStore)` from `src/lib/studio/hosted/storeConformance.ts` before wiring into `createHostedPairingNextRoute({ createDurableStore })`. See `test_studio_hosted_store_conformance.ts` for the reference runner over `FileHostedPairingStore`.
