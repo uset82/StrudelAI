@@ -46,11 +46,27 @@ npm run dev
 - Without `AETHER_HOSTED_PAIRING=1`, every request to `/api/studio/v1/...` returns `404 { "ok": false, "error": { "code": "not_found", ... } }` and never touches disk or initializes a store.
 - Allowed origins are read strictly from `AETHER_HOSTED_PAIRING_ORIGINS`. `NEXT_PUBLIC_*` variables are ignored.
 
-### Why NOT on Netlify yet
+### Enabling with Serverless Postgres (Neon / Netlify DB)
 
-- In production (`NODE_ENV=production`) or any detected serverless environment (`NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, `CONTEXT`, `VERCEL`, etc.), the route **never** falls back to `FileHostedPairingStore` or temporary files: without a wired durable backend it fails closed with **`503 { "ok": false, "error": { "code": "storage_unavailable", ... } }`**.
-- Local disk files do not persist across stateless Netlify Function cold starts or parallel invocations, so enabling local files in serverless would break single-use code atomicity, revision consistency, deduplication, and revocation.
-- See [`STORAGE_DECISION.md`](./STORAGE_DECISION.md) for the comparison of durable Netlify backends (Neon/Netlify DB, Upstash Redis, Netlify Blobs), required dependencies, environment variable names, and proposed retention awaiting owner approval.
+When `AETHER_HOSTED_PAIRING=1` is set alongside `AETHER_HOSTED_PAIRING_DATABASE_URL` (or fallback `NETLIFY_DATABASE_URL`), the route automatically uses `PostgresHostedPairingStore` and `PostgresHostedRateLimiter` via `@neondatabase/serverless` over stateless HTTP (no persistent sockets):
+
+1. Run the idempotent schema migration once per database/branch (reads `AETHER_HOSTED_PAIRING_DATABASE_URL` or `NETLIFY_DATABASE_URL` from the environment and never prints the URL):
+   ```sh
+   npx tsx src/lib/studio/hosted/postgresMigrate.ts
+   ```
+2. Set the server-only environment variables (`AETHER_HOSTED_PAIRING=1`, `AETHER_HOSTED_PAIRING_ORIGINS=<exact origins>`, and `AETHER_HOSTED_PAIRING_DATABASE_URL` or `NETLIFY_DATABASE_URL`).
+3. **Fail-closed guarantees:**
+   - Without `AETHER_HOSTED_PAIRING=1`, every route returns `404 not_found` without touching the database or loading `@neondatabase/serverless`.
+   - In production (`NODE_ENV=production`) or any serverless runtime (`NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, `CONTEXT`, `VERCEL`, etc.) without a DB URL (or if tables are missing / DB is unreachable), the route returns **`503 storage_unavailable`** without falling back to local/temp files and without exposing the connection URL or driver details.
+
+### How `PostgresHostedPairingStore` guarantees strict concurrency over stateless HTTP
+
+- **Single-use code redeem (`redeemByCodeHash`):** runs optimistic CAS (`UPDATE ... SET version = version + 1, pair_code_hash = NULL, client_token_hash = $4, ... WHERE session_id = $1 AND version = $9 AND pair_code_hash = $10 RETURNING version`). Under concurrent redeems, PostgreSQL matches strictly one row; the loser receives 0 rows, retries `SELECT WHERE pair_code_hash = $1`, finds nothing, and fails with `401 invalid_pair_code`.
+- **Revision and deduplication CAS (`updateSession`):** every mutation increments `version` conditionally (`WHERE session_id = $1 AND version = $9 RETURNING version`) with bounded retries, preventing lost updates or duplicate `requestId` entries.
+- **Strict concurrent capacity (`createSession` / `maxActiveSessions`):** a plain `WHERE (SELECT COUNT(*) ...) < $max` check is not race-safe under PostgreSQL `READ COMMITTED`, because two concurrent requests can observe the same snapshot count and both insert. Instead, `hosted_pairing_sessions` assigns each active row a `slot_index INTEGER NOT NULL CHECK (slot_index >= 0)` protected by a **`UNIQUE` index (`hosted_pairing_sessions_slot_index_uidx`)** and picks a free slot from `generate_series(0, maxActiveSessions - 1)`. If two concurrent requests pick the same free slot, PostgreSQL raises unique violation `23505` for one of them, which retries into another free slot (or receives `429 capacity` once all `0..maxActiveSessions-1` slots are occupied). By the pigeonhole principle, the table can never exceed `maxActiveSessions` active sessions even across parallel stateless serverless invocations.
+- **Migration and corruption safety:** `migrateHostedPairingPostgres` creates tables and indexes idempotently (one statement per HTTP call). Corrupted `data` JSON, schema mismatches, or `version` column mismatches fail closed with `500 store_corrupt`. Missing tables (`42P01`) or connection errors return redacted `503 storage_unavailable`.
+
+See [`STORAGE_DECISION.md`](./STORAGE_DECISION.md) for the backend selection decision and approved retention parameters (`HOSTED_PAIRING_DEFAULTS`).
 
 ## Standalone Local HTTP Server CLI (Temporary Storage)
 
@@ -139,6 +155,9 @@ $owner = $null; $client = $null; $ideAuth = $null; $ownerHeaders = $null
 
 After revocation, any IDE call to `/project`, `/drafts`, or `/requests/{requestId}` immediately returns `401 unauthorized`.
 
-## Reusable Store Conformance Suite
+## Reusable Store Conformance Suite & Postgres Tests
 
-Any new `HostedPairingStore` backend (Neon/Postgres, Upstash Redis, etc.) must pass `runHostedStoreConformance(createStore)` from `src/lib/studio/hosted/storeConformance.ts` before wiring into `createHostedPairingNextRoute({ createDurableStore })`. See `test_studio_hosted_store_conformance.ts` for the reference runner over `FileHostedPairingStore`.
+Any new `HostedPairingStore` backend must pass `runHostedStoreConformance(createStore)` from `src/lib/studio/hosted/storeConformance.ts`.
+
+- **Local file store conformance:** `test_studio_hosted_store_conformance.ts` (includes real two-OS-process redeem racing).
+- **Real Postgres (PGlite WASM) conformance & route tests:** `test_studio_hosted_postgres.ts` runs `runHostedStoreConformance` against real PostgreSQL in WASM (`@electric-sql/pglite`), marks the two-process test `skipped` with reason (PGlite cannot be shared across OS processes), and exercises interleaved `Promise.all` redeem, CAS, and strict `maxActiveSessions` capacity races, `PostgresHostedRateLimiter`, idempotent migration / `postgresMigrate.ts` redaction, missing-table `503 storage_unavailable`, and the full production Next.js route flow.

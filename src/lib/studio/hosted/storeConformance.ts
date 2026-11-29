@@ -63,6 +63,8 @@ export interface HostedStoreConformanceCaseResult {
     id: HostedStoreConformanceCaseId;
     ok: true;
     mode: string;
+    skipped?: boolean;
+    skipReason?: string;
 }
 
 export interface HostedStoreConformanceReport {
@@ -130,6 +132,8 @@ export async function runHostedStoreConformance(
         requireTwoProcessRace?: boolean;
         /** Require the harness to provide a storage corruption hook (default `false`). */
         requireCorruptionCheck?: boolean;
+        /** Optional reason explaining why cross-process racing is skipped for this backend (still runs in-process race). */
+        skipTwoProcessRaceReason?: string;
     },
 ): Promise<HostedStoreConformanceReport> {
     const results: HostedStoreConformanceCaseResult[] = [];
@@ -196,7 +200,14 @@ export async function runHostedStoreConformance(
             expectError('invalid_pair_code', 401),
         );
 
-        results.push({ id: 'concurrent_redeem_single_winner', ok: true, mode });
+        results.push({
+            id: 'concurrent_redeem_single_winner',
+            ok: true,
+            mode,
+            ...(mode !== 'two_processes' && options?.skipTwoProcessRaceReason
+                ? { skipped: true, skipReason: options.skipTwoProcessRaceReason }
+                : {}),
+        });
     });
 
     // Case 2: Identical retry after restart -> no duplicate, preserves status & expiresAt.

@@ -88,13 +88,16 @@ export {
 export {
     createHostedPairingNextRoute,
     handleHostedPairingNextRequest,
+    HOSTED_PAIRING_DATABASE_URL_ENV,
     HOSTED_PAIRING_DEV_STORE_PATH_ENV,
     HOSTED_PAIRING_ENABLED_ENV,
     HOSTED_PAIRING_ORIGINS_ENV,
     HOSTED_PAIRING_TRUST_PROXY_ENV,
     isProductionOrServerlessEnv,
+    NETLIFY_DATABASE_URL_ENV,
     parseHostedPairingOriginsEnv,
     resetDefaultHostedPairingNextRoute,
+    resolveHostedPairingDatabaseUrl,
     type HostedPairingNextRouteOptions,
 } from './nextRoute';
 
@@ -109,3 +112,23 @@ export {
     type HostedStoreConformanceReport,
     type TwoProcessRedeemOutcome,
 } from './storeConformance';
+
+export {
+    buildHostedPairingPostgresDdl,
+    createNeonHttpSqlExecutor,
+    HOSTED_PAIRING_POSTGRES_SCHEMA_SQL,
+    migrateHostedPairingPostgres,
+    PostgresHostedPairingStore,
+    PostgresHostedRateLimiter,
+    type HostedPairingPostgresSchemaOptions,
+    type HostedSqlExecutor,
+    type HostedSqlQueryResult,
+    type NeonHttpQueryClient,
+    type PostgresHostedPairingStoreOptions,
+    type PostgresHostedRateLimiterOptions,
+} from './postgresStore';
+
+export {
+    runHostedPairingMigrationCli,
+    type RunHostedMigrationCliOptions,
+} from './postgresMigrate';
