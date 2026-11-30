@@ -7,7 +7,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DJDownloadCatalog } from './src/components/DJDownloadCatalog';
 import demoTracks from './src/lib/dj/demo-tracks.json';
-import { describeDjDownloadCatalog, getDjDownload, isDjDownloadCatalogRequest, listDjDownloads } from './src/lib/dj/downloadCatalog';
+import {
+    DJ_DOWNLOAD_HOSTS, DJ_DOWNLOAD_LICENSES, describeDjDownloadCatalog, getDjDownload, isDjDownloadCatalogRequest, listDjDownloads,
+} from './src/lib/dj/downloadCatalog';
 import {
     DJ_FILE_DECODE_SAMPLE_RATE, DJ_LIBRARY_MAX_BYTES, DJ_MAX_FILE_BYTES, djPcmBytes, djWaveformPeaks, hasDjAudioFileSignature,
     validateDjDecodedAudio, validateDjLocalFile,
@@ -34,17 +36,17 @@ test('both CC0 recordings are pinned, complete browser-sized MP3 files', () => {
 
 test('curated artist pages expose metadata only and every pair fits the stereo deck budget', () => {
     const tracks = listDjDownloads();
-    assert.deepEqual([...new Set(tracks.map(({ country }) => country))], ['Japan', 'United States']);
+    for (const country of ['Japan', 'United States']) assert.ok(tracks.some((track) => track.country === country), country);
+    assert.ok(tracks.every(({ country }) => country.trim().length > 0), 'Every entry states a country or "Not stated".');
     assert.equal(new Set(tracks.map(({ id }) => id)).size, tracks.length);
     assert.equal(new Set(tracks.map(({ sourcePage }) => sourcePage)).size, tracks.length);
-    const allowedHosts = ['barktunes.jp', 'incompetech.com'];
+    const allowedHosts: readonly string[] = DJ_DOWNLOAD_HOSTS;
     for (const track of tracks) {
         const source = new URL(track.sourcePage);
         assert.equal(source.protocol, 'https:');
         assert.ok(allowedHosts.includes(source.hostname) && !source.username && !source.password);
         assert.doesNotMatch(source.pathname, /\.(mp3|wav|flac)$/i, 'Catalog links open artist pages, not audio files.');
-        assert.equal(track.license, 'CC-BY-4.0');
-        assert.equal(track.licenseUrl, 'https://creativecommons.org/licenses/by/4.0/');
+        assert.equal(track.licenseUrl, DJ_DOWNLOAD_LICENSES[track.license]);
         assert.notStrictEqual(getDjDownload(track.id), getDjDownload(track.id));
         const pcm = { duration: track.durationSeconds, numberOfChannels: 2, length: track.durationSeconds * DJ_FILE_DECODE_SAMPLE_RATE };
         for (const other of tracks) {

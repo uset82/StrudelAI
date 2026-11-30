@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import demoTracks from './src/lib/dj/demo-tracks.json';
+import { createDefaultSSNNState } from './src/lib/ssnn/engine';
+import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
+import { createStudioProject } from './src/lib/studio/commands';
+import { buildStudioDjSetPlan } from './src/lib/studio/djSetPlan';
+import {
+    hostedAckSchema,
+    hostedCommandRequestSchema,
+    hostedCommandStatusSchema,
+    hostedSnapshotSchema,
+    hostedSyncSchema,
+} from './src/lib/studio/hosted/types';
+import {
+    HOSTED_COMMAND_REJECT_REASONS,
+    HOSTED_LANES,
+    HOSTED_LANE_HAS_BASE_REVISION,
+    HOSTED_LANE_ROUTES,
+    HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_V12_EXAMPLES,
+    expectsCommandUpdate,
+    hostedAckSchemaV12,
+    hostedCommandAckSchemaV12,
+    hostedCommandRequestSchemaV12,
+    hostedCommandStatusSchemaV12,
+    hostedDjAssetIdSchema,
+    hostedLaneFromRoute,
+    hostedLaneSnapshotSchemas,
+    hostedPendingLaneItemSchema,
+    hostedSnapshotSchemaV12,
+    hostedSyncSchemaV12,
+    parseHostedLaneRequest,
+    toHostedDiagnostics,
+    type HostedCommandV12,
+} from './src/lib/studio/hostedLanes';
+import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { StudioPairingBroker, StudioPairingError } from './src/lib/studio/pairing';
+import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
+import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
+import { voiceSnapshotSchema } from './src/lib/studio/voicePlan';
+
+const LOCAL_LANES = ['arrangement', 'ssnn', 'voice', 'mixer'] as const;
+const expectCode = (code: string) => (error: unknown) => error instanceof StudioPairingError && error.code === code;
+
+// Lane snapshots whose revisions match the shared example plans.
+const project = createStudioProject({ drums: 's("bd sd")', bass: 'note("e2 e2 e2 e2").s("triangle")' });
+const ssnnState = createDefaultSSNNState();
+const mixerStrip = { gain: 0.8, muted: false, solo: false, fx: { lpf: 0.5, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 } };
+const laneSnapshots = {
+    arrangement: arrangementSnapshotSchema.parse({
+        revision: 3, totalBars: 16, bpm: 124, timeSignature: { beats: 4, noteValue: 4 },
+        loop: { startBar: 0, endBar: 8, enabled: false },
+        lanes: [{ id: 'main-bass', name: 'Bass', type: 'bass', clips: [{ id: 'opening', name: 'Bass line', startBar: 0, lengthBars: 4, muted: false }] }],
+        markers: [{ id: 'intro', name: 'Intro', bar: 0 }],
+    }),
+    ssnn: ssnnSnapshotSchema.parse({
+        revision: 1, presetId: 1, name: 'SSNN_factory', engines: ssnnState.activeEngines, columns: ssnnState.columns,
+        morph: ssnnState.morph, bernoulli: ssnnState.bernoulli, decay: ssnnState.decay, wetDry: ssnnState.wetDry, mgain: ssnnState.mgain,
+    }),
+    voice: voiceSnapshotSchema.parse({
+        revision: 0, presetId: 'neutral',
+        effects: { pitch: 0, speed: 1, lowCut: 60, highCut: 8000, distortion: 0, reverb: 0, delay: 0, gain: 1 },
+    }),
+    mixer: mixerSnapshotSchema.parse({
+        revision: 5, bpm: 120, tracks: { drums: mixerStrip, bass: mixerStrip, melody: mixerStrip, voice: mixerStrip, fx: mixerStrip },
+    }),
+};
+const localSnapshot = { revision: project.revision, tracks: project.tracks, ...laneSnapshots };
+
+function pairLocal(snapshot: unknown) {
+    const broker = new StudioPairingBroker();
+    const owner = broker.consent({ scopes: ['read', 'draft'], snapshot });
+    const client = broker.redeem({ code: owner.code });
+    const submit = (lane: typeof LOCAL_LANES[number], body: unknown) => {
+        if (lane === 'arrangement') return broker.submitArrangementDraft(owner.sessionId, client.token, body);
+        if (lane === 'ssnn') return broker.submitSsnnDraft(owner.sessionId, client.token, body);
+        if (lane === 'voice') return broker.submitVoiceDraft(owner.sessionId, client.token, body);
+        return broker.submitMixerDraft(owner.sessionId, client.token, body);
+    };
+    return { broker, owner, submit };
+}
+
+test('every shared example parses or fails exactly as labelled', () => {
+    for (const { name, schema, value } of HOSTED_V12_EXAMPLES.valid) {
+        const parsed = schema.safeParse(value);
+        assert.ok(parsed.success, `${name}: ${parsed.success ? '' : parsed.error.message}`);
+    }
+    for (const { name, schema, value } of HOSTED_V12_EXAMPLES.invalid) {
+        assert.equal(schema.safeParse(value).success, false, `${name} must be rejected`);
+    }
+});
+
+test('parity: the local relay accepts, delivers and refuses the same lane bodies as the hosted contract', () => {
+    for (const lane of LOCAL_LANES) {
+        const body = HOSTED_V12_EXAMPLES.laneRequests[lane];
+        assert.equal(parseHostedLaneRequest(lane, body).ok, true, `${lane}: hosted schema`);
+
+        const { broker, owner, submit } = pairLocal(localSnapshot);
+        assert.equal(submit(lane, body).status, 'pending', `${lane}: local relay`);
+        const delivered = broker.sync(owner.sessionId, owner.ownerToken, { snapshot: localSnapshot });
+        assert.ok(delivered.pending, `${lane}: delivered`);
+        assert.deepEqual(hostedPendingLaneItemSchema.parse(delivered.pending), delivered.pending, `${lane}: pending item shape`);
+
+        const extra = { ...body, requestId: `${lane}-extra`, isPlaying: true };
+        assert.equal(parseHostedLaneRequest(lane, extra).ok, false, `${lane}: hosted refuses extra fields`);
+        assert.throws(() => submit(lane, extra), expectCode('invalid_input'), `${lane}: local refuses extra fields`);
+
+        const unshared = pairLocal(Object.fromEntries(Object.entries(localSnapshot).filter(([key]) => key !== lane)));
+        assert.throws(() => unshared.submit(lane, body), expectCode(HOSTED_LANE_UNAVAILABLE_CODES[lane]), `${lane}: unavailable code`);
+
+        const stale = pairLocal(localSnapshot);
+        const behind = { ...body, plan: { ...body.plan, baseRevision: body.plan.baseRevision + 1 } };
+        assert.equal(HOSTED_LANE_HAS_BASE_REVISION[lane], true);
+        assert.throws(() => stale.submit(lane, behind), expectCode('revision_conflict'), `${lane}: stale plan`);
+    }
+});
+
+test('lane routes match the local relay, and DJ stays hosted-only', () => {
+    const source = readFileSync(join(process.cwd(), 'src/lib/studio/pairing-http.ts'), 'utf8');
+    const agentPath = source.split('\n').find((line) => line.includes('const AGENT_PATH'));
+    assert.ok(agentPath, 'pairing-http.ts declares AGENT_PATH');
+    for (const lane of LOCAL_LANES) assert.ok(agentPath.includes(HOSTED_LANE_ROUTES[lane]), `${lane} route`);
+    assert.equal(agentPath.includes(HOSTED_LANE_ROUTES.dj), false);
+    assert.equal(HOSTED_LANE_HAS_BASE_REVISION.dj, false);
+    assert.throws(
+        () => new StudioPairingBroker().consent({ scopes: ['read'], snapshot: { ...localSnapshot, dj: HOSTED_V12_EXAMPLES.djSnapshot } }),
+        expectCode('invalid_input'),
+        'the local relay is unchanged and does not accept a DJ lane',
+    );
+    for (const lane of HOSTED_LANES) assert.equal(hostedLaneFromRoute(HOSTED_LANE_ROUTES[lane]), lane);
+    assert.equal(hostedLaneFromRoute('drafts'), undefined);
+});
+
+test('lane snapshots reuse the local schemas and stay optional', () => {
+    const local = { arrangement: arrangementSnapshotSchema, ssnn: ssnnSnapshotSchema, voice: voiceSnapshotSchema, mixer: mixerSnapshotSchema };
+    for (const lane of LOCAL_LANES) assert.equal(hostedLaneSnapshotSchemas[lane], local[lane], `${lane} schema identity`);
+    const v1 = { revision: project.revision, tracks: project.tracks };
+    assert.ok(hostedSnapshotSchemaV12.safeParse(v1).success, 'a v1 snapshot without lanes');
+    assert.ok(hostedSnapshotSchemaV12.safeParse(localSnapshot).success, 'the local consent snapshot');
+    assert.ok(hostedSnapshotSchemaV12.safeParse({ ...localSnapshot, dj: HOSTED_V12_EXAMPLES.djSnapshot }).success, 'with the DJ lane');
+    assert.equal(hostedSnapshotSchemaV12.safeParse({ ...v1, garden: {} }).success, false, 'unknown lanes are refused');
+    assert.equal(hostedSnapshotSchema.safeParse(localSnapshot).success, false, 'v1 itself is unchanged');
+});
+
+test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {
+    assert.deepEqual([...hostedDjAssetIdSchema.options].sort(), demoTracks.map(({ id }) => id).sort());
+    const built = buildStudioDjSetPlan({ version: 1, decks: { A: 'dj-demo-drama', B: 'dj-demo-extended' }, transition: { from: 'B', bars: 16 } });
+    assert.ok(built.ok);
+    assert.equal(parseHostedLaneRequest('dj', { requestId: 'dj-set-2', plan: built.plan }).ok, true);
+    const sameTrackTwice = { requestId: 'dj-set-3', plan: { version: 1, decks: { A: 'dj-demo-drama', B: 'dj-demo-drama' }, transition: { from: 'A', bars: 8 } } };
+    assert.equal(parseHostedLaneRequest('dj', sameTrackTwice).ok, false);
+});
+
+test('v1 and v1.1 wire bodies stay valid; extensions keep strict objects', () => {
+    const snapshot = { revision: project.revision, tracks: project.tracks };
+    const v1Sync = { snapshot, ack: { requestId: 'bass-1', status: 'staged' } };
+    assert.ok(hostedSyncSchema.safeParse(v1Sync).success && hostedSyncSchemaV12.safeParse(v1Sync).success);
+    for (const reason of ['user_action_required', 'late']) {
+        const v11 = { snapshot, commandAck: { requestId: 'go-1', status: 'rejected', reason } };
+        assert.ok(hostedSyncSchema.safeParse(v11).success && hostedSyncSchemaV12.safeParse(v11).success, reason);
+    }
+    const update = { snapshot, commandUpdate: { requestId: 'dj-fade-1', status: 'completed' } };
+    assert.equal(hostedSyncSchema.safeParse(update).success, false, 'commandUpdate is new in v1.2');
+    assert.ok(hostedSyncSchemaV12.safeParse(update).success);
+    assert.equal(hostedSyncSchemaV12.safeParse({ ...update, extra: true }).success, false);
+
+    const transport = { requestId: 'go-1', command: { type: 'transport', action: 'start' } };
+    assert.ok(hostedCommandRequestSchema.safeParse(transport).success && hostedCommandRequestSchemaV12.safeParse(transport).success);
+    assert.equal(hostedCommandRequestSchemaV12.safeParse({ ...transport, extra: 1 }).success, false);
+    assert.equal(hostedAckSchemaV12.safeParse({ requestId: 'bass-1', status: 'staged', extra: 1 }).success, false);
+    assert.ok(hostedAckSchema.safeParse({ requestId: 'bass-1', status: 'rejected', reason: 'x' }).success);
+
+    for (const status of hostedCommandStatusSchema.options) assert.ok(hostedCommandStatusSchemaV12.options.includes(status), status);
+    assert.deepEqual(hostedCommandStatusSchemaV12.options.filter((status) => !hostedCommandStatusSchema.options.includes(status as never)), ['completed', 'cancelled']);
+    for (const reason of HOSTED_COMMAND_REJECT_REASONS) {
+        assert.ok(hostedCommandAckSchemaV12.safeParse({ requestId: 'c-1', status: 'rejected', reason }).success, reason);
+    }
+    assert.equal(hostedCommandAckSchemaV12.safeParse({ requestId: 'c-1', status: 'scheduled', reason: 'late' }).success, false);
+});
+
+test('only perform_transition waits for a commandUpdate', () => {
+    const commands: HostedCommandV12[] = [
+        { type: 'transport', action: 'start' },
+        { type: 'transport', action: 'stop' },
+        { type: 'dj', action: 'play', deck: 'A' },
+        { type: 'dj', action: 'stop' },
+    ];
+    for (const command of commands) assert.equal(expectsCommandUpdate(command), false, JSON.stringify(command));
+    assert.equal(expectsCommandUpdate({ type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' }), true);
+});
+
+test('browser diagnostics are clamped to the wire limits', () => {
+    const invalid = validateStrudelDraft('fetch("https://example.invalid")');
+    assert.equal(invalid.ok, false);
+    if (invalid.ok) return;
+    const wire = toHostedDiagnostics(invalid.diagnostics);
+    assert.ok(wire.length >= 1);
+    assert.ok(hostedAckSchemaV12.safeParse({ requestId: 'bass-3', status: 'rejected', diagnostics: wire }).success);
+
+    const noisy = Array.from({ length: 12 }, (_, index) => ({ line: index - 3, column: Number.NaN, message: `  ${'y'.repeat(300)}` }));
+    const clamped = toHostedDiagnostics(noisy);
+    assert.equal(clamped.length, 10);
+    assert.deepEqual([clamped[0].line, clamped[0].column, clamped[0].message.length], [1, 1, 200]);
+    assert.ok(hostedAckSchemaV12.safeParse({ requestId: 'bass-4', status: 'rejected', diagnostics: clamped }).success);
+    assert.equal(toHostedDiagnostics([{ line: 2, column: 3, message: '   ' }])[0].message, 'The Strudel draft did not pass validation.');
+});

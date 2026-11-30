@@ -1,0 +1,363 @@
+import { z } from 'zod';
+import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementPlan';
+import { djSetPlanSchema } from './djSetPlan';
+import {
+    hostedAckSchema,
+    hostedCommandAckSchema,
+    hostedCommandRequestSchema,
+    hostedDraftStatusSchema,
+    hostedRequestIdSchema,
+    hostedRevisionSchema,
+    hostedSnapshotSchema,
+    hostedSyncSchema,
+    hostedTransportCommandSchema,
+} from './hosted/types';
+import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
+import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
+import type { StudioDraftDiagnostic } from './strudelDraft';
+import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
+import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM } from '../dj/beatgrid';
+
+/**
+ * Hosted pairing contract v1.2: lane parity with the local relay plus a remote DJ lane.
+ *
+ * Additive to v1 (track drafts) and v1.1 (perform scope, transport commands). This module is
+ * the single source of truth for the hosted server (src/lib/studio/hosted/**) and for the
+ * browser relay client, so both halves validate the same shapes. Import the schemas; do not copy them.
+ *
+ * Scopes: lane snapshots travel in GET /sessions/{id}/project [read]; lane drafts are [draft];
+ * every command is [perform]. The server mirrors StudioPairingBroker in ./pairing.ts:
+ * - a lane draft needs the browser to share that lane, or 409 with HOSTED_LANE_UNAVAILABLE_CODES[lane];
+ * - plan.baseRevision must equal the shared lane revision, or 409 `revision_conflict`;
+ * - one pending request per session across every kind, or 409 `draft_pending`;
+ * - an identical retry returns the same receipt; the same requestId with another kind or plan is
+ *   409 `request_conflict`;
+ * - a pending lane plan whose lane revision moved before delivery is rejected at sync.
+ * DJ plans carry no baseRevision: they name whole decks, and the browser verifies and decodes
+ * both tracks when the musician approves.
+ */
+export const HOSTED_CONTRACT_V12 = '1.2' as const;
+
+export const HOSTED_LANES = ['arrangement', 'ssnn', 'voice', 'mixer', 'dj'] as const;
+export type HostedLane = typeof HOSTED_LANES[number];
+
+/** Path segment under /sessions/{sessionId}/. The first four are the local relay's own routes. */
+export const HOSTED_LANE_ROUTES = {
+    arrangement: 'arrange-drafts',
+    ssnn: 'ssnn-drafts',
+    voice: 'voice-drafts',
+    mixer: 'mixer-drafts',
+    dj: 'dj-drafts',
+} as const satisfies Record<HostedLane, string>;
+
+/** Error code (HTTP 409) when the browser is not sharing the lane, as in the local relay. */
+export const HOSTED_LANE_UNAVAILABLE_CODES = {
+    arrangement: 'arrangement_unavailable',
+    ssnn: 'ssnn_unavailable',
+    voice: 'voice_unavailable',
+    mixer: 'mixer_unavailable',
+    dj: 'dj_unavailable',
+} as const satisfies { [Lane in HostedLane]: `${Lane}_unavailable` };
+
+/** Whether stale-plan checks compare plan.baseRevision with the shared lane revision. */
+export const HOSTED_LANE_HAS_BASE_REVISION = {
+    arrangement: true,
+    ssnn: true,
+    voice: true,
+    mixer: true,
+    dj: false,
+} as const satisfies Record<HostedLane, boolean>;
+
+export function hostedLaneFromRoute(segment: string): HostedLane | undefined {
+    return HOSTED_LANES.find((lane) => HOSTED_LANE_ROUTES[lane] === segment);
+}
+
+// ---------------------------------------------------------------------------------------------
+// DJ snapshot. Shared only when the musician ticks "Compartir el DJ con el IDE" (off by default).
+
+/** v1.2 exposes bundled demo IDs only. Keep in step with src/lib/dj/demo-tracks.json. */
+export const hostedDjAssetIdSchema = z.enum(['dj-demo-extended', 'dj-demo-drama']);
+export const hostedDjDeckSchema = z.enum(['A', 'B']);
+
+/**
+ * A deck holding a local import or a manual download reports loaded: true with assetId: null.
+ * Its title, file name and path never leave the browser.
+ */
+export const hostedDjDeckSnapshotSchema = z.strictObject({
+    assetId: hostedDjAssetIdSchema.nullable(),
+    loaded: z.boolean(),
+    playing: z.boolean(),
+    bpm: z.number().min(DJ_GRID_MIN_BPM).max(DJ_GRID_MAX_BPM).nullable(),
+    bpmSource: z.enum(['declared', 'measured', 'user']).nullable(),
+}).refine((deck) => deck.loaded || (deck.assetId === null && !deck.playing), {
+    message: 'An empty deck cannot name an asset or be playing.',
+});
+
+export const hostedDjSnapshotSchema = z.strictObject({
+    /** Same role as every lane revision: monotonic, and part of the stale-snapshot checks. */
+    revision: hostedRevisionSchema,
+    decks: z.strictObject({ A: hostedDjDeckSnapshotSchema, B: hostedDjDeckSnapshotSchema }),
+    /** 0 is all deck A and 1 is all deck B, the scale of DjTransitionPlan fractions. */
+    crossfader: z.number().min(0).max(1),
+    automation: z.strictObject({
+        state: z.enum(['idle', 'scheduled', 'running']),
+        /** The perform_transition command that owns the automation; null when it started locally. */
+        requestId: hostedRequestIdSchema.nullable(),
+    }),
+});
+export type HostedDjSnapshot = z.infer<typeof hostedDjSnapshotSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Lane plans, requests and the pending item delivered to the browser in sync.
+
+export const hostedLanePlanSchemas = {
+    arrangement: arrangementPlanSchema,
+    ssnn: ssnnPresetPlanSchema,
+    voice: voicePresetPlanSchema,
+    mixer: mixerPlanSchema,
+    dj: djSetPlanSchema,
+} as const satisfies Record<HostedLane, z.ZodType>;
+
+/** Request bodies: identical to the local relay's arrange/ssnn/voice/mixer draft bodies. */
+export const hostedLaneRequestSchemas = {
+    arrangement: z.strictObject({ requestId: hostedRequestIdSchema, plan: arrangementPlanSchema }),
+    ssnn: z.strictObject({ requestId: hostedRequestIdSchema, plan: ssnnPresetPlanSchema }),
+    voice: z.strictObject({ requestId: hostedRequestIdSchema, plan: voicePresetPlanSchema }),
+    mixer: z.strictObject({ requestId: hostedRequestIdSchema, plan: mixerPlanSchema }),
+    dj: z.strictObject({ requestId: hostedRequestIdSchema, plan: djSetPlanSchema }),
+} as const satisfies Record<HostedLane, z.ZodType>;
+export type HostedLaneRequest<Lane extends HostedLane = HostedLane> = z.infer<typeof hostedLaneRequestSchemas[Lane]>;
+
+export type HostedLaneParse<Lane extends HostedLane> =
+    | { ok: true; lane: Lane; value: HostedLaneRequest<Lane> }
+    | { ok: false; lane: Lane; issues: string[] };
+
+export function parseHostedLaneRequest<Lane extends HostedLane>(lane: Lane, raw: unknown): HostedLaneParse<Lane> {
+    const schema: z.ZodType = hostedLaneRequestSchemas[lane];
+    const result = schema.safeParse(raw);
+    if (result.success) return { ok: true, lane, value: result.data as HostedLaneRequest<Lane> };
+    return { ok: false, lane, issues: result.error.issues.map((issue) => `${issue.path.join('.') || '(body)'}: ${issue.message}`) };
+}
+
+const expiresAt = z.number().int().nonnegative();
+/** Same shape as the local relay's pending plans (StudioPairingPending with a kind). */
+export const hostedPendingLaneItemSchema = z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('arrangement'), requestId: hostedRequestIdSchema, plan: arrangementPlanSchema, expiresAt }),
+    z.strictObject({ kind: z.literal('ssnn'), requestId: hostedRequestIdSchema, plan: ssnnPresetPlanSchema, expiresAt }),
+    z.strictObject({ kind: z.literal('voice'), requestId: hostedRequestIdSchema, plan: voicePresetPlanSchema, expiresAt }),
+    z.strictObject({ kind: z.literal('mixer'), requestId: hostedRequestIdSchema, plan: mixerPlanSchema, expiresAt }),
+    z.strictObject({ kind: z.literal('dj'), requestId: hostedRequestIdSchema, plan: djSetPlanSchema, expiresAt }),
+]);
+export type HostedPendingLaneItem = z.infer<typeof hostedPendingLaneItemSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Snapshots and sync. Lanes are optional: present only while the musician shares them.
+
+export const hostedLaneSnapshotSchemas = {
+    arrangement: arrangementSnapshotSchema,
+    ssnn: ssnnSnapshotSchema,
+    voice: voiceSnapshotSchema,
+    mixer: mixerSnapshotSchema,
+    dj: hostedDjSnapshotSchema,
+} as const satisfies Record<HostedLane, z.ZodType>;
+
+export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
+    arrangement: arrangementSnapshotSchema.optional(),
+    ssnn: ssnnSnapshotSchema.optional(),
+    voice: voiceSnapshotSchema.optional(),
+    mixer: mixerSnapshotSchema.optional(),
+    dj: hostedDjSnapshotSchema.optional(),
+});
+export type HostedSnapshotV12 = z.infer<typeof hostedSnapshotSchemaV12>;
+
+// ---------------------------------------------------------------------------------------------
+// Draft diagnostics: why the browser rejected a track draft, in the shape of StudioDraftDiagnostic.
+
+export const HOSTED_MAX_DIAGNOSTICS = 10;
+export const HOSTED_DIAGNOSTIC_MESSAGE_MAX = 200;
+
+/** Line and column are 1-based, as validateStrudelDraft reports them. */
+export const hostedDiagnosticSchema = z.strictObject({
+    line: z.number().int().min(1),
+    column: z.number().int().min(1),
+    message: z.string().min(1).max(HOSTED_DIAGNOSTIC_MESSAGE_MAX),
+});
+export type HostedDiagnostic = z.infer<typeof hostedDiagnosticSchema>;
+const diagnostics = z.array(hostedDiagnosticSchema).min(1).max(HOSTED_MAX_DIAGNOSTICS);
+
+/** Every v1 ack stays valid. Only a rejected ack can add diagnostics. */
+export const hostedAckSchemaV12 = hostedAckSchema.extend({ diagnostics: diagnostics.optional() })
+    .refine((ack) => ack.diagnostics === undefined || ack.status === 'rejected', {
+        message: 'Only a rejected ack can carry diagnostics.',
+        path: ['diagnostics'],
+    });
+
+/** Clamp browser diagnostics to the wire limits before acknowledging a rejected track draft. */
+export function toHostedDiagnostics(found: readonly StudioDraftDiagnostic[]): HostedDiagnostic[] {
+    return found.slice(0, HOSTED_MAX_DIAGNOSTICS).map(({ line, column, message }) => ({
+        line: Number.isFinite(line) ? Math.max(1, Math.trunc(line)) : 1,
+        column: Number.isFinite(column) ? Math.max(1, Math.trunc(column)) : 1,
+        message: (message.trim() || 'The Strudel draft did not pass validation.').slice(0, HOSTED_DIAGNOSTIC_MESSAGE_MAX),
+    }));
+}
+
+export const hostedDraftReceiptSchemaV12 = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    status: hostedDraftStatusSchema,
+    expiresAt,
+    reason: z.string().max(120).optional(),
+    diagnostics: diagnostics.optional(),
+});
+
+// ---------------------------------------------------------------------------------------------
+// Commands [perform]. v1.1 transport commands stay valid unchanged.
+
+/**
+ * perform_transition schedules the approved plan's single equal-power fade on the audio clock at
+ * the next phrase. It is never one command per bar. play and stop act at once.
+ */
+export const hostedDjCommandSchema = z.discriminatedUnion('action', [
+    z.strictObject({ type: z.literal('dj'), action: z.literal('play'), deck: hostedDjDeckSchema }),
+    z.strictObject({ type: z.literal('dj'), action: z.literal('perform_transition'), planRequestId: hostedRequestIdSchema }),
+    z.strictObject({ type: z.literal('dj'), action: z.literal('stop') }),
+]);
+export type HostedDjCommand = z.infer<typeof hostedDjCommandSchema>;
+
+export const hostedCommandSchemaV12 = z.union([hostedTransportCommandSchema, hostedDjCommandSchema]);
+export type HostedCommandV12 = z.infer<typeof hostedCommandSchemaV12>;
+export const hostedCommandRequestSchemaV12 = hostedCommandRequestSchema.extend({ command: hostedCommandSchemaV12 });
+
+/** The v1.1 statuses plus completed and cancelled, which exist only for a scheduled perform_transition. */
+export const hostedCommandStatusSchemaV12 = z.enum(['pending', 'scheduled', 'rejected', 'expired', 'completed', 'cancelled']);
+export type HostedCommandStatusV12 = z.infer<typeof hostedCommandStatusSchemaV12>;
+
+/** user_action_required and late are the v1.1 reasons; the rest belong to DJ commands. */
+export const HOSTED_COMMAND_REJECT_REASONS = ['user_action_required', 'late', 'plan_not_ready', 'deck_not_playing', 'not_shared'] as const;
+export type HostedCommandRejectReason = typeof HOSTED_COMMAND_REJECT_REASONS[number];
+export const HOSTED_COMMAND_CANCEL_REASONS = ['manual_override', 'stopped', 'revoked'] as const;
+export type HostedCommandCancelReason = typeof HOSTED_COMMAND_CANCEL_REASONS[number];
+
+/** The v1.1 ack, with a reason the agent can act on: required on rejection, absent on scheduling. */
+export const hostedCommandAckSchemaV12 = hostedCommandAckSchema.refine(
+    (ack) => ack.status === 'scheduled'
+        ? ack.reason === undefined
+        : (HOSTED_COMMAND_REJECT_REASONS as readonly string[]).includes(ack.reason ?? ''),
+    { message: 'A rejection needs a known reason; scheduling takes none.', path: ['reason'] },
+);
+
+/** Sent by the browser in a later sync when a scheduled perform_transition ends. */
+export const hostedCommandUpdateSchema = z.discriminatedUnion('status', [
+    z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('completed') }),
+    z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('cancelled'), reason: z.enum(HOSTED_COMMAND_CANCEL_REASONS) }),
+]);
+export type HostedCommandUpdate = z.infer<typeof hostedCommandUpdateSchema>;
+
+export const hostedCommandReceiptSchemaV12 = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    status: hostedCommandStatusSchemaV12,
+    expiresAt,
+    reason: z.string().max(120).optional(),
+});
+
+export function expectsCommandUpdate(command: HostedCommandV12) {
+    return command.type === 'dj' && command.action === 'perform_transition';
+}
+
+export const hostedSyncSchemaV12 = hostedSyncSchema.extend({
+    snapshot: hostedSnapshotSchemaV12,
+    ack: hostedAckSchemaV12.optional(),
+    commandAck: hostedCommandAckSchemaV12.optional(),
+    commandUpdate: hostedCommandUpdateSchema.optional(),
+});
+export type HostedSyncInputV12 = z.infer<typeof hostedSyncSchemaV12>;
+
+// ---------------------------------------------------------------------------------------------
+// Shared examples for the server, browser and client tests. Valid ones are type-checked here.
+
+const djSnapshotExample = {
+    revision: 4,
+    decks: {
+        A: { assetId: 'dj-demo-extended', loaded: true, playing: true, bpm: 120, bpmSource: 'declared' },
+        B: { assetId: 'dj-demo-drama', loaded: true, playing: false, bpm: 130, bpmSource: 'measured' },
+    },
+    crossfader: 0,
+    automation: { state: 'idle', requestId: null },
+} as const satisfies z.input<typeof hostedDjSnapshotSchema>;
+
+const laneRequestExamples = {
+    arrangement: { requestId: 'arrange-1', plan: { version: 1, baseRevision: 3, command: { type: 'set_loop', startBar: 0, endBar: 8, enabled: true } } },
+    ssnn: { requestId: 'ssnn-1', plan: { version: 1, presetId: 2, baseRevision: 1 } },
+    voice: { requestId: 'voice-1', plan: { version: 1, presetId: 'deep_cinematic', baseRevision: 0, overrides: { reverb: 0.4 } } },
+    mixer: { requestId: 'mixer-1', plan: { version: 1, baseRevision: 5, operations: [{ type: 'set_gain', trackId: 'bass', gain: 0.6 }] } },
+    dj: { requestId: 'dj-set-1', plan: { version: 1, decks: { A: 'dj-demo-extended', B: 'dj-demo-drama' }, transition: { from: 'A', bars: 8 } } },
+} satisfies { [Lane in HostedLane]: z.input<typeof hostedLaneRequestSchemas[Lane]> };
+
+type Example = { name: string; schema: z.ZodType; value: unknown };
+
+export const HOSTED_V12_EXAMPLES = {
+    laneRequests: laneRequestExamples,
+    djSnapshot: djSnapshotExample,
+    valid: [
+        ...HOSTED_LANES.map((lane) => ({ name: `${lane} draft request`, schema: hostedLaneRequestSchemas[lane], value: laneRequestExamples[lane] })),
+        { name: 'shared DJ snapshot', schema: hostedDjSnapshotSchema, value: djSnapshotExample },
+        {
+            name: 'DJ snapshot with a local file on deck B',
+            schema: hostedDjSnapshotSchema,
+            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, B: { assetId: null, loaded: true, playing: false, bpm: null, bpmSource: null } } },
+        },
+        { name: 'v1.1 transport start', schema: hostedCommandRequestSchemaV12, value: { requestId: 'go-1', command: { type: 'transport', action: 'start' } } },
+        { name: 'play deck A', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-play-1', command: { type: 'dj', action: 'play', deck: 'A' } } },
+        {
+            name: 'perform the approved transition',
+            schema: hostedCommandRequestSchemaV12,
+            value: { requestId: 'dj-fade-1', command: { type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' } },
+        },
+        { name: 'stop the DJ', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-stop-1', command: { type: 'dj', action: 'stop' } } },
+        { name: 'transition completed', schema: hostedCommandUpdateSchema, value: { requestId: 'dj-fade-1', status: 'completed' } },
+        { name: 'transition cancelled by hand', schema: hostedCommandUpdateSchema, value: { requestId: 'dj-fade-1', status: 'cancelled', reason: 'manual_override' } },
+        { name: 'command scheduled', schema: hostedCommandAckSchemaV12, value: { requestId: 'dj-fade-1', status: 'scheduled' } },
+        { name: 'command rejected: plan not ready', schema: hostedCommandAckSchemaV12, value: { requestId: 'dj-fade-1', status: 'rejected', reason: 'plan_not_ready' } },
+        { name: 'v1 staged ack', schema: hostedAckSchemaV12, value: { requestId: 'bass-1', status: 'staged' } },
+        {
+            name: 'rejected ack with diagnostics',
+            schema: hostedAckSchemaV12,
+            value: { requestId: 'bass-2', status: 'rejected', reason: 'invalid_draft', diagnostics: [{ line: 1, column: 7, message: 'Unknown function fetch.' }] },
+        },
+    ] satisfies Example[],
+    invalid: [
+        { name: 'DJ snapshot leaking a file name', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, fileName: 'my-mix.mp3' } },
+        {
+            name: 'DJ deck naming a local path',
+            schema: hostedDjSnapshotSchema,
+            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, A: { ...djSnapshotExample.decks.A, assetId: 'C:/Users/me/song.mp3' } } },
+        },
+        {
+            name: 'empty DJ deck that is playing',
+            schema: hostedDjSnapshotSchema,
+            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, A: { assetId: null, loaded: false, playing: true, bpm: null, bpmSource: null } } },
+        },
+        { name: 'crossfader beyond deck B', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, crossfader: 1.5 } },
+        { name: 'DJ plan with a non-bundled track', schema: hostedLaneRequestSchemas.dj, value: { requestId: 'dj-set-2', plan: { ...laneRequestExamples.dj.plan, decks: { A: 'user-upload-1', B: 'dj-demo-drama' } } } },
+        { name: 'lane request with an extra field', schema: hostedLaneRequestSchemas.mixer, value: { ...laneRequestExamples.mixer, isPlaying: true } },
+        { name: 'seek is not a v1.2 command', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-seek-1', command: { type: 'dj', action: 'seek', deck: 'A' } } },
+        { name: 'perform_transition without a plan', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-fade-2', command: { type: 'dj', action: 'perform_transition' } } },
+        { name: 'play on a third deck', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-play-2', command: { type: 'dj', action: 'play', deck: 'C' } } },
+        { name: 'cancelled without a reason', schema: hostedCommandUpdateSchema, value: { requestId: 'dj-fade-1', status: 'cancelled' } },
+        { name: 'completed with a reason', schema: hostedCommandUpdateSchema, value: { requestId: 'dj-fade-1', status: 'completed', reason: 'stopped' } },
+        { name: 'update with a v1.1 status', schema: hostedCommandUpdateSchema, value: { requestId: 'dj-fade-1', status: 'scheduled' } },
+        { name: 'rejection with an unknown reason', schema: hostedCommandAckSchemaV12, value: { requestId: 'dj-fade-1', status: 'rejected', reason: 'because' } },
+        { name: 'rejection without a reason', schema: hostedCommandAckSchemaV12, value: { requestId: 'dj-fade-1', status: 'rejected' } },
+        { name: 'staged ack with diagnostics', schema: hostedAckSchemaV12, value: { requestId: 'bass-1', status: 'staged', diagnostics: [{ line: 1, column: 1, message: 'x' }] } },
+        {
+            name: 'eleven diagnostics',
+            schema: hostedAckSchemaV12,
+            value: { requestId: 'bass-2', status: 'rejected', diagnostics: Array.from({ length: 11 }, () => ({ line: 1, column: 1, message: 'x' })) },
+        },
+        {
+            name: 'diagnostic message over 200 characters',
+            schema: hostedAckSchemaV12,
+            value: { requestId: 'bass-2', status: 'rejected', diagnostics: [{ line: 1, column: 1, message: 'x'.repeat(201) }] },
+        },
+        { name: 'zero-based diagnostic line', schema: hostedAckSchemaV12, value: { requestId: 'bass-2', status: 'rejected', diagnostics: [{ line: 0, column: 1, message: 'x' }] } },
+    ] satisfies Example[],
+};
