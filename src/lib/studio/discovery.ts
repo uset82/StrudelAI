@@ -131,7 +131,7 @@ export function getStudioOpenApi() {
                                 channels: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: ['portable_tool', 'local_pairing', 'hosted_pairing'] } },
                                 requiredScope: { type: 'string', enum: ['read', 'draft', 'perform'] },
                                 audioUnlocked: { type: 'boolean' },
-                                protocolVersion: { type: 'string', enum: ['1', '1.1'] },
+                                protocolVersion: { type: 'string', enum: ['1', '1.1', '1.2'] },
                             },
                         },
                         {

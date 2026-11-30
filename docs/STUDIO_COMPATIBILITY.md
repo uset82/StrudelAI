@@ -1,29 +1,31 @@
 # Compatibilidad del Studio (Aether Sonic) — matriz por tema
 
-Estado a cierre de la ronda 5, rama `codex/zocde-hosted-clients` (cliente `725b9b6`;
-integración `c504d9f`).
+Estado tras la integración v1.2 en `codex/claude-integration` (servidor A1–A3 `c5522a9`,
+`967bd53`, `4de9146` + ajuste de telemetría `ef37da0`; clientes D4 `e686d9f` + paridad de
+estado `00d0b94`; estudio y navegador C1–C6 hasta `1900d90`, C1b `00d0b94` y aceptación
+Chromium C3 `39f57f6`).
 Regla de esta matriz: una celda dice **probado** solo si el resultado es citable
 (archivo y sección, o hash de commit), y la cita va en la misma fila. Si hay duda,
 **no probado**. **No disponible** significa que la capacidad aún no existe o no es
 alcanzable en el entorno actual. Fuentes citadas:
 
-- `docs/STUDIO_BETA_LISTENING_AND_HANDOFF.md` en la rama `codex/browser-audio-pipeline`
-  (secciones citadas como «handoff §…»; sus commits de integración `93bfae3`,
-  `808fb28` y `d6c6343` viven en esa rama).
-- `src/lib/studio/hosted/README.md` en la rama `codex/antigravity-hosted-pairing`
-  («hosted README»).
-- `tools/studio-hosted/README.md` y los commits `3cf8b5a`, `11988b2`, `9f70255` y
-  `725b9b6` de esta rama (clientes y suites).
-- `test_studio_hosted_mcp.ts` (commits `f245f87` y `87acf3f`) y
-  `test_studio_hosted_preflight.ts` (commit `50731f5`) en la rama del servidor.
-- `test_studio_joined_dj.ts` y `tools/fixtures/joined-dj-demo.json` (commit `dd9a92f`).
+- `docs/STUDIO_BETA_LISTENING_AND_HANDOFF.md` («handoff §…»; commits `93bfae3`, `808fb28`,
+  `d6c6343`, `077764f`, `bf43f5c`, `00d0b94` y `39f57f6`).
+- `src/lib/studio/hosted/README.md` y `test_studio_hosted_v12.ts` (commits `c5522a9`,
+  `967bd53`, `4de9146`, `ef37da0`).
+- `tools/studio-hosted/README.md` y los commits `3cf8b5a`, `11988b2`, `9f70255`,
+  `725b9b6`, `5001bd1`, `e686d9f` y `00d0b94` (clientes HTTP/MCP y simulador).
+- `test_studio_hosted_mcp.ts` (commits `f245f87`, `87acf3f`, `967bd53` y `4de9146`) y
+  `test_studio_hosted_preflight.ts` (commit `50731f5`).
+- `tools/test-studio-hosted-v12-browser.mjs`, `tools/studio-joined-dj.ts` y
+  `tools/fixtures/joined-dj-demo.json` (commits `dd9a92f` y `39f57f6`).
 
 ## Navegadores
 
 | Entorno | Estado | Evidencia |
 | --- | --- | --- |
-| Chromium (los arneses de navegador del repo) | **probado** | handoff §«Ronda 3, parte B»: servidor `00ee1f1` + cliente `11988b2`, integrados en `d6c6343` — HTTP pasó en Chromium por el mismo origen, suite en vivo 4/4; §«Probar IDE → borrador → navegador → deshacer»: HTTP y MCP pasaron en Chromium contra el servidor local real (`93bfae3`) |
-| Edge | **no probado** | mismo motor que Chromium, pero ninguna ejecución citada contra Studio |
+| Chromium (los arneses de navegador del repo) | **probado** | handoff §«Ronda 3, parte B» (`077764f`): HTTP y MCP estrictos (`[false,true]`), suite en vivo 4/4; §«Ronda 4» (`bf43f5c`): transporte remoto autorizado; §«Ronda 5» (`00d0b94`, `39f57f6`): carriles v1.2 (`arrangement`, `ssnn`, `voice`, `mixer`), multipista alojado C1b (`[false,true,false]`), `diagnostics` con `trackId` y escenario DJ de 8 compases (`--joined-dj`) contra el servidor real del mismo origen por HTTP, MCP stdio y MCP Streamable HTTP |
+| Edge | **no probado** | mismo motor que Chromium, pero ninguna ejecución manual de escritorio citada |
 | Firefox | **no probado** | sin ejecución citada en handoff, hosted README o esta rama |
 | WebKit | **no probado** | sin ejecución citada en handoff, hosted README o esta rama |
 
@@ -31,11 +33,11 @@ alcanzable en el entorno actual. Fuentes citadas:
 
 | Transporte | Estado | Evidencia |
 | --- | --- | --- |
-| Broker local (loopback, `src/lib/studio/pairing-http.ts`) | **probado** | handoff §«Ronda 3, parte A»: con `AETHER_QA_PAIRING=1`, `tools/test-studio-mixer-browser.mjs` verificó revisión, Apply, Undo y revocación sin arrancar audio, con la ruta alojada apagada |
-| HTTP alojado (`/api/studio/v1`, cliente `StudioHostedHttpClient`) | **probado** | suite en vivo 4/4 contra el servidor real en `127.0.0.1:43762` (commits `11988b2` y `9f70255`, tools/studio-hosted/README.md §«Compatibility matrix»); aceptación Chromium `d6c6343` (handoff §«Ronda 3, parte B») |
-| MCP stdio (`tools/studio-hosted/mcp-server.mjs`, 7 herramientas) | **probado** | conformidad con el cliente oficial `@modelcontextprotocol/sdk` (`tools/studio-hosted/tests/sdk-conformance.mjs`); las 7 herramientas y el flujo `hosted_transport` → `hosted_command_status` están cubiertos por `tests/mcp-server.test.mjs` (commit `725b9b6`); flujo MCP normal pasó en Chromium (`d6c6343`, handoff §«Ronda 3, parte B»). Pendiente: repetir en Chromium el modo estricto `AETHER_QA_ASSERT_HOSTED_APPLIED=1` con el cliente `9f70255` o posterior, que arregla el indicador `applied` que falló allí |
-| MCP alojado por HTTP (`/api/studio/v1/mcp`, Streamable HTTP sin SSE) | **probado** | hosted README §«IDE / External Client Routes» (sesión MCP que muere con la revocación o el lease del navegador); `test_studio_hosted_mcp.ts:44` (commits `f245f87` y `87acf3f`): cliente oficial del SDK sobre Streamable HTTP inicializa, lista 7 herramientas, canjea sin exponer el token, lee, propone draft, deriva `applied` y ejecuta `perform` sobre PGlite; `test_studio_hosted_mcp.ts:273` cubre ciclo de vida y seguridad (revocación, lease, `Origin` 403, flag apagado, rate limit, cero fugas de token); suite `test:studio-hosted-pairing` de la integración `c504d9f` |
-| Comandos `perform` v1.1 (HTTP directo `/sessions/{id}/commands`) | **probado** (simulador) | hosted README §«Additive v1.1 perform Scope»; `tools/studio-hosted/tests/mock-server.test.mjs`, `http-client.test.mjs` y `mcp-server.test.mjs` (commit `725b9b6`): `pending → scheduled/rejected/expired`, un comando por sync, acuse at-most-once, TTL corto y `insufficient_scope` sin `perform`. No probado contra el servidor real: la suite en vivo no envía comandos |
+| Broker local (loopback, `src/lib/studio/pairing-http.ts`) | **probado** | handoff §«Ronda 3, parte A»: con `AETHER_QA_PAIRING=1`, `tools/test-studio-mixer-browser.mjs` verificó revisión, Apply, Undo y revocación sin arrancar audio, con la ruta alojada apagada; C6 `1900d90` verificó carriles/estructura en `tools/test-studio-arrangement-browser.mjs` |
+| HTTP alojado (`/api/studio/v1`, cliente `StudioHostedHttpClient`) | **probado** | suite en vivo 4/4 contra el servidor real del mismo origen y `127.0.0.1:43762` (`11988b2`, `9f70255`, `39f57f6`); aceptación Chromium v1 (`077764f`), v1.1 (`bf43f5c`) y v1.2 carriles + multipista + `--joined-dj` (`39f57f6`) |
+| MCP stdio (`tools/studio-hosted/mcp-server.mjs`, 11 herramientas) | **probado** | conformidad con `@modelcontextprotocol/sdk` (`tools/studio-hosted/tests/sdk-conformance.mjs`, 11 herramientas, `e686d9f` y `00d0b94`); modo estricto `AETHER_QA_ASSERT_HOSTED_APPLIED=1` verificado en Chromium (`077764f`, handoff §«Ronda 3, parte B»); en v1.2 (`39f57f6`) pasó en Chromium real contra el mismo origen los 4 carriles, multipista `[false,true,false]`, `409 <lane>_unavailable`, revocación y `--joined-dj` |
+| MCP alojado por HTTP (`/api/studio/v1/mcp`, Streamable HTTP sin SSE, 12 herramientas) | **probado** | hosted README §«IDE / External Client Routes»; `test_studio_hosted_mcp.ts` (`f245f87`, `87acf3f`, `967bd53`, `4de9146`) sobre archivo y PGlite (12 herramientas, cero fugas de token, revocación `404 mcp_session_not_found`); aceptación real en Chromium (`39f57f6`, `--transport=hosted-mcp` y `AETHER_QA_JOINED_DJ_TRANSPORT=hosted-mcp`) para los 4 carriles, multipista C1b y `--joined-dj` |
+| Comandos `perform` v1.1 y DJ v1.2 (`/sessions/{id}/commands`) | **probado** | servidor real + Chromium: Hub Start/Stop, audio bloqueado `user_action_required`, TTL y revocación en cola (`4ffa414`, merge `bf43f5c`, handoff §«Ronda 4»); comandos DJ v1.2 `play`, `perform_transition` (`pending → scheduled → completed` vía `commandUpdate`) y `stop` verificados en Chromium contra el servidor real del mismo origen por HTTP, MCP stdio y MCP Streamable HTTP (`39f57f6`, handoff §«Ronda 5») |
 
 ## Servidor
 
@@ -59,7 +61,7 @@ alcanzable en el entorno actual. Fuentes citadas:
 | --- | --- | --- |
 | VS Code | **no probado** | tools/studio-hosted/README.md §«Compatibility matrix»: columna «IDE real» sin marcar; checklist de conexión pendiente de una persona (7 herramientas); handoff: «No se probaron auriculares físicos, Netlify ni IDE reales» |
 | Cursor | **no probado** | igual que VS Code: ejemplo sin secretos y receta ejecutada contra el simulador (`tests/ide-examples.test.mjs`, commit `11988b2`), pero ninguna sesión real de Cursor citada |
-| Cliente HTTP genérico (`StudioHostedHttpClient` / `Invoke-RestMethod`) | **probado** | 68 pruebas del simulador (64 pasan, 4 live omitidas sin URL) + suite en vivo 4/4 contra el servidor real con el cliente HTTP (commits `11988b2`, `9f70255` y `725b9b6`; tools/studio-hosted/README.md §«Test commands» y §«Compatibility matrix»); walkthrough PowerShell documentado en `examples/http-powershell.md` |
+| Cliente HTTP genérico (`StudioHostedHttpClient` / `Invoke-RestMethod`) | **probado** | 78 pruebas del simulador (74 pasan, 4 live omitidas sin URL; `e686d9f`, `00d0b94`) + suite en vivo 4/4 contra el servidor real del mismo origen + aceptación Chromium v1.2 de carriles, multipista y DJ (`39f57f6`); walkthrough PowerShell en `examples/http-powershell.md` |
 
 ## Audio DJ
 
@@ -67,14 +69,12 @@ alcanzable en el entorno actual. Fuentes citadas:
 | --- | --- | --- |
 | WAV de la mezcla (máster del fundido de ocho compases) | **probado** | handoff §«Escuchar la mezcla demo»: toma de referencia compartida en `fixtures/studio-dj-listening/` (`demo-mix.wav`, `demo-cue-sheet.json`, `measurements.json`) generada con `node tools/test-studio-dj-browser.mjs http://127.0.0.1:3000 --save-listening` en Chromium; el WAV permite evaluar el cruce |
 | Preescucha simulada (control con decks en pausa) | **probado** | handoff §«Escuchar la mezcla demo»: `cue-only-master.wav` — «Se detectó el tono en la preescucha **simulada**, pero el archivo del máster debe sonar en silencio»; `physicalHeadphonesVerified: false` queda sin cambiar a propósito |
-| Escenario DJ conjunto guardado (`runJoinedDjScenario`) | **probado** (arnés) | `test_studio_joined_dj.ts:5` y `tools/fixtures/joined-dj-demo.json` (commit `dd9a92f`): el escenario exige aprobación local y observa un único fundido completo confirmado por el servidor, con ambos decks parados y sin tocar las pistas; usa relé simulado, no HTTP/MCP reales (handoff §«Ronda 5», pendiente v1.2) |
+| Escenario DJ conjunto guardado (`runJoinedDjScenario`) | **probado** | simulador en `test_studio_joined_dj.ts` (`dd9a92f`) y ejecución real en Chromium contra el servidor Next.js v1.2 del mismo origen en `39f57f6` (`tools/test-studio-audio-browser.mjs <origen> --joined-dj`) por HTTP, MCP stdio (`AETHER_QA_JOINED_DJ_TRANSPORT=mcp`) y MCP Streamable HTTP (`AETHER_QA_JOINED_DJ_TRANSPORT=hosted-mcp`): propuesta pendiente, aprobación local de ambos decks, `play` A, fundido único de 8 compases `scheduled → completed`, `crossfader === 1`, `stop`, cinco pistas Strudel intactas y revocación confirmada |
 | Auriculares físicos (dos salidas reales) | **no probado** | handoff §«Comprobar los auriculares reales»: «Esta prueba no se declara aprobada hasta hacerla físicamente»; requiere una persona con altavoces + auriculares USB y anotar navegador, sistema y tipo de salida |
 
 ## Pendientes que desbloquearían celdas
 
-1. Repetir la aceptación Chromium en modo estricto (`AETHER_QA_ASSERT_HOSTED_APPLIED=1`) con el cliente `9f70255` o posterior (handoff §«Ronda 3, parte B» pide exactamente eso tras el arreglo de `deriveApplied`).
-2. Checklist de conexión IDE en VS Code y Cursor (tools/studio-hosted/README.md §«Connect an IDE», 7 herramientas).
-3. Validación con Neon real y límite por cliente (handoff §«Postgres…»).
-4. Prueba física de auriculares (handoff §«Comprobar los auriculares reales»).
-5. Preview/despliegue en Netlify: ejecutar `preflight.ts` (commit `50731f5`) en la preview y aplicar `docs/STUDIO_SWITCHES.md`, tras `STORAGE_DECISION.md`.
-6. Escenario DJ conjunto y comandos `perform` contra HTTP/MCP reales v1.2: el arnés guardado (`dd9a92f`) usa relé simulado y la suite en vivo no envía comandos (handoff §«Ronda 5»).
+1. Checklist manual en IDE de escritorio real (VS Code y Cursor, 11 herramientas por stdio o 12 por Streamable HTTP; tools/studio-hosted/README.md §«Connect an IDE»).
+2. Validación con Neon real en la nube y límite por cliente entre invocaciones serverless (handoff §«Postgres…»).
+3. Prueba física de auriculares con dos dispositivos reales y firma de escucha humana (handoff §«Comprobar los auriculares reales»).
+4. Preview/despliegue en Netlify: ejecutar `npm run studio:hosted:preflight` (`50731f5`) contra la preview y aplicar `docs/STUDIO_SWITCHES.md`, tras cerrar `STORAGE_DECISION.md`.

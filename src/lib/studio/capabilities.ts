@@ -3,7 +3,7 @@ export type StudioControlRequirement = 'user_gesture' | 'microphone' | 'provider
 
 type ControlIdentity = { id: string; label: string };
 export type StudioControlCoverage = ControlIdentity & (
-    | { status: 'covered'; channels: readonly StudioControlChannel[]; requiredScope?: 'read' | 'draft' | 'perform'; audioUnlocked?: boolean; protocolVersion?: '1' | '1.1' }
+    | { status: 'covered'; channels: readonly StudioControlChannel[]; requiredScope?: 'read' | 'draft' | 'perform'; audioUnlocked?: boolean; protocolVersion?: '1' | '1.1' | '1.2' }
     | { status: 'documented_exception'; requirement: StudioControlRequirement; reason: string }
     | { status: 'pending'; reason: string }
 );
@@ -36,8 +36,11 @@ const inventory = {
             exception('hub.audio_unlock', 'unlock browser audio and grant remote playback permission', 'user_gesture', 'The musician must unlock audio locally and grant perform explicitly when pairing.'),
             exception('hub.mixer_apply', 'review and apply mixer edits, including scale, in browser', 'user_gesture', 'The browser owner reviews changes before live mixer application or undo.'),
             pending('hub.external_view', 'external view changes', 'No scoped command selects a Studio view.'),
-            covered('hub.metering', 'opted-in measured master and available stem peak/RMS in dBFS', 'local_pairing'),
-            pending('hub.hosted_mixer', 'hosted mixer read and proposals', 'Browser sharing and review are wired; waiting for the real v1.2 relay acceptance.'),
+            covered('hub.metering', 'opted-in measured master and available stem peak/RMS in dBFS', 'local_pairing', 'hosted_pairing'),
+            {
+                id: 'hub.hosted_mixer', label: 'hosted mixer read and proposals', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
+            },
         ],
     },
     code: {
@@ -51,9 +54,12 @@ const inventory = {
             exception('code.browser_review', 'review, apply, discard or revert a live track draft', 'user_gesture', 'The browser owner reviews the diff and manages live edit history; an IDE can only stage the draft.'),
             exception('code.audition', 'audition a draft', 'user_gesture', 'Audition is a separate local action and requires already-running unlocked audio.'),
             exception('code.provider_explanation', 'provider-backed code explanation and generation', 'provider', 'Model-backed chat needs a configured provider; deterministic editor operations do not.'),
-            covered('code.selection_patch', 'stage two to five whole-track replacements, apply and undo together', 'portable_tool'),
+            covered('code.selection_patch', 'stage two to five whole-track replacements, apply and undo together', 'portable_tool', 'hosted_pairing'),
             covered('code.range_patch', 'stage an exact character range replacement on one track for local review', 'portable_tool'),
-            pending('code.hosted_diagnostics', 'hosted browser diagnostic details', 'Browser rejections include bounded diagnostics; real v1.2 receipt verification is pending.'),
+            {
+                id: 'code.hosted_diagnostics', label: 'hosted browser diagnostic details', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
+            },
         ],
     },
     arrange: {
@@ -66,7 +72,10 @@ const inventory = {
             covered('arrange.clip_creation', 'add a clip with the lane’s built-in source', 'portable_tool', 'local_pairing'),
             covered('arrange.lane_mixer', 'edit lane name, gain, pan, mute and solo', 'portable_tool', 'local_pairing'),
             covered('arrange.structure', 'propose an empty lane, change lane order, or halve/double a supported clip pattern’s tempo', 'portable_tool', 'local_pairing'),
-            pending('arrange.hosted', 'hosted timeline inspection and proposals', 'Browser sharing and review are wired; waiting for the real v1.2 relay acceptance.'),
+            {
+                id: 'arrange.hosted', label: 'hosted timeline inspection and proposals', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
+            },
         ],
     },
     garden: {
@@ -93,7 +102,10 @@ const inventory = {
             exception('ssnn.listening', 'enable spectral listening or external routing', 'user_gesture', 'Listening and routing are browser-local audio consent controls, separate from preset edits.'),
             pending('ssnn.custom_presets', 'custom presets', 'The portable catalog is factory-only; saved preset management has no external adapter.'),
             covered('ssnn.engine_settings', 'propose seven additional bounded engine parameters without starting SSNN', 'portable_tool', 'local_pairing'),
-            pending('ssnn.hosted', 'hosted SSNN inspection and proposals', 'Browser sharing and review are wired; waiting for the real v1.2 relay acceptance.'),
+            {
+                id: 'ssnn.hosted', label: 'hosted SSNN inspection and proposals', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
+            },
         ],
     },
     voice: {
@@ -109,7 +121,10 @@ const inventory = {
             exception('voice.export', 'export a Voice render', 'export', 'Audio download requires the browser export action and does not follow from effect approval.'),
             pending('voice.shared_asset_reference', 'read metadata for explicitly shared clips', 'No scoped asset reference or metadata projection exists for Voice plans.'),
             covered('voice.more_effects', 'propose chorus, bitcrusher and ambience settings without playback', 'portable_tool', 'local_pairing'),
-            pending('voice.hosted', 'hosted Voice inspection and proposals', 'Browser sharing and review are wired; waiting for the real v1.2 relay acceptance.'),
+            {
+                id: 'voice.hosted', label: 'hosted Voice inspection and proposals', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
+            },
         ],
     },
     dj: {
@@ -121,11 +136,17 @@ const inventory = {
             exception('dj.review', 'review and load a DJ set or confirm a transition in browser', 'user_gesture', 'A plan cannot load or start either deck; loading and transition confirmation are separate local actions.'),
             exception('dj.cue', 'unlock audio and select cue hardware', 'user_gesture', 'Audio unlock and the supported output device picker are browser gestures, not transport commands.'),
             exception('dj.record_export', 'record and export a DJ mix', 'export', 'Master recording and download require distinct browser confirmation; cue is excluded from the master.'),
-            pending('dj.deck_snapshot', 'hosted deck state and automation', 'The opt-in browser projection exposes only bundled IDs. Real v1.2 relay acceptance is pending.'),
+            {
+                id: 'dj.deck_snapshot', label: 'hosted deck state and automation', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'read' as const, protocolVersion: '1.2' as const,
+            },
             exception('dj.private_library', 'local filenames, waveforms and audio', 'user_gesture', 'Pairing does not share private media, even with the DJ checkbox enabled.'),
             covered('dj.deck_edits', 'propose grid and hotcue edits for local musician approval', 'portable_tool'),
             covered('dj.source_loop_edits', 'propose a bundled or permissioned catalog source and a bounded loop for local review', 'portable_tool'),
-            pending('dj.performance', 'remote DJ play, phrase fade and stop', 'Browser perform checks are wired; real v1.2 relay acceptance is pending. Seek, pads and effects remain local.'),
+            {
+                id: 'dj.performance', label: 'remote DJ play, phrase fade and stop', status: 'covered' as const,
+                channels: ['hosted_pairing'] as const, requiredScope: 'perform' as const, audioUnlocked: true, protocolVersion: '1.2' as const,
+            },
         ],
     },
 } satisfies Record<string, { entry: string; controls: StudioControlCoverage[] }>;

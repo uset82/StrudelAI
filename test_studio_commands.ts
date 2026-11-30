@@ -69,13 +69,13 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // Independent inventory of operation families visible in T01, including where local gestures,
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
-        hub: [['status', 'mixer', 'transport', 'metering'], ['audio_unlock', 'mixer_apply'], ['external_view', 'hosted_mixer']],
-        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch'], ['browser_review', 'audition', 'provider_explanation'], ['hosted_diagnostics']],
-        arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer', 'structure'], ['apply', 'audition'], ['hosted']],
+        hub: [['status', 'mixer', 'transport', 'metering', 'hosted_mixer'], ['audio_unlock', 'mixer_apply'], ['external_view']],
+        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch', 'hosted_diagnostics'], ['browser_review', 'audition', 'provider_explanation'], []],
+        arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer', 'structure', 'hosted'], ['apply', 'audition'], []],
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
-        ssnn: [['factory', 'settings', 'engine_settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'hosted']],
-        voice: [['presets', 'effects', 'more_effects'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference', 'hosted']],
-        dj: [['catalog', 'plans', 'deck_edits', 'source_loop_edits'], ['import', 'review', 'cue', 'record_export', 'private_library'], ['deck_snapshot', 'performance']],
+        ssnn: [['factory', 'settings', 'engine_settings', 'hosted'], ['review', 'lifecycle', 'listening'], ['custom_presets']],
+        voice: [['presets', 'effects', 'more_effects', 'hosted'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference']],
+        dj: [['catalog', 'plans', 'deck_edits', 'source_loop_edits', 'deck_snapshot', 'performance'], ['import', 'review', 'cue', 'record_export', 'private_library'], []],
     };
     const statuses = ['covered', 'documented_exception', 'pending'] as const;
     const controlIds = new Set<string>();
