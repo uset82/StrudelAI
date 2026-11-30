@@ -14,10 +14,11 @@ import { classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO
 import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
 import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
 import { draftDiagnosticAck } from '@/lib/studio/browser-shared-lanes';
+import { stageHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
 import { parseStudioChat, proposeLastBassBar } from '@/lib/studio/chatDraft';
 import { parseDjChatProposal } from '@/lib/studio/djChat';
 import type { DjTransitionIntent } from '@/lib/dj/transition';
-import type { StudioPairedMultiTrackDraft, StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+import type { StudioPairedTrackProposal, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
 import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
@@ -700,8 +701,13 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         }
     }, [openStudioDraft, runStudioCommand]);
 
-    const stagePairedDraft = useCallback((command: StudioPairingDraft | StudioPairedMultiTrackDraft): StudioPairingAck => {
+    const stagePairedDraft = useCallback((command: StudioPairedTrackProposal): StudioPairingAck => {
         const project = studioProjectRef.current;
+        if ('kind' in command && command.kind === 'range') {
+            const ack = stageHostedBrowserRangeDraft(project, command, input => runStudioCommand('code_patch_range', input));
+            if (ack.status === 'staged') setStudioFeedback('Range draft staged from the paired IDE. Review the selected text before applying.');
+            return ack;
+        }
         const reject = (reason: string): StudioPairingAck => ({ requestId: command.requestId, status: 'rejected', reason });
         if (command.expiresAt <= Date.now()) return reject('Draft expired.');
         if (command.baseRevision !== project.revision) return reject('The browser revision changed. Read the current project and try again.');

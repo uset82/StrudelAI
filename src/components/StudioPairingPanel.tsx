@@ -9,18 +9,19 @@ import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPla
 import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
 import { createBrowserPerformSession, type BrowserPerformActivity } from '@/lib/studio/browser-perform';
 import { browserSharedSnapshot, browserWireAck } from '@/lib/studio/browser-shared-lanes';
-import { createDjBrowserSession, isPairedDjDraft, type DjBrowserPort, type DjReview, type PairedDjDraft } from '@/lib/studio/browser-dj-session';
+import { createDjBrowserSession, isPairedDjDraft, type DjBrowserPort, type DjReview } from '@/lib/studio/browser-dj-session';
+import { isHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import type { HostedPairingStatus } from '@/lib/studio/discovery';
 import { hostedPendingMultiTrackDraftSchema } from '@/lib/studio/hostedLanes';
-import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedMultiTrackDraft, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
+import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedMultiTrackDraft, StudioPairedSsnnPreset, StudioPairedTrackProposal, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
 
 const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
 type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean };
-type SyncReply = { pending: StudioPairingPending | StudioPairedMultiTrackDraft | PairedDjDraft | null; paired: boolean };
+type SyncReply = { pending: unknown; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
 
@@ -38,7 +39,7 @@ const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejecte
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
 function isDraft(value: unknown): value is StudioPairingDraft {
-    if (!value || typeof value !== 'object') return false;
+    if (!value || typeof value !== 'object' || 'kind' in value) return false;
     const candidate = value as StudioPairingDraft;
     return safeId(candidate.requestId) && STUDIO_TRACKS.some((id) => id === candidate.trackId)
         && typeof candidate.source === 'string' && candidate.source.length <= 4096
@@ -96,7 +97,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
 
 export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter }: {
     project: StudioProject;
-    stageDraft: (draft: StudioPairingDraft | StudioPairedMultiTrackDraft) => StudioPairingAck;
+    stageDraft: (draft: StudioPairedTrackProposal) => StudioPairingAck;
     arrangement?: StudioArrangementSnapshot;
     stagePairedArrangement: (draft: StudioPairedArrangementDraft) => StudioPairingAck;
     ssnn?: StudioSsnnSnapshot;
@@ -216,12 +217,12 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 if (isPairedDjDraft(result.pending)) {
                     ack = session.dj.receive(result.pending, session.allowDraft);
                     setNotice(ack ? (ack.status === 'staged' ? 'DJ plan approved and both recordings loaded.' : 'DJ plan rejected.') : 'Open DJ to review the proposed decks. No audio was started.');
-                } else if (result.pending && (isArrangementDraft(result.pending) || isSsnnDraft(result.pending) || isVoiceDraft(result.pending) || isMixerDraft(result.pending) || isMultiTrackDraft(result.pending) || isDraft(result.pending))) {
+                } else if (isArrangementDraft(result.pending) || isSsnnDraft(result.pending) || isVoiceDraft(result.pending) || isMixerDraft(result.pending) || isMultiTrackDraft(result.pending) || (session.relay.prefix && isHostedBrowserRangeDraft(result.pending)) || isDraft(result.pending)) {
                     const draft = result.pending;
                     const reject = (reason: string): StudioPairingAck => ({ requestId: draft.requestId, status: 'rejected', reason });
                     let location = 'Track drafts';
                     const route = () => {
-                        if (!('kind' in draft) || draft.kind === 'multi_track') return currentProps.current.stageDraft(draft);
+                        if (!('kind' in draft) || draft.kind === 'multi_track' || draft.kind === 'range') return currentProps.current.stageDraft(draft);
                         if (draft.kind === 'arrangement') {
                             location = 'Arrange → Arrangement drafts';
                             return session.shareArrangement ? currentProps.current.stagePairedArrangement(draft) : reject('This browser did not share the arrangement.');

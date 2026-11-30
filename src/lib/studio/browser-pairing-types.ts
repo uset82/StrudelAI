@@ -2,7 +2,7 @@ import type { StudioTrack } from './commands';
 import type { StudioArrangementPlan } from './arrangementPlan';
 import type { StudioSsnnPresetPlan } from './ssnnPlan';
 import type { StudioVoicePresetPlan } from './voicePlan';
-import type { HostedDiagnostic, HostedPendingMultiTrackDraft } from './hostedLanes';
+import type { HostedDiagnostic, HostedPendingMultiTrackDraft, HostedPendingRangeDraft } from './hostedLanes';
 import type { z } from 'zod';
 import type { mixerPlanSchema } from './mixerPlan';
 
@@ -15,6 +15,7 @@ export type StudioPairingDraft = {
 };
 
 export type StudioPairedMultiTrackDraft = HostedPendingMultiTrackDraft;
+export type StudioPairedTrackProposal = StudioPairingDraft | StudioPairedMultiTrackDraft | HostedPendingRangeDraft;
 
 export type StudioPairedArrangementDraft = {
     kind: 'arrangement';
