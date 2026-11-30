@@ -556,8 +556,9 @@ test('strict isolation between two projects, owner/client role separation, and s
             });
             assert.equal(syncBDeliver.payload.ok, true);
             if (!syncBDeliver.payload.ok) throw new Error('Expected Project B delivery');
-            assert.equal(syncBDeliver.payload.result.pending?.source, draftB.source);
-            assert.equal(syncBDeliver.payload.result.pending?.baseRevision, 7);
+            assert.ok(syncBDeliver.payload.result.pending && !('kind' in syncBDeliver.payload.result.pending));
+            assert.equal(syncBDeliver.payload.result.pending.source, draftB.source);
+            assert.equal(syncBDeliver.payload.result.pending.baseRevision, 7);
         } finally {
             await close();
         }
@@ -1650,8 +1651,10 @@ test('real localhost CLI server with temporary storage demonstrates pairing, rea
         });
         assert.equal(browserSync.status, 200);
         assert.ok(browserSync.payload.ok);
-        assert.equal(browserSync.payload.result.pending?.requestId, 'bass-01');
-        assert.equal(browserSync.payload.result.pending?.source, bassDraft.source);
+        const syncedPending = browserSync.payload.result.pending;
+        assert.ok(syncedPending && !('kind' in syncedPending));
+        assert.equal(syncedPending.requestId, 'bass-01');
+        assert.equal(syncedPending.source, bassDraft.source);
 
         const browserAck = await fetchJson<HostedSyncResult>(baseUrl, `${PREFIX}/owner/${owner.sessionId}/sync`, {
             headers: ownerHeaders,

@@ -1,12 +1,29 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
+import {
+    HOSTED_LANES,
+    HOSTED_LANE_HAS_BASE_REVISION,
+    HOSTED_LANE_UNAVAILABLE_CODES,
+    expectsCommandUpdate,
+    hostedCommandRequestSchemaV12,
+    hostedLaneSnapshotRevision,
+    hostedMultiTrackDraftRequestSchema,
+    hostedSnapshotSchemaV12,
+    hostedSyncSchemaV12,
+    parseHostedLaneRequest,
+    type HostedCommandV12,
+    type HostedLane,
+    type HostedPendingLaneItem,
+    type HostedPendingMultiTrackDraft,
+} from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
 import {
     isHostedSessionExpired,
     type HostedPairingStore,
     type HostedStoreMutationResult,
     type StoredHostedDraftRequest,
+    type StoredHostedLaneFingerprint,
     type StoredHostedMcpSentDraft,
     type StoredHostedMcpSession,
     type StoredHostedPerformCommand,
@@ -16,13 +33,11 @@ import {
     copyHostedSnapshot,
     HOSTED_PAIRING_DEFAULTS,
     hostedBearerSchema,
-    hostedCommandRequestSchema,
     hostedDraftRequestSchema,
     hostedRedeemSchema,
     hostedRequestIdSchema,
     hostedSessionIdSchema,
     hostedStartPairingSchema,
-    hostedSyncSchema,
     hostedTransportActionSchema,
     HostedPairingError,
     type HostedCommandAckResult,
@@ -31,6 +46,7 @@ import {
     type HostedDraftReceipt,
     type HostedPairingAuditEvent,
     type HostedPairingDraft,
+    type HostedPairingPendingItem,
     type HostedPairingScope,
     type HostedPairingSnapshot,
     type HostedRateLimitAction,
@@ -39,8 +55,31 @@ import {
     type HostedRevokeResult,
     type HostedStartPairingResult,
     type HostedSyncResult,
-    type HostedTransportAction,
 } from './types';
+
+const hostedStartPairingSchemaV12 = hostedStartPairingSchema.extend({
+    snapshot: hostedSnapshotSchemaV12,
+});
+
+function laneSnapshotDigest(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
+}
+
+function collectLaneFingerprints(
+    snapshot: HostedPairingSnapshot,
+): Partial<Record<HostedLane, StoredHostedLaneFingerprint>> {
+    const out: Partial<Record<HostedLane, StoredHostedLaneFingerprint>> = {};
+    for (const lane of HOSTED_LANES) {
+        const value = snapshot[lane];
+        if (value !== undefined) {
+            out[lane] = {
+                revision: hostedLaneSnapshotRevision(lane, value),
+                digest: laneSnapshotDigest(value),
+            };
+        }
+    }
+    return out;
+}
 
 export interface HostedPairingServiceOptions {
     store: HostedPairingStore;
@@ -196,6 +235,7 @@ function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedD
         status,
         expiresAt: request.draft.expiresAt,
         ...(request.reason ? { reason: request.reason } : {}),
+        ...(request.diagnostics ? { diagnostics: structuredClone(request.diagnostics) } : {}),
     };
 }
 
@@ -308,13 +348,15 @@ export class HostedPairingService {
             this.emit({ event: 'origin_rejected', at: now, errorCode: 'invalid_origin' });
             throw invalidOriginError();
         }
-        const input = parseInput(hostedStartPairingSchema, raw);
+        const input = parseInput(hostedStartPairingSchemaV12, raw);
         const sessionId = randomUUID();
         const projectId = input.projectId ?? randomUUID();
         const code = randomBytes(18).toString('base64url');
         const ownerToken = randomBytes(32).toString('base64url');
         const expiresAt = now + this.sessionTtlMs;
         const pairExpiresAt = Math.min(now + this.pairTtlMs, expiresAt);
+        const initialSnapshot = copyHostedSnapshot(input.snapshot);
+        const initialSeen = collectLaneFingerprints(initialSnapshot);
 
         const session: StoredHostedSession = {
             schemaVersion: 1,
@@ -329,7 +371,8 @@ export class HostedPairingService {
             expiresAt,
             lastBrowserSyncAt: now,
             scopes: [...input.scopes],
-            snapshot: copyHostedSnapshot(input.snapshot),
+            snapshot: initialSnapshot,
+            ...(Object.keys(initialSeen).length > 0 ? { seenSnapshots: initialSeen } : {}),
             requests: {},
         };
 
@@ -488,6 +531,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
                     prior.baseRevision !== input.baseRevision
@@ -605,6 +649,369 @@ export class HostedPairingService {
         return outcome.value;
     }
 
+    /**
+     * Propose a structured lane draft (`arrangement`, `ssnn`, `voice`, `mixer`, or `dj`)
+     * for browser review with `draft` scope. Shares the single-pending queue and request cap
+     * with track drafts, enforces lane sharing and lane revision checks, and deduplicates retries.
+     */
+    async submitLaneDraft(
+        sessionId: string,
+        token: unknown,
+        lane: HostedLane,
+        raw: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_draft', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            if (!session) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!verifySecretHash(session.clientTokenHash, secret)) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const parsed = parseHostedLaneRequest(lane, raw);
+            if (!parsed.ok) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
+                    },
+                };
+            }
+            const input = parsed.value;
+            const swept = sweepRequestExpiries(session, now);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = session.requests[input.requestId];
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind === 'multi_track' ||
+                    prior.kind !== lane ||
+                    JSON.stringify(prior.plan) !== JSON.stringify(input.plan)
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'request_conflict',
+                            'The request ID was already used for a different draft.',
+                            409,
+                        ),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, now),
+                });
+            }
+
+            const laneSnapshot = session.snapshot[lane];
+            if (!laneSnapshot) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        HOSTED_LANE_UNAVAILABLE_CODES[lane],
+                        `The browser is not sharing the ${lane} lane in this session.`,
+                        409,
+                    ),
+                });
+            }
+
+            if (HOSTED_LANE_HAS_BASE_REVISION[lane]) {
+                const baseRevision = (input.plan as { baseRevision: number }).baseRevision;
+                if (baseRevision !== hostedLaneSnapshotRevision(lane, laneSnapshot)) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'revision_conflict',
+                            'The browser project changed; read a fresh revision before submitting.',
+                            409,
+                        ),
+                    });
+                }
+            }
+
+            if (Object.values(session.requests).some((request) => request.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'draft_pending',
+                        'Wait for the browser to acknowledge the pending draft.',
+                        409,
+                    ),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item = {
+                kind: lane,
+                requestId: input.requestId,
+                plan: structuredClone(input.plan),
+                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+            } as HostedPendingLaneItem;
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.requests[item.requestId] = record;
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: id,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: id,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            lane,
+        });
+        return outcome.value;
+    }
+
+    /**
+     * Propose a multi-track draft (2..5 distinct whole-track replacements at one baseRevision)
+     * for browser review with `draft` scope. Mirrors v1 draft rules: validates every source
+     * (`422 invalid_draft`), enforces exact `baseRevision` (`409 revision_conflict`), shares
+     * the single-pending queue (`409 draft_pending`) and request cap (`429 session_limit`),
+     * and deduplicates identical retries (`409 request_conflict` on mismatch).
+     */
+    async submitMultiTrackDraft(
+        sessionId: string,
+        token: unknown,
+        raw: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_draft', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            if (!session) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!verifySecretHash(session.clientTokenHash, secret)) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const parsed = hostedMultiTrackDraftRequestSchema.safeParse(raw);
+            if (!parsed.success) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
+                    },
+                };
+            }
+            const input = parsed.data;
+            const swept = sweepRequestExpiries(session, now);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = session.requests[input.requestId];
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind !== 'multi_track' ||
+                    prior.baseRevision !== input.baseRevision ||
+                    JSON.stringify(prior.edits) !== JSON.stringify(input.edits)
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'request_conflict',
+                            'The request ID was already used for a different draft.',
+                            409,
+                        ),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, now),
+                });
+            }
+
+            if (input.baseRevision !== session.snapshot.revision) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'revision_conflict',
+                        'The browser project changed; read a fresh revision before submitting.',
+                        409,
+                    ),
+                });
+            }
+
+            if (input.edits.some((edit) => !validateStrudelDraft(edit.source).ok)) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'invalid_draft',
+                        'Draft source did not pass Studio syntax and limits.',
+                        422,
+                    ),
+                });
+            }
+
+            if (Object.values(session.requests).some((request) => request.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'draft_pending',
+                        'Wait for the browser to acknowledge the pending draft.',
+                        409,
+                    ),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item: HostedPendingMultiTrackDraft = {
+                kind: 'multi_track',
+                requestId: input.requestId,
+                baseRevision: input.baseRevision,
+                edits: input.edits.map((edit) => ({ trackId: edit.trackId, source: edit.source })),
+                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+            };
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.requests[item.requestId] = record;
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: id,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: id,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+        });
+        return outcome.value;
+    }
+
     /** Check the status (`pending`, `staged`, `rejected`, or `expired`) of a submitted draft request. */
     async getRequestStatus(
         sessionId: string,
@@ -648,7 +1055,7 @@ export class HostedPairingService {
     }
 
     /**
-     * Queue a short-lived transport perform command (`start` | `stop`) for an IDE client
+     * Queue a short-lived perform command (`transport` or `dj`) for an IDE client
      * with the explicit `perform` scope. Never mutates tracks or revision; identical retries
      * deduplicate cleanly without creating duplicates.
      */
@@ -667,7 +1074,7 @@ export class HostedPairingService {
                   ok: true;
                   deduplicated: boolean;
                   projectId: string;
-                  action: HostedTransportAction;
+                  action: HostedCommandV12['action'];
                   value: HostedCommandReceipt;
               }
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
@@ -694,7 +1101,7 @@ export class HostedPairingService {
                 };
             }
 
-            const parsed = hostedCommandRequestSchema.safeParse(raw);
+            const parsed = hostedCommandRequestSchemaV12.safeParse(raw);
             if (!parsed.success) {
                 return {
                     kind: 'noop',
@@ -712,10 +1119,7 @@ export class HostedPairingService {
             const commands = session.commands ?? {};
             const existing = commands[input.requestId];
             if (existing) {
-                if (
-                    existing.command.type !== input.command.type ||
-                    existing.command.action !== input.command.action
-                ) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(input.command)) {
                     return preserveSweep({
                         ok: false,
                         error: new HostedPairingError(
@@ -747,7 +1151,7 @@ export class HostedPairingService {
 
             const record: StoredHostedPerformCommand = {
                 requestId: input.requestId,
-                command: { type: input.command.type, action: input.command.action },
+                command: structuredClone(input.command),
                 delivered: false,
                 status: 'pending',
                 expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
@@ -863,9 +1267,14 @@ export class HostedPairingService {
                       requestId: string;
                       status: 'scheduled' | 'rejected';
                       accepted: boolean;
-                      commandAction?: HostedTransportAction;
+                      commandAction?: HostedCommandV12['action'];
                   };
-                  deliveredCommandAudit?: { requestId: string; commandAction: HostedTransportAction };
+                  commandUpdateAudit?: {
+                      requestId: string;
+                      status: 'completed' | 'cancelled';
+                      commandAction: HostedCommandV12['action'];
+                  };
+                  deliveredCommandAudit?: { requestId: string; commandAction: HostedCommandV12['action'] };
               }
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
 
@@ -891,7 +1300,7 @@ export class HostedPairingService {
                 };
             }
 
-            const parsed = hostedSyncSchema.safeParse(raw);
+            const parsed = hostedSyncSchemaV12.safeParse(raw);
             if (!parsed.success) {
                 return {
                     kind: 'noop',
@@ -901,7 +1310,7 @@ export class HostedPairingService {
                     },
                 };
             }
-            const { snapshot, ack, commandAck } = parsed.data;
+            const { snapshot, ack, commandAck, commandUpdate } = parsed.data;
             const sweptDrafts = sweepRequestExpiries(session, now);
             const sweptCommands = sweepCommandExpiries(session, now);
             const swept = sweptDrafts || sweptCommands;
@@ -923,24 +1332,83 @@ export class HostedPairingService {
                 });
             }
 
-            let ackAudit: { requestId: string; status: 'staged' | 'rejected' } | undefined;
-            if (ack) {
-                const target = session.requests[ack.requestId];
-                if (!target || !target.delivered || !['pending', 'expired', ack.status].includes(target.status)) {
+            const priorSeen: Partial<Record<HostedLane, StoredHostedLaneFingerprint>> = {
+                ...collectLaneFingerprints(session.snapshot),
+                ...(session.seenSnapshots ?? {}),
+            };
+            const nextLaneFingerprints = collectLaneFingerprints(snapshot);
+            for (const lane of HOSTED_LANES) {
+                const nextFp = nextLaneFingerprints[lane];
+                const prevFp = priorSeen[lane];
+                if (
+                    nextFp &&
+                    prevFp &&
+                    (nextFp.revision < prevFp.revision ||
+                        (nextFp.revision === prevFp.revision && nextFp.digest !== prevFp.digest))
+                ) {
                     return preserveSweep({
                         ok: false,
-                        error: new HostedPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409),
+                        error: new HostedPairingError(
+                            'revision_conflict',
+                            'This browser snapshot no longer matches the latest session revision.',
+                            409,
+                        ),
                     });
                 }
-                if (target.status === 'pending') {
-                    // Acknowledging `staged` records that the browser queued the draft for review;
-                    // it never implies automatic application. A manual local apply may advance
-                    // the snapshot revision before this ack arrives.
-                    target.status = ack.status;
-                    target.reason = ack.reason;
-                    target.updatedAt = now;
-                    ackAudit = { requestId: ack.requestId, status: ack.status };
+            }
+
+            const ackTarget = ack ? session.requests[ack.requestId] : undefined;
+            if (ack && (!ackTarget || !ackTarget.delivered || !['pending', 'expired', ack.status].includes(ackTarget.status))) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409),
+                });
+            }
+
+            const commandAckTarget = commandAck ? session.commands?.[commandAck.requestId] : undefined;
+            const willAcceptCommandAck = Boolean(
+                commandAck &&
+                    session.scopes.includes('perform') &&
+                    commandAckTarget &&
+                    commandAckTarget.delivered &&
+                    commandAckTarget.status === 'pending' &&
+                    commandAckTarget.expiresAt > now,
+            );
+
+            const commandUpdateTarget = commandUpdate ? session.commands?.[commandUpdate.requestId] : undefined;
+            if (commandUpdate) {
+                const effectiveStatus =
+                    willAcceptCommandAck && commandAck && commandAck.requestId === commandUpdate.requestId
+                        ? commandAck.status
+                        : commandUpdateTarget?.status;
+                const isIdempotentReplay =
+                    commandUpdateTarget !== undefined &&
+                    effectiveStatus === commandUpdate.status &&
+                    (commandUpdate.status === 'completed' || commandUpdateTarget.reason === commandUpdate.reason);
+                const canApplyUpdate =
+                    session.scopes.includes('perform') &&
+                    commandUpdateTarget !== undefined &&
+                    commandUpdateTarget.delivered &&
+                    expectsCommandUpdate(commandUpdateTarget.command) &&
+                    (effectiveStatus === 'scheduled' || isIdempotentReplay);
+                if (!canApplyUpdate) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('invalid_ack', 'The browser cannot update this command status.', 409),
+                    });
                 }
+            }
+
+            let ackAudit: { requestId: string; status: 'staged' | 'rejected' } | undefined;
+            if (ack && ackTarget && ackTarget.status === 'pending') {
+                // Acknowledging `staged` records that the browser queued the draft for review;
+                // it never implies automatic application. A manual local apply may advance
+                // the snapshot revision before this ack arrives.
+                ackTarget.status = ack.status;
+                ackTarget.reason = ack.reason;
+                ackTarget.diagnostics = ack.diagnostics ? structuredClone(ack.diagnostics) : undefined;
+                ackTarget.updatedAt = now;
+                ackAudit = { requestId: ack.requestId, status: ack.status };
             }
 
             let commandAckResult: HostedCommandAckResult | undefined;
@@ -949,27 +1417,20 @@ export class HostedPairingService {
                       requestId: string;
                       status: 'scheduled' | 'rejected';
                       accepted: boolean;
-                      commandAction?: HostedTransportAction;
+                      commandAction?: HostedCommandV12['action'];
                   }
                 | undefined;
             if (commandAck) {
-                const target = session.commands?.[commandAck.requestId];
-                if (
-                    session.scopes.includes('perform') &&
-                    target &&
-                    target.delivered &&
-                    target.status === 'pending' &&
-                    target.expiresAt > now
-                ) {
-                    target.status = commandAck.status;
-                    target.reason = commandAck.reason;
-                    target.updatedAt = now;
+                if (willAcceptCommandAck && commandAckTarget) {
+                    commandAckTarget.status = commandAck.status;
+                    commandAckTarget.reason = commandAck.reason;
+                    commandAckTarget.updatedAt = now;
                     commandAckResult = { requestId: commandAck.requestId, accepted: true };
                     commandAckAudit = {
                         requestId: commandAck.requestId,
                         status: commandAck.status,
                         accepted: true,
-                        commandAction: target.command.action,
+                        commandAction: commandAckTarget.command.action,
                     };
                 } else {
                     commandAckResult = { requestId: commandAck.requestId, accepted: false };
@@ -977,20 +1438,76 @@ export class HostedPairingService {
                         requestId: commandAck.requestId,
                         status: commandAck.status,
                         accepted: false,
-                        commandAction: target?.command.action,
+                        commandAction: commandAckTarget?.command.action,
                     };
                 }
             }
 
+            let commandUpdateAudit:
+                | {
+                      requestId: string;
+                      status: 'completed' | 'cancelled';
+                      commandAction: HostedCommandV12['action'];
+                  }
+                | undefined;
+            if (commandUpdate && commandUpdateTarget && commandUpdateTarget.status === 'scheduled') {
+                commandUpdateTarget.status = commandUpdate.status;
+                commandUpdateTarget.reason = commandUpdate.status === 'cancelled' ? commandUpdate.reason : undefined;
+                commandUpdateTarget.updatedAt = now;
+                commandUpdateAudit = {
+                    requestId: commandUpdate.requestId,
+                    status: commandUpdate.status,
+                    commandAction: commandUpdateTarget.command.action,
+                };
+            }
+
+            const mergedSeen: Partial<Record<HostedLane, StoredHostedLaneFingerprint>> = {
+                ...priorSeen,
+                ...nextLaneFingerprints,
+            };
             session.snapshot = copyHostedSnapshot(snapshot);
+            session.seenSnapshots = Object.keys(mergedSeen).length > 0 ? mergedSeen : undefined;
             session.lastBrowserSyncAt = now;
 
             const paired = session.clientTokenHash !== undefined;
-            let pendingDraft: HostedPairingDraft | null = null;
+            let pendingItem: HostedPairingPendingItem | null = null;
             let autoRejectedRequestId: string | undefined;
             const pending = Object.values(session.requests).find((request) => request.status === 'pending');
             if (pending) {
-                if (pending.draft.baseRevision !== snapshot.revision) {
+                if ('kind' in pending.draft && pending.draft.kind === 'multi_track') {
+                    if (pending.draft.baseRevision !== snapshot.revision) {
+                        pending.status = 'rejected';
+                        pending.reason = 'The browser project changed before the draft was acknowledged.';
+                        pending.updatedAt = now;
+                        autoRejectedRequestId = pending.draft.requestId;
+                    } else {
+                        pending.delivered = true;
+                        pending.updatedAt = now;
+                        pendingItem = structuredClone(pending.draft);
+                    }
+                } else if ('kind' in pending.draft) {
+                    const lane = pending.draft.kind;
+                    const laneSnapshot = snapshot[lane];
+                    if (!laneSnapshot) {
+                        pending.status = 'rejected';
+                        pending.reason = `The browser stopped sharing the ${lane} lane before delivery.`;
+                        pending.updatedAt = now;
+                        autoRejectedRequestId = pending.draft.requestId;
+                    } else if (
+                        HOSTED_LANE_HAS_BASE_REVISION[lane] &&
+                        (pending.draft.plan as { baseRevision: number }).baseRevision !==
+                            hostedLaneSnapshotRevision(lane, laneSnapshot)
+                    ) {
+                        pending.status = 'rejected';
+                        pending.reason = 'The browser project changed before the draft was acknowledged.';
+                        pending.updatedAt = now;
+                        autoRejectedRequestId = pending.draft.requestId;
+                    } else {
+                        pending.delivered = true;
+                        pending.updatedAt = now;
+                        pendingItem = structuredClone(pending.draft);
+                    }
+                } else if (pending.draft.baseRevision !== snapshot.revision) {
                     pending.status = 'rejected';
                     pending.reason = 'The browser project changed before the draft was acknowledged.';
                     pending.updatedAt = now;
@@ -998,12 +1515,12 @@ export class HostedPairingService {
                 } else {
                     pending.delivered = true;
                     pending.updatedAt = now;
-                    pendingDraft = structuredClone(pending.draft);
+                    pendingItem = structuredClone(pending.draft);
                 }
             }
 
             let deliveredCommand: HostedDeliveredCommand | null = null;
-            let deliveredCommandAudit: { requestId: string; commandAction: HostedTransportAction } | undefined;
+            let deliveredCommandAudit: { requestId: string; commandAction: HostedCommandV12['action'] } | undefined;
             if (session.scopes.includes('perform') && session.commands) {
                 const nextCommand = Object.values(session.commands)
                     .filter((entry) => entry.status === 'pending' && entry.expiresAt > now)
@@ -1013,7 +1530,7 @@ export class HostedPairingService {
                     nextCommand.updatedAt = now;
                     deliveredCommand = {
                         requestId: nextCommand.requestId,
-                        command: { type: nextCommand.command.type, action: nextCommand.command.action },
+                        command: structuredClone(nextCommand.command),
                         ttlMs: Math.max(0, nextCommand.expiresAt - now),
                     };
                     deliveredCommandAudit = {
@@ -1026,7 +1543,7 @@ export class HostedPairingService {
             const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
             const value: HostedSyncResult = {
                 paired,
-                pending: pendingDraft,
+                pending: pendingItem,
                 ...(includeCommandField ? { command: deliveredCommand } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
             };
@@ -1041,6 +1558,7 @@ export class HostedPairingService {
                     ackAudit,
                     autoRejectedRequestId,
                     commandAckAudit,
+                    commandUpdateAudit,
                     deliveredCommandAudit,
                 },
             };
@@ -1089,6 +1607,17 @@ export class HostedPairingService {
                 status: outcome.commandAckAudit.status,
                 commandAction: outcome.commandAckAudit.commandAction,
                 accepted: outcome.commandAckAudit.accepted,
+            });
+        }
+        if (outcome.commandUpdateAudit) {
+            this.emit({
+                event: 'command_updated',
+                at: now,
+                sessionId: id,
+                projectId: outcome.projectId,
+                requestId: outcome.commandUpdateAudit.requestId,
+                status: outcome.commandUpdateAudit.status,
+                commandAction: outcome.commandUpdateAudit.commandAction,
             });
         }
         if (outcome.deliveredCommandAudit) {
@@ -1438,6 +1967,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
                     prior.baseRevision !== input.baseRevision
@@ -1580,6 +2110,58 @@ export class HostedPairingService {
         const requestId = parsedReqId.data;
         const sent = mcpSession.sentDrafts[requestId];
         if (!sent) {
+            const structuredRequest = pairingSession.requests[requestId];
+            if (structuredRequest && 'kind' in structuredRequest.draft) {
+                if (!pairingSession.scopes.includes('draft')) {
+                    throw insufficientScopeError('draft');
+                }
+                const receipt = projectReceipt(structuredRequest, now);
+                if (structuredRequest.draft.kind === 'multi_track') {
+                    const multiDraft = structuredRequest.draft;
+                    const canRead = pairingSession.scopes.includes('read');
+                    const snapshot = copyHostedSnapshot(pairingSession.snapshot);
+                    const isOpen = receipt.status === 'pending' || receipt.status === 'staged';
+                    const applied = canRead
+                        ? isOpen &&
+                          snapshot.revision > multiDraft.baseRevision &&
+                          multiDraft.edits.every(
+                              (edit) =>
+                                  canonicalHostedStudioSource(snapshot.tracks[edit.trackId]) ===
+                                  canonicalHostedStudioSource(edit.source),
+                          )
+                        : null;
+                    this.emit({
+                        event: 'draft_status_read',
+                        at: now,
+                        sessionId: pairingSession.sessionId,
+                        projectId: pairingSession.projectId,
+                        requestId: receipt.requestId,
+                        status: receipt.status,
+                    });
+                    return {
+                        ...receipt,
+                        kind: 'multi_track',
+                        baseRevision: multiDraft.baseRevision,
+                        edits: structuredClone(multiDraft.edits),
+                        ...(canRead ? { revision: snapshot.revision } : {}),
+                        applied,
+                    };
+                }
+                this.emit({
+                    event: 'draft_status_read',
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: pairingSession.projectId,
+                    requestId: receipt.requestId,
+                    status: receipt.status,
+                    lane: structuredRequest.draft.kind,
+                });
+                return {
+                    ...receipt,
+                    kind: structuredRequest.draft.kind,
+                    applied: null,
+                };
+            }
             return { requestId, status: null, applied: null };
         }
         if (!pairingSession.scopes.includes('draft')) {
@@ -1793,5 +2375,538 @@ export class HostedPairingService {
             commandAction: command.command.action,
         });
         return receipt;
+    }
+
+    /**
+     * Propose a structured lane draft (`arrangement`, `ssnn`, `voice`, `mixer`, or `dj`)
+     * over hosted MCP (`draft` scope). Reuses `parseHostedLaneRequest` from `hostedLanes.ts`
+     * and never returns any bearer token.
+     */
+    async mcpProposeLaneDraft(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_draft', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const unknownKeys = Object.keys(candidate).filter((k) => k !== 'lane' && k !== 'plan' && k !== 'requestId');
+        if (unknownKeys.length > 0) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        if (typeof candidate.lane !== 'string' || !(HOSTED_LANES as readonly string[]).includes(candidate.lane)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const lane = candidate.lane as HostedLane;
+        let requestId: string = randomUUID();
+        if (candidate.requestId !== undefined) {
+            const parsedId = hostedRequestIdSchema.safeParse(candidate.requestId);
+            if (!parsedId.success) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            requestId = parsedId.data;
+        }
+        const parsedLane = parseHostedLaneRequest(lane, { requestId, plan: candidate.plan });
+        if (!parsedLane.ok) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const input = parsedLane.value;
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
+            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const swept = sweepRequestExpiries(session, now);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = session.requests[input.requestId];
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind === 'multi_track' ||
+                    prior.kind !== lane ||
+                    JSON.stringify(prior.plan) !== JSON.stringify(input.plan)
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different draft.', 409),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, now),
+                });
+            }
+
+            const laneSnapshot = session.snapshot[lane];
+            if (!laneSnapshot) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        HOSTED_LANE_UNAVAILABLE_CODES[lane],
+                        `The browser is not sharing the ${lane} lane in this session.`,
+                        409,
+                    ),
+                });
+            }
+
+            if (HOSTED_LANE_HAS_BASE_REVISION[lane]) {
+                const baseRevision = (input.plan as { baseRevision: number }).baseRevision;
+                if (baseRevision !== hostedLaneSnapshotRevision(lane, laneSnapshot)) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'revision_conflict',
+                            'The browser project changed; read a fresh revision before submitting.',
+                            409,
+                        ),
+                    });
+                }
+            }
+
+            if (Object.values(session.requests).some((req) => req.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('draft_pending', 'Wait for the browser to acknowledge the pending draft.', 409),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item = {
+                kind: lane,
+                requestId: input.requestId,
+                plan: structuredClone(input.plan),
+                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+            } as HostedPendingLaneItem;
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.requests[item.requestId] = record;
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            lane,
+        });
+        return outcome.value;
+    }
+
+    /**
+     * Queue a short-lived DJ perform command (`play`, `perform_transition`, or `stop`)
+     * over hosted MCP (`perform` scope). Validated strictly via `hostedCommandRequestSchemaV12`.
+     */
+    async mcpSubmitDjCommand(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_command', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const unknownKeys = Object.keys(candidate).filter(
+            (k) => k !== 'action' && k !== 'deck' && k !== 'planRequestId' && k !== 'requestId',
+        );
+        if (unknownKeys.length > 0) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+
+        let requestId: string = randomUUID();
+        if (candidate.requestId !== undefined) {
+            const parsedId = hostedRequestIdSchema.safeParse(candidate.requestId);
+            if (!parsedId.success) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            requestId = parsedId.data;
+        }
+
+        const commandCandidate: Record<string, unknown> = {
+            type: 'dj',
+            action: candidate.action,
+            ...(candidate.deck !== undefined ? { deck: candidate.deck } : {}),
+            ...(candidate.planRequestId !== undefined ? { planRequestId: candidate.planRequestId } : {}),
+        };
+        const parsedReq = hostedCommandRequestSchemaV12.safeParse({
+            requestId,
+            command: commandCandidate,
+        });
+        if (!parsedReq.success || parsedReq.data.command.type !== 'dj') {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const command = parsedReq.data.command;
+
+        type SubmitCommandOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitCommandOutcome>(pairingSession.sessionId, (session) => {
+            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('perform')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('perform'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const swept = sweepCommandExpiries(session, now);
+            const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const commands = session.commands ?? {};
+            const existing = commands[requestId];
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectCommandReceipt(existing, now),
+                });
+            }
+
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxCommandsPerSession}-command limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: structuredClone(command),
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectCommandReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: command.action,
+        });
+        return outcome.value;
+    }
+
+    /**
+     * Propose a multi-track draft (2..5 distinct tracks at one `baseRevision`) over hosted MCP
+     * (`draft` scope). Validated via `hostedMultiTrackDraftRequestSchema` and `validateStrudelDraft`.
+     */
+    async mcpProposeMultiTrackDraft(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_draft', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const unknownKeys = Object.keys(candidate).filter(
+            (k) => k !== 'baseRevision' && k !== 'edits' && k !== 'requestId',
+        );
+        if (unknownKeys.length > 0) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+
+        let requestId: string = randomUUID();
+        if (candidate.requestId !== undefined) {
+            const parsedId = hostedRequestIdSchema.safeParse(candidate.requestId);
+            if (!parsedId.success) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            requestId = parsedId.data;
+        }
+
+        const parsed = hostedMultiTrackDraftRequestSchema.safeParse({
+            requestId,
+            baseRevision: candidate.baseRevision,
+            edits: candidate.edits,
+        });
+        if (!parsed.success) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const input = parsed.data;
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
+            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const swept = sweepRequestExpiries(session, now);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = session.requests[input.requestId];
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind !== 'multi_track' ||
+                    prior.baseRevision !== input.baseRevision ||
+                    JSON.stringify(prior.edits) !== JSON.stringify(input.edits)
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different draft.', 409),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, now),
+                });
+            }
+
+            if (input.baseRevision !== session.snapshot.revision) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'revision_conflict',
+                        'The browser project changed; read a fresh revision before submitting.',
+                        409,
+                    ),
+                });
+            }
+
+            if (input.edits.some((edit) => !validateStrudelDraft(edit.source).ok)) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('invalid_draft', 'Draft source did not pass Studio syntax and limits.', 422),
+                });
+            }
+
+            if (Object.values(session.requests).some((req) => req.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('draft_pending', 'Wait for the browser to acknowledge the pending draft.', 409),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item: HostedPendingMultiTrackDraft = {
+                kind: 'multi_track',
+                requestId: input.requestId,
+                baseRevision: input.baseRevision,
+                edits: input.edits.map((edit) => ({ trackId: edit.trackId, source: edit.source })),
+                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+            };
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.requests[item.requestId] = record;
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+        });
+        return outcome.value;
     }
 }

@@ -1,0 +1,1525 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { createDefaultSSNNState } from './src/lib/ssnn/engine';
+import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
+import {
+    createHostedPairingHttpHandler,
+    createHostedPairingNextRoute,
+    FileHostedPairingStore,
+    HOSTED_PAIRING_DEFAULTS,
+    HOSTED_PAIRING_ENABLED_ENV,
+    HOSTED_PAIRING_ORIGINS_ENV,
+    HostedPairingService,
+    migrateHostedPairingPostgres,
+    PostgresHostedPairingStore,
+    STUDIO_HOSTED_API_PREFIX,
+    type HostedApiEnvelope,
+    type HostedCommandReceipt,
+    type HostedDraftReceipt,
+    type HostedPairingAuditEvent,
+    type HostedPairingScope,
+    type HostedPairingSnapshot,
+    type HostedPairingStore,
+    type HostedRedeemResult,
+    type HostedStartPairingResult,
+    type HostedSyncResult,
+} from './src/lib/studio/hosted';
+import {
+    HOSTED_COMMAND_CANCEL_REASONS,
+    HOSTED_COMMAND_REJECT_REASONS,
+    HOSTED_LANES,
+    HOSTED_LANE_HAS_BASE_REVISION,
+    HOSTED_LANE_ROUTES,
+    HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_MULTI_TRACK_ROUTE,
+    HOSTED_V12_EXAMPLES,
+    hostedCommandReceiptSchemaV12,
+    hostedDraftReceiptSchemaV12,
+    hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
+    hostedSnapshotSchemaV12,
+    type HostedLane,
+} from './src/lib/studio/hostedLanes';
+import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
+import { voiceSnapshotSchema } from './src/lib/studio/voicePlan';
+
+const PREFIX = STUDIO_HOSTED_API_PREFIX;
+const PROD_ORIGIN = 'https://strudelai.netlify.app';
+
+const BASE_TRACKS = {
+    drums: 's("bd sd bd sd")',
+    bass: 'note("e2 e2 g2 a2").s("triangle")',
+    melody: 'note("e4 g4 b4").s("sine")',
+    voice: '',
+    fx: '',
+} as const;
+
+const SSNN_STATE = createDefaultSSNNState();
+const MIXER_STRIP = {
+    gain: 0.8,
+    muted: false,
+    solo: false,
+    fx: { lpf: 0.5, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 },
+};
+
+const ALL_LANE_SNAPSHOTS = {
+    arrangement: arrangementSnapshotSchema.parse({
+        revision: 3,
+        totalBars: 16,
+        bpm: 124,
+        timeSignature: { beats: 4, noteValue: 4 },
+        loop: { startBar: 0, endBar: 8, enabled: false },
+        lanes: [
+            {
+                id: 'main-bass',
+                name: 'Bass',
+                type: 'bass',
+                clips: [{ id: 'opening', name: 'Bass line', startBar: 0, lengthBars: 4, muted: false }],
+            },
+        ],
+        markers: [{ id: 'intro', name: 'Intro', bar: 0 }],
+    }),
+    ssnn: ssnnSnapshotSchema.parse({
+        revision: 1,
+        presetId: 1,
+        name: 'SSNN_factory',
+        engines: SSNN_STATE.activeEngines,
+        columns: SSNN_STATE.columns,
+        morph: SSNN_STATE.morph,
+        bernoulli: SSNN_STATE.bernoulli,
+        decay: SSNN_STATE.decay,
+        wetDry: SSNN_STATE.wetDry,
+        mgain: SSNN_STATE.mgain,
+    }),
+    voice: voiceSnapshotSchema.parse({
+        revision: 0,
+        presetId: 'neutral',
+        effects: { pitch: 0, speed: 1, lowCut: 60, highCut: 8000, distortion: 0, reverb: 0, delay: 0, gain: 1 },
+    }),
+    mixer: mixerSnapshotSchema.parse({
+        revision: 5,
+        bpm: 120,
+        tracks: {
+            drums: MIXER_STRIP,
+            bass: MIXER_STRIP,
+            melody: MIXER_STRIP,
+            voice: MIXER_STRIP,
+            fx: MIXER_STRIP,
+        },
+    }),
+    dj: structuredClone(HOSTED_V12_EXAMPLES.djSnapshot),
+};
+
+const BASE_SNAPSHOT: HostedPairingSnapshot = {
+    revision: 3,
+    tracks: { ...BASE_TRACKS },
+};
+
+const FULL_V12_SNAPSHOT: HostedPairingSnapshot = {
+    revision: 3,
+    tracks: { ...BASE_TRACKS },
+    ...ALL_LANE_SNAPSHOTS,
+};
+
+interface BackendHarness {
+    name: string;
+    openStore: () => HostedPairingStore;
+    cleanup: () => Promise<void>;
+}
+
+async function createFileHarness(): Promise<BackendHarness> {
+    const dir = await mkdtemp(join(tmpdir(), 'strudel-hosted-v12-'));
+    const filePath = join(dir, 'hosted-pairing-store.json');
+    return {
+        name: 'FileHostedPairingStore',
+        openStore: () => new FileHostedPairingStore({ filePath }),
+        cleanup: async () => {
+            await rm(dir, { recursive: true, force: true });
+        },
+    };
+}
+
+async function createPGliteHarness(): Promise<BackendHarness> {
+    const pg = new PGlite();
+    await migrateHostedPairingPostgres(pg);
+    return {
+        name: 'PostgresHostedPairingStore (PGlite)',
+        openStore: () => new PostgresHostedPairingStore({ sql: pg }),
+        cleanup: async () => {
+            await pg.close();
+        },
+    };
+}
+
+async function withEachBackend(run: (harness: BackendHarness) => Promise<void>): Promise<void> {
+    for (const factory of [createFileHarness, createPGliteHarness]) {
+        const harness = await factory();
+        try {
+            await run(harness);
+        } finally {
+            await harness.cleanup();
+        }
+    }
+}
+
+async function callJson<T>(
+    handler: { handleRequest(request: Request): Promise<Response> },
+    path: string,
+    init?: { method?: string; headers?: Record<string, string>; body?: unknown },
+): Promise<{ status: number; payload: HostedApiEnvelope<T>; text: string }> {
+    const hasBody = init?.body !== undefined;
+    const response = await handler.handleRequest(
+        new Request(`${PROD_ORIGIN}${PREFIX}${path}`, {
+            method: init?.method ?? (hasBody ? 'POST' : 'GET'),
+            headers: {
+                ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+                ...init?.headers,
+            },
+            ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
+        }),
+    );
+    const text = await response.text();
+    return {
+        status: response.status,
+        payload: JSON.parse(text) as HostedApiEnvelope<T>,
+        text,
+    };
+}
+
+function makeServer(
+    harness: BackendHarness,
+    options: {
+        now: () => number;
+        onEvent?: (event: HostedPairingAuditEvent) => void;
+        commandTtlMs?: number;
+        performCommandTtlMs?: number;
+    },
+) {
+    const store = harness.openStore();
+    const service = new HostedPairingService({
+        store,
+        now: options.now,
+        onEvent: options.onEvent,
+        commandTtlMs: options.commandTtlMs,
+        performCommandTtlMs: options.performCommandTtlMs,
+    });
+    const handler = createHostedPairingHttpHandler(service, {
+        allowedOrigins: [PROD_ORIGIN],
+    });
+    return { store, service, handler };
+}
+
+async function pairSession(
+    handler: { handleRequest(request: Request): Promise<Response> },
+    scopes: HostedPairingScope[],
+    snapshot: HostedPairingSnapshot,
+) {
+    const start = await callJson<HostedStartPairingResult>(handler, '/pair/start', {
+        headers: { Origin: PROD_ORIGIN },
+        body: { scopes, snapshot },
+    });
+    assert.equal(start.status, 200, `pair/start failed: ${start.text}`);
+    assert.ok(start.payload.ok);
+
+    const redeem = await callJson<HostedRedeemResult>(handler, '/pair/redeem', {
+        body: { code: start.payload.result.code },
+    });
+    assert.equal(redeem.status, 200, `pair/redeem failed: ${redeem.text}`);
+    assert.ok(redeem.payload.ok);
+
+    return {
+        sessionId: start.payload.result.sessionId,
+        ownerToken: start.payload.result.ownerToken,
+        clientToken: redeem.payload.result.token,
+        ownerHeaders: {
+            Origin: PROD_ORIGIN,
+            Authorization: `Bearer ${start.payload.result.ownerToken}`,
+        },
+        ideHeaders: {
+            Authorization: `Bearer ${redeem.payload.result.token}`,
+        },
+    };
+}
+
+test('v1.2 all five lanes end-to-end: project read, draft submit, single-pending, dedup across restart, sync delivery and staged ack', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_000_000_000;
+        const events: HostedPairingAuditEvent[] = [];
+        let server = makeServer(harness, { now: () => now, onEvent: (e) => events.push(e) });
+
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        // GET /project returns all shared lane snapshots matching v1.2 contract.
+        const proj = await callJson<HostedPairingSnapshot>(server.handler, `/sessions/${sessionId}/project`, {
+            headers: ideHeaders,
+        });
+        assert.equal(proj.status, 200, `${harness.name}: project status`);
+        assert.ok(proj.payload.ok);
+        assert.deepEqual(hostedSnapshotSchemaV12.parse(proj.payload.result), FULL_V12_SNAPSHOT);
+
+        for (const lane of HOSTED_LANES) {
+            const route = HOSTED_LANE_ROUTES[lane];
+            const body = HOSTED_V12_EXAMPLES.laneRequests[lane];
+
+            const submit = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/${route}`,
+                { headers: ideHeaders, body },
+            );
+            assert.equal(submit.status, 200, `${harness.name} ${lane}: submit`);
+            assert.ok(submit.payload.ok);
+            assert.equal(submit.payload.result.status, 'pending');
+            hostedDraftReceiptSchemaV12.parse(submit.payload.result);
+
+            // Single-pending across every kind: track draft blocked while a lane draft is pending.
+            const blockedTrack = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/drafts`,
+                {
+                    headers: ideHeaders,
+                    body: {
+                        requestId: `blocked-track-${lane}`,
+                        trackId: 'bass',
+                        baseRevision: 3,
+                        source: 'note("e2 g2").s("triangle")',
+                    },
+                },
+            );
+            assert.equal(blockedTrack.status, 409);
+            assert.equal(blockedTrack.payload.ok, false);
+            assert.equal(blockedTrack.payload.error.code, 'draft_pending');
+
+            // Simulated server restart: identical retry deduplicates cleanly.
+            server = makeServer(harness, { now: () => now, onEvent: (e) => events.push(e) });
+            const retry = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/${route}`,
+                { headers: ideHeaders, body },
+            );
+            assert.equal(retry.status, 200, `${harness.name} ${lane}: retry after restart`);
+            assert.deepEqual(retry.payload, submit.payload);
+
+            // Same requestId on track draft endpoint or another lane returns 409 request_conflict.
+            const crossKindConflict = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/drafts`,
+                {
+                    headers: ideHeaders,
+                    body: {
+                        requestId: body.requestId,
+                        trackId: 'bass',
+                        baseRevision: 3,
+                        source: 'note("e2 g2").s("triangle")',
+                    },
+                },
+            );
+            assert.equal(crossKindConflict.status, 409);
+            assert.equal(crossKindConflict.payload.ok, false);
+            assert.equal(crossKindConflict.payload.error.code, 'request_conflict');
+
+            const otherLane: HostedLane = lane === 'dj' ? 'mixer' : 'dj';
+            const crossLaneConflict = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/${HOSTED_LANE_ROUTES[otherLane]}`,
+                {
+                    headers: ideHeaders,
+                    body: {
+                        requestId: body.requestId,
+                        plan: HOSTED_V12_EXAMPLES.laneRequests[otherLane].plan,
+                    },
+                },
+            );
+            assert.equal(crossLaneConflict.status, 409);
+            assert.equal(crossLaneConflict.payload.ok, false);
+            assert.equal(crossLaneConflict.payload.error.code, 'request_conflict');
+
+            // Browser sync delivers the pending lane item matching hostedPendingLaneItemSchema.
+            now += 1_000;
+            const syncDeliver = await callJson<HostedSyncResult>(
+                server.handler,
+                `/owner/${sessionId}/sync`,
+                { headers: ownerHeaders, body: { snapshot: FULL_V12_SNAPSHOT } },
+            );
+            assert.equal(syncDeliver.status, 200);
+            assert.ok(syncDeliver.payload.ok);
+            assert.ok(syncDeliver.payload.result.pending);
+            const pendingItem = hostedPendingLaneItemSchema.parse(syncDeliver.payload.result.pending);
+            assert.equal(pendingItem.kind, lane);
+            assert.equal(pendingItem.requestId, body.requestId);
+            assert.deepEqual(pendingItem.plan, body.plan);
+
+            // Browser acknowledges staged (received for review, not applied).
+            now += 500;
+            const syncAck = await callJson<HostedSyncResult>(
+                server.handler,
+                `/owner/${sessionId}/sync`,
+                {
+                    headers: ownerHeaders,
+                    body: {
+                        snapshot: FULL_V12_SNAPSHOT,
+                        ack: { requestId: body.requestId, status: 'staged' },
+                    },
+                },
+            );
+            assert.equal(syncAck.status, 200);
+            assert.deepEqual(syncAck.payload, { ok: true, result: { paired: true, pending: null } });
+
+            const receipt = await callJson<HostedDraftReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/requests/${body.requestId}`,
+                { headers: ideHeaders },
+            );
+            assert.equal(receipt.status, 200);
+            assert.ok(receipt.payload.ok);
+            assert.equal(receipt.payload.result.status, 'staged');
+            hostedDraftReceiptSchemaV12.parse(receipt.payload.result);
+        }
+
+        // Confirm audit trail recorded lane submissions with zero token leaks.
+        for (const lane of HOSTED_LANES) {
+            assert.ok(
+                events.some((e) => e.event === 'draft_submitted' && e.lane === lane),
+                `${harness.name}: audit event for ${lane}`,
+            );
+        }
+    });
+});
+
+test('v1.2 optional lane sharing, unavailable 409 codes, monotonic lane revisions and auto-reject on stale/unshared sync', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_001_000_000;
+        const { handler } = makeServer(harness, { now: () => now });
+
+        // 1. Unshared lanes are omitted from GET /project and return 409 <lane>_unavailable.
+        const unshared = await pairSession(handler, ['read', 'draft'], BASE_SNAPSHOT);
+        const projEmpty = await callJson<HostedPairingSnapshot>(
+            handler,
+            `/sessions/${unshared.sessionId}/project`,
+            { headers: unshared.ideHeaders },
+        );
+        assert.equal(projEmpty.status, 200);
+        assert.ok(projEmpty.payload.ok);
+        for (const lane of HOSTED_LANES) {
+            assert.equal(lane in projEmpty.payload.result, false, `${harness.name}: ${lane} must be omitted when unshared`);
+            const res = await callJson<HostedDraftReceipt>(
+                handler,
+                `/sessions/${unshared.sessionId}/${HOSTED_LANE_ROUTES[lane]}`,
+                { headers: unshared.ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests[lane] },
+            );
+            assert.equal(res.status, 409);
+            assert.equal(res.payload.ok, false);
+            assert.equal(res.payload.error.code, HOSTED_LANE_UNAVAILABLE_CODES[lane]);
+        }
+
+        // 2. Monotonic lane revision floor (including dj.djRevision and across unshare -> reshare).
+        const shared = await pairSession(handler, ['read', 'draft'], FULL_V12_SNAPSHOT);
+
+        // Stale baseRevision on the four revisioned lanes -> 409 revision_conflict.
+        for (const lane of ['arrangement', 'ssnn', 'voice', 'mixer'] as const) {
+            assert.equal(HOSTED_LANE_HAS_BASE_REVISION[lane], true);
+            const ex = HOSTED_V12_EXAMPLES.laneRequests[lane];
+            const stale = await callJson<HostedDraftReceipt>(
+                handler,
+                `/sessions/${shared.sessionId}/${HOSTED_LANE_ROUTES[lane]}`,
+                {
+                    headers: shared.ideHeaders,
+                    body: {
+                        requestId: `stale-${lane}`,
+                        plan: { ...ex.plan, baseRevision: ex.plan.baseRevision + 1 },
+                    },
+                },
+            );
+            assert.equal(stale.status, 409, `${harness.name} ${lane}: stale baseRevision`);
+            assert.equal(stale.payload.ok, false);
+            assert.equal(stale.payload.error.code, 'revision_conflict');
+        }
+
+        // Same djRevision with mutated DJ state -> 409 revision_conflict.
+        now += 1_000;
+        const mutatedSameRev = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: {
+                    snapshot: {
+                        ...FULL_V12_SNAPSHOT,
+                        dj: { ...ALL_LANE_SNAPSHOTS.dj, crossfader: 0.5 },
+                    },
+                },
+            },
+        );
+        assert.equal(mutatedSameRev.status, 409);
+        assert.equal(mutatedSameRev.payload.ok, false);
+        assert.equal(mutatedSameRev.payload.error.code, 'revision_conflict');
+
+        // Unshare DJ in one sync, then try to re-share at an older djRevision -> 409 revision_conflict.
+        now += 1_000;
+        const snapshotWithoutDj: HostedPairingSnapshot = {
+            revision: 3,
+            tracks: { ...BASE_TRACKS },
+            arrangement: ALL_LANE_SNAPSHOTS.arrangement,
+            ssnn: ALL_LANE_SNAPSHOTS.ssnn,
+            voice: ALL_LANE_SNAPSHOTS.voice,
+            mixer: ALL_LANE_SNAPSHOTS.mixer,
+        };
+        const unshareDjSync = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            { headers: shared.ownerHeaders, body: { snapshot: snapshotWithoutDj } },
+        );
+        assert.equal(unshareDjSync.status, 200);
+
+        now += 1_000;
+        const regressedDjSync = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: {
+                    snapshot: {
+                        ...snapshotWithoutDj,
+                        dj: { ...ALL_LANE_SNAPSHOTS.dj, djRevision: 3 },
+                    },
+                },
+            },
+        );
+        assert.equal(regressedDjSync.status, 409);
+        assert.equal(regressedDjSync.payload.ok, false);
+        assert.equal(regressedDjSync.payload.error.code, 'revision_conflict');
+
+        // Re-sharing DJ at higher djRevision succeeds.
+        now += 1_000;
+        const djRev5 = { ...ALL_LANE_SNAPSHOTS.dj, djRevision: 5, crossfader: 0.25 };
+        const reshareDjSync = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: { snapshot: { ...snapshotWithoutDj, dj: djRev5 } },
+            },
+        );
+        assert.equal(reshareDjSync.status, 200);
+
+        // 3. Pending revisioned lane plan auto-rejects when its lane revision advances before delivery.
+        const submitMixer = await callJson<HostedDraftReceipt>(
+            handler,
+            `/sessions/${shared.sessionId}/${HOSTED_LANE_ROUTES.mixer}`,
+            { headers: shared.ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.mixer },
+        );
+        assert.equal(submitMixer.status, 200);
+
+        now += 1_000;
+        const mixerRev6 = { ...ALL_LANE_SNAPSHOTS.mixer, revision: 6, bpm: 126 };
+        const staleSync = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: { snapshot: { ...snapshotWithoutDj, mixer: mixerRev6, dj: djRev5 } },
+            },
+        );
+        assert.equal(staleSync.status, 200);
+        assert.ok(staleSync.payload.ok);
+        assert.equal(staleSync.payload.result.pending, null);
+
+        const mixerStatus = await callJson<HostedDraftReceipt>(
+            handler,
+            `/sessions/${shared.sessionId}/requests/${HOSTED_V12_EXAMPLES.laneRequests.mixer.requestId}`,
+            { headers: shared.ideHeaders },
+        );
+        assert.equal(mixerStatus.status, 200);
+        assert.ok(mixerStatus.payload.ok);
+        assert.equal(mixerStatus.payload.result.status, 'rejected');
+
+        // 4. Pending DJ plan does NOT auto-reject when djRevision moves (no baseRevision),
+        //    but DOES auto-reject if DJ is unshared before delivery.
+        const submitDj1 = await callJson<HostedDraftReceipt>(
+            handler,
+            `/sessions/${shared.sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            { headers: shared.ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.dj },
+        );
+        assert.equal(submitDj1.status, 200);
+
+        now += 1_000;
+        const djRev6 = { ...djRev5, djRevision: 6, crossfader: 0.4 };
+        const djDelivered = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: { snapshot: { ...snapshotWithoutDj, mixer: mixerRev6, dj: djRev6 } },
+            },
+        );
+        assert.equal(djDelivered.status, 200);
+        assert.ok(djDelivered.payload.ok);
+        assert.ok(djDelivered.payload.result.pending && 'kind' in djDelivered.payload.result.pending);
+        assert.equal(djDelivered.payload.result.pending.kind, 'dj');
+
+        // Ack dj-set-1, enqueue a second DJ plan, then unshare DJ before delivery -> auto-rejected.
+        now += 500;
+        await callJson<HostedSyncResult>(handler, `/owner/${shared.sessionId}/sync`, {
+            headers: shared.ownerHeaders,
+            body: {
+                snapshot: { ...snapshotWithoutDj, mixer: mixerRev6, dj: djRev6 },
+                ack: { requestId: 'dj-set-1', status: 'staged' },
+            },
+        });
+        const submitDj2 = await callJson<HostedDraftReceipt>(
+            handler,
+            `/sessions/${shared.sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            {
+                headers: shared.ideHeaders,
+                body: { ...HOSTED_V12_EXAMPLES.laneRequests.dj, requestId: 'dj-set-unshared' },
+            },
+        );
+        assert.equal(submitDj2.status, 200);
+
+        now += 500;
+        const unsharedDelivery = await callJson<HostedSyncResult>(
+            handler,
+            `/owner/${shared.sessionId}/sync`,
+            {
+                headers: shared.ownerHeaders,
+                body: { snapshot: { ...snapshotWithoutDj, mixer: mixerRev6 } },
+            },
+        );
+        assert.equal(unsharedDelivery.status, 200);
+        assert.ok(unsharedDelivery.payload.ok);
+        assert.equal(unsharedDelivery.payload.result.pending, null);
+
+        const dj2Status = await callJson<HostedDraftReceipt>(
+            handler,
+            `/sessions/${shared.sessionId}/requests/dj-set-unshared`,
+            { headers: shared.ideHeaders },
+        );
+        assert.equal(dj2Status.status, 200);
+        assert.ok(dj2Status.payload.ok);
+        assert.equal(dj2Status.payload.result.status, 'rejected');
+    });
+});
+
+test('v1.2 draft diagnostics persist on rejected acks across restarts and reject invalid ack diagnostics', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_002_000_000;
+        let server = makeServer(harness, { now: () => now });
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft'],
+            BASE_SNAPSHOT,
+        );
+
+        const submit = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/drafts`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: 'diag-track-1',
+                    trackId: 'bass',
+                    baseRevision: 3,
+                    source: 'note("e2 g2").s("triangle")',
+                },
+            },
+        );
+        assert.equal(submit.status, 200);
+
+        now += 500;
+        const deliver = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: BASE_SNAPSHOT },
+        });
+        assert.equal(deliver.status, 200);
+        assert.ok(deliver.payload.ok && deliver.payload.result.pending);
+
+        // Staged ack with diagnostics -> 400 invalid_input.
+        const badStaged = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: BASE_SNAPSHOT,
+                ack: {
+                    requestId: 'diag-track-1',
+                    status: 'staged',
+                    diagnostics: [{ line: 1, column: 1, message: 'not allowed on staged' }],
+                },
+            },
+        });
+        assert.equal(badStaged.status, 400);
+        assert.equal(badStaged.payload.ok, false);
+        assert.equal(badStaged.payload.error.code, 'invalid_input');
+
+        // Rejected ack with valid diagnostics persists cleanly.
+        const diagnostics = [
+            { line: 1, column: 7, message: 'Unknown function fetch.' },
+            { line: 2, column: 1, message: 'Expected closing parenthesis.' },
+        ];
+        now += 500;
+        const rejectAck = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: BASE_SNAPSHOT,
+                ack: {
+                    requestId: 'diag-track-1',
+                    status: 'rejected',
+                    reason: 'invalid_draft',
+                    diagnostics,
+                },
+            },
+        });
+        assert.equal(rejectAck.status, 200);
+
+        // Reopen store (restart) and confirm diagnostics survive in GET /requests/{id}.
+        server = makeServer(harness, { now: () => now });
+        const receipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/diag-track-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(receipt.status, 200);
+        assert.ok(receipt.payload.ok);
+        const parsedReceipt = hostedDraftReceiptSchemaV12.parse(receipt.payload.result);
+        assert.equal(parsedReceipt.status, 'rejected');
+        assert.equal(parsedReceipt.reason, 'invalid_draft');
+        assert.deepEqual(parsedReceipt.diagnostics, diagnostics);
+    });
+});
+
+test('v1.2 DJ commands, scopes, dedup/conflict, rejection reasons and commandUpdate lifecycle', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_003_000_000;
+        const events: HostedPairingAuditEvent[] = [];
+        let server = makeServer(harness, { now: () => now, onEvent: (e) => events.push(e) });
+
+        // Scope isolation: draft-only cannot submit DJ commands; perform-only cannot submit lane drafts.
+        const draftOnly = await pairSession(server.handler, ['read', 'draft'], FULL_V12_SNAPSHOT);
+        const forbiddenCmd = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${draftOnly.sessionId}/commands`,
+            {
+                headers: draftOnly.ideHeaders,
+                body: { requestId: 'no-perm-1', command: { type: 'dj', action: 'stop' } },
+            },
+        );
+        assert.equal(forbiddenCmd.status, 403);
+        assert.equal(forbiddenCmd.payload.ok, false);
+        assert.equal(forbiddenCmd.payload.error.code, 'insufficient_scope');
+
+        // commandUpdate on a session without perform scope -> 409 invalid_ack.
+        const forbiddenUpdate = await callJson<HostedSyncResult>(
+            server.handler,
+            `/owner/${draftOnly.sessionId}/sync`,
+            {
+                headers: draftOnly.ownerHeaders,
+                body: {
+                    snapshot: FULL_V12_SNAPSHOT,
+                    commandUpdate: { requestId: 'no-perm-1', status: 'completed' },
+                },
+            },
+        );
+        assert.equal(forbiddenUpdate.status, 409);
+        assert.equal(forbiddenUpdate.payload.ok, false);
+        assert.equal(forbiddenUpdate.payload.error.code, 'invalid_ack');
+
+        const performOnly = await pairSession(server.handler, ['read', 'perform'], FULL_V12_SNAPSHOT);
+        const forbiddenLane = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${performOnly.sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            { headers: performOnly.ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.dj },
+        );
+        assert.equal(forbiddenLane.status, 403);
+        assert.equal(forbiddenLane.payload.ok, false);
+        assert.equal(forbiddenLane.payload.error.code, 'insufficient_scope');
+
+        // Full session with read + draft + perform.
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft', 'perform'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        // 1. DJ play command: enqueue, dedup across restart, conflict check, deliver, schedule, reject commandUpdate.
+        const playBody = { requestId: 'dj-play-1', command: { type: 'dj', action: 'play', deck: 'A' } };
+        const playRes = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            { headers: ideHeaders, body: playBody },
+        );
+        assert.equal(playRes.status, 200);
+        assert.ok(playRes.payload.ok);
+        assert.equal(playRes.payload.result.status, 'pending');
+
+        // Restart and deduplicate identical DJ command.
+        server = makeServer(harness, { now: () => now, onEvent: (e) => events.push(e) });
+        const playRetry = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            { headers: ideHeaders, body: playBody },
+        );
+        assert.equal(playRetry.status, 200);
+        assert.deepEqual(playRetry.payload, playRes.payload);
+
+        // Same requestId with different deck -> 409 request_conflict.
+        const playConflict = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            {
+                headers: ideHeaders,
+                body: { requestId: 'dj-play-1', command: { type: 'dj', action: 'play', deck: 'B' } },
+            },
+        );
+        assert.equal(playConflict.status, 409);
+        assert.equal(playConflict.payload.ok, false);
+        assert.equal(playConflict.payload.error.code, 'request_conflict');
+
+        now += 500;
+        const deliverPlay = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(deliverPlay.status, 200);
+        assert.ok(deliverPlay.payload.ok);
+        assert.deepEqual(deliverPlay.payload.result.command?.command, { type: 'dj', action: 'play', deck: 'A' });
+        assert.ok((deliverPlay.payload.result.command?.ttlMs ?? 0) > 0);
+
+        now += 500;
+        const schedPlay = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandAck: { requestId: 'dj-play-1', status: 'scheduled' },
+            },
+        });
+        assert.equal(schedPlay.status, 200);
+        assert.ok(schedPlay.payload.ok);
+        assert.deepEqual(schedPlay.payload.result.commandAckResult, { requestId: 'dj-play-1', accepted: true });
+
+        // commandUpdate on dj.play (does not expect update) -> 409 invalid_ack.
+        const invalidPlayUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-play-1', status: 'completed' },
+            },
+        });
+        assert.equal(invalidPlayUpdate.status, 409);
+        assert.equal(invalidPlayUpdate.payload.ok, false);
+        assert.equal(invalidPlayUpdate.payload.error.code, 'invalid_ack');
+
+        // 2. DJ stop command: verify delivery and rejection of commandUpdate.
+        const stopRes = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            { headers: ideHeaders, body: { requestId: 'dj-stop-1', command: { type: 'dj', action: 'stop' } } },
+        );
+        assert.equal(stopRes.status, 200);
+        now += 500;
+        const deliverStop = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(deliverStop.status, 200);
+        assert.ok(deliverStop.payload.ok);
+        assert.deepEqual(deliverStop.payload.result.command?.command, { type: 'dj', action: 'stop' });
+
+        now += 500;
+        await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandAck: { requestId: 'dj-stop-1', status: 'scheduled' },
+            },
+        });
+        const invalidStopUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-stop-1', status: 'completed' },
+            },
+        });
+        assert.equal(invalidStopUpdate.status, 409);
+
+        // 3. DJ perform_transition -> completed + idempotent retry + reject conflicting terminal change.
+        const fade1 = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: 'dj-fade-1',
+                    command: { type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' },
+                },
+            },
+        );
+        assert.equal(fade1.status, 200);
+
+        // commandUpdate BEFORE delivery -> 409 invalid_ack.
+        const preDeliveryUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
+            },
+        });
+        assert.equal(preDeliveryUpdate.status, 409);
+        assert.equal(preDeliveryUpdate.payload.ok, false);
+        assert.equal(preDeliveryUpdate.payload.error.code, 'invalid_ack');
+
+        // Deliver perform_transition.
+        now += 500;
+        const deliverFade1 = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(deliverFade1.status, 200);
+        assert.ok(deliverFade1.payload.ok);
+        assert.deepEqual(deliverFade1.payload.result.command?.command, {
+            type: 'dj',
+            action: 'perform_transition',
+            planRequestId: 'dj-set-1',
+        });
+
+        // commandUpdate while delivered but still pending (not yet scheduled) -> 409 invalid_ack.
+        const preScheduleUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
+            },
+        });
+        assert.equal(preScheduleUpdate.status, 409);
+
+        // Schedule perform_transition.
+        now += 500;
+        const schedFade1 = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandAck: { requestId: 'dj-fade-1', status: 'scheduled' },
+            },
+        });
+        assert.equal(schedFade1.status, 200);
+        assert.ok(schedFade1.payload.ok);
+        assert.deepEqual(schedFade1.payload.result.commandAckResult, { requestId: 'dj-fade-1', accepted: true });
+
+        // Browser completes perform_transition later (even after performCommandTtlMs elapsed!).
+        now += HOSTED_PAIRING_DEFAULTS.performCommandTtlMs + 3_000;
+        const completeFade1 = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
+            },
+        });
+        assert.equal(completeFade1.status, 200, `${harness.name}: completed commandUpdate`);
+        assert.ok(completeFade1.payload.ok);
+
+        const fade1Status = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands/dj-fade-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(fade1Status.status, 200);
+        assert.ok(fade1Status.payload.ok);
+        assert.equal(hostedCommandReceiptSchemaV12.parse(fade1Status.payload.result).status, 'completed');
+        assert.equal(fade1Status.payload.result.reason, undefined);
+
+        // Idempotent replay of completed succeeds, whereas flipping to cancelled fails with 409 invalid_ack.
+        const replayComplete = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-fade-1', status: 'completed' },
+            },
+        });
+        assert.equal(replayComplete.status, 200);
+
+        const flipToCancelled = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-fade-1', status: 'cancelled', reason: 'stopped' },
+            },
+        });
+        assert.equal(flipToCancelled.status, 409);
+        assert.equal(flipToCancelled.payload.ok, false);
+        assert.equal(flipToCancelled.payload.error.code, 'invalid_ack');
+
+        // 4. All three cancel reasons (`manual_override`, `stopped`, `revoked`) on scheduled perform_transition.
+        for (const cancelReason of HOSTED_COMMAND_CANCEL_REASONS) {
+            const reqId = `dj-cancel-${cancelReason}`;
+            const sub = await callJson<HostedCommandReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/commands`,
+                {
+                    headers: ideHeaders,
+                    body: {
+                        requestId: reqId,
+                        command: { type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' },
+                    },
+                },
+            );
+            assert.equal(sub.status, 200);
+            now += 500;
+            await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: { snapshot: FULL_V12_SNAPSHOT },
+            });
+            now += 500;
+            const ack = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: { snapshot: FULL_V12_SNAPSHOT, commandAck: { requestId: reqId, status: 'scheduled' } },
+            });
+            assert.equal(ack.status, 200);
+            now += 500;
+            const cancel = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: {
+                    snapshot: FULL_V12_SNAPSHOT,
+                    commandUpdate: { requestId: reqId, status: 'cancelled', reason: cancelReason },
+                },
+            });
+            assert.equal(cancel.status, 200, `${harness.name}: cancel ${cancelReason}`);
+            const check = await callJson<HostedCommandReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/commands/${reqId}`,
+                { headers: ideHeaders },
+            );
+            assert.equal(check.status, 200);
+            assert.ok(check.payload.ok);
+            const parsed = hostedCommandReceiptSchemaV12.parse(check.payload.result);
+            assert.equal(parsed.status, 'cancelled');
+            assert.equal(parsed.reason, cancelReason);
+        }
+
+        // 5. All v1.2 command rejection reasons accepted on commandAck, and rejected command rejects commandUpdate.
+        for (const rejectReason of HOSTED_COMMAND_REJECT_REASONS) {
+            const reqId = `dj-rej-${rejectReason}`;
+            await callJson<HostedCommandReceipt>(server.handler, `/sessions/${sessionId}/commands`, {
+                headers: ideHeaders,
+                body: {
+                    requestId: reqId,
+                    command: { type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' },
+                },
+            });
+            now += 500;
+            await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: { snapshot: FULL_V12_SNAPSHOT },
+            });
+            now += 500;
+            const rejAck = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: {
+                    snapshot: FULL_V12_SNAPSHOT,
+                    commandAck: { requestId: reqId, status: 'rejected', reason: rejectReason },
+                },
+            });
+            assert.equal(rejAck.status, 200, `${harness.name}: reject ${rejectReason}`);
+            assert.ok(rejAck.payload.ok);
+            assert.deepEqual(rejAck.payload.result.commandAckResult, { requestId: reqId, accepted: true });
+
+            const receipt = await callJson<HostedCommandReceipt>(
+                server.handler,
+                `/sessions/${sessionId}/commands/${reqId}`,
+                { headers: ideHeaders },
+            );
+            assert.equal(receipt.status, 200);
+            assert.ok(receipt.payload.ok);
+            assert.equal(receipt.payload.result.status, 'rejected');
+            assert.equal(receipt.payload.result.reason, rejectReason);
+
+            const badUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: {
+                    snapshot: FULL_V12_SNAPSHOT,
+                    commandUpdate: { requestId: reqId, status: 'completed' },
+                },
+            });
+            assert.equal(badUpdate.status, 409);
+            assert.equal(badUpdate.payload.ok, false);
+            assert.equal(badUpdate.payload.error.code, 'invalid_ack');
+        }
+
+        assert.ok(
+            events.some((e) => e.event === 'command_updated' && e.status === 'completed' && e.commandAction === 'perform_transition'),
+            `${harness.name}: command_updated audit emitted`,
+        );
+    });
+});
+
+test('v1.2 expiry and revocation drop queued lane plans and DJ commands cleanly from storage', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_004_000_000;
+        const ttlOpts = { commandTtlMs: 15_000, performCommandTtlMs: 10_000 };
+        let server = makeServer(harness, { now: () => now, ...ttlOpts });
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft', 'perform'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        // Enqueue a DJ lane draft and a DJ perform_transition, then advance past expiry within browser lease.
+        const djDraft = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            { headers: ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.dj },
+        );
+        assert.equal(djDraft.status, 200);
+
+        const djCmd = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: 'dj-exp-1',
+                    command: { type: 'dj', action: 'perform_transition', planRequestId: 'dj-set-1' },
+                },
+            },
+        );
+        assert.equal(djCmd.status, 200);
+
+        // Advance past both draft and perform command TTLs while remaining inside the 30s browser lease.
+        now += 16_000;
+        const syncAfterExpiry = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(syncAfterExpiry.status, 200);
+        assert.ok(syncAfterExpiry.payload.ok);
+        assert.equal(syncAfterExpiry.payload.result.pending, null);
+        assert.equal(syncAfterExpiry.payload.result.command, null);
+
+        const expiredDraft = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/${HOSTED_V12_EXAMPLES.laneRequests.dj.requestId}`,
+            { headers: ideHeaders },
+        );
+        assert.equal(expiredDraft.status, 200);
+        assert.ok(expiredDraft.payload.ok && expiredDraft.payload.result.status === 'expired');
+
+        const expiredCmd = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands/dj-exp-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(expiredCmd.status, 200);
+        assert.ok(expiredCmd.payload.ok && expiredCmd.payload.result.status === 'expired');
+
+        // Late commandAck returns accepted: false, and commandUpdate returns 409 invalid_ack.
+        const lateAck = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandAck: { requestId: 'dj-exp-1', status: 'scheduled' },
+            },
+        });
+        assert.equal(lateAck.status, 200);
+        assert.ok(lateAck.payload.ok);
+        assert.deepEqual(lateAck.payload.result.commandAckResult, { requestId: 'dj-exp-1', accepted: false });
+
+        const lateUpdate = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                commandUpdate: { requestId: 'dj-exp-1', status: 'completed' },
+            },
+        });
+        assert.equal(lateUpdate.status, 409);
+
+        // Enqueue fresh lane plan + fresh DJ command, then revoke session.
+        const freshPlan = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.arrangement}`,
+            { headers: ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.arrangement },
+        );
+        assert.equal(freshPlan.status, 200);
+        const freshCmd = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands`,
+            {
+                headers: ideHeaders,
+                body: { requestId: 'dj-rev-1', command: { type: 'dj', action: 'play', deck: 'B' } },
+            },
+        );
+        assert.equal(freshCmd.status, 200);
+
+        const revoke = await callJson<{ revoked: true }>(server.handler, `/owner/${sessionId}/revoke`, {
+            headers: ownerHeaders,
+            body: {},
+        });
+        assert.equal(revoke.status, 200);
+        assert.ok(revoke.payload.ok && revoke.payload.result.revoked === true);
+
+        // After restart, nothing survives in storage and both IDE and owner get 401 unauthorized.
+        server = makeServer(harness, { now: () => now });
+        assert.equal(await server.store.getSession(sessionId), null, `${harness.name}: revoked session removed`);
+
+        const afterRevokeSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(afterRevokeSync.status, 401);
+
+        const afterRevokeLane = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.arrangement}`,
+            { headers: ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.arrangement },
+        );
+        assert.equal(afterRevokeLane.status, 401);
+
+        const afterRevokeCmd = await callJson<HostedCommandReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/commands/dj-rev-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(afterRevokeCmd.status, 401);
+    });
+});
+
+test('v1.2 HTTP endpoints reject every HOSTED_V12_EXAMPLES.invalid wire payload with 400 invalid_input', async () => {
+    await withEachBackend(async (harness) => {
+        const now = 1_760_005_000_000;
+        const { handler } = makeServer(harness, { now: () => now });
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            handler,
+            ['read', 'draft', 'perform'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        for (const example of HOSTED_V12_EXAMPLES.invalid) {
+            const name = example.name;
+            let res: { status: number; payload: HostedApiEnvelope<unknown> };
+            if (name.includes('DJ snapshot') || name.includes('deck carrying') || name.includes('crossfader')) {
+                res = await callJson(handler, `/owner/${sessionId}/sync`, {
+                    headers: ownerHeaders,
+                    body: { snapshot: { ...BASE_SNAPSHOT, dj: example.value } },
+                });
+            } else if (name.includes('DJ plan')) {
+                res = await callJson(handler, `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.dj}`, {
+                    headers: ideHeaders,
+                    body: example.value,
+                });
+            } else if (name.includes('lane request')) {
+                res = await callJson(handler, `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.mixer}`, {
+                    headers: ideHeaders,
+                    body: example.value,
+                });
+            } else if (name.includes('seek') || name.includes('perform_transition') || name.includes('third deck')) {
+                res = await callJson(handler, `/sessions/${sessionId}/commands`, {
+                    headers: ideHeaders,
+                    body: example.value,
+                });
+            } else if (name.includes('cancelled') || name.includes('completed') || name.includes('update with')) {
+                res = await callJson(handler, `/owner/${sessionId}/sync`, {
+                    headers: ownerHeaders,
+                    body: { snapshot: FULL_V12_SNAPSHOT, commandUpdate: example.value },
+                });
+            } else if (
+                name.includes('multi-track draft') ||
+                name.includes('same track twice') ||
+                name.includes('an unknown track') ||
+                name.includes('4096 characters')
+            ) {
+                res = await callJson(handler, `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`, {
+                    headers: ideHeaders,
+                    body: example.value,
+                });
+            } else if (name.includes('rejection')) {
+                res = await callJson(handler, `/owner/${sessionId}/sync`, {
+                    headers: ownerHeaders,
+                    body: { snapshot: FULL_V12_SNAPSHOT, commandAck: example.value },
+                });
+            } else {
+                res = await callJson(handler, `/owner/${sessionId}/sync`, {
+                    headers: ownerHeaders,
+                    body: { snapshot: FULL_V12_SNAPSHOT, ack: example.value },
+                });
+            }
+            assert.equal(res.status, 400, `${harness.name}: "${name}" must return 400`);
+            assert.equal(res.payload.ok, false, `${harness.name}: "${name}" must fail`);
+            assert.equal(res.payload.error.code, 'invalid_input', `${harness.name}: "${name}" error code`);
+        }
+    });
+});
+
+test('v1.2 multi-track-drafts (A3): validation, single-pending, dedup/conflict across restart, kind multi_track delivery, trackId diagnostics, auto-reject and expiry/revocation', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_006_000_000;
+        let server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+
+        // Scope check: read-only session cannot post multi-track-drafts (403 insufficient_scope).
+        const readOnly = await pairSession(server.handler, ['read'], BASE_SNAPSHOT);
+        const denied = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${readOnly.sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: readOnly.ideHeaders,
+                body: { ...HOSTED_V12_EXAMPLES.multiTrackRequest, baseRevision: 3 },
+            },
+        );
+        assert.equal(denied.status, 403);
+        assert.equal(denied.payload.ok, false);
+        assert.equal(denied.payload.error.code, 'insufficient_scope');
+
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        // Stale baseRevision -> 409 revision_conflict.
+        const stale = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...HOSTED_V12_EXAMPLES.multiTrackRequest, requestId: 'multi-stale', baseRevision: 2 },
+            },
+        );
+        assert.equal(stale.status, 409);
+        assert.equal(stale.payload.ok, false);
+        assert.equal(stale.payload.error.code, 'revision_conflict');
+
+        // Any single invalid Strudel source in the batch -> 422 invalid_draft.
+        const badSource = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: 'multi-invalid-src',
+                    baseRevision: 3,
+                    edits: [
+                        { trackId: 'bass', source: 'note("e2 g2").s("triangle")' },
+                        { trackId: 'drums', source: 'fetch("https://example.invalid")' },
+                    ],
+                },
+            },
+        );
+        assert.equal(badSource.status, 422);
+        assert.equal(badSource.payload.ok, false);
+        assert.equal(badSource.payload.error.code, 'invalid_draft');
+
+        // Valid multi-track draft -> 200 pending, blocks track & lane drafts (409 draft_pending).
+        const validBatch = {
+            ...HOSTED_V12_EXAMPLES.multiTrackRequest,
+            requestId: 'multi-ok-1',
+            baseRevision: 3,
+        };
+        const submit = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            { headers: ideHeaders, body: validBatch },
+        );
+        assert.equal(submit.status, 200, `${harness.name}: submit multi-track`);
+        assert.ok(submit.payload.ok);
+        assert.equal(submit.payload.result.status, 'pending');
+
+        const blockedLane = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            { headers: ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.dj },
+        );
+        assert.equal(blockedLane.status, 409);
+        assert.equal(blockedLane.payload.ok, false);
+        assert.equal(blockedLane.payload.error.code, 'draft_pending');
+
+        // Restart: identical retry deduplicates; different content or cross-kind with same requestId -> 409 request_conflict.
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        const retry = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            { headers: ideHeaders, body: validBatch },
+        );
+        assert.equal(retry.status, 200);
+        assert.deepEqual(retry.payload, submit.payload);
+
+        const conflictEdit = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: {
+                    ...validBatch,
+                    edits: [
+                        { trackId: 'bass', source: 'note("e2 b2").s("triangle")' },
+                        { trackId: 'drums', source: 's("bd*4")' },
+                    ],
+                },
+            },
+        );
+        assert.equal(conflictEdit.status, 409);
+        assert.equal(conflictEdit.payload.ok, false);
+        assert.equal(conflictEdit.payload.error.code, 'request_conflict');
+
+        const conflictTrackKind = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/drafts`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: validBatch.requestId,
+                    trackId: 'bass',
+                    baseRevision: 3,
+                    source: 'note("e2 g2").s("triangle")',
+                },
+            },
+        );
+        assert.equal(conflictTrackKind.status, 409);
+        assert.equal(conflictTrackKind.payload.ok, false);
+        assert.equal(conflictTrackKind.payload.error.code, 'request_conflict');
+
+        // Browser sync delivers kind 'multi_track' matching hostedPendingMultiTrackDraftSchema.
+        now += 500;
+        const deliver = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(deliver.status, 200);
+        assert.ok(deliver.payload.ok);
+        const pendingMulti = hostedPendingMultiTrackDraftSchema.parse(deliver.payload.result.pending);
+        assert.equal(pendingMulti.kind, 'multi_track');
+        assert.equal(pendingMulti.requestId, validBatch.requestId);
+        assert.equal(pendingMulti.baseRevision, 3);
+        assert.deepEqual(pendingMulti.edits, validBatch.edits);
+
+        // Rejected ack with trackId diagnostics persists across restart and surfaces in GET /requests/{id}.
+        const trackDiags = [
+            { trackId: 'bass' as const, line: 1, column: 7, message: 'Unknown function fetch.' },
+            { trackId: 'drums' as const, line: 1, column: 2, message: 'Unexpected token.' },
+        ];
+        now += 500;
+        const rejectAck = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                ack: {
+                    requestId: validBatch.requestId,
+                    status: 'rejected',
+                    reason: 'invalid_draft',
+                    diagnostics: trackDiags,
+                },
+            },
+        });
+        assert.equal(rejectAck.status, 200);
+
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        const rejReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/${validBatch.requestId}`,
+            { headers: ideHeaders },
+        );
+        assert.equal(rejReceipt.status, 200);
+        assert.ok(rejReceipt.payload.ok);
+        const parsedRej = hostedDraftReceiptSchemaV12.parse(rejReceipt.payload.result);
+        assert.equal(parsedRej.status, 'rejected');
+        assert.deepEqual(parsedRej.diagnostics, trackDiags);
+
+        // Stale multi-track batch auto-rejects if track revision advances before delivery.
+        const staleQueued = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-auto-reject' },
+            },
+        );
+        assert.equal(staleQueued.status, 200);
+
+        now += 500;
+        const rev4Snapshot: HostedPairingSnapshot = {
+            ...FULL_V12_SNAPSHOT,
+            revision: 4,
+            tracks: { ...BASE_TRACKS, drums: 's("bd*2 sd")' },
+        };
+        const autoRejectSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: rev4Snapshot },
+        });
+        assert.equal(autoRejectSync.status, 200);
+        assert.ok(autoRejectSync.payload.ok);
+        assert.equal(autoRejectSync.payload.result.pending, null);
+
+        const autoRejectReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/multi-auto-reject`,
+            { headers: ideHeaders },
+        );
+        assert.equal(autoRejectReceipt.status, 200);
+        assert.ok(autoRejectReceipt.payload.ok && autoRejectReceipt.payload.result.status === 'rejected');
+
+        // Expiry within browser lease: expired multi-track batch is never delivered.
+        const expQueued = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-exp-1', baseRevision: 4 },
+            },
+        );
+        assert.equal(expQueued.status, 200);
+        now += 16_000;
+        const expSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: rev4Snapshot },
+        });
+        assert.equal(expSync.status, 200);
+        assert.ok(expSync.payload.ok && expSync.payload.result.pending === null);
+        const expReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/multi-exp-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(expReceipt.status, 200);
+        assert.ok(expReceipt.payload.ok && expReceipt.payload.result.status === 'expired');
+
+        // Revocation removes queued multi-track draft cleanly from storage.
+        await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-rev-1', baseRevision: 4 },
+            },
+        );
+        await callJson<{ revoked: true }>(server.handler, `/owner/${sessionId}/revoke`, {
+            headers: ownerHeaders,
+            body: {},
+        });
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        assert.equal(await server.store.getSession(sessionId), null);
+    });
+});
+
+test('v1.2 lane and multi-track endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
+    const route = createHostedPairingNextRoute({
+        getEnv: () => ({
+            NODE_ENV: 'test',
+            [HOSTED_PAIRING_ENABLED_ENV]: '0',
+            [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+        }),
+    });
+    for (const segment of [...HOSTED_LANES.map((lane) => HOSTED_LANE_ROUTES[lane]), HOSTED_MULTI_TRACK_ROUTE]) {
+        const res = await route.handleRequest(
+            new Request(`${PROD_ORIGIN}${PREFIX}/sessions/sess-1/${segment}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+            }),
+        );
+        assert.equal(res.status, 404, `flag off ${segment}`);
+        const payload = (await res.json()) as { ok: boolean; error?: { code?: string } };
+        assert.equal(payload.ok, false);
+        assert.equal(payload.error?.code, 'not_found');
+    }
+});

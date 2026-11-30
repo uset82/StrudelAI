@@ -1,7 +1,18 @@
 import { z } from 'zod';
 import { STUDIO_TRACKS, type StudioTrack } from '../commands';
 import {
-    hostedCommandStatusSchema,
+    HOSTED_MAX_DIAGNOSTICS,
+    hostedCommandSchemaV12,
+    hostedCommandStatusSchemaV12,
+    hostedDiagnosticSchema,
+    hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
+    hostedSnapshotSchemaV12,
+    type HostedCommandV12,
+    type HostedDiagnostic,
+    type HostedLane,
+} from '../hostedLanes';
+import {
     hostedDraftRequestSchema,
     hostedDraftStatusSchema,
     hostedProjectIdSchema,
@@ -9,14 +20,11 @@ import {
     hostedRevisionSchema,
     hostedScopeSchema,
     hostedSessionIdSchema,
-    hostedSnapshotSchema,
-    hostedTransportCommandSchema,
     type HostedCommandStatus,
     type HostedDraftStatus,
-    type HostedPairingDraft,
+    type HostedPairingPendingItem,
     type HostedPairingScope,
     type HostedPairingSnapshot,
-    type HostedTransportCommand,
 } from './types';
 
 const sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -26,24 +34,36 @@ export const storedHostedDraftSchema = hostedDraftRequestSchema.extend({
     expiresAt: timestampSchema,
 });
 
+export const storedHostedPendingSchema = z.union([
+    storedHostedDraftSchema,
+    hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
+]);
+
 export const storedHostedDraftRequestSchema = z.strictObject({
-    draft: storedHostedDraftSchema,
+    draft: storedHostedPendingSchema,
     delivered: z.boolean(),
     status: hostedDraftStatusSchema,
     reason: z.string().max(240).optional(),
+    diagnostics: z.array(hostedDiagnosticSchema).min(1).max(HOSTED_MAX_DIAGNOSTICS).optional(),
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
 });
 
 export const storedHostedPerformCommandSchema = z.strictObject({
     requestId: hostedRequestIdSchema,
-    command: hostedTransportCommandSchema,
+    command: hostedCommandSchemaV12,
     delivered: z.boolean(),
-    status: hostedCommandStatusSchema,
+    status: hostedCommandStatusSchemaV12,
     reason: z.string().max(240).optional(),
     expiresAt: timestampSchema,
     createdAt: timestampSchema,
     updatedAt: timestampSchema,
+});
+
+export const storedHostedLaneFingerprintSchema = z.strictObject({
+    revision: hostedRevisionSchema,
+    digest: sha256HexSchema,
 });
 
 export const storedHostedMcpSentDraftSchema = z.strictObject({
@@ -77,23 +97,38 @@ export const storedHostedSessionSchema = z.strictObject({
     expiresAt: timestampSchema,
     lastBrowserSyncAt: timestampSchema,
     scopes: z.array(hostedScopeSchema).min(1).max(3),
-    snapshot: hostedSnapshotSchema,
+    snapshot: hostedSnapshotSchemaV12,
+    seenSnapshots: z
+        .strictObject({
+            arrangement: storedHostedLaneFingerprintSchema.optional(),
+            ssnn: storedHostedLaneFingerprintSchema.optional(),
+            voice: storedHostedLaneFingerprintSchema.optional(),
+            mixer: storedHostedLaneFingerprintSchema.optional(),
+            dj: storedHostedLaneFingerprintSchema.optional(),
+        })
+        .optional(),
     requests: z.record(z.string(), storedHostedDraftRequestSchema),
     commands: z.record(z.string(), storedHostedPerformCommandSchema).optional(),
 });
 
+export interface StoredHostedLaneFingerprint {
+    revision: number;
+    digest: string;
+}
+
 export interface StoredHostedDraftRequest {
-    draft: HostedPairingDraft;
+    draft: HostedPairingPendingItem;
     delivered: boolean;
     status: HostedDraftStatus;
     reason?: string;
+    diagnostics?: HostedDiagnostic[];
     createdAt: number;
     updatedAt: number;
 }
 
 export interface StoredHostedPerformCommand {
     requestId: string;
-    command: HostedTransportCommand;
+    command: HostedCommandV12;
     delivered: boolean;
     status: HostedCommandStatus;
     reason?: string;
@@ -142,8 +177,10 @@ export interface StoredHostedSession {
     lastBrowserSyncAt: number;
     scopes: HostedPairingScope[];
     snapshot: HostedPairingSnapshot;
+    /** Independent monotonic revision floors per shared v1.2 lane (including `djRevision` for DJ). */
+    seenSnapshots?: Partial<Record<HostedLane, StoredHostedLaneFingerprint>>;
     requests: Record<string, StoredHostedDraftRequest>;
-    /** Optional v1.1 perform transport command queue (stored inside the session for zero-schema-change compatibility). */
+    /** Optional v1.1/v1.2 perform command queue (stored inside the session for zero-schema-change compatibility). */
     commands?: Record<string, StoredHostedPerformCommand>;
 }
 
