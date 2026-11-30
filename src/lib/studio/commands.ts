@@ -7,6 +7,7 @@ import { buildStudioGardenPatch, gardenPatchInputSchema } from './gardenPlan';
 import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnPresetInputSchema } from './ssnnPlan';
 import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema } from './voicePlan';
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
+import { buildDjDeckEditPlan, djDeckEditInputSchema } from './djDeckEditPlan';
 import { mixerPlanInputSchema, type StudioMixerPlan } from './mixerPlan';
 import { describeDjDownloadCatalog } from '../dj/downloadCatalog';
 import { buildStudioCapabilities } from './capabilities';
@@ -92,6 +93,7 @@ const definitions = [
     ['dj_list_demo_tracks', 'List curated bundled DJ recordings and their license metadata', 'dj', false, z.strictObject({})],
     ['dj_list_downloads', 'List reviewed artist download pages and licenses; cannot download, load, or play music', 'dj', false, z.strictObject({})],
     ['dj_plan_set', 'Plan a two-track set with bundled recordings for browser review; cannot load, schedule, or play', 'dj', false, djSetInputSchema],
+    ['dj_plan_deck_edits', 'Propose grid and hotcue edits for local browser review; cannot change a deck or start audio', 'dj', false, djDeckEditInputSchema],
     ['dj_plan_transition', 'Plan a DJ crossfade for browser review; cannot schedule or perform it', 'dj', false, studioDjTransitionInput],
 ] as const;
 
@@ -121,6 +123,10 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
         const built = buildStudioDjSetPlan({ ...input, version: 1 });
         if (!built.ok) return fail('invalid_dj_set', built.message);
         return { project, ok: true, result: { plan: built.plan, tracks: built.tracks, browserApprovalRequired: true } };
+    }
+    if (toolId === 'dj_plan_deck_edits') {
+        const built = buildDjDeckEditPlan({ ...input, version: 1 });
+        return built.ok ? { project, ok: true, result: { plan: built.plan, browserApprovalRequired: true } } : fail('invalid_dj_deck_edits', built.message);
     }
     if (toolId === 'voice_list_presets') return { project, ok: true, result: { presets: listStudioVoicePresets() } };
     if (toolId === 'voice_plan_preset') {

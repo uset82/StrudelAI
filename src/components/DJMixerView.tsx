@@ -15,6 +15,8 @@ import { DJCuePanel } from './DJCuePanel';
 import { DJDownloadCatalog } from './DJDownloadCatalog';
 import { DJTransitionPanel } from './DJTransitionPanel';
 import { DJSetDraftPanel, type DJSetProposal } from './DJSetDraftPanel';
+import { DJDeckEditReview, type DeckReview } from './DJDeckEditReview';
+import { buildDjDeckEditPlan, previewDjDeckEdits, type DjDeckEditState } from '@/lib/studio/djDeckEditPlan';
 import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
 import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
 import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
@@ -363,6 +365,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [pitchPlayCentsB, setPitchPlayCentsB] = useState(0);
     const [hotcuesA, setHotcuesA] = useState<Array<number | null>>([null, null, null, null]);
     const [hotcuesB, setHotcuesB] = useState<Array<number | null>>([null, null, null, null]);
+    const [editReview, setEditReview] = useState<DeckReview | null>(null);
+    const sourceGeneration = useRef(0);
     const [loopPadA, setLoopPadA] = useState<number | null>(null);
     const [loopPadB, setLoopPadB] = useState<number | null>(null);
     const [samplerPadsA, setSamplerPadsA] = useState<boolean[]>([false, false, false, false]);
@@ -1506,6 +1510,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             return;
         }
         if (origin === 'manual') cancelPendingDemo('Set load cancelled after you replaced a deck. The new selection is unchanged.');
+        sourceGeneration.current++;
+        setEditReview(null);
         cancelPhaseJump();
         const first = deck === 'A';
         const playing = first ? setDeckAPlaying : setDeckBPlaying;
@@ -1729,6 +1735,46 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         return `Deck ${deck} prepared at cue 1 (${cue.toFixed(3)} s), matched to ${(a ? bpmB : bpmA).toFixed(1)} BPM. Only the leader is on the master.`;
     };
     const gridSummary = [deckAItem, deckBItem].map((item, i) => `${i ? 'B' : 'A'}: ${item.bpm ?? 'unknown'} BPM, downbeat ${item.kind === 'uploaded' && item.downbeatSec !== null ? item.downbeatSec + ' s' : 'not set'}`).join('; ');
+    const editState = (): DjDeckEditState => {
+        const read = (item: LibraryItem, cues: (number | null)[]) => ({
+            assetKey: item.kind === 'uploaded' ? item.id : null, durationSec: item.kind === 'uploaded' ? item.audioBuffer.duration : 0,
+            bpm: item.bpm, downbeatSec: item.kind === 'uploaded' ? item.downbeatSec : null, cues: [...cues],
+        });
+        return { A: read(deckAItem, hotcuesA), B: read(deckBItem, hotcuesB) };
+    };
+    const stageEdits = (raw: unknown) => {
+        if (editReview) return 'Apply or discard the open deck edit draft first.';
+        const built = buildDjDeckEditPlan(raw);
+        if (!built.ok) return built.message;
+        const base = editState(), result = previewDjDeckEdits(built.plan, base);
+        if (!result.ok) return result.message;
+        setEditReview({ plan: built.plan, base, generation: sourceGeneration.current });
+        return 'Deck edit draft ready for review. Nothing has changed.';
+    };
+    const stageEditJson = (json: string) => {
+        if (json.length > 4096) return 'Deck edit plan is too large.';
+        try { const data = JSON.parse(json); return stageEdits(data?.result?.plan ?? data?.plan ?? data); }
+        catch { return 'Paste a version 1 deck edit plan or a dj_plan_deck_edits result.'; }
+    };
+    const editsStale = !!editReview && JSON.stringify(editReview.base) !== JSON.stringify(editState());
+    const editsBusy = !active || mediaBusy || recordingActive || !!transition || deckAPlaying || deckBPlaying;
+    const applyEdits = () => {
+        if (!editReview || editsBusy || editsStale || editReview.generation !== sourceGeneration.current ||
+            mediaRequest.current || recordingLock.current || transitionRef.current || djAudioRef.current?.deckA.deck.isPlaying() || djAudioRef.current?.deckB.deck.isPlaying()) return 'Decks changed or are busy. Review again.';
+        const preview = previewDjDeckEdits(editReview.plan, editState());
+        if (!preview.ok) return preview.message;
+        // Commit only after all edits validate. Do not seek, unlock, play or load either deck.
+        const grids = new Map(editReview.plan.edits.filter(e => e.type === 'set_grid').map(e => [editReview.base[e.deck].assetKey, e]));
+        if (grids.size) setUploadedTracks(items => items.map(item => {
+            const grid = grids.get(item.id);
+            return grid ? { ...item, gridSource: 'user-grid', bpm: grid.bpm ?? item.bpm, bpmSource: grid.bpm === undefined ? item.bpmSource : 'user',
+                downbeatSec: grid.downbeatSec ?? item.downbeatSec } : item;
+        }));
+        for (const deck of ['A', 'B'] as const) if (editReview.plan.edits.some(e => e.type === 'set_cue' && e.deck === deck))
+            (deck === 'A' ? setHotcuesA : setHotcuesB)(preview.after[deck].cues);
+        chatPreview.current = null; setCuedFollower(null); setEditReview(null);
+        return 'Deck edits applied. Both decks are stopped.';
+    };
     React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
         view() {
             const visibleDeck = (item: LibraryItem, playing: boolean): DjDeckView => {
@@ -1759,9 +1805,14 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             if (!active) return 'Open the DJ workspace first.';
             switch (action.type) {
                 case 'grids': return gridSummary + '. Mark a verified first beat with /dj grid A <seconds> or the grid editor.';
-                case 'grid': return updateItemGrid(action.deck === 'A' ? deckAItem : deckBItem, { downbeatSec: action.downbeatSec }) ? `Deck ${action.deck}: first downbeat set by you to ${action.downbeatSec} s.` : 'Load a file and choose a time within it.';
+                case 'edit': return stageEditJson(action.json);
+                case 'grid': return stageEdits({ version: 1, edits: [{ type: 'set_grid', deck: action.deck, downbeatSec: action.downbeatSec }] });
                 case 'play': return playDeck(action.deck, true) ? `Play requested on Deck ${action.deck}.` : 'Load the planned decks before playing.';
-                case 'cue': return prepareCue(action.deck);
+                case 'cue': {
+                    const current = editState()[action.deck];
+                    if (current.cues[0] === null && current.downbeatSec !== null) return stageEdits({ version: 1, edits: [{ type: 'set_cue', deck: action.deck, slot: 1, positionSec: current.downbeatSec }] });
+                    return prepareCue(action.deck);
+                }
                 case 'preview': {
                     const intent: DjTransitionIntent = { version: 1, from: approvedSetPlan?.transition.from ?? 'A', bars: 8 };
                     const review = prepareTransition(intent);
@@ -1886,6 +1937,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     getSource={getRecordingSource}
                     lockDeckSources={lockDeckSources}
                 />
+                <DJDeckEditReview draft={editReview} stage={stageEditJson} apply={applyEdits} discard={() => setEditReview(null)} blocked={editsBusy || editsStale} />
                 <DJCuePanel active={active} canCueA={deckAIsUploaded} canCueB={deckBIsUploaded} getGraph={getCueGraph} />
                 <DJTransitionPanel
                     key={(loadedSetPhrase?.previousChatId === transitionProposal?.id ? loadedSetPhrase?.id : transitionProposal?.id) ?? 'mixer'}
