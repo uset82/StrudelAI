@@ -1,8 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { resolve } from 'node:path';
 
-// Live acceptance intentionally bypasses the IDE clients, so neither their
-// normalization nor their locally derived 'applied' can hide a server regression.
+// HTTP and hosted MCP exercise the server directly. Stdio instead exercises
+// the IDE client as shipped, including its process-local derivation of applied.
 const allowedCodes = new Set([
     'range_conflict', 'invalid_draft', 'revision_conflict', 'request_conflict', 'draft_pending',
     'invalid_input', 'invalid_pair_code', 'unauthorized', 'not_paired', 'insufficient_scope',
@@ -56,10 +58,14 @@ export async function createRangeIde(mode, origin) {
             close: async () => { session = token = undefined; },
         };
     }
-    if (mode !== 'hosted-mcp') throw new Error('Range QA supports http or hosted-mcp.');
+    if (!['hosted-mcp', 'stdio-mcp'].includes(mode)) throw new Error('Unsupported range QA transport.');
     const mcpUrl = prefix + '/mcp';
     const client = new Client({ name: 'studio-range-qa', version: '1.0.0' });
-    const transport = new StreamableHTTPClientTransport(new URL(mcpUrl), {
+    const transport = mode === 'stdio-mcp' ? new StdioClientTransport({
+        command: process.execPath,
+        args: [resolve(process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT || '.', 'tools/studio-hosted/mcp-server.mjs'), '--base-url', origin],
+        env: {}, stderr: 'ignore',
+    }) : new StreamableHTTPClientTransport(new URL(mcpUrl), {
         fetch: (input, init) => {
             const url = input instanceof Request ? input.url : String(input);
             if (url !== mcpUrl) throw failure('transport_error');
@@ -68,6 +74,16 @@ export async function createRangeIde(mode, origin) {
     });
     try { await client.connect(transport, { signal: AbortSignal.timeout(15_000) }); }
     catch { await client.close().catch(() => {}); throw failure('transport_error'); }
+    if (mode === 'stdio-mcp') {
+        // Older client checkouts can pair but cannot propose ranges. Fail before pairing.
+        try {
+            const list = await client.listTools({}, { signal: AbortSignal.timeout(10_000) });
+            if (!list.tools.some(tool => tool.name === 'hosted_range_draft_propose')) throw new Error();
+        } catch {
+            await client.close().catch(() => {});
+            throw new Error('Stdio range tool unavailable. Point AETHER_QA_JOINED_CLIENTS_CHECKOUT to a D9 client checkout.');
+        }
+    }
     async function call(name, args = {}) {
         let reply;
         try { reply = await client.callTool({ name, arguments: args }, undefined, { signal: AbortSignal.timeout(10_000) }); }

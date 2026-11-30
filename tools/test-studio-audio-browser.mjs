@@ -17,7 +17,7 @@ const joinedDj = process.argv[3] === '--joined-dj';
 const multiPatch = process.argv[3] === '--multi-patch';
 const rangeIde = process.argv[3]?.startsWith('--hosted-range=') ? process.argv[3].slice('--hosted-range='.length) : null;
 if (rangeIde !== null) {
-    assert.ok(['http', 'hosted-mcp'].includes(rangeIde), 'Choose direct HTTP or native hosted MCP.');
+    assert.ok(['http', 'hosted-mcp', 'stdio-mcp'].includes(rangeIde), 'Choose http, hosted-mcp or stdio-mcp.');
     assert.equal(process.argv[2], app.origin, 'Use an exact origin, without credentials, path or query.');
     assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
 }

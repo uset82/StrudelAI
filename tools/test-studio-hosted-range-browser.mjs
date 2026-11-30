@@ -1,6 +1,8 @@
 // Against a development Studio with same-origin hosted pairing enabled:
 // node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000 --hosted-range=http
 // Repeat with --hosted-range=hosted-mcp (new browser profile and IDE session).
+// With a D9 client checkout, --hosted-range=stdio-mcp checks its actual stdio process.
+// Set AETHER_QA_JOINED_CLIENTS_CHECKOUT if that checkout is outside the Studio folder.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRangeIde } from './studio-range-qa-adapters.mjs';
@@ -46,14 +48,14 @@ export async function checkHostedRange({ transport, origin, evaluate, click, sen
         assert.equal(pending.status, 'pending');
         assert.equal(Object.hasOwn(pending, 'applied'), false);
 
-        const native = transport === 'hosted-mcp';
+        const reportsApplied = transport !== 'http';
         const statusAt = async (phaseRevision, applied) => {
             const status = await waitFor(async () => {
                 const value = await ide.status(request.requestId);
-                return value.status === 'staged' && (!native || value.revision === phaseRevision) && value;
+                return value.status === 'staged' && (!reportsApplied || value.revision === phaseRevision) && value;
             }, 'hosted status at revision ' + phaseRevision);
             assert.equal(status.requestId, request.requestId);
-            if (native) {
+            if (reportsApplied) {
                 assert.equal(status.kind, 'range');
                 assert.equal(status.trackId, 'bass');
                 assert.equal(status.applied, applied);
@@ -77,10 +79,20 @@ export async function checkHostedRange({ transport, origin, evaluate, click, sen
         const appliedTracks = { ...tracks, bass };
         await projectAt(revision + 1, appliedTracks);
         await statusAt(revision + 1, true);
+        if (transport === 'stdio-mcp') {
+            // The IDE has already read R+1. Resending the original R proposal must
+            // return the old receipt without losing its locally remembered splice.
+            const replay = await ide.propose(request);
+            assert.equal(replay.requestId, pending.requestId);
+            assert.equal(replay.status, 'staged');
+            assert.equal(replay.expiresAt, pending.expiresAt);
+            await assert.rejects(() => ide.propose({ ...request, replacement: 'd2' }), err => err.code === 'request_conflict');
+            await statusAt(revision + 1, true);
+        }
         // Each negative uses a fresh ID and the current revision to isolate the intended error.
         const reject = (changes, error, httpStatus) => assert.rejects(
             () => ide.propose({ ...request, ...changes, requestId: randomUUID(), baseRevision: revision + 1 }),
-            err => err.code === error && (native || err.httpStatus === httpStatus),
+            err => err.code === error && (reportsApplied || err.httpStatus === httpStatus),
         );
         await reject({}, 'range_conflict', 409); // The original e2 no longer matches b1.
         await reject({ start: 0, end: 0, expected: '', replacement: ' '.repeat(4096) }, 'invalid_draft', 422);
@@ -90,7 +102,8 @@ export async function checkHostedRange({ transport, origin, evaluate, click, sen
         await projectAt(revision + 2, tracks);
         await statusAt(revision + 2, false);
         return { revisions: [revision, revision + 1, revision + 2], stagedUnchanged: 5, applyChanged: ['bass'],
-            restored: 5, applied: native ? [false, true, false] : 'not_in_http_receipt',
+            restored: 5, applied: reportsApplied ? [false, true, false] : 'not_in_http_receipt',
+            ...(transport === 'stdio-mcp' ? { replayAfterApply: 'same_receipt', reusedIdWithDifferentEdit: 'request_conflict' } : {}),
             negatives: ['range_conflict', 'invalid_draft'] };
     } finally {
         try {
