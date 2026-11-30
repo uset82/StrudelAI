@@ -25,7 +25,7 @@ async function rawRedeem(mock, browser) {
     return body.result;
 }
 
-test('handshake exposes five tools with pairing-first instructions', async () => {
+test('handshake exposes seven tools with pairing-first instructions', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
@@ -34,15 +34,21 @@ test('handshake exposes five tools with pairing-first instructions', async () =>
             assert.match(init.instructions, /hosted_pair_redeem/);
             assert.match(init.instructions, /no applied status/);
             assert.match(init.instructions, /null for requestIds/);
+            assert.match(init.instructions, /hosted_transport/);
 
             const tools = await mcp.request('tools/list');
             const names = tools.result.tools.map((tool) => tool.name);
-            assert.deepEqual(names, ['hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status']);
+            assert.deepEqual(names, ['hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status', 'hosted_transport', 'hosted_command_status']);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
             assert.equal(byName.hosted_bass_read.annotations.readOnlyHint, true);
             assert.equal(byName.hosted_draft_propose.annotations.readOnlyHint, false);
             assert.match(byName.hosted_request_status.description, /null for requestIds/);
+            assert.deepEqual(byName.hosted_transport.inputSchema.required, ['action']);
+            assert.deepEqual(byName.hosted_transport.inputSchema.properties.action.enum, ['start', 'stop']);
+            assert.equal(byName.hosted_transport.annotations.readOnlyHint, false);
+            assert.equal(byName.hosted_command_status.annotations.readOnlyHint, true);
+            assert.deepEqual(byName.hosted_command_status.inputSchema.required, ['requestId']);
         } finally {
             await mcp.stop();
         }
@@ -115,6 +121,73 @@ test('proposes a draft and derives application from the recorded proposal, revis
             const foreign = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: 'never-proposed' } });
             assert.equal(foreign.result.isError, false);
             assert.deepEqual(foreign.result.structuredContent.applied, null, 'unknown proposals never guess');
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
+test('perform transport: optional requestId is generated and status follows the browser ack', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+            const started = await browser.start({ scopes: ['read', 'draft', 'perform'] });
+            assert.equal(started.ok, true);
+            const redeemed = await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            assert.equal(redeemed.result.isError, false);
+
+            const queued = await mcp.request('tools/call', { name: 'hosted_transport', arguments: { action: 'start' } });
+            assert.equal(queued.result.isError, false);
+            const receipt = queued.result.structuredContent;
+            assert.equal(receipt.status, 'pending');
+            assert.equal(typeof receipt.requestId, 'string');
+            assert.match(receipt.requestId, /^[A-Za-z0-9_-]{1,80}$/, 'an omitted requestId is generated');
+            assert.equal('token' in receipt, false);
+
+            let status = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: receipt.requestId } });
+            assert.equal(status.result.isError, false);
+            assert.equal(status.result.structuredContent.status, 'pending');
+
+            const delivered = await browser.sync();
+            assert.equal(delivered.body.result.command.requestId, receipt.requestId);
+            await browser.sync({ commandAck: { requestId: receipt.requestId, status: 'scheduled' } });
+            status = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: receipt.requestId } });
+            assert.equal(status.result.structuredContent.status, 'scheduled');
+
+            const stop = await mcp.request('tools/call', { name: 'hosted_transport', arguments: { action: 'stop', requestId: 'mcp-stop-1' } });
+            assert.equal(stop.result.isError, false);
+            assert.equal(stop.result.structuredContent.requestId, 'mcp-stop-1');
+            await browser.sync();
+            await browser.sync({ commandAck: { requestId: 'mcp-stop-1', status: 'rejected', reason: 'user_action_required' } });
+            const rejected = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: 'mcp-stop-1' } });
+            assert.equal(rejected.result.structuredContent.status, 'rejected');
+            assert.equal(rejected.result.structuredContent.reason, 'user_action_required');
+
+            const foreign = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: 'never-command' } });
+            assert.equal(foreign.result.isError, true);
+            assert.equal(foreign.result.structuredContent.error.code, 'request_not_found');
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
+test('hosted_transport without the perform scope returns insufficient_scope', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+            const started = await browser.start({ scopes: ['read', 'draft'] });
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            const denied = await mcp.request('tools/call', { name: 'hosted_transport', arguments: { action: 'start' } });
+            assert.equal(denied.result.isError, true);
+            assert.equal(denied.result.structuredContent.error.code, 'insufficient_scope');
+            const status = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: 'whatever' } });
+            assert.equal(status.result.isError, true);
+            assert.equal(status.result.structuredContent.error.code, 'insufficient_scope');
         } finally {
             await mcp.stop();
         }
@@ -221,7 +294,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 5);
+            assert.equal(tools.result.tools.length, 7);
         } finally {
             await mcp.stop();
         }
