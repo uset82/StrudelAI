@@ -15,7 +15,85 @@ const RANGE_SOURCE = 'note("e2 e2 e2 e2").s("triangle")';
 const RANGE_RESULT = 'note("e2 e2 e2 b1").s("triangle")';
 // The shared example targets baseRevision 0 and this source; other fixtures use revision 3.
 const RANGE_FIXTURE = { revision: RANGE.baseRevision, tracks: { ...FIXTURE.tracks } };
+// T06-U16: the emoji is a UTF-16 surrogate pair before the target note. Counting it as one
+// code point (the natural mistake when a UI measures characters) shifts every later offset.
+const EMOJI_SOURCE = 'note("e2 🎵 g2 b2").s("triangle")';
+const EMOJI_RESULT = 'note("e2 🎵 c3 b2").s("triangle")';
+const EMOJI_NOTE = 'g2';
+const EMOJI_REPLACEMENT = 'c3';
+const EMOJI_START = EMOJI_SOURCE.indexOf(EMOJI_NOTE);
+const EMOJI_CODEPOINT_START = [...EMOJI_SOURCE.slice(0, EMOJI_START)].length;
+const EMOJI_FIXTURE = { revision: 0, tracks: { ...FIXTURE.tracks, bass: EMOJI_SOURCE } };
 const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
+
+test('UTF-16 offsets after an emoji splice only the target note and keep the rest exact', () => {
+    assert.equal([...EMOJI_SOURCE].length, EMOJI_SOURCE.length - 1, 'the emoji must be a surrogate pair');
+    assert.equal(EMOJI_CODEPOINT_START, EMOJI_START - 1, 'counting code points is one character short');
+
+    const spliced = spliceRange(EMOJI_SOURCE, {
+        start: EMOJI_START,
+        end: EMOJI_START + EMOJI_NOTE.length,
+        expected: EMOJI_NOTE,
+        replacement: EMOJI_REPLACEMENT,
+    });
+    assert.equal(spliced.ok, true, spliced.code);
+    assert.equal(spliced.source, EMOJI_RESULT);
+    assert.equal(spliced.source.slice(0, EMOJI_START), EMOJI_SOURCE.slice(0, EMOJI_START), 'prefix with the emoji stays intact');
+    assert.equal(spliced.source.slice(EMOJI_START + EMOJI_NOTE.length), EMOJI_SOURCE.slice(EMOJI_START + EMOJI_NOTE.length), 'the rest of the bass stays intact');
+    assert.equal(spliced.source.indexOf('🎵'), EMOJI_SOURCE.indexOf('🎵'));
+});
+
+test('counting the emoji as one code point is range_conflict and leaves no pending draft', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: EMOJI_FIXTURE });
+        const { client } = await pairIde(mock, browser);
+        await assert.rejects(
+            client.proposeRangeDraft({
+                requestId: 'range-emoji-codepoints',
+                trackId: 'bass',
+                baseRevision: EMOJI_FIXTURE.revision,
+                start: EMOJI_CODEPOINT_START,
+                end: EMOJI_CODEPOINT_START + EMOJI_NOTE.length,
+                expected: EMOJI_NOTE,
+                replacement: EMOJI_REPLACEMENT,
+            }),
+            expectCode('range_conflict'),
+        );
+        assert.equal((await browser.sync()).body.result.pending, null, 'a rejected code-point range leaves no pending draft');
+    });
+});
+
+test('correct UTF-16 offsets after an emoji reach staged without touching revision or any of the five tracks', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: EMOJI_FIXTURE });
+        const { client } = await pairIde(mock, browser);
+        const request = {
+            requestId: 'range-emoji-utf16',
+            trackId: 'bass',
+            baseRevision: EMOJI_FIXTURE.revision,
+            start: EMOJI_START,
+            end: EMOJI_START + EMOJI_NOTE.length,
+            expected: EMOJI_NOTE,
+            replacement: EMOJI_REPLACEMENT,
+        };
+
+        const receipt = await client.proposeRangeDraft(request);
+        assert.equal(receipt.status, 'pending');
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.pending.kind, 'range');
+        assert.equal(delivered.body.result.pending.start, EMOJI_START);
+        assert.equal(delivered.body.result.pending.expected, EMOJI_NOTE);
+        const ack = await browser.sync({ ack: { requestId: request.requestId, status: 'staged' } });
+        assert.equal(ack.ok, true);
+        assert.equal((await client.getRequest(request.requestId)).status, 'staged');
+
+        // Staging never applies: revision and all five tracks are byte-for-byte unchanged.
+        const after = await client.getProject();
+        assert.equal(after.revision, EMOJI_FIXTURE.revision);
+        assert.deepEqual(after.tracks, EMOJI_FIXTURE.tracks);
+        assert.equal(after.tracks.bass, EMOJI_SOURCE);
+    });
+});
 
 test('the shared range example passes the contract and changes only the last bass note', () => {
     assert.deepEqual(validateRangeRequest(RANGE), { ok: true });
