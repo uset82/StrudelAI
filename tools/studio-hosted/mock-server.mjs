@@ -9,6 +9,10 @@
 // pending -> rejected when the browser moved before the ack (auto-reject);
 // pending -> expired by time; staged stays staged; snapshot monotonicity;
 // one pending draft at a time (draft_pending); session/browser-lease expiry.
+// v1.1 perform commands mirror the real server: POST /sessions/{id}/commands queues a
+// short-lived pending command, the browser sync delivers one at a time, commandAck
+// moves it to scheduled or rejected, and time moves pending -> expired. Commands never
+// mutate tracks or revision.
 // Known divergence: the real server validates Strudel syntax (invalid_draft 422);
 // the simulator only enforces non-empty sources.
 
@@ -22,6 +26,7 @@ import {
     REQUEST_ID_PATTERN,
     SCOPES,
     TRACK_IDS,
+    TRANSPORT_ACTIONS,
 } from './contract.mjs';
 
 export const DEMO_ORIGIN = 'http://localhost:3000';
@@ -29,8 +34,10 @@ export const DEMO_ORIGIN = 'http://localhost:3000';
 const SESSION_TTL_MS = 20 * 60_000;
 const PAIR_TTL_MS = 2 * 60_000;
 const COMMAND_TTL_MS = 30_000;
+const PERFORM_COMMAND_TTL_MS = 10_000;
 const BROWSER_LEASE_MS = 30_000;
 const MAX_REQUESTS_PER_SESSION = 40;
+const MAX_COMMANDS_PER_SESSION = 80;
 const AUTO_REJECT_REASON = 'The browser project changed before the draft was acknowledged.';
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -82,6 +89,27 @@ function sweepRequestExpiries(session, now) {
     return changed;
 }
 
+function commandReceipt(command, now) {
+    const status = command.status === 'pending' && command.expiresAt <= now ? 'expired' : command.status;
+    return {
+        requestId: command.requestId,
+        status,
+        expiresAt: command.expiresAt,
+        ...(command.reason ? { reason: command.reason } : {}),
+    };
+}
+
+function sweepCommandExpiries(session, now) {
+    let changed = false;
+    for (const command of session.commands.values()) {
+        if (command.status === 'pending' && command.expiresAt <= now) {
+            command.status = 'expired';
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 function validSnapshot(input) {
     if (!input || typeof input !== 'object' || !Number.isInteger(input.revision) || input.revision < 0) return false;
     if (!input.tracks || typeof input.tracks !== 'object') return false;
@@ -93,8 +121,10 @@ export function createMockStudioServer({
     sessionTtlMs = SESSION_TTL_MS,
     pairTtlMs = PAIR_TTL_MS,
     commandTtlMs = COMMAND_TTL_MS,
+    performCommandTtlMs = PERFORM_COMMAND_TTL_MS,
     browserLeaseMs = BROWSER_LEASE_MS,
     maxRequestsPerSession = MAX_REQUESTS_PER_SESSION,
+    maxCommandsPerSession = MAX_COMMANDS_PER_SESSION,
 } = {}) {
     if (origins.length === 0) throw new Error('The simulator requires at least one allowed browser origin.');
     const sessions = new Map();
@@ -251,8 +281,8 @@ export function createMockStudioServer({
             const body = await parseBody(req, res);
             if (body === undefined) return;
             const { scopes, snapshot, projectId } = body ?? {};
-            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 2 || !scopes.every((scope) => SCOPES.includes(scope)) || new Set(scopes).size !== scopes.length) {
-                return fail(res, 400, 'invalid_input', 'scopes must be one or two unique values of read/draft.');
+            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 3 || !scopes.every((scope) => SCOPES.includes(scope)) || new Set(scopes).size !== scopes.length) {
+                return fail(res, 400, 'invalid_input', 'scopes must be one to three unique values of read/draft/perform.');
             }
             if (!validSnapshot(snapshot)) {
                 return fail(res, 400, 'invalid_input', 'snapshot must include a revision and all five text tracks.');
@@ -270,6 +300,7 @@ export function createMockStudioServer({
                 ownerOrigin: origin,
                 snapshot: { revision: snapshot.revision, tracks: { ...snapshot.tracks } },
                 requests: new Map(),
+                commands: new Map(),
                 createdAt: now(),
                 expiresAt,
                 lastBrowserSyncAt: now(),
@@ -312,7 +343,7 @@ export function createMockStudioServer({
             return fail(res, 401, 'invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.');
         }
 
-        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+)?$/);
+        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+)?$/);
         if (sessionMatch) {
             const sessionId = decodeURIComponent(sessionMatch[1]);
             const target = sessionMatch[2] ?? '';
@@ -371,6 +402,60 @@ export function createMockStudioServer({
                 session.requests.set(requestId, request);
                 return sendJson(res, 200, { ok: true, result: receipt(request, now()) });
             }
+            if (target === '/commands' && req.method === 'POST') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('perform')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit perform operations.');
+                const body = await parseBody(req, res);
+                if (body === undefined) return;
+                const { requestId, command } = body ?? {};
+                const unknownKeys = body && typeof body === 'object' && !Array.isArray(body)
+                    ? Object.keys(body).filter((key) => key !== 'requestId' && key !== 'command')
+                    : ['body'];
+                const validCommand = command && typeof command === 'object' && !Array.isArray(command)
+                    && Object.keys(command).length === 2
+                    && command.type === 'transport'
+                    && TRANSPORT_ACTIONS.includes(command.action);
+                if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId) || unknownKeys.length > 0 || !validCommand) {
+                    return fail(res, 400, 'invalid_input', 'This studio pairing request has invalid fields.');
+                }
+                sweepCommandExpiries(session, now());
+                const existing = session.commands.get(requestId);
+                if (existing) {
+                    if (existing.command.type !== 'transport' || existing.command.action !== command.action) {
+                        return fail(res, 409, 'request_conflict', 'The request ID was already used for a different command.');
+                    }
+                    return sendJson(res, 200, { ok: true, result: commandReceipt(existing, now()) });
+                }
+                if (session.commands.size >= maxCommandsPerSession) {
+                    return fail(res, 429, 'session_limit', `This pairing reached its ${maxCommandsPerSession}-command limit.`);
+                }
+                const record = {
+                    requestId,
+                    command: { type: 'transport', action: command.action },
+                    delivered: false,
+                    status: 'pending',
+                    expiresAt: Math.min(now() + performCommandTtlMs, session.expiresAt),
+                    createdAt: now(),
+                };
+                session.commands.set(requestId, record);
+                return sendJson(res, 200, { ok: true, result: commandReceipt(record, now()) });
+            }
+            const commandMatch = target.match(/^\/commands\/([^/]+)$/);
+            if (commandMatch && req.method === 'GET') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('perform')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit perform operations.');
+                await honorPause(session);
+                const requestId = decodeURIComponent(commandMatch[1]);
+                if (!REQUEST_ID_PATTERN.test(requestId)) {
+                    return fail(res, 400, 'invalid_input', 'This studio pairing request has invalid fields.');
+                }
+                sweepCommandExpiries(session, now());
+                const command = session.commands.get(requestId);
+                if (!command) return fail(res, 404, 'request_not_found', 'There is no perform command with that ID in this session.');
+                return sendJson(res, 200, { ok: true, result: commandReceipt(command, now()) });
+            }
             const requestMatch = target.match(/^\/requests\/([^/]+)$/);
             if (requestMatch && req.method === 'GET') {
                 const session = authedClientSession(sessionId, token);
@@ -401,14 +486,18 @@ export function createMockStudioServer({
                 return sendJson(res, 200, { ok: true, result: { revoked: true } });
             }
 
-            const { snapshot, ack } = body ?? {};
+            const { snapshot, ack, commandAck } = body ?? {};
             if (!validSnapshot(snapshot)) {
                 return fail(res, 400, 'invalid_input', 'snapshot must include a revision and all five text tracks.');
             }
             if (ack !== undefined && (typeof ack !== 'object' || ack === null || typeof ack.requestId !== 'string' || !REQUEST_ID_PATTERN.test(ack.requestId) || !['staged', 'rejected'].includes(ack.status) || (ack.reason !== undefined && (typeof ack.reason !== 'string' || ack.reason.length > 120)))) {
                 return fail(res, 400, 'invalid_input', 'ack must be {requestId, status: staged|rejected, reason?}.');
             }
+            if (commandAck !== undefined && (typeof commandAck !== 'object' || commandAck === null || Array.isArray(commandAck) || typeof commandAck.requestId !== 'string' || !REQUEST_ID_PATTERN.test(commandAck.requestId) || !['scheduled', 'rejected'].includes(commandAck.status) || (commandAck.reason !== undefined && (typeof commandAck.reason !== 'string' || commandAck.reason.length > 120)) || Object.keys(commandAck).some((key) => !['requestId', 'status', 'reason'].includes(key)))) {
+                return fail(res, 400, 'invalid_input', 'commandAck must be {requestId, status: scheduled|rejected, reason?}.');
+            }
             sweepRequestExpiries(session, now());
+            sweepCommandExpiries(session, now());
             if (
                 snapshot.revision < session.snapshot.revision ||
                 (snapshot.revision === session.snapshot.revision && TRACK_IDS.some((id) => snapshot.tracks[id] !== session.snapshot.tracks[id]))
@@ -424,6 +513,20 @@ export function createMockStudioServer({
                     targetRequest.status = ack.status;
                     targetRequest.reason = ack.reason;
                 }
+            }
+            let commandAckResult;
+            if (commandAck) {
+                const targetCommand = session.commands.get(commandAck.requestId);
+                const accepted = session.scopes.includes('perform')
+                    && Boolean(targetCommand)
+                    && targetCommand.delivered
+                    && targetCommand.status === 'pending'
+                    && targetCommand.expiresAt > now();
+                if (accepted) {
+                    targetCommand.status = commandAck.status;
+                    targetCommand.reason = commandAck.reason;
+                }
+                commandAckResult = { requestId: commandAck.requestId, accepted };
             }
             session.snapshot = { revision: snapshot.revision, tracks: { ...snapshot.tracks } };
             session.lastBrowserSyncAt = now();
@@ -441,11 +544,29 @@ export function createMockStudioServer({
                     pending.delivered = true;
                 }
             }
+
+            let deliveredCommand = null;
+            if (session.scopes.includes('perform')) {
+                const nextCommand = [...session.commands.values()]
+                    .filter((entry) => entry.status === 'pending' && entry.expiresAt > now())
+                    .sort((a, b) => a.createdAt - b.createdAt)[0];
+                if (nextCommand) {
+                    nextCommand.delivered = true;
+                    deliveredCommand = {
+                        requestId: nextCommand.requestId,
+                        command: { type: nextCommand.command.type, action: nextCommand.command.action },
+                        ttlMs: Math.max(0, nextCommand.expiresAt - now()),
+                    };
+                }
+            }
+            const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
             return sendJson(res, 200, {
                 ok: true,
                 result: {
                     paired: session.clientTokenHash !== undefined,
                     pending: pending ? { ...pending.draft } : null,
+                    ...(includeCommandField ? { command: deliveredCommand } : {}),
+                    ...(commandAckResult ? { commandAckResult } : {}),
                 },
             });
         }
@@ -512,6 +633,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         `Simulated hosted Studio API listening on ${url}${API_PREFIX}\n` +
         `  allowed browser origins: ${[DEMO_ORIGIN, 'http://127.0.0.1:3000'].join(', ')}\n` +
         '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId}\n' +
+        '                POST /sessions/{id}/commands | GET /sessions/{id}/commands/{requestId} (perform scope)\n' +
         '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke\n' +
         '  Pair from the browser page, redeem the one-use code with the client, then propose drafts.\n' +
         '  test-only control: POST /_mock/control\n' +

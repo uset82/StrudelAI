@@ -16,6 +16,7 @@ import {
     API_PREFIX,
     PAIR_CODE_PATTERN,
     REQUEST_ID_PATTERN,
+    TRANSPORT_ACTIONS,
     deriveApplied,
     normalizeRequestView,
     validateBaseUrl,
@@ -159,6 +160,38 @@ export class StudioHostedHttpClient {
             revision: snapshot.revision,
             applied: deriveApplied(sent, receipt, snapshot),
         };
+    }
+
+    // POST /sessions/{id}/commands [perform] — {requestId,
+    // command:{type:'transport', action:'start'|'stop'}}. Queues a short-lived command;
+    // it never mutates tracks or revision and only runs after the browser acknowledges
+    // it. The reply is a receipt {requestId, status:'pending', expiresAt}. Identical
+    // retries replay the receipt; different content with the same requestId conflicts.
+    async requestTransport({ action, requestId } = {}) {
+        if (!TRANSPORT_ACTIONS.includes(action)) {
+            throw new StudioHostedError('invalid_transport_action', "action must be 'start' or 'stop'.");
+        }
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command: { type: 'transport', action } },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // GET /sessions/{id}/commands/{requestId} [perform] — receipt {requestId, status,
+    // expiresAt, reason?} with status pending | scheduled | rejected | expired. A
+    // scheduled command was accepted by the browser; an expired/rejected one never runs.
+    async getCommandStatus(requestId) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands/${encodeURIComponent(requestId)}`);
+        return normalizeRequestView(receipt);
     }
 
     async #send(path, { method = 'GET', body, auth = true } = {}) {

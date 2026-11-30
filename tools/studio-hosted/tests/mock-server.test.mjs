@@ -25,6 +25,16 @@ const agentCall = async (mock, method, path, { token, body, origin } = {}) => {
     return { status: response.status, ok: response.ok, body: await response.json() };
 };
 
+// Raw pairing so the wire tests hold the client token themselves (the HTTP client
+// never exposes it). Returns {sessionId, token, scopes, expiresAt}.
+async function rawPair(mock, browser, scopes = ['read', 'draft']) {
+    const started = await browser.start({ scopes });
+    assert.equal(started.ok, true, `pair/start failed: ${JSON.stringify(started.body)}`);
+    const redeem = await agentCall(mock, 'POST', '/pair/redeem', { body: { code: started.body.result.code } });
+    assert.equal(redeem.body.ok, true, `pair/redeem failed: ${JSON.stringify(redeem.body)}`);
+    return redeem.body.result;
+}
+
 test('pair/start requires the exact origin and mints one-use codes without leaking client tokens', async () => {
     await withMock(async (mock) => {
         const noOrigin = await agentCall(mock, 'POST', '/pair/start', { body: { scopes: ['read', 'draft'], snapshot: FIXTURE } });
@@ -267,4 +277,124 @@ test('agent routes reject any Origin header', async () => {
         assert.equal(res.status, 403);
         assert.equal((await res.json()).error.code, 'invalid_origin');
     });
+});
+
+test('commands: perform scope, strict body, dedupe and request_conflict', async () => {
+    await withMock(async (mock) => {
+        const readonly = await rawPair(mock, makeBrowser(mock), ['read', 'draft']);
+        const denied = await agentCall(mock, 'POST', `/sessions/${readonly.sessionId}/commands`, {
+            token: readonly.token,
+            body: { requestId: 'cmd-denied', command: { type: 'transport', action: 'start' } },
+        });
+        assert.equal(denied.status, 403);
+        assert.equal(denied.body.error.code, 'insufficient_scope');
+        const deniedStatus = await agentCall(mock, 'GET', `/sessions/${readonly.sessionId}/commands/cmd-denied`, { token: readonly.token });
+        assert.equal(deniedStatus.status, 403);
+        assert.equal(deniedStatus.body.error.code, 'insufficient_scope');
+
+        const perform = await rawPair(mock, makeBrowser(mock), ['read', 'draft', 'perform']);
+        const path = `/sessions/${perform.sessionId}/commands`;
+        const valid = await agentCall(mock, 'POST', path, {
+            token: perform.token,
+            body: { requestId: 'cmd-wire-1', command: { type: 'transport', action: 'start' } },
+        });
+        assert.equal(valid.ok, true);
+        assert.equal(valid.body.result.requestId, 'cmd-wire-1');
+        assert.equal(valid.body.result.status, 'pending');
+        assert.equal(typeof valid.body.result.expiresAt, 'number');
+
+        const replay = await agentCall(mock, 'POST', path, {
+            token: perform.token,
+            body: { requestId: 'cmd-wire-1', command: { type: 'transport', action: 'start' } },
+        });
+        assert.deepEqual(replay.body, valid.body, 'identical retry replays the receipt');
+
+        const conflict = await agentCall(mock, 'POST', path, {
+            token: perform.token,
+            body: { requestId: 'cmd-wire-1', command: { type: 'transport', action: 'stop' } },
+        });
+        assert.equal(conflict.status, 409);
+        assert.equal(conflict.body.error.code, 'request_conflict');
+
+        for (const body of [
+            { requestId: 'cmd-bad-action', command: { type: 'transport', action: 'pause' } },
+            { requestId: 'cmd-bad-type', command: { type: 'draft', action: 'start' } },
+            { requestId: 'bad id!', command: { type: 'transport', action: 'start' } },
+            { requestId: 'cmd-extra', command: { type: 'transport', action: 'start' }, extra: true },
+        ]) {
+            const bad = await agentCall(mock, 'POST', path, { token: perform.token, body });
+            assert.equal(bad.status, 400, JSON.stringify(body));
+            assert.equal(bad.body.error.code, 'invalid_input');
+        }
+
+        const unknown = await agentCall(mock, 'GET', `${path}/cmd-missing`, { token: perform.token });
+        assert.equal(unknown.status, 404);
+        assert.equal(unknown.body.error.code, 'request_not_found');
+
+        const status = await agentCall(mock, 'GET', `${path}/cmd-wire-1`, { token: perform.token });
+        assert.equal(status.body.result.status, 'pending');
+        assert.equal('applied' in status.body.result, false, 'command receipts carry no applied field');
+    });
+});
+
+test('commands are delivered one at a time and commandAck moves pending to scheduled or rejected', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const perform = await rawPair(mock, browser, ['read', 'draft', 'perform']);
+        const path = `/sessions/${perform.sessionId}/commands`;
+        await agentCall(mock, 'POST', path, { token: perform.token, body: { requestId: 'cmd-1', command: { type: 'transport', action: 'start' } } });
+        await agentCall(mock, 'POST', path, { token: perform.token, body: { requestId: 'cmd-2', command: { type: 'transport', action: 'stop' } } });
+
+        const first = await browser.sync();
+        assert.equal(first.ok, true);
+        assert.equal(first.body.result.command.requestId, 'cmd-1');
+        assert.deepEqual(first.body.result.command.command, { type: 'transport', action: 'start' });
+        assert.equal(typeof first.body.result.command.ttlMs, 'number');
+
+        const premature = await browser.sync({ commandAck: { requestId: 'cmd-2', status: 'scheduled' } });
+        assert.deepEqual(premature.body.result.commandAckResult, { requestId: 'cmd-2', accepted: false });
+        assert.equal(premature.body.result.command.requestId, 'cmd-1', 'the delivered command is re-delivered until acked');
+
+        const ackFirst = await browser.sync({ commandAck: { requestId: 'cmd-1', status: 'scheduled' } });
+        assert.deepEqual(ackFirst.body.result.commandAckResult, { requestId: 'cmd-1', accepted: true });
+        assert.equal(ackFirst.body.result.command.requestId, 'cmd-2', 'the next command is delivered in the same sync');
+        assert.equal((await agentCall(mock, 'GET', `${path}/cmd-1`, { token: perform.token })).body.result.status, 'scheduled');
+
+        const rejectSecond = await browser.sync({ commandAck: { requestId: 'cmd-2', status: 'rejected', reason: 'user_action_required' } });
+        assert.deepEqual(rejectSecond.body.result.commandAckResult, { requestId: 'cmd-2', accepted: true });
+        assert.equal(rejectSecond.body.result.command, null);
+        const rejected = await agentCall(mock, 'GET', `${path}/cmd-2`, { token: perform.token });
+        assert.equal(rejected.body.result.status, 'rejected');
+        assert.equal(rejected.body.result.reason, 'user_action_required');
+
+        const replayAck = await browser.sync({ commandAck: { requestId: 'cmd-1', status: 'scheduled' } });
+        assert.deepEqual(replayAck.body.result.commandAckResult, { requestId: 'cmd-1', accepted: false }, 'at-most-once execution');
+    });
+});
+
+test('pending commands expire by time; retries replay expired and late acks are rejected', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const perform = await rawPair(mock, browser, ['read', 'draft', 'perform']);
+        const path = `/sessions/${perform.sessionId}/commands`;
+        const queued = await agentCall(mock, 'POST', path, {
+            token: perform.token,
+            body: { requestId: 'cmd-exp', command: { type: 'transport', action: 'start' } },
+        });
+        await mock.control({ action: 'advance_clock', ms: 1_100 });
+        const expired = await agentCall(mock, 'GET', `${path}/cmd-exp`, { token: perform.token });
+        assert.equal(expired.body.result.status, 'expired');
+        assert.equal(expired.body.result.expiresAt, queued.body.result.expiresAt);
+
+        const retry = await agentCall(mock, 'POST', path, {
+            token: perform.token,
+            body: { requestId: 'cmd-exp', command: { type: 'transport', action: 'start' } },
+        });
+        assert.deepEqual(retry.body, expired.body, 'retrying never revives an expired command');
+
+        const lateAck = await browser.sync({ commandAck: { requestId: 'cmd-exp', status: 'scheduled' } });
+        assert.deepEqual(lateAck.body.result.commandAckResult, { requestId: 'cmd-exp', accepted: false });
+        assert.equal(lateAck.body.result.command, null);
+        assert.equal((await agentCall(mock, 'GET', `${path}/cmd-exp`, { token: perform.token })).body.result.status, 'expired');
+    }, { performCommandTtlMs: 1_000 });
 });
