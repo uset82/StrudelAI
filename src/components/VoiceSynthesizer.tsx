@@ -352,15 +352,14 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
     };
 
     // ── Ambience Control ──────────────────────────────────────────────────────
-    const toggleAmbience = (type: AmbienceType) => {
-        if (activeAmbience === type) {
-            voiceAmbienceManager.stop();
+    const auditionAmbience = (type: AmbienceType, volume: number) => {
+        setActiveAmbience(type);
+        void voiceAmbienceManager.start(type, volume).catch(() => {
             setActiveAmbience('none');
-        } else {
-            voiceAmbienceManager.start(type, ambienceVol);
-            setActiveAmbience(type);
-        }
+            setErrorMsg('Could not start the atmosphere. Try the audition again.');
+        });
     };
+    const toggleAmbience = (type: AmbienceType) => auditionAmbience(activeAmbience === type ? 'none' : type, ambienceVol);
 
     const handleAmbienceVolChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = parseFloat(e.target.value);
@@ -867,10 +866,8 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
                 <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-4 col-span-1 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
                     <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Atmosphere Layer</h3>
                     {preparedAmbience && <button type="button" className="rounded border border-white/15 p-2 text-xs" onClick={() => {
-                        voiceAmbienceManager.stop();
-                        if (preparedAmbience.type !== 'none') voiceAmbienceManager.start(preparedAmbience.type, preparedAmbience.volume);
+                        auditionAmbience(preparedAmbience.type, preparedAmbience.volume);
                         setAmbienceVol(preparedAmbience.volume);
-                        setActiveAmbience(preparedAmbience.type);
                     }}>{preparedAmbience.type === 'none' ? 'Stop atmosphere' : `Audition prepared ${preparedAmbience.type} · ${Math.round(preparedAmbience.volume * 100)}%`}</button>}
                     
                     <div className="flex flex-col gap-4">

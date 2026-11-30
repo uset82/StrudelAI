@@ -3,6 +3,47 @@ import { test } from 'node:test';
 import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { buildStudioVoicePreset, getVoiceSnapshot, listStudioVoicePresets, voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 import { voicePresets } from './src/lib/voice-synthesizer/presets';
+import { AmbienceManager } from './src/lib/voice-synthesizer/ambience';
+
+test('Voice ambience waits for an audition and never starts after the owner stops or leaves', async () => {
+    let loads = 0, resumes = 0, started = 0, disposed = 0;
+    class Node {
+        gain = { value: 0 };
+        connect() {}
+        toDestination() { return this; }
+        start() { started++; }
+        dispose() { disposed++; }
+    }
+    const ready = Promise.withResolvers<void>();
+    const resumed = Promise.withResolvers<void>();
+    const tone = { Gain: Node, Noise: Node, Filter: Node, start: () => { resumes++; return resumed.promise; } };
+    const manager = new AmbienceManager(async () => {
+        loads++;
+        await ready.promise;
+        return tone as unknown as typeof import('tone');
+    });
+    manager.setVolume(0.1);
+    await manager.start('none');
+    assert.equal(loads, 0);
+    const loading = manager.start('rain');
+    manager.stop();
+    ready.resolve();
+    await loading;
+    assert.equal(resumes, 0, 'a cancelled import never requests audio unlock');
+    const resuming = manager.start('rain');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(resumes, 1);
+    manager.stop();
+    resumed.resolve();
+    await resuming;
+    assert.equal(started, 0, 'leaving during resume must not start a sound later');
+    await manager.start('rain');
+    assert.equal(manager.getActiveAmbience(), 'rain');
+    assert.equal(started, 1);
+    manager.stop();
+    assert.equal(manager.getActiveAmbience(), 'none');
+    assert.equal(disposed, 3);
+});
 
 test('chorus, bitcrusher and a silent ambience selection go through the same revisioned Voice review', () => {
     const project = createStudioProject();

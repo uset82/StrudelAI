@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { studioViewFragment, studioViewSchema } from './viewLink';
 import { listStudioScenarios, runStudioScenario, studioScenarioIdSchema } from './scenarios';
 import { validateStrudelDraft } from './strudelDraft';
 import { planStudioDjTransition, studioDjTransitionInput } from './transitionPlan';
@@ -82,6 +83,7 @@ const multiPatchInput = z.strictObject({ edits: editsInput, ...writeInput });
 const rangeInput = z.strictObject({ trackId: track, ...rangeFields, ...writeInput });
 const definitions = [
     ['studio_status', 'Read the local project status', 'hub', false, z.strictObject({})],
+    ['studio_view_link', 'Get a fragment to open a workspace on the current Studio page. Does not control any browser or playback.', 'hub', false, z.strictObject({ view: studioViewSchema })],
     ['mixer_plan_edit', 'Plan bounded tempo, scale, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
     ['code_read', 'Read a single Strudel track document', 'code', false, z.strictObject({ trackId: track })],
     ['code_check', 'Validate a track draft without changing project or playback', 'code', false, checkInput],
@@ -183,6 +185,7 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
     if ('baseRevision' in input && input.baseRevision !== project.revision) {
         return fail('revision_conflict', 'The track session changed. Reopen it and retry your edit.', { revision: project.revision });
     }
+    if (toolId === 'studio_view_link' && 'view' in input) return succeed(project, { fragment: studioViewFragment(input.view) });
     if (toolId === 'studio_status') return succeed(project, { revision: project.revision, activeDraft: project.draft?.id ?? project.multiDraft?.id ?? null, capabilities: STUDIO_CAPABILITIES, audio: 'not_tested' });
     if (toolId === 'dj_plan_transition' && 'from' in input && 'bars' in input) {
         return succeed(project, { ...planStudioDjTransition({ from: input.from, bars: input.bars }) });

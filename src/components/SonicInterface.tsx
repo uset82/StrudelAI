@@ -18,6 +18,7 @@ import { readStudioMixerLevels } from '@/lib/audio/studioMeter';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, parseDjLocalAction, type DjLocalActions } from '@/lib/studio/djChat';
 import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
+import { STUDIO_VIEWS, studioViewFragment, studioViewMode, studioViewSchema, viewForMode, viewFromFragment, type ViewMode } from '@/lib/studio/viewLink';
 import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
 import { GardenPatchPanel } from './GardenPatchPanel';
@@ -45,8 +46,6 @@ const UI_STORAGE_KEYS = {
     rightPanelWidth: 'aether:rightPanelWidth',
     rightPanelCollapsed: 'aether:rightPanelCollapsed',
 } as const;
-
-type ViewMode = 'hub' | 'simple' | 'arrangement' | 'garden' | 'djmixer' | 'ssnn' | 'voice';
 
 const VIEW_MODE_META: Record<ViewMode, {
     label: string;
@@ -238,7 +237,26 @@ export default function SonicInterface() {
     const inputRef = useRef<HTMLInputElement | null>(null);
 
     // View mode: 'hub' (Front UI), 'simple' (tracks), 'arrangement' (Ableton-style), 'garden' (Synplant), 'djmixer', 'ssnn', or 'voice'
-    const [viewMode, setViewMode] = useState<ViewMode>('hub');
+    const [viewMode, displayView] = useState<ViewMode>(() =>
+        studioViewMode(typeof window !== 'undefined' ? viewFromFragment(window.location.hash) ?? 'hub' : 'hub'));
+    const [isMobileAssistantOpen, setIsMobileAssistantOpen] = useState(false);
+    const setViewMode = useCallback((mode: ViewMode) => {
+        const fragment = studioViewFragment(viewForMode(mode));
+        if (window.location.hash !== fragment) window.location.hash = fragment;
+        displayView(mode);
+        setIsMobileAssistantOpen(false);
+    }, []);
+    useEffect(() => {
+        const followLink = () => {
+            const hash = window.location.hash;
+            const view = hash === '' ? 'hub' : viewFromFragment(hash);
+            if (!view) return;
+            displayView(studioViewMode(view));
+            setIsMobileAssistantOpen(false);
+        };
+        window.addEventListener('hashchange', followLink);
+        return () => window.removeEventListener('hashchange', followLink);
+    }, []);
     const stageMixer = mixer.stage;
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
     const djActions = useRef<DjLocalActions>(null);
@@ -254,7 +272,7 @@ export default function SonicInterface() {
         review.signal.addEventListener('abort', () => setDjSetProposal(prev => prev?.review === entry ? null : prev), { once: true });
     }, []);
     const djNotice = useCallback((message: string) => logLocalExchange(null, message), [logLocalExchange]);
-    useEffect(() => { if (transitionProposal) setViewMode('djmixer'); }, [transitionProposal]);
+    useEffect(() => { if (transitionProposal) setViewMode('djmixer'); }, [transitionProposal, setViewMode]);
     const studioDraftProps = {
         project: studioProject, feedback: studioFeedback, auditioning: studioAuditioning,
         onOpen: openStudioDraft, onEdit: setStudioDraftSource, onAction: controlStudioDraft, onImport: importStudioDraft,
@@ -265,6 +283,17 @@ export default function SonicInterface() {
     } = useArrangementDraft(createDefaultArrangement);
     const sendCommand = useCallback((text: string) => {
         const prompt = text.trim();
+        if (/^\/view(?:\s|$)/i.test(prompt)) {
+            const view = studioViewSchema.safeParse(prompt.slice(5).trim().toLowerCase());
+            if (view.success) {
+                const mode = studioViewMode(view.data);
+                setViewMode(mode);
+                logLocalExchange('/view ' + view.data, `Opened ${VIEW_MODE_META[mode].label}.`);
+            } else {
+                logLocalExchange('/view', `Choose a workspace: ${STUDIO_VIEWS.join(', ')}. For example: /view arrange.`);
+            }
+            return;
+        }
         const scaleRequest = parseStudioScaleRequest(prompt);
         if (scaleRequest !== null) {
             const scale = normalizeStudioScale(scaleRequest);
@@ -381,7 +410,7 @@ export default function SonicInterface() {
             return;
         }
         return sendMusicCommand(text);
-    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode]);
+    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isCompactViewport, setIsCompactViewport] = useState(false);
     const lastLiveCodeRef = useRef<string | null>(null);
@@ -827,7 +856,6 @@ export default function SonicInterface() {
     );
     const bpm = state?.bpm ?? 0;
     const shouldCollapseRightPanel = isRightPanelCollapsed && !isCompactViewport;
-    const [isMobileAssistantOpen, setIsMobileAssistantOpen] = useState(false);
     const showStudioDraftInCode = () => {
         setViewMode('simple');
         setIsMobileAssistantOpen(false);

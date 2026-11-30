@@ -144,6 +144,33 @@ async function startMcp(args: string[] = []) {
     return client;
 }
 
+test('read-only CLI and stdio MCP return the same workspace link and reject an unknown destination', { timeout: 35_000 }, async () => {
+    const client = await startMcp();
+    try {
+        const name = 'studio_view_link';
+        const { tools } = await client.listTools();
+        assert.equal(tools.find(tool => tool.name === name)?.annotations?.readOnlyHint, true);
+        const command = ['call', name, '--input', '-'];
+        const okInput = { view: 'arrange' };
+        const cli = run(command, JSON.stringify(okInput));
+        assert.equal(cli.exitCode, 0);
+        assert.deepEqual(cli.payload, { ok: true, result: { fragment: '#studio=arrange' } });
+        const mcp = await client.callTool({ name, arguments: okInput });
+        assert.equal(mcp.isError, false);
+        assert.deepEqual(mcp.structuredContent, cli.payload);
+
+        const badInput = { view: 'arrange?play=1' };
+        const rejected = run(command, JSON.stringify(badInput));
+        assert.notEqual(rejected.exitCode, 0);
+        assert.equal(rejected.payload.error.code, 'invalid_input');
+        const invalid = await client.callTool({ name, arguments: badInput });
+        assert.equal(invalid.isError, true);
+        assert.deepEqual(invalid.structuredContent, rejected.payload);
+    } finally {
+        await client.close();
+    }
+});
+
 test('MCP defaults to read-only and announces no playback or network tools', { timeout: 35_000 }, async () => {
     const client = await startMcp();
     try {
