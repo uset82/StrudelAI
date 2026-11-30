@@ -28,7 +28,10 @@ import {
     HOSTED_MULTI_TRACK_MAX,
     HOSTED_MULTI_TRACK_MIN,
     HOSTED_MULTI_TRACK_ROUTE,
+    HOSTED_RANGE_OFFSET_MAX,
+    HOSTED_RANGE_RESULT_MAX,
     HOSTED_RANGE_ROUTE,
+    HOSTED_RANGE_TEXT_MAX,
     HOSTED_V12_EXAMPLES,
     expectsCommandUpdate,
     hostedAckSchemaV12,
@@ -298,6 +301,36 @@ test('drift guard: the IDE clients copy the contract constants exactly and never
         assert.equal(clientAccepts(schema, value), false, `${name}: the contract refuses it, so the client must too`);
     }
     assert.ok(checked >= 15, `cross-checked ${checked} shared examples`);
+});
+
+test('drift guard: the IDE clients check and splice ranges exactly as the contract does', () => {
+    const c = clientContract;
+    assert.equal(c.RANGE_ROUTE, HOSTED_RANGE_ROUTE);
+    assert.equal(c.RANGE_OFFSET_MAX, HOSTED_RANGE_OFFSET_MAX);
+    assert.equal(c.RANGE_TEXT_MAX, HOSTED_RANGE_TEXT_MAX);
+    assert.equal(c.RANGE_RESULT_MAX, HOSTED_RANGE_RESULT_MAX);
+
+    // The client validates range bodies completely, so it must agree with the schema both ways.
+    const rangeExamples = [...HOSTED_V12_EXAMPLES.valid, ...HOSTED_V12_EXAMPLES.invalid].filter(({ schema }) => schema === hostedRangeDraftRequestSchema);
+    assert.ok(rangeExamples.length >= 10, `${rangeExamples.length} range examples`);
+    for (const { name, value } of rangeExamples) {
+        assert.equal(c.validateRangeRequest(value).ok, hostedRangeDraftRequestSchema.safeParse(value).success, `${name}: client and contract agree`);
+    }
+
+    const { rangeTrackSource, rangeRequest } = HOSTED_V12_EXAMPLES;
+    const ranges: Record<string, unknown>[] = [
+        {},
+        { start: 17, end: 17, expected: '', replacement: ' b1' },
+        { start: 14, end: 17, expected: ' e2', replacement: '' },
+        { expected: 'g2' },
+        { start: 17, end: 15, expected: '' },
+        { start: 30, end: 40, expected: 'x' },
+        { start: 0, end: 0, expected: '', replacement: '/'.repeat(4096) },
+    ];
+    for (const change of ranges) {
+        const range = { ...rangeRequest, ...change };
+        assert.deepEqual(c.spliceRange(rangeTrackSource, range), spliceHostedRange(rangeTrackSource, range), `splice ${JSON.stringify(change)}`);
+    }
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {
