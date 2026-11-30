@@ -278,6 +278,53 @@ try {
     assert.equal(await loops(), appliedLoops);
     assert.equal(catalogRequests, catalogBefore, 'Selecting a catalog ID must not fetch its artist page or media.');
     await assertIdle(quietStudio, 'rejected catalog source');
+
+    // Exercise the native import with a silent local QA file, not the artist's audio.
+    // Catalog credit is a user selection in this throwaway profile, not an identity check.
+    const catalogId = 'barktunes-reboot-option-switch';
+    const localTake = fileURLToPath(new URL('../docs/fixtures/studio-dj-listening/cue-only-master.wav', import.meta.url));
+    const beforeImport = { sources: await sourceText(), loops: await loops(), demos: demoRequests.length, model: modelCalls };
+    const permission = `(${text('label', 'I have permission to mix the local recording.')})?.querySelector('input')`;
+    assert.equal(await read(`(${button('Choose audio file')})?.disabled`), true, 'File selection must require mix permission.');
+    await click(text('summary', 'Find downloadable music'), 'open the catalog credit selector');
+    const credit = visible('select', `Array.from(el.options).some(o => o.value === ${JSON.stringify(catalogId)})`);
+    await read(`(() => { const el = ${credit}; el.value = ${JSON.stringify(catalogId)}; el.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await waitFor('selected credit reflected in the catalog', () => read(`document.body.innerText.includes('Next file credit: Reboot Option Switch')`));
+    await click(permission, 'confirm permission to mix the local fixture');
+    assert.equal(await read(`(${button('Choose audio file')})?.disabled`), false);
+    const { root } = await send('DOM.getDocument');
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][aria-label="Choose local DJ audio"]' });
+    assert.ok(nodeId, 'The local audio file input must exist.');
+    await send('DOM.setFileInputFiles', { nodeId, files: [localTake] });
+    await waitFor('local import decoded and credited', () => read(`document.body.innerText.includes('Recording added with credit to BarkTunes.')`));
+    assert.equal(await read(`(${permission}).checked`), false, 'Mix permission resets for the next file.');
+    assert.equal(await read(`(${credit}).value`), '', 'Catalog credit resets for the next file.');
+    assert.equal(await sourceText(), beforeImport.sources);
+    assert.equal(await loops(), beforeImport.loops);
+    await assertIdle(quietStudio, 'importing into the library');
+
+    const catalogPlan = { version: 1, deck: 'A', sourceId: catalogId, loop: { startSec: 0.125, endSec: 0.375, enabled: true } };
+    // One second fits the catalog listing but not the 0.662 s fixture. Use decoded duration.
+    await sourceLoopCommand({ ...catalogPlan, loop: { ...catalogPlan.loop, endSec: 1 } });
+    await waitFor('loop rejected against the local buffer', () => read(`document.body.innerText.includes('Loop is outside the recording.')`));
+    assert.equal(await read(`Boolean(${applySource})`), false);
+    assert.equal(await sourceText(), beforeImport.sources);
+    assert.equal(await loops(), beforeImport.loops);
+    await sourceLoopCommand(catalogPlan);
+    await waitFor('valid local source proposed for review', () => read(`Boolean(${applySource})`));
+    assert.equal(await sourceText(), beforeImport.sources);
+    assert.equal(await loops(), beforeImport.loops);
+    await click(applySource, 'approve the imported recording on A');
+    await waitFor('only A changed to the local source and loop', async () =>
+        await sourceText() === 'Deck A: Reboot Option Switch · Deck B: Extended' &&
+        await loops() === 'A: 0.125–0.375 s (on); B: off');
+    await assertIdle(quietStudio, 'applying a credited local recording');
+    assert.equal(demoRequests.length, beforeImport.demos, 'Using imported media must not reload a demo.');
+    assert.equal(catalogRequests, catalogBefore, 'No artist or provider request on import, review or Apply.');
+    assert.deepEqual(externalAudio, [], 'The QA recording must not require external media.');
+    assert.equal(modelCalls, beforeImport.model);
+    console.log('Local catalog import passed: permission, decoded loop bounds, review and Apply on A only; no playback or provider request.');
+
     await click(load, 'restore the reviewed A/B set for the next scenario');
     await checkLoaded('A');
     assert.equal(await loops(), originalLoops, 'Replacing the sources also clears their previous loops.');
