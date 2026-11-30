@@ -419,21 +419,26 @@ function studioTracks(brief: MusicBrief, sound: SoundPlan): TrackMap | null {
     const { kick, snare, hat, bass, guitar, noise } = instruments;
     const vary = brief.variationSeed % 2 !== 0;
     if (guitar) {
-        const riff = vary ? 'e2 ~ g2 a2 ~ b2 a2 ~' : 'e2 g2 ~ a2 ~ g2 b2 ~';
+        const rootRiff = vary
+            ? 'e2 ~ g2 a2 ~ <b2 d3> <a2 g2> <~ e2>'
+            : 'e2 g2 ~ a2 ~ <g2 d3> <b2 a2> <~ g2>';
+        const fifthRiff = vary
+            ? 'b2 ~ d3 e3 ~ <f#3 a3> <e3 d3> <~ b2>'
+            : 'b2 d3 ~ e3 ~ <d3 a3> <f#3 e3> <~ d3>';
         const bassline = vary ? 'e1 ~ e1 g1 a1 ~ d2 ~' : 'e1 e1 ~ g1 a1 ~ g1 ~';
         return {
             ...emptyTracks(),
-            drums: `stack(s('${kick}:2 ~ ${kick}:0 ~ ~ ${kick}:3 ~ ${kick}:1').gain(0.7), s('~ ${snare}:2 ~ ${snare}:3').gain(0.68), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 ${hat}:0').gain(0.38))`,
-            bass: `note(m('${bassline}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.09).lpf(1200).gain(0.52)`,
-            melody: `note(m('${riff}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.12).hpf(95).gain(0.43)`,
+            drums: `stack(s('${kick}:2 ~ ${kick}:0 ~ ~ ${kick}:3 <~ ${kick}:1 ~ ${kick}:0> ${kick}:1').gain(0.7), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').gain(0.68), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 <${hat}:0 ${hat}:0 ${hat}:0 [${hat}:3 ${hat}:1]>').gain(0.38))`,
+            bass: `note(m('${bassline}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.11).lpf(1200).gain(0.52)`,
+            melody: `stack(note(m('${rootRiff}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.24).hpf(120).room(0.14).gain(0.56), note(m('${fifthRiff}')).s('${guitar}').n('0 1 0 1').att(0.002).rel(0.22).hpf(180).room(0.14).gain(0.42))`,
         };
     }
     return {
         ...emptyTracks(),
-        drums: `stack(note(m('g1*4')).s('${kick}').penv(30).pdec(0.045).patt(0.001).att(0.001).decay(0.18).sustain(0).rel(0.04).gain(0.72), s('~ ${snare}:2 ~ ${snare}:3').hpf(650).gain(0.2), s('~ ${hat}:0 ~ ${hat}:1').hpf(6200).gain(0.28))`,
-        bass: `note(m('~ c2 ~ c2 ~ eb2 ~ bb1')).s('${bass}').att(0.006).decay(0.16).lpf(610).lpenv(1.5).lpdecay(0.13).gain(0.48)`,
-        melody: "note(m('c4 ~ ~ eb4 ~ bb3 ~ ~')).s('triangle').att(0.01).decay(0.14).delay(0.18).gain(0.16)",
-        fx: `s('~ ~ ~ ${noise}').bpf(600).bpenv(3).bpattack(0.22).bpdecay(0.1).att(0.16).decay(0.22).room(0.23).gain(0.52)`,
+        drums: `stack(note(m('g1*4')).s('${kick}').penv(30).pdec(0.045).patt(0.001).att(0.001).decay(0.18).sustain(0).rel(0.04).gain(0.72), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').hpf(650).gain(0.24), s('~ ${hat}:0 ~ <${hat}:1 ${hat}:1 [${hat}:1 ${hat}:0] [${hat}:1 ${hat}:3]>').hpf(6200).gain(0.3))`,
+        bass: `note(m('~ c2 ~ c2 ~ <eb2 g1> ~ <bb1 ab1>')).s('${bass}').att(0.006).decay(0.16).lpf(620).lpenv(1.6).lpdecay(0.13).gain(0.5)`,
+        melody: "note(m('<c4 eb4> ~ ~ <eb4 g4> ~ <bb3 f4> ~ <~ d4>')).s('sawtooth').att(0.008).decay(0.18).lpf(1450).lpenv(1.4).lpdecay(0.14).delay(0.24).room(0.24).gain(0.27)",
+        fx: `s('~ ~ ~ <~ ${noise}>').bpf(600).bpenv(3).bpattack(0.22).bpdecay(0.1).att(0.16).decay(0.22).room(0.28).gain(0.52)`,
     };
 }
 

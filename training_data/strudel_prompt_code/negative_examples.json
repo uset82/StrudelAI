@@ -1,5 +1,5 @@
 {
-  "version": "2026-06-04.4",
+  "version": "2026-11-30.1",
   "negativeExamples": [
     {
       "id": "negative-001",
@@ -84,6 +84,20 @@
       "badOutputSummary": "Adds a C-minor saw bass and square-wave hook while claiming grittier Eminem-style energy.",
       "rejectionReason": "Rap artist-reference correction still crowds the vocal pocket with a melodic lead.",
       "fixTarget": "Map typo artist complaint to safe rap vocal-bed traits: tighter drums, low sub bass, and silence for melody/voice."
+    },
+    {
+      "id": "negative-013",
+      "prompt": "rock",
+      "badOutputSummary": "Single-bar recorded rock loop repeated identically for 8 bars (LRA 0.5 LU) with dry single-note clean guitar at gain(0.43) / rel(0.12) (-30.3 LUFS) buried under drums and bass.",
+      "rejectionReason": "Dry single-note low-register guitar blended into the bass (independent --qa listening missed the guitar entirely until distortion was added) and 8 identical 1-bar repeats felt mechanical.",
+      "fixTarget": "Layer a wider E-minor root/fifth electric guitar riff with natural sustain and 2-bar call-and-response plus a 4-bar drum turnaround while keeping single-bar bass editable by proposeLastBassBar and preserving headroom for guitar distortion."
+    },
+    {
+      "id": "negative-014",
+      "prompt": "make a dark electronic beat",
+      "badOutputSummary": "Single-bar dark techno loop repeated identically for 8 bars (LRA 0.4 LU) with triangle melody buried at gain(0.16) and pink-noise FX hitting identically on beat 4 of every single bar.",
+      "rejectionReason": "Zero bar-to-bar harmonic or drum movement made an otherwise clean groove sound mechanical, the buried triangle melody did not register in listening QA, and every-bar beat-4 pink noise became predictable.",
+      "fixTarget": "Add 2-bar C-minor bass progression and call-and-response filtered dark synth melody, 4-bar snare/hat turnarounds, and a 2-bar filtered pink-noise sweep."
     }
   ]
 }
