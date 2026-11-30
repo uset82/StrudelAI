@@ -21,6 +21,8 @@ El comando prueba el DJ sin llamadas a proveedores y crea una carpeta nueva `scr
 
 ## Comprobar los auriculares reales
 
+En nuevas ejecuciones, el campo `cueDeviceLoss` describe una desconexión **emulada** durante la grabación del WAV de control. Chromium retira la salida en cuanto mide el tono en la preescucha. La prueba comprueba que se cierre el flujo, que siga grabándose el máster sin el tono y que al reconectar haya que volver a elegir la salida y confirmarla. No es una prueba de los conectores o altavoces del equipo.
+
 Necesitas dos salidas que el sistema reconozca como dispositivos distintos, por ejemplo altavoces como salida predeterminada y auriculares USB como segunda salida. Empieza a volumen bajo, con los altavoces conectados y audibles: silenciarlos invalidaría la comparación. Abre `/dj` en `localhost` o HTTPS.
 
 1. Pulsa **Load demo decks**. Deja A y B en pausa y para los pads. En **Headphone cue**, pulsa **Choose headphones** y elige la segunda salida.
