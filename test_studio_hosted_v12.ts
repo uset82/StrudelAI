@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
+import { stageHostedBrowserRangeDraft } from './src/lib/studio/browser-range-draft';
+import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
 import {
     createHostedPairingHttpHandler,
     createHostedPairingNextRoute,
@@ -25,6 +27,7 @@ import {
     type HostedPairingSnapshot,
     type HostedPairingStore,
     type HostedRedeemResult,
+    type HostedSqlExecutor,
     type HostedStartPairingResult,
     type HostedSyncResult,
 } from './src/lib/studio/hosted';
@@ -36,11 +39,13 @@ import {
     HOSTED_LANE_ROUTES,
     HOSTED_LANE_UNAVAILABLE_CODES,
     HOSTED_MULTI_TRACK_ROUTE,
+    HOSTED_RANGE_ROUTE,
     HOSTED_V12_EXAMPLES,
     hostedCommandReceiptSchemaV12,
     hostedDraftReceiptSchemaV12,
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
+    hostedPendingRangeDraftSchema,
     hostedSnapshotSchemaV12,
     type HostedLane,
 } from './src/lib/studio/hostedLanes';
@@ -1569,7 +1574,444 @@ test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while
     });
 });
 
-test('v1.2 lane and multi-track endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
+test('v1.2 range-drafts (A4): check order, 422 diagnostics, single-pending, dedup/conflict across restart, kind range delivery, browser staging parity, auto-reject and expiry/revocation', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 7_000_000;
+        let server = makeServer(harness, { now: () => now, commandTtlMs: 2_000 });
+        const { rangeTrackSource, rangeRequest, rangeResult } = HOSTED_V12_EXAMPLES;
+        const rangeSnapshot: HostedPairingSnapshot = {
+            revision: 0,
+            tracks: {
+                drums: BASE_TRACKS.drums,
+                bass: rangeTrackSource,
+                melody: BASE_TRACKS.melody,
+                voice: '',
+                fx: '',
+            },
+        };
+
+        // 1. Scope check: read-only session cannot post range-drafts (403 insufficient_scope).
+        const readOnly = await pairSession(server.handler, ['read'], rangeSnapshot);
+        const deniedScope = await callJson(server.handler, `/sessions/${readOnly.sessionId}/${HOSTED_RANGE_ROUTE}`, {
+            headers: readOnly.ideHeaders,
+            body: rangeRequest,
+        });
+        assert.equal(deniedScope.status, 403, `${harness.name}: read-only denied`);
+        assert.equal(deniedScope.payload.ok, false);
+        if (!deniedScope.payload.ok) assert.equal(deniedScope.payload.error.code, 'insufficient_scope');
+
+        // 2. Full read+draft session for range-drafts tests.
+        const paired = await pairSession(server.handler, ['read', 'draft'], rangeSnapshot);
+        const routePath = `/sessions/${paired.sessionId}/${HOSTED_RANGE_ROUTE}`;
+
+        // 2a. 400 invalid_input for bad shapes/bounds.
+        const invalidShapes = [
+            { ...rangeRequest, baseRevision: undefined },
+            { ...rangeRequest, expected: undefined },
+            { ...rangeRequest, trackId: 'guitar' },
+            { ...rangeRequest, end: 32_769 },
+            { ...rangeRequest, start: -1 },
+            { ...rangeRequest, start: 15.5 },
+            { ...rangeRequest, replacement: 'x'.repeat(4097) },
+            { ...rangeRequest, source: rangeResult },
+        ];
+        for (const badBody of invalidShapes) {
+            const res = await callJson(server.handler, routePath, { headers: paired.ideHeaders, body: badBody });
+            assert.equal(res.status, 400, `${harness.name}: expected 400 for ${JSON.stringify(badBody)}`);
+            assert.equal(res.payload.ok, false);
+            if (!res.payload.ok) assert.equal(res.payload.error.code, 'invalid_input');
+        }
+
+        // 2b. 409 revision_conflict before range_conflict / invalid_draft.
+        const staleRev = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: { ...rangeRequest, requestId: 'range-stale', baseRevision: 99, expected: 'WRONG' },
+        });
+        assert.equal(staleRev.status, 409);
+        assert.equal(staleRev.payload.ok, false);
+        if (!staleRev.payload.ok) assert.equal(staleRev.payload.error.code, 'revision_conflict');
+
+        // 2c. 409 range_conflict on mismatched expected text, start > end, or end > source.length.
+        for (const badRange of [
+            { requestId: 'range-mismatch', expected: 'g2' },
+            { requestId: 'range-inverted', start: 17, end: 15, expected: '' },
+            { requestId: 'range-oob', start: 30, end: 40, expected: 'x' },
+        ]) {
+            const res = await callJson(server.handler, routePath, {
+                headers: paired.ideHeaders,
+                body: { ...rangeRequest, ...badRange },
+            });
+            assert.equal(res.status, 409, `${harness.name}: range_conflict for ${badRange.requestId}`);
+            assert.equal(res.payload.ok, false);
+            if (!res.payload.ok) assert.equal(res.payload.error.code, 'range_conflict');
+        }
+
+        // 2d. 422 invalid_draft when spliced track exceeds 4096 characters.
+        const tooLong = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: { ...rangeRequest, requestId: 'range-too-long', start: 0, end: 0, expected: '', replacement: '/'.repeat(4096) },
+        });
+        assert.equal(tooLong.status, 422);
+        assert.equal(tooLong.payload.ok, false);
+        if (!tooLong.payload.ok) assert.equal(tooLong.payload.error.code, 'invalid_draft');
+
+        // 2e. 422 invalid_draft WITH bounded diagnostics when spliced source fails Strudel validation.
+        const badSyntax = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: {
+                ...rangeRequest,
+                requestId: 'range-bad-strudel',
+                start: 0,
+                end: rangeTrackSource.length,
+                expected: rangeTrackSource,
+                replacement: 'fetch("https://example.invalid")',
+            },
+        });
+        assert.equal(badSyntax.status, 422);
+        assert.equal(badSyntax.payload.ok, false);
+        if (!badSyntax.payload.ok) {
+            assert.equal(badSyntax.payload.error.code, 'invalid_draft');
+            assert.ok(Array.isArray(badSyntax.payload.error.diagnostics) && badSyntax.payload.error.diagnostics.length >= 1);
+            assert.equal(badSyntax.payload.error.diagnostics[0].trackId, 'bass');
+            assert.ok(badSyntax.payload.error.diagnostics[0].line >= 1);
+            assert.ok(badSyntax.payload.error.diagnostics[0].column >= 1);
+        }
+
+        // 3. Valid range draft submits cleanly -> pending, enforces single-pending across draft kinds,
+        //    deduplicates across restart, and rejects request_conflict on any changed field.
+        const submitted = await callJson<HostedDraftReceipt>(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: rangeRequest,
+        });
+        assert.equal(submitted.status, 200, `${harness.name}: submit range failed: ${submitted.text}`);
+        assert.ok(submitted.payload.ok);
+        assert.equal(hostedDraftReceiptSchemaV12.parse(submitted.payload.result).status, 'pending');
+
+        // Single-pending across single-track, multi-track, and range drafts.
+        const blockedTrack = await callJson(server.handler, `/sessions/${paired.sessionId}/drafts`, {
+            headers: paired.ideHeaders,
+            body: { requestId: 'single-while-range', trackId: 'drums', baseRevision: 0, source: 's("bd*4")' },
+        });
+        assert.equal(blockedTrack.status, 409);
+        if (!blockedTrack.payload.ok) assert.equal(blockedTrack.payload.error.code, 'draft_pending');
+
+        const blockedRange = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: { ...rangeRequest, requestId: 'range-while-pending' },
+        });
+        assert.equal(blockedRange.status, 409);
+        if (!blockedRange.payload.ok) assert.equal(blockedRange.payload.error.code, 'draft_pending');
+
+        // Cold restart on the same durable store preserves dedup & request_conflict.
+        server = makeServer(harness, { now: () => now, commandTtlMs: 2_000 });
+        const dedup = await callJson<HostedDraftReceipt>(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: rangeRequest,
+        });
+        assert.equal(dedup.status, 200);
+        assert.deepEqual(dedup.payload, submitted.payload);
+
+        const conflictDiffReplacement = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: { ...rangeRequest, replacement: 'c2' },
+        });
+        assert.equal(conflictDiffReplacement.status, 409);
+        if (!conflictDiffReplacement.payload.ok) assert.equal(conflictDiffReplacement.payload.error.code, 'request_conflict');
+
+        const conflictCrossKind = await callJson(server.handler, `/sessions/${paired.sessionId}/drafts`, {
+            headers: paired.ideHeaders,
+            body: { requestId: rangeRequest.requestId, trackId: 'bass', baseRevision: 0, source: rangeResult },
+        });
+        assert.equal(conflictCrossKind.status, 409);
+        if (!conflictCrossKind.payload.ok) assert.equal(conflictCrossKind.payload.error.code, 'request_conflict');
+
+        // 4. Browser sync delivers kind:'range'; staging via real stageHostedBrowserRangeDraft succeeds and
+        //    Apply/Undo preserve every untouched character byte-for-byte.
+        now += 250;
+        const delivery = await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: rangeSnapshot },
+        });
+        assert.equal(delivery.status, 200);
+        assert.ok(delivery.payload.ok);
+        const pendingRange = hostedPendingRangeDraftSchema.parse(delivery.payload.result.pending);
+        assert.equal(pendingRange.kind, 'range');
+        assert.equal(pendingRange.requestId, rangeRequest.requestId);
+
+        let browserProject = createStudioProject(rangeSnapshot.tracks);
+        const browserAck = stageHostedBrowserRangeDraft(
+            browserProject,
+            pendingRange,
+            (input) => {
+                const reply = dispatchStudioCommand(browserProject, 'code_patch_range', input);
+                if (reply.ok) browserProject = reply.project;
+                return reply;
+            },
+            now,
+        );
+        assert.deepEqual(browserAck, { requestId: rangeRequest.requestId, status: 'staged' });
+        assert.equal(browserProject.revision, 0, 'staging must never apply');
+        assert.equal(browserProject.draft?.source, rangeResult);
+
+        now += 250;
+        const ackSync = await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: rangeSnapshot, ack: browserAck },
+        });
+        assert.equal(ackSync.status, 200);
+
+        const stagedReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${paired.sessionId}/requests/${rangeRequest.requestId}`,
+            { headers: paired.ideHeaders },
+        );
+        assert.equal(stagedReceipt.status, 200);
+        assert.ok(stagedReceipt.payload.ok);
+        assert.equal(stagedReceipt.payload.result.status, 'staged');
+
+        // Apply and Undo locally verify exact byte-for-byte result.
+        const appliedReply = dispatchStudioCommand(browserProject, 'code_apply', {
+            draftId: browserProject.draft!.id,
+            baseRevision: browserProject.revision,
+        });
+        assert.ok(appliedReply.ok);
+        browserProject = appliedReply.project;
+        assert.equal(browserProject.revision, 1);
+        assert.equal(browserProject.tracks.bass, rangeResult);
+        const undoReply = dispatchStudioCommand(browserProject, 'code_undo', { baseRevision: browserProject.revision });
+        assert.ok(undoReply.ok);
+        assert.equal(undoReply.project.tracks.bass, rangeTrackSource);
+
+        // 5. Empty-range insertion + browser rejected ack with diagnostics.
+        const insertReq = { ...rangeRequest, requestId: 'range-insert', start: 17, end: 17, expected: '', replacement: ' b1' };
+        const insertSub = await callJson<HostedDraftReceipt>(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: insertReq,
+        });
+        assert.equal(insertSub.status, 200);
+        now += 250;
+        const insertDelivery = await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: rangeSnapshot },
+        });
+        assert.ok(insertDelivery.payload.ok && hostedPendingRangeDraftSchema.parse(insertDelivery.payload.result.pending).requestId === 'range-insert');
+        const diags = [{ trackId: 'bass' as const, line: 1, column: 18, message: 'Rejected by browser test.' }];
+        now += 250;
+        await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: {
+                snapshot: rangeSnapshot,
+                ack: { requestId: 'range-insert', status: 'rejected', reason: 'invalid_draft', diagnostics: diags },
+            },
+        });
+        const rejReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${paired.sessionId}/requests/range-insert`,
+            { headers: paired.ideHeaders },
+        );
+        assert.ok(rejReceipt.payload.ok);
+        assert.equal(rejReceipt.payload.result.status, 'rejected');
+        assert.deepEqual(rejReceipt.payload.result.diagnostics, diags);
+
+        // 6. Auto-reject on sync when browser advances revision before delivery of a pending range draft.
+        const deleteReq = { ...rangeRequest, requestId: 'range-delete', start: 14, end: 17, expected: ' e2', replacement: '' };
+        const delSub = await callJson<HostedDraftReceipt>(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: deleteReq,
+        });
+        assert.equal(delSub.status, 200);
+        now += 250;
+        const advancedSnapshot: HostedPairingSnapshot = {
+            revision: 1,
+            tracks: { ...rangeSnapshot.tracks, bass: 'note("c2 c2 c2 c2").s("triangle")' },
+        };
+        const autoRejSync = await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: advancedSnapshot },
+        });
+        assert.ok(autoRejSync.payload.ok && autoRejSync.payload.result.pending === null);
+        const autoRejReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${paired.sessionId}/requests/range-delete`,
+            { headers: paired.ideHeaders },
+        );
+        assert.ok(autoRejReceipt.payload.ok && autoRejReceipt.payload.result.status === 'rejected');
+
+        // 7. Expiry + immediate revocation.
+        const expSub = await callJson<HostedDraftReceipt>(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: {
+                requestId: 'range-expire',
+                trackId: 'bass',
+                baseRevision: 1,
+                start: 15,
+                end: 17,
+                expected: 'c2',
+                replacement: 'g1',
+            },
+        });
+        assert.equal(expSub.status, 200);
+        now += 2_500;
+        const expStatus = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${paired.sessionId}/requests/range-expire`,
+            { headers: paired.ideHeaders },
+        );
+        assert.ok(expStatus.payload.ok && expStatus.payload.result.status === 'expired');
+
+        const revoke = await callJson(server.handler, `/owner/${paired.sessionId}/revoke`, {
+            headers: paired.ownerHeaders,
+            body: {},
+        });
+        assert.equal(revoke.status, 200);
+        const afterRevoke = await callJson(server.handler, routePath, {
+            headers: paired.ideHeaders,
+            body: rangeRequest,
+        });
+        assert.equal(afterRevoke.status, 401);
+        if (!afterRevoke.payload.ok) assert.equal(afterRevoke.payload.error.code, 'unauthorized');
+    });
+});
+
+test('pre-preview hardening: prototype-key IDs (toString, constructor, valueOf, hasOwnProperty) only query own store entries', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 8_000_000;
+        const server = makeServer(harness, { now: () => now });
+        const paired = await pairSession(server.handler, ['read', 'draft', 'perform'], BASE_SNAPSHOT);
+
+        for (const protoId of ['toString', 'constructor', 'valueOf', 'hasOwnProperty']) {
+            const reqLookup = await callJson(server.handler, `/sessions/${paired.sessionId}/requests/${protoId}`, {
+                headers: paired.ideHeaders,
+            });
+            assert.equal(reqLookup.status, 404, `${harness.name}: GET requests/${protoId} must be 404`);
+            assert.equal(reqLookup.payload.ok, false);
+            if (!reqLookup.payload.ok) assert.equal(reqLookup.payload.error.code, 'request_not_found');
+
+            const cmdLookup = await callJson(server.handler, `/sessions/${paired.sessionId}/commands/${protoId}`, {
+                headers: paired.ideHeaders,
+            });
+            assert.equal(cmdLookup.status, 404, `${harness.name}: GET commands/${protoId} must be 404`);
+            assert.equal(cmdLookup.payload.ok, false);
+            if (!cmdLookup.payload.ok) assert.equal(cmdLookup.payload.error.code, 'request_not_found');
+        }
+
+        // Sync ack / commandAck naming prototype properties must not treat Object.prototype methods as entries.
+        now += 250;
+        const badDraftAck = await callJson(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: BASE_SNAPSHOT, ack: { requestId: 'constructor', status: 'staged' } },
+        });
+        assert.equal(badDraftAck.status, 409);
+        if (!badDraftAck.payload.ok) assert.equal(badDraftAck.payload.error.code, 'invalid_ack');
+
+        now += 250;
+        const badCmdAck = await callJson<HostedSyncResult>(server.handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: BASE_SNAPSHOT, commandAck: { requestId: 'toString', status: 'scheduled' } },
+        });
+        assert.equal(badCmdAck.status, 200);
+        assert.ok(badCmdAck.payload.ok);
+        assert.deepEqual(badCmdAck.payload.result.commandAckResult, { requestId: 'toString', accepted: false });
+
+        // Using a prototype name as a fresh requestId works cleanly as an own property without colliding.
+        const realDraft = await callJson<HostedDraftReceipt>(server.handler, `/sessions/${paired.sessionId}/drafts`, {
+            headers: paired.ideHeaders,
+            body: { requestId: 'toString', trackId: 'bass', baseRevision: 3, source: 'note("e2 g2").s("triangle")' },
+        });
+        assert.equal(realDraft.status, 200);
+        const dupDraft = await callJson<HostedDraftReceipt>(server.handler, `/sessions/${paired.sessionId}/drafts`, {
+            headers: paired.ideHeaders,
+            body: { requestId: 'toString', trackId: 'bass', baseRevision: 3, source: 'note("e2 g2").s("triangle")' },
+        });
+        assert.equal(dupDraft.status, 200);
+        assert.deepEqual(dupDraft.payload, realDraft.payload);
+        const conflictDraft = await callJson(server.handler, `/sessions/${paired.sessionId}/drafts`, {
+            headers: paired.ideHeaders,
+            body: { requestId: 'toString', trackId: 'bass', baseRevision: 3, source: 'note("d2 a2").s("triangle")' },
+        });
+        assert.equal(conflictDraft.status, 409);
+        if (!conflictDraft.payload.ok) assert.equal(conflictDraft.payload.error.code, 'request_conflict');
+    });
+});
+
+test('pre-preview hardening: slow Postgres write revalidates command and session expiry against current clock', async () => {
+    const pg = new PGlite();
+    await migrateHostedPairingPostgres(pg);
+    try {
+        let now = 9_000_000;
+        let advanceOnNextSelectMs = 0;
+        const wrappedSql: HostedSqlExecutor = {
+            async query<Row = Record<string, unknown>>(text: string, params?: unknown[]) {
+                const res = await pg.query<Row>(text, params);
+                if (advanceOnNextSelectMs > 0 && /^\s*SELECT\b/i.test(text)) {
+                    now += advanceOnNextSelectMs;
+                    advanceOnNextSelectMs = 0;
+                }
+                return res;
+            },
+        };
+        const store = new PostgresHostedPairingStore({ sql: wrappedSql });
+        const service = new HostedPairingService({
+            store,
+            now: () => now,
+            performCommandTtlMs: 5_000,
+            browserLeaseMs: 20_000,
+        });
+        const handler = createHostedPairingHttpHandler(service, { allowedOrigins: [PROD_ORIGIN] });
+        const paired = await pairSession(handler, ['read', 'draft', 'perform'], BASE_SNAPSHOT);
+
+        // Queue and deliver a perform command (expires at now + 5000).
+        const cmdRes = await callJson<HostedCommandReceipt>(handler, `/sessions/${paired.sessionId}/commands`, {
+            headers: paired.ideHeaders,
+            body: { requestId: 'slow-cmd-1', command: { type: 'transport', action: 'start' } },
+        });
+        assert.equal(cmdRes.status, 200);
+        now += 500;
+        const delivered = await callJson<HostedSyncResult>(handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: BASE_SNAPSHOT },
+        });
+        assert.ok(delivered.payload.ok && delivered.payload.result.command?.requestId === 'slow-cmd-1');
+
+        // Simulate a slow Postgres SELECT during commandAck that crosses the 5s command TTL (while session lease stays valid).
+        advanceOnNextSelectMs = 6_000;
+        const lateAck = await callJson<HostedSyncResult>(handler, `/owner/${paired.sessionId}/sync`, {
+            headers: paired.ownerHeaders,
+            body: { snapshot: BASE_SNAPSHOT, commandAck: { requestId: 'slow-cmd-1', status: 'scheduled' } },
+        });
+        assert.equal(lateAck.status, 200);
+        assert.ok(lateAck.payload.ok);
+        assert.deepEqual(lateAck.payload.result.commandAckResult, { requestId: 'slow-cmd-1', accepted: false });
+
+        const cmdStatus = await callJson<HostedCommandReceipt>(handler, `/sessions/${paired.sessionId}/commands/slow-cmd-1`, {
+            headers: paired.ideHeaders,
+        });
+        assert.ok(cmdStatus.payload.ok && cmdStatus.payload.result.status === 'expired');
+
+        // Simulate a slow Postgres SELECT during submitRangeDraft that crosses the 20s browser lease expiry.
+        advanceOnNextSelectMs = 25_000;
+        const expiredDraft = await callJson(handler, `/sessions/${paired.sessionId}/${HOSTED_RANGE_ROUTE}`, {
+            headers: paired.ideHeaders,
+            body: {
+                requestId: 'slow-range-1',
+                trackId: 'bass',
+                baseRevision: 3,
+                start: 6,
+                end: 8,
+                expected: 'e2',
+                replacement: 'g2',
+            },
+        });
+        assert.equal(expiredDraft.status, 401);
+        assert.equal(expiredDraft.payload.ok, false);
+        if (!expiredDraft.payload.ok) assert.equal(expiredDraft.payload.error.code, 'unauthorized');
+        assert.equal(await store.getSession(paired.sessionId), null, 'expired session was purged during slow write');
+    } finally {
+        await pg.close();
+    }
+});
+
+test('v1.2 lane, multi-track and range endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
     const route = createHostedPairingNextRoute({
         getEnv: () => ({
             NODE_ENV: 'test',
@@ -1577,7 +2019,11 @@ test('v1.2 lane and multi-track endpoints return 404 when AETHER_HOSTED_PAIRING 
             [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
         }),
     });
-    for (const segment of [...HOSTED_LANES.map((lane) => HOSTED_LANE_ROUTES[lane]), HOSTED_MULTI_TRACK_ROUTE]) {
+    for (const segment of [
+        ...HOSTED_LANES.map((lane) => HOSTED_LANE_ROUTES[lane]),
+        HOSTED_MULTI_TRACK_ROUTE,
+        HOSTED_RANGE_ROUTE,
+    ]) {
         const res = await route.handleRequest(
             new Request(`${PROD_ORIGIN}${PREFIX}/sessions/sess-1/${segment}`, {
                 method: 'POST',

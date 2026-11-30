@@ -188,7 +188,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
         }
         for (const [hash, mcpSession] of Object.entries(doc.mcpSessions)) {
             const expiredUnpaired = !mcpSession.pairingSessionId && mcpSession.unpairedExpiresAt <= now;
-            const orphanedPaired = Boolean(mcpSession.pairingSessionId && !doc.sessions[mcpSession.pairingSessionId]);
+            const orphanedPaired = Boolean(mcpSession.pairingSessionId && !Object.hasOwn(doc.sessions, mcpSession.pairingSessionId));
             if (expiredUnpaired || orphanedPaired) {
                 delete doc.mcpSessions[hash];
             }
@@ -204,7 +204,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
             if (activeCount >= options.maxActiveSessions) {
                 throw new HostedPairingError('capacity', 'Too many active pairings. Disconnect an existing session first.', 429);
             }
-            if (doc.sessions[session.sessionId]) {
+            if (Object.hasOwn(doc.sessions, session.sessionId)) {
                 throw new HostedPairingError('session_conflict', 'A pairing session with this ID already exists.', 409);
             }
             doc.sessions[session.sessionId] = storedHostedSessionSchema.parse(structuredClone(session)) as StoredHostedSession;
@@ -215,7 +215,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
     async getSession(sessionId: string): Promise<StoredHostedSession | null> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
-            const found = doc.sessions[sessionId];
+            const found = Object.hasOwn(doc.sessions, sessionId) ? doc.sessions[sessionId] : undefined;
             return found ? structuredClone(found) : null;
         });
     }
@@ -226,7 +226,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
     ): Promise<T> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
-            const current = doc.sessions[sessionId] ? structuredClone(doc.sessions[sessionId]) : null;
+            const current = Object.hasOwn(doc.sessions, sessionId) ? structuredClone(doc.sessions[sessionId]) : null;
             const previousVersion = current?.version ?? 0;
             const outcome = mutate(current);
 
@@ -238,7 +238,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
                 doc.sessions[sessionId] = storedHostedSessionSchema.parse(nextSession) as StoredHostedSession;
                 await this.writeDocument(doc);
             } else if (outcome.kind === 'delete') {
-                if (sessionId in doc.sessions) {
+                if (Object.hasOwn(doc.sessions, sessionId)) {
                     delete doc.sessions[sessionId];
                     await this.writeDocument(doc);
                 }
@@ -292,7 +292,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
             if (Object.keys(doc.mcpSessions).length >= options.maxActiveMcpSessions) {
                 throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
             }
-            if (doc.mcpSessions[session.mcpSessionHash]) {
+            if (Object.hasOwn(doc.mcpSessions, session.mcpSessionHash)) {
                 throw new HostedPairingError('session_conflict', 'An MCP session with this ID already exists.', 409);
             }
             doc.mcpSessions[session.mcpSessionHash] = storedHostedMcpSessionSchema.parse(
@@ -305,7 +305,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
     async getMcpSession(mcpSessionHash: string): Promise<StoredHostedMcpSession | null> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
-            const found = doc.mcpSessions[mcpSessionHash];
+            const found = Object.hasOwn(doc.mcpSessions, mcpSessionHash) ? doc.mcpSessions[mcpSessionHash] : undefined;
             return found ? structuredClone(found) : null;
         });
     }
@@ -316,7 +316,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
     ): Promise<T> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
-            const current = doc.mcpSessions[mcpSessionHash] ? structuredClone(doc.mcpSessions[mcpSessionHash]) : null;
+            const current = Object.hasOwn(doc.mcpSessions, mcpSessionHash) ? structuredClone(doc.mcpSessions[mcpSessionHash]) : null;
             const previousVersion = current?.version ?? 0;
             const outcome = mutate(current);
             if (outcome.kind === 'commit') {
@@ -326,7 +326,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
                 };
                 doc.mcpSessions[mcpSessionHash] = storedHostedMcpSessionSchema.parse(nextSession) as StoredHostedMcpSession;
                 await this.writeDocument(doc);
-            } else if (outcome.kind === 'delete' && mcpSessionHash in doc.mcpSessions) {
+            } else if (outcome.kind === 'delete' && Object.hasOwn(doc.mcpSessions, mcpSessionHash)) {
                 delete doc.mcpSessions[mcpSessionHash];
                 await this.writeDocument(doc);
             }
@@ -337,7 +337,7 @@ export class FileHostedPairingStore implements HostedPairingStore {
     async deleteMcpSession(mcpSessionHash: string): Promise<boolean> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
-            if (!(mcpSessionHash in doc.mcpSessions)) return false;
+            if (!Object.hasOwn(doc.mcpSessions, mcpSessionHash)) return false;
             delete doc.mcpSessions[mcpSessionHash];
             await this.writeDocument(doc);
             return true;

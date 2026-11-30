@@ -1,5 +1,12 @@
 import { STUDIO_TRACKS } from '../commands';
-import { HOSTED_LANES, HOSTED_MULTI_TRACK_MAX, HOSTED_MULTI_TRACK_MIN } from '../hostedLanes';
+import {
+    HOSTED_LANES,
+    HOSTED_MULTI_TRACK_MAX,
+    HOSTED_MULTI_TRACK_MIN,
+    HOSTED_RANGE_OFFSET_MAX,
+    HOSTED_RANGE_TEXT_MAX,
+    type HostedDiagnostic,
+} from '../hostedLanes';
 import type { HostedCallContext, HostedPairingService } from './service';
 import { HostedPairingError } from './types';
 
@@ -20,9 +27,9 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the client token never leaves the server. ' +
-    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes) or propose track/lane drafts for review. ' +
+    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes) or propose track, multi-track, character-range, or lane drafts for review. ' +
     'Proposing only stages a draft; the server has no applied status. ' +
-    'hosted_request_status derives applied from track proposals recorded by THIS MCP session plus the published revision and track: ' +
+    'hosted_request_status derives applied from track and range proposals recorded by THIS MCP session (plus multi-track batches) and the published revision and track: ' +
     'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
     'false when it clearly did not happen; null for lane plans or requestIds this session never proposed. ' +
     'hosted_transport and hosted_dj_perform require explicit perform permission and unlocked browser audio.';
@@ -262,6 +269,54 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         },
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_range_draft_propose',
+        title: 'Propose a track character-range draft',
+        description:
+            'Stage a [start, end) UTF-16 character range replacement on one track at baseRevision for musician review (draft scope). ' +
+            'expected must equal the exact slice of the track; staging never applies the edit or starts playback automatically.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                baseRevision: {
+                    type: 'integer',
+                    minimum: 0,
+                    description: 'Tracks revision the range edit was written against. Stale values fail with revision_conflict.',
+                },
+                start: {
+                    type: 'integer',
+                    minimum: 0,
+                    maximum: HOSTED_RANGE_OFFSET_MAX,
+                    description: 'Zero-based inclusive UTF-16 start offset into the exact track source.',
+                },
+                end: {
+                    type: 'integer',
+                    minimum: 0,
+                    maximum: HOSTED_RANGE_OFFSET_MAX,
+                    description: 'Zero-based exclusive UTF-16 end offset into the exact track source.',
+                },
+                expected: {
+                    type: 'string',
+                    maxLength: HOSTED_RANGE_TEXT_MAX,
+                    description: 'Exact text currently at [start, end); mismatch fails with range_conflict.',
+                },
+                replacement: {
+                    type: 'string',
+                    maxLength: HOSTED_RANGE_TEXT_MAX,
+                    description: 'Replacement text for [start, end). Empty string deletes.',
+                },
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional idempotency key. Generated automatically when omitted.',
+                },
+            },
+            required: ['trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -325,8 +380,13 @@ function formatToolSuccess(id: string | number | null, output: Record<string, un
     };
 }
 
-function formatToolError(id: string | number | null, code: string, message: string): JsonRpcResponseObject {
-    const payload = { ok: false, error: { code, message } };
+function formatToolError(
+    id: string | number | null,
+    code: string,
+    message: string,
+    diagnostics?: HostedDiagnostic[],
+): JsonRpcResponseObject {
+    const payload = { ok: false, error: { code, message, ...(diagnostics ? { diagnostics } : {}) } };
     return {
         jsonrpc: '2.0',
         id,
@@ -421,6 +481,8 @@ async function dispatchHostedMcpTool(
             return (await service.mcpSubmitDjCommand(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         case 'hosted_multi_draft_propose':
             return (await service.mcpProposeMultiTrackDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_range_draft_propose':
+            return (await service.mcpProposeRangeDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }
@@ -607,7 +669,7 @@ export async function handleHostedMcpHttpRequest(
                     if (error.code === 'mcp_session_not_found' || error.status === 503) {
                         throw error;
                     }
-                    responses.push(formatToolError(id, error.code, error.message));
+                    responses.push(formatToolError(id, error.code, error.message, error.diagnostics));
                 } else {
                     responses.push(formatToolError(id, 'internal_error', 'Unexpected hosted MCP tool failure.'));
                 }

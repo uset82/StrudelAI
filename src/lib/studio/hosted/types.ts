@@ -8,6 +8,7 @@ import type {
     HostedLane,
     HostedPendingLaneItem,
     HostedPendingMultiTrackDraft,
+    HostedPendingRangeDraft,
     HostedSnapshotV12,
 } from '../hostedLanes';
 
@@ -117,7 +118,8 @@ export type HostedPairingDraft = StudioPairingDraft;
 export type HostedPairingPendingItem =
     | HostedPairingDraft
     | HostedPendingLaneItem
-    | HostedPendingMultiTrackDraft;
+    | HostedPendingMultiTrackDraft
+    | HostedPendingRangeDraft;
 
 export interface HostedStartPairingResult {
     sessionId: string;
@@ -172,7 +174,7 @@ export interface HostedRevokeResult {
 }
 
 export type HostedApiSuccess<T> = { ok: true; result: T };
-export type HostedApiFailure = { ok: false; error: { code: string; message: string } };
+export type HostedApiFailure = { ok: false; error: { code: string; message: string; diagnostics?: HostedDiagnostic[] } };
 export type HostedApiEnvelope<T> = HostedApiSuccess<T> | HostedApiFailure;
 
 export type HostedRateLimitAction =
@@ -273,6 +275,7 @@ export class HostedPairingError extends Error {
         readonly code: string,
         message: string,
         readonly status: number,
+        readonly diagnostics?: HostedDiagnostic[],
     ) {
         super(message);
         this.name = 'HostedPairingError';

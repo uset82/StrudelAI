@@ -34,6 +34,7 @@ import {
     hostedDjSnapshotSchema,
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
+    hostedPendingRangeDraftSchema,
 } from './src/lib/studio/hostedLanes';
 import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
 import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
@@ -109,7 +110,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 12 expected tools (v1/v1.1 + v1.2 lanes, DJ & multi-track).
+            // tools/list returns the 13 expected tools (v1/v1.1 + v1.2 lanes, DJ, multi-track & range).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -126,6 +127,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_dj_propose_set',
                     'hosted_dj_perform',
                     'hosted_multi_draft_propose',
+                    'hosted_range_draft_propose',
                 ],
             );
 
@@ -432,7 +434,7 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 12);
+                assert.equal((await unpaired.client.listTools()).tools.length, 13);
                 now += 120_000; // reaches pairTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -1222,6 +1224,170 @@ test('v1.2 hosted MCP tools (hosted_lane_propose, hosted_dj_read, hosted_dj_prop
                     arguments: { requestId: 'mcp-multi-apply' },
                 });
                 assert.equal((multiApplied.structuredContent as { applied: boolean }).applied, true);
+
+                // hosted_range_draft_propose (A4): invalid_input, range_conflict, invalid_draft with diagnostics,
+                // revision_conflict, dedup/conflict, kind:'range' delivery, staged -> Apply -> Undo applied parity!
+                const currentBass = appliedV12Snapshot.tracks.bass; // 'expr:note(m("e2 g2")).s("triangle")'
+                const g2Start = currentBass.indexOf('g2');
+                assert.ok(g2Start > 0);
+                const rangeBadInput = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: { trackId: 'bass', baseRevision: 4, start: -1, end: 2, expected: 'e2', replacement: 'a2' },
+                });
+                assert.equal(rangeBadInput.isError, true);
+                assert.equal(((rangeBadInput.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+
+                const rangeMismatch = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-mismatch',
+                        trackId: 'bass',
+                        baseRevision: 4,
+                        start: g2Start,
+                        end: g2Start + 2,
+                        expected: 'c2',
+                        replacement: 'b1',
+                    },
+                });
+                assert.equal(rangeMismatch.isError, true);
+                assert.equal(((rangeMismatch.structuredContent as { error: { code: string } }).error).code, 'range_conflict');
+
+                const rangeInvalidDraft = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-invalid',
+                        trackId: 'bass',
+                        baseRevision: 4,
+                        start: 0,
+                        end: currentBass.length,
+                        expected: currentBass,
+                        replacement: 'fetch("https://example.invalid")',
+                    },
+                });
+                assert.equal(rangeInvalidDraft.isError, true);
+                const rangeInvalidErr = (rangeInvalidDraft.structuredContent as {
+                    error: { code: string; diagnostics?: { trackId?: string; line: number; column: number }[] };
+                }).error;
+                assert.equal(rangeInvalidErr.code, 'invalid_draft');
+                assert.ok(Array.isArray(rangeInvalidErr.diagnostics) && rangeInvalidErr.diagnostics.length >= 1);
+                assert.equal(rangeInvalidErr.diagnostics[0].trackId, 'bass');
+
+                const rangeStale = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-stale',
+                        trackId: 'bass',
+                        baseRevision: 3,
+                        start: g2Start,
+                        end: g2Start + 2,
+                        expected: 'g2',
+                        replacement: 'b1',
+                    },
+                });
+                assert.equal(rangeStale.isError, true);
+                assert.equal(((rangeStale.structuredContent as { error: { code: string } }).error).code, 'revision_conflict');
+
+                const rangeOkCall = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-apply',
+                        trackId: 'bass',
+                        baseRevision: 4,
+                        start: g2Start,
+                        end: g2Start + 2,
+                        expected: 'g2',
+                        replacement: 'b1',
+                    },
+                });
+                assert.equal(rangeOkCall.isError, false, `${backend.name}: hosted_range_draft_propose`);
+                assert.equal((rangeOkCall.structuredContent as { status: string }).status, 'pending');
+
+                const rangeDup = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-apply',
+                        trackId: 'bass',
+                        baseRevision: 4,
+                        start: g2Start,
+                        end: g2Start + 2,
+                        expected: 'g2',
+                        replacement: 'b1',
+                    },
+                });
+                assert.deepEqual(rangeDup.structuredContent, rangeOkCall.structuredContent);
+
+                const rangeConflict = await fullClient.client.callTool({
+                    name: 'hosted_range_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-range-apply',
+                        trackId: 'bass',
+                        baseRevision: 4,
+                        start: g2Start,
+                        end: g2Start + 2,
+                        expected: 'g2',
+                        replacement: 'a2',
+                    },
+                });
+                assert.equal(rangeConflict.isError, true);
+                assert.equal(((rangeConflict.structuredContent as { error: { code: string } }).error).code, 'request_conflict');
+
+                now += 500;
+                const rangeDeliv = await syncOwner(fullOwner, '198.51.100.102', { snapshot: appliedV12Snapshot });
+                const deliveredRange = hostedPendingRangeDraftSchema.parse(rangeDeliv.pending);
+                assert.equal(deliveredRange.kind, 'range');
+                assert.equal(deliveredRange.requestId, 'mcp-range-apply');
+
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: appliedV12Snapshot,
+                    ack: { requestId: 'mcp-range-apply', status: 'staged' },
+                });
+                const rangeStagedStatus = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-range-apply' },
+                });
+                const rangeStagedStruct = rangeStagedStatus.structuredContent as {
+                    status: string;
+                    kind: string;
+                    trackId: string;
+                    applied: boolean;
+                    revision: number;
+                };
+                assert.equal(rangeStagedStruct.status, 'staged');
+                assert.equal(rangeStagedStruct.kind, 'range');
+                assert.equal(rangeStagedStruct.trackId, 'bass');
+                assert.equal(rangeStagedStruct.applied, false);
+                assert.equal(rangeStagedStruct.revision, 4);
+
+                const splicedBass = `${currentBass.slice(0, g2Start)}b1${currentBass.slice(g2Start + 2)}`;
+                const rangeAppliedSnapshot: HostedPairingSnapshot = {
+                    ...appliedV12Snapshot,
+                    revision: 5,
+                    tracks: { ...appliedV12Snapshot.tracks, bass: splicedBass },
+                };
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', { snapshot: rangeAppliedSnapshot });
+                const rangeAppliedStatus = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-range-apply' },
+                });
+                assert.equal((rangeAppliedStatus.structuredContent as { applied: boolean }).applied, true);
+                assert.equal((rangeAppliedStatus.structuredContent as { revision: number }).revision, 5);
+
+                // Undo restores previous bass at revision 6 -> applied returns to false.
+                const rangeUndoneSnapshot: HostedPairingSnapshot = {
+                    ...appliedV12Snapshot,
+                    revision: 6,
+                    tracks: { ...appliedV12Snapshot.tracks, bass: currentBass },
+                };
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', { snapshot: rangeUndoneSnapshot });
+                const rangeUndoneStatus = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-range-apply' },
+                });
+                assert.equal((rangeUndoneStatus.structuredContent as { applied: boolean }).applied, false);
+                assert.equal((rangeUndoneStatus.structuredContent as { revision: number }).revision, 6);
 
                 // Revocation kills MCP session immediately.
                 await makeRoute().handleRequest(
