@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createDefaultSSNNState } from './src/lib/ssnn/engine';
+import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
 import {
     createHostedPairingNextRoute,
     FileHostedPairingStore,
@@ -25,6 +27,16 @@ import {
     type HostedStartPairingResult,
     type HostedSyncResult,
 } from './src/lib/studio/hosted';
+import {
+    HOSTED_LANES,
+    HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_V12_EXAMPLES,
+    hostedDjSnapshotSchema,
+    hostedPendingLaneItemSchema,
+} from './src/lib/studio/hostedLanes';
+import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
+import { voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 
 const PREFIX = STUDIO_HOSTED_API_PREFIX;
 const PROD_ORIGIN = 'https://strudelai.netlify.app';
@@ -96,7 +108,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 7 expected tools.
+            // tools/list returns the 11 expected tools (v1/v1.1 + v1.2 lanes & DJ).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -108,6 +120,10 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_request_status',
                     'hosted_transport',
                     'hosted_command_status',
+                    'hosted_lane_propose',
+                    'hosted_dj_read',
+                    'hosted_dj_propose_set',
+                    'hosted_dj_perform',
                 ],
             );
 
@@ -414,7 +430,7 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 7);
+                assert.equal((await unpaired.client.listTools()).tools.length, 11);
                 now += 120_000; // reaches pairTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -589,6 +605,525 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             assert.equal((await postInit('203.0.113.90')).status, 200);
             assert.equal((await postInit('203.0.113.90')).status, 429);
             assert.equal((await postInit('198.51.100.91')).status, 200);
+        } finally {
+            await harness.cleanup();
+        }
+    }
+});
+
+test('v1.2 hosted MCP tools (hosted_lane_propose, hosted_dj_read, hosted_dj_propose_set, hosted_dj_perform) via official SDK Client on File & PGlite with zero token leaks', async () => {
+    const ssnnState = createDefaultSSNNState();
+    const mixerStrip = {
+        gain: 0.8,
+        muted: false,
+        solo: false,
+        fx: { lpf: 0.5, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 },
+    };
+    const v12Snapshot: HostedPairingSnapshot = {
+        ...SNAPSHOT_REV3,
+        arrangement: arrangementSnapshotSchema.parse({
+            revision: 3,
+            totalBars: 16,
+            bpm: 124,
+            timeSignature: { beats: 4, noteValue: 4 },
+            loop: { startBar: 0, endBar: 8, enabled: false },
+            lanes: [
+                {
+                    id: 'main-bass',
+                    name: 'Bass',
+                    type: 'bass',
+                    clips: [{ id: 'opening', name: 'Bass line', startBar: 0, lengthBars: 4, muted: false }],
+                },
+            ],
+            markers: [{ id: 'intro', name: 'Intro', bar: 0 }],
+        }),
+        ssnn: ssnnSnapshotSchema.parse({
+            revision: 1,
+            presetId: 1,
+            name: 'SSNN_factory',
+            engines: ssnnState.activeEngines,
+            columns: ssnnState.columns,
+            morph: ssnnState.morph,
+            bernoulli: ssnnState.bernoulli,
+            decay: ssnnState.decay,
+            wetDry: ssnnState.wetDry,
+            mgain: ssnnState.mgain,
+        }),
+        voice: voiceSnapshotSchema.parse({
+            revision: 0,
+            presetId: 'neutral',
+            effects: { pitch: 0, speed: 1, lowCut: 60, highCut: 8000, distortion: 0, reverb: 0, delay: 0, gain: 1 },
+        }),
+        mixer: mixerSnapshotSchema.parse({
+            revision: 5,
+            bpm: 120,
+            tracks: {
+                drums: mixerStrip,
+                bass: mixerStrip,
+                melody: mixerStrip,
+                voice: mixerStrip,
+                fx: mixerStrip,
+            },
+        }),
+        dj: structuredClone(HOSTED_V12_EXAMPLES.djSnapshot),
+    };
+
+    const backends: Array<{
+        name: string;
+        setup: () => Promise<{
+            openStore: () => HostedPairingStore;
+            openRateLimiter: () => HostedRateLimiter;
+            readRawStorage: () => Promise<string>;
+            cleanup: () => Promise<void>;
+        }>;
+    }> = [
+        {
+            name: 'FileHostedPairingStore',
+            setup: async () => {
+                const dir = await mkdtemp(join(tmpdir(), 'strudel-hosted-mcp-v12-'));
+                const filePath = join(dir, 'mcp-v12-store.json');
+                return {
+                    openStore: () => new FileHostedPairingStore({ filePath }),
+                    openRateLimiter: () => new FixedWindowRateLimiter({ windowMs: 60_000 }),
+                    readRawStorage: () => readFile(filePath, 'utf8').catch(() => ''),
+                    cleanup: () => rm(dir, { recursive: true, force: true }),
+                };
+            },
+        },
+        {
+            name: 'PostgresHostedPairingStore (PGlite)',
+            setup: async () => {
+                const pg = new PGlite();
+                await migrateHostedPairingPostgres(pg);
+                return {
+                    openStore: () => new PostgresHostedPairingStore({ sql: pg }),
+                    openRateLimiter: () => new PostgresHostedRateLimiter({ sql: pg, windowMs: 60_000, autoPrune: false }),
+                    readRawStorage: async () => {
+                        const s = await pg.query('SELECT * FROM hosted_pairing_sessions');
+                        const m = await pg.query('SELECT * FROM hosted_pairing_mcp_sessions');
+                        return JSON.stringify({ s: s.rows, m: m.rows });
+                    },
+                    cleanup: () => pg.close(),
+                };
+            },
+        },
+    ];
+
+    for (const backend of backends) {
+        const harness = await backend.setup();
+        try {
+            let now = 3_000_000;
+            const capturedResponses: string[] = [];
+            const capturedHeaders: string[] = [];
+            const auditEvents: HostedPairingAuditEvent[] = [];
+
+            const makeRoute = () =>
+                createHostedPairingNextRoute({
+                    getEnv: () => ({
+                        NODE_ENV: 'production',
+                        NETLIFY: 'true',
+                        [HOSTED_PAIRING_ENABLED_ENV]: '1',
+                        [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                        [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_SECRET,
+                    }),
+                    createDurableStore: () => harness.openStore(),
+                    createRateLimiter: () => harness.openRateLimiter(),
+                    now: () => now,
+                    onEvent: (event) => auditEvents.push(event),
+                });
+
+            const makeSdkClient = (clientIp: string) => {
+                const transport = new StreamableHTTPClientTransport(
+                    new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+                    {
+                        fetch: async (input, init) => {
+                            const url = typeof input === 'string' ? input : input.toString();
+                            const headers = new Headers(init?.headers);
+                            headers.set(NETLIFY_CLIENT_IP_HEADER, clientIp);
+                            const res = await makeRoute().handleRequest(new Request(url, { ...init, headers }));
+                            capturedResponses.push(await res.clone().text());
+                            const hdrObj: Record<string, string> = {};
+                            res.headers.forEach((value, key) => {
+                                hdrObj[key] = value;
+                            });
+                            capturedHeaders.push(JSON.stringify(hdrObj));
+                            return res;
+                        },
+                    },
+                );
+                const client = new Client({ name: `sdk-v12-${backend.name}`, version: '1.0.0' });
+                return { client, transport };
+            };
+
+            const startOwnerSession = async (
+                scopes: Array<'read' | 'draft' | 'perform'>,
+                snapshot: HostedPairingSnapshot,
+                ownerIp: string,
+            ) => {
+                const startRes = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/pair/start`, {
+                        method: 'POST',
+                        headers: {
+                            Origin: PROD_ORIGIN,
+                            'Content-Type': 'application/json',
+                            [NETLIFY_CLIENT_IP_HEADER]: ownerIp,
+                        },
+                        body: JSON.stringify({ scopes, snapshot }),
+                    }),
+                );
+                assert.equal(startRes.status, 200);
+                return ((await startRes.json()) as { ok: true; result: HostedStartPairingResult }).result;
+            };
+
+            const syncOwner = async (
+                owner: HostedStartPairingResult,
+                ownerIp: string,
+                body: Record<string, unknown>,
+            ) => {
+                const res = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: {
+                            Origin: PROD_ORIGIN,
+                            Authorization: `Bearer ${owner.ownerToken}`,
+                            'Content-Type': 'application/json',
+                            [NETLIFY_CLIENT_IP_HEADER]: ownerIp,
+                        },
+                        body: JSON.stringify(body),
+                    }),
+                );
+                assert.equal(res.status, 200, `${backend.name}: sync failed`);
+                return ((await res.json()) as { ok: true; result: HostedSyncResult }).result;
+            };
+
+            // 1. Unshared DJ & no-perform session checks: dj_unavailable, <lane>_unavailable, insufficient_scope.
+            const unsharedClient = makeSdkClient('203.0.113.101');
+            await unsharedClient.client.connect(unsharedClient.transport);
+            const unsharedOwner = await startOwnerSession(['read', 'draft'], SNAPSHOT_REV3, '198.51.100.101');
+            try {
+                const redeemed = await unsharedClient.client.callTool({
+                    name: 'hosted_pair_redeem',
+                    arguments: { code: unsharedOwner.code },
+                });
+                assert.equal(redeemed.isError, false);
+
+                const djReadFail = await unsharedClient.client.callTool({ name: 'hosted_dj_read', arguments: {} });
+                assert.equal(djReadFail.isError, true);
+                assert.equal(((djReadFail.structuredContent as { error: { code: string } }).error).code, 'dj_unavailable');
+
+                for (const lane of HOSTED_LANES) {
+                    const laneFail = await unsharedClient.client.callTool({
+                        name: 'hosted_lane_propose',
+                        arguments: { lane, plan: HOSTED_V12_EXAMPLES.laneRequests[lane].plan },
+                    });
+                    assert.equal(laneFail.isError, true, `${backend.name}: unshared ${lane}`);
+                    assert.equal(
+                        ((laneFail.structuredContent as { error: { code: string } }).error).code,
+                        HOSTED_LANE_UNAVAILABLE_CODES[lane],
+                    );
+                }
+
+                const djPerfDenied = await unsharedClient.client.callTool({
+                    name: 'hosted_dj_perform',
+                    arguments: { action: 'stop' },
+                });
+                assert.equal(djPerfDenied.isError, true);
+                assert.equal(((djPerfDenied.structuredContent as { error: { code: string } }).error).code, 'insufficient_scope');
+            } finally {
+                await unsharedClient.client.close();
+            }
+
+            // 2. Full v1.2 session (read + draft + perform) with all 5 lanes shared.
+            const fullClient = makeSdkClient('203.0.113.102');
+            await fullClient.client.connect(fullClient.transport);
+            const fullOwner = await startOwnerSession(['read', 'draft', 'perform'], v12Snapshot, '198.51.100.102');
+            try {
+                const redeemed = await fullClient.client.callTool({
+                    name: 'hosted_pair_redeem',
+                    arguments: { code: fullOwner.code },
+                });
+                assert.equal(redeemed.isError, false);
+
+                // hosted_dj_read returns exact shared DJ snapshot matching hostedDjSnapshotSchema.
+                const djRead = await fullClient.client.callTool({ name: 'hosted_dj_read', arguments: {} });
+                assert.equal(djRead.isError, false, `${backend.name}: hosted_dj_read`);
+                assert.deepEqual(hostedDjSnapshotSchema.parse(djRead.structuredContent), v12Snapshot.dj);
+
+                // hosted_lane_propose works for every lane (testing auto-generated requestId AND explicit requestId + dedup/conflict).
+                for (const lane of HOSTED_LANES) {
+                    const plan = HOSTED_V12_EXAMPLES.laneRequests[lane].plan;
+                    const res = await fullClient.client.callTool({
+                        name: 'hosted_lane_propose',
+                        arguments: { lane, plan },
+                    });
+                    assert.equal(res.isError, false, `${backend.name}: hosted_lane_propose ${lane}`);
+                    const receipt = res.structuredContent as { requestId: string; status: string };
+                    assert.equal(receipt.status, 'pending');
+                    assert.ok(receipt.requestId.length > 0);
+
+                    // Dedup with the returned requestId + conflict on different lane.
+                    const dup = await fullClient.client.callTool({
+                        name: 'hosted_lane_propose',
+                        arguments: { lane, plan, requestId: receipt.requestId },
+                    });
+                    assert.equal(dup.isError, false);
+                    assert.deepEqual(dup.structuredContent, res.structuredContent);
+
+                    const conflictLane = lane === 'dj' ? 'mixer' : 'dj';
+                    const conflict = await fullClient.client.callTool({
+                        name: 'hosted_lane_propose',
+                        arguments: {
+                            lane: conflictLane,
+                            plan: HOSTED_V12_EXAMPLES.laneRequests[conflictLane].plan,
+                            requestId: receipt.requestId,
+                        },
+                    });
+                    assert.equal(conflict.isError, true);
+                    assert.equal(((conflict.structuredContent as { error: { code: string } }).error).code, 'request_conflict');
+
+                    // Browser sync receives exact HostedPendingLaneItem and acknowledges staged.
+                    now += 500;
+                    const delivered = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                    const pendingItem = hostedPendingLaneItemSchema.parse(delivered.pending);
+                    assert.equal(pendingItem.kind, lane);
+                    assert.equal(pendingItem.requestId, receipt.requestId);
+
+                    now += 500;
+                    await syncOwner(fullOwner, '198.51.100.102', {
+                        snapshot: v12Snapshot,
+                        ack: { requestId: receipt.requestId, status: 'staged' },
+                    });
+
+                    const laneStatus = await fullClient.client.callTool({
+                        name: 'hosted_request_status',
+                        arguments: { requestId: receipt.requestId },
+                    });
+                    assert.equal(laneStatus.isError, false);
+                    const laneStatusStruct = laneStatus.structuredContent as {
+                        status: string;
+                        kind: string;
+                        applied: null;
+                    };
+                    assert.equal(laneStatusStruct.status, 'staged');
+                    assert.equal(laneStatusStruct.kind, lane);
+                    assert.equal(laneStatusStruct.applied, null);
+                }
+
+                // hosted_dj_propose_set: rejects non-bundled track and accepts valid DJ set plan.
+                const invalidDjPlan = await fullClient.client.callTool({
+                    name: 'hosted_dj_propose_set',
+                    arguments: {
+                        plan: {
+                            version: 1,
+                            decks: { A: 'user-local-file', B: 'dj-demo-drama' },
+                            transition: { from: 'A', bars: 8 },
+                        },
+                    },
+                });
+                assert.equal(invalidDjPlan.isError, true);
+                assert.equal(((invalidDjPlan.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+
+                const djSetRes = await fullClient.client.callTool({
+                    name: 'hosted_dj_propose_set',
+                    arguments: {
+                        requestId: 'mcp-dj-set-1',
+                        plan: HOSTED_V12_EXAMPLES.laneRequests.dj.plan,
+                    },
+                });
+                assert.equal(djSetRes.isError, false);
+                assert.equal((djSetRes.structuredContent as { status: string }).status, 'pending');
+
+                now += 500;
+                const djDeliver = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                const djPending = hostedPendingLaneItemSchema.parse(djDeliver.pending);
+                assert.equal(djPending.kind, 'dj');
+                assert.equal(djPending.requestId, 'mcp-dj-set-1');
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    ack: { requestId: 'mcp-dj-set-1', status: 'staged' },
+                });
+
+                // Rejected track draft with diagnostics surfaces diagnostics through hosted_request_status.
+                await fullClient.client.callTool({
+                    name: 'hosted_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-diag-1',
+                        trackId: 'bass',
+                        baseRevision: 3,
+                        source: 'note("e2 g2").s("triangle")',
+                    },
+                });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                now += 500;
+                const diagPayload = [{ line: 1, column: 5, message: 'Syntax error in browser check.' }];
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    ack: {
+                        requestId: 'mcp-diag-1',
+                        status: 'rejected',
+                        reason: 'invalid_draft',
+                        diagnostics: diagPayload,
+                    },
+                });
+                const diagStatus = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-diag-1' },
+                });
+                assert.equal(diagStatus.isError, false);
+                const diagStruct = diagStatus.structuredContent as { status: string; diagnostics?: unknown };
+                assert.equal(diagStruct.status, 'rejected');
+                assert.deepEqual(diagStruct.diagnostics, diagPayload);
+
+                // hosted_dj_perform: invalid args rejected, play/perform_transition/stop + commandUpdate completed & cancelled.
+                for (const badArgs of [
+                    { action: 'seek', deck: 'A' },
+                    { action: 'play' },
+                    { action: 'play', deck: 'C' },
+                    { action: 'perform_transition' },
+                    { action: 'stop', deck: 'A' },
+                ]) {
+                    const bad = await fullClient.client.callTool({ name: 'hosted_dj_perform', arguments: badArgs });
+                    assert.equal(bad.isError, true, `${backend.name}: bad dj perform ${JSON.stringify(badArgs)}`);
+                    assert.equal(((bad.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+                }
+
+                // play deck A
+                const playCall = await fullClient.client.callTool({
+                    name: 'hosted_dj_perform',
+                    arguments: { action: 'play', deck: 'A' },
+                });
+                assert.equal(playCall.isError, false);
+                const playId = (playCall.structuredContent as { requestId: string }).requestId;
+                now += 500;
+                const playDeliv = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                assert.deepEqual(playDeliv.command?.command, { type: 'dj', action: 'play', deck: 'A' });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandAck: { requestId: playId, status: 'scheduled' },
+                });
+
+                // perform_transition -> scheduled -> completed
+                const fadeCall = await fullClient.client.callTool({
+                    name: 'hosted_dj_perform',
+                    arguments: { action: 'perform_transition', planRequestId: 'mcp-dj-set-1' },
+                });
+                assert.equal(fadeCall.isError, false);
+                const fadeId = (fadeCall.structuredContent as { requestId: string }).requestId;
+                now += 500;
+                const fadeDeliv = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                assert.deepEqual(fadeDeliv.command?.command, {
+                    type: 'dj',
+                    action: 'perform_transition',
+                    planRequestId: 'mcp-dj-set-1',
+                });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandAck: { requestId: fadeId, status: 'scheduled' },
+                });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandUpdate: { requestId: fadeId, status: 'completed' },
+                });
+                const fadeStatus = await fullClient.client.callTool({
+                    name: 'hosted_command_status',
+                    arguments: { requestId: fadeId },
+                });
+                assert.equal(fadeStatus.isError, false);
+                assert.equal((fadeStatus.structuredContent as { status: string }).status, 'completed');
+
+                // perform_transition -> scheduled -> cancelled (manual_override)
+                const cancelCall = await fullClient.client.callTool({
+                    name: 'hosted_dj_perform',
+                    arguments: { action: 'perform_transition', planRequestId: 'mcp-dj-set-1', requestId: 'mcp-fade-cancel' },
+                });
+                assert.equal(cancelCall.isError, false);
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandAck: { requestId: 'mcp-fade-cancel', status: 'scheduled' },
+                });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandUpdate: { requestId: 'mcp-fade-cancel', status: 'cancelled', reason: 'manual_override' },
+                });
+                const cancelStatus = await fullClient.client.callTool({
+                    name: 'hosted_command_status',
+                    arguments: { requestId: 'mcp-fade-cancel' },
+                });
+                assert.equal(cancelStatus.isError, false);
+                assert.equal((cancelStatus.structuredContent as { status: string }).status, 'cancelled');
+                assert.equal((cancelStatus.structuredContent as { reason: string }).reason, 'manual_override');
+
+                // stop DJ
+                const stopCall = await fullClient.client.callTool({
+                    name: 'hosted_dj_perform',
+                    arguments: { action: 'stop' },
+                });
+                assert.equal(stopCall.isError, false);
+                const stopId = (stopCall.structuredContent as { requestId: string }).requestId;
+                now += 500;
+                const stopDeliv = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                assert.deepEqual(stopDeliv.command?.command, { type: 'dj', action: 'stop' });
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    commandAck: { requestId: stopId, status: 'scheduled' },
+                });
+
+                // Revocation kills MCP session immediately.
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${fullOwner.sessionId}/revoke`, {
+                        method: 'POST',
+                        headers: {
+                            Origin: PROD_ORIGIN,
+                            Authorization: `Bearer ${fullOwner.ownerToken}`,
+                            'Content-Type': 'application/json',
+                            [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.102',
+                        },
+                        body: '{}',
+                    }),
+                );
+                const afterRevoke = await fullClient.client.callTool({ name: 'hosted_dj_read', arguments: {} });
+                assert.equal(afterRevoke.isError, true);
+                assert.equal(((afterRevoke.structuredContent as { error: { code: string } }).error).code, 'unauthorized');
+                await assert.rejects(
+                    () => fullClient.client.listTools(),
+                    (err) => err instanceof StreamableHTTPError && err.code === 404,
+                );
+
+                // Exhaustive zero-token leak verification across ALL MCP response bodies, headers, storage, and audit events!
+                const allBodies = capturedResponses.join('\n');
+                const allHeaders = capturedHeaders.join('\n');
+                const rawStore = await harness.readRawStorage();
+                const auditJson = JSON.stringify(auditEvents);
+                assert.equal(allBodies.includes('"token"'), false, `${backend.name}: MCP body must never contain token field`);
+                assert.equal(allHeaders.includes('"token"'), false, `${backend.name}: MCP headers must never contain token`);
+                for (const secret of [
+                    unsharedOwner.ownerToken,
+                    unsharedOwner.code,
+                    fullOwner.ownerToken,
+                    fullOwner.code,
+                ]) {
+                    assert.equal(allBodies.includes(secret), false, `${backend.name}: MCP body leaked secret`);
+                    assert.equal(allHeaders.includes(secret), false, `${backend.name}: MCP header leaked secret`);
+                    assert.equal(rawStore.includes(secret), false, `${backend.name}: storage persisted plaintext secret`);
+                    assert.equal(auditJson.includes(secret), false, `${backend.name}: audit logged secret`);
+                }
+                for (const rawMcpId of [unsharedClient.transport.sessionId!, fullClient.transport.sessionId!]) {
+                    assert.equal(rawStore.includes(rawMcpId), false, `${backend.name}: storage persisted raw MCP session id`);
+                    assert.equal(auditJson.includes(rawMcpId), false, `${backend.name}: audit logged raw MCP session id`);
+                }
+            } finally {
+                await fullClient.client.close();
+            }
         } finally {
             await harness.cleanup();
         }

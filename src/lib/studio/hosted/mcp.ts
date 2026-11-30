@@ -1,4 +1,5 @@
 import { STUDIO_TRACKS } from '../commands';
+import { HOSTED_LANES } from '../hostedLanes';
 import type { HostedCallContext, HostedPairingService } from './service';
 import { HostedPairingError } from './types';
 
@@ -19,11 +20,12 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the client token never leaves the server. ' +
-    'Then read the hosted project or propose single-track drafts for review. Proposing only stages a draft; the server has no applied status. ' +
-    'hosted_request_status derives applied from proposals recorded by THIS MCP session plus the published revision and track: ' +
+    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes) or propose track/lane drafts for review. ' +
+    'Proposing only stages a draft; the server has no applied status. ' +
+    'hosted_request_status derives applied from track proposals recorded by THIS MCP session plus the published revision and track: ' +
     'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
-    'false when it clearly did not happen; null for requestIds this session never proposed. ' +
-    'hosted_transport requires explicit perform permission and unlocked browser audio.';
+    'false when it clearly did not happen; null for lane plans or requestIds this session never proposed. ' +
+    'hosted_transport and hosted_dj_perform require explicit perform permission and unlocked browser audio.';
 
 export interface HostedMcpToolDefinition {
     name: string;
@@ -130,8 +132,9 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
     },
     {
         name: 'hosted_command_status',
-        title: 'Read a transport command status',
-        description: 'Read a perform command receipt (pending, scheduled, rejected, or expired). Read-only.',
+        title: 'Read a perform command status',
+        description:
+            'Read a perform command receipt (pending, scheduled, rejected, expired, completed, or cancelled). Read-only.',
         inputSchema: {
             type: 'object',
             properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
@@ -139,6 +142,85 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
             additionalProperties: false,
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_lane_propose',
+        title: 'Propose a lane plan draft',
+        description:
+            'Stage a structured lane draft (arrangement, ssnn, voice, mixer, or dj) for musician review (draft scope). ' +
+            'Requires the browser to share that lane; staging never applies the plan automatically.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                lane: { type: 'string', enum: [...HOSTED_LANES] },
+                plan: { type: 'object', description: 'Structured plan matching the v1.2 schema for the selected lane.' },
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional idempotency key. Generated automatically when omitted.',
+                },
+            },
+            required: ['lane', 'plan'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_dj_read',
+        title: 'Read the shared DJ state',
+        description:
+            'Read the shared DJ snapshot (djRevision, decks A/B, crossfader, automation). ' +
+            'Fails with dj_unavailable when the browser is not sharing the DJ lane. Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_dj_propose_set',
+        title: 'Propose a DJ set plan',
+        description:
+            'Stage a DJ set plan (bundled demo tracks for decks A/B and transition) for musician review (draft scope). ' +
+            'Requires the browser to share the DJ lane; staging never decodes or starts playback automatically.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plan: { type: 'object', description: 'DJ set plan matching djSetPlanSchema.' },
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional idempotency key. Generated automatically when omitted.',
+                },
+            },
+            required: ['plan'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_dj_perform',
+        title: 'Queue a short-lived DJ perform command',
+        description:
+            'Queue a short-lived DJ command (play with deck A/B, perform_transition with planRequestId, or stop) under explicit perform scope. ' +
+            'Check completion or cancellation of perform_transition with hosted_command_status.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['play', 'perform_transition', 'stop'] },
+                deck: { type: 'string', enum: ['A', 'B'], description: 'Required when action is play.' },
+                planRequestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Required when action is perform_transition.',
+                },
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional idempotency key. Generated automatically when omitted.',
+                },
+            },
+            required: ['action'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
     },
 ]);
 
@@ -263,6 +345,40 @@ async function dispatchHostedMcpTool(
                 (args as { requestId?: unknown }).requestId,
                 context,
             )) as unknown as Record<string, unknown>;
+        case 'hosted_lane_propose':
+            return (await service.mcpProposeLaneDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_dj_read': {
+            if (Object.keys(args).length > 0) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            const project = await service.mcpGetProject(mcpSessionId, context);
+            if (!project.dj) {
+                throw new HostedPairingError(
+                    'dj_unavailable',
+                    'The browser is not sharing the dj lane in this session.',
+                    409,
+                );
+            }
+            return structuredClone(project.dj) as unknown as Record<string, unknown>;
+        }
+        case 'hosted_dj_propose_set': {
+            const candidate = args as Record<string, unknown>;
+            const unknownKeys = Object.keys(candidate).filter((k) => k !== 'plan' && k !== 'requestId');
+            if (unknownKeys.length > 0) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            return (await service.mcpProposeLaneDraft(
+                mcpSessionId,
+                {
+                    lane: 'dj',
+                    plan: candidate.plan,
+                    ...(candidate.requestId !== undefined ? { requestId: candidate.requestId } : {}),
+                },
+                context,
+            )) as unknown as Record<string, unknown>;
+        }
+        case 'hosted_dj_perform':
+            return (await service.mcpSubmitDjCommand(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }
