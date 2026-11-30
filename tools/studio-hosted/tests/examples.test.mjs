@@ -1,15 +1,15 @@
-// Validates the shipped examples: the JSON proposal must be sendable per contract
-// v1, and no example may contain a secret-shaped string (tokens are 43 chars,
+// Validates the shipped examples: the JSON proposals must be sendable per contract
+// v1/v1.2, and no example may contain a secret-shaped string (tokens are 43 chars,
 // pairing codes 24 chars — neither ever belongs in a committed file).
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { validateDraftInput } from '../contract.mjs';
+import { validateDraftInput, validateMultiTrackRequest } from '../contract.mjs';
 
 const EXAMPLES_DIR = fileURLToPath(new URL('../examples/', import.meta.url));
-const EXAMPLE_FILES = ['vscode-mcp.json', 'cursor-mcp.json', 'http-powershell.md', 'draft-proposal.json'];
+const EXAMPLE_FILES = ['vscode-mcp.json', 'cursor-mcp.json', 'http-powershell.md', 'draft-proposal.json', 'multi-track-draft.json'];
 const TOKEN_LIKE = /[A-Za-z0-9_-]{43}/;
 const CODE_LIKE = /(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{24}(?![A-Za-z0-9_-])/;
 
@@ -22,6 +22,23 @@ test('draft-proposal.json passes validateDraftInput and targets the bass track',
     assert.equal(proposal.trackId, 'bass');
     assert.equal(typeof proposal.baseRevision, 'number');
     assert.ok(proposal.source.length > 0);
+});
+
+test('multi-track-draft.json passes validateMultiTrackRequest with exactly drums and bass', () => {
+    const draft = JSON.parse(contentOf('multi-track-draft.json'));
+    const check = validateMultiTrackRequest(draft);
+    assert.equal(check.ok, true, check.message);
+    assert.equal(typeof draft.requestId, 'string');
+    assert.equal(Number.isInteger(draft.baseRevision), true, 'one baseRevision for the whole batch');
+    assert.deepEqual(draft.edits.map((edit) => edit.trackId).sort(), ['bass', 'drums']);
+    assert.equal(new Set(draft.edits.map((edit) => edit.trackId)).size, draft.edits.length, 'trackId values are distinct');
+    for (const edit of draft.edits) assert.ok(edit.source.length > 0);
+
+    const duplicated = structuredClone(draft);
+    duplicated.edits = [draft.edits[0], { ...draft.edits[1], trackId: draft.edits[0].trackId }];
+    const rejected = validateMultiTrackRequest(duplicated);
+    assert.equal(rejected.ok, false, 'the same trackId twice is rejected');
+    assert.equal(rejected.code, 'invalid_edits');
 });
 
 test('no example file contains a token- or code-shaped string or the removed --token flag', () => {
