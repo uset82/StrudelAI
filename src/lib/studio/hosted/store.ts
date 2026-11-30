@@ -7,6 +7,7 @@ import {
     hostedDiagnosticSchema,
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
+    hostedPendingRangeDraftSchema,
     hostedSnapshotSchemaV12,
     type HostedCommandV12,
     type HostedDiagnostic,
@@ -38,6 +39,7 @@ export const storedHostedPendingSchema = z.union([
     storedHostedDraftSchema,
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
+    hostedPendingRangeDraftSchema,
 ]);
 
 export const storedHostedDraftRequestSchema = z.strictObject({

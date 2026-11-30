@@ -9,13 +9,17 @@ import {
     hostedCommandRequestSchemaV12,
     hostedLaneSnapshotRevision,
     hostedMultiTrackDraftRequestSchema,
+    hostedRangeDraftRequestSchema,
     hostedSnapshotSchemaV12,
     hostedSyncSchemaV12,
     parseHostedLaneRequest,
+    spliceHostedRange,
+    toHostedDiagnostics,
     type HostedCommandV12,
     type HostedLane,
     type HostedPendingLaneItem,
     type HostedPendingMultiTrackDraft,
+    type HostedPendingRangeDraft,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
 import {
@@ -101,6 +105,14 @@ export interface HostedPairingServiceOptions {
 
 export interface HostedCallContext {
     rateLimitKey?: string;
+}
+
+function getOwnEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+    return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function setOwnEntry<T>(record: Record<string, T>, key: string, value: T): void {
+    Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
 function assertPositiveInt(name: string, value: number): number {
@@ -400,10 +412,11 @@ export class HostedPairingService {
             | { ok: false };
 
         const outcome = await this.store.redeemByCodeHash<RedeemOutcome>(codeHash, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false } };
             }
             if (!verifySecretHash(session.pairCodeHash, code)) {
@@ -455,21 +468,22 @@ export class HostedPairingService {
         await this.enforceRateLimit('agent_read', context, now);
         const { id, secret } = this.parseCredentials(sessionId, token, now);
         const session = await this.store.getSession(id);
-        if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
-            this.emit({ event: 'auth_rejected', at: now, sessionId: id, errorCode: 'unauthorized' });
+        const currentNow = this.now();
+        if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
+            this.emit({ event: 'auth_rejected', at: currentNow, sessionId: id, errorCode: 'unauthorized' });
             throw unauthorizedError();
         }
         if (!session.scopes.includes('read')) {
             this.emit({
                 event: 'scope_rejected',
-                at: now,
+                at: currentNow,
                 sessionId: session.sessionId,
                 projectId: session.projectId,
                 errorCode: 'insufficient_scope',
             });
             throw insufficientScopeError('read');
         }
-        this.emit({ event: 'project_read', at: now, sessionId: session.sessionId, projectId: session.projectId });
+        this.emit({ event: 'project_read', at: currentNow, sessionId: session.sessionId, projectId: session.projectId });
         return copyHostedSnapshot(session.snapshot);
     }
 
@@ -493,10 +507,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.clientTokenHash, secret)) {
@@ -525,11 +540,11 @@ export class HostedPairingService {
                 };
             }
             const input = parsed.data;
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
@@ -551,7 +566,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -604,16 +619,16 @@ export class HostedPairingService {
                 trackId: input.trackId,
                 source: input.source,
                 baseRevision: input.baseRevision,
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {
                 draft,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[draft.requestId] = record;
+            setOwnEntry(session.requests, draft.requestId, record);
 
             return {
                 kind: 'commit',
@@ -622,7 +637,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -672,10 +687,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.clientTokenHash, secret)) {
@@ -704,16 +720,17 @@ export class HostedPairingService {
                 };
             }
             const input = parsed.value;
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
+                    prior.kind === 'range' ||
                     prior.kind !== lane ||
                     JSON.stringify(prior.plan) !== JSON.stringify(input.plan)
                 ) {
@@ -730,7 +747,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -786,16 +803,16 @@ export class HostedPairingService {
                 kind: lane,
                 requestId: input.requestId,
                 plan: structuredClone(input.plan),
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             } as HostedPendingLaneItem;
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[item.requestId] = record;
+            setOwnEntry(session.requests, item.requestId, record);
 
             return {
                 kind: 'commit',
@@ -804,7 +821,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -856,10 +873,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.clientTokenHash, secret)) {
@@ -888,11 +906,11 @@ export class HostedPairingService {
                 };
             }
             const input = parsed.data;
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
@@ -914,7 +932,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -967,16 +985,16 @@ export class HostedPairingService {
                 requestId: input.requestId,
                 baseRevision: input.baseRevision,
                 edits: input.edits.map((edit) => ({ trackId: edit.trackId, source: edit.source })),
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[item.requestId] = record;
+            setOwnEntry(session.requests, item.requestId, record);
 
             return {
                 kind: 'commit',
@@ -985,7 +1003,221 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: id,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: id,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+        });
+        return outcome.value;
+    }
+
+    /**
+     * Propose a single-track character-range draft (`[start, end)` UTF-16 offsets with exact `expected` slice)
+     * for browser review with `draft` scope. Server checks order:
+     * `400 invalid_input` -> dedup / `409 request_conflict` -> `409 revision_conflict` ->
+     * `409 range_conflict` -> `422 invalid_draft` (with diagnostics when available) ->
+     * `409 draft_pending` -> `429 session_limit`.
+     */
+    async submitRangeDraft(
+        sessionId: string,
+        token: unknown,
+        raw: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_draft', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(id, (session) => {
+            const currentNow = this.now();
+            if (!session) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!verifySecretHash(session.clientTokenHash, secret)) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const parsed = hostedRangeDraftRequestSchema.safeParse(raw);
+            if (!parsed.success) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
+                    },
+                };
+            }
+            const input = parsed.data;
+            const swept = sweepRequestExpiries(session, currentNow);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = getOwnEntry(session.requests, input.requestId);
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind !== 'range' ||
+                    prior.trackId !== input.trackId ||
+                    prior.baseRevision !== input.baseRevision ||
+                    prior.start !== input.start ||
+                    prior.end !== input.end ||
+                    prior.expected !== input.expected ||
+                    prior.replacement !== input.replacement
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'request_conflict',
+                            'The request ID was already used for a different draft.',
+                            409,
+                        ),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, currentNow),
+                });
+            }
+
+            if (input.baseRevision !== session.snapshot.revision) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'revision_conflict',
+                        'The browser project changed; read a fresh revision before submitting.',
+                        409,
+                    ),
+                });
+            }
+
+            const spliced = spliceHostedRange(session.snapshot.tracks[input.trackId], input);
+            if (!spliced.ok) {
+                return preserveSweep({
+                    ok: false,
+                    error:
+                        spliced.code === 'range_conflict'
+                            ? new HostedPairingError(
+                                  'range_conflict',
+                                  'Read the track again: the selected text or offsets do not match.',
+                                  409,
+                              )
+                            : new HostedPairingError(
+                                  'invalid_draft',
+                                  'Draft source did not pass Studio syntax and limits.',
+                                  422,
+                              ),
+                });
+            }
+
+            const checked = validateStrudelDraft(spliced.source);
+            if (!checked.ok) {
+                const diagnostics =
+                    checked.diagnostics.length > 0
+                        ? toHostedDiagnostics([{ trackId: input.trackId, diagnostics: checked.diagnostics }])
+                        : undefined;
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'invalid_draft',
+                        'Draft source did not pass Studio syntax and limits.',
+                        422,
+                        diagnostics,
+                    ),
+                });
+            }
+
+            if (Object.values(session.requests).some((request) => request.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'draft_pending',
+                        'Wait for the browser to acknowledge the pending draft.',
+                        409,
+                    ),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item: HostedPendingRangeDraft = {
+                kind: 'range',
+                requestId: input.requestId,
+                trackId: input.trackId,
+                baseRevision: input.baseRevision,
+                start: input.start,
+                end: input.end,
+                expected: input.expected,
+                replacement: input.replacement,
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
+            };
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            setOwnEntry(session.requests, item.requestId, record);
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -1025,14 +1257,15 @@ export class HostedPairingService {
         await this.enforceRateLimit('agent_status', context, now);
         const { id, secret } = this.parseCredentials(sessionId, token, now);
         const session = await this.store.getSession(id);
-        if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
-            this.emit({ event: 'auth_rejected', at: now, sessionId: id, errorCode: 'unauthorized' });
+        const currentNow = this.now();
+        if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
+            this.emit({ event: 'auth_rejected', at: currentNow, sessionId: id, errorCode: 'unauthorized' });
             throw unauthorizedError();
         }
         if (!session.scopes.includes('draft')) {
             this.emit({
                 event: 'scope_rejected',
-                at: now,
+                at: currentNow,
                 sessionId: session.sessionId,
                 projectId: session.projectId,
                 errorCode: 'insufficient_scope',
@@ -1040,14 +1273,14 @@ export class HostedPairingService {
             throw insufficientScopeError('draft');
         }
         const validRequestId = parseInput(hostedRequestIdSchema, requestId);
-        const request = session.requests[validRequestId];
+        const request = getOwnEntry(session.requests, validRequestId);
         if (!request) {
             throw new HostedPairingError('request_not_found', 'There is no draft request with that ID in this session.', 404);
         }
-        const receipt = projectReceipt(request, now);
+        const receipt = projectReceipt(request, currentNow);
         this.emit({
             event: 'draft_status_read',
-            at: now,
+            at: currentNow,
             sessionId: session.sessionId,
             projectId: session.projectId,
             requestId: receipt.requestId,
@@ -1082,10 +1315,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitCommandOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.clientTokenHash, secret)) {
@@ -1114,12 +1348,12 @@ export class HostedPairingService {
                 };
             }
             const input = parsed.data;
-            const swept = sweepCommandExpiries(session, now);
+            const swept = sweepCommandExpiries(session, currentNow);
             const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
             const commands = session.commands ?? {};
-            const existing = commands[input.requestId];
+            const existing = getOwnEntry(commands, input.requestId);
             if (existing) {
                 if (JSON.stringify(existing.command) !== JSON.stringify(input.command)) {
                     return preserveSweep({
@@ -1136,7 +1370,7 @@ export class HostedPairingService {
                     deduplicated: true,
                     projectId: session.projectId,
                     action: existing.command.action,
-                    value: projectCommandReceipt(existing, now),
+                    value: projectCommandReceipt(existing, currentNow),
                 });
             }
 
@@ -1156,9 +1390,9 @@ export class HostedPairingService {
                 command: structuredClone(input.command),
                 delivered: false,
                 status: 'pending',
-                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
-                createdAt: now,
-                updatedAt: now,
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
             session.commands = { ...commands, [record.requestId]: record };
 
@@ -1170,7 +1404,7 @@ export class HostedPairingService {
                     deduplicated: false,
                     projectId: session.projectId,
                     action: record.command.action,
-                    value: projectCommandReceipt(record, now),
+                    value: projectCommandReceipt(record, currentNow),
                 },
             };
         });
@@ -1211,14 +1445,15 @@ export class HostedPairingService {
         await this.enforceRateLimit('agent_command_status', context, now);
         const { id, secret } = this.parseCredentials(sessionId, token, now);
         const session = await this.store.getSession(id);
-        if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
-            this.emit({ event: 'auth_rejected', at: now, sessionId: id, errorCode: 'unauthorized' });
+        const currentNow = this.now();
+        if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
+            this.emit({ event: 'auth_rejected', at: currentNow, sessionId: id, errorCode: 'unauthorized' });
             throw unauthorizedError();
         }
         if (!session.scopes.includes('perform')) {
             this.emit({
                 event: 'scope_rejected',
-                at: now,
+                at: currentNow,
                 sessionId: session.sessionId,
                 projectId: session.projectId,
                 errorCode: 'insufficient_scope',
@@ -1226,14 +1461,14 @@ export class HostedPairingService {
             throw insufficientScopeError('perform');
         }
         const validRequestId = parseInput(hostedRequestIdSchema, requestId);
-        const command = session.commands?.[validRequestId];
+        const command = getOwnEntry(session.commands, validRequestId);
         if (!command) {
             throw new HostedPairingError('request_not_found', 'There is no perform command with that ID in this session.', 404);
         }
-        const receipt = projectCommandReceipt(command, now);
+        const receipt = projectCommandReceipt(command, currentNow);
         this.emit({
             event: 'command_status_read',
-            at: now,
+            at: currentNow,
             sessionId: session.sessionId,
             projectId: session.projectId,
             requestId: receipt.requestId,
@@ -1281,10 +1516,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SyncOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.ownerTokenHash, secret)) {
@@ -1313,8 +1549,8 @@ export class HostedPairingService {
                 };
             }
             const { snapshot, ack, commandAck, commandUpdate } = parsed.data;
-            const sweptDrafts = sweepRequestExpiries(session, now);
-            const sweptCommands = sweepCommandExpiries(session, now);
+            const sweptDrafts = sweepRequestExpiries(session, currentNow);
+            const sweptCommands = sweepCommandExpiries(session, currentNow);
             const swept = sweptDrafts || sweptCommands;
             const preserveSweep = (result: SyncOutcome): HostedStoreMutationResult<SyncOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
@@ -1359,7 +1595,7 @@ export class HostedPairingService {
                 }
             }
 
-            const ackTarget = ack ? session.requests[ack.requestId] : undefined;
+            const ackTarget = ack ? getOwnEntry(session.requests, ack.requestId) : undefined;
             if (ack && (!ackTarget || !ackTarget.delivered || !['pending', 'expired', ack.status].includes(ackTarget.status))) {
                 return preserveSweep({
                     ok: false,
@@ -1367,17 +1603,17 @@ export class HostedPairingService {
                 });
             }
 
-            const commandAckTarget = commandAck ? session.commands?.[commandAck.requestId] : undefined;
+            const commandAckTarget = commandAck ? getOwnEntry(session.commands, commandAck.requestId) : undefined;
             const willAcceptCommandAck = Boolean(
                 commandAck &&
                     session.scopes.includes('perform') &&
                     commandAckTarget &&
                     commandAckTarget.delivered &&
                     commandAckTarget.status === 'pending' &&
-                    commandAckTarget.expiresAt > now,
+                    commandAckTarget.expiresAt > currentNow,
             );
 
-            const commandUpdateTarget = commandUpdate ? session.commands?.[commandUpdate.requestId] : undefined;
+            const commandUpdateTarget = commandUpdate ? getOwnEntry(session.commands, commandUpdate.requestId) : undefined;
             if (commandUpdate) {
                 const effectiveStatus =
                     willAcceptCommandAck && commandAck && commandAck.requestId === commandUpdate.requestId
@@ -1409,7 +1645,7 @@ export class HostedPairingService {
                 ackTarget.status = ack.status;
                 ackTarget.reason = ack.reason;
                 ackTarget.diagnostics = ack.diagnostics ? structuredClone(ack.diagnostics) : undefined;
-                ackTarget.updatedAt = now;
+                ackTarget.updatedAt = currentNow;
                 ackAudit = { requestId: ack.requestId, status: ack.status };
             }
 
@@ -1426,7 +1662,7 @@ export class HostedPairingService {
                 if (willAcceptCommandAck && commandAckTarget) {
                     commandAckTarget.status = commandAck.status;
                     commandAckTarget.reason = commandAck.reason;
-                    commandAckTarget.updatedAt = now;
+                    commandAckTarget.updatedAt = currentNow;
                     commandAckResult = { requestId: commandAck.requestId, accepted: true };
                     commandAckAudit = {
                         requestId: commandAck.requestId,
@@ -1455,7 +1691,7 @@ export class HostedPairingService {
             if (commandUpdate && commandUpdateTarget && commandUpdateTarget.status === 'scheduled') {
                 commandUpdateTarget.status = commandUpdate.status;
                 commandUpdateTarget.reason = commandUpdate.status === 'cancelled' ? commandUpdate.reason : undefined;
-                commandUpdateTarget.updatedAt = now;
+                commandUpdateTarget.updatedAt = currentNow;
                 commandUpdateAudit = {
                     requestId: commandUpdate.requestId,
                     status: commandUpdate.status,
@@ -1469,7 +1705,7 @@ export class HostedPairingService {
             };
             session.snapshot = copyHostedSnapshot(snapshot);
             session.seenSnapshots = Object.keys(mergedSeen).length > 0 ? mergedSeen : undefined;
-            session.lastBrowserSyncAt = now;
+            session.lastBrowserSyncAt = currentNow;
 
             const paired = session.clientTokenHash !== undefined;
             let pendingItem: HostedPairingPendingItem | null = null;
@@ -1480,11 +1716,25 @@ export class HostedPairingService {
                     if (pending.draft.baseRevision !== snapshot.revision) {
                         pending.status = 'rejected';
                         pending.reason = 'The browser project changed before the draft was acknowledged.';
-                        pending.updatedAt = now;
+                        pending.updatedAt = currentNow;
                         autoRejectedRequestId = pending.draft.requestId;
                     } else {
                         pending.delivered = true;
-                        pending.updatedAt = now;
+                        pending.updatedAt = currentNow;
+                        pendingItem = structuredClone(pending.draft);
+                    }
+                } else if ('kind' in pending.draft && pending.draft.kind === 'range') {
+                    if (
+                        pending.draft.baseRevision !== snapshot.revision ||
+                        !spliceHostedRange(snapshot.tracks[pending.draft.trackId], pending.draft).ok
+                    ) {
+                        pending.status = 'rejected';
+                        pending.reason = 'The browser project changed before the draft was acknowledged.';
+                        pending.updatedAt = currentNow;
+                        autoRejectedRequestId = pending.draft.requestId;
+                    } else {
+                        pending.delivered = true;
+                        pending.updatedAt = currentNow;
                         pendingItem = structuredClone(pending.draft);
                     }
                 } else if ('kind' in pending.draft) {
@@ -1493,7 +1743,7 @@ export class HostedPairingService {
                     if (!laneSnapshot) {
                         pending.status = 'rejected';
                         pending.reason = `The browser stopped sharing the ${lane} lane before delivery.`;
-                        pending.updatedAt = now;
+                        pending.updatedAt = currentNow;
                         autoRejectedRequestId = pending.draft.requestId;
                     } else if (
                         HOSTED_LANE_HAS_BASE_REVISION[lane] &&
@@ -1502,21 +1752,21 @@ export class HostedPairingService {
                     ) {
                         pending.status = 'rejected';
                         pending.reason = 'The browser project changed before the draft was acknowledged.';
-                        pending.updatedAt = now;
+                        pending.updatedAt = currentNow;
                         autoRejectedRequestId = pending.draft.requestId;
                     } else {
                         pending.delivered = true;
-                        pending.updatedAt = now;
+                        pending.updatedAt = currentNow;
                         pendingItem = structuredClone(pending.draft);
                     }
                 } else if (pending.draft.baseRevision !== snapshot.revision) {
                     pending.status = 'rejected';
                     pending.reason = 'The browser project changed before the draft was acknowledged.';
-                    pending.updatedAt = now;
+                    pending.updatedAt = currentNow;
                     autoRejectedRequestId = pending.draft.requestId;
                 } else {
                     pending.delivered = true;
-                    pending.updatedAt = now;
+                    pending.updatedAt = currentNow;
                     pendingItem = structuredClone(pending.draft);
                 }
             }
@@ -1525,15 +1775,15 @@ export class HostedPairingService {
             let deliveredCommandAudit: { requestId: string; commandAction: HostedCommandV12['action'] } | undefined;
             if (session.scopes.includes('perform') && session.commands) {
                 const nextCommand = Object.values(session.commands)
-                    .filter((entry) => entry.status === 'pending' && entry.expiresAt > now)
+                    .filter((entry) => entry.status === 'pending' && entry.expiresAt > currentNow)
                     .sort((a, b) => a.createdAt - b.createdAt)[0];
                 if (nextCommand) {
                     nextCommand.delivered = true;
-                    nextCommand.updatedAt = now;
+                    nextCommand.updatedAt = currentNow;
                     deliveredCommand = {
                         requestId: nextCommand.requestId,
                         command: structuredClone(nextCommand.command),
-                        ttlMs: Math.max(0, nextCommand.expiresAt - now),
+                        ttlMs: Math.max(0, nextCommand.expiresAt - currentNow),
                     };
                     deliveredCommandAudit = {
                         requestId: nextCommand.requestId,
@@ -1653,10 +1903,11 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<RevokeOutcome>(id, (session) => {
+            const currentNow = this.now();
             if (!session) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
             if (!verifySecretHash(session.ownerTokenHash, secret)) {
@@ -1769,28 +2020,34 @@ export class HostedPairingService {
         }
 
         if (!mcpSession.pairingSessionId) {
-            if (mcpSession.unpairedExpiresAt <= now) {
+            const currentNow = this.now();
+            if (mcpSession.unpairedExpiresAt <= currentNow) {
                 await mcpStore.deleteMcpSession(mcpSessionHash);
-                this.emit({ event: 'mcp_session_terminated', at: now, errorCode: 'session_expired' });
+                this.emit({ event: 'mcp_session_terminated', at: currentNow, errorCode: 'session_expired' });
                 throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
             }
-            return { mcpSessionHash, mcpSession, pairingSession: null, now };
+            return { mcpSessionHash, mcpSession, pairingSession: null, now: currentNow };
         }
 
         const pairingSession = await this.store.getSession(mcpSession.pairingSessionId);
+        const currentNow = this.now();
         const pairingInvalid =
             !pairingSession ||
-            isHostedSessionExpired(pairingSession, now, this.browserLeaseMs) ||
+            isHostedSessionExpired(pairingSession, currentNow, this.browserLeaseMs) ||
             !verifyHexDigest(pairingSession.mcpSessionHash, mcpSessionHash);
 
         if (pairingInvalid) {
             await mcpStore.deleteMcpSession(mcpSessionHash);
-            if (pairingSession && isHostedSessionExpired(pairingSession, now, this.browserLeaseMs)) {
-                await this.store.updateSession(pairingSession.sessionId, () => ({ kind: 'delete', result: undefined }));
+            if (pairingSession && isHostedSessionExpired(pairingSession, currentNow, this.browserLeaseMs)) {
+                await this.store.updateSession(pairingSession.sessionId, (latest) =>
+                    latest && isHostedSessionExpired(latest, this.now(), this.browserLeaseMs)
+                        ? { kind: 'delete', result: undefined }
+                        : { kind: 'noop', result: undefined },
+                );
             }
             this.emit({
                 event: 'mcp_session_terminated',
-                at: now,
+                at: currentNow,
                 sessionId: mcpSession.pairingSessionId,
                 errorCode: 'unauthorized',
             });
@@ -1800,7 +2057,7 @@ export class HostedPairingService {
             throw new HostedPairingError('mcp_session_not_found', 'MCP session terminated.', 404);
         }
 
-        return { mcpSessionHash, mcpSession, pairingSession, now };
+        return { mcpSessionHash, mcpSession, pairingSession, now: currentNow };
     }
 
     /** Explicitly terminate a hosted MCP session (`DELETE /api/studio/v1/mcp`). */
@@ -1845,8 +2102,9 @@ export class HostedPairingService {
             | { ok: false };
 
         const outcome = await this.store.redeemByCodeHash<McpRedeemOutcome>(codeHash, (session) => {
+            const currentNow = this.now();
             if (!session) return { kind: 'noop', result: { ok: false } };
-            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
                 return { kind: 'delete', result: { ok: false } };
             }
             if (!verifySecretHash(session.pairCodeHash, code)) {
@@ -1944,9 +2202,10 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
-            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
                 return {
-                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
@@ -1961,11 +2220,11 @@ export class HostedPairingService {
                     },
                 };
             }
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
@@ -1983,7 +2242,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -2028,16 +2287,16 @@ export class HostedPairingService {
                 trackId: input.trackId,
                 source: input.source,
                 baseRevision: input.baseRevision,
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {
                 draft,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[draft.requestId] = record;
+            setOwnEntry(session.requests, draft.requestId, record);
 
             return {
                 kind: 'commit',
@@ -2046,7 +2305,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -2110,9 +2369,9 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.', 400);
         }
         const requestId = parsedReqId.data;
-        const sent = mcpSession.sentDrafts[requestId];
+        const sent = getOwnEntry(mcpSession.sentDrafts, requestId);
         if (!sent) {
-            const structuredRequest = pairingSession.requests[requestId];
+            const structuredRequest = getOwnEntry(pairingSession.requests, requestId);
             if (structuredRequest && 'kind' in structuredRequest.draft) {
                 if (!pairingSession.scopes.includes('draft')) {
                     throw insufficientScopeError('draft');
@@ -2149,6 +2408,21 @@ export class HostedPairingService {
                         applied,
                     };
                 }
+                if (structuredRequest.draft.kind === 'range') {
+                    this.emit({
+                        event: 'draft_status_read',
+                        at: now,
+                        sessionId: pairingSession.sessionId,
+                        projectId: pairingSession.projectId,
+                        requestId: receipt.requestId,
+                        status: receipt.status,
+                    });
+                    return {
+                        ...receipt,
+                        kind: 'range',
+                        applied: null,
+                    };
+                }
                 this.emit({
                     event: 'draft_status_read',
                     at: now,
@@ -2172,7 +2446,7 @@ export class HostedPairingService {
         if (!pairingSession.scopes.includes('read')) {
             throw insufficientScopeError('read');
         }
-        const request = pairingSession.requests[requestId];
+        const request = getOwnEntry(pairingSession.requests, requestId);
         if (!request) {
             throw new HostedPairingError('request_not_found', 'There is no draft request with that ID in this session.', 404);
         }
@@ -2194,6 +2468,7 @@ export class HostedPairingService {
         });
         return {
             ...receipt,
+            ...('kind' in request.draft && request.draft.kind === 'range' ? { kind: 'range' as const } : {}),
             trackId: sent.trackId,
             baseRevision: sent.baseRevision,
             source: sent.source,
@@ -2241,9 +2516,10 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitCommandOutcome>(pairingSession.sessionId, (session) => {
-            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
                 return {
-                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
@@ -2259,12 +2535,12 @@ export class HostedPairingService {
                 };
             }
 
-            const swept = sweepCommandExpiries(session, now);
+            const swept = sweepCommandExpiries(session, currentNow);
             const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
             const commands = session.commands ?? {};
-            const existing = commands[requestId];
+            const existing = getOwnEntry(commands, requestId);
             if (existing) {
                 if (existing.command.type !== 'transport' || existing.command.action !== action) {
                     return preserveSweep({
@@ -2276,7 +2552,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectCommandReceipt(existing, now),
+                    value: projectCommandReceipt(existing, currentNow),
                 });
             }
 
@@ -2296,9 +2572,9 @@ export class HostedPairingService {
                 command: { type: 'transport', action },
                 delivered: false,
                 status: 'pending',
-                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
-                createdAt: now,
-                updatedAt: now,
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
             session.commands = { ...commands, [record.requestId]: record };
             return {
@@ -2308,7 +2584,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectCommandReceipt(record, now),
+                    value: projectCommandReceipt(record, currentNow),
                 },
             };
         });
@@ -2362,7 +2638,7 @@ export class HostedPairingService {
             throw insufficientScopeError('perform');
         }
         const validRequestId = parseInput(hostedRequestIdSchema, rawRequestId);
-        const command = pairingSession.commands?.[validRequestId];
+        const command = getOwnEntry(pairingSession.commands, validRequestId);
         if (!command) {
             throw new HostedPairingError('request_not_found', 'There is no perform command with that ID in this session.', 404);
         }
@@ -2427,9 +2703,10 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
-            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
                 return {
-                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
@@ -2445,16 +2722,17 @@ export class HostedPairingService {
                 };
             }
 
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
+                    prior.kind === 'range' ||
                     prior.kind !== lane ||
                     JSON.stringify(prior.plan) !== JSON.stringify(input.plan)
                 ) {
@@ -2467,7 +2745,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -2519,16 +2797,16 @@ export class HostedPairingService {
                 kind: lane,
                 requestId: input.requestId,
                 plan: structuredClone(input.plan),
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             } as HostedPendingLaneItem;
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[item.requestId] = record;
+            setOwnEntry(session.requests, item.requestId, record);
 
             return {
                 kind: 'commit',
@@ -2537,7 +2815,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -2626,9 +2904,10 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitCommandOutcome>(pairingSession.sessionId, (session) => {
-            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
                 return {
-                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
@@ -2644,12 +2923,12 @@ export class HostedPairingService {
                 };
             }
 
-            const swept = sweepCommandExpiries(session, now);
+            const swept = sweepCommandExpiries(session, currentNow);
             const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
             const commands = session.commands ?? {};
-            const existing = commands[requestId];
+            const existing = getOwnEntry(commands, requestId);
             if (existing) {
                 if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
                     return preserveSweep({
@@ -2661,7 +2940,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectCommandReceipt(existing, now),
+                    value: projectCommandReceipt(existing, currentNow),
                 });
             }
 
@@ -2681,9 +2960,9 @@ export class HostedPairingService {
                 command: structuredClone(command),
                 delivered: false,
                 status: 'pending',
-                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
-                createdAt: now,
-                updatedAt: now,
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
             session.commands = { ...commands, [record.requestId]: record };
             return {
@@ -2693,7 +2972,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectCommandReceipt(record, now),
+                    value: projectCommandReceipt(record, currentNow),
                 },
             };
         });
@@ -2777,9 +3056,10 @@ export class HostedPairingService {
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
 
         const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
-            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
                 return {
-                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
@@ -2795,11 +3075,11 @@ export class HostedPairingService {
                 };
             }
 
-            const swept = sweepRequestExpiries(session, now);
+            const swept = sweepRequestExpiries(session, currentNow);
             const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
-            const existing = session.requests[input.requestId];
+            const existing = getOwnEntry(session.requests, input.requestId);
             if (existing) {
                 const prior = existing.draft;
                 if (
@@ -2817,7 +3097,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    value: projectReceipt(existing, now),
+                    value: projectReceipt(existing, currentNow),
                 });
             }
 
@@ -2862,16 +3142,16 @@ export class HostedPairingService {
                 requestId: input.requestId,
                 baseRevision: input.baseRevision,
                 edits: input.edits.map((edit) => ({ trackId: edit.trackId, source: edit.source })),
-                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
                 status: 'pending',
-                createdAt: now,
-                updatedAt: now,
+                createdAt: currentNow,
+                updatedAt: currentNow,
             };
-            session.requests[item.requestId] = record;
+            setOwnEntry(session.requests, item.requestId, record);
 
             return {
                 kind: 'commit',
@@ -2880,7 +3160,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    value: projectReceipt(record, now),
+                    value: projectReceipt(record, currentNow),
                 },
             };
         });
@@ -2899,6 +3179,259 @@ export class HostedPairingService {
                 });
             }
             throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+        });
+        return outcome.value;
+    }
+
+    /**
+     * Propose a single-track character-range draft over hosted MCP (`draft` scope).
+     * Records the spliced track source in the MCP session's `sentDrafts` so `hosted_request_status`
+     * can accurately derive `applied` after Apply and Undo.
+     */
+    async mcpProposeRangeDraft(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedDraftReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_draft', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const allowedKeys = new Set(['requestId', 'trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement']);
+        const unknownKeys = Object.keys(candidate).filter((k) => !allowedKeys.has(k));
+        if (unknownKeys.length > 0) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+
+        let requestId: string = randomUUID();
+        if (candidate.requestId !== undefined) {
+            const parsedId = hostedRequestIdSchema.safeParse(candidate.requestId);
+            if (!parsedId.success) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            requestId = parsedId.data;
+        }
+
+        const parsed = hostedRangeDraftRequestSchema.safeParse({
+            requestId,
+            trackId: candidate.trackId,
+            baseRevision: candidate.baseRevision,
+            start: candidate.start,
+            end: candidate.end,
+            expected: candidate.expected,
+            replacement: candidate.replacement,
+        });
+        if (!parsed.success) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const input = parsed.data;
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt; splicedSource?: string }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const swept = sweepRequestExpiries(session, currentNow);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = getOwnEntry(session.requests, input.requestId);
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    !('kind' in prior) ||
+                    prior.kind !== 'range' ||
+                    prior.trackId !== input.trackId ||
+                    prior.baseRevision !== input.baseRevision ||
+                    prior.start !== input.start ||
+                    prior.end !== input.end ||
+                    prior.expected !== input.expected ||
+                    prior.replacement !== input.replacement
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different draft.', 409),
+                    });
+                }
+                const retrySplice =
+                    input.baseRevision === session.snapshot.revision
+                        ? spliceHostedRange(session.snapshot.tracks[input.trackId], input)
+                        : undefined;
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, currentNow),
+                    ...(retrySplice?.ok ? { splicedSource: retrySplice.source } : {}),
+                });
+            }
+
+            if (input.baseRevision !== session.snapshot.revision) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'revision_conflict',
+                        'The browser project changed; read a fresh revision before submitting.',
+                        409,
+                    ),
+                });
+            }
+
+            const spliced = spliceHostedRange(session.snapshot.tracks[input.trackId], input);
+            if (!spliced.ok) {
+                return preserveSweep({
+                    ok: false,
+                    error:
+                        spliced.code === 'range_conflict'
+                            ? new HostedPairingError(
+                                  'range_conflict',
+                                  'Read the track again: the selected text or offsets do not match.',
+                                  409,
+                              )
+                            : new HostedPairingError(
+                                  'invalid_draft',
+                                  'Draft source did not pass Studio syntax and limits.',
+                                  422,
+                              ),
+                });
+            }
+
+            const checked = validateStrudelDraft(spliced.source);
+            if (!checked.ok) {
+                const diagnostics =
+                    checked.diagnostics.length > 0
+                        ? toHostedDiagnostics([{ trackId: input.trackId, diagnostics: checked.diagnostics }])
+                        : undefined;
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'invalid_draft',
+                        'Draft source did not pass Studio syntax and limits.',
+                        422,
+                        diagnostics,
+                    ),
+                });
+            }
+
+            if (Object.values(session.requests).some((req) => req.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('draft_pending', 'Wait for the browser to acknowledge the pending draft.', 409),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const item: HostedPendingRangeDraft = {
+                kind: 'range',
+                requestId: input.requestId,
+                trackId: input.trackId,
+                baseRevision: input.baseRevision,
+                start: input.start,
+                end: input.end,
+                expected: input.expected,
+                replacement: input.replacement,
+                expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
+            };
+            const record: StoredHostedDraftRequest = {
+                draft: item,
+                delivered: false,
+                status: 'pending',
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            setOwnEntry(session.requests, item.requestId, record);
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, currentNow),
+                    splicedSource: spliced.source,
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        if (outcome.splicedSource !== undefined) {
+            const sentEntry: StoredHostedMcpSentDraft = {
+                trackId: input.trackId,
+                baseRevision: input.baseRevision,
+                source: outcome.splicedSource,
+            };
+            await mcpStore.updateMcpSession(mcpSessionHash, (current) => {
+                if (!current) return { kind: 'noop', result: undefined };
+                return {
+                    kind: 'commit',
+                    session: {
+                        ...current,
+                        sentDrafts: { ...current.sentDrafts, [input.requestId]: sentEntry },
+                    },
+                    result: undefined,
+                };
+            });
         }
 
         this.emit({
