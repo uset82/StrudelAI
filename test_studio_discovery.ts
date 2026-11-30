@@ -18,8 +18,13 @@ test('capabilities expose the shared tool metadata, not credentials or session d
     assert.deepEqual(discovery.tools, STUDIO_TOOLS);
     assert.deepEqual(discovery.capabilities, STUDIO_CAPABILITIES);
     assert.deepEqual(discovery.access, { http: 'discovery_only', local: ['cli', 'mcp_stdio'], hostedToolCalls: false });
-    assert.deepEqual(Object.keys(discovery).sort(), ['access', 'capabilities', 'description', 'hostedPairing', 'links', 'tools', 'version']);
+    assert.deepEqual(Object.keys(discovery).sort(), ['access', 'capabilities', 'description', 'hostedPairing', 'hostedPairingContract', 'links', 'tools', 'version']);
     assert.deepEqual(discovery.links, { self: STUDIO_CAPABILITIES_PATH, openapi: STUDIO_OPENAPI_PATH });
+    assert.deepEqual(discovery.hostedPairingContract, {
+        basePath: '/api/studio/v1',
+        versions: ['1', '1.1'],
+        extensions: { perform: { since: '1.1', requiredScope: 'perform' } },
+    });
     assert.ok(discovery.tools.some(({ id, mutates }) => id === 'code_apply' && mutates), 'The catalog documents local edits without exposing a hosted equivalent.');
     assert.ok(discovery.capabilities.every(({ tools }) => tools.every((id) => discovery.tools.some((tool) => tool.id === id))));
 });
@@ -41,7 +46,7 @@ test('hosted pairing is off by default and reports the exact current server flag
     }
 });
 
-test('OpenAPI describes precisely the two discovery GET operations and current tool IDs', async () => {
+test('OpenAPI publishes the discovery GETs and the v1/v1.1 hosted pairing methods only', async () => {
     const response = openApiRoute.GET();
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /application\/json/);
@@ -49,13 +54,89 @@ test('OpenAPI describes precisely the two discovery GET operations and current t
     const spec: ReturnType<typeof getStudioOpenApi> = await response.json();
     assert.equal(spec.openapi, '3.1.0');
     assert.deepEqual(spec.servers, [{ url: '/' }], 'No host is inferred from an incoming header.');
-    assert.deepEqual(Object.keys(spec.paths).sort(), [STUDIO_CAPABILITIES_PATH, STUDIO_OPENAPI_PATH]);
-    for (const path of Object.values(spec.paths)) assert.deepEqual(Object.keys(path), ['get']);
+    assert.deepEqual(Object.fromEntries(Object.entries(spec.paths).map(([path, item]) => [
+        path, Object.keys(item).filter((key) => key !== 'parameters').sort(),
+    ])), {
+        [STUDIO_CAPABILITIES_PATH]: ['get'],
+        [STUDIO_OPENAPI_PATH]: ['get'],
+        '/api/studio/v1/pair/start': ['options', 'post'],
+        '/api/studio/v1/pair/redeem': ['post'],
+        '/api/studio/v1/owner/{id}/sync': ['options', 'post'],
+        '/api/studio/v1/owner/{id}/revoke': ['options', 'post'],
+        '/api/studio/v1/sessions/{id}/project': ['get'],
+        '/api/studio/v1/sessions/{id}/drafts': ['post'],
+        '/api/studio/v1/sessions/{id}/requests/{requestId}': ['get'],
+        '/api/studio/v1/sessions/{id}/commands': ['post'],
+        '/api/studio/v1/sessions/{id}/commands/{requestId}': ['get'],
+    });
     assert.deepEqual(spec.components.schemas.LocalToolDescriptor.properties.id.enum, STUDIO_TOOLS.map(({ id }) => id));
     assert.ok(spec.components.schemas.StudioDiscovery.required.includes('hostedPairing'));
+    assert.ok(spec.components.schemas.StudioDiscovery.required.includes('hostedPairingContract'));
     assert.deepEqual(spec.components.schemas.StudioDiscovery.properties.hostedPairing.enum, ['enabled', 'disabled']);
+    assert.deepEqual(spec['x-studio-hosted-contract'], getStudioDiscovery('disabled').hostedPairingContract);
     assert.deepEqual(Object.keys(capabilityRoute).sort(), ['GET', 'dynamic']);
     assert.deepEqual(Object.keys(openApiRoute).sort(), ['GET', 'dynamic']);
+});
+
+test('hosted v1 preserves scopes, roles and draft receipts outside the additive perform extension', () => {
+    const { paths, components: { securitySchemes, schemas } } = getStudioOpenApi();
+    const start = paths['/api/studio/v1/pair/start'].post;
+    const sync = paths['/api/studio/v1/owner/{id}/sync'].post;
+    const redeem = paths['/api/studio/v1/pair/redeem'].post;
+    assert.deepEqual(start.security, []);
+    assert.deepEqual(redeem.security, []);
+    assert.deepEqual(sync.security, [{ HostedOwnerBearer: [] }]);
+    assert.deepEqual(paths['/api/studio/v1/owner/{id}/revoke'].post.security, [{ HostedOwnerBearer: [] }]);
+    assert.deepEqual(paths['/api/studio/v1/sessions/{id}/project'].get.security, [{ HostedClientBearer: [] }]);
+    assert.equal(securitySchemes.HostedOwnerBearer.scheme, 'bearer');
+    assert.equal(securitySchemes.HostedClientBearer.scheme, 'bearer');
+    assert.equal(start.parameters[0].name, 'Origin');
+    assert.equal(sync.parameters[0].required, true);
+    assert.equal(paths['/api/studio/v1/sessions/{id}/project'].get['x-studio-required-scope'], 'read');
+    assert.equal(paths['/api/studio/v1/sessions/{id}/drafts'].post['x-studio-required-scope'], 'draft');
+    assert.equal(paths['/api/studio/v1/sessions/{id}/requests/{requestId}'].get['x-studio-required-scope'], 'draft');
+    assert.deepEqual(schemas.HostedPairStart.properties.scopes.items.enum, ['read', 'draft']);
+    assert.deepEqual(schemas.HostedSnapshot.properties.tracks.required, ['drums', 'bass', 'melody', 'voice', 'fx']);
+    assert.deepEqual(Object.keys(schemas.HostedSync.properties), ['snapshot', 'ack']);
+    assert.deepEqual(Object.keys(schemas.HostedSynced.properties), ['paired', 'pending']);
+    assert.deepEqual(Object.keys(schemas.HostedDraftReceipt.properties), ['requestId', 'status', 'expiresAt', 'reason']);
+    assert.deepEqual(schemas.HostedDraftReceipt.properties.status.enum, ['pending', 'staged', 'rejected', 'expired']);
+});
+
+test('hosted v1.1 documents exact transport wire shapes and a separate perform scope', () => {
+    const { paths, components: { schemas } } = getStudioOpenApi();
+    const submit = paths['/api/studio/v1/sessions/{id}/commands'].post;
+    const status = paths['/api/studio/v1/sessions/{id}/commands/{requestId}'].get;
+    for (const operation of [submit, status]) {
+        assert.equal(operation['x-studio-contract-version'], '1.1');
+        assert.equal(operation['x-studio-required-scope'], 'perform');
+        assert.deepEqual(operation.security, [{ HostedClientBearer: [] }]);
+        assert.ok(Object.hasOwn(operation.responses, '403'), 'Missing permission is documented as 403.');
+    }
+    assert.ok(Object.hasOwn(submit.responses, '409'), 'Conflicting reuse of a request ID returns 409.');
+    assert.deepEqual(schemas.HostedPairStartWithPerform.properties.scopes.contains, { const: 'perform' });
+    assert.deepEqual(schemas.HostedTransportCommand.properties.type, { const: 'transport' });
+    assert.deepEqual(schemas.HostedTransportCommand.properties.action.enum, ['start', 'stop']);
+    assert.deepEqual(schemas.HostedCommand.required, ['requestId', 'command']);
+    assert.deepEqual(schemas.HostedCommandQueued.properties.status, { const: 'pending' });
+    assert.deepEqual(schemas.HostedCommandReceipt.properties.status.enum, ['pending', 'scheduled', 'rejected', 'expired']);
+    assert.deepEqual(schemas.HostedCommandDelivery.required, ['requestId', 'command', 'ttlMs']);
+    assert.deepEqual(schemas.HostedSyncWithCommandAck.required, ['snapshot', 'commandAck']);
+    assert.deepEqual(schemas.HostedSyncedWithPerform.required, ['paired', 'pending', 'command']);
+    assert.deepEqual(schemas.HostedCommandAck.properties.status.enum, ['scheduled', 'rejected']);
+    assert.deepEqual(schemas.HostedCommandAckResult.properties.accepted, { type: 'boolean' });
+});
+
+test('published OpenAPI schema references resolve', () => {
+    const spec = getStudioOpenApi();
+    function checkReferences(node: unknown) {
+        if (typeof node !== 'object' || node === null) return;
+        if ('$ref' in node && typeof node.$ref === 'string' && node.$ref.startsWith('#/components/schemas/')) {
+            assert.ok(Object.hasOwn(spec.components.schemas, node.$ref.slice('#/components/schemas/'.length)), node.$ref);
+        }
+        for (const child of Object.values(node)) checkReferences(child);
+    }
+    checkReferences(spec);
 });
 
 const localPreview = process.env.AETHER_DISCOVERY_TEST_URL;

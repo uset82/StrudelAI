@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
+import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
 
 const fallback = { origin: 'http://127.0.0.1:43761', prefix: '', hostedFixture: false } as const;
+
+test('perform is never implicit, does not imply draft, and is not sent to the local broker', () => {
+    const hosted = resolveBrowserPairingRelay(false, undefined, 'enabled');
+    assert.deepEqual(browserPairingScopes(hosted), ['read']);
+    assert.deepEqual(browserPairingScopes(hosted, true), ['read', 'draft']);
+    assert.deepEqual(browserPairingScopes(hosted, false, true), ['read', 'perform']);
+    assert.deepEqual(browserPairingScopes(hosted, true, true), ['read', 'draft', 'perform']);
+    assert.deepEqual(browserPairingScopes(fallback, true, true), ['read', 'draft']);
+});
 
 test('only an explicit development loopback port can select the hosted acceptance relay', () => {
     const origin = 'http://127.0.0.1:43762';

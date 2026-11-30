@@ -86,7 +86,7 @@ Con `AETHER_HOSTED_PAIRING=0`, `capabilities` respondió `disabled`, `POST /api/
 
 ### Ronda 3, parte B: HTTP y MCP estrictos
 
-Con Studio iniciado en el modo del mismo origen anterior, repite la aceptación con un perfil y una sesión nuevos por transporte. El arnés usa `redeem` en HTTP y `hosted_pair_redeem` en MCP; verifica que el canje devuelve solo metadatos, sin mostrar la credencial en la respuesta de la herramienta. Comprueba `applied:false` después de recibir `staged` y `applied:true` tras publicar el bajo aprobado, antes de Undo.
+Con Studio iniciado en el modo del mismo origen anterior, repite la aceptación con un perfil y una sesión nuevos por transporte. El arnés usa `redeem` en HTTP y `hosted_pair_redeem` en MCP; verifica que el canje devuelve solo metadatos, sin mostrar la credencial en la respuesta de la herramienta. Comprueba `applied:false` después de recibir `staged` y `applied:true` tras publicar el bajo aprobado, antes de Undo. En HTTP se consulta el indicador derivado del cliente; el recibo v1 no contiene ese campo.
 
 ```powershell
 $origin = 'http://127.0.0.1:3000'
@@ -107,10 +107,27 @@ Resultado con servidor `00ee1f1` y cliente `11988b2`, integrados en `d6c6343`: H
 
 En una sesión nueva, el flujo MCP normal (`AETHER_QA_ASSERT_HOSTED_APPLIED=0`) confirmó Apply, Undo de las cinco pistas y revocación. Eso confirma la edición, no el indicador `applied`.
 
-**Para Zcode:** `deriveApplied` compara literalmente la fuente enviada con la almacenada. El navegador convierte la propuesta de prueba `note("e2 g2").s("triangle")` en `expr:note(m("e2 g2")).s("triangle")`. La suite en vivo publica la propuesta literal y por eso ese caso pasa. Añadir una regresión con la representación real de Code y comparar la fuente canónica, conservando el requisito de revisión avanzada y `null` para una propuesta desconocida. No cambiar el recibo HTTP v1, ni considerar suficiente una revisión nueva por sí sola.
+**Resultado final:** la corrección `9f70255` (merge `077764f`) compara la fuente normalizada, incluidos pares generados por el parser de Studio. Por ejemplo, Code almacena `note("e2 g2").s("triangle")` como `expr:note(m("e2 g2")).s("triangle")`. En Chromium HTTP y MCP dieron `[false,true]` en sesiones nuevas, Apply cambió solo el bajo, Undo restauró las cinco pistas (`1 → 2 → 3`) y se confirmó la revocación en ambos recorridos. La suite en vivo del mismo origen pasó 4/4.
 
 ### Postgres: comprobación local de la build de producción
 
 Ejecuta `npm run build` y después `npm run test:studio-hosted-production`. La prueba inicia dos instancias temporales de Next en loopback con las variables de base de datos vacías: comprueba `404 not_found` con el flag apagado y `503 storage_unavailable` con el flag encendido. También verifica el estado anunciado por `/api/studio/capabilities` y que las trazas y los artefactos de producción no incluyan PGlite.
 
 Esta prueba no ejecuta migraciones ni conecta con Neon o Netlify. `enabled` en discovery indica que el flag está activo, no que el almacén esté listo. La suite `npm run test:studio-hosted-pairing` cubre el almacén con PGlite; la validación con Neon real y el límite por cliente siguen pendientes.
+
+### Ronda 4: transporte remoto autorizado
+
+En **Code → Connect an IDE**, el permiso **Allow playback control** viene apagado y se vuelve a pedir al crear cada sesión. El músico desbloquea el audio con **Start audio** en Studio; ni emparejar ni recibir un comando desbloquean el motor. Tanto Play/Stop locales como Start/Stop remotos usan el mismo registro del transporte. Un Stop local puede desarmar el transporte aunque el contexto esté suspendido.
+
+Un acuse `scheduled` no prueba que haya sonado. El navegador solo entrega la acción al transporte tras una respuesta aceptada para ese comando y vuelve a verificar el plazo durante la preparación de audio. Sin contexto activo, el navegador rechaza la orden y no la reintenta al desbloquear. La lista de acciones muestra hora y resultado sin credenciales. Desconectar quita autoridad al instante en el navegador; la revocación en el servidor se confirma por separado. Volver al Hub desmonta el panel y revoca la sesión de Code.
+
+Para repetir contra un servidor v1.1 real del mismo origen, arranca Studio en desarrollo como en parte A, mantén bloqueadas conexiones a proveedores y ejecuta:
+
+```powershell
+$env:AETHER_QA_PERFORM = '1'
+node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
+```
+
+La aceptación usa una sesión desechable, genera una pista de bajo local y mide el máster de Chromium. No acredita una salida de auriculares física, un IDE real ni un despliegue en Netlify.
+
+Con `AETHER_QA_PERFORM=local`, el mismo arnés aísla Play y Stop locales sin emparejar. Chromium midió un pico del máster de `−120 dBFS` antes de Play, `−16.49 dBFS` con el bajo reproduciéndose y `−120 dBFS` tras Stop. También comprobó la transición de estado visible. El reloj de Strudel tiene prioridad sobre `window.scheduler`, el planificador de tareas nativo del navegador.

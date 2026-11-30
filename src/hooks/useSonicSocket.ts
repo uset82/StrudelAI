@@ -4,7 +4,7 @@ import { listStudioScenarios, studioScenarioIdSchema } from '@/lib/studio/scenar
 import { io, Socket } from 'socket.io-client';
 import { ClientToServerEvents, ServerToClientEvents, SonicSessionState, InstrumentType } from '@/types/sonic';
 import { SSNNState } from '@/types/ssnn';
-import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode } from '../lib/strudel/engine';
+import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import type { TrackMap } from '@/lib/music/genreTemplates';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
@@ -17,10 +17,15 @@ import { parseStudioChat, proposeLastBassBar } from '@/lib/studio/chatDraft';
 import { parseDjChatProposal } from '@/lib/studio/djChat';
 import type { DjTransitionIntent } from '@/lib/dj/transition';
 import type { StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
 type Variation = { preview: SonicSessionState; candidate: Take; auditioning: boolean };
 type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'locked' | 'error';
+// A pending remote start is runtime-only (symbol keys are omitted from exported JSON).
+const pairedStartKey = Symbol('pairedTransportStart');
+type StartTicket = { allowsStart: () => boolean; began: boolean };
+type StudioRuntimeState = SonicSessionState & { [pairedStartKey]?: StartTicket };
 
 function resolveSocketUrl() {
     const fallback = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
@@ -145,7 +150,7 @@ function hydrateSonicState(
 }
 
 export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNNState; receiveSsnn: (settings: unknown) => void }) {
-    const [state, setState] = useState<SonicSessionState | null>(null);
+    const [state, setState] = useState<StudioRuntimeState | null>(null);
     const [studioProject, setStudioProject] = useState(createStudioProject);
     const [transitionProposal, setTransitionProposal] = useState<{ id: string; intent: DjTransitionIntent } | null>(null);
     const studioProjectRef = useRef(studioProject);
@@ -172,6 +177,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
     const refinementRef = useRef<AbortController | null>(null);
     const atBarTransitionRef = useRef<SonicSessionState | null>(null);
     const stateRef = useRef<SonicSessionState | null>(null);
+    const localTransportSequence = useRef(0);
     const socketErrorNotifiedRef = useRef(false);
 
     // Frequency analysis state for AI context
@@ -361,6 +367,20 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         }
         if (hash === lastAppliedRef.current) return;
         const transportArmed = state.isPlaying;
+        const pendingStart = state[pairedStartKey];
+        const cancelPairedStart = () => {
+            if (!pendingStart) return;
+            setState(previous => {
+                if (!previous || previous[pairedStartKey] !== pendingStart) return previous;
+                const rest = { ...previous };
+                delete rest[pairedStartKey];
+                return setStudioTransportState(rest, false);
+            });
+        };
+        const transportStart = pendingStart && !pendingStart.began ? {
+            canStart: () => pendingStart.allowsStart() && isStudioTransportAudioRunning(),
+            committed: () => { pendingStart.began = true; },
+        } : undefined;
 
         // An older scheduling attempt must never acknowledge a newer take.
         let current = true;
@@ -374,8 +394,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             ...state.tracks, [audition.trackId]: { ...state.tracks[audition.trackId], pattern: audition.source },
         } } : state;
         const managedTracks = { ...studioTracksRef.current, ...(audition ? { [audition.trackId]: audition.source } : {}) };
-        void updateStrudel(auditionState, undefined, atBarBoundary, managedTracks).then(async (playing) => {
+        void updateStrudel(auditionState, undefined, atBarBoundary, managedTracks, transportStart).then(async (playing) => {
             if (!current) return;
+            if (transportStart && !pendingStart?.began) {
+                cancelPairedStart();
+                return;
+            }
             lastAppliedRef.current = hash;
             // A mute/solo edit can make an armed transport silent; keep Stop
             // available until the musician pauses the transport explicitly.
@@ -384,6 +408,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             if (current) setAnalyser(node);
         }).catch((error: unknown) => {
             if (!current) return;
+            if (transportStart && !pendingStart?.began) cancelPairedStart();
             setPlaybackError(error instanceof Error ? error.message : 'Audio playback failed.');
             setPlaybackStatus('error');
         });
@@ -1041,25 +1066,61 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             if (isAudioReady) {
                 const { getAudioContext } = await import('@strudel/webaudio');
                 const context: AudioContext = getAudioContext();
-                if (context.state === 'suspended') await context.resume();
+                if (context.state !== 'running' && context.state !== 'closed') await context.resume();
             } else {
                 await ensureAudioReady();
             }
             lastAppliedRef.current = '';
             setPlaybackRetry((attempt) => attempt + 1);
+            return isStudioTransportAudioRunning();
         } catch (error) {
             setPlaybackStatus('error');
             setPlaybackError(error instanceof Error ? error.message : 'Audio could not be started.');
+            return false;
         }
     }, [ensureAudioReady, isAudioReady]);
 
-    const togglePlayback = useCallback(() => {
-        if (!isAudioReady || playbackStatus === 'error' || playbackStatus === 'locked') {
-            void startSession();
-            return;
-        }
-        setState(prev => prev ? { ...prev, isPlaying: !prev.isPlaying } : null);
-    }, [isAudioReady, playbackStatus, startSession]);
+    const isTransportAudioUnlocked = useCallback(() => isAudioReady && isStudioTransportAudioRunning(), [isAudioReady]);
+
+    const runTransport = useCallback((action: StudioTransportAction, origin: StudioTransportOrigin, stillAuthorized?: () => boolean) => {
+        if (origin === 'paired' && !stillAuthorized?.()) return false;
+        const localSequence = origin === 'local' ? ++localTransportSequence.current : undefined;
+        const ticket = origin === 'paired' && action === 'start' && stillAuthorized
+            ? { allowsStart: stillAuthorized, began: false }
+            : undefined;
+        const setArmed = (armed: boolean) => {
+            setState(previous => {
+                if (origin === 'paired' && (!stillAuthorized?.() || !isStudioTransportAudioRunning())) return previous;
+                const current: StudioRuntimeState = previous ?? hydrateSonicState(null, false);
+                if (origin === 'paired' && current.isPlaying === armed) return current;
+                const next = setStudioTransportState(current, armed);
+                if (ticket) return { ...next, [pairedStartKey]: ticket };
+                if (!next[pairedStartKey]) return next;
+                const rest = { ...next };
+                delete rest[pairedStartKey];
+                return rest;
+            });
+        };
+        return dispatchStudioTransport(action, origin, {
+            audioUnlocked: isTransportAudioUnlocked,
+            requestLocalUnlock: () => {
+                void startSession().then(unlocked => {
+                    if (unlocked && localSequence === localTransportSequence.current) setArmed(true);
+                });
+            },
+            setArmed,
+        });
+    }, [isTransportAudioUnlocked, startSession]);
+
+    const performPairedTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => (
+        runTransport(action, 'paired', stillAuthorized)
+    ), [runTransport]);
+
+    const setLocalTransport = useCallback((action: StudioTransportAction) => {
+        const retry = playbackStatus === 'error' || playbackStatus === 'locked';
+        if (action === 'start' && retry && isTransportAudioUnlocked()) void startSession();
+        runTransport(action, 'local');
+    }, [isTransportAudioUnlocked, playbackStatus, runTransport, startSession]);
 
     const toggleMute = useCallback((trackId: InstrumentType) => {
         editMixer(state => ({ type: 'set_mute', trackId, muted: !state.tracks[trackId].muted }));
@@ -1130,7 +1191,9 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         messages,
         sendCommand,
         startSession,
-        togglePlayback,
+        setLocalTransport,
+        isTransportAudioUnlocked,
+        performPairedTransport,
         currentCode,
         analyser,
         isAudioReady,

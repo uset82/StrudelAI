@@ -17,12 +17,50 @@ test('DJ chat recognizes a proposal but does not intercept regular Strudel promp
     assert.equal(parseDjChatProposal('rock'), null);
 });
 
-test('every studio view is discoverable and capability records reference real tools', () => {
-    assert.equal(STUDIO_CAPABILITIES.length, 7);
-    assert.equal(new Set(STUDIO_CAPABILITIES.map(({ surface }) => surface)).size, 7);
-    for (const surface of STUDIO_CAPABILITIES) {
-        for (const id of surface.tools) assert.ok(STUDIO_TOOLS.some((tool) => tool.id === id));
-        assert.ok(surface.tools.length + surface.pending.length);
+test('all seven Studio surfaces classify their musical controls and reference real tools', () => {
+    // Independent inventory of operation families visible in T01, including where local gestures,
+    // device/provider gates, and as-yet unwired controls overlap in a single view.
+    const expected = {
+        hub: [['status', 'mixer', 'transport'], ['audio_unlock', 'mixer_apply'], ['external_view', 'metering', 'hosted_mixer']],
+        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios'], ['browser_review', 'audition', 'provider_explanation'], ['selection_patch', 'hosted_diagnostics']],
+        arrange: [['timeline', 'edits'], ['apply', 'audition'], ['clip_creation', 'lane_mixer', 'hosted']],
+        garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
+        ssnn: [['factory', 'settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'engine_settings', 'hosted']],
+        voice: [['presets', 'effects'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference', 'more_effects', 'hosted']],
+        dj: [['catalog', 'plans'], ['import', 'review', 'cue', 'record_export'], ['deck_snapshot', 'deck_edits', 'performance']],
+    };
+    const statuses = ['covered', 'documented_exception', 'pending'] as const;
+    const controlIds = new Set<string>();
+    assert.deepEqual(STUDIO_CAPABILITIES.map(({ surface }) => surface).sort(), Object.keys(expected).sort());
+    for (const { surface, tools, pending, controls, userGesture } of STUDIO_CAPABILITIES) {
+        assert.deepEqual(tools, STUDIO_TOOLS.filter((tool) => tool.surface === surface).map(({ id }) => id));
+        for (const [index, status] of statuses.entries()) {
+            assert.deepEqual(controls.filter((row) => row.status === status).map(({ id }) => id).sort(),
+                expected[surface][index].map((id) => `${surface}.${id}`).sort());
+        }
+        assert.deepEqual(pending, controls.filter(({ status }) => status === 'pending').map(({ label }) => label));
+        assert.deepEqual(userGesture, controls.filter(({ status }) => status === 'documented_exception').map(({ label }) => label));
+        assert.equal(new Set(controls.map(({ label }) => label)).size, controls.length);
+        for (const row of controls) {
+            assert.ok(!controlIds.has(row.id), `duplicate control: ${row.id}`);
+            controlIds.add(row.id);
+            assert.match(row.label, /\S/);
+            if (row.status === 'covered') {
+                assert.ok(row.channels.length > 0 && new Set(row.channels).size === row.channels.length);
+                assert.ok(row.channels.every((channel) => ['portable_tool', 'local_pairing', 'hosted_pairing'].includes(channel)));
+            } else {
+                assert.match(row.reason, /\S/);
+                if (row.status === 'documented_exception') {
+                    assert.ok(['user_gesture', 'microphone', 'provider', 'export'].includes(row.requirement));
+                }
+            }
+        }
+    }
+    const exceptions = STUDIO_CAPABILITIES.flatMap(({ controls }) => controls).filter(({ status }) => status === 'documented_exception');
+    for (const [id, requirement] of [['hub.audio_unlock', 'user_gesture'], ['voice.microphone', 'microphone'], ['voice.tts', 'provider'], ['voice.export', 'export'], ['dj.record_export', 'export']]) {
+        const row = exceptions.find((row) => row.id === id);
+        assert.ok(row?.status === 'documented_exception');
+        assert.equal(row.requirement, requirement);
     }
 });
 

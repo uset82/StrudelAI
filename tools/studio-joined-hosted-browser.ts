@@ -8,7 +8,12 @@ import { adaptJoinedBassHttp, adaptJoinedBassMcp, type JoinedBassHttpTransport }
 import { createJoinedCodeHarness, type JoinedCodeDriver } from './studio-joined-code-driver';
 import { runJoinedBassAcceptance, type JoinedBassClient } from './test-studio-joined-bass';
 
-type HostedHttpClass = new (options: { baseUrl: string }) => JoinedBassHttpTransport & { getBass(): Promise<unknown>; redeem(code: string): Promise<unknown> };
+type HostedHttpClient = JoinedBassHttpTransport & {
+    getBass(): Promise<unknown>;
+    redeem(code: string): Promise<unknown>;
+    isApplied(requestId: string): Promise<{ applied?: unknown }>;
+};
+type HostedHttpClass = new (options: { baseUrl: string }) => HostedHttpClient;
 
 function pairingMetadataOnly(value: unknown) {
     if (typeof value !== 'object' || value === null) return false;
@@ -25,10 +30,10 @@ export async function runHostedBrowserAcceptance(options: {
     relayOrigin: string;
     clientsCheckout: string;
     transport: 'http' | 'mcp';
-    verifyMcpApplied?: boolean;
+    verifyApplied?: boolean;
     driver: JoinedCodeDriver & { insertDraftText(text: string, signal: AbortSignal): Promise<void> };
 }) {
-    const { driver, transport, relayOrigin, appOrigin, clientsCheckout, verifyMcpApplied } = options;
+    const { driver, transport, relayOrigin, appOrigin, clientsCheckout, verifyApplied } = options;
     if (!resolveBrowserPairingRelay(true, relayOrigin).hostedFixture || !clientsCheckout) throw new Error('Configure the actual loopback server and local Zocde checkout.');
     const codeHarness = createJoinedCodeHarness({ isolatedFixture: true, origin: appOrigin, driver });
     const panel = `document.querySelector('[data-studio-pairing-panel] > summary')`;
@@ -70,6 +75,7 @@ export async function runHostedBrowserAcceptance(options: {
     });
 
     let mcp: Client | undefined;
+    let http: HostedHttpClient | undefined;
     let disconnect: 'confirmed' | 'unconfirmed' = 'unconfirmed';
     let disconnectAttempted = false;
     const revoke = async () => {
@@ -101,12 +107,13 @@ export async function runHostedBrowserAcceptance(options: {
         if (transport === 'http') {
             const url = pathToFileURL(resolve(moduleRoot, 'http-client.mjs')).href;
             const { StudioHostedHttpClient } = await import(url) as { StudioHostedHttpClient: HostedHttpClass };
-            const http = new StudioHostedHttpClient({ baseUrl: relayOrigin });
+            const connection = new StudioHostedHttpClient({ baseUrl: relayOrigin });
+            http = connection;
             await setup('redeem HTTP pairing', async () => {
-                if (!pairingMetadataOnly(await http.redeem(code))) throw new Error('Invalid public pairing result.');
+                if (!pairingMetadataOnly(await connection.redeem(code))) throw new Error('Invalid public pairing result.');
             });
-            client = adaptJoinedBassHttp(http);
-            bassRead = await reportBassTool(() => http.getBass(), client);
+            client = adaptJoinedBassHttp(connection);
+            bassRead = await reportBassTool(() => connection.getBass(), client);
         } else {
             const connected = new Client({ name: 'studio-joined-bass-qa', version: '1.0.0' });
             mcp = connected;
@@ -129,11 +136,19 @@ export async function runHostedBrowserAcceptance(options: {
             }, client);
         }
         const observedMcp = mcp;
+        const observedHttp = http;
         const appliedSamples: (boolean | null)[] = [];
-        const readApplied = verifyMcpApplied && observedMcp ? async (requestId: string, signal: AbortSignal) => {
-            const result = await observedMcp.callTool({ name: 'hosted_request_status', arguments: { requestId } }, undefined, { signal });
-            const value = result.structuredContent as { applied?: unknown } | undefined;
-            const applied = result.isError ? undefined : value?.applied;
+        const readApplied = verifyApplied ? async (requestId: string, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            let applied: unknown;
+            if (observedMcp) {
+                const result = await observedMcp.callTool({ name: 'hosted_request_status', arguments: { requestId } }, undefined, { signal });
+                const value = result.structuredContent as { applied?: unknown } | undefined;
+                applied = result.isError ? undefined : value?.applied;
+            } else if (observedHttp) {
+                applied = (await observedHttp.isApplied(requestId)).applied;
+            }
+            signal.throwIfAborted();
             appliedSamples.push(typeof applied === 'boolean' ? applied : null);
             return applied;
         } : undefined;

@@ -46,7 +46,7 @@ Las ramas de servidor (`codex/antigravity-hosted-pairing`) y cliente (`codex/zoc
 
 ## Ronda 3: ruta hospedada, aceptación y escala
 
-**Estado: parte A cerrada; parte B abierta.** La ruta del mismo origen (`00ee1f1`), HTTP con el cliente `11988b2` y la suite en vivo pasaron. El indicador `applied` de MCP todavía da `false` tras Apply cuando Code normaliza la fuente Strudel. El [resultado y la regresión para Zcode](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-3-parte-b-http-y-mcp-estrictos) distinguen ese fallo del flujo de edición.
+**Estado: ronda 3 cerrada.** Servidor del mismo origen `00ee1f1`, cliente base `11988b2` y corrección canónica `9f70255` (merge `077764f`). HTTP y MCP, cada uno con sesión nueva en Chromium, verificaron `applied:false` tras staged, `applied:true` tras publicar Apply y antes de Undo, revisiones `1 → 2 → 3`, cinco pistas comprobadas y revocación. La [aceptación](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-3-parte-b-http-y-mcp-estrictos) y la suite HTTP en vivo pasaron.
 
 La integración parte de los commits fijos `d526a6d` (servidor) y `3cf8b5a` (clientes), sobre `50fc21a` de Codex. Cada agente sigue en su checkout. Para cerrar la ronda se necesitan los nuevos hashes revisados, no las ramas vivas.
 
@@ -72,3 +72,9 @@ Prefijo `/api/studio/v1`; respuestas `{ok:true,result}` o `{ok:false,error:{code
 El navegador usa `POST /pair/start`, `POST /owner/{id}/sync` y `POST /owner/{id}/revoke` con origen exacto y, para sync y revocación, credencial del dueño. El acuse de navegador es `staged` o `rejected`. Los estados de solicitud son `pending`, `staged`, `rejected` y `expired`. **Recibir para revisión no es aplicar**: leer la revisión y la pista para confirmarlo.
 
 Errores: `401 unauthorized`, `401 invalid_pair_code`, `403 insufficient_scope`, `409 request_conflict`, `409 revision_conflict` y `422 invalid_draft`. Flags solo de servidor: `AETHER_HOSTED_PAIRING=1` (apagado por defecto) y `AETHER_HOSTED_PAIRING_ORIGINS` (orígenes exactos, separados por comas). Nunca incluir códigos ni credenciales en URLs, ejemplos, pruebas guardadas, informes, commits o logs. Cualquier cambio de contrato se acuerda entre los tres antes de implementarlo.
+
+## Ronda 4: permiso de transporte y contrato v1.1
+
+- **Codex:** opt-in en el panel, registro común para Play/Stop, acuse antes de programar, historial local, catálogo de cobertura y OpenAPI. Las pruebas del navegador contra el relé simulado están en `test:studio-joined`.
+- **Antigravity:** servidor de `perform`. Cuando se integre, ejecutar la [aceptación en Chromium](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-4-transporte-remoto-autorizado): Start/Stop, audio bloqueado, revocación en cola, desconexión mayor que el TTL e invariancia de las cinco pistas y la revisión. La simulación no acredita esta prueba.
+- **Zcode:** matriz de compatibilidad y evidencia del cliente. Las celdas de IDEs reales, Netlify y auriculares físicos siguen sin acreditarse con los arneses locales.

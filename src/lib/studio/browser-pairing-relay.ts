@@ -37,6 +37,16 @@ export function resolveBrowserPairingRelay(development: boolean, override: strin
 
 export type BrowserPairingRelay = ReturnType<typeof resolveBrowserPairingRelay>;
 
+export function browserPairingScopes(
+    relay: BrowserPairingRelay, allowDraft = false, allowPerform = false,
+): ('read' | 'draft' | 'perform')[] {
+    const scopes: ('read' | 'draft' | 'perform')[] = ['read'];
+    if (allowDraft) scopes.push('draft');
+    // v1.1 is additive on the hosted route; the standalone local bridge stays v1.
+    if (relay.prefix && allowPerform) scopes.push('perform');
+    return scopes;
+}
+
 export function canStartBrowserPairing({ protocol, hostname }: { protocol: string; hostname: string }, relay: BrowserPairingRelay) {
     if (relay.origin === '' && protocol === 'https:') return true;
     return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);

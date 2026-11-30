@@ -6,7 +6,9 @@ import { arrangementPlanSchema, type StudioArrangementSnapshot } from '@/lib/stu
 import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnnPlan';
 import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/voicePlan';
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
-import { canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
+import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
+import { createBrowserPerformSession, type BrowserPerformActivity } from '@/lib/studio/browser-perform';
+import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import type { HostedPairingStatus } from '@/lib/studio/discovery';
 import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
 
@@ -15,9 +17,18 @@ const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type Snapshot = Pick<StudioProject, 'tracks' | 'revision'> & { arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot; voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot };
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean };
 type SyncReply = { pending: StudioPairingPending | null; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
+type RemoteActivity = BrowserPerformActivity & { at: number };
+
+const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejected' }>['reason'], string> = {
+    user_action_required: 'Start audio in Studio first',
+    late: 'The command expired',
+    unconfirmed: 'The server did not confirm the command',
+    disconnected: 'The pairing disconnected',
+    execution_failed: 'The transport was unavailable',
+};
 
 const getSnapshot = (relay: BrowserPairingRelay, { tracks, revision }: StudioProject, arrangement?: StudioArrangementSnapshot, ssnn?: StudioSsnnSnapshot, voice?: StudioVoiceSnapshot, mixer?: StudioMixerSnapshot): Snapshot => ({
     tracks, revision, ...(!relay.prefix ? {
@@ -78,7 +89,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer }: {
+export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport }: {
     project: StudioProject;
     stageDraft: (draft: StudioPairingDraft) => StudioPairingAck;
     arrangement?: StudioArrangementSnapshot;
@@ -89,9 +100,12 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     stagePairedVoice: (draft: StudioPairedVoicePreset) => StudioPairingAck;
     mixer?: StudioMixerSnapshot;
     stagePairedMixer: (draft: StudioPairedMixerEdit) => StudioPairingAck;
+    isTransportAudioUnlocked: () => boolean;
+    performPairedTransport: (action: StudioTransportAction, stillAuthorized: () => boolean) => boolean;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canDraft, setCanDraft] = useState(false);
+    const [canPerform, setCanPerform] = useState(false);
     const [shareArrangement, setShareArrangement] = useState(false);
     const [shareSsnn, setShareSsnn] = useState(false);
     const [shareVoice, setShareVoice] = useState(false);
@@ -100,9 +114,11 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     const [busy, setBusy] = useState(false);
     const [paired, setPaired] = useState(false);
     const [notice, setNotice] = useState('');
+    const [remoteActivity, setRemoteActivity] = useState<RemoteActivity[]>([]);
     const currentSession = useRef<OwnerSession | null>(null);
+    const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
-    const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer });
+    const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport });
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
 
@@ -114,14 +130,15 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         return () => controller.abort();
     }, []);
 
-    useEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer }; },
-        [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer]);
+    useEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport }; },
+        [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport]);
 
     useEffect(() => () => {
         startup.current?.abort();
         const active = currentSession.current;
-        if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
         currentSession.current = null;
+        performSession.current?.close();
+        if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
     }, []);
 
     useEffect(() => {
@@ -132,12 +149,27 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         let lastAck: StudioPairingAck | undefined;
         let wasPaired = false;
         let retryDelay = 750;
+        const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
+        const perform = createBrowserPerformSession({
+            allowed: session.allowPerform,
+            isAudioUnlocked: () => currentProps.current.isTransportAudioUnlocked(),
+            execute: (action, expiresAt) => currentProps.current.performPairedTransport(action,
+                () => isCurrent() && navigator.onLine && Date.now() < session.expiresAt && performance.now() < expiresAt),
+            onAction: (event) => {
+                if (!isCurrent()) return;
+                const at = Date.now();
+                setRemoteActivity(previous => [{ ...event, at }, ...previous].slice(0, 6));
+            },
+        });
+        performSession.current = perform;
         const poll = async () => {
-            if (controller.signal.aborted || currentSession.current !== session) return;
+            if (!isCurrent()) return;
+            let attempt: ReturnType<typeof perform.beginSync> | undefined;
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt) {
                     currentSession.current = null;
+                    perform.close();
                     setSession(null);
                     setPaired(false);
                     setNotice('The IDE pairing expired. Start a new one to reconnect.');
@@ -146,13 +178,18 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 if (now >= session.pairExpiresAt && !wasPaired) {
                     setNotice('If this code has not been redeemed, disconnect and create a fresh one.');
                 }
+                attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
                     snapshot: getSnapshot(session.relay, currentProps.current.project, session.shareArrangement ? currentProps.current.arrangement : undefined,
                         session.shareSsnn ? currentProps.current.ssnn : undefined, session.shareVoice ? currentProps.current.voice : undefined,
                         session.shareMixer ? currentProps.current.mixer : undefined), ...(ack ? { ack } : {}),
+                    ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
-                if (controller.signal.aborted || currentSession.current !== session) return;
-                retryDelay = 750;
+                if (!isCurrent()) return;
+                if (navigator.onLine) perform.acceptSync(attempt, result);
+                else perform.failSync(attempt);
+                attempt = undefined;
+                retryDelay = perform.hasPendingAck() ? 100 : 750;
                 ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;
@@ -190,17 +227,20 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     retryDelay = 100;
                 }
             } catch (error) {
-                if (controller.signal.aborted || currentSession.current !== session) return;
+                if (!isCurrent()) return;
+                if (attempt) perform.failSync(attempt);
                 setPaired(false);
                 const service = session.relay.origin ? 'The local bridge' : 'The Studio pairing service';
                 setNotice(error instanceof TypeError ? `${service} is unreachable. Waiting to reconnect.` : `${service} did not accept this session. Disconnect and try again.`);
                 retryDelay = Math.min(6000, Math.max(1500, retryDelay * 2));
             }
-            if (!controller.signal.aborted && currentSession.current === session) timer = window.setTimeout(() => void poll(), retryDelay);
+            if (isCurrent()) timer = window.setTimeout(() => void poll(), retryDelay);
         };
         void poll();
         return () => {
             controller.abort();
+            perform.close();
+            if (performSession.current === perform) performSession.current = null;
             window.clearTimeout(timer);
         };
     }, [session]);
@@ -215,8 +255,9 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         const controller = new AbortController();
         startup.current = controller;
         try {
+            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform);
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
-                scopes: canDraft ? ['read', 'draft'] : ['read'],
+                scopes,
                 snapshot: getSnapshot(relayConfig, currentProps.current.project, shareArrangement ? currentProps.current.arrangement : undefined, shareSsnn ? currentProps.current.ssnn : undefined,
                     shareVoice ? currentProps.current.voice : undefined, shareMixer ? currentProps.current.mixer : undefined),
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
@@ -227,10 +268,12 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             }
             const shareExtra = !relayConfig.prefix;
             const active = {
-                ...result, relay: relayConfig, allowDraft: canDraft, shareArrangement: shareExtra && shareArrangement,
+                ...result, relay: relayConfig, allowDraft: canDraft, allowPerform: scopes.includes('perform'), shareArrangement: shareExtra && shareArrangement,
                 shareSsnn: shareExtra && shareSsnn, shareVoice: shareExtra && shareVoice, shareMixer: shareExtra && shareMixer,
             };
             currentSession.current = active;
+            setCanPerform(false);
+            setRemoteActivity([]);
             setSession(active);
             setPaired(false);
             setNotice('Enter the one-time code in your IDE client.');
@@ -250,6 +293,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         const active = currentSession.current;
         if (!active) return;
         currentSession.current = null;
+        performSession.current?.close();
         setSession(null);
         setPaired(false);
         setBusy(true);
@@ -264,7 +308,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     return (
         <details data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
-            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. The client cannot apply a draft, start playback, or access your files or microphone.</p>
+            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. The client cannot apply drafts or access files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'This pairing cannot control playback.'}</p>
             {!session ? (
                 <>
                     {!relayConfig.prefix && <>
@@ -274,6 +318,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareMixer} disabled={busy} onChange={(event) => setShareMixer(event.currentTarget.checked)} /> Share mixer settings (no playback access)</label>
                     </>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
+                    {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input data-studio-pairing-perform type="checkbox" checked={canPerform} disabled={busy} onChange={(event) => setCanPerform(event.currentTarget.checked)} /> Allow playback control</label>}
                     <button type="button" className={button} disabled={busy || hostedPairing === null} onClick={() => void start()}>Create pairing code</button>
                 </>
             ) : (
@@ -283,11 +328,22 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     {session.shareSsnn && <span className="text-slate-400">{ssnn ? 'SSNN settings shared' : 'SSNN settings unavailable to share'}</span>}
                     {session.shareVoice && <span className="text-slate-400">{voice ? 'Voice effects shared' : 'Voice settings unavailable to share'}</span>}
                     {session.shareMixer && <span className="text-slate-400">{mixer ? 'Mixer settings shared' : 'Mixer settings unavailable to share'}</span>}
+                    {session.allowPerform && <span className="text-slate-400">Playback control allowed</span>}
                     {!paired && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
                 </div>
             )}
             {notice && <p role="status" className="mt-2">{notice}</p>}
+            {remoteActivity.length > 0 && (
+                <ol aria-label="Recent remote actions" className="mt-2 max-h-24 space-y-1 overflow-y-auto text-[11px] text-slate-400">
+                    {remoteActivity.map(entry => (
+                        <li key={entry.requestId} data-remote-transport={entry.action} data-remote-result={entry.status} data-remote-reason={entry.status === 'rejected' ? entry.reason : undefined}>
+                            <time dateTime={new Date(entry.at).toISOString()} className="mr-2 tabular-nums">{new Date(entry.at).toLocaleTimeString()}</time>
+                            {entry.action === 'start' ? 'Start playback' : 'Stop playback'} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
+                        </li>
+                    ))}
+                </ol>
+            )}
         </details>
     );
 }

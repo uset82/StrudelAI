@@ -104,6 +104,8 @@ Expose named scenarios as tools too: for example, chat or an IDE requests `test_
 
 **Local release check:** after building, run `npm run test:studio-hosted-production` to verify the production route without a database and confirm PGlite is not packaged. See the [production smoke test instructions](STUDIO_BETA_LISTENING_AND_HANDOFF.md#postgres-comprobación-local-de-la-build-de-producción).
 
+**Round 4 browser status:** the opt-in `perform` path accepts only start/stop after a matching server acknowledgement and a local audio unlock. Simulated-relay tests cover locked, late, disconnected and unconfirmed commands. The [Chromium acceptance](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-4-transporte-remoto-autorizado) requires the matching server implementation; the published contract does not make a v1-only deployment support `perform`.
+
 Add an explicit **Connect an IDE** flow. The browser shows the project, requested scopes, client name, expiry, disconnect and recent actions. Use a short-lived, single-use pairing challenge to bind an authenticated client to one project and browser; never use the challenge or room name as a long-lived API key. Separate read, draft, apply, perform, media import, record and export privileges. The user supplies browser gestures for audio unlock, file selection, device permissions and protected exports; a tool returns `user_action_required` and explains the next click. Browsers can restrict script-initiated playback: see the [browser autoplay guide](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay).
 
 Use versioned HTTPS endpoints for snapshot, command submission, status and browser acknowledgement. For hosted v1, choose a durable command store with atomic revision checks and expiring leases; use bounded HTTP polling with backoff for delivery. Keep time-critical audio scheduling in the browser. Do not assume a persistent Socket.IO server in a Netlify function; validate the deployed adapter on a preview ([Netlify Next.js runtime](https://docs.netlify.com/build/frameworks/framework-setup-guides/nextjs/overview/)). Support a purely local mode when the relay is unavailable. Expired/offline performance commands must never play late after reconnect. Validate origin and authorization; bound rates, redact logs and allow revocation. The public site is read-only to unpaired clients.
@@ -112,11 +114,15 @@ Use versioned HTTPS endpoints for snapshot, command submission, status and brows
 
 ### T06 — Publish model-neutral adapters
 
+**Published discovery:** `/api/studio/capabilities` links to OpenAPI and lists the hosted v1 contract and its additive v1.1 transport extension. The specification distinguishes the public discovery endpoints from authenticated hosted endpoints; neither the documented version nor the pairing flag proves a session is granted `perform`.
+
 Generate JSON Schema and OpenAPI from the registry. Use it for the built-in chatbot’s tool calls, the CLI, an HTTP client, and an MCP server. MCP hosts discover via `tools/list` and call via `tools/call`; offer local stdio first and authenticated Streamable HTTP for hosted clients. Negotiate supported versions and publish tested client/version combinations. Provide importable configs for two independent IDE hosts (for example VS Code and Cursor), plus a generic HTTP example and a plain JSON proposal example. Keep host-specific instructions thin. The MCP [tool contract](https://modelcontextprotocol.io/specification/2025-11-25/server/tools), [transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) and [authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) are implementation references.
 
 **Done when:** two actual IDE hosts and a non-MCP HTTP client all discover the bass edit, submit it, receive the same diagnostics and see the new revision after approval. The CLI and built-in chat pass the same fixtures. Record explicitly which combinations were tested; do not claim every model autonomously operates tools.
 
 ### T07 — Wire every workspace through the registry
+
+The machine-readable `STUDIO_CAPABILITIES` inventory separates implemented channels, operations that require a local gesture/device/provider/export and genuine gaps with reasons. The hosted transport control is specifically marked as v1.1, `perform` scope and locally unlocked audio; it is not advertised as a portable tool.
 
 Migrate one surface at a time in the order Hub/mixer → Arrange → Garden → SSNN → Voice → DJ. For each, first extract the action from its React component, then point both the component and its tool handler at that action, then add the paired UI/command scenario from T01. Do not leave two writers or expose component internals as a public API. Add resource lifecycle tests for navigation, disconnection, stop, cancelled imports and abandoned previews. Report unsupported hardware or absent services as a capability result, not a successful no-op.
 

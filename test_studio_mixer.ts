@@ -99,7 +99,7 @@ test('mixer projection detaches scalar settings, normalizes bypass defaults, and
     assert.equal(original.tracks.bass.fx?.lpf, 0.2);
 });
 
-test('the Hub advertises scale drafts, but not control of views or transport', () => {
+test('the Hub advertises scale drafts and scoped hosted transport, but not remote view changes', () => {
     const hub = STUDIO_CAPABILITIES.find(({ surface }) => surface === 'hub');
     const mixerTool = STUDIO_TOOLS.find(({ id }) => id === 'mixer_plan_edit');
     assert.ok(hub);
@@ -107,8 +107,13 @@ test('the Hub advertises scale drafts, but not control of views or transport', (
     const pending: readonly string[] = hub.pending;
     assert.ok(tools.includes('mixer_plan_edit'));
     assert.ok(!pending.includes('scale control'));
-    assert.ok(pending.includes('transport control'));
+    assert.ok(!pending.includes('transport control'));
     assert.ok(pending.includes('external view changes'));
+    assert.deepEqual(hub.controls.find(({ id }) => id === 'hub.transport'), {
+        id: 'hub.transport', label: 'transport control', status: 'covered', channels: ['hosted_pairing'],
+        requiredScope: 'perform', audioUnlocked: true, protocolVersion: '1.1',
+    });
+    assert.ok(!STUDIO_TOOLS.some(({ id }) => /transport/.test(id)), 'portable tools must not expose live browser transport');
     assert.match(JSON.stringify(mixerTool?.inputSchema), /set_scale/);
 
     const project = createStudioProject({ drums: 's("bd sd")' });

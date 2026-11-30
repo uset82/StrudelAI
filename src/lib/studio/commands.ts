@@ -9,6 +9,7 @@ import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema 
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
 import { mixerPlanInputSchema, type StudioMixerPlan } from './mixerPlan';
 import { describeDjDownloadCatalog } from '../dj/downloadCatalog';
+import { buildStudioCapabilities } from './capabilities';
 
 export const STUDIO_TRACKS = ['drums', 'bass', 'melody', 'voice', 'fx'] as const;
 export type StudioTrack = (typeof STUDIO_TRACKS)[number];
@@ -89,15 +90,7 @@ export const STUDIO_TOOLS = definitions.map(([id, title, surface, mutates, schem
     inputSchema: z.toJSONSchema(schema, { target: 'draft-7' }),
 }));
 
-export const STUDIO_CAPABILITIES = [
-    { surface: 'hub', entry: 'SonicInterface / TrackStrip', tools: ['studio_status', 'mixer_plan_edit'], pending: ['external view changes', 'transport control', 'remote metering'], userGesture: ['review and apply mixer edits, including scale, in browser'] },
-    { surface: 'code', entry: 'StrudelCodeView / chat', tools: STUDIO_TOOLS.filter((x) => x.surface === 'code').map((x) => x.id), pending: ['whole-project/selection patches', 'remote audition'] },
-    { surface: 'arrange', entry: 'ArrangementView', tools: ['arrange_plan_edit'], pending: ['external timeline application', 'external clip creation', 'external audition'], userGesture: ['confirm a proposed timeline edit in browser'] },
-    { surface: 'garden', entry: 'SynplantGarden', tools: ['garden_plan_patch'], pending: ['remote preview', 'breeding', 'favorites', 'Genopatch'], userGesture: ['review or audition a Garden patch in browser'] },
-    { surface: 'ssnn', entry: 'SSNNSynthesizer', tools: ['ssnn_list_presets', 'ssnn_plan_preset'], pending: ['custom presets', 'external routing', 'external start/stop', 'external spectral listening'], userGesture: ['review SSNN preset in browser', 'enable SSNN or spectral listening locally'] },
-    { surface: 'voice', entry: 'VoiceSynthesizer', tools: ['voice_list_presets', 'voice_plan_preset'], pending: ['external assets', 'TTS', 'remote preview', 'render', 'sample registration', 'export'], userGesture: ['review Voice effects in browser', 'microphone', 'file picker'] },
-    { surface: 'dj', entry: 'DJMixerView / /dj', tools: ['dj_list_demo_tracks', 'dj_list_downloads', 'dj_plan_set', 'dj_plan_transition'], pending: ['external local library and deck state', 'remote deck load, sync, crossfade performance and effects', 'remote record/export'], userGesture: ['review and load a DJ set in browser', 'manually download and import a local file', 'audio unlock', 'cue hardware selection', 'confirm DJ transition in browser'] },
-] as const;
+export const STUDIO_CAPABILITIES = buildStudioCapabilities(STUDIO_TOOLS);
 
 export function dispatchStudioCommand(project: StudioProject, toolId: string, raw: unknown): StudioReply {
     const fail = (code: string, message: string, extra?: Partial<Extract<StudioReply, { ok: false }>['error']>): StudioReply => ({

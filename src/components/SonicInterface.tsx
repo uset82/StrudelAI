@@ -197,7 +197,9 @@ export default function SonicInterface() {
         logLocalExchange,
         stageGardenPatch,
         startSession,
-        togglePlayback,
+        setLocalTransport,
+        isTransportAudioUnlocked,
+        performPairedTransport,
         currentCode,
         analyser,
         isAudioReady,
@@ -777,8 +779,9 @@ export default function SonicInterface() {
     const soloActive = trackEntries.some(([, track]) => track.solo);
     const activeTrackCount = trackEntries.filter(([, track]) => Boolean(track.pattern?.trim()) && !track.muted && (!soloActive || track.solo)).length;
     const isPlaying = playbackStatus === 'playing';
+    const togglePlayback = () => setLocalTransport(isPlaying || playbackStatus === 'loading' ? 'stop' : 'start');
     const playbackControls = (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300" aria-live="polite">
+        <div data-studio-main-transport={playbackStatus} data-studio-transport-armed={state?.isPlaying === true} className="flex flex-wrap items-center gap-2 text-xs text-slate-300" aria-live="polite">
             {playbackStatus === 'loading' && <span>Preparing audio…</span>}
             {playbackStatus === 'locked' && <span>Start audio to hear this take.</span>}
             {playbackStatus === 'error' && (
@@ -877,10 +880,7 @@ export default function SonicInterface() {
                         onSelectView={setViewMode}
                         onSendCommand={sendCommand}
                         onInitAudio={handleInitClick}
-                        onTogglePlayback={() => {
-                            resumeStrudelAudio();
-                            togglePlayback();
-                        }}
+                        onTogglePlayback={togglePlayback}
                         onApplyTemplate={(template) => {
                             sendCommand(template);
                         }}
@@ -920,10 +920,7 @@ export default function SonicInterface() {
                     </div>
                     <button
                         type="button"
-                        onClick={() => {
-                            resumeStrudelAudio();
-                            togglePlayback();
-                        }}
+                        onClick={togglePlayback}
                         className={`rounded-lg border px-3 py-2 text-left transition-colors max-sm:px-2 tactile-interactive ${isPlaying
                             ? 'border-amber-400/40 bg-amber-400/10 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.15)]'
                             : 'border-white/10 bg-[#12151c] text-slate-300 hover:border-amber-400/30 hover:text-amber-200'
@@ -1243,10 +1240,7 @@ export default function SonicInterface() {
                         <div className="flex items-center gap-1.5 sm:gap-2 lg:hidden">
                             <button
                                 type="button"
-                                onClick={() => {
-                                    resumeStrudelAudio();
-                                    togglePlayback();
-                                }}
+                                onClick={togglePlayback}
                                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all min-h-[38px] tactile-interactive ${isPlaying
                                     ? 'border-amber-400/40 bg-amber-400/15 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
                                     : 'border-white/10 bg-white/[0.04] text-slate-300'
@@ -1330,7 +1324,8 @@ export default function SonicInterface() {
                                 <StudioDraftPanel {...studioDraftProps} placement="code" />
                                 <MixerDraftPanel {...mixer.controls} />
                                 <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot} stageDraft={stagePairedDraft}
-                                    stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired} />
+                                    stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
+                                    isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} />
                                 <div className="min-h-0 flex-1 p-2 max-sm:p-2">
                                     <StrudelCodeView
                                         code={currentCode}

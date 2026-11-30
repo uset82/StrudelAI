@@ -9,6 +9,7 @@ import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGr
 import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
+import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 
 export { prepareStudioSamples };
 
@@ -178,6 +179,12 @@ export function clearMusicGenCache(): void {
 }
 
 let isInitialized = false;
+let transportAudioContext: AudioContext | null = null;
+
+/** Check the main engine's existing context without creating or resuming one. */
+export function isStudioTransportAudioRunning(): boolean {
+    return isInitialized && transportAudioContext?.state === 'running';
+}
 let synthsRegistered = false;
 let drumSamplesLoaded = false;
 let tempoLockBpm: number | null = null;
@@ -197,8 +204,11 @@ function bpmToCps(bpm: number, beatsPerCycle = DEFAULT_BEATS_PER_CYCLE) {
 
 function getScheduler() {
     if (typeof window === 'undefined') return null;
-    // @ts-expect-error - Strudel scheduler is attached to window at runtime
-    return window.scheduler || window.__strudelScheduler__ || (window.__strudel__ && window.__strudel__.scheduler) || null;
+    // Chromium exposes its own window.scheduler (the task scheduler), which
+    // must not mask the Strudel audio clock.
+    // @ts-expect-error - Strudel scheduler aliases are attached at runtime
+    const scheduler = window.__strudelScheduler__ ?? window.__strudel__?.scheduler ?? window.scheduler;
+    return scheduler && typeof scheduler.start === 'function' && typeof scheduler.stop === 'function' ? scheduler : null;
 }
 
 export function setTempoBpm(bpm: number) {
@@ -1225,11 +1235,13 @@ export async function initAudio() {
         console.log('[initAudio] REPL initialized, testing with simple sound...');
         await replEvaluate('s("~")');
 
+        transportAudioContext = ctx;
         isInitialized = true;
         console.log('[initAudio] ✅ SUCCESS - Strudel fully initialized');
 
     } catch (e) {
         console.error('[initAudio] ❌ FAILED at initialization:', e);
+        transportAudioContext = null;
         isInitialized = false;
         throw e;
     }
@@ -1250,19 +1262,25 @@ let studioUpdateGeneration = 0;
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
  */
-export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots }: {
+export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots, transportStart }: {
     atBarBoundary?: boolean; draftSlots?: ReadonlyMap<number, PatternQuery>;
+    transportStart?: StudioTransportStartGate;
 } = {}) {
     if (typeof window === 'undefined') return;
+    if (transportStart && !transportStart.canStart()) return;
 
     const pending = Symbol(layerId);
     pendingAudioLayers.set(layerId, pending);
     try {
-        if (!isInitialized) await initAudio();
+        if (!isInitialized) {
+            if (transportStart) return; // A remote start must never initialize the audio graph.
+            await initAudio();
+        }
         await prepareStudioSamples(code);
 
         const update = layerUpdateQueue.then(async () => {
             if (pendingAudioLayers.get(layerId) !== pending) return;
+            if (transportStart && !transportStart.canStart()) return;
 
             const previous = audioLayers.get(layerId);
             const previousDraftSlots = activeDraftSlots;
@@ -1273,6 +1291,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             try {
                 if (atBarBoundary) requestBarBoundaryTransition();
                 await evaluateLayers();
+                transportStart?.committed();
             } catch (error) {
                 if (pendingAudioLayers.has(layerId)) {
                     if (previous === undefined) audioLayers.delete(layerId);
@@ -1511,9 +1530,10 @@ const miniValue = (value: string | number) => typeof value === 'string' ? mini.m
 
 export async function updateStrudel(
     state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false,
-    draftTracks: Partial<Record<InstrumentType, string>> = {},
+    draftTracks: Partial<Record<InstrumentType, string>> = {}, transportStart?: StudioTransportStartGate,
 ) {
     if (typeof window === 'undefined') return;
+    if (transportStart && !transportStart.canStart()) return false;
     const updateGeneration = ++studioUpdateGeneration;
     lockTempoBpm(state.bpm);
     const draftSlots = new Map<number, PatternQuery>();
@@ -1540,11 +1560,12 @@ export async function updateStrudel(
         }
     }
     const code = state.isPlaying ? buildStrudelCode(state, true, draftSlots) : 'silence';
+    if (transportStart && !transportStart.canStart()) return false;
     const context: AudioContext = superdough.getAudioContext();
     if (code !== 'silence' && context.state !== 'running') {
         throw new Error('Audio is suspended. Select Start audio to hear the current take.');
     }
-    await updateAudioLayer('main', code, { atBarBoundary, draftSlots });
+    await updateAudioLayer('main', code, { atBarBoundary, draftSlots, transportStart });
     onCodeUpdate?.(state.isPlaying ? buildStrudelCode(state) : '// Audio Paused');
     return code !== 'silence' && Boolean(getScheduler()?.started);
 }
@@ -1602,8 +1623,7 @@ async function internalEvaluate(code: string) {
     if (!result) throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
 
     // Ensure scheduler is running
-    // @ts-expect-error - accessing window
-    const scheduler = window.scheduler || window.__strudelScheduler__ || (window.__strudel__ && window.__strudel__.scheduler);
+    const scheduler = getScheduler();
     if (scheduler && !scheduler.started && typeof scheduler.start === 'function') {
         console.log('[AudioEngine] Starting scheduler...');
         scheduler.start();

@@ -13,13 +13,17 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
 const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
+const localTransportQa = process.env.AETHER_QA_PERFORM === 'local';
+const performQa = process.env.AETHER_QA_PERFORM === '1' || localTransportQa;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
+assert.ok(!performQa || !joinedTransport, 'Run hosted draft and perform acceptance separately.');
 // No override means the browser and the IDE must use Studio's own Next.js route.
 const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
     assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
 } else app.searchParams.set('audioQA', '1');
+if (performQa) assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/, 'Perform QA requires an exact same-origin loopback server.');
 app.searchParams.set('room', `audio-qa-${process.pid}`);
 
 const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
@@ -27,7 +31,8 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const output = joinedTransport ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
+const networkIsolated = Boolean(joinedTransport || performQa);
+const output = networkIsolated ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
 const browser = spawn(browserExecutable, [
@@ -82,14 +87,23 @@ try {
     let commandId = 0;
     const pending = new Map();
     const ownerRequests = new Set();
+    const inFlightOwnerSync = new Set();
+    let performOffline = false;
+    let performSyncBlocked = false;
     socket.addEventListener('message', ({ data }) => {
         const message = JSON.parse(data);
-        if (joinedTransport && message.method === 'Fetch.requestPaused') {
-            const { requestId, request } = message.params;
+        if (performQa && (message.method === 'Network.loadingFinished' || message.method === 'Network.loadingFailed')) {
+            inFlightOwnerSync.delete(message.params.requestId);
+        }
+        if (networkIsolated && message.method === 'Fetch.requestPaused') {
+            const { requestId, request, networkId } = message.params;
             const url = new URL(request.url);
             const modelRoute = /^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname);
             const hostedRoute = /^\/api\/studio\/v1\//.test(url.pathname);
-            const allowed = !modelRoute && (url.origin === app.origin || (url.origin === joinedRelay && hostedRoute));
+            const ownerSync = /^\/api\/studio\/v1\/owner\/[^/]+\/sync$/.test(url.pathname);
+            const blocked = performQa && (performOffline || (performSyncBlocked && ownerSync));
+            const allowed = !blocked && !modelRoute && (url.origin === app.origin || (joinedTransport && url.origin === joinedRelay && hostedRoute));
+            if (allowed && performQa && ownerSync && networkId) inFlightOwnerSync.add(networkId);
             if (allowed && url.origin === joinedRelay && request.method === 'POST') {
                 if (url.pathname === '/api/studio/v1/pair/start') ownerRequests.add('start');
                 if (/^\/api\/studio\/v1\/owner\/[^/]+\/sync$/.test(url.pathname)) ownerRequests.add('sync');
@@ -133,7 +147,7 @@ try {
         return result.value;
     }
     async function click(locator, signal) {
-        const checkHit = Boolean(joinedTransport);
+        const checkHit = networkIsolated;
         const point = await waitFor(() => {
             signal?.throwIfAborted();
             return evaluate(`(() => {
@@ -166,7 +180,8 @@ try {
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mouseReleased' });
     }
     await send('Page.enable');
-    if (joinedTransport) await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
+    if (performQa) await send('Network.enable');
+    if (networkIsolated) await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
     else await send('Page.addScriptToEvaluateOnNewDocument', {
         source: `
             window.qaTurns = [];
@@ -206,7 +221,7 @@ try {
             transport: joinedTransport, appOrigin: app.origin,
             relayOrigin: joinedRelay,
             clientsCheckout: process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT,
-            verifyMcpApplied: process.env.AETHER_QA_ASSERT_HOSTED_APPLIED === '1',
+            verifyApplied: process.env.AETHER_QA_ASSERT_HOSTED_APPLIED === '1',
             driver: {
                 read: evaluate, click,
                 insertDraftText: async (text, signal) => {
@@ -227,6 +242,35 @@ try {
         assert.ok(['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'Chromium must use the configured v1 owner route to start, sync and revoke.');
         console.log(JSON.stringify({ ...report, pairingRoute: joinedRelay === app.origin ? 'same_origin' : 'loopback_fixture' }));
         if (!report.joined.ok || report.bassRead !== 'passed' || report.disconnect !== 'confirmed') process.exitCode = 1;
+    } else if (performQa) {
+        const { runHostedPerformBrowserAcceptance } = await import('./studio-perform-browser.ts');
+        const report = await runHostedPerformBrowserAcceptance({
+            appOrigin: app.origin,
+            localOnly: localTransportQa,
+            driver: {
+                read: evaluate,
+                click,
+                insertText: async (text, signal) => {
+                    signal.throwIfAborted();
+                    await send('Input.dispatchKeyEvent', {
+                        type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65, commands: ['selectAll'],
+                    });
+                    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
+                    signal.throwIfAborted();
+                    await send('Input.insertText', { text });
+                },
+                setSyncBlocked: async (blocked) => {
+                    performSyncBlocked = blocked;
+                    if (blocked) await waitFor(() => inFlightOwnerSync.size === 0, 'in-flight owner sync to drain', 6000);
+                },
+                setOffline: async (offline) => {
+                    performOffline = offline;
+                    await send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+                },
+            },
+        });
+        if (!localTransportQa) assert.ok(['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'Chromium must use the same-origin pairing route.');
+        console.log(JSON.stringify(report));
     } else {
     await click(button('initialize audio'));
     await waitFor(() => evaluate('Boolean(window.aetherAudioQA && window.__strudelScheduler__)'), 'audio graph', 45000);
