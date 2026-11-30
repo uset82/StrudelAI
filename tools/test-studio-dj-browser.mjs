@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -153,16 +153,29 @@ try {
             if (!navigator.mediaDevices) return;
             const speakers = { kind: 'audiooutput', deviceId: 'default', groupId: 'qa-speakers' };
             const headphones = { kind: 'audiooutput', deviceId: 'qa-headphones', groupId: 'qa-headphones' };
-            Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => [speakers, headphones], configurable: true });
-            Object.defineProperty(navigator.mediaDevices, 'selectAudioOutput', { value: async () => headphones, configurable: true });
+            let available = true;
+            const fixture = window.qaCueDevice = {
+                picks: 0, streamSinks: [],
+                plug(present) {
+                    available = present;
+                    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+                },
+            };
+            Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => available ? [speakers, headphones] : [speakers], configurable: true });
+            Object.defineProperty(navigator.mediaDevices, 'selectAudioOutput', { value: async () => {
+                fixture.picks++;
+                if (!available) throw new DOMException('QA output removed', 'NotFoundError');
+                return headphones;
+            }, configurable: true });
             const mediaProto = HTMLMediaElement.prototype;
             const play = mediaProto.play;
             Object.defineProperty(mediaProto, 'sinkId', { get() { return this.qaSinkId ?? ''; }, configurable: true });
             Object.defineProperty(mediaProto, 'setSinkId', { value: async function(id) { this.qaSinkId = id; }, configurable: true });
             mediaProto.play = function() {
-                if (this.qaSinkId === headphones.deviceId && this.srcObject instanceof MediaStream) {
+                if (this.srcObject instanceof MediaStream) {
                     this.muted = true;
-                    window.qaCueStream = this.srcObject;
+                    fixture.streamSinks.push(this.sinkId);
+                    if (this.sinkId === headphones.deviceId) window.qaCueStream = this.srcObject;
                 }
                 return play.call(this);
             };
@@ -198,6 +211,9 @@ try {
         await click(byText('Start recording'), 'record file master');
         await waitFor('recorder ready', () => run(`!!${byText('Stop recording')}`));
         assert.equal(await run(`${byText('Load demo decks')}.disabled`), true, 'source changes are locked while recording');
+        await click(`${cueScope}.querySelector('input[type="checkbox"]')`, 'simulate local cue confirmation for the emulated output');
+        await click(byText('Cue B'), 'select deck B on the emulated headphones');
+        assert.equal(await run(`${byText('Cue B')}.getAttribute('aria-pressed')`), 'true');
         await run(`(() => {
             const context = window.getStudioAudioOutput().context;
             const source = context.createMediaStreamSource(window.qaCueStream);
@@ -211,6 +227,14 @@ try {
             window.qaCueTimer = setInterval(() => {
                 analyser.getFloatTimeDomainData(pcm);
                 for (const sample of pcm) window.qaCuePeak = Math.max(window.qaCuePeak, Math.abs(sample));
+                if (window.qaCuePeak > 0.005) {
+                    clearInterval(window.qaCueTimer);
+                    window.qaLostStream = window.qaCueStream;
+                    window.qaCueDevice.plug(false);
+                    source.disconnect();
+                    analyser.disconnect();
+                    silent.disconnect();
+                }
             }, 8);
         })()`);
         // The recorder opens with 50ms audio-clock lookahead; capture before the tone starts.
@@ -218,11 +242,24 @@ try {
         await click(byText('Test cue'), 'play tone only into the isolated cue stream');
         const cuePcmPeak = await waitFor('real PCM measured in cue stream', () => run('window.qaCuePeak > 0.005 && window.qaCuePeak'));
         assert.equal(await peak(), 'Silent', 'cue-only tone must not reach DJ master');
-        await click(`${cueScope}.querySelector('input[type="checkbox"]')`, 'confirm independently heard cue');
-        assert.equal(await run(`${byText('Cue B')}.disabled`), false);
-        await delay(390);
+        const cueNotice = message => waitFor(message, () => run(`${cueScope}.querySelector('[role="status"]')?.textContent === ${JSON.stringify(message)}`));
+        await cueNotice('The device changed. Cue audio is off; choose an output again.');
+        assert.deepEqual(await run('window.qaLostStream.getAudioTracks().map(track => track.readyState)'), ['ended']);
+        assert.equal(await run(`Boolean(${byText('Cue A')} || ${byText('Cue B')} || ${byText('Test cue')})`), false);
+        assert.ok(await run(`Boolean(${byText('Stop recording')})`), 'loss of cue must not stop the master recorder');
+        await click(byText('Choose headphones'), 'attempt cue selection with no headphones available');
+        await cueNotice('The selected cue output is no longer available.');
+        await run('window.qaCueDevice.plug(true)');
+        assert.equal(await run('window.qaCueDevice.picks'), 2, 'plugging headphones back must not reopen the picker');
+        assert.equal(await run(`Boolean(${byText('Test cue')})`), false);
+        await click(byText('Choose headphones'), 'explicitly select the returned device');
+        await waitFor('new cue stream after reselection', () => run('window.qaCueStream !== window.qaLostStream && window.qaCueStream.active'));
+        await waitFor('fresh cue confirmation', () => run(`!!${cueScope}.querySelector('input[type="checkbox"]')`));
+        assert.equal(await run(`${cueScope}.querySelector('input[type="checkbox"]').checked`), false);
+        assert.ok(await run(`${byText('Cue A')}.disabled && ${byText('Cue B')}.disabled`), 'the old confirmation does not carry over');
+        assert.deepEqual(await run('window.qaCueDevice.streamSinks'), ['qa-headphones', 'qa-headphones'], 'no stream played on default speakers');
         await click(byText('Turn cue off'), 'disconnect isolated cue');
-        await run('clearInterval(window.qaCueTimer)');
+        assert.equal(await peak(), 'Silent', 'the master remains silent through loss and recovery');
         await click(byText('Stop recording'), 'finish the cue-only control take');
         await click(byText('Download WAV'), 'export the cue-only master WAV');
         const cueControlWav = await waitFor('read cue-only WAV', () => readFile(join(cueTestOutput, 'strudel-dj-mix.wav')));
@@ -655,6 +692,38 @@ try {
             freedWavRemovableAfterTake: true,
         };
 
+        // Import real MP3 bytes through the native file input. A neutral filename
+        // and loading B (formerly Drama) distinguish this path from "Load demo decks".
+        const mp3Name = 'file-picker-8210';
+        const mp3Path = join(profile, mp3Name + '.mp3');
+        await copyFile(new URL('../public/dj-demo/extended.mp3', import.meta.url), mp3Path);
+        const beforeMp3 = await libraryMax();
+        const waveforms = () => run(`Array.from(document.querySelectorAll('[aria-label="Decoded audio waveform"]'),
+            svg => svg.querySelector('path:last-child')?.getAttribute('d'))`);
+        const demoWaves = await waveforms();
+        assert.deepEqual(await deckLabel(), ['Extended', 'Drama']);
+        assert.equal(demoWaves.length, 2);
+        assert.ok(demoWaves.every(d => typeof d === 'string' && d.length > 10));
+        assert.notEqual(demoWaves[0], demoWaves[1], 'the original demo waveforms must be distinguishable');
+        await armMixRights('grant mixing rights for a local MP3');
+        const { root } = await send('DOM.getDocument');
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"][aria-label="Choose local DJ audio"]' });
+        assert.ok(nodeId, 'local audio picker exists');
+        await send('DOM.setFileInputFiles', { nodeId, files: [mp3Path] });
+        await waitFor('file picker MP3 decoded to library', () => cardShows(mp3Name));
+        assert.equal(await libraryMax(), beforeMp3 + 1, 'the local MP3 was added exactly once');
+        assert.deepEqual(await deckLabel(), ['Extended', 'Drama'], 'selecting a file did not replace a deck');
+        assert.equal(await run(`!!${byText('Stop DJ decks')}`), false, 'import did not start playback');
+        await click(byText('Load B'), 'assign the local MP3 to deck B');
+        await waitFor('local MP3 loaded on B', async () => (await deckLabel())?.[1] === mp3Name);
+        assert.deepEqual(await deckLabel(), ['Extended', mp3Name]);
+        assert.deepEqual(await waveforms(), [demoWaves[0], demoWaves[0]], 'B now displays the decoded waveform of the selected file');
+        assert.equal(await run(`!!${byText('Stop DJ decks')}`), false, 'loading B did not start playback');
+        assert.equal(await peak(), 'Silent');
+        assert.equal(await run(`${recordRights}.checked`), false);
+        assert.ok(await run(`${byText('Start recording')}.disabled && ${recorder}.textContent.includes('permission to record and export')`),
+            'importing the same audio as a CC0 demo does not inherit its export rights');
+
         const [deckModule, beatgridModule, transitionModule] = await Promise.all([
             loadDjTestModule('../src/lib/dj/audio-deck.ts'),
             loadDjTestModule('../src/lib/dj/beatgrid.ts'),
@@ -685,7 +754,9 @@ try {
                 middleCueSeconds: middle.offsetSeconds, deckBOnlyCueSeconds: end.offsetSeconds,
             },
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
+            cueDeviceLoss: { device: 'emulated', oldStream: 'ended', recorderContinued: true, reselectionAndConfirmationRequired: true },
             recordingSourceGuard: guardReport, libraryRemoval: removalReport,
+            localMp3Picker: { loadedDeck: 'B', matchedDecodedWaveform: true, playbackStarted: false, recordPermissionGranted: false },
             rejectedImportsDuringTake: ['truncated WAV', '50 MiB + 1 byte'],
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
