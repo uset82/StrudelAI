@@ -232,6 +232,7 @@ export function createMockStudioServer({
                 'content-type': 'application/json; charset=utf-8',
                 'content-length': Buffer.byteLength(body),
                 'cache-control': 'no-store',
+                ...(res.__corsOrigin ? { 'access-control-allow-origin': res.__corsOrigin, vary: 'Origin' } : {}),
             });
             res.end(body);
         } catch {
@@ -361,6 +362,20 @@ export function createMockStudioServer({
             // Browser routes demand the exact allowed origin.
             if (!origin || !origins.includes(origin)) {
                 return fail(res, 403, 'invalid_origin', 'This origin is not authorized for this pairing operation.');
+            }
+            res.__corsOrigin = origin;
+            if (req.method === 'OPTIONS') {
+                if ((req.headers['access-control-request-method'] ?? '').toUpperCase() !== 'POST') {
+                    return fail(res, 405, 'method_not_allowed', 'The requested preflight method must be POST.');
+                }
+                res.writeHead(204, {
+                    'access-control-allow-origin': origin,
+                    'access-control-allow-methods': 'POST',
+                    'access-control-allow-headers': 'Authorization, Content-Type',
+                    vary: 'Origin',
+                });
+                res.end();
+                return;
             }
         } else if (origin) {
             // IDE routes are never browser contexts: any Origin header is rejected.

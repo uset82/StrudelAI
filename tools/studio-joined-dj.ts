@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import scenario from './fixtures/joined-dj-demo.json';
 import { buildStudioDjSetPlan, type StudioDjSetPlan } from '../src/lib/studio/djSetPlan';
 import type { BrowserDjCommand } from '../src/lib/studio/browser-perform';
@@ -73,7 +77,12 @@ export async function runJoinedDjHttp(appOrigin: string, driver: Driver) {
         if (!response.ok || !reply.ok) throw Error('DJ acceptance route returned HTTP ' + response.status);
         return reply.result;
     }
-    await click(nav('Code')); await click(panel + ' > summary');
+    await click(nav('Code')); await click('document.querySelector("[data-studio-pairing-panel] > summary")');
+    const readyUntil = Date.now() + 8_000;
+    while (!await driver.read(`Boolean(${button('Create pairing code')})`)) {
+        if (Date.now() >= readyUntil) throw Error('Pairing panel did not finish hosted discovery.');
+        await sleep(150);
+    }
     for (const label of ['Share DJ with the IDE', 'Allow the IDE to propose', 'Allow playback control']) {
         const box = `Array.from(${panel}.querySelectorAll('label')).find(e => e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
         assert.equal(await driver.read(`(${box})?.checked`), false, 'Expected unchecked opt-in: ' + label);
@@ -107,6 +116,11 @@ export async function runJoinedDjHttp(appOrigin: string, driver: Driver) {
                 }
                 await click(button('Prepare B at cue 1'));
                 await click(button('Enable DJ audio'));
+                const unlockUntil = Date.now() + 8_000;
+                while (!await driver.read(`document.body.innerText.includes('DJ audio unlocked locally.')`)) {
+                    if (Date.now() >= unlockUntil) throw Error('DJ audio did not finish unlocking.');
+                    await sleep(100);
+                }
             },
         });
     } finally {
@@ -116,5 +130,116 @@ export async function runJoinedDjHttp(appOrigin: string, driver: Driver) {
         if (await driver.read(`Boolean(${button('Stop DJ decks')})`)) await driver.click(button('Stop DJ decks'), cleanup);
         await driver.click(nav('Code'), cleanup);
         if (await driver.read(`Boolean(${button('Disconnect IDE')})`)) await driver.click(button('Disconnect IDE'), cleanup);
+    }
+}
+
+export async function runJoinedDjMcp(appOrigin: string, driver: Driver, mode: 'stdio' | 'hosted-http' = 'stdio', clientsCheckout = process.cwd()) {
+    assert.match(appOrigin, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
+    const gate = AbortSignal.timeout(125_000), panel = 'document.querySelector("[data-studio-pairing-panel]")';
+    const panelSummary = 'document.querySelector("[data-studio-pairing-panel] > summary")';
+    const button = (name: string) => `Array.from(document.querySelectorAll("button")).find(e => e.getClientRects().length && !e.disabled && e.textContent.trim() === ${JSON.stringify(name)})`;
+    const nav = (name: string) => `Array.from(document.querySelectorAll('header nav button')).find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
+    const click = (locator: string) => driver.click(`location.origin === ${JSON.stringify(appOrigin)} ? (${locator}) : null`, gate);
+
+    await click(nav('Code')); await click(panelSummary);
+    const readyUntil = Date.now() + 8_000;
+    while (!await driver.read(`Boolean(${button('Create pairing code')})`)) {
+        if (Date.now() >= readyUntil) throw Error('Pairing panel did not finish hosted discovery.');
+        await sleep(150);
+    }
+    for (const label of ['Share DJ with the IDE', 'Allow the IDE to propose', 'Allow playback control']) {
+        const box = `Array.from(${panel}.querySelectorAll('label')).find(e => e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
+        assert.equal(await driver.read(`(${box})?.checked`), false, 'Expected unchecked opt-in: ' + label);
+        await click(box);
+    }
+    await click(button('Create pairing code'));
+
+    const mcp = new McpClient({ name: `studio-joined-dj-${mode}`, version: '1.0.0' });
+    const transport = mode === 'hosted-http'
+        ? new StreamableHTTPClientTransport(new URL('/api/studio/v1/mcp', appOrigin))
+        : new StdioClientTransport({
+            command: process.execPath,
+            args: [resolve(clientsCheckout, 'tools', 'studio-hosted', 'mcp-server.mjs')],
+            stderr: 'ignore',
+            env: { STUDIO_HOSTED_BASE_URL: appOrigin },
+        });
+
+    try {
+        await mcp.connect(transport, { signal: gate });
+        let code;
+        const until = Date.now() + 12_000;
+        do {
+            code = await driver.read(panel + `?.querySelector('[aria-label="IDE pairing code"]')?.textContent`);
+            if (typeof code === 'string' && /^[A-Za-z0-9_-]{24}$/.test(code)) break;
+            await sleep(200);
+        } while (Date.now() < until);
+        if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{24}$/.test(code)) throw Error('No hosted DJ challenge; verify v1.2 on the loopback server.');
+
+        const redeemed = await mcp.callTool({ name: 'hosted_pair_redeem', arguments: { code } }, undefined, { signal: gate });
+        assert.equal(redeemed.isError, false, 'MCP redeem failed');
+        const meta = redeemed.structuredContent as { sessionId?: unknown; scopes?: unknown; expiresAt?: unknown; token?: unknown };
+        assert.equal(meta.token, undefined, 'MCP redeem must never return bearer token');
+        assert.deepEqual(Object.keys(meta).sort(), ['expiresAt', 'scopes', 'sessionId']);
+        assert.deepEqual([...(meta.scopes as string[])].sort(), ['draft', 'perform', 'read']);
+
+        const callTool = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
+            const res = await mcp.callTool({ name, arguments: args }, undefined, { signal: gate });
+            if (res.isError) throw Error(`MCP tool ${name} failed: ${JSON.stringify(res.structuredContent)}`);
+            return res.structuredContent as T;
+        };
+
+        const report = await runJoinedDjScenario({
+            project: async () => {
+                const proj = await callTool<Project>('hosted_project_read');
+                const djOnly = await callTool<Project['dj']>('hosted_dj_read');
+                assert.deepEqual(djOnly, proj.dj);
+                return proj;
+            },
+            post: async (lane, body) => {
+                if (lane === 'dj-drafts' && 'plan' in body) {
+                    const receipt = mode === 'hosted-http'
+                        ? await callTool<{ status: string }>('hosted_dj_propose_set', { requestId: body.requestId, plan: body.plan })
+                        : await callTool<{ status: string }>('hosted_lane_propose', { lane: 'dj', requestId: body.requestId, plan: body.plan });
+                    return receipt.status;
+                }
+                if (lane === 'commands' && 'command' in body) {
+                    const cmd = body.command;
+                    const receipt = await callTool<{ status: string }>('hosted_dj_perform', {
+                        requestId: body.requestId,
+                        action: cmd.action,
+                        ...('deck' in cmd ? { deck: cmd.deck } : {}),
+                        ...('planRequestId' in cmd ? { planRequestId: cmd.planRequestId } : {}),
+                    });
+                    return receipt.status;
+                }
+                throw Error('Unsupported DJ MCP lane: ' + lane);
+            },
+            status: async (lane, id) => {
+                const tool = lane === 'requests' ? 'hosted_request_status' : 'hosted_command_status';
+                return (await callTool<{ status: string }>(tool, { requestId: id })).status;
+            },
+        }, {
+            approve: async () => { await click(nav('DJ')); await click(button('Load planned decks')); },
+            prepare: async () => {
+                for (const deck of ['A', 'B'] as const) {
+                    await driver.chat('/dj grid ' + deck + ' ' + scenario.fixtureDownbeatSeconds[deck]);
+                    await click(button('Apply deck edits'));
+                }
+                await click(button('Prepare B at cue 1'));
+                await click(button('Enable DJ audio'));
+                const unlockUntil = Date.now() + 8_000;
+                while (!await driver.read(`document.body.innerText.includes('DJ audio unlocked locally.')`)) {
+                    if (Date.now() >= unlockUntil) throw Error('DJ audio did not finish unlocking.');
+                    await sleep(100);
+                }
+            },
+        });
+        return report;
+    } finally {
+        const cleanup = AbortSignal.timeout(6500);
+        if (await driver.read(`Boolean(${button('Stop DJ decks')})`)) await driver.click(button('Stop DJ decks'), cleanup);
+        await driver.click(nav('Code'), cleanup);
+        if (await driver.read(`Boolean(${button('Disconnect IDE')})`)) await driver.click(button('Disconnect IDE'), cleanup);
+        await mcp.close().catch(() => {});
     }
 }

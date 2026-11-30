@@ -221,8 +221,10 @@ try {
         const { checkMultiPatch } = await import('./test-studio-multi-patch-browser.mjs');
         await checkMultiPatch({ app, output, evaluate, click, send, waitFor });
     } else if (joinedDj) {
-        const { runJoinedDjHttp } = await import('./studio-joined-dj.ts');
-        const report = await runJoinedDjHttp(app.origin, {
+        const djTransport = process.env.AETHER_QA_JOINED_DJ_TRANSPORT || 'http';
+        assert.ok(['http', 'mcp', 'hosted-mcp'].includes(djTransport), 'Joined DJ transport must be http, mcp, or hosted-mcp.');
+        const { runJoinedDjHttp, runJoinedDjMcp } = await import('./studio-joined-dj.ts');
+        const djDriver = {
             read: evaluate, click,
             chat: async text => {
                 const selector = 'document.querySelector(\'input[aria-label="Chat command input"]\')';
@@ -233,9 +235,12 @@ try {
                 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
                 await waitFor(() => evaluate(`(${selector}).value === ''`), 'local DJ chat acknowledgment', 5000);
             },
-        });
+        };
+        const report = djTransport === 'http'
+            ? await runJoinedDjHttp(app.origin, djDriver)
+            : await runJoinedDjMcp(app.origin, djDriver, djTransport === 'hosted-mcp' ? 'hosted-http' : 'stdio', process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT || process.cwd());
         await waitFor(() => ['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'same-origin DJ owner session cleanup', 5000);
-        console.log(JSON.stringify({ transport: 'http', ...report }));
+        console.log(JSON.stringify({ transport: djTransport, ...report }));
     } else if (joinedTransport) {
         const { runHostedBrowserAcceptance } = await import('./studio-joined-hosted-browser.ts');
         const report = await runHostedBrowserAcceptance({
