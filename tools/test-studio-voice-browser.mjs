@@ -23,7 +23,7 @@ const testWavPath = join(profile, assetName);
 const invalidWavPath = join(profile, 'voice-qa-invalid.wav');
 const browser = spawn(chrome, [
     '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--no-proxy-server', '--disable-background-networking', '--remote-debugging-port=0',
+    '--no-proxy-server', '--disable-background-networking', '--remote-debugging-port=0', '--use-fake-device-for-media-stream',
     '--window-size=1460,1100', `--user-data-dir=${profile}`, 'about:blank',
 ], { windowsHide: true, stdio: 'ignore' });
 let startupError;
@@ -177,14 +177,27 @@ try {
     }
 
     await send('Page.enable');
+    await send('Browser.setPermission', { permission: { name: 'microphone' }, setting: 'denied', origin: base.origin });
     await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
-        const stats = { mic: 0, tts: 0, mediaPlay: 0, resumes: 0, oscillators: 0, buffers: 0, realtimeBuffers: 0, closes: 0, downloads: 0 };
-        window.qaVoiceReport = () => ({ ...stats, microphoneObserved: !!navigator.mediaDevices, speechObserved: !!window.speechSynthesis });
+        const stats = { mic: 0, micDenied: 0, micGranted: 0, tts: 0, mediaPlay: 0, resumes: 0, oscillators: 0, buffers: 0, realtimeBuffers: 0, closes: 0, downloads: 0 };
+        const contexts = new Set();
+        for (const name of ['AudioContext', 'webkitAudioContext']) {
+            if (!window[name]) continue;
+            window[name] = new Proxy(window[name], { construct(target, args, ctor) {
+                const context = Reflect.construct(target, args, ctor);
+                contexts.add(context);
+                return context;
+            } });
+        }
+        window.qaVoiceReport = () => ({ ...stats, openContexts: [...contexts].filter(ctx => ctx.state !== 'closed').length,
+            microphoneObserved: !!navigator.mediaDevices, speechObserved: !!window.speechSynthesis });
+        const nativeMic = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
         navigator.mediaDevices && Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-            value: () => {
+            value: async (...args) => {
                 stats.mic++;
-                return Promise.reject(new DOMException('Test microphone denied', 'NotAllowedError'));
+                try { const stream = await nativeMic(...args); stats.micGranted++; return stream; }
+                catch (error) { if (error.name === 'NotAllowedError') stats.micDenied++; throw error; }
             }, configurable: true,
         });
         if (window.speechSynthesis) Object.defineProperty(window.speechSynthesis, 'speak', {
@@ -301,9 +314,15 @@ try {
     await click(apply, 'reapply Old Telephone before export');
     await waitFor('Old Telephone ready again', async () => await appliedName() === 'Old Telephone');
 
+    const beforeMic = await inspect();
+    assert.equal(await read(`navigator.permissions.query({name:'microphone'}).then(result => result.state)`), 'denied');
     await click(button('Record Voice'), 'explicitly request microphone permission');
-    await waitFor('the local denial is shown', () => read(`/permission denied|microphone access|allow microphone/i.test(document.body.innerText)`));
-    assert.equal((await inspect()).mic, baseline.mic + 1, 'Only the explicit record action asks for the mic.');
+    await waitFor('denied mic explains how to keep working', () => read(`document.body.innerText.includes('Microphone access denied or unavailable. You can still import a local audio file.')`));
+    await noActivation('denied microphone cannot start capture or playback', { ...beforeMic, mic: beforeMic.mic + 1 });
+    const denied = await inspect();
+    assert.equal(denied.micDenied, beforeMic.micDenied + 1, 'the browser denied the native request');
+    assert.equal(denied.micGranted, 0, 'no media stream was captured');
+    assert.equal(denied.openContexts, beforeMic.openContexts, 'denying the microphone left no new realtime context open');
     const beforeImport = await inspect();
     const inputSelector = await read(`(() => {
         const input = Array.from(document.querySelectorAll('input[type="file"]')).find(el => {
