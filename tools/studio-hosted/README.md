@@ -1,9 +1,9 @@
 # studio-hosted: HTTP + MCP clients for the hosted Studio API
 
 Clients for the hosted Studio session API (`/api/studio/v1`, contract v1 plus the
-v1.1 perform commands and the v1.2 lane/DJ/multi-track additions), developed against a
-**simulated server** included here so nothing waits on the real backend. The simulator
-mirrors the committed server (`codex/antigravity-hosted-pairing`,
+v1.1 perform commands and the v1.2 lane/DJ/multi-track/range-draft additions), developed
+against a **simulated server** included here so nothing waits on the real backend. The
+simulator mirrors the committed server (`codex/antigravity-hosted-pairing`,
 `src/lib/studio/hosted`). This folder is self-contained (zero runtime dependencies,
 Node >= 18) and does not modify the Next.js server, the local CLI or the local MCP.
 
@@ -19,6 +19,7 @@ Envelope: `{ok:true,result}` / `{ok:false,error:{code,message}}`.
 | IDE | `GET /sessions/{id}/requests/{requestId}` | `draft` | Receipt (unknown → `request_not_found`) |
 | IDE | `POST /sessions/{id}/<arrange\|ssnn\|voice\|mixer\|dj>-drafts` | `draft` | v1.2 lane parity: `{requestId, plan}` → receipt `pending`; stale `plan.baseRevision` → `revision_conflict`; unshared lane → `<lane>_unavailable` |
 | IDE | `POST /sessions/{id}/multi-track-drafts` | `draft` | v1.2 batch: `{requestId, baseRevision, edits:[{trackId, source}]}` with two to five distinct tracks |
+| IDE | `POST /sessions/{id}/range-drafts` | `draft` | v1.2 range: `{requestId, trackId, baseRevision, start, end, expected, replacement}`; exact UTF-16 slice, result must fit 4096 characters; mismatch → `range_conflict` |
 | IDE | `POST /sessions/{id}/commands` | `perform` | v1.1 `{type:'transport', action:'start'\|'stop'}` or v1.2 DJ commands (see below) → receipt `pending` (short TTL) |
 | IDE | `GET /sessions/{id}/commands/{requestId}` | `perform` | Command receipt (unknown → `request_not_found`) |
 | Browser | `POST /pair/start {scopes, snapshot}` | owner | Exact `Origin` required → `{sessionId, ownerToken, code, expiresAt}`; the snapshot may carry the shared lanes |
@@ -80,6 +81,13 @@ shared, otherwise the server replies `<lane>_unavailable` (409).
   `baseRevision`; their sources are validated together, and a rejection names the
   track. Local envelope checks run in the client; the real server validates each
   plan's internals and each Strudel source.
+- Range drafts replace the exact UTF-16 text at `[start, end)` of one track at
+  `baseRevision` (`expected` must match that slice). Server order: `invalid_input`;
+  an identical retry replays the receipt and a reused `requestId` with different
+  content is `request_conflict` (deduplication comes before the checks below); then
+  `revision_conflict`; then `range_conflict`; then `invalid_draft` (spliced track over
+  4096 characters or failed validation); finally `draft_pending`. The browser receives
+  `kind: "range"` and rechecks the slice on its own track before staging.
 
 ### Receta: propuesta multipista desde un IDE ya emparejado (v1.2)
 
@@ -157,6 +165,7 @@ Any stray server-sent `applied` field is stripped from client views.
 read-only token or inaccessible context) · `invalid_origin` (403) ·
 `request_conflict` (409, requestId reused with a different payload) ·
 `revision_conflict` (409, stale baseRevision or non-monotonic snapshot) ·
+`range_conflict` (409, `expected` or offsets do not match the current track) ·
 `draft_pending` (409) · `invalid_ack` (409) · `invalid_draft` (422, source fails
 the server-side Strudel validation) · `invalid_input` (400) ·
 `request_not_found` (404) · `session_limit`/`rate_limited` (429) ·
@@ -164,7 +173,8 @@ the server-side Strudel validation) · `invalid_input` (400) ·
 `dj_unavailable` (409, lane not shared). Client-side additions: `not_paired`,
 `config_invalid`, `unavailable`, `invalid_reply`, `track_missing`,
 `invalid_transport_action`, `invalid_lane`, `invalid_plan`, `invalid_edits`,
-`invalid_deck`, `invalid_dj_action`, `invalid_plan_request_id`, `dj_not_shared`.
+`invalid_range`, `invalid_deck`, `invalid_dj_action`, `invalid_plan_request_id`,
+`dj_not_shared`.
 
 Retrying the **same** draft (same `requestId` + same payload) is idempotent and
 replays the receipt; it is never rejected as stale.
@@ -179,9 +189,9 @@ header is ever sent by the client.
 
 | File | Purpose |
 | --- | --- |
-| `contract.mjs` | Routes, receipts, `deriveApplied` (three-valued), `validateBaseUrl`, v1.1/v1.2 envelope validators |
-| `http-client.mjs` | `StudioHostedHttpClient`: `redeem()`, `getProject()`, `getBass()`, `proposeDraft()`, `getRequest()`, `isApplied()`, `requestTransport()`, `getCommandStatus()`, `proposeLane()`, `getDj()`, `performDj()`, `proposeMultiDraft()` |
-| `mcp-server.mjs` | MCP stdio server (newline-delimited JSON-RPC 2.0), 11 tools |
+| `contract.mjs` | Routes, receipts, `deriveApplied` (three-valued), `validateBaseUrl`, v1.1/v1.2 envelope validators and `validateRangeRequest`/`spliceRange` |
+| `http-client.mjs` | `StudioHostedHttpClient`: `redeem()`, `getProject()`, `getBass()`, `proposeDraft()`, `getRequest()`, `isApplied()`, `requestTransport()`, `getCommandStatus()`, `proposeLane()`, `getDj()`, `performDj()`, `proposeMultiDraft()`, `proposeRangeDraft()` |
+| `mcp-server.mjs` | MCP stdio server (newline-delimited JSON-RPC 2.0), 12 tools |
 | `mock-server.mjs` | Simulated hosted server; `/_mock/control` is a test-only fixture |
 | `demo.mjs` | Browser+IDE walkthrough against the simulator |
 | `tests/` | `node:test` suites, live suite, official-SDK conformance |
@@ -189,6 +199,7 @@ header is ever sent by the client.
 | `examples/cursor-mcp.json` | Tokenless MCP configuration for Cursor |
 | `examples/http-powershell.md` | HTTP walkthrough with `Invoke-RestMethod`: read bass, propose a draft, poll its status; the token comes from `$env:STUDIO_HOSTED_TOKEN` and is never written anywhere |
 | `examples/draft-proposal.json` | A sendable draft proposal (`requestId`, `trackId: bass`, `baseRevision`, `source`) for models without tools, that a person can submit; validated by `tests/examples.test.mjs` |
+| `examples/range-draft.json` | The shared range example: change only the last bass note (`start: 15`, `end: 17`, `expected: "e2"`, `replacement: "b1"`); validated by `tests/examples.test.mjs` and executed by `tests/range-draft.test.mjs` |
 
 **`--token` no longer exists** on the MCP command line: any process can read another
 process' arguments, so the CLI rejects `--token` outright (exit 2 with an
@@ -199,7 +210,7 @@ explanation). The test-only token travels exclusively via the
 ## Test commands
 
 ```sh
-# Simulator suite (78 tests; 4 live tests show as skipped without env):
+# Simulator suite (91 tests; 4 live tests show as skipped without env):
 npm run test:studio-hosted
 
 # Live suite against ANY real server (skipped without the URL):
@@ -223,8 +234,10 @@ Legend: ✅ automated green · 🟡 automated green with documented caveats · �
 "Servidor real local": contract read from `codex/antigravity-hosted-pairing` (commit
 `d526a6d` at read time); the live suite ran against the instance already listening on
 `127.0.0.1:43762`, whose worktree was at `00ee1f1` with `src/lib/studio/hosted/index.ts`
-uncommitted at the time of the run. The v1.2 rows below were only exercised against the
-simulator: the integrated server still lacks the lane/DJ/multi-track routes.
+uncommitted at the time of the run. The v1.2 rows below (lanes, DJ, multi-track and
+range) are exercised against the simulator by this folder's suites; the integrated
+server has its own v1.2 tests (A4/C12) but the live suite here does not drive those
+routes yet.
 
 | Capability | Simulador | Servidor real local (commit) | IDE real |
 | --- | --- | --- | --- |
@@ -246,11 +259,12 @@ simulator: the integrated server still lacks the lane/DJ/multi-track routes.
 | Desconexión/red (puerto cerrado, teardown, timeout) | ✅ | ⬜ solo simulador (no desconectamos el servidor real a propósito) | ⬜ |
 | Comandos transport `pending` → `scheduled`/`rejected`/`expired` (scope `perform`) | ✅ | ⬜ no en live suite (cubierto por las pruebas del servidor) | ⬜ |
 | Un comando por sync, acuse at-most-once y TTL corto | ✅ | ⬜ no en live suite | ⬜ |
-| MCP: 11 herramientas, token solo en memoria, MCP stdio | ✅ (+ SDK oficial) | 🟡 mismo binario que el simulador; protocolo idéntico | ⬜ |
-| v1.2 `hosted_lane_propose`: borradores de carril compartido + `<lane>_unavailable` | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_dj_read`, snapshot DJ en `/project` y `dj_not_shared` | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_dj_perform`: play/transición/stop, `completed`/`cancelled` y motivos de rechazo | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_multi_draft_propose`: 2–5 pistas, `kind:multi_track` y diagnósticos por pista | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
+| MCP: 12 herramientas, token solo en memoria, MCP stdio | ✅ (+ SDK oficial) | 🟡 mismo binario que el simulador; protocolo idéntico | ⬜ |
+| v1.2 `hosted_lane_propose`: borradores de carril compartido + `<lane>_unavailable` | ✅ | 🟡 cubierto por las pruebas del servidor v1.2 (A2/A3); no en live suite | ⬜ |
+| v1.2 `hosted_dj_read`, snapshot DJ en `/project` y `dj_not_shared` | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
+| v1.2 `hosted_dj_perform`: play/transición/stop, `completed`/`cancelled` y motivos de rechazo | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
+| v1.2 `hosted_multi_draft_propose`: 2–5 pistas, `kind:multi_track` y diagnósticos por pista | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
+| v1.2 `hosted_range_draft_propose`: `range-drafts`, `range_conflict`/`invalid_draft` y `kind:range` | ✅ | 🟡 A4 en las pruebas del servidor; no en live suite | ⬜ |
 | Recetas `examples/vscode-mcp.json` y `examples/cursor-mcp.json` ejecutadas | ✅ (`tests/ide-examples.test.mjs`) | ⬜ mismo binario que el simulador | ⬜ |
 
 "IDE real" stays unchecked until a person runs the checklist below in VS Code and
@@ -271,10 +285,11 @@ Checklist to tick "IDE real" (same steps for both editors):
 1. Start a server: the simulator (`node tools/studio-hosted/mock-server.mjs --port 8431`)
    or the real one, and set the example's `--base-url` accordingly.
 2. Reload the window and enable the `strudel-studio-hosted` MCP server; confirm it
-   lists **11 tools** (`hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`,
+   lists **12 tools** (`hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`,
    `hosted_draft_propose`, `hosted_request_status`, `hosted_transport`,
    `hosted_command_status`, `hosted_lane_propose`, `hosted_dj_read`,
-   `hosted_dj_perform`, `hosted_multi_draft_propose`).
+   `hosted_dj_perform`, `hosted_multi_draft_propose`,
+   `hosted_range_draft_propose`).
 3. In the browser studio, start pairing (Track drafts panel) and copy the one-use
    code; ask the agent: "empareja con el estudio usando hosted_pair_redeem con este
    código" — confirm the answer contains `sessionId`/`scopes`/`expiresAt` and NO token.
@@ -300,7 +315,8 @@ Checklist to tick "IDE real" (same steps for both editors):
 - Perform commands against the real server: the simulator proves
   `pending → scheduled/rejected/expired` and the v1.2 DJ lifecycle; the live suite does
   not submit commands yet.
-- v1.2 lane/DJ/multi-track against the real server: the integrated server does not
-  implement those routes yet, so the simulator is the only executed target. The
-  simulator validates the lane request envelope and `plan.baseRevision`, not each
-  plan's internals or Strudel source (same known approximation as v1 drafts).
+- v1.2 lane/DJ/multi-track/range against the real server: this folder's suites
+  exercise them on the simulator; the integrated server has its own v1.2 tests but the
+  live suite here does not drive those routes yet. The simulator validates the lane
+  and range request envelopes, `plan.baseRevision` and the shipped range example; it
+  does not run the real Strudel validator (same known approximation as v1 drafts).

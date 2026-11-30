@@ -16,15 +16,18 @@ import {
     API_PREFIX,
     LANE_ROUTES,
     PAIR_CODE_PATTERN,
+    RANGE_ROUTE,
     REQUEST_ID_PATTERN,
     TRANSPORT_ACTIONS,
     deriveApplied,
     normalizeRequestView,
+    spliceRange,
     validateBaseUrl,
     validateCommand,
     validateDraftInput,
     validateLaneRequest,
     validateMultiTrackRequest,
+    validateRangeRequest,
 } from './contract.mjs';
 
 export class StudioHostedError extends Error {
@@ -43,6 +46,7 @@ export class StudioHostedHttpClient {
     #scopes = null;
     #pairingExpiresAt = null;
     #sentDrafts = new Map();
+    #lastProject = null;
     #timeoutMs;
     #fetchImpl;
 
@@ -99,13 +103,18 @@ export class StudioHostedHttpClient {
         this.#scopes = Array.isArray(scopes) ? [...scopes] : null;
         this.#pairingExpiresAt = Number.isInteger(expiresAt) ? expiresAt : null;
         this.#sentDrafts.clear();
+        this.#lastProject = null;
         return { sessionId, scopes: this.#scopes ? [...this.#scopes] : null, expiresAt: this.#pairingExpiresAt };
     }
 
     // GET /sessions/{id}/project — track values are plain text.
     async getProject() {
         this.#requirePaired();
-        return this.#send(`/sessions/${encodeURIComponent(this.#session)}/project`);
+        const project = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/project`);
+        if (project && typeof project === 'object' && Number.isInteger(project.revision) && project.tracks) {
+            this.#lastProject = structuredClone(project);
+        }
+        return project;
     }
 
     // The bass track is derived client-side from the project snapshot.
@@ -169,6 +178,27 @@ export class StudioHostedHttpClient {
                 kind: 'multi_track',
                 baseRevision: sent.baseRevision,
                 edits: sent.edits.map((edit) => ({ ...edit })),
+                revision: snapshot.revision,
+                applied: deriveApplied(sent, receipt, snapshot),
+            };
+        }
+        if (sent.kind === 'range') {
+            if (typeof sent.source !== 'string') {
+                return {
+                    ...receipt,
+                    kind: 'range',
+                    trackId: sent.trackId,
+                    baseRevision: sent.baseRevision,
+                    revision: snapshot.revision,
+                    applied: null,
+                };
+            }
+            return {
+                ...receipt,
+                kind: 'range',
+                trackId: sent.trackId,
+                baseRevision: sent.baseRevision,
+                source: sent.source,
                 revision: snapshot.revision,
                 applied: deriveApplied(sent, receipt, snapshot),
             };
@@ -280,6 +310,44 @@ export class StudioHostedHttpClient {
             kind: 'multi_track',
             baseRevision,
             edits: edits.map(({ trackId, source }) => ({ trackId, source })),
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // POST /sessions/{id}/range-drafts [draft] — {requestId, trackId, baseRevision,
+    // start, end, expected, replacement}: exact UTF-16 character range replacement on one track.
+    // The splice is computed from the project this client read BEFORE the POST: a concurrent
+    // getProject() can replace the cached snapshot while the request is in flight. That source
+    // lets isApplied() derive applied: false -> true -> false without guessing.
+    async proposeRangeDraft({ requestId, trackId, baseRevision, start, end, expected, replacement } = {}) {
+        const body = { requestId, trackId, baseRevision, start, end, expected, replacement };
+        const check = validateRangeRequest(body);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const baseProject = this.#lastProject;
+        let expectedSource;
+        if (baseProject && baseProject.revision === baseRevision && typeof baseProject.tracks?.[trackId] === 'string') {
+            const spliced = spliceRange(baseProject.tracks[trackId], { start, end, expected, replacement });
+            if (spliced.ok) expectedSource = spliced.source;
+        }
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/${RANGE_ROUTE}`, {
+            method: 'POST',
+            body,
+        });
+        const existing = this.#sentDrafts.get(requestId);
+        this.#sentDrafts.set(requestId, {
+            kind: 'range',
+            trackId,
+            baseRevision,
+            start,
+            end,
+            expected,
+            replacement,
+            ...(expectedSource !== undefined
+                ? { source: expectedSource }
+                : existing?.kind === 'range' && typeof existing.source === 'string'
+                    ? { source: existing.source }
+                    : {}),
         });
         return normalizeRequestView(receipt);
     }

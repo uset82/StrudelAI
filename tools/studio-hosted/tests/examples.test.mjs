@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { validateDraftInput, validateMultiTrackRequest } from '../contract.mjs';
+import { validateDraftInput, validateMultiTrackRequest, validateRangeRequest, spliceRange } from '../contract.mjs';
 
 const EXAMPLES_DIR = fileURLToPath(new URL('../examples/', import.meta.url));
-const EXAMPLE_FILES = ['vscode-mcp.json', 'cursor-mcp.json', 'http-powershell.md', 'draft-proposal.json', 'multi-track-draft.json'];
+const EXAMPLE_FILES = ['vscode-mcp.json', 'cursor-mcp.json', 'http-powershell.md', 'draft-proposal.json', 'multi-track-draft.json', 'range-draft.json'];
 const TOKEN_LIKE = /[A-Za-z0-9_-]{43}/;
 const CODE_LIKE = /(^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{24}(?![A-Za-z0-9_-])/;
 
@@ -39,6 +39,17 @@ test('multi-track-draft.json passes validateMultiTrackRequest with exactly drums
     const rejected = validateMultiTrackRequest(duplicated);
     assert.equal(rejected.ok, false, 'the same trackId twice is rejected');
     assert.equal(rejected.code, 'invalid_edits');
+});
+
+test('range-draft.json passes validateRangeRequest and changes only the last bass note', () => {
+    const draft = JSON.parse(contentOf('range-draft.json'));
+    const check = validateRangeRequest(draft);
+    assert.equal(check.ok, true, check.message);
+    assert.equal(draft.trackId, 'bass');
+    assert.equal(draft.expected, 'e2');
+    const spliced = spliceRange('note("e2 e2 e2 e2").s("triangle")', draft);
+    assert.equal(spliced.ok, true, spliced.code);
+    assert.equal(spliced.source, 'note("e2 e2 e2 b1").s("triangle")');
 });
 
 test('no example file contains a token- or code-shaped string or the removed --token flag', () => {

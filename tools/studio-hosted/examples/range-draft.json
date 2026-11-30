@@ -1,0 +1,9 @@
+{
+  "requestId": "range-1",
+  "trackId": "bass",
+  "baseRevision": 0,
+  "start": 15,
+  "end": 17,
+  "expected": "e2",
+  "replacement": "b1"
+}

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import demos from './src/lib/dj/demo-tracks.json';
+import { readListeningKit, verifyListeningKit } from './tools/check-dj-listening-kit.mjs';
 import { getDjDownload } from './src/lib/dj/downloadCatalog';
 import {
     DJ_MIX_MAX_PCM_BYTES, DJ_MIX_MAX_SECONDS, djMixFrameLimit, djMixPcmToWav,
@@ -13,6 +14,32 @@ import {
 const cc0Assets: DjRecordingAsset[] = demos.map(({ id, title, artist, sourcePage }, index) => ({
     id, title, deck: index ? 'B' : 'A', origin: { kind: 'cc0-demo', artist, sourcePage, license: 'CC0-1.0' },
 }));
+
+test('archived DJ listening kit: verify the saved phrase and emulated control, not the short meter take', async () => {
+    const kit = await readListeningKit();
+    const report = verifyListeningKit(kit);
+    assert.equal(report.phrase.frames, kit.metrics.recordedPhrase.capturedFrames);
+    assert.equal(report.cueOnly.peak, 0, 'the archived control has exact digital silence');
+    assert.equal(report.physicalHeadphones, 'not_tested');
+    assert.equal(report.musicalDownbeats, 'not_tested');
+});
+
+test('archived DJ listening kit: reject damaged or mismatched evidence', async () => {
+    const kit = await readListeningKit();
+    const wrongTake = structuredClone(kit.metrics);
+    wrongTake.recordedPhrase.capturedFrames = kit.metrics.capturedFrames;
+    assert.throws(() => verifyListeningKit({ ...kit, metrics: wrongTake }), /recorded phrase \/ master frames/);
+    const wrongCredits = structuredClone(kit.cue);
+    wrongCredits.assets.reverse();
+    assert.throws(() => verifyListeningKit({ ...kit, cue: wrongCredits }), /demo source order/);
+    const badCue = structuredClone(kit.cue);
+    badCue.marks.at(-1).offsetSeconds = badCue.durationSeconds + 1;
+    assert.throws(() => verifyListeningKit({ ...kit, cue: badCue }), /outside recording/);
+    assert.throws(() => verifyListeningKit({ ...kit, mix: kit.mix.subarray(0, -4) }), /RIFF length/);
+    const leak = Buffer.from(kit.control);
+    leak.writeInt16LE(-4, leak.length - 2); // last sample of the right channel; just above -80 dBFS
+    assert.throws(() => verifyListeningKit({ ...kit, control: leak }), /cue-only master exceeds/);
+});
 const local: DjRecordingAsset = {
     id: 'local-1', title: 'An owned file', deck: 'B', origin: { kind: 'local', permission: 'user-confirmed-mix' },
 };

@@ -3,12 +3,14 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { API_PREFIX } from '../contract.mjs';
 import { FIXTURE, V12_FIXTURE, V12_PLANS, makeBrowser, withMock } from './helpers.mjs';
 import { handshake, MCP_SERVER_PATH, startMcp } from './mcp-harness.mjs';
 
 const DRAFT = { requestId: 'mcp-1', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
+const RANGE_EXAMPLE = JSON.parse(readFileSync(new URL('../examples/range-draft.json', import.meta.url), 'utf8'));
 
 // Raw redeem so tests can hold a token without routing it through the client
 // (the client itself never exposes it).
@@ -25,7 +27,7 @@ async function rawRedeem(mock, browser) {
     return body.result;
 }
 
-test('handshake exposes eleven tools with pairing-first instructions', async () => {
+test('handshake exposes twelve tools with pairing-first instructions', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
@@ -36,12 +38,14 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
             assert.match(init.instructions, /null for requestIds/);
             assert.match(init.instructions, /hosted_transport/);
             assert.match(init.instructions, /hosted_lane_propose/);
+            assert.match(init.instructions, /hosted_range_draft_propose/);
 
             const tools = await mcp.request('tools/list');
             const names = tools.result.tools.map((tool) => tool.name);
             assert.deepEqual(names, [
                 'hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status',
                 'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform', 'hosted_multi_draft_propose',
+                'hosted_range_draft_propose',
             ]);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
@@ -63,6 +67,10 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
             assert.deepEqual(byName.hosted_multi_draft_propose.inputSchema.properties.edits.minItems, 2);
             assert.equal(byName.hosted_multi_draft_propose.inputSchema.properties.edits.maxItems, 5);
             assert.equal(byName.hosted_multi_draft_propose.annotations.readOnlyHint, false);
+            assert.deepEqual(byName.hosted_range_draft_propose.inputSchema.required, ['trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement']);
+            assert.equal(byName.hosted_range_draft_propose.inputSchema.properties.start.maximum, 32768);
+            assert.equal(byName.hosted_range_draft_propose.inputSchema.properties.replacement.maxLength, 4096);
+            assert.equal(byName.hosted_range_draft_propose.annotations.readOnlyHint, false);
         } finally {
             await mcp.stop();
         }
@@ -306,6 +314,37 @@ test('v1.2 tools fail with dj_not_shared and lane_unavailable where the lane is 
     });
 });
 
+test('hosted_range_draft_propose stages the shipped range example as kind range', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: { ...FIXTURE, revision: RANGE_EXAMPLE.baseRevision } });
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+            const started = await browser.start({ scopes: ['read', 'draft'] });
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+            await mcp.request('tools/call', { name: 'hosted_project_read', arguments: {} });
+
+            const proposed = await mcp.request('tools/call', { name: 'hosted_range_draft_propose', arguments: RANGE_EXAMPLE });
+            assert.equal(proposed.result.isError, false);
+            assert.equal(proposed.result.structuredContent.requestId, RANGE_EXAMPLE.requestId);
+            assert.equal(proposed.result.structuredContent.status, 'pending');
+
+            const delivered = await browser.sync();
+            assert.equal(delivered.body.result.pending.kind, 'range');
+            assert.equal(delivered.body.result.pending.expected, 'e2');
+            assert.equal(delivered.body.result.pending.replacement, 'b1');
+            await browser.sync({ ack: { requestId: RANGE_EXAMPLE.requestId, status: 'staged' } });
+
+            const status = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: RANGE_EXAMPLE.requestId } });
+            assert.equal(status.result.isError, false);
+            assert.equal(status.result.structuredContent.status, 'staged');
+            assert.equal(status.result.structuredContent.applied, false, 'staged never means applied');
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
 test('a second MCP process that never proposed the draft reports applied:null', async () => {
     await withMock(async (mock) => {
         const browser = makeBrowser(mock);
@@ -406,7 +445,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 11);
+            assert.equal(tools.result.tools.length, 12);
         } finally {
             await mcp.stop();
         }
