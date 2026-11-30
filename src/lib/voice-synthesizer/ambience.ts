@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { AmbienceType } from './types';
+import type { AmbienceType } from './types';
 
 /**
  * Procedural ambience generators using Tone.js.
@@ -13,31 +13,29 @@ export class AmbienceManager {
     private gainNode: any = null;
     private secondaryNode: any = null;
     private intervalId: any = null;
+    private generation = 0;
+    private volume = 0.15;
 
-    constructor() {
-        if (typeof window !== 'undefined') {
-            import('tone').then((T) => {
-                this.Tone = T;
-            });
-        }
-    }
+    constructor(private readonly loadTone = () => import('tone')) {}
 
     /**
      * Start playing a specific ambience.
      */
-    public start(type: AmbienceType, volume: number = 0.15): void {
-        if (!this.Tone) return;
+    public async start(type: AmbienceType, volume: number = 0.15): Promise<void> {
         this.stop();
-
-        this.activeAmbience = type;
         if (type === 'none') return;
-
-        const T = this.Tone;
-
-        // Base output gain
-        this.gainNode = new T.Gain({ gain: volume }).toDestination();
-
+        const generation = this.generation;
+        this.volume = volume;
         try {
+            // Importing Tone itself allocates a realtime context. Only an explicit
+            // audition may reach here; Stop or a view change invalidates slow starts.
+            const T = this.Tone ?? await this.loadTone();
+            if (generation !== this.generation) return;
+            this.Tone = T;
+            await T.start();
+            if (generation !== this.generation) return;
+            this.activeAmbience = type;
+            this.gainNode = new T.Gain({ gain: this.volume }).toDestination();
             switch (type) {
                 case 'rain':
                     // Rain: Lowpass filtered pink noise
@@ -240,7 +238,7 @@ export class AmbienceManager {
                     // Randomized crackle/rumble envelopes
                     this.intervalId = setInterval(() => {
                         if (!this.Tone || !this.gainNode) return;
-                        const randVol = Math.random() * volume;
+                        const randVol = Math.random() * this.volume;
                         this.gainNode.gain.exponentialRampToValueAtTime(randVol, T.now() + 0.1);
                     }, type === 'thunder' ? 1200 : type === 'fire' ? 80 : 300);
                     break;
@@ -249,7 +247,9 @@ export class AmbienceManager {
                     break;
             }
         } catch (e) {
-            console.error('[AmbienceManager] Failed to start voice ambience:', e);
+            if (generation !== this.generation) return;
+            this.stop();
+            throw e;
         }
     }
 
@@ -257,6 +257,7 @@ export class AmbienceManager {
      * Set the current ambience volume.
      */
     public setVolume(volume: number): void {
+        this.volume = volume;
         if (this.gainNode) {
             this.gainNode.gain.value = volume;
         }
@@ -266,6 +267,7 @@ export class AmbienceManager {
      * Stop the active ambience and dispose nodes.
      */
     public stop(): void {
+        this.generation++;
         if (this.intervalId) {
             clearInterval(this.intervalId);
             this.intervalId = null;

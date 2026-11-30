@@ -1,23 +1,30 @@
 import { buildStudioDjSetPlan, listStudioDjTracks, type StudioDjSetPlan } from '../studio/djSetPlan';
 import { getDjDownload } from './downloadCatalog';
+import type { DeckLoop } from './audio-deck';
 import type { DjMixCueSheet } from './mixRecording';
 import { TRACK_LIBRARY } from './patternLibrary';
 import type { DjTransitionPlan } from './transition';
 
 type Deck = 'A' | 'B';
-type Settings = { bpm: number | null; downbeatSec: number | null; speed: number; cues: readonly (number | null)[] };
+type Settings = {
+    bpm: number | null; downbeatSec: number | null; speed: number; cues: readonly (number | null)[];
+    loop?: Readonly<DeckLoop> | null;
+};
 export type DjProjectState = {
     plan: StudioDjSetPlan | null;
     decks: Record<Deck, Settings>;
     transition: DjTransitionPlan | null;
 };
-type Edit = { time: number; deck: Deck; settings: Settings };
+type Edit = { time: number; deck: Deck; settings: ReturnType<typeof settingsOf> };
 type Intent = { time: number; plan: DjTransitionPlan; releasedAt?: number };
 const SIDES = ['A', 'B'] as const;
 const MAX_CHANGES = 2048;
 
-function settingsOf({ bpm, downbeatSec, speed, cues }: Settings): Settings {
-    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4) };
+function settingsOf({ bpm, downbeatSec, speed, cues, loop }: Settings) {
+    // Copy only portable fields. In v1 an absent loop means no saved range;
+    // a disabled loop, unlike a cleared one, still has its in/out points.
+    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4),
+        loop: loop ? { enabled: loop.enabled, startSec: loop.startSec, endSec: loop.endSec } : null };
 }
 
 // A reference is resolved by the same bundled ID, or explicitly relinked by

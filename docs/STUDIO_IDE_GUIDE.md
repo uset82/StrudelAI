@@ -2,6 +2,12 @@
 
 Use the studio's **Track drafts** panel to check, hear and approve single-track changes. The CLI and local MCP server work on an explicitly selected project snapshot, so they can run without a browser or model key. An IDE cannot change a playing browser tab until you import and approve its draft.
 
+## Open a workspace without starting audio
+
+Type `/view arrange` in Studio chat to open Arrange, or `/view` to list all seven workspaces. The same names work in links: `hub`, `code`, `arrange`, `garden`, `dj`, `ssnn`, and `voice`. Switching views does not require a model call or grant permission to play, record, or use the microphone.
+
+In a local IDE, call the read-only MCP tool `studio_view_link` with `{"view":"ssnn"}`. It returns `{"fragment":"#studio=ssnn"}` in its result. Apply that fragment to the **Studio home page you already use**, keeping its path and room query (for example `/?room=rehearsal#studio=ssnn`). A musician opening it sees SSNN; the neural engine still requires its own Start action. A fragment is not a remote command: obtaining one does not navigate an already-paired browser. Back and Forward work for in-tab workspace navigation.
+
 ## Try a draft in the browser
 
 1. Run `npm ci` and `npm run dev` from the repository root. Open [the local studio](http://localhost:3000) and initialize audio.

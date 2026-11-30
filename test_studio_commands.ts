@@ -8,6 +8,25 @@ import { createStudioLiveClient } from './tools/studio-live-client';
 
 const fixture = { bass: 'expr:note(m("e1 e1 ~ g1 a1 ~ g1 ~")).s("aether_rock_bass").n("1 0 0 1").gain(0.52)', drums: 'expr:s("bd ~ sd ~")', melody: 'expr:note("e4")', voice: '', fx: '' };
 
+test('workspace links return only an allowlisted fragment, without touching the project', () => {
+    const project = createStudioProject(fixture);
+    const before = structuredClone(project);
+    const tool = STUDIO_TOOLS.find(({ id }) => id === 'studio_view_link');
+    assert.ok(tool && !tool.mutates && tool.surface === 'hub');
+    for (const view of ['hub', 'code', 'arrange', 'garden', 'dj', 'ssnn', 'voice']) {
+        const reply = dispatchStudioCommand(project, 'studio_view_link', { view });
+        assert.ok(reply.ok);
+        assert.deepEqual(reply.result, { fragment: `#studio=${view}` });
+        assert.equal(reply.project, project);
+    }
+    for (const input of [{}, { view: 'other' }, { view: '//other.test/dj' }, { view: 'dj&play=1' }, { view: 'dj', play: true }]) {
+        const reply = dispatchStudioCommand(project, 'studio_view_link', input);
+        assert.ok(!reply.ok && reply.error.code === 'invalid_input');
+        assert.equal(reply.project, project);
+    }
+    assert.deepEqual(project, before);
+});
+
 test('range Apply rechecks the selected bytes and rejects a stale or inconsistent snapshot without writes', () => {
     const p = createStudioProject(fixture), start = p.tracks.drums.lastIndexOf('sd');
     const args = { trackId: 'drums', baseRevision: 0, start, end: start + 2, expected: 'sd', replacement: 'hh' };
@@ -69,7 +88,7 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // Independent inventory of operation families visible in T01, including where local gestures,
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
-        hub: [['status', 'mixer', 'transport', 'metering', 'hosted_mixer'], ['audio_unlock', 'mixer_apply'], ['external_view']],
+        hub: [['status', 'mixer', 'transport', 'metering', 'hosted_mixer', 'view_link'], ['audio_unlock', 'mixer_apply'], ['external_view']],
         code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch', 'hosted_diagnostics'], ['browser_review', 'audition', 'provider_explanation'], []],
         arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer', 'structure', 'hosted'], ['apply', 'audition'], []],
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
@@ -105,6 +124,9 @@ test('all seven Studio surfaces classify their musical controls and reference re
         }
     }
     const exceptions = STUDIO_CAPABILITIES.flatMap(({ controls }) => controls).filter(({ status }) => status === 'documented_exception');
+    const link = STUDIO_CAPABILITIES.find(({ surface }) => surface === 'hub')?.controls.find(({ id }) => id === 'hub.view_link');
+    assert.ok(link?.status === 'covered');
+    assert.deepEqual(link.channels, ['portable_tool'], 'A portable link does not control a paired browser.');
     for (const [id, requirement] of [['hub.audio_unlock', 'user_gesture'], ['voice.microphone', 'microphone'], ['voice.tts', 'provider'], ['voice.export', 'export'], ['dj.record_export', 'export']]) {
         const row = exceptions.find((row) => row.id === id);
         assert.ok(row?.status === 'documented_exception');

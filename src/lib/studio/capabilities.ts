@@ -35,7 +35,8 @@ const inventory = {
             },
             exception('hub.audio_unlock', 'unlock browser audio and grant remote playback permission', 'user_gesture', 'The musician must unlock audio locally and grant perform explicitly when pairing.'),
             exception('hub.mixer_apply', 'review and apply mixer edits, including scale, in browser', 'user_gesture', 'The browser owner reviews changes before live mixer application or undo.'),
-            pending('hub.external_view', 'external view changes', 'No scoped command selects a Studio view.'),
+            covered('hub.view_link', 'give the musician a link to a Studio workspace', 'portable_tool'),
+            pending('hub.external_view', 'remote control of the open tab', 'A workspace link needs a local action; a paired client cannot switch the musician’s active view.'),
             covered('hub.metering', 'opted-in measured master and available stem peak/RMS in dBFS', 'local_pairing', 'hosted_pairing'),
             {
                 id: 'hub.hosted_mixer', label: 'hosted mixer read and proposals', status: 'covered' as const,
