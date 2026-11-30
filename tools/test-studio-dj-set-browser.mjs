@@ -1,15 +1,21 @@
 // Native browser QA for the embedded and standalone DJ workspace.
-// Node 22+: node tools/test-studio-dj-set-browser.mjs http://127.0.0.1:3000
+// Node 22+: node tools/test-studio-dj-set-browser.mjs http://127.0.0.1:3000 [--perform]
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { observeDjPerformance, runDjBrowserPerformance } from './dj-set-browser-performance.mjs';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3000');
 assert.ok(base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'DJ set QA is loopback only.');
+const flags = process.argv.slice(3);
+assert.ok(flags.length <= 1 && (!flags.length || flags[0] === '--perform'), 'Optional flag: --perform');
+const checkPerformance = flags.includes('--perform');
 const chrome = process.env.AETHER_QA_BROWSER ?? (process.platform === 'win32'
     ? ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(existsSync)
     : 'chromium');
@@ -203,6 +209,7 @@ try {
             window.qaDjSetDownload = blob.text().then(JSON.parse);
         };
     })()` });
+    if (checkPerformance) await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${observeDjPerformance.toString()})()` });
     await navigate('/');
     await click(text('nav[aria-label="Studio workspaces"] button', 'Code'), 'open desktop Code workspace');
     await delay(650);
@@ -290,6 +297,30 @@ try {
     assert.deepEqual(externalAudio, [], 'No external audio URLs should be attempted.');
     await assertIdle(quietStandalone, 'standalone explicit load');
     console.log('Standalone DJ set passed: strict portable plans, same-origin decode, explicit silent deck assignment and copied phrase settings.');
+    if (checkPerformance) {
+        const buildIdePlan = async ({ decks, transition }) => {
+            const cli = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./studio-cli.ts', import.meta.url)),
+                'call', 'dj_plan_set', '--input', '-'], { stdio: ['pipe', 'pipe', 'ignore'], signal: AbortSignal.timeout(12000), windowsHide: true });
+            const done = once(cli, 'close');
+            let stdout = '';
+            cli.stdout.setEncoding('utf8');
+            cli.stdout.on('data', chunk => { if (stdout.length <= 64000) stdout += chunk; });
+            cli.stdin.end(JSON.stringify({ decks, transition }));
+            const [code] = await done;
+            assert.equal(code, 0, 'The local IDE CLI should build the approved set plan without playing it.');
+            assert.ok(stdout.length <= 64000, 'Unexpected CLI plan response length.');
+            return JSON.parse(stdout);
+        };
+        const importPlan = async value => {
+            if (!await read(`Boolean((${disclosure})?.parentElement.open)`)) await click(disclosure, 'open portable DJ set import');
+            await replaceInput(editor, JSON.stringify(value), 'paste saved versioned IDE plan');
+            await activateStandaloneButton(preview, 'stage the saved local IDE plan');
+        };
+        const report = await runDjBrowserPerformance({ read, click, waitFor, button, visible, send, sourceText, audioStats, buildIdePlan, importPlan, load });
+        assert.deepEqual(externalAudio, [], 'Full set acceptance must not contact third-party media.');
+        assert.equal(modelCalls, 0, 'Full set acceptance must not call a model.');
+        console.log(JSON.stringify({ performance: report }));
+    }
 } finally {
     socket?.close();
     if (browser.exitCode === null && !browser.killed) {
