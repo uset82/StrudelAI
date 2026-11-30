@@ -15,17 +15,23 @@ assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio
 const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
 const joinedDj = process.argv[3] === '--joined-dj';
 const multiPatch = process.argv[3] === '--multi-patch';
+const rangeIde = process.argv[3]?.startsWith('--hosted-range=') ? process.argv[3].slice('--hosted-range='.length) : null;
+if (rangeIde !== null) {
+    assert.ok(['http', 'hosted-mcp'].includes(rangeIde), 'Choose direct HTTP or native hosted MCP.');
+    assert.equal(process.argv[2], app.origin, 'Use an exact origin, without credentials, path or query.');
+    assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
+}
 const viewLinks = process.argv[3] === '--view-links';
 const localTransportQa = process.env.AETHER_QA_PERFORM === 'local';
 const performQa = process.env.AETHER_QA_PERFORM === '1' || localTransportQa;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
-assert.ok([performQa, joinedTransport, joinedDj, multiPatch, viewLinks].filter(Boolean).length <= 1, 'Run each isolated scenario in a fresh browser.');
+assert.ok([performQa, joinedTransport, joinedDj, multiPatch, viewLinks, rangeIde].filter(Boolean).length <= 1, 'Run each isolated scenario in a fresh browser.');
 // No override means the browser and the IDE must use Studio's own Next.js route.
-const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
+const joinedRelay = rangeIde ? app.origin : process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
     assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
-} else if (!joinedDj && !multiPatch && !viewLinks) app.searchParams.set('audioQA', '1');
+} else if (!joinedDj && !multiPatch && !viewLinks && !rangeIde) app.searchParams.set('audioQA', '1');
 if (viewLinks) app.hash = '#studio=ssnn';
 if (performQa) assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/, 'Perform QA requires an exact same-origin loopback server.');
 app.searchParams.set('room', `audio-qa-${process.pid}`);
@@ -35,7 +41,7 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const networkIsolated = Boolean(joinedTransport || performQa || joinedDj || multiPatch || viewLinks);
+const networkIsolated = Boolean(joinedTransport || performQa || joinedDj || multiPatch || viewLinks || rangeIde);
 const output = networkIsolated ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
@@ -104,7 +110,7 @@ try {
             const { requestId, request, networkId } = message.params;
             const url = new URL(request.url);
             const modelRoute = /^\/api\/(?:agent|complete)(?:\/|$)/.test(url.pathname);
-            if (viewLinks && modelRoute) viewModelRequests++;
+            if ((viewLinks || rangeIde) && modelRoute) viewModelRequests++;
             const hostedRoute = /^\/api\/studio\/v1\//.test(url.pathname);
             const ownerSync = /^\/api\/studio\/v1\/owner\/[^/]+\/sync$/.test(url.pathname);
             const blocked = performQa && (performOffline || (performSyncBlocked && ownerSync));
@@ -217,13 +223,20 @@ try {
             };
         `,
     });
-    const viewChecks = viewLinks ? await import('./test-studio-view-browser.mjs') : null;
+    const viewChecks = (viewLinks || rangeIde) ? await import('./test-studio-view-browser.mjs') : null;
     if (viewChecks) await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${viewChecks.observeViewActivity.toString()})()` });
     await send('Page.navigate', { url: app.href });
     const input = 'document.querySelector(\'input[placeholder^="e.g."]\')';
     const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
     if (!viewChecks) await waitFor(() => evaluate(`Boolean(${input})`), 'studio prompt', 90000);
-    if (viewChecks) {
+    if (rangeIde) {
+        const { checkHostedRange } = await import('./test-studio-hosted-range-browser.mjs');
+        const report = await checkHostedRange({ transport: rangeIde, origin: app.origin, evaluate, click, send, waitFor });
+        assert.equal(viewModelRequests, 0);
+        assert.ok(['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'Pair, sync and disconnect must use the Studio origin.');
+        assert.deepEqual(await evaluate('window.qaViewActivity'), { contexts: 0, resumes: 0, bufferStarts: 0, mediaPlay: 0, mic: 0, neuralWorkers: 0 });
+        console.log(JSON.stringify({ ok: true, transport: rangeIde, ...report, silent: true, disconnect: 'confirmed' }));
+    } else if (viewChecks) {
         await viewChecks.checkViewLinks({ app, evaluate, click, send, waitFor });
         assert.equal(viewModelRequests, 0, 'Workspace navigation must not even attempt to invoke a provider.');
         console.log('Chromium view links: seven workspaces, same room, history and chat; navigation remained silent. Voice audition started only after an explicit click.');
