@@ -1,0 +1,12 @@
+{
+  "id": "dj.hosted.demo-phrase",
+  "version": 1,
+  "plan": {
+    "version": 1,
+    "decks": { "A": "dj-demo-extended", "B": "dj-demo-drama" },
+    "transition": { "from": "A", "bars": 8 }
+  },
+  "fixtureDownbeatSeconds": { "A": 0, "B": 0 },
+  "gate": "browser approval and local audio unlock",
+  "expectedTerminal": "completed"
+}

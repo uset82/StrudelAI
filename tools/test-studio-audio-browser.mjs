@@ -13,16 +13,17 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
 const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
+const joinedDj = process.argv[3] === '--joined-dj';
 const localTransportQa = process.env.AETHER_QA_PERFORM === 'local';
 const performQa = process.env.AETHER_QA_PERFORM === '1' || localTransportQa;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
-assert.ok(!performQa || !joinedTransport, 'Run hosted draft and perform acceptance separately.');
+assert.ok(Number(performQa) + Number(!!joinedTransport) + Number(joinedDj) <= 1, 'Run each hosted scenario in a fresh browser.');
 // No override means the browser and the IDE must use Studio's own Next.js route.
 const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
     assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
-} else app.searchParams.set('audioQA', '1');
+} else if (!joinedDj) app.searchParams.set('audioQA', '1');
 if (performQa) assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/, 'Perform QA requires an exact same-origin loopback server.');
 app.searchParams.set('room', `audio-qa-${process.pid}`);
 
@@ -31,7 +32,7 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const networkIsolated = Boolean(joinedTransport || performQa);
+const networkIsolated = Boolean(joinedTransport || performQa || joinedDj);
 const output = networkIsolated ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
@@ -215,7 +216,23 @@ try {
     const input = 'document.querySelector(\'input[placeholder^="e.g."]\')';
     const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
     await waitFor(() => evaluate(`Boolean(${input})`), 'studio prompt', 90000);
-    if (joinedTransport) {
+    if (joinedDj) {
+        const { runJoinedDjHttp } = await import('./studio-joined-dj.ts');
+        const report = await runJoinedDjHttp(app.origin, {
+            read: evaluate, click,
+            chat: async text => {
+                const selector = 'document.querySelector(\'input[aria-label="Chat command input"]\')';
+                await click(selector, AbortSignal.timeout(5000));
+                assert.equal(await evaluate(`(${selector}).value`), '');
+                await send('Input.insertText', { text });
+                await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await waitFor(() => evaluate(`(${selector}).value === ''`), 'local DJ chat acknowledgment', 5000);
+            },
+        });
+        await waitFor(() => ['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'same-origin DJ owner session cleanup', 5000);
+        console.log(JSON.stringify({ transport: 'http', ...report }));
+    } else if (joinedTransport) {
         const { runHostedBrowserAcceptance } = await import('./studio-joined-hosted-browser.ts');
         const report = await runHostedBrowserAcceptance({
             transport: joinedTransport, appOrigin: app.origin,

@@ -244,6 +244,27 @@ try {
     await assertIdle(quietStudio, 'explicitly load an entire set');
     console.log('Embedded DJ set passed: chat stages only, one failed asset leaves both decks unchanged, retry loads the exact pair silently.');
 
+    if (checkPerformance) {
+        const chatVerb = async (verb, reply) => {
+            await replaceInput(chat, '/dj ' + verb, 'enter local DJ command');
+            await pressEnter();
+            await waitFor('chat confirms ' + verb, () => read(`document.body.innerText.includes(${JSON.stringify(reply)})`));
+        };
+        await chatVerb('list', 'Bundled CC0 recordings');
+        await chatVerb('grids', 'downbeat not set');
+        for (const deck of ['A', 'B']) await chatVerb('grid ' + deck + ' 0', 'Deck ' + deck + ': first downbeat set by you');
+        await chatVerb('cue B', 'Deck B prepared at cue 1');
+        await chatVerb('play A', 'Play requested on Deck A');
+        await waitFor('leading deck plays from the local gesture', async () => (await audioStats()).realtimeBuffers > quietStudio.realtimeBuffers);
+        await chatVerb('preview', 'the next eight-bar phrase');
+        await chatVerb('perform', 'Fade scheduled on the audio clock.');
+        await chatVerb('stop', 'DJ decks stopped. No transition is armed.');
+        await waitFor('cancellation reaches chat', () => read(`document.body.innerText.includes('Transition cancelled. DJ decks stopped.')`));
+        await chatVerb('export', 'download the WAV, cue sheet and project');
+        assert.equal(modelCalls, 0, 'DJ choreography must stay local.');
+        console.log('Embedded chat passed: list, grids, cue B, play A, preview, perform, stop, cancellation notice and export handoff.');
+    }
+
     demoRequests = [];
     await navigate('/dj');
     await waitFor('hydrated standalone DJ workspace', async () => {

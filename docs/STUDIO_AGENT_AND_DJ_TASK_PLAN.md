@@ -54,7 +54,7 @@ T01 is first. After T02, the editor work and media-source work can proceed in pa
 
 **Beta browser check:** Chromium ran `hi → rock → change only the last bass bar` using local generation with no live model call and measured browser PCM. An invalid draft left playback intact. Applying changed only the bass and advanced the revision once; Undo restored all five track sources. The `dj-audio` harness recorded an approved eight-bar transition between the bundled decks; the cue sheet showed the fade lasted about 16 seconds. It exposed a bug where deduplication could drop the final fader position; both exact endpoints are now preserved and covered by a recording test. The stereo WAV contained signal at the start, middle and end of the fade, and a separate cue-only capture confirmed that the browser cue did not leak into the master. Subjective listening, physical headphone isolation, verified musical downbeats and hosted preview remain open.
 
-**Next:** verify durable hosted pairing on Neon and a Netlify preview, and finish per-client rate limiting (T05); implement hosted tool execution (T06); and expose live workspace controls through the registry (T07). Automatic phrase/downbeat recognition remains outside the current estimator. The current transition only schedules a fade for two already-playing file decks; remote proposals do not execute the rest of the set.
+**Next:** verify the shared per-client limiter and durable pairing on real Neon/Netlify, integrate the other agents’ released v1.2 commits and run the saved DJ scenario against that route. A reviewed, stopped follower can now enter at cue 1 on the next eight-bar phrase. The demo uses explicit grid markers; it does not claim to detect musical downbeats.
 
 ### T01 — Inventory every control and define coverage
 
@@ -122,6 +122,8 @@ Generate JSON Schema and OpenAPI from the registry. Use it for the built-in chat
 
 ### T07 — Wire every workspace through the registry
 
+**Round 5 browser:** Arrange can propose adding a source-free clip and editing lane name/gain/pan/mute/solo. Voice can prepare chorus, bitcrusher and ambience; SSNN adds seven bounded engine parameters without starting its runtime. Shared mixer snapshots sample existing stereo taps for master and available stem peak/RMS; unavailable taps are omitted. Browser-side hosted opt-ins and review paths are implemented. The inventory keeps hosted v1.2 rows pending until exercised with the integrated real server.
+
 The machine-readable `STUDIO_CAPABILITIES` inventory separates implemented channels, operations that require a local gesture/device/provider/export and genuine gaps with reasons. The hosted transport control is specifically marked as v1.1, `perform` scope and locally unlocked audio; it is not advertised as a portable tool.
 
 Migrate one surface at a time in the order Hub/mixer → Arrange → Garden → SSNN → Voice → DJ. For each, first extract the action from its React component, then point both the component and its tool handler at that action, then add the paired UI/command scenario from T01. Do not leave two writers or expose component internals as a public API. Add resource lifecycle tests for navigation, disconnection, stop, cancelled imports and abandoned previews. Report unsupported hardware or absent services as a capability result, not a successful no-op.
@@ -158,6 +160,8 @@ Give every source a stable asset ID, artist/title, provider and source page, pro
 
 ### T10 — Perform and export a real set from chat or an IDE
 
+**Round 5:** local chat and deck controls use the same versioned transition. Chromium recorded the bundled pair in order with an eight-bar overlap, a silent master during a separate cue-only recording and no restart after Stop. The project JSON records the reconstruction metadata separately from the WAV. The saved joined HTTP scenario and mock test are present; real v1.2 HTTP, MCP and musician sign-off remain separate gates. See the [test evidence and replay commands](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-5-dj-y-carriles-del-navegador).
+
 Support the command sequence: **list mixable tracks → load A/B → inspect grids → prepare B at cue 1 → preview an eight-bar transition → perform next phrase → stop and export**. Show the proposed bars and deck actions before performance. Queue the approved transition locally as one versioned schedule, never one tool call per beat. Manual fader/stop overrides automation immediately and the agent receives a cancellation event. Show which sources can be recorded before arming.
 
 Render a WAV from the master plus a cue sheet/attribution file listing assets and transition times. Project export saves reconstructible commands, cue/grid edits and asset references, not a folder of other people’s recordings. Never imply a local export authorizes public performance or publishing. Require a separate explicit action for any share/upload; publishing is outside v1.
@@ -165,6 +169,8 @@ Render a WAV from the master plus a cue sheet/attribution file listing assets an
 **Done when:** a tester performs the demo with mouse/keyboard, and a second tester repeats it from a saved IDE scenario. The output contains the correct tracks in order, a measurable overlap and no headphone cue; stopping mid-transition leaves no scheduled tail action that can restart playback.
 
 ### T11 — Deliver a test kit and gate release on evidence
+
+Use the native two-deck Chromium check and the saved IDE scenario in the round 5 handoff as independent tests: a native render, a simulated relay, and a real hosted execution are not interchangeable.
 
 Use the same scenario files across adapters. Every proposed `test run` result should include pass/fail/skipped, scenario and tool versions, actionable diagnostics and artifact references. A model without hearing can inspect timing and levels; those measurements do **not** replace listening for musical quality.
 
