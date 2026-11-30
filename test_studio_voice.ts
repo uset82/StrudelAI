@@ -4,6 +4,24 @@ import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/
 import { buildStudioVoicePreset, getVoiceSnapshot, listStudioVoicePresets, voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 import { voicePresets } from './src/lib/voice-synthesizer/presets';
 
+test('chorus, bitcrusher and a silent ambience selection go through the same revisioned Voice review', () => {
+    const project = createStudioProject();
+    const input = { presetId: 'neutral', baseRevision: 4, overrides: { chorus: 0.35, bitcrusher: 0.5 },
+        ambience: { type: 'rain', volume: 0.18 } };
+    const result = dispatchStudioCommand(project, 'voice_plan_preset', input);
+    assert.ok(result.ok);
+    assert.equal(result.project, project);
+    const preview = buildStudioVoicePreset(result.result.plan);
+    assert.ok(preview.ok);
+    assert.deepEqual(preview.plan.ambience, input.ambience);
+    assert.equal(preview.preset.effects.chorus, 0.35);
+    assert.equal(preview.preset.effects.bitcrusher, 0.5);
+    for (const bad of [
+        { ambience: { type: 'url', volume: 0.1 } }, { ambience: { type: 'rain', volume: 0.41 } },
+        { ambience: { type: 'rain', volume: 0.15, autoplay: true } }, { overrides: { chorus: -1 } }, { overrides: { bitcrusher: 1.01 } },
+    ]) assert.equal(buildStudioVoicePreset({ ...input, version: 1, ...bad }).ok, false);
+});
+
 test('Voice Lab lists its public presets and builds detached, ambience-free effect plans', () => {
     const project = createStudioProject({ voice: 'note("g4")' });
     const listed = dispatchStudioCommand(project, 'voice_list_presets', {});

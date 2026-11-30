@@ -12,7 +12,6 @@ import {
     createDefaultArrangement,
     flattenLanes,
     formatBarTime,
-    updateLaneInArrangement,
 } from '@/lib/arrangement/sessionSync';
 import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arrangement/commands';
 import {
@@ -30,7 +29,6 @@ const MARKER_ROW_HEIGHT = 32;
 const RULER_HEIGHT = 34;
 const MIXER_HEIGHT = 112;
 
-const CLIP_COLORS = ['#06b6d4', '#8b5cf6', '#f97316', '#10b981', '#f43f5e', '#6366f1', '#eab308', '#14b8a6'];
 
 const LANE_ICON: Record<Lane['type'], typeof Music> = {
     drums: Drum,
@@ -57,24 +55,6 @@ const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)
 
 type ClipAction = 'ai' | 'transform' | 'cut' | 'copy' | 'paste' | 'phase' | 'gain' | 'delete';
 
-function getDefaultPattern(type: Lane['type']): string {
-    switch (type) {
-        case 'drums':
-            return 'stack(note(m("c2*4")).s("square").decay(0.1).lpf(200), note(m("~ c3 ~ c3")).s("square").hpf(500).decay(0.08), note(m("c5*8")).s("pink").hpf(6000).decay(0.02).gain(0.4))';
-        case 'bass':
-            return 'note(m("c2 ~ g1 ~")).s("triangle").decay(0.15).sustain(0.2)';
-        case 'melody':
-            return 'note(m("c4 e4 g4 b4")).s("sawtooth").decay(0.2).slow(2)';
-        case 'voice':
-            return 'note(m("c4 ~ e4 ~")).s("sawtooth").vowel("a").decay(0.25).slow(2)';
-        case 'fx':
-            return 'note(m("<c5 g5> ~")).s("sine").room(0.6).slow(4)';
-        case 'audio':
-            return 'silence';
-        default:
-            return 'note(m("c4")).s("sine").decay(0.2)';
-    }
-}
 
 function barFromClientX(clientX: number, rect: DOMRect): number {
     const x = clientX - rect.left;
@@ -85,19 +65,6 @@ function clampGain(value: number) {
     return Math.max(0, Math.min(1.5, value));
 }
 
-function makeClip(lane: Lane, index: number, startBar: number): Clip {
-    return {
-        id: generateId(),
-        name: `${lane.name} ${index + 1}`,
-        pattern: getDefaultPattern(lane.type),
-        startBar,
-        lengthBars: 4,
-        color: CLIP_COLORS[index % CLIP_COLORS.length],
-        muted: false,
-        gain: 1,
-        phaseInverted: false,
-    };
-}
 
 function transformClipPattern(clip: Clip): Clip {
     const pattern = clip.pattern.trim();
@@ -327,9 +294,6 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
     const lanes = useMemo(() => flattenLanes(arrangement), [arrangement]);
     const selectedClip = useMemo(() => lanes.find((lane) => lane.clips.some((clip) => clip.id === selectedClipId))?.clips.find((clip) => clip.id === selectedClipId) ?? null, [lanes, selectedClipId]);
 
-    const updateLane = useCallback((laneId: string, updater: (lane: Lane) => Lane) => {
-        onUpdate(updateLaneInArrangement(arrangement, laneId, updater));
-    }, [arrangement, onUpdate]);
 
     const editArrangement = useCallback((command: ArrangementCommand) => {
         const reply = dispatchArrangementCommand(arrangement, command);
@@ -342,13 +306,11 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
         return true;
     }, [arrangement, onUpdate]);
 
-    const addClipAtBar = useCallback((laneId: string, bar: number) => {
-        updateLane(laneId, (lane) => {
-            const overlap = lane.clips.some((c) => bar >= c.startBar && bar < c.startBar + c.lengthBars);
-            if (overlap) return lane;
-            return { ...lane, clips: [...lane.clips, makeClip(lane, lane.clips.length, bar)] };
-        });
-    }, [updateLane]);
+    const addClipAtBar = useCallback((laneId: string, startBar: number) => {
+        const lane = lanes.find(item => item.id === laneId);
+        if (lane) editArrangement({ type: 'add_clip', laneId, clipId: generateId(), name: `${lane.name} ${lane.clips.length + 1}`,
+            startBar, lengthBars: Math.min(4, arrangement.totalBars - startBar) });
+    }, [lanes, editArrangement, arrangement.totalBars]);
 
     useEffect(() => {
         if (!arrangement.isPlaying) return;
@@ -693,7 +655,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
                                         </div>
                                         <button
                                             type="button"
-                                            onClick={() => updateLane(lane.id, (l) => ({ ...l, muted: !l.muted }))}
+                                            onClick={() => editArrangement({ type: 'edit_lane', laneId: lane.id, muted: !lane.muted })}
                                             className={`rounded px-1 text-[10px] font-bold ${lane.muted ? 'bg-rose-500/30 text-rose-200' : 'text-slate-500 hover:bg-white/10'}`}
                                             title="Mute"
                                         >
@@ -701,7 +663,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
                                         </button>
                                         <button
                                             type="button"
-                                            onClick={() => updateLane(lane.id, (l) => ({ ...l, solo: !l.solo }))}
+                                            onClick={() => editArrangement({ type: 'edit_lane', laneId: lane.id, solo: !lane.solo })}
                                             className={`rounded px-1 text-[10px] font-bold ${lane.solo ? 'bg-amber-400 text-black' : 'text-slate-500 hover:bg-white/10'}`}
                                             title="Solo"
                                         >
@@ -792,10 +754,7 @@ export const ArrangementView: React.FC<ArrangementViewProps> = ({
                                     min={0}
                                     max={100}
                                     value={Math.round(lane.volume * 100)}
-                                    onChange={(e) => updateLane(lane.id, (l) => ({
-                                        ...l,
-                                        volume: parseInt(e.target.value, 10) / 100,
-                                    }))}
+                                    onChange={e => editArrangement({ type: 'edit_lane', laneId: lane.id, volume: Number(e.target.value) / 100 })}
                                     className="h-16 w-8 cursor-pointer accent-cyan-400 [writing-mode:vertical-lr] rotate-180"
                                     aria-label={`${lane.name} volume`}
                                 />

@@ -37,6 +37,8 @@ export function VoicePresetDraftPanel({ presetId, revision, draft, notice, canUn
                     <details>
                         <summary className="w-fit cursor-pointer text-slate-400 focus-visible:outline-2 focus-visible:outline-blue-300">Review effect values</summary>
                         <p className="mt-1 font-mono">Band {draft.preset.effects.lowCut}–{draft.preset.effects.highCut} Hz · distortion {draft.preset.effects.distortion} · reverb {draft.preset.effects.reverb} · delay {draft.preset.effects.delay} · gain {draft.preset.effects.gain}</p>
+                        <p>Chorus {draft.preset.effects.chorus} · bitcrusher {draft.preset.effects.bitcrusher}
+                            {draft.plan.ambience && ` · ambience ${draft.plan.ambience.type} at ${Math.round(draft.plan.ambience.volume * 100)}% (local audition only)`}</p>
                     </details>
                 </div>
                 <button type="button" onClick={apply} className={`${button} border-blue-400/50 bg-blue-400/10`} disabled={stale}>Apply voice preset</button>

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SonicSessionState, TrackState } from './src/types/sonic';
+import { snapshotTapLevels } from './src/lib/audio/studioMixerLevels';
+import { StudioPairingBroker } from './src/lib/studio/pairing';
 import { createStudioProject, dispatchStudioCommand, STUDIO_CAPABILITIES, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { applyStudioMixerOperations, getMixerSnapshot, mixerPlanSchema, mixerSnapshotSchema, normalizeStudioScale, parseStudioScaleRequest, restoreStudioMixerSettings } from './src/lib/studio/mixerPlan';
 
@@ -25,6 +27,38 @@ const proposal = {
         { type: 'set_fx', trackId: 'bass', effect: 'distortion', value: 0.2 },
     ],
 } as const;
+
+test('a mixer snapshot measures both PCM channels and distinguishes measured silence from an absent tap', () => {
+    const tap = (pcm: number[], state = 'running') => ({
+        fftSize: pcm.length, context: { state }, getFloatTimeDomainData(data: Float32Array) { data.set(pcm); },
+    }) as unknown as AnalyserNode;
+    const noTaps = () => { throw new Error('stems are not sampled without an active master'); };
+    assert.equal(snapshotTapLevels(undefined, noTaps), undefined);
+    assert.equal(snapshotTapLevels([tap([0], 'suspended')], noTaps), undefined);
+    assert.equal(snapshotTapLevels([tap([NaN])], noTaps), undefined);
+    const stereo = [tap([0, 0.5, 0, -0.5]), tap([0, -0.5, 0, 0.5])];
+    const levels = snapshotTapLevels(stereo, track => track === 'bass' ? [tap([0, 0])] : undefined);
+    assert.ok(levels && Math.abs(levels.master.peakDbfs + 6.02) < 0.01 && Math.abs(levels.master.rmsDbfs + 9.03) < 0.01);
+    assert.deepEqual(levels.tracks, { bass: { peakDbfs: -120, rmsDbfs: -120 } });
+    const base = getMixerSnapshot(session(), 0)!;
+    assert.ok(mixerSnapshotSchema.safeParse({ ...base, levels }).success);
+    assert.ok(!mixerSnapshotSchema.safeParse({ ...base, levels: { ...levels, rawSamples: [1] } }).success);
+});
+
+test('publishing fresh levels preserves mixer revision and does not permit unrevisioned control edits', () => {
+    const broker = new StudioPairingBroker();
+    const mixer = getMixerSnapshot(session(), 4)!;
+    const project = createStudioProject({});
+    const snapshot = { tracks: project.tracks, revision: project.revision, mixer };
+    const { sessionId, ownerToken, code } = broker.consent({ scopes: ['read'], snapshot });
+    const client = broker.redeem({ code });
+    const levels = { master: { peakDbfs: -3, rmsDbfs: -6 } };
+    broker.sync(sessionId, ownerToken, { snapshot: { ...snapshot, mixer: { ...mixer, levels } } });
+    assert.deepEqual(broker.inspect(sessionId, client.token).mixer?.levels, levels);
+    assert.throws(() => broker.sync(sessionId, ownerToken, { snapshot: { ...snapshot, mixer: { ...mixer, bpm: 121, levels } } }), /revision/i);
+    broker.sync(sessionId, ownerToken, { snapshot });
+    assert.equal(broker.inspect(sessionId, client.token).mixer?.levels, undefined);
+});
 
 test('offline mixer planning only describes bounded operations for browser approval', () => {
     const project = createStudioProject({ drums: 's("bd sd")' });
@@ -109,6 +143,9 @@ test('the Hub advertises scale drafts and scoped hosted transport, but not remot
     assert.ok(!pending.includes('scale control'));
     assert.ok(!pending.includes('transport control'));
     assert.ok(pending.includes('external view changes'));
+    for (const control of ['hub.metering', 'arrange.clip_creation', 'arrange.lane_mixer', 'voice.more_effects', 'ssnn.engine_settings']) {
+        assert.equal(STUDIO_CAPABILITIES.flatMap(surface => [...surface.controls]).find(entry => entry.id === control)?.status, 'covered', control);
+    }
     assert.deepEqual(hub.controls.find(({ id }) => id === 'hub.transport'), {
         id: 'hub.transport', label: 'transport control', status: 'covered', channels: ['hosted_pairing'],
         requiredScope: 'perform', audioUnlocked: true, protocolVersion: '1.1',

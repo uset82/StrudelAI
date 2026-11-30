@@ -10,19 +10,21 @@ import { voicePresets } from '../lib/voice-synthesizer/presets';
 import { ttsAdapter } from '../lib/voice-synthesizer/ttsAdapter';
 import { checkVoiceSafety } from '../lib/voice-synthesizer/safety';
 import { voiceAmbienceManager } from '../lib/voice-synthesizer/ambience';
+import type { StudioVoiceAmbience } from '../lib/studio/voicePlan';
 import { decodeVoiceClip, renderProcessedAudio, renderVoiceBuffer, downloadBlob, VOICE_FILE_LIMIT, VOICE_SECONDS_LIMIT } from '../lib/voice-synthesizer/audioExport';
 
 type Props = {
     active: boolean;
     presetId: VoiceStyle;
     effects: VoiceEffectSettings;
+    preparedAmbience?: StudioVoiceAmbience;
     onChoosePreset: (id: VoiceStyle) => void;
     onChangeEffect: (param: keyof VoiceEffectSettings, value: number) => void;
     textSuggestion?: { text: string } | null;
     presetDrafts: React.ReactNode;
 };
 
-export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, onChoosePreset, onChangeEffect, textSuggestion, presetDrafts }: Props) {
+export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, preparedAmbience, onChoosePreset, onChangeEffect, textSuggestion, presetDrafts }: Props) {
     const [clips, setClips] = useState<VoiceClip[]>([]);
     const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
     const [text, setText] = useState('');
@@ -864,6 +866,12 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
                 {/* Column 3: Ambient layer environment selection */}
                 <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-4 col-span-1 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
                     <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Atmosphere Layer</h3>
+                    {preparedAmbience && <button type="button" className="rounded border border-white/15 p-2 text-xs" onClick={() => {
+                        voiceAmbienceManager.stop();
+                        if (preparedAmbience.type !== 'none') voiceAmbienceManager.start(preparedAmbience.type, preparedAmbience.volume);
+                        setAmbienceVol(preparedAmbience.volume);
+                        setActiveAmbience(preparedAmbience.type);
+                    }}>{preparedAmbience.type === 'none' ? 'Stop atmosphere' : `Audition prepared ${preparedAmbience.type} · ${Math.round(preparedAmbience.volume * 100)}%`}</button>}
                     
                     <div className="flex flex-col gap-4">
                         {/* Ambience Volume */}

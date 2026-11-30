@@ -36,6 +36,7 @@ export function SsnnPresetDraftPanel({ currentName, enabled, revision, draft, no
                     <details className="mt-0.5 text-slate-400">
                         <summary className="w-fit cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-300">Review sound settings</summary>
                         <p className="mt-1 font-mono">Morph {draft.preset.state.morph.toFixed(2)} · Randomness {draft.preset.state.bernoulli.toFixed(2)} · Decay {draft.preset.state.decay.toFixed(2)} · Wet/dry {draft.preset.state.wetDry.toFixed(2)}</p>
+                        <p className="font-mono">Tau {draft.preset.state.tau} · spectral shift {draft.preset.state.spectralShift} · timing jitter {draft.preset.state.qntRnd}% · resonance {draft.preset.state.reson} · modulation {draft.preset.state.modDepth} · comb feedback {draft.preset.state.cfGain} · delay feedback {draft.preset.state.decayFact}</p>
                         <ol className="mt-1 grid gap-0.5 font-mono sm:grid-cols-2">
                             {draft.preset.state.columns.map((column, index) => <li key={index}>Col {index + 1}: {column.activeEngine} · gain {column.gain.toFixed(2)} · pan {column.pan.toFixed(2)}{column.gainMod && ' · gain mod'}{column.pitchMod && ' · pitch mod'}</li>)}
                         </ol>

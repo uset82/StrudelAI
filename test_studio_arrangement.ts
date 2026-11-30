@@ -6,6 +6,33 @@ import { createDefaultArrangement, flattenLanes } from './src/lib/arrangement/se
 import { arrangementPlanSchema, arrangementSnapshotSchema, getArrangementSnapshot, previewArrangementPlan } from './src/lib/studio/arrangementPlan';
 
 const initial = () => ({ ...createDefaultArrangement(), isPlaying: true, currentBar: 6.25 });
+test('built-in clips and bounded lane changes preview the exact UI command without source or transport writes', () => {
+    const state = initial();
+    const plan = { version: 1, baseRevision: 3, command: { type: 'add_clip', clipId: 'answer', name: 'Answer', laneId: 'lane-bass', startBar: 0, lengthBars: 4 } };
+    const clip = previewArrangementPlan(state, 3, plan);
+    assert.ok(clip.ok);
+    assert.match(clip.summary, /Add built-in clip.*Answer/);
+    assert.deepEqual(clip.next, apply(state, { ...plan.command, type: 'add_clip' }).arrangement);
+    assert.match(lane(clip.next, 'lane-bass').clips[0].pattern, /triangle/);
+    assert.equal(lane(state, 'lane-bass').clips.length, 1, 'preview did not mutate timeline');
+    assert.equal(previewArrangementPlan(clip.next, 4, plan).ok, false);
+    assert.equal(previewArrangementPlan(state, 3, { ...plan, command: { ...plan.command, source: 's("bd")' } }).ok, false);
+    const command = { type: 'edit_lane' as const, laneId: 'lane-bass', name: 'Low end', volume: 0.6, pan: -0.2, muted: true, solo: true };
+    const edit = previewArrangementPlan(clip.next, 4, { ...plan, baseRevision: 4, command });
+    assert.ok(edit.ok);
+    assert.match(edit.summary, /volume.*0\.6/);
+    const changed = lane(edit.next, command.laneId);
+    assert.equal(changed.name, 'Low end');
+    assert.equal(changed.volume, 0.6);
+    assert.equal(changed.pan, -0.2);
+    assert.ok(changed.muted && changed.solo);
+    assert.deepEqual(edit.next, apply(clip.next, command).arrangement);
+    assert.equal(lane(clip.next, 'lane-fx'), lane(edit.next, 'lane-fx'));
+    assert.equal(edit.next.currentBar, state.currentBar);
+    for (const bad of [{ volume: 1.1 }, { pan: -2 }, { path: 'no' }]) {
+        assert.equal(previewArrangementPlan(state, 3, { ...plan, command: { ...command, ...bad } }).ok, false);
+    }
+});
 const lane = (arrangement: ArrangementState, id: string) => {
     const result = flattenLanes(arrangement).find((item) => item.id === id);
     assert.ok(result);

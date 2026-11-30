@@ -12,11 +12,18 @@ const column = z.strictObject({
 });
 const columns = z.array(column).length(4);
 const parameters = { morph: unit, bernoulli: unit, decay: unit, wetDry: unit, mgain: gain };
+// Only sound-shaping controls: neither a preset edit nor its preview can
+// select devices, turn on spectrum listening, or allocate an audio engine.
+const engineParameters = {
+    tau: z.number().min(0.5).max(10), spectralShift: z.number().int().min(0).max(10),
+    qntRnd: z.number().int().min(0).max(100), reson: z.number().min(0.01).max(1),
+    modDepth: unit, cfGain: z.number().min(0).max(2), decayFact: z.number().min(0.01).max(1),
+};
 
 export const ssnnPresetInputSchema = z.strictObject({
     presetId: factoryId,
     baseRevision: revision,
-    overrides: z.strictObject({ ...parameters, columns }).partial().optional(),
+    overrides: z.strictObject({ ...parameters, ...engineParameters, columns }).partial().optional(),
 });
 export const ssnnPresetPlanSchema = ssnnPresetInputSchema.extend({ version: z.literal(1) });
 export type StudioSsnnPresetPlan = z.infer<typeof ssnnPresetPlanSchema>;

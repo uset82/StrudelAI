@@ -69,12 +69,18 @@ export function previewArrangementPlan(arrangement: ArrangementState, revision: 
         const clipName = `“${clip?.name ?? result.clip.name}”`;
         const destination = nextLanes.find(({ id }) => id === result.laneId)?.name ?? result.laneId;
         const target = `${destination}, ${positions(result.clip.startBar, result.clip.lengthBars)}`;
-        if (command.type === 'set_clip_mute') summary = `${command.muted ? 'Mute' : 'Unmute'} ${clipName} on ${destination}.`;
+        if (command.type === 'add_clip') summary = `Add built-in clip ${clipName} to ${target}.`;
+        else if (command.type === 'set_clip_mute') summary = `${command.muted ? 'Mute' : 'Unmute'} ${clipName} on ${destination}.`;
         else if (command.type === 'duplicate_clip') summary = `Duplicate ${clipName} to ${target}.`;
         else if (command.type === 'move_clip' || command.type === 'resize_clip') {
             const origin = clip && previousLane ? `${previousLane.name}, ${positions(clip.startBar, clip.lengthBars)}` : 'its current position';
             summary = `${command.type === 'move_clip' ? 'Move' : 'Resize'} ${clipName}: ${origin} → ${target}.`;
         } else return { ok: false, message: 'That clip operation is not available in a proposal.' };
+    } else if (result.type === 'lane' && command.type === 'edit_lane') {
+        const before = lanes.find(l => l.id === result.laneId)!;
+        const next = nextLanes.find(l => l.id === result.laneId)!;
+        const changes = (['name', 'volume', 'pan', 'muted', 'solo'] as const).filter(k => next[k] !== before[k]);
+        summary = `Edit lane “${before.name}”: ${changes.map(k => `${k} ${before[k]} → ${next[k]}`).join(', ')}.`;
     } else if (result.type === 'deleted') {
         const previousMarker = arrangement.markers.find(({ id }) => id === result.id);
         summary = clip && previousLane ? `Delete “${clip.name}” from ${previousLane.name}, ${positions(clip.startBar, clip.lengthBars)}.`

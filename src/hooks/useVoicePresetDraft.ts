@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { DEFAULT_EFFECT_SETTINGS, type VoiceEffectSettings, type VoiceStyle } from '@/lib/voice-synthesizer/types';
-import { buildStudioVoicePreset, getVoiceSnapshot } from '@/lib/studio/voicePlan';
+import { buildStudioVoicePreset, getVoiceSnapshot, type StudioVoiceAmbience } from '@/lib/studio/voicePlan';
 import type { StudioPairedVoicePreset, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
 
-type Document = { presetId: VoiceStyle; effects: VoiceEffectSettings; revision: number };
+type Document = { presetId: VoiceStyle; effects: VoiceEffectSettings; revision: number; ambience?: StudioVoiceAmbience };
 type Draft = Extract<ReturnType<typeof buildStudioVoicePreset>, { ok: true }>;
 
 export function useVoicePresetDraft() {
@@ -15,10 +15,11 @@ export function useVoicePresetDraft() {
     const [undo, setUndo] = useState<Document | null>(null);
     const undoSlot = useRef(undo);
 
-    const update = useCallback((presetId: VoiceStyle, effects: VoiceEffectSettings) => {
+    const update = useCallback((presetId: VoiceStyle, effects: VoiceEffectSettings, ambience: StudioVoiceAmbience | undefined) => {
         const before = latest.current;
-        if (before.presetId === presetId && Object.keys(before.effects).every(key => before.effects[key as keyof VoiceEffectSettings] === effects[key as keyof VoiceEffectSettings])) return false;
-        const next = { presetId, effects, revision: before.revision + 1 };
+        if (before.presetId === presetId && before.ambience?.type === ambience?.type && before.ambience?.volume === ambience?.volume
+            && Object.keys(before.effects).every(key => before.effects[key as keyof VoiceEffectSettings] === effects[key as keyof VoiceEffectSettings])) return false;
+        const next = { presetId, effects, ambience, revision: before.revision + 1 };
         latest.current = next;
         setDocument(next);
         undoSlot.current = null;
@@ -28,7 +29,7 @@ export function useVoicePresetDraft() {
 
     const changeEffect = useCallback((key: keyof VoiceEffectSettings, value: number) => {
         const document = latest.current;
-        if (Number.isFinite(value)) update(document.presetId, { ...document.effects, [key]: value });
+        if (Number.isFinite(value)) update(document.presetId, { ...document.effects, [key]: value }, document.ambience);
     }, [update]);
 
     const replace = useCallback((draft: Draft | null) => { pending.current = draft; setDraft(draft); }, []);
@@ -67,7 +68,7 @@ export function useVoicePresetDraft() {
         if (!result.ok || result.plan.baseRevision !== before.revision) {
             setNotice('The voice settings changed. Prepare a fresh draft.'); return;
         }
-        if (update(result.preset.id, result.preset.effects)) { undoSlot.current = before; setUndo(before); }
+        if (update(result.preset.id, result.preset.effects, result.plan.ambience ?? before.ambience)) { undoSlot.current = before; setUndo(before); }
         replace(null);
         setNotice(`${result.preset.label} applied for the next processed preview or export. No audio started.`);
     }, [replace, update]);
@@ -75,12 +76,12 @@ export function useVoicePresetDraft() {
     const undoLast = useCallback(() => {
         const previous = undoSlot.current;
         if (!previous) return;
-        update(previous.presetId, previous.effects);
+        update(previous.presetId, previous.effects, previous.ambience);
         setNotice('Previous voice settings restored. No audio started.');
     }, [update]);
     const discard = useCallback(() => { replace(null); setNotice('Voice draft discarded.'); }, [replace]);
     const snapshot = useMemo(() => getVoiceSnapshot(document.presetId, document.effects, document.revision), [document]);
 
-    return { presetId: document.presetId, effects: document.effects, snapshot, stagePaired, changeEffect, stage,
+    return { presetId: document.presetId, effects: document.effects, ambience: document.ambience, snapshot, stagePaired, changeEffect, stage,
         controls: { presetId: document.presetId, revision: document.revision, draft, notice, canUndo: !!undo, stage, apply, discard, undoLast } };
 }

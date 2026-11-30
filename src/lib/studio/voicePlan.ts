@@ -16,8 +16,15 @@ const effectInputs = z.strictObject({
     gain: z.number().min(0).max(1.5),
 });
 const effectsSchema = effectInputs.refine(({ lowCut, highCut }) => lowCut < highCut, 'Low cut must be below high cut.');
+const ambience = z.strictObject({
+    type: z.enum(['none', 'rain', 'wind', 'thunder', 'cave', 'space_ambience', 'electronic_hum', 'relay_clicks',
+        'robotic_servo', 'glitch_particles', 'alarm', 'siren', 'fire', 'forest']),
+    volume: z.number().min(0).max(0.4),
+});
+export type StudioVoiceAmbience = z.infer<typeof ambience>;
 export const voicePresetInputSchema = z.strictObject({
-    presetId: voiceStyle, baseRevision: revision, overrides: effectInputs.partial().optional(),
+    presetId: voiceStyle, baseRevision: revision, ambience: ambience.optional(),
+    overrides: effectInputs.extend({ chorus: z.number().min(0).max(1), bitcrusher: z.number().min(0).max(1) }).partial().optional(),
 });
 export const voicePresetPlanSchema = voicePresetInputSchema.extend({ version: z.literal(1) });
 export type StudioVoicePresetPlan = z.infer<typeof voicePresetPlanSchema>;

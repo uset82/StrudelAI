@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ArrangementState, Clip, Lane } from '../../types/sonic';
 import { validateStrudelDraft, type StudioDraftDiagnostic } from '../studio/strudelDraft';
-import { flattenLanes } from './sessionSync';
+import { flattenLanes, updateLaneInArrangement } from './sessionSync';
 
 const id = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/);
 const name = z.string().trim().min(1).max(120);
@@ -11,7 +11,10 @@ const duration = bar.min(1);
 const op = <T extends string, Shape extends z.ZodRawShape>(type: T, shape: Shape) =>
     z.strictObject({ type: z.literal(type), ...shape });
 
-export const arrangementEditSchema = z.discriminatedUnion('type', [
+const addClipFields = { laneId: id, clipId: id, name, startBar: bar, lengthBars: duration };
+const otherEdits = [
+    op('edit_lane', { laneId: id, name: name.optional(), volume: z.number().min(0).max(1).optional(),
+        pan: z.number().min(-1).max(1).optional(), muted: z.boolean().optional(), solo: z.boolean().optional() }),
     op('move_clip', { clipId: id, startBar: bar, laneId: id.optional() }),
     op('resize_clip', { clipId: id, lengthBars: duration, startBar: bar.optional() }),
     op('duplicate_clip', { clipId: id, newClipId: id, startBar: bar.optional(), laneId: id.optional() }),
@@ -21,12 +24,14 @@ export const arrangementEditSchema = z.discriminatedUnion('type', [
     op('update_marker', { markerId: id, name: name.optional(), bar: bar.optional(), color: color.optional() }),
     op('delete_marker', { markerId: id }),
     op('set_loop', { startBar: bar, endBar: duration, enabled: z.boolean() }),
-]);
+] as const;
+// Paired proposals may add a built-in lane clip, never send arbitrary source.
+export const arrangementEditSchema = z.discriminatedUnion('type', [op('add_clip', addClipFields), ...otherEdits]);
 
 const commandSchema = z.discriminatedUnion('type', [
     op('read', {}),
-    op('add_clip', { laneId: id, clipId: id, name, source: z.string().max(4096), startBar: bar, lengthBars: duration }),
-    ...arrangementEditSchema.options,
+    op('add_clip', { ...addClipFields, source: z.string().max(4096).optional() }),
+    ...otherEdits,
 ]);
 
 /** All bar arguments are zero-based integers. Clip/loop end is exclusive. */
@@ -39,6 +44,7 @@ type ArrangementError = {
 type ArrangementResult =
     | { type: 'arrangement'; snapshot: ArrangementState }
     | { type: 'clip'; laneId: string; clip: Clip }
+    | { type: 'lane'; laneId: string }
     | { type: 'marker'; markerId: string }
     | { type: 'deleted'; id: string }
     | { type: 'loop'; startBar: number; endBar: number; enabled: boolean };
@@ -81,6 +87,16 @@ function validatePlacement(totalBars: number, lane: Lane, clip: Clip, ignoresSou
 function sortedClips(clips: Clip[]) {
     return clips.sort((a, b) => a.startBar - b.startBar);
 }
+
+const defaultPatterns: Record<Lane['type'], string> = {
+    drums: 'stack(note(m("c2*4")).s("square").decay(0.1).lpf(200), note(m("~ c3 ~ c3")).s("square").hpf(500).decay(0.08), note(m("c5*8")).s("pink").hpf(6000).decay(0.02).gain(0.4))',
+    bass: 'note(m("c2 ~ g1 ~")).s("triangle").decay(0.15).sustain(0.2)',
+    melody: 'note(m("c4 e4 g4 b4")).s("sawtooth").decay(0.2).slow(2)',
+    voice: 'note(m("c4 ~ e4 ~")).s("sawtooth").vowel("a").decay(0.25).slow(2)',
+    fx: 'note(m("<c5 g5> ~")).s("sine").room(0.6).slow(4)',
+    audio: 'silence',
+    synth: 'note(m("c4")).s("sine").decay(0.2)',
+};
 
 /**
  * Validate input and update an immutable arrangement. No audio, file, network
@@ -143,11 +159,21 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     const saveClip = (replacements: ReadonlyMap<string, Clip[]>, laneId: string, clip: Clip) =>
         succeed(replaceLaneClips(arrangement, replacements), { type: 'clip', laneId, clip: { ...clip } });
 
+    if (command.type === 'edit_lane') {
+        const { laneId, name, volume, pan, muted, solo } = command;
+        const lane = lookupLane(laneId);
+        if (!lane) return fail({ code: 'not_found', message: 'The lane no longer exists.' });
+        const next = { ...lane, name: name ?? lane.name, volume: volume ?? lane.volume, pan: pan ?? lane.pan,
+            muted: muted ?? lane.muted, solo: solo ?? lane.solo };
+        const changed = (['name', 'volume', 'pan', 'muted', 'solo'] as const).some(k => next[k] !== lane[k]);
+        return succeed(changed ? updateLaneInArrangement(arrangement, laneId, () => next) : arrangement, { type: 'lane', laneId });
+    }
+
     if (command.type === 'add_clip') {
         const lane = lookupLane(command.laneId);
         if (!lane) return fail({ code: 'not_found', message: 'The destination lane no longer exists.' });
         if (lookupSource(command.clipId)) return fail({ code: 'id_conflict', message: 'That clip ID is already in use.' });
-        const validation = validateStrudelDraft(command.source);
+        const validation = command.source === undefined ? { ok: true as const, code: defaultPatterns[lane.type] } : validateStrudelDraft(command.source);
         if (!validation.ok) return fail({
             code: 'invalid_source',
             message: 'Enter a supported Strudel pattern for the clip.',

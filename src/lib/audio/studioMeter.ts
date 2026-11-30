@@ -1,6 +1,6 @@
 import * as superdough from 'superdough';
 import type { InstrumentType } from '@/types/sonic';
-import { measurePcmLevel } from './pcmMeasurement';
+import { sampleMeterTaps, snapshotTapLevels } from './studioMixerLevels';
 
 export const STUDIO_ORBITS: Record<InstrumentType, number> = {
     drums: 11,
@@ -18,7 +18,6 @@ type StudioOutputAdapter = {
 const outputAdapter: StudioOutputAdapter = superdough;
 const stereoTaps = new WeakMap<AnalyserNode, readonly [AnalyserNode, AnalyserNode]>();
 const outputTaps = new WeakMap<GainNode, AnalyserNode>();
-const levelBuffers = new WeakMap<AnalyserNode, Float32Array<ArrayBuffer>>();
 
 export function getStudioMasterOutput() {
     if (typeof window === 'undefined') return null;
@@ -68,14 +67,14 @@ export function getMeterChannels(analyser: AnalyserNode): readonly AnalyserNode[
 export function readStudioStemLevel(track: InstrumentType) {
     const source = getStudioStemOutput(track);
     if (!source || source.context.state !== 'running') return null;
-    const channels = getMeterChannels(getOutputAnalyser(source)).map((analyser) => {
-        let buffer = levelBuffers.get(analyser);
-        if (!buffer) {
-            buffer = new Float32Array(analyser.fftSize);
-            levelBuffers.set(analyser, buffer);
-        }
-        analyser.getFloatTimeDomainData(buffer);
-        return buffer;
+    return sampleMeterTaps(getMeterChannels(getOutputAnalyser(source))) ?? null;
+}
+
+/** Deferred snapshot read of the live master and any already-attached post-effects stems. */
+export function readStudioMixerLevels(master: AnalyserNode | null) {
+    return snapshotTapLevels(master ? stereoTaps.get(master) : undefined, track => {
+        const source = getStudioStemOutput(track);
+        const tap = source && outputTaps.get(source);
+        return tap ? stereoTaps.get(tap) : undefined;
     });
-    return measurePcmLevel(channels);
 }

@@ -34,11 +34,18 @@ const trackSnapshot = z.strictObject({
     // live setting; plans can only propose a gain between 0 and 1.
     gain: z.number().min(0).max(1.5), muted: z.boolean(), solo: z.boolean(), fx: fxSchema,
 });
+const dbfs = z.number().min(-120); // post-effects float PCM can legitimately exceed 0 dBFS
+const level = z.strictObject({ peakDbfs: dbfs, rmsDbfs: dbfs });
+const mixerLevelsSchema = z.strictObject({
+    master: level,
+    tracks: z.strictObject({ drums: level.optional(), bass: level.optional(), melody: level.optional(), voice: level.optional(), fx: level.optional() }).optional(),
+});
 export const mixerSnapshotSchema = z.strictObject({
     revision, bpm,
     // Older local clients did not send scale; a legacy atonal project may use N/A.
     scale: z.union([studioScaleSchema, z.literal('N/A')]).optional(),
     tracks: z.strictObject({ drums: trackSnapshot, bass: trackSnapshot, melody: trackSnapshot, voice: trackSnapshot, fx: trackSnapshot }),
+    levels: mixerLevelsSchema.optional(),
 });
 export type StudioMixerSnapshot = z.infer<typeof mixerSnapshotSchema>;
 

@@ -6,6 +6,18 @@ import { sanitizeIncomingSsnnConfig } from './src/lib/ssnn/safeConfig';
 import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { buildStudioSsnnPreset, getSsnnSnapshot, listStudioSsnnPresets, ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
 
+test('seven engine sound parameters travel in a reviewed preset without enabling SSNN or its listener', () => {
+    const overrides = { tau: 2, spectralShift: 3, qntRnd: 15, reson: 0.8, modDepth: 0.4, cfGain: 0.45, decayFact: 0.7 };
+    const raw = { version: 1, presetId: 1, baseRevision: 0, overrides };
+    const result = buildStudioSsnnPreset(raw);
+    assert.ok(result.ok);
+    assert.equal(result.preset.state.isEnabled, false);
+    assert.equal(result.preset.state.specListen, false);
+    for (const k of Object.keys(overrides) as (keyof typeof overrides)[]) assert.equal(result.preset.state[k], overrides[k]);
+    for (const bad of [{ tau: 0 }, { spectralShift: 1.5 }, { qntRnd: 101 }, { reson: 5 }, { modDepth: -1 }, { cfGain: 3 }, { decayFact: 1.01 }])
+        assert.equal(buildStudioSsnnPreset({ ...raw, overrides: bad }).ok, false);
+});
+
 test('SSNN factory listing and planning are detached and cannot modify track state or switch on audio', () => {
     const project = createStudioProject({ bass: 'note("e2")' });
     const listed = dispatchStudioCommand(project, 'ssnn_list_presets', {});

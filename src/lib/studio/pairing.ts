@@ -123,7 +123,11 @@ function snapshotFingerprints(snapshot: PairingSnapshot) {
     const result: PairingSession['seenSnapshots'] = {};
     for (const lane of SNAPSHOT_LANES) {
         const value = snapshot[lane];
-        if (value) result[lane] = { revision: value.revision, digest: hash(JSON.stringify(value)).toString('hex') };
+        if (value) {
+            // PCM moves while controls are unchanged; only control state is revisioned.
+            const controls = lane === 'mixer' ? { ...value, levels: undefined } : value;
+            result[lane] = { revision: value.revision, digest: hash(JSON.stringify(controls)).toString('hex') };
+        }
     }
     return result;
 }
