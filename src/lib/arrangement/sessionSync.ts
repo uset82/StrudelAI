@@ -28,6 +28,11 @@ const DAW_TRACK_PRESETS: Array<Omit<Lane, 'id' | 'clips'>> = [
     { name: 'Reverb', type: 'fx', synthType: 'sine', volume: 0.55, pan: 0, muted: false, solo: false, color: '#14b8a6' },
 ];
 
+/** Start a new lane with the same instrument and mix settings as its DAW preset. */
+export function getArrangementLanePreset(type: Lane['type']) {
+    return { ...DAW_TRACK_PRESETS.find((preset) => preset.type === type)! };
+}
+
 function stripExpr(pattern: string): string {
     const trimmed = pattern.trim();
     return trimmed.startsWith('expr:') ? trimmed.slice(5) : trimmed;

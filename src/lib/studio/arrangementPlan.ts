@@ -44,7 +44,7 @@ export function getArrangementSnapshot(arrangement: ArrangementState, version: n
     return snapshot.success ? snapshot.data : undefined;
 }
 
-type Preview = { ok: true; plan: StudioArrangementPlan; next: ArrangementState; summary: string }
+type Preview = { ok: true; plan: StudioArrangementPlan; next: ArrangementState; summary: string; sourceChange?: { before: string; after: string } }
     | { ok: false; message: string };
 
 /** Re-run on Apply, with the current revision; the UI never accepts a supplied result state. */
@@ -72,6 +72,10 @@ export function previewArrangementPlan(arrangement: ArrangementState, revision: 
         if (command.type === 'add_clip') summary = `Add built-in clip ${clipName} to ${target}.`;
         else if (command.type === 'set_clip_mute') summary = `${command.muted ? 'Mute' : 'Unmute'} ${clipName} on ${destination}.`;
         else if (command.type === 'duplicate_clip') summary = `Duplicate ${clipName} to ${target}.`;
+        else if (command.type === 'transform_clip_source' && clip) {
+            summary = `Play the pattern in ${clipName} at ${command.operation === 'half_time' ? 'half' : 'double'} time on ${target}. Its timeline position and length stay the same.`;
+            return { ok: true, plan, next: edit.arrangement, summary, sourceChange: { before: clip.pattern, after: result.clip.pattern } };
+        }
         else if (command.type === 'move_clip' || command.type === 'resize_clip') {
             const origin = clip && previousLane ? `${previousLane.name}, ${positions(clip.startBar, clip.lengthBars)}` : 'its current position';
             summary = `${command.type === 'move_clip' ? 'Move' : 'Resize'} ${clipName}: ${origin} → ${target}.`;
@@ -81,6 +85,13 @@ export function previewArrangementPlan(arrangement: ArrangementState, revision: 
         const next = nextLanes.find(l => l.id === result.laneId)!;
         const changes = (['name', 'volume', 'pan', 'muted', 'solo'] as const).filter(k => next[k] !== before[k]);
         summary = `Edit lane “${before.name}”: ${changes.map(k => `${k} ${before[k]} → ${next[k]}`).join(', ')}.`;
+    } else if (result.type === 'lane' && (command.type === 'add_lane' || command.type === 'reorder_lane')) {
+        const group = edit.arrangement.groups.find(({ lanes }) => lanes.some(({ id }) => id === result.laneId))!;
+        const position = group.lanes.findIndex(({ id }) => id === result.laneId);
+        const lane = group.lanes[position];
+        const location = group.lanes[position + 1] ? `before “${group.lanes[position + 1].name}”` : 'at the end';
+        summary = command.type === 'add_lane' ? `Add an empty ${lane.type} lane “${lane.name}” ${location} in “${group.name}”.`
+            : `Move lane “${lane.name}” to position ${position + 1} in “${group.name}” (${location}). Its clips move with it.`;
     } else if (result.type === 'deleted') {
         const previousMarker = arrangement.markers.find(({ id }) => id === result.id);
         summary = clip && previousLane ? `Delete “${clip.name}” from ${previousLane.name}, ${positions(clip.startBar, clip.lengthBars)}.`

@@ -65,7 +65,7 @@ const inventory = {
             exception('arrange.audition', 'audition or seek in the arrangement', 'user_gesture', 'The live timeline has its own transport; the hosted Hub transport does not control it.'),
             covered('arrange.clip_creation', 'add a clip with the lane’s built-in source', 'portable_tool', 'local_pairing'),
             covered('arrange.lane_mixer', 'edit lane name, gain, pan, mute and solo', 'portable_tool', 'local_pairing'),
-            pending('arrange.structure', 'create/reorder lanes and transform arbitrary clip sources', 'These edits need a scoped structural/source operation and project revision checks.'),
+            covered('arrange.structure', 'propose an empty lane, change lane order, or halve/double a supported clip pattern’s tempo', 'portable_tool', 'local_pairing'),
             pending('arrange.hosted', 'hosted timeline inspection and proposals', 'Browser sharing and review are wired; waiting for the real v1.2 relay acceptance.'),
         ],
     },

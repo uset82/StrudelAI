@@ -4,7 +4,7 @@ import type { StudioPairedArrangementDraft, StudioPairingAck } from '@/lib/studi
 import type { ArrangementState } from '@/types/sonic';
 
 type Timeline = { arrangement: ArrangementState; revision: number };
-type Draft = { plan: StudioArrangementPlan; summary: string };
+type Draft = { plan: StudioArrangementPlan; summary: string; sourceChange?: { before: string; after: string } };
 
 function sameTimeline(a: ArrangementState, b: ArrangementState) {
     return a.groups === b.groups && a.markers === b.markers && a.bpm === b.bpm && a.scale === b.scale
@@ -46,7 +46,7 @@ export function useArrangementDraft(createArrangement: () => ArrangementState) {
         const review = previewArrangementPlan(arrangement, revision, raw);
         if (!review.ok) return review;
         if (pending.current?.plan.baseRevision === revision) return { ok: false as const, message: 'Apply or discard the open arrangement draft first.' };
-        replaceDraft({ plan: review.plan, summary: review.summary });
+        replaceDraft({ plan: review.plan, summary: review.summary, sourceChange: review.sourceChange });
         setFeedback('Draft ready for review. The timeline and playback are unchanged.');
         return { ok: true as const };
     }, [replaceDraft]);
