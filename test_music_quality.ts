@@ -613,16 +613,101 @@ const hardRockPipeline = buildLocalMusicAgentPipeline({
     enableOpenRouter: false,
 });
 assert.equal(hardRockPipeline.validation.valid, true, JSON.stringify(hardRockPipeline.validation.issues));
+const hardRockDistort = numericMethodValues(hardRockPipeline.tracks.melody || '', 'distort');
+assert.ok(hardRockDistort.length > 0 && hardRockDistort.some((value) => value > 0), 'local hard rock should apply controlled guitar overdrive');
 assert.ok(
-    numericMethodValues(hardRockPipeline.tracks.melody || '', 'distort').every((value) => value <= 0.18),
+    hardRockDistort.every((value) => value <= 0.18),
     'local hard rock should keep guitar distortion controlled',
 );
 assert.match(hardRockPipeline.tracks.melody || '', /e2|b2|g2|d3|a2|e3/i, 'local hard rock should stay tuned to E-minor root/fifth riff notes');
+assert.ok(
+    Math.max(...numericMethodValues(hardRockPipeline.tracks.drums || '', 'gain')) >
+        Math.max(...numericMethodValues(localRockPipeline.tracks.drums || '', 'gain')),
+    'hard rock should have a stronger backbeat than plain rock',
+);
+for (const role of ['drums', 'bass', 'melody'] as const) {
+    assert.equal(validateStrudelDraft(hardRockPipeline.tracks[role] || '').ok, true, `hard rock ${role} must pass Studio draft validation`);
+}
+
+const guitarRiffPipeline = buildLocalMusicAgentPipeline({ prompt: 'make a guitar riff', enableOpenRouter: false });
+assert.equal(guitarRiffPipeline.brief.genre, 'rock');
+assert.equal(guitarRiffPipeline.validation.valid, true, JSON.stringify(guitarRiffPipeline.validation.issues));
+assert.notEqual(guitarRiffPipeline.tracks.melody, localRockPipeline.tracks.melody, 'guitar riff prompt should produce a distinct riff-focused hook');
+assert.notEqual(guitarRiffPipeline.tracks.melody, hardRockPipeline.tracks.melody, 'guitar riff prompt should be distinct from hard rock');
+assert.ok(
+    Math.max(...numericMethodValues(guitarRiffPipeline.tracks.melody || '', 'gain')) >
+        Math.max(...numericMethodValues(guitarRiffPipeline.tracks.bass || '', 'gain')),
+    'guitar riff prompt should foreground the guitar riff above the pocket bass',
+);
+for (const role of ['drums', 'bass', 'melody'] as const) {
+    assert.equal(validateStrudelDraft(guitarRiffPipeline.tracks[role] || '').ok, true, `guitar riff ${role} must pass Studio draft validation`);
+}
 
 const localFunkPipeline = buildLocalMusicAgentPipeline({ prompt: 'funky groove', enableOpenRouter: false });
 assert.equal(localFunkPipeline.brief.genre, 'funk');
 assert.equal(localFunkPipeline.validation.valid, true, JSON.stringify(localFunkPipeline.validation.issues));
 assert.match(localFunkPipeline.tracks.bass || '', /~/, 'funk bass should include syncopated rests');
+assert.match(localFunkPipeline.tracks.bass || '', /lpenv\(/, 'funk bass should use an envelope filter for slap/pluck snap');
+assert.match(localFunkPipeline.tracks.melody || '', /^stack\(/, 'funk melody should stack simultaneous clipped chord voices, not single-note cycle alternation');
+for (const role of ['drums', 'bass', 'melody'] as const) {
+    assert.equal(validateStrudelDraft(localFunkPipeline.tracks[role] || '').ok, true, `funk ${role} must pass Studio draft validation`);
+}
+
+const localAmbientPipeline = buildLocalMusicAgentPipeline({ prompt: 'calm ambient music', enableOpenRouter: false });
+assert.equal(localAmbientPipeline.brief.genre, 'ambient');
+assert.equal(localAmbientPipeline.validation.valid, true, JSON.stringify(localAmbientPipeline.validation.issues));
+assert.equal(localAmbientPipeline.tracks.drums, null, 'calm ambient music must not force drums');
+assert.match(localAmbientPipeline.tracks.melody || '', /^stack\(/, 'calm ambient music should layer slow evolving chord pads');
+assert.ok(numericMethodValues(localAmbientPipeline.tracks.melody || '', 'att').every((v) => v >= 0.5), 'ambient pads should have slow swell attack');
+for (const role of ['bass', 'melody', 'fx'] as const) {
+    assert.equal(validateStrudelDraft(localAmbientPipeline.tracks[role] || '').ok, true, `ambient ${role} must pass Studio draft validation`);
+}
+
+const funkStateForAmbientTransition: SonicSessionState = {
+    bpm: localFunkPipeline.bpm,
+    scale: 'C minor',
+    isPlaying: true,
+    tracks: {
+        drums: makeTrack('drums', `expr:${localFunkPipeline.tracks.drums}`),
+        bass: makeTrack('bass', `expr:${localFunkPipeline.tracks.bass}`),
+        melody: makeTrack('melody', `expr:${localFunkPipeline.tracks.melody}`),
+        voice: makeTrack('voice', ''),
+        fx: makeTrack('fx', ''),
+    },
+};
+const ambientAfterFunkContext = buildMusicContext({ currentState: funkStateForAmbientTransition });
+const ambientAfterFunkIntent = routeMusicIntent('calm ambient music', ambientAfterFunkContext);
+const ambientAfterFunkPipeline = buildLocalMusicAgentPipeline({
+    prompt: 'calm ambient music',
+    context: ambientAfterFunkContext,
+    intent: ambientAfterFunkIntent,
+    enableOpenRouter: false,
+});
+assert.equal(ambientAfterFunkPipeline.validation.valid, true, JSON.stringify(ambientAfterFunkPipeline.validation.issues));
+assert.equal(ambientAfterFunkPipeline.tracks.drums, 'silence', 'switching from an active drum groove to calm ambient music must explicitly silence prior drums');
+const ambientStateAfterFunk = applyTrackMapToState({
+    type: 'update_tracks',
+    bpm: ambientAfterFunkPipeline.bpm,
+    tracks: ambientAfterFunkPipeline.tracks,
+    thought: ambientAfterFunkPipeline.thought,
+}, funkStateForAmbientTransition);
+assert.equal(ambientStateAfterFunk.tracks.drums.pattern, 'expr:silence', 'applyTrackMapToState must silence drums when switching to ambient');
+assert.doesNotMatch(buildStrudelCode(ambientStateAfterFunk), /RolandTR808_bd|RolandTR909_sd/i, 'displayed ambient code after funk must not retain stale drums');
+
+for (const dnbPrompt of ['drum and bass', 'play drum and bass']) {
+    const dnbPipeline = buildLocalMusicAgentPipeline({ prompt: dnbPrompt, enableOpenRouter: false });
+    assert.equal(dnbPipeline.brief.genre, 'dnb');
+    assert.equal(dnbPipeline.bpm, 174);
+    assert.equal(dnbPipeline.validation.valid, true, `${dnbPrompt}: ${JSON.stringify(dnbPipeline.validation.issues)}`);
+    assert.equal(dnbPipeline.source, 'local_pipeline', `${dnbPrompt} must not fall back due to invalid step counts`);
+    for (const role of ['drums', 'bass', 'melody'] as const) {
+        assert.equal(validateStrudelDraft(dnbPipeline.tracks[role] || '').ok, true, `${dnbPrompt} ${role} must pass Studio draft validation`);
+    }
+}
+
+for (const negId of ['negative-015', 'negative-016', 'negative-017', 'negative-018', 'negative-019', 'negative-020']) {
+    assert.ok(negativeCorpus.negativeExamples.some((ex) => ex.id === negId), `listening audit ${negId} must be recorded`);
+}
 // Regression root causes covered here:
 // weak deterministic templates, incomplete genre-trait validation, under-specified
 // artist/concept interpretation, and generic fallback code reaching the workspace.

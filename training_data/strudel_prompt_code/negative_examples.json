@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-30.1",
+  "version": "2026-11-30.2",
   "negativeExamples": [
     {
       "id": "negative-001",
@@ -98,6 +98,48 @@
       "badOutputSummary": "Single-bar dark techno loop repeated identically for 8 bars (LRA 0.4 LU) with triangle melody buried at gain(0.16) and pink-noise FX hitting identically on beat 4 of every single bar.",
       "rejectionReason": "Zero bar-to-bar harmonic or drum movement made an otherwise clean groove sound mechanical, the buried triangle melody did not register in listening QA, and every-bar beat-4 pink noise became predictable.",
       "fixTarget": "Add 2-bar C-minor bass progression and call-and-response filtered dark synth melody, 4-bar snare/hat turnarounds, and a 2-bar filtered pink-noise sweep."
+    },
+    {
+      "id": "negative-015",
+      "prompt": "hard rock",
+      "badOutputSummary": "Produced the exact same clean guitar riff (zero .distort()) and drum gains (0.7 / 0.68) as plain 'play some rock', or earlier OpenRouter output pushed guitar distortion to 0.2+.",
+      "rejectionReason": "Hard rock lacked both a stronger backbeat and controlled overdrive (<= 0.18), sounding indistinguishable from soft/clean rock or overly fizzy when over-distorted.",
+      "fixTarget": "Add punchier 140 BPM backbeat (0.76/0.75), driving E-minor bass, and cabinet-filtered root/fifth guitar riff with controlled distortion (0.16 / 0.12 <= 0.18)."
+    },
+    {
+      "id": "negative-016",
+      "prompt": "make a guitar riff",
+      "badOutputSummary": "Generated the exact same full-volume drum/bass arrangement and identical riff string as 'hard rock'.",
+      "rejectionReason": "A riff-focused request did not foreground the electric guitar riff or give it a distinct root/fifth hook contour.",
+      "fixTarget": "Foreground a distinct E-minor root/fifth electric guitar hook with light crunch (0.1) above a stepped-back pocket rhythm section."
+    },
+    {
+      "id": "negative-017",
+      "prompt": "funky groove",
+      "badOutputSummary": "Used <eb4 g4> cycle alternation on melody (playing single monophonic square beeps instead of chords) and 1-bar drum/triangle-bass loops repeated 8x verbatim.",
+      "rejectionReason": "Cycle-alternated single notes are not clipped funk chord stabs, and static 1-bar drums/triangle bass lacked ghost-note pocket and slap-envelope snap.",
+      "fixTarget": "Stack simultaneous 3-voice clipped chord stabs, add 2-bar syncopated envelope-filtered funk bass, and add ghost-snare + offbeat open-hat 4-bar drum phrasing."
+    },
+    {
+      "id": "negative-018",
+      "prompt": "calm ambient music",
+      "badOutputSummary": "Left melody null, played short 40ms-attack sine blips on bass with long silent gaps, and alternated single sine notes on fx.",
+      "rejectionReason": "Lacked slow-swelling harmonic pads, leaving the mix sparse and disjointed instead of calm, continuous ambient space.",
+      "fixTarget": "Keep drums null, add slow-attack 3-voice evolving chord pads on melody, warm slow-swelling sub foundation on bass, and spacious shimmer + soft air wash on fx."
+    },
+    {
+      "id": "negative-019",
+      "prompt": "drum and bass",
+      "badOutputSummary": "Even-seed branch used a 7-step kick pattern ('RolandTR909_bd ~ ~ RolandTR909_bd ~ RolandTR909_bd ~') failing step-count validation, and odd-seed branch repeated 1-bar drums/bass verbatim for 8 bars with high resonance(7) whistle.",
+      "rejectionReason": "Non-standard 7-step kick broke cycle alignment, resonance(7) produced an acid whistle, and static 1-bar repetition lacked two-step turnaround movement.",
+      "fixTarget": "Use valid 8-step broken two-step drums with 4-bar breakbeat snare/hat turnarounds and a smooth 2-bar rolling Reese sawtooth bass (lpf 320, resonance 2.2) at 174 BPM."
+    },
+    {
+      "id": "negative-020",
+      "prompt": "calm ambient music (after active groove) / something like eminen",
+      "badOutputSummary": "Switching from funky groove to calm ambient music left drums: null instead of 'silence', allowing the prior groove's drums to bleed over ambient pads; hiphop fx used ungated s('pink').slow(8) producing continuous static hiss.",
+      "rejectionReason": "Browser session state preserves null tracks on update_tracks, so full-style switches must emit 'silence' for previously active unused tracks; continuous pink noise masked the rap vocal pocket.",
+      "fixTarget": "Emit 'silence' for unused tracks present in context.activeTracks on full_arrangement switches (while keeping trackHasPattern('silence') === false), and keep plain rap vocal-bed fx clean without continuous noise wash."
     }
   ]
 }

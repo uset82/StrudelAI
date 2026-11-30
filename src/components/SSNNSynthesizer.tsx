@@ -52,6 +52,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const feedbackRecorderRef = useRef<ScriptProcessorNode | null>(null);
     const learningFrameCounterRef = useRef<number>(0);
     const lastAudioTriggerRef = useRef<number>(0);
+    const nextVoiceSlotRef = useRef<number>(0);
     const fallbackNeuronCursorRef = useRef<number>(0);
     const stateRef = useRef<SSNNState>(state);
     const shockwavesRef = useRef<Array<{ x: number; y: number; radius: number; maxRadius: number; opacity: number; color: string }>>([]);
@@ -113,6 +114,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         engineRef.current = null;
         synthRef.current = null;
         analyserRef.current = null;
+        lastAudioTriggerRef.current = 0;
+        nextVoiceSlotRef.current = 0;
         if (spikeCountRef.current) spikeCountRef.current.textContent = '0';
     }, [disconnectMicrophone, stopLoops]);
 
@@ -168,13 +171,23 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         const output = ctx.createGain();
         output.gain.value = 0;
         const limiter = ctx.createDynamicsCompressor();
-        limiter.threshold.value = -12;
-        limiter.knee.value = 18;
-        limiter.ratio.value = 8;
-        limiter.attack.value = 0.004;
-        limiter.release.value = 0.18;
+        limiter.threshold.value = -10;
+        limiter.knee.value = 12;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.001;
+        limiter.release.value = 0.14;
+        const softCeiling = ctx.createWaveShaper();
+        const ceiling = 0.78;
+        const curve = new Float32Array(2049);
+        for (let i = 0; i < curve.length; i++) {
+            const x = (i / 1024) - 1;
+            curve[i] = ceiling * Math.tanh(x / ceiling);
+        }
+        softCeiling.curve = curve;
+        softCeiling.oversample = '2x';
         output.connect(limiter);
-        limiter.connect(ctx.destination);
+        limiter.connect(softCeiling);
+        softCeiling.connect(ctx.destination);
         mainOutputGainRef.current = output;
 
         engineRef.current = new SSNNEngine(liveState);
@@ -281,13 +294,13 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
             const selectedSpikes: number[] = [];
             const layers = Object.keys(spikesByLayer).map(Number);
-            
-            const maxVoicesPerTick = 3;
+
+            const maxVoicesPerSlot = 2;
             let added = true;
-            while (selectedSpikes.length < maxVoicesPerTick && added) {
+            while (selectedSpikes.length < maxVoicesPerSlot && added) {
                 added = false;
                 for (const layer of layers) {
-                    if (spikesByLayer[layer].length > 0 && selectedSpikes.length < maxVoicesPerTick) {
+                    if (spikesByLayer[layer].length > 0 && selectedSpikes.length < maxVoicesPerSlot) {
                         const list = spikesByLayer[layer];
                         selectedSpikes.push(list.shift() as number);
                         added = true;
@@ -296,25 +309,35 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             }
 
             const audioNow = audioContextRef.current?.currentTime ?? 0;
-            if (selectedSpikes.length === 0 && audioNow - lastAudioTriggerRef.current >= 0.12) {
-                const activeColumnIndexes = liveState.columns
-                    .map((column, index) => ({ column, index }))
-                    .filter(({ column }) => column.gain > 0.001 && liveState.activeEngines.includes(column.activeEngine))
-                    .map(({ index }) => index);
-                if (activeColumnIndexes.length > 0) {
-                    const cursor = fallbackNeuronCursorRef.current++;
-                    const layerModulo = activeColumnIndexes[cursor % activeColumnIndexes.length];
-                    const layer = layerModulo + 4 * (Math.floor(cursor / activeColumnIndexes.length) % 8);
-                    selectedSpikes.push(layer * SSNN_NEURONS_PER_LAYER + (cursor % SSNN_NEURONS_PER_LAYER));
+            const stepSec = Math.max(0.085, Math.min(0.135, 60 / Math.max(60, sessionBpm) / 4));
+            if (audioNow + 0.035 >= nextVoiceSlotRef.current) {
+                const slotTime = Math.max(audioNow + 0.025, nextVoiceSlotRef.current);
+                if (selectedSpikes.length === 0) {
+                    const activeColumnIndexes = liveState.columns
+                        .map((column, index) => ({ column, index }))
+                        .filter(({ column }) => column.gain > 0.001 && liveState.activeEngines.includes(column.activeEngine))
+                        .map(({ index }) => index);
+                    if (activeColumnIndexes.length > 0) {
+                        const cursor = fallbackNeuronCursorRef.current++;
+                        const layerModulo = activeColumnIndexes[cursor % activeColumnIndexes.length];
+                        const layer = layerModulo + 4 * (Math.floor(cursor / activeColumnIndexes.length) % 8);
+                        selectedSpikes.push(layer * SSNN_NEURONS_PER_LAYER + (cursor % SSNN_NEURONS_PER_LAYER));
+                    }
+                }
+
+                let triggeredSlot = false;
+                selectedSpikes.forEach((neuronIdx, index) => {
+                    const scheduled = slotTime + index * 0.008;
+                    const velocity = index === 0 ? 0.72 : 0.38;
+                    if (synth.triggerSpike(neuronIdx, velocity, sessionBpm, scheduled)) {
+                        lastAudioTriggerRef.current = scheduled;
+                        triggeredSlot = true;
+                    }
+                });
+                if (triggeredSlot) {
+                    nextVoiceSlotRef.current = slotTime + stepSec;
                 }
             }
-
-            selectedSpikes.forEach((neuronIdx, index) => {
-                const scheduled = audioNow + 0.035 + index * 0.006;
-                if (synth.triggerSpike(neuronIdx, 0.72, sessionBpm, scheduled)) {
-                    lastAudioTriggerRef.current = scheduled;
-                }
-            });
 
             if (spikeCountRef.current) {
                 spikeCountRef.current.textContent = String(spikesThisFrame.length);

@@ -109,7 +109,9 @@ export function looksLikeSafeStrudelTrack(value: string | null): boolean {
 }
 
 function trackHasPattern(value: string | null) {
-    return typeof value === 'string' && value.trim().length > 0;
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    return trimmed.length > 0 && trimmed.toLowerCase() !== 'silence';
 }
 
 function includesAny(value: string, patterns: RegExp[]) {

@@ -34,8 +34,6 @@ type PipelineInput = {
     enableOpenRouter?: boolean;
 };
 
-const NON_DRUM_TRACKS: InstrumentType[] = ['bass', 'melody', 'voice', 'fx'];
-
 const clampBpm = (value: number) => Math.max(40, Math.min(240, Math.round(value)));
 
 function hashString(value: string) {
@@ -201,7 +199,9 @@ export function buildMusicBrief(prompt: string, context: MusicContext, intent: M
     const fallbackTraits = traits || GENRE_STYLE_TRAITS.generic;
     const explicitBpm = parseBpm(prompt);
     const explicitKey = parseKey(prompt);
-    const bpm = clampBpm(intent.nextBpm ?? explicitBpm ?? traits?.defaultBpm ?? template.bpm ?? context.currentBpm);
+    const moods = parseMood(prompt);
+    const isHardRock = templateId === 'rock' && moods.includes('aggressive');
+    const bpm = clampBpm(intent.nextBpm ?? explicitBpm ?? (isHardRock ? 140 : traits?.defaultBpm) ?? template.bpm ?? context.currentBpm);
     const key = explicitKey || traits?.key || template.key;
     const seed = hashString(`${prompt}|${context.currentCode}|${context.activeTracks.join(',')}|${intent.templateId || ''}`);
     const references = (() => {
@@ -220,7 +220,7 @@ export function buildMusicBrief(prompt: string, context: MusicContext, intent: M
         intentKind: intent.kind,
         genre: templateId,
         subgenre: inferSubgenre(prompt, templateId),
-        mood: parseMood(prompt),
+        mood: moods,
         bpm,
         key,
         scale: explicitKey || traits?.scale || template.scale || fallbackTraits.scale,
@@ -419,6 +419,40 @@ function studioTracks(brief: MusicBrief, sound: SoundPlan): TrackMap | null {
     const { kick, snare, hat, bass, guitar, noise } = instruments;
     const vary = brief.variationSeed % 2 !== 0;
     if (guitar) {
+        const isHardRock = brief.genre === 'rock' && brief.mood.includes('aggressive');
+        const isRiffFocus = !isHardRock && /\b(guitar\s+riff|riff)\b/i.test(brief.prompt);
+        if (isHardRock) {
+            const hardRoot = vary
+                ? 'e2 e2 g2 ~ a2 <b2 d3> <a2 g2> <e2 d2>'
+                : 'e2 e2 ~ g2 a2 <g2 b2> <g2 f#2> <e2 d2>';
+            const hardFifth = vary
+                ? 'b2 b2 d3 ~ e3 <f#3 a3> <e3 d3> <b2 a2>'
+                : 'b2 b2 ~ d3 e3 <d3 f#3> <d3 c#3> <b2 a2>';
+            const hardBass = vary
+                ? 'e1 e1 g1 ~ a1 e1 <g1 d2> <d1 b1>'
+                : 'e1 e1 ~ g1 a1 e1 <g1 b1> <d1 e1>';
+            return {
+                ...emptyTracks(),
+                drums: `stack(s('${kick}:2 ~ ${kick}:0 ${kick}:1 ~ ${kick}:3 <${kick}:0 ${kick}:1 ${kick}:0 [${kick}:2 ${kick}:1]> ${kick}:1').gain(0.76), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').gain(0.75), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 <${hat}:0 ${hat}:0 [${hat}:2 ${hat}:0] [${hat}:3 ${hat}:1]>').gain(0.4))`,
+                bass: `note(m('${hardBass}')).s('${bass}').n('1 0 1 0').att(0.003).rel(0.12).lpf(1250).gain(0.56)`,
+                melody: `stack(note(m('${hardRoot}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.24).hpf(125).lpf(2750).distort(0.16).room(0.12).gain(0.54), note(m('${hardFifth}')).s('${guitar}').n('0 1 0 1').att(0.002).rel(0.22).hpf(185).lpf(2650).distort(0.12).room(0.12).gain(0.4))`,
+            };
+        }
+        if (isRiffFocus) {
+            const riffRoot = vary
+                ? 'e2 g2 a2 ~ b2 <a2 d3> <g2 b2> <e2 ~>'
+                : 'e2 ~ g2 a2 b2 <a2 g2> <d3 b2> <a2 g2>';
+            const riffFifth = vary
+                ? 'b2 d3 e3 ~ f#3 <e3 a3> <d3 f#3> <b2 ~>'
+                : 'b2 ~ d3 e3 f#3 <e3 d3> <a3 f#3> <e3 d3>';
+            const pocketBass = vary ? 'e1 ~ ~ g1 a1 ~ <g1 d2> ~' : 'e1 ~ g1 ~ a1 ~ <b1 g1> ~';
+            return {
+                ...emptyTracks(),
+                drums: `stack(s('${kick}:2 ~ ~ ${kick}:0 ~ ${kick}:3 ~ <~ ${kick}:1>').gain(0.62), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').gain(0.6), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 ${hat}:0').gain(0.32))`,
+                bass: `note(m('${pocketBass}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.12).lpf(1100).gain(0.48)`,
+                melody: `stack(note(m('${riffRoot}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.26).hpf(115).lpf(3100).distort(0.1).room(0.16).gain(0.6), note(m('${riffFifth}')).s('${guitar}').n('0 1 0 1').att(0.002).rel(0.24).hpf(175).lpf(2950).distort(0.07).room(0.16).gain(0.45))`,
+            };
+        }
         const rootRiff = vary
             ? 'e2 ~ g2 a2 ~ <b2 d3> <a2 g2> <~ e2>'
             : 'e2 g2 ~ a2 ~ <g2 d3> <b2 a2> <~ g2>';
@@ -524,31 +558,34 @@ function genreTracks(brief: MusicBrief): TrackMap {
             return rockFamilyTracks(brief);
         case 'funk':
             return {
-                drums: "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ RolandTR808_bd ~ ~').gain(0.82), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.62).hpf(500), s('RolandTR909_hh*16').gain(0.1).hpf(7200))",
+                drums: "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ ~ RolandTR808_bd <~ RolandTR808_bd>').gain(0.82).lpf(210), s('~ ~ RolandTR909_sd ~ ~ <~ RolandTR909_sd> RolandTR909_sd <~ [~ RolandTR909_sd]>').gain(0.66).hpf(460), s('RolandTR909_hh*16').gain(0.12).hpf(7200), s('~ ~ ~ RolandTR909_oh ~ ~ ~ <~ RolandTR909_oh>').gain(0.13).hpf(5600))",
                 bass: pick(seed, [
-                    "note(m('c2 ~ eb2 g1 ~ c2 bb1 ~')).s('triangle').att(0.004).decay(0.14).lpf(720).gain(0.7)",
-                    "note(m('c2 eb2 ~ g1 c2 ~ bb1 g1')).s('triangle').att(0.004).decay(0.13).lpf(760).gain(0.68)",
+                    "note(m('c2 ~ eb2 g1 ~ <c2 f2> <bb1 d2> ~')).s('sawtooth').att(0.004).decay(0.14).lpf(680).lpenv(2.1).lpdecay(0.09).gain(0.58)",
+                    "note(m('c2 eb2 ~ g1 c2 ~ <bb1 f2> <g1 d2>')).s('sawtooth').att(0.004).decay(0.13).lpf(710).lpenv(2).lpdecay(0.09).gain(0.58)",
                 ]),
-                melody: "note(m('~ <eb4 g4> ~ <c4 eb4> ~ <g4 bb4> ~ ~')).s('square').att(0.004).decay(0.07).hpf(520).lpf(3100).gain(0.3)",
+                melody: "stack(note(m('~ eb4 ~ c4 ~ <g4 f4> ~ <~ d4>')).s('square').att(0.003).decay(0.075).sustain(0).rel(0.03).hpf(480).lpf(2900).room(0.14).gain(0.24), note(m('~ g4 ~ eb4 ~ <bb4 a4> ~ <~ f4>')).s('sawtooth').att(0.003).decay(0.075).sustain(0).rel(0.03).hpf(520).lpf(2800).room(0.14).gain(0.2), note(m('~ bb4 ~ g4 ~ <d5 c5> ~ <~ a4>')).s('triangle').att(0.003).decay(0.075).sustain(0).rel(0.03).hpf(560).lpf(2800).room(0.14).gain(0.18))",
                 voice: null,
                 fx: null,
             };
         case 'ambient':
             return {
                 drums: null,
-                bass: "note(m('c2 ~ ~ ~ e2 ~ ~ ~')).s('sine').att(0.04).release(0.5).lpf(260).room(0.78).slow(4).gain(0.42)",
-                melody: null,
+                bass: "note(m('<c2 g1 a1 f1>')).s('sine').att(0.65).decay(1.8).sustain(0.55).rel(1.6).lpf(240).room(0.84).gain(0.36)",
+                melody: "stack(note(m('<c4 b3 c4 a3>')).s('triangle').att(0.75).decay(1.9).sustain(0.5).rel(1.8).lpf(1150).room(0.9).delay(0.32).gain(0.24), note(m('<e4 d4 e4 c4>')).s('sine').att(0.85).decay(2).sustain(0.5).rel(1.9).lpf(1350).room(0.92).delay(0.36).gain(0.22), note(m('<g4 g4 g4 f4>')).s('sine').att(0.9).decay(2).sustain(0.45).rel(1.9).lpf(1500).room(0.92).gain(0.18))",
                 voice: null,
-                fx: "note(m('<c5 e5 g5> <g4 b4 d5>')).s('sine').slow(8).room(0.95).delay(0.55).lpf(1400).gain(0.34)",
+                fx: "stack(note(m('<b4 ~ d5 ~> <~ e5 ~ c5>')).s('sine').att(0.45).decay(1.4).sustain(0.2).rel(1.6).lpf(1800).room(0.95).delay(0.55).gain(0.2), s('pink').hpf(900).lpf(2200).room(0.92).gain(0.025).slow(8))",
             };
         case 'dnb':
             return {
                 drums: pick(seed, [
-                    "stack(s('RolandTR909_bd ~ ~ RolandTR909_bd ~ RolandTR909_bd ~').gain(0.92), s('~ ~ RolandTR909_sd ~ ~ RolandTR909_sd ~ RolandTR909_sd').gain(0.82).hpf(520), s('RolandTR909_hh*16').gain(0.18).hpf(7600))",
-                    "stack(s('RolandTR909_bd ~ ~ RolandTR909_bd ~ ~ RolandTR909_bd ~').gain(0.9), s('~ ~ RolandTR909_sd ~ ~ RolandTR909_sd ~ ~').gain(0.82).hpf(520), s('RolandTR909_hh*16').gain(0.2).hpf(7600))",
+                    "stack(s('RolandTR909_bd ~ ~ ~ ~ RolandTR909_bd ~ <~ RolandTR909_bd>').gain(0.88).lpf(240), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd <~ ~ [~ RolandTR909_sd] [RolandTR909_sd RolandTR909_sd]>').gain(0.8).hpf(480), s('RolandTR909_hh*16').gain(0.17).hpf(7400), s('~ ~ ~ RolandTR909_oh ~ ~ ~ <~ RolandTR909_oh>').gain(0.13).hpf(6000))",
+                    "stack(s('RolandTR909_bd ~ ~ RolandTR909_bd ~ ~ <RolandTR909_bd ~> ~').gain(0.88).lpf(240), s('~ ~ RolandTR909_sd ~ ~ RolandTR909_sd ~ <~ [~ RolandTR909_sd]>').gain(0.8).hpf(480), s('RolandTR909_hh*16').gain(0.18).hpf(7400), s('~ ~ ~ ~ ~ ~ RolandTR909_oh <~ RolandTR909_oh>').gain(0.13).hpf(6000))",
                 ]),
-                bass: "note(m('c1 c1 c1 ~ eb1 eb1 ~ c1')).s('sawtooth').att(0.006).decay(0.16).lpf(sine.range(220, 850).slow(2)).gain(0.72)",
-                melody: "note(m('c5 ~ eb5 ~ g5 ~ ~ ~')).s('sine').att(0.01).decay(0.11).hpf(500).room(0.2).gain(0.22)",
+                bass: pick(seed + 1, [
+                    "note(m('c1 c1 c1 ~ <eb1 g1> <eb1 f1> ~ <c1 bb0>')).s('sawtooth').att(0.006).decay(0.18).lpf(320).lpenv(1.25).lpdecay(0.18).resonance(2.2).gain(0.7)",
+                    "note(m('c1 ~ c1 eb1 ~ <g1 f1> <eb1 d1> c1')).s('sawtooth').att(0.006).decay(0.18).lpf(340).lpenv(1.2).lpdecay(0.18).resonance(2.2).gain(0.7)",
+                ]),
+                melody: "note(m('c5 ~ <eb5 g5> ~ <g5 f5> ~ ~ <~ d5>')).s('sine').att(0.012).decay(0.16).hpf(500).delay(0.26).room(0.32).gain(0.24)",
                 voice: null,
                 fx: null,
             };
@@ -571,16 +608,16 @@ function genreTracks(brief: MusicBrief): TrackMap {
         case 'hiphop':
             return {
                 drums: pick(seed, [
-                    "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ ~ RolandTR808_bd ~').gain(0.94).lpf(185), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.74).hpf(430), s('RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh').gain(0.13).hpf(7600), s('~ ~ ~ RolandTR909_cp ~ ~ ~ ~').gain(0.16).hpf(1200))",
-                    "stack(s('RolandTR808_bd ~ RolandTR808_bd ~ ~ ~ RolandTR808_bd ~').gain(0.94).lpf(185), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.74).hpf(430), s('RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh ~ RolandTR909_hh').gain(0.13).hpf(7600))",
+                    "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ <~ RolandTR808_bd> RolandTR808_bd ~').gain(0.92).lpf(190), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd <~ ~ ~ [~ RolandTR909_sd]>').gain(0.76).hpf(420), s('RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh ~ RolandTR909_hh <~ [RolandTR909_hh RolandTR909_hh]> RolandTR909_hh').gain(0.14).hpf(7500), s('~ ~ ~ ~ ~ ~ RolandTR909_cp ~').gain(0.18).hpf(1150))",
+                    "stack(s('RolandTR808_bd ~ RolandTR808_bd ~ ~ ~ <RolandTR808_bd ~> ~').gain(0.92).lpf(190), s('~ ~ RolandTR909_sd ~ ~ <~ RolandTR909_sd> RolandTR909_sd ~').gain(0.76).hpf(420), s('RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh <~ [RolandTR909_hh RolandTR909_hh]> RolandTR909_hh').gain(0.14).hpf(7500))",
                 ]),
                 bass: pick(seed + 1, [
-                    "note(m('f1 ~ f1 ~ db1 ~ eb1 ~')).s('sine').att(0.006).decay(0.32).lpf(95).gain(0.82)",
-                    "note(m('f1 ~ ~ f1 ~ db1 eb1 ~')).s('sine').att(0.006).decay(0.34).lpf(90).gain(0.82)",
+                    "stack(note(m('f1 ~ f1 ~ <db1 c1> ~ <eb1 db1> ~')).s('sine').att(0.006).decay(0.34).lpf(95).gain(0.76), note(m('f2 ~ f2 ~ <db2 c2> ~ <eb2 db2> ~')).s('triangle').att(0.006).decay(0.24).lpf(185).gain(0.28))",
+                    "stack(note(m('f1 ~ ~ f1 ~ <db1 eb1> <eb1 c1> ~')).s('sine').att(0.006).decay(0.34).lpf(95).gain(0.76), note(m('f2 ~ ~ f2 ~ <db2 eb2> <eb2 c2> ~')).s('triangle').att(0.006).decay(0.24).lpf(185).gain(0.28))",
                 ]),
                 melody: 'silence',
                 voice: 'silence',
-                fx: "s('pink').hpf(1800).lpf(3600).gain(0.03).room(0.16).slow(8)",
+                fx: null,
             };
         default:
             if (GENRE_TEMPLATES[brief.genre]) {
@@ -602,6 +639,13 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     const drumTemplate = composeDrumTemplateTracks(brief);
     const baseTracks = drumTemplate || studioTracks(brief, sound) || genreTracks(brief);
     let tracks = silenceClears({ ...emptyTracks(), ...baseTracks }, intent.clearTracks);
+    if (brief.requestedScope === 'full_arrangement' && intent.preserveTracks.length === 0) {
+        for (const trackId of context.activeTracks) {
+            if (!tracks[trackId]) {
+                tracks[trackId] = 'silence';
+            }
+        }
+    }
     if (brief.requestedScope === 'repair' && sound.instrumentIds?.guitar) {
         for (const id of ['voice', 'fx'] as const) {
             if (!intent.clearTracks.includes(id)) tracks[id] = context.tracks[id];
@@ -631,7 +675,13 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     // e.g. prevents the generic "Aether thought" for tiesto/ufo.
     const refStr2 = (brief.references || []).join(' ').toLowerCase();
     if (sound.instrumentIds?.guitar) {
-        thought = `Rock at ${theory.bpm} BPM with recorded drums, electric bass, and a clean guitar riff.`;
+        if (brief.genre === 'rock' && brief.mood.includes('aggressive')) {
+            thought = `Hard rock at ${theory.bpm} BPM with a punchy backbeat, driving E-minor bass, and a controlled overdrive root/fifth guitar riff.`;
+        } else if (/\b(guitar\s+riff|riff)\b/i.test(brief.prompt)) {
+            thought = `E-minor electric guitar riff at ${theory.bpm} BPM with root/fifth voicing leading a tight pocket rhythm section.`;
+        } else {
+            thought = `Rock at ${theory.bpm} BPM with recorded drums, electric bass, and a clean guitar riff.`;
+        }
     } else if (sound.instrumentIds?.noise) {
         thought = `Dark electronic groove at ${theory.bpm} BPM with a pitched kick, offbeat synth bass, and filtered noise.`;
     } else if (/tiesto/.test(refStr2) || (brief.genre === 'trance' && /tiesto|uplifting/.test(refStr2))) {
@@ -997,7 +1047,7 @@ export function applyTrackMapToState(response: AgentUpdateResponse, currentState
         next.tracks[trackId].pattern = pattern ? `expr:${pattern}` : '';
         next.tracks[trackId].muted = false;
     }
-    for (const trackId of NON_DRUM_TRACKS) {
+    for (const trackId of TRACK_IDS) {
         if (response.tracks[trackId] === 'silence' && next.tracks[trackId]) {
             next.tracks[trackId].pattern = 'expr:silence';
             next.tracks[trackId].muted = false;

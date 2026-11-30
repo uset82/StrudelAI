@@ -330,25 +330,24 @@ export class SSNNSynthManager {
      * Pulse Engine: Mimics capacitors discharging, relay click sounds, and noise ticks.
      */
     private triggerPulseEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
-        const decayTime = Math.max(0.01, this.state.decay * 0.12);
+        const decayTime = Math.max(0.065, this.state.decay * 0.24);
 
         const osc = this.ctx.createOscillator();
         const gainNode = this.ctx.createGain();
 
-        osc.type = 'square';
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(freq, time);
-        
-        osc.frequency.exponentialRampToValueAtTime(freq * 3.5, time + 0.005);
-        osc.frequency.exponentialRampToValueAtTime(freq, time + 0.02);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.75, time + 0.004);
+        osc.frequency.exponentialRampToValueAtTime(freq, time + 0.016);
 
         gainNode.gain.setValueAtTime(0.0, time);
-        gainNode.gain.linearRampToValueAtTime(intensity * layerVol * 0.31, time + 0.002);
+        gainNode.gain.linearRampToValueAtTime(intensity * layerVol * 0.28, time + 0.003);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         const filter = this.ctx.createBiquadFilter();
         filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(Math.min(14000, Math.max(1800, freq * 4.5)), time);
-        filter.frequency.exponentialRampToValueAtTime(Math.max(220, freq * 0.75), time + decayTime);
+        filter.frequency.setValueAtTime(Math.min(7200, Math.max(1400, freq * 3.6)), time);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(200, freq * 0.85), time + decayTime);
 
         osc.connect(filter);
         filter.connect(gainNode);
@@ -361,7 +360,7 @@ export class SSNNSynthManager {
             gainNode.connect(this.outputNode);
         }
 
-        // Spark transient static discharge click
+        // Subtle analog relay articulation without harsh broadband clicking
         let noiseSource: AudioBufferSourceNode | null = null;
         let noiseGain: GainNode | null = null;
         let noiseFilter: BiquadFilterNode | null = null;
@@ -373,12 +372,13 @@ export class SSNNSynthManager {
             
             noiseGain = this.ctx.createGain();
             noiseGain.gain.setValueAtTime(0.0, time);
-            noiseGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.36, time + 0.001);
-            noiseGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.008);
+            noiseGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.055, time + 0.001);
+            noiseGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.006);
             
             noiseFilter = this.ctx.createBiquadFilter();
-            noiseFilter.type = 'highpass';
-            noiseFilter.frequency.setValueAtTime(2600.0, time);
+            noiseFilter.type = 'bandpass';
+            noiseFilter.frequency.setValueAtTime(2200.0, time);
+            noiseFilter.Q.setValueAtTime(1.4, time);
             
             noiseSource.connect(noiseFilter);
             noiseFilter.connect(noiseGain);
@@ -390,7 +390,7 @@ export class SSNNSynthManager {
             }
             
             noiseSource.start(time, offset);
-            noiseSource.stop(time + 0.015);
+            noiseSource.stop(time + 0.012);
         }
 
         osc.start(time);
@@ -665,7 +665,7 @@ export class SSNNSynthManager {
 
         const lpFilter = this.ctx.createBiquadFilter();
         lpFilter.type = 'lowpass';
-        lpFilter.frequency.setValueAtTime(this.state.loPass ? freq * 3.0 : 20000.0, time);
+        lpFilter.frequency.setValueAtTime(this.state.loPass ? freq * 2.5 : Math.min(5800.0, freq * 5.5), time);
 
         exciter.connect(delayNode);
         delayNode.connect(lpFilter);
@@ -673,7 +673,8 @@ export class SSNNSynthManager {
         feedbackGain.connect(delayNode);
 
         const mainGain = this.ctx.createGain();
-        mainGain.gain.setValueAtTime(intensity * layerVol * 0.38, time);
+        mainGain.gain.setValueAtTime(0.0, time);
+        mainGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.26, time + 0.0025);
         mainGain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         delayNode.connect(mainGain);

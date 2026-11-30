@@ -111,10 +111,13 @@ function isRapVocalBedIntent(intent: MusicIntent) {
     return intent.templateId === 'hiphop' && intent.clearTracks.includes('melody') && intent.clearTracks.includes('voice');
 }
 
-function applyIntentClears(response: AgentUpdateResponse, intent: MusicIntent): AgentUpdateResponse {
-    if (intent.clearTracks.length === 0) return response;
+function applyIntentClears(response: AgentUpdateResponse, intent: MusicIntent, context?: MusicContext): AgentUpdateResponse {
+    const staleFullStyleClears = intent.kind === 'create_full_style' && intent.preserveTracks.length === 0 && context
+        ? context.activeTracks.filter((trackId) => !response.tracks[trackId])
+        : [];
+    if (intent.clearTracks.length === 0 && staleFullStyleClears.length === 0) return response;
     const tracks = { ...response.tracks };
-    for (const trackId of intent.clearTracks) {
+    for (const trackId of [...intent.clearTracks, ...staleFullStyleClears]) {
         tracks[trackId] = 'silence';
     }
     if (response.type === 'chat') {
@@ -371,7 +374,7 @@ export async function refineWithOpenRouterAgent(params: {
                 thought: thought || parsed?.thought || '',
                 bpm: params.preview?.bpm ?? bpm,
                 tracks,
-            }, params.intent);
+            }, params.intent, params.context);
             if (signal.aborted) return null;
             if (params.preview && !isGenuineVariation(params.preview.tracks, refined.tracks)) continue;
             if (!preservesStudioInstruments(candidate.tracks, refined.tracks)
@@ -449,7 +452,7 @@ export async function runMusicAgentPipeline(params: {
     let finalSource: MusicAgentResponseSource = local.source;
 
     if (params.enableOpenRouter === false) {
-        finalResponse = applyIntentClears(localResponse, intent);
+        finalResponse = applyIntentClears(localResponse, intent, context);
     } else {
         const refined = await refineWithOpenRouterAgent({
             prompt: params.prompt,
@@ -461,14 +464,14 @@ export async function runMusicAgentPipeline(params: {
         });
 
         if (refined) {
-            finalResponse = applyIntentClears(refined, intent);
+            finalResponse = applyIntentClears(refined, intent, context);
             finalSource = 'openrouter_agent';
         } else {
-            finalResponse = applyIntentClears(localResponse, intent);
+            finalResponse = applyIntentClears(localResponse, intent, context);
         }
     }
 
-    finalResponse = applyIntentClears(finalResponse, intent);
+    finalResponse = applyIntentClears(finalResponse, intent, context);
 
     // Run final agent validation and patch if needed
     for (const trackId of ['drums', 'bass', 'melody', 'voice', 'fx'] as const) {
@@ -500,7 +503,7 @@ export async function runMusicAgentPipeline(params: {
     const finalValidation = validateGeneratedTracks(finalResponse.tracks, params.prompt, params.currentCode || undefined, intent);
     if (!finalValidation.valid || !preservesStudioInstruments(localResponse.tracks, finalResponse.tracks)) {
         console.warn('[MusicAgent] Final response rejected by legacy validation; returning local pipeline output:', finalValidation.issues);
-        finalResponse = applyIntentClears(localResponse, intent);
+        finalResponse = applyIntentClears(localResponse, intent, context);
         finalSource = local.source;
     }
 
