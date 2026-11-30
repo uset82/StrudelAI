@@ -14,13 +14,17 @@
 
 import {
     API_PREFIX,
+    LANE_ROUTES,
     PAIR_CODE_PATTERN,
     REQUEST_ID_PATTERN,
     TRANSPORT_ACTIONS,
     deriveApplied,
     normalizeRequestView,
     validateBaseUrl,
+    validateCommand,
     validateDraftInput,
+    validateLaneRequest,
+    validateMultiTrackRequest,
 } from './contract.mjs';
 
 export class StudioHostedError extends Error {
@@ -183,14 +187,77 @@ export class StudioHostedHttpClient {
     }
 
     // GET /sessions/{id}/commands/{requestId} [perform] — receipt {requestId, status,
-    // expiresAt, reason?} with status pending | scheduled | rejected | expired. A
-    // scheduled command was accepted by the browser; an expired/rejected one never runs.
+    // expiresAt, reason?} with status pending | scheduled | rejected | expired |
+    // completed | cancelled (v1.2). A scheduled command was accepted by the browser.
     async getCommandStatus(requestId) {
         if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
             throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
         }
         this.#requirePaired();
         const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands/${encodeURIComponent(requestId)}`);
+        return normalizeRequestView(receipt);
+    }
+
+    // POST /sessions/{id}/<lane>-drafts [draft] — v1.2 lane parity (arrangement, ssnn,
+    // voice, mixer, dj). The browser must be sharing that lane or the server replies 409
+    // <lane>_unavailable; a stale plan.baseRevision is 409 revision_conflict. Staging
+    // never applies or plays the plan. Receipt: {requestId, status, expiresAt, reason?, diagnostics?}.
+    async proposeLane({ lane, plan, requestId } = {}) {
+        const check = validateLaneRequest(lane, { requestId, plan });
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/${LANE_ROUTES[lane]}`, {
+            method: 'POST',
+            body: { requestId, plan },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // GET /sessions/{id}/project — the shared DJ lane (`project.dj`). The project omits
+    // the lane entirely while the musician has not shared it.
+    async getDj() {
+        this.#requirePaired();
+        const project = await this.getProject();
+        if (!project || typeof project !== 'object' || !project.dj) {
+            throw new StudioHostedError('dj_not_shared', 'The browser has not shared the DJ lane.');
+        }
+        return project.dj;
+    }
+
+    // POST /sessions/{id}/commands [perform] — v1.2 DJ commands:
+    // {type:'dj', action:'play', deck:'A'|'B'} | {type:'dj', action:'perform_transition',
+    // planRequestId} | {type:'dj', action:'stop'}. Same short-lived receipt as transport;
+    // perform_transition is the only one that later reaches completed or cancelled.
+    async performDj({ action, deck, planRequestId, requestId } = {}) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const command = action === 'play'
+            ? { type: 'dj', action, deck }
+            : action === 'perform_transition'
+                ? { type: 'dj', action, planRequestId }
+                : { type: 'dj', action };
+        const check = validateCommand(command);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // POST /sessions/{id}/multi-track-drafts [draft] — {requestId, baseRevision, edits:[{
+    // trackId, source}]}: two to five distinct whole-track replacements at one revision.
+    // The browser reviews them together; a rejection names the failing track in diagnostics.
+    async proposeMultiDraft({ requestId, baseRevision, edits } = {}) {
+        const check = validateMultiTrackRequest({ requestId, baseRevision, edits });
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/multi-track-drafts`, {
+            method: 'POST',
+            body: { requestId, baseRevision, edits },
+        });
         return normalizeRequestView(receipt);
     }
 

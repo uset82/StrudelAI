@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { API_PREFIX } from '../contract.mjs';
-import { FIXTURE, makeBrowser, withMock } from './helpers.mjs';
+import { FIXTURE, V12_FIXTURE, V12_PLANS, makeBrowser, withMock } from './helpers.mjs';
 import { handshake, MCP_SERVER_PATH, startMcp } from './mcp-harness.mjs';
 
 const DRAFT = { requestId: 'mcp-1', trackId: 'bass', baseRevision: FIXTURE.revision, source: 'note("e2 e2 g2 b2").s("triangle")' };
@@ -25,7 +25,7 @@ async function rawRedeem(mock, browser) {
     return body.result;
 }
 
-test('handshake exposes seven tools with pairing-first instructions', async () => {
+test('handshake exposes eleven tools with pairing-first instructions', async () => {
     await withMock(async (mock) => {
         const mcp = startMcp({ args: ['--base-url', mock.url] });
         try {
@@ -35,10 +35,14 @@ test('handshake exposes seven tools with pairing-first instructions', async () =
             assert.match(init.instructions, /no applied status/);
             assert.match(init.instructions, /null for requestIds/);
             assert.match(init.instructions, /hosted_transport/);
+            assert.match(init.instructions, /hosted_lane_propose/);
 
             const tools = await mcp.request('tools/list');
             const names = tools.result.tools.map((tool) => tool.name);
-            assert.deepEqual(names, ['hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status', 'hosted_transport', 'hosted_command_status']);
+            assert.deepEqual(names, [
+                'hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status',
+                'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform', 'hosted_multi_draft_propose',
+            ]);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
             assert.equal(byName.hosted_bass_read.annotations.readOnlyHint, true);
@@ -49,6 +53,16 @@ test('handshake exposes seven tools with pairing-first instructions', async () =
             assert.equal(byName.hosted_transport.annotations.readOnlyHint, false);
             assert.equal(byName.hosted_command_status.annotations.readOnlyHint, true);
             assert.deepEqual(byName.hosted_command_status.inputSchema.required, ['requestId']);
+            assert.deepEqual(byName.hosted_lane_propose.inputSchema.required, ['lane', 'plan']);
+            assert.deepEqual(byName.hosted_lane_propose.inputSchema.properties.lane.enum, ['arrangement', 'ssnn', 'voice', 'mixer', 'dj']);
+            assert.deepEqual(byName.hosted_dj_read.inputSchema.properties, {});
+            assert.equal(byName.hosted_dj_read.annotations.readOnlyHint, true);
+            assert.deepEqual(byName.hosted_dj_perform.inputSchema.required, ['action']);
+            assert.deepEqual(byName.hosted_dj_perform.inputSchema.properties.action.enum, ['play', 'perform_transition', 'stop']);
+            assert.deepEqual(byName.hosted_multi_draft_propose.inputSchema.required, ['baseRevision', 'edits']);
+            assert.deepEqual(byName.hosted_multi_draft_propose.inputSchema.properties.edits.minItems, 2);
+            assert.equal(byName.hosted_multi_draft_propose.inputSchema.properties.edits.maxItems, 5);
+            assert.equal(byName.hosted_multi_draft_propose.annotations.readOnlyHint, false);
         } finally {
             await mcp.stop();
         }
@@ -194,6 +208,89 @@ test('hosted_transport without the perform scope returns insufficient_scope', as
     });
 });
 
+test('v1.2 tools: shared DJ, lane plan, multi-track draft and DJ perform statuses', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+            const started = await browser.start({ scopes: ['read', 'draft', 'perform'] });
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+
+            const dj = await mcp.request('tools/call', { name: 'hosted_dj_read', arguments: {} });
+            assert.equal(dj.result.isError, false);
+            assert.equal(dj.result.structuredContent.djRevision, 4);
+
+            const lane = await mcp.request('tools/call', { name: 'hosted_lane_propose', arguments: { lane: 'arrangement', plan: V12_PLANS.arrangement } });
+            assert.equal(lane.result.isError, false);
+            const laneId = lane.result.structuredContent.requestId;
+            assert.match(laneId, /^[A-Za-z0-9_-]{1,80}$/, 'an omitted requestId is generated');
+            assert.equal(lane.result.structuredContent.status, 'pending');
+            const deliveredLane = await browser.sync();
+            assert.equal(deliveredLane.body.result.pending.kind, 'arrangement');
+            await browser.sync({ ack: { requestId: laneId, status: 'staged' } });
+
+            const multi = await mcp.request('tools/call', { name: 'hosted_multi_draft_propose', arguments: { baseRevision: FIXTURE.revision, edits: V12_PLANS.multiEdits } });
+            assert.equal(multi.result.isError, false);
+            const multiId = multi.result.structuredContent.requestId;
+            assert.equal(multi.result.structuredContent.status, 'pending');
+            const deliveredMulti = await browser.sync();
+            assert.equal(deliveredMulti.body.result.pending.kind, 'multi_track');
+            await browser.sync({ ack: { requestId: multiId, status: 'staged' } });
+
+            const play = await mcp.request('tools/call', { name: 'hosted_dj_perform', arguments: { action: 'play', deck: 'A' } });
+            assert.equal(play.result.isError, false);
+            const playId = play.result.structuredContent.requestId;
+            await browser.sync();
+            await browser.sync({ commandAck: { requestId: playId, status: 'scheduled' } });
+            const scheduled = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: playId } });
+            assert.equal(scheduled.result.structuredContent.status, 'scheduled');
+
+            const fade = await mcp.request('tools/call', { name: 'hosted_dj_perform', arguments: { action: 'perform_transition', planRequestId: 'plan-from-lane' } });
+            assert.equal(fade.result.isError, false);
+            const fadeId = fade.result.structuredContent.requestId;
+            const deliveredFade = await browser.sync();
+            assert.deepEqual(deliveredFade.body.result.command.command, { type: 'dj', action: 'perform_transition', planRequestId: 'plan-from-lane' });
+            await browser.sync({ commandAck: { requestId: fadeId, status: 'scheduled' } });
+            await browser.sync({ commandUpdate: { requestId: fadeId, status: 'completed' } });
+            const completed = await mcp.request('tools/call', { name: 'hosted_command_status', arguments: { requestId: fadeId } });
+            assert.equal(completed.result.structuredContent.status, 'completed');
+
+            const badPlay = await mcp.request('tools/call', { name: 'hosted_dj_perform', arguments: { action: 'play' } });
+            assert.equal(badPlay.result.isError, true);
+            assert.equal(badPlay.result.structuredContent.error.code, 'invalid_deck');
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
+test('v1.2 tools fail with dj_not_shared and lane_unavailable where the lane is not shared', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+            const started = await browser.start({ scopes: ['read', 'draft'] });
+            await mcp.request('tools/call', { name: 'hosted_pair_redeem', arguments: { code: started.body.result.code } });
+
+            const dj = await mcp.request('tools/call', { name: 'hosted_dj_read', arguments: {} });
+            assert.equal(dj.result.isError, true);
+            assert.equal(dj.result.structuredContent.error.code, 'dj_not_shared');
+
+            const lane = await mcp.request('tools/call', { name: 'hosted_lane_propose', arguments: { lane: 'mixer', plan: V12_PLANS.mixer } });
+            assert.equal(lane.result.isError, true);
+            assert.equal(lane.result.structuredContent.error.code, 'mixer_unavailable');
+
+            const invalidLane = await mcp.request('tools/call', { name: 'hosted_lane_propose', arguments: { lane: 'guitar', plan: { version: 1 } } });
+            assert.equal(invalidLane.result.isError, true);
+            assert.equal(invalidLane.result.structuredContent.error.code, 'invalid_lane');
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
 test('a second MCP process that never proposed the draft reports applied:null', async () => {
     await withMock(async (mock) => {
         const browser = makeBrowser(mock);
@@ -294,7 +391,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 7);
+            assert.equal(tools.result.tools.length, 11);
         } finally {
             await mcp.stop();
         }

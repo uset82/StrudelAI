@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { API_PREFIX, PAIR_CODE_PATTERN } from '../contract.mjs';
-import { FIXTURE, TEST_ORIGIN, makeBrowser, pairIde, withMock } from './helpers.mjs';
+import { FIXTURE, TEST_ORIGIN, V12_FIXTURE, V12_LANES, V12_PLANS, makeBrowser, pairIde, withMock } from './helpers.mjs';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -397,4 +397,175 @@ test('pending commands expire by time; retries replay expired and late acks are 
         assert.equal(lateAck.body.result.command, null);
         assert.equal((await agentCall(mock, 'GET', `${path}/cmd-exp`, { token: perform.token })).body.result.status, 'expired');
     }, { performCommandTtlMs: 1_000 });
+});
+
+test('v1.2 lane drafts: sharing, baseRevision, dedupe, draft_pending and lane_unavailable', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const client = await rawPair(mock, browser, ['read', 'draft']);
+        const path = `/sessions/${client.sessionId}/arrange-drafts`;
+        const body = { requestId: 'wire-lane-1', plan: V12_PLANS.arrangement };
+
+        const first = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.equal(first.status, 200);
+        assert.equal(first.body.result.requestId, 'wire-lane-1');
+        assert.equal(first.body.result.status, 'pending');
+        const replay = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.deepEqual(replay.body, first.body, 'identical retry replays the receipt');
+
+        const conflict = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { ...body, plan: { ...V12_PLANS.arrangement, command: { type: 'set_loop', startBar: 0, endBar: 2, enabled: true } } },
+        });
+        assert.equal(conflict.status, 409);
+        assert.equal(conflict.body.error.code, 'request_conflict');
+
+        const second = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-lane-2', plan: V12_PLANS.arrangement },
+        });
+        assert.equal(second.status, 409);
+        assert.equal(second.body.error.code, 'draft_pending');
+
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.pending.kind, 'arrangement');
+        assert.equal(delivered.body.result.pending.plan.baseRevision, V12_PLANS.arrangement.baseRevision);
+        const ack = await browser.sync({ ack: { requestId: 'wire-lane-1', status: 'staged' } });
+        assert.equal(ack.ok, true);
+        const staged = await agentCall(mock, 'GET', `/sessions/${client.sessionId}/requests/wire-lane-1`, { token: client.token });
+        assert.equal(staged.body.result.status, 'staged');
+
+        const unavailable = await agentCall(mock, 'POST', `/sessions/${client.sessionId}/mixer-drafts`, {
+            token: client.token,
+            body: { requestId: 'wire-mixer-1', plan: V12_PLANS.mixer },
+        });
+        assert.equal(unavailable.status, 409);
+        assert.equal(unavailable.body.error.code, 'mixer_unavailable');
+
+        await browser.publishSnapshot({ ...browser.snapshot, arrangement: { ...V12_LANES.arrangement, revision: 4 } });
+        const stale = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-lane-stale', plan: V12_PLANS.arrangement },
+        });
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error.code, 'revision_conflict');
+
+        const project = await agentCall(mock, 'GET', `/sessions/${client.sessionId}/project`, { token: client.token });
+        assert.equal(project.body.result.dj.djRevision, 4);
+        assert.equal(project.body.result.arrangement.revision, 4);
+
+        const invalid = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-lane-invalid', plan: { version: 1 } },
+        });
+        assert.equal(invalid.status, 400);
+        assert.equal(invalid.body.error.code, 'invalid_input');
+    });
+});
+
+test('v1.2 multi-track drafts: 2..5 distinct edits, stale revision, invalid_draft and delivery', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const client = await rawPair(mock, browser, ['read', 'draft']);
+        const path = `/sessions/${client.sessionId}/multi-track-drafts`;
+        const body = { requestId: 'wire-multi-1', baseRevision: FIXTURE.revision, edits: V12_PLANS.multiEdits };
+
+        const first = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.equal(first.status, 200);
+        assert.equal(first.body.result.status, 'pending');
+        const replay = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.deepEqual(replay.body, first.body, 'identical retry replays the receipt');
+
+        const tooFew = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-multi-few', baseRevision: FIXTURE.revision, edits: [V12_PLANS.multiEdits[0]] },
+        });
+        assert.equal(tooFew.status, 400);
+        assert.equal(tooFew.body.error.code, 'invalid_input');
+        const duplicated = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-multi-dup', baseRevision: FIXTURE.revision, edits: [V12_PLANS.multiEdits[0], V12_PLANS.multiEdits[0]] },
+        });
+        assert.equal(duplicated.status, 400);
+        const stale = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-multi-stale', baseRevision: FIXTURE.revision - 1, edits: V12_PLANS.multiEdits },
+        });
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error.code, 'revision_conflict');
+        const blank = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-multi-blank', baseRevision: FIXTURE.revision, edits: [V12_PLANS.multiEdits[0], { trackId: 'drums', source: '   ' }] },
+        });
+        assert.equal(blank.status, 422);
+        assert.equal(blank.body.error.code, 'invalid_draft');
+
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.pending.kind, 'multi_track');
+        assert.deepEqual(delivered.body.result.pending.edits, V12_PLANS.multiEdits);
+        await browser.sync({ ack: { requestId: 'wire-multi-1', status: 'staged' } });
+        const staged = await agentCall(mock, 'GET', `/sessions/${client.sessionId}/requests/wire-multi-1`, { token: client.token });
+        assert.equal(staged.body.result.status, 'staged');
+    });
+});
+
+test('v1.2 DJ commands: play, perform_transition completed/cancelled and v1.2 ack rules', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const client = await rawPair(mock, browser, ['read', 'draft', 'perform']);
+        const path = `/sessions/${client.sessionId}/commands`;
+
+        const play = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-dj-play', command: { type: 'dj', action: 'play', deck: 'A' } },
+        });
+        assert.equal(play.status, 200);
+        assert.equal(play.body.result.status, 'pending');
+        const deliveredPlay = await browser.sync();
+        assert.deepEqual(deliveredPlay.body.result.command.command, { type: 'dj', action: 'play', deck: 'A' });
+        await browser.sync({ commandAck: { requestId: 'wire-dj-play', status: 'scheduled' } });
+        assert.equal((await agentCall(mock, 'GET', `${path}/wire-dj-play`, { token: client.token })).body.result.status, 'scheduled');
+
+        const rejectWithoutReason = await browser.sync({ commandAck: { requestId: 'wire-dj-play', status: 'rejected' } });
+        assert.equal(rejectWithoutReason.status, 400);
+        assert.equal(rejectWithoutReason.body.error.code, 'invalid_input');
+
+        const stop = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-dj-stop', command: { type: 'dj', action: 'stop' } },
+        });
+        assert.equal(stop.status, 200);
+        await browser.sync();
+        await browser.sync({ commandAck: { requestId: 'wire-dj-stop', status: 'scheduled' } });
+        assert.equal((await agentCall(mock, 'GET', `${path}/wire-dj-stop`, { token: client.token })).body.result.status, 'scheduled');
+
+        await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-dj-fade', command: { type: 'dj', action: 'perform_transition', planRequestId: 'wire-dj-plan' } },
+        });
+        const deliveredFade = await browser.sync();
+        assert.deepEqual(deliveredFade.body.result.command.command, { type: 'dj', action: 'perform_transition', planRequestId: 'wire-dj-plan' });
+        await browser.sync({ commandAck: { requestId: 'wire-dj-fade', status: 'scheduled' } });
+        await browser.sync({ commandUpdate: { requestId: 'wire-dj-fade', status: 'completed' } });
+        const completed = await agentCall(mock, 'GET', `${path}/wire-dj-fade`, { token: client.token });
+        assert.equal(completed.body.result.status, 'completed');
+
+        await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-dj-fade-2', command: { type: 'dj', action: 'perform_transition', planRequestId: 'wire-dj-plan' } },
+        });
+        await browser.sync();
+        await browser.sync({ commandAck: { requestId: 'wire-dj-fade-2', status: 'scheduled' } });
+        await browser.sync({ commandUpdate: { requestId: 'wire-dj-fade-2', status: 'cancelled', reason: 'manual_override' } });
+        const cancelled = await agentCall(mock, 'GET', `${path}/wire-dj-fade-2`, { token: client.token });
+        assert.equal(cancelled.body.result.status, 'cancelled');
+        assert.equal(cancelled.body.result.reason, 'manual_override');
+
+        const missingDeck = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { requestId: 'wire-dj-bad', command: { type: 'dj', action: 'play' } },
+        });
+        assert.equal(missingDeck.status, 400);
+        assert.equal(missingDeck.body.error.code, 'invalid_input');
+    });
 });
