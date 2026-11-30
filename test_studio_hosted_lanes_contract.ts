@@ -6,7 +6,7 @@ import demoTracks from './src/lib/dj/demo-tracks.json';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
 import { createDjBrowserSession, type DjBrowserPort, type DjView } from './src/lib/studio/browser-dj-session';
-import { createStudioProject } from './src/lib/studio/commands';
+import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
 import { buildStudioDjSetPlan } from './src/lib/studio/djSetPlan';
 import {
     hostedAckSchema,
@@ -32,6 +32,7 @@ import {
     hostedLaneFromRoute,
     hostedLaneSnapshotRevision,
     hostedLaneSnapshotSchemas,
+    hostedMultiTrackDraftRequestSchema,
     hostedPendingLaneItemSchema,
     hostedSnapshotSchemaV12,
     hostedSyncSchemaV12,
@@ -172,6 +173,27 @@ test('drift guard: the browser DJ session sends snapshots the contract accepts',
     assert.ok(hostedLaneSnapshotRevision('dj', second) > hostedLaneSnapshotRevision('dj', first), 'djRevision moves forward');
     assert.equal(createDjBrowserSession(false, () => port, () => {}, () => 1_000).snapshot(), undefined, 'not shared, no snapshot');
     assert.equal(hostedLaneSnapshotRevision('mixer', laneSnapshots.mixer), laneSnapshots.mixer.revision);
+});
+
+test('drift guard: the local multi-track tool accepts and refuses the same batches as the contract', () => {
+    const batch = HOSTED_V12_EXAMPLES.multiTrackRequest;
+    const fresh = createStudioProject({ drums: 's("bd sd")', bass: 'note("e2").s("triangle")' });
+    assert.equal(fresh.revision, batch.baseRevision);
+    const local = dispatchStudioCommand(fresh, 'code_patch_multi', batch);
+    assert.ok(local.ok, local.ok ? '' : JSON.stringify(local.error));
+    assert.ok(hostedMultiTrackDraftRequestSchema.safeParse(batch).success);
+    for (const edits of [[batch.edits[0]], [batch.edits[0], batch.edits[0]]]) {
+        assert.equal(dispatchStudioCommand(fresh, 'code_patch_multi', { ...batch, edits }).ok, false, `local refuses ${edits.length} edit(s)`);
+        assert.equal(hostedMultiTrackDraftRequestSchema.safeParse({ ...batch, edits }).success, false, `hosted refuses ${edits.length} edit(s)`);
+    }
+    const wire = toHostedDiagnostics([
+        { trackId: 'bass', diagnostics: [{ line: 2, column: 3, message: 'Bad bass.' }] },
+        { trackId: 'drums', diagnostics: Array.from({ length: 12 }, () => ({ line: 1, column: 1, message: 'Bad drums.' })) },
+    ]);
+    assert.equal(wire.length, 10, 'per-track diagnostics share the limit of 10');
+    assert.deepEqual(wire[0], { line: 2, column: 3, message: 'Bad bass.', trackId: 'bass' });
+    assert.equal(wire[1].trackId, 'drums');
+    assert.ok(hostedAckSchemaV12.safeParse({ requestId: 'multi-1', status: 'rejected', diagnostics: wire }).success);
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {
