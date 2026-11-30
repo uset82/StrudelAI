@@ -59,6 +59,10 @@ test('counting the emoji as one code point is range_conflict and leaves no pendi
             }),
             expectCode('range_conflict'),
         );
+        // The rejected code-point range must not mutate the project either.
+        const afterReject = await client.getProject();
+        assert.equal(afterReject.revision, EMOJI_FIXTURE.revision);
+        assert.deepEqual(afterReject.tracks, EMOJI_FIXTURE.tracks);
         assert.equal((await browser.sync()).body.result.pending, null, 'a rejected code-point range leaves no pending draft');
     });
 });
@@ -79,6 +83,10 @@ test('correct UTF-16 offsets after an emoji reach staged without touching revisi
 
         const receipt = await client.proposeRangeDraft(request);
         assert.equal(receipt.status, 'pending');
+        // The pending draft must not touch the revision or any track before the sync.
+        const beforeSync = await client.getProject();
+        assert.equal(beforeSync.revision, EMOJI_FIXTURE.revision);
+        assert.deepEqual(beforeSync.tracks, EMOJI_FIXTURE.tracks);
         const delivered = await browser.sync();
         assert.equal(delivered.body.result.pending.kind, 'range');
         assert.equal(delivered.body.result.pending.start, EMOJI_START);
@@ -111,6 +119,11 @@ test('range draft: pending -> staged in the simulator without touching tracks or
         assert.equal(receipt.status, 'pending');
         assert.equal(receipt.requestId, RANGE.requestId);
 
+        // A pending draft must not mutate the project before the browser syncs.
+        const beforeSync = await client.getProject();
+        assert.equal(beforeSync.revision, RANGE_FIXTURE.revision);
+        assert.deepEqual(beforeSync.tracks, FIXTURE.tracks);
+
         const delivered = await browser.sync();
         assert.equal(delivered.body.result.pending.kind, 'range');
         assert.equal(delivered.body.result.pending.start, RANGE.start);
@@ -134,6 +147,10 @@ test('range draft: a stale expected slice is range_conflict and leaves no pendin
             client.proposeRangeDraft({ ...RANGE, requestId: 'range-stale', expected: 'e3' }),
             expectCode('range_conflict'),
         );
+        // A rejected range must not mutate the project either.
+        const afterReject = await client.getProject();
+        assert.equal(afterReject.revision, RANGE_FIXTURE.revision);
+        assert.deepEqual(afterReject.tracks, FIXTURE.tracks);
         assert.equal((await browser.sync()).body.result.pending, null);
     });
 });
