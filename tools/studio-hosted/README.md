@@ -82,9 +82,11 @@ shared, otherwise the server replies `<lane>_unavailable` (409).
   track. Local envelope checks run in the client; the real server validates each
   plan's internals and each Strudel source.
 - Range drafts replace the exact UTF-16 text at `[start, end)` of one track at
-  `baseRevision` (`expected` must match that slice). Server order: `invalid_input` →
-  `revision_conflict` → `range_conflict` → `invalid_draft` (spliced track over 4096
-  characters or failed validation), then `draft_pending`/dedupe. The browser receives
+  `baseRevision` (`expected` must match that slice). Server order: `invalid_input`;
+  an identical retry replays the receipt and a reused `requestId` with different
+  content is `request_conflict` (deduplication comes before the checks below); then
+  `revision_conflict`; then `range_conflict`; then `invalid_draft` (spliced track over
+  4096 characters or failed validation); finally `draft_pending`. The browser receives
   `kind: "range"` and rechecks the slice on its own track before staging.
 
 ### Receta: propuesta multipista desde un IDE ya emparejado (v1.2)
