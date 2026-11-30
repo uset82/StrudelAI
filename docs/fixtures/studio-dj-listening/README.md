@@ -8,3 +8,7 @@ This is the 21.56-second local Chromium capture from `tools/test-studio-dj-brows
 - [measurements.json](measurements.json): browser/audio metrics. No physical cue device or subjective listening result is implied.
 
 The [listening and validation guide](../../STUDIO_BETA_LISTENING_AND_HANDOFF.md) shows how to reproduce the capture and verify physical headphones. Other captures stay in ignored `scratch/`.
+
+From the repo root, run `node tools/check-dj-listening-kit.mjs` to check the archived files offline, or pass a folder from a new `--save-listening` run. The command reads both stereo WAVs and checks their lengths, peaks, cue timing and source credits against the accompanying JSON and bundled manifest. It does not play audio or test an output device.
+
+The report contains **three separate takes**. Top-level `capturedFrames` (70,944 here) is the earlier short deck-meter recording, whose WAV is not archived. `recordedPhrase.capturedFrames` (1,034,912) belongs to `demo-mix.wav` and the saved cue sheet. `cueControl.frames` (31,776) belongs to `cue-only-master.wav`. Silence in that last file checks the emulated route only; headphone isolation and musical downbeats still require a person.
