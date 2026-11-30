@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -692,6 +692,38 @@ try {
             freedWavRemovableAfterTake: true,
         };
 
+        // Import real MP3 bytes through the native file input. A neutral filename
+        // and loading B (formerly Drama) distinguish this path from "Load demo decks".
+        const mp3Name = 'file-picker-8210';
+        const mp3Path = join(profile, mp3Name + '.mp3');
+        await copyFile(new URL('../public/dj-demo/extended.mp3', import.meta.url), mp3Path);
+        const beforeMp3 = await libraryMax();
+        const waveforms = () => run(`Array.from(document.querySelectorAll('[aria-label="Decoded audio waveform"]'),
+            svg => svg.querySelector('path:last-child')?.getAttribute('d'))`);
+        const demoWaves = await waveforms();
+        assert.deepEqual(await deckLabel(), ['Extended', 'Drama']);
+        assert.equal(demoWaves.length, 2);
+        assert.ok(demoWaves.every(d => typeof d === 'string' && d.length > 10));
+        assert.notEqual(demoWaves[0], demoWaves[1], 'the original demo waveforms must be distinguishable');
+        await armMixRights('grant mixing rights for a local MP3');
+        const { root } = await send('DOM.getDocument');
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type="file"][aria-label="Choose local DJ audio"]' });
+        assert.ok(nodeId, 'local audio picker exists');
+        await send('DOM.setFileInputFiles', { nodeId, files: [mp3Path] });
+        await waitFor('file picker MP3 decoded to library', () => cardShows(mp3Name));
+        assert.equal(await libraryMax(), beforeMp3 + 1, 'the local MP3 was added exactly once');
+        assert.deepEqual(await deckLabel(), ['Extended', 'Drama'], 'selecting a file did not replace a deck');
+        assert.equal(await run(`!!${byText('Stop DJ decks')}`), false, 'import did not start playback');
+        await click(byText('Load B'), 'assign the local MP3 to deck B');
+        await waitFor('local MP3 loaded on B', async () => (await deckLabel())?.[1] === mp3Name);
+        assert.deepEqual(await deckLabel(), ['Extended', mp3Name]);
+        assert.deepEqual(await waveforms(), [demoWaves[0], demoWaves[0]], 'B now displays the decoded waveform of the selected file');
+        assert.equal(await run(`!!${byText('Stop DJ decks')}`), false, 'loading B did not start playback');
+        assert.equal(await peak(), 'Silent');
+        assert.equal(await run(`${recordRights}.checked`), false);
+        assert.ok(await run(`${byText('Start recording')}.disabled && ${recorder}.textContent.includes('permission to record and export')`),
+            'importing the same audio as a CC0 demo does not inherit its export rights');
+
         const [deckModule, beatgridModule, transitionModule] = await Promise.all([
             loadDjTestModule('../src/lib/dj/audio-deck.ts'),
             loadDjTestModule('../src/lib/dj/beatgrid.ts'),
@@ -724,6 +756,7 @@ try {
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
             cueDeviceLoss: { device: 'emulated', oldStream: 'ended', recorderContinued: true, reselectionAndConfirmationRequired: true },
             recordingSourceGuard: guardReport, libraryRemoval: removalReport,
+            localMp3Picker: { loadedDeck: 'B', matchedDecodedWaveform: true, playbackStarted: false, recordPermissionGranted: false },
             rejectedImportsDuringTake: ['truncated WAV', '50 MiB + 1 byte'],
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
