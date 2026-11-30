@@ -460,6 +460,76 @@ try {
         for (let index = 44; index + 1 < earlyBytes; index += 2) {
             assert.ok(Math.abs(mixedWav.readInt16LE(index)) <= 3, 'regular Studio tone leaked into the DJ master');
         }
+
+        // CL4: a mix-only local file may join the library during a take, but it must
+        // not replace a deck source and must not reach the exported cue sheet. The
+        // inverse control after stopping proves the file was loadable at all, so the
+        // guard cannot pass merely because the import itself failed.
+        if (await run(`!!${byText('Stop DJ decks')}`)) {
+            await click(byText('Stop DJ decks'), 'stop the decks left playing by the mixed take');
+            await waitFor('decks stopped before the guard take', () => run(`!!${byText('Load demo decks')} && !${byText('Stop DJ decks')}`));
+        }
+        const guardName = 'guard-fixture-3341.wav';
+        const deckLabel = () => run(`document.body.innerText.match(/Deck A: ([^·\\n]+) · Deck B: ([^\\n]+)/)?.slice(1).map(s => s.trim())`);
+        await click(byText('Load demo decks'), 'reload demos before the guard take');
+        await status('Extended on Deck A, Drama on Deck B');
+        const deckBefore = await deckLabel();
+        assert.deepEqual(deckBefore, ['Extended', 'Drama'], 'the guard case starts from the two bundled demos');
+        const guardOutput = join(profile, 'guard');
+        await mkdir(guardOutput);
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: guardOutput });
+        await click(byText('Start recording'), 'arm the guard take');
+        await waitFor('guard recorder ready', () => run(`!!${byText('Stop recording')}`));
+        const mixCheckbox = `${area}.querySelector('input[type=checkbox]')`;
+        if (!await run(`${mixCheckbox}.checked`)) await click(mixCheckbox, 'mix-only rights checkbox during the take');
+        await drop(`(() => {
+            const samples = 44100;
+            const bytes = new ArrayBuffer(44 + samples * 2);
+            const wav = new DataView(bytes);
+            const text = (offset, chars) => [...chars].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
+            text(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true); text(8, 'WAVE');
+            text(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+            wav.setUint32(24, 44100, true); wav.setUint32(28, 88200, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+            text(36, 'data'); wav.setUint32(40, samples * 2, true);
+            for (let i = 0; i < 441; i++) wav.setInt16(44 + i * 2, Math.round(12000 * Math.sin(i * 0.2)), true);
+            transfer.items.add(new File([bytes], ${JSON.stringify(guardName)}, { type: 'audio/wav' }));
+        })()`);
+        await status('Recording added to the library');
+        assert.equal(await run(`document.body.innerText.includes('guard-fixture-3341')`), true, 'the local file reached the library during the take');
+        assert.deepEqual(await deckLabel(), deckBefore, 'importing a file must not replace a deck source mid-take');
+        const loadADisabled = await run(`${byText('Load A')}.disabled`);
+        if (loadADisabled) {
+            // Read-only check: the disabled control is the guard. Do not force it.
+            assert.ok(await run(`${byText('Load A')}.matches('[aria-disabled=true]') || ${byText('Load A')}.disabled`), 'Load A stays disabled while recording');
+        } else {
+            await click(byText('Load A'), 'attempt to load the rejected file on deck A while recording');
+            await status('Stop or cancel the recording before replacing a deck source.');
+        }
+        assert.deepEqual(await deckLabel(), deckBefore, 'deck sources are unchanged after the rejected load');
+        assert.equal(await run(`!!${byText('Stop recording')}`), true, 'the take is still recording after the rejected load');
+        await delay(250);
+        await click(byText('Stop recording'), 'finish the guard take');
+        await click(byText('Download cue sheet'), 'download the guard cue sheet');
+        const guardCue = await waitFor('read guard cue sheet', async () => JSON.parse(await readFile(join(guardOutput, 'strudel-dj-cue-sheet.json'), 'utf8')));
+        assert.deepEqual(guardCue.assets.map(({ title }) => title), ['Extended', 'Drama'], 'the rejected file must not appear in the exported cue sheet');
+        assert.equal(guardCue.assets.some(({ source }) => source === 'local'), false, 'no local asset is credited in the guarded take');
+        // Inverse control: after the take stops, the same file loads for mixing, and
+        // recording still needs the separate export permission.
+        await waitFor('recorder idle before the inverse control', () => run(`!${byText('Stop recording')}`));
+        await run(`${browse}.focus()`);
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+        await waitFor('browse the imported guard file', () => run(`${browse}.value === ${browse}.max && document.body.innerText.includes('Local')`));
+        await click(byText('Load A'), 'load the mix-only file on deck A after the take stopped');
+        await waitFor('guard file loaded for mixing', () => run(`document.body.innerText.includes('Deck A: guard-fixture-3341 · Deck B: Drama')`));
+        assert.equal(await run(`${byText('Start recording')}.disabled`), true, 'mix permission alone must not re-enable recording');
+        assert.equal(await run(`document.querySelector('[aria-label="DJ mix recorder"]')?.textContent.includes('permission to record and export')`), true, 'the recorder explains the missing export permission');
+        const guardReport = {
+            importedDuringTake: guardName, deckBefore, loadAWasDisabled: loadADisabled,
+            cueAssetsAfterRejectedLoad: guardCue.assets.map(({ title, source }) => [title, source]),
+            loadedAfterStop: true, startRecordingDisabledAfterStop: true,
+        };
+
         const [deckModule, beatgridModule, transitionModule] = await Promise.all([
             loadDjTestModule('../src/lib/dj/audio-deck.ts'),
             loadDjTestModule('../src/lib/dj/beatgrid.ts'),
@@ -490,6 +560,7 @@ try {
                 middleCueSeconds: middle.offsetSeconds, deckBOnlyCueSeconds: end.offsetSeconds,
             },
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
+            recordingSourceGuard: guardReport,
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
         };
