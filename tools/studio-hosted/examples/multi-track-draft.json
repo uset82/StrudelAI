@@ -1,0 +1,14 @@
+{
+  "requestId": "multi-track-demo-1",
+  "baseRevision": 3,
+  "edits": [
+    {
+      "trackId": "drums",
+      "source": "s(\"bd sd bd sd\")"
+    },
+    {
+      "trackId": "bass",
+      "source": "note(\"e2 e2 g2 b2\").s(\"triangle\")"
+    }
+  ]
+}
