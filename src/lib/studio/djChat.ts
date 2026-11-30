@@ -5,7 +5,7 @@ export const DEFAULT_DJ_SET: StudioDjSetPlan = {
     version: 1, decks: { A: 'dj-demo-extended', B: 'dj-demo-drama' }, transition: { from: 'A', bars: 8 },
 };
 export type DjLocalAction = { type: 'grids' | 'preview' | 'perform' | 'stop' | 'export' }
-    | { type: 'edit'; json: string }
+    | { type: 'edit' | 'deck'; json: string }
     | { type: 'play' | 'cue'; deck: 'A' | 'B' }
     | { type: 'grid'; deck: 'A' | 'B'; downbeatSec: number };
 export type DjLocalActions = import('./browser-dj-session').DjBrowserPort & {
@@ -19,6 +19,7 @@ export type DjLocalActions = import('./browser-dj-session').DjBrowserPort & {
 /** Explicit local chat verbs only. Remote clients do not dispatch chat strings. */
 export function parseDjLocalAction(command: string): DjLocalAction | null {
     if (/^edit(?:\s|$)/i.test(command.trim())) return { type: 'edit', json: command.trim().slice(4).trim() };
+    if (/^deck(?:\s|$)/i.test(command.trim())) return { type: 'deck', json: command.trim().slice(4).trim() };
     const text = command.trim().toLowerCase();
     const grid = /^grid ([ab]) (\d+(?:\.\d+)?)$/.exec(text);
     if (grid) return { type: 'grid', deck: grid[1].toUpperCase() as 'A' | 'B', downbeatSec: Number(grid[2]) };

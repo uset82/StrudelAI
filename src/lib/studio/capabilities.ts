@@ -124,7 +124,7 @@ const inventory = {
             pending('dj.deck_snapshot', 'hosted deck state and automation', 'The opt-in browser projection exposes only bundled IDs. Real v1.2 relay acceptance is pending.'),
             exception('dj.private_library', 'local filenames, waveforms and audio', 'user_gesture', 'Pairing does not share private media, even with the DJ checkbox enabled.'),
             covered('dj.deck_edits', 'propose grid and hotcue edits for local musician approval', 'portable_tool'),
-            pending('dj.source_loop_edits', 'live source changes and loop edits from the IDE', 'The deck-edit plan does not replace media or change loop transport.'),
+            covered('dj.source_loop_edits', 'propose a bundled or permissioned catalog source and a bounded loop for local review', 'portable_tool'),
             pending('dj.performance', 'remote DJ play, phrase fade and stop', 'Browser perform checks are wired; real v1.2 relay acceptance is pending. Seek, pads and effects remain local.'),
         ],
     },

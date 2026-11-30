@@ -75,7 +75,7 @@ test('all seven Studio surfaces classify their musical controls and reference re
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
         ssnn: [['factory', 'settings', 'engine_settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'hosted']],
         voice: [['presets', 'effects', 'more_effects'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference', 'hosted']],
-        dj: [['catalog', 'plans', 'deck_edits'], ['import', 'review', 'cue', 'record_export', 'private_library'], ['deck_snapshot', 'source_loop_edits', 'performance']],
+        dj: [['catalog', 'plans', 'deck_edits', 'source_loop_edits'], ['import', 'review', 'cue', 'record_export', 'private_library'], ['deck_snapshot', 'performance']],
     };
     const statuses = ['covered', 'documented_exception', 'pending'] as const;
     const controlIds = new Set<string>();

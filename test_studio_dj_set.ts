@@ -4,6 +4,34 @@ import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/
 import { buildStudioDjSetPlan, listStudioDjTracks } from './src/lib/studio/djSetPlan';
 import { parseDjLocalAction } from './src/lib/studio/djChat';
 import { previewDjDeckEdits, type DjDeckEditState } from './src/lib/studio/djDeckEditPlan';
+import { buildDjSourceLoopPlan, validateDjLoopDuration } from './src/lib/studio/djSourceLoopPlan';
+import { listDjDownloads } from './src/lib/dj/downloadCatalog';
+
+test('source/loop proposals contain IDs only, are read-only, and require musician approval', () => {
+    const project = createStudioProject();
+    const tool = STUDIO_TOOLS.find(t => t.id === 'dj_plan_source_loop');
+    assert.equal(tool?.mutates, false);
+    const loop = { startSec: 0, endSec: 4, enabled: true };
+    for (const { id } of [...listStudioDjTracks(), ...listDjDownloads()]) {
+        const input = { deck: 'B', sourceId: id, loop };
+        const result = dispatchStudioCommand(project, 'dj_plan_source_loop', input);
+        assert.ok(result.ok); assert.equal(result.project, project);
+        assert.deepEqual(result.result, { plan: { version: 1, ...input }, browserApprovalRequired: true });
+    }
+    assert.ok(buildDjSourceLoopPlan({ version: 1, deck: 'A', sourceId: 'dj-demo-drama' }).ok);
+    assert.ok(buildDjSourceLoopPlan({ version: 1, deck: 'A', loop: { ...loop, enabled: false } }).ok);
+    for (const invalid of [
+        {}, { sourceId: 'file.wav' }, { sourceId: 'https://example.invalid/media' }, { sourceId: 'local-asset-1' },
+        { loop, play: true }, { loop: { ...loop, startSec: -1 } }, { loop: { ...loop, endSec: 0 } },
+        { loop: { ...loop, endSec: Infinity } }, { loop: { ...loop, enabled: 'true' } },
+        { loop: { ...loop, endSec: 0, enabled: false } },
+    ]) {
+        assert.equal(dispatchStudioCommand(project, 'dj_plan_source_loop', { deck: 'A', ...invalid }).ok, false);
+    }
+    assert.ok(validateDjLoopDuration(loop, 4));
+    for (const duration of [0, 3.999, NaN, Infinity]) assert.equal(validateDjLoopDuration(loop, duration), false);
+    assert.equal(validateDjLoopDuration({ ...loop, enabled: false }, 3.999), false);
+});
 
 test('cue/grid plan is review-only; resolving it is atomic, bounded by each local file, and detached', () => {
     const state: DjDeckEditState = {

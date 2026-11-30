@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Crosshair, Disc3, Gauge, ListMusic, Pause, Play, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
-import { AudioDeck } from '@/lib/dj/audio-deck';
+import { AudioDeck, type DeckLoop } from '@/lib/dj/audio-deck';
 import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
 import demoTracks from '@/lib/dj/demo-tracks.json';
 import { getDjDownload } from '@/lib/dj/downloadCatalog';
@@ -17,6 +17,7 @@ import { DJTransitionPanel } from './DJTransitionPanel';
 import { DJSetDraftPanel, type DJSetProposal } from './DJSetDraftPanel';
 import { DJDeckEditReview, type DeckReview } from './DJDeckEditReview';
 import { buildDjDeckEditPlan, previewDjDeckEdits, type DjDeckEditState } from '@/lib/studio/djDeckEditPlan';
+import { buildDjSourceLoopPlan, validateDjLoopDuration, type DjSourceLoopPlan } from '@/lib/studio/djSourceLoopPlan';
 import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
 import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
 import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
@@ -285,6 +286,17 @@ async function readShippedDjTrack(track: typeof demoTracks[number], signal: Abor
     return bytes.buffer;
 }
 
+async function decodeDemo(demo: typeof demoTracks[number], request: AbortSignal, libraryBytes: number): Promise<UploadedLibraryItem> {
+    const bytes = await readShippedDjTrack(demo, request);
+    const audioBuffer = await new OfflineAudioContext(1, 1, DJ_FILE_DECODE_SAMPLE_RATE).decodeAudioData(bytes);
+    request.throwIfAborted();
+    const problem = validateDjDecodedAudio(audioBuffer, libraryBytes);
+    if (problem) throw new Error(problem);
+    return { kind: 'uploaded', id: demo.id, name: demo.title, bpm: demo.bpm, bpmSource: 'declared', downbeatSec: null,
+        gridSource: 'artist-tempo', audioBuffer, waveform: djWaveformPeaks(audioBuffer),
+        origin: { kind: 'cc0-demo', artist: demo.artist, sourcePage: demo.sourcePage, license: 'CC0-1.0' } };
+}
+
 export function DJMixerView({ bpm = 120, active = true, ownsClock = false, transitionProposal, djSetProposal, onDismissDjSet, actionsRef, onDjNotice, onTransitionEnd }: DJMixerViewProps) {
     const djLayerId = `dj-${useId()}`;
     const [beatMatchStatus, setBeatMatchStatus] = useState<string | null>(null);
@@ -367,6 +379,13 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [hotcuesB, setHotcuesB] = useState<Array<number | null>>([null, null, null, null]);
     const [editReview, setEditReview] = useState<DeckReview | null>(null);
     const sourceGeneration = useRef(0);
+    const [sourceReview, setSourceReview] = useState<{ plan: DjSourceLoopPlan; stamp: string; generation: number; title: string } | null>(null);
+    const [sourceJson, setSourceJson] = useState(''), [sourceNotice, setSourceNotice] = useState('');
+    const loopsRef = useRef<Record<DeckId, DeckLoop | null>>({ A: null, B: null });
+    const [loops, setLoops] = useState(loopsRef.current);
+    const rememberLoop = useCallback((deck: DeckId, loop: DeckLoop | null) => {
+        loopsRef.current = { ...loopsRef.current, [deck]: loop }; setLoops(loopsRef.current);
+    }, []);
     const [loopPadA, setLoopPadA] = useState<number | null>(null);
     const [loopPadB, setLoopPadB] = useState<number | null>(null);
     const [samplerPadsA, setSamplerPadsA] = useState<boolean[]>([false, false, false, false]);
@@ -784,6 +803,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             if (cancelled) return;
             if (loadedUploadARef.current !== deckAItem.id) {
                 engine.deckA.deck.load(deckAItem.audioBuffer);
+                if (loopsRef.current.A) engine.deckA.deck.setLoop(loopsRef.current.A);
                 loadedUploadARef.current = deckAItem.id;
             }
             if (deckAPlaying) engine.deckA.deck.play();
@@ -809,6 +829,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             if (cancelled) return;
             if (loadedUploadBRef.current !== deckBItem.id) {
                 engine.deckB.deck.load(deckBItem.audioBuffer);
+                if (loopsRef.current.B) engine.deckB.deck.setLoop(loopsRef.current.B);
                 loadedUploadBRef.current = deckBItem.id;
             }
             if (deckBPlaying) engine.deckB.deck.play();
@@ -1236,6 +1257,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 const end = start + beats * beatLenSec;
                 if (end <= audioDeck.getDurationSec()) {
                     audioDeck.setLoop({ enabled: true, startSec: start, endSec: end });
+                    rememberLoop(deck, { enabled: true, startSec: start, endSec: end });
                     if (t < start || t >= end) audioDeck.seek(start);
                 } else {
                     (deck === 'A' ? setLoopPadA : setLoopPadB)(null);
@@ -1285,6 +1307,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         ensureDjAudio,
         hotcuesA,
         hotcuesB,
+        rememberLoop,
         padModeA,
         padModeB,
         shiftA,
@@ -1312,8 +1335,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
             if (!audioDeck.isLoaded()) return;
             audioDeck.setLoop({ enabled: false, startSec: 0, endSec: audioDeck.getDurationSec() });
+            rememberLoop(deck, null);
         });
-    }, [deckAIsUploaded, deckBIsUploaded, ensureDjAudio, loopPadA, loopPadB, padModeA, padModeB]);
+    }, [deckAIsUploaded, deckBIsUploaded, ensureDjAudio, loopPadA, loopPadB, padModeA, padModeB, rememberLoop]);
 
     const triggerReverbExit = useCallback((deck: DeckId) => {
         void beginAudioInit();
@@ -1512,6 +1536,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         if (origin === 'manual') cancelPendingDemo('Set load cancelled after you replaced a deck. The new selection is unchanged.');
         sourceGeneration.current++;
         setEditReview(null);
+        setSourceReview(null);
+        rememberLoop(deck, null);
         cancelPhaseJump();
         const first = deck === 'A';
         const playing = first ? setDeckAPlaying : setDeckBPlaying;
@@ -1531,7 +1557,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         (first ? loadedUploadARef : loadedUploadBRef).current = null;
         playing(false);
         select(source);
-    }, [cancelPendingDemo, cancelPhaseJump]);
+    }, [cancelPendingDemo, cancelPhaseJump, rememberLoop]);
 
     const loadDemoTracks = useCallback(async (plan?: StudioDjSetPlan, signal?: AbortSignal): Promise<boolean> => {
         if (signal?.aborted || !active || !mixerMounted.current) return false;
@@ -1571,27 +1597,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         try {
             let libraryBytes = uploadedTracks.reduce((sum, track) => sum + djPcmBytes(track.audioBuffer), 0);
             const additions: UploadedLibraryItem[] = [];
-            const decoder = new OfflineAudioContext(1, 1, DJ_FILE_DECODE_SAMPLE_RATE);
             for (const demo of [trackA, trackB]) {
                 if (uploadedTracks.some(track => track.id === demo.id)) continue;
-                const audioBytes = await readShippedDjTrack(demo, request.signal);
-                const audioBuffer = await decoder.decodeAudioData(audioBytes);
-                if (request.signal.aborted) return false;
-                const problem = validateDjDecodedAudio(audioBuffer, libraryBytes);
-                if (problem) throw new Error(problem);
-                libraryBytes += djPcmBytes(audioBuffer);
-                additions.push({
-                    kind: 'uploaded',
-                    id: demo.id,
-                    name: demo.title,
-                    bpm: demo.bpm,
-                    bpmSource: 'declared',
-                    downbeatSec: null,
-                    gridSource: 'artist-tempo',
-                    audioBuffer,
-                    waveform: djWaveformPeaks(audioBuffer),
-                    origin: { kind: 'cc0-demo', artist: demo.artist, sourcePage: demo.sourcePage, license: 'CC0-1.0' },
-                });
+                const item = await decodeDemo(demo, request.signal, libraryBytes);
+                libraryBytes += djPcmBytes(item.audioBuffer); additions.push(item);
             }
             if (request.signal.aborted || !mixerMounted.current || recordingLock.current || transitionRef.current || mediaRequest.current !== request ||
                 djAudioRef.current?.deckA.deck.isPlaying() || djAudioRef.current?.deckB.deck.isPlaying()) return false;
@@ -1743,7 +1752,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         return { A: read(deckAItem, hotcuesA), B: read(deckBItem, hotcuesB) };
     };
     const stageEdits = (raw: unknown) => {
-        if (editReview) return 'Apply or discard the open deck edit draft first.';
+        if (editReview || sourceReview) return 'Apply or discard the open deck edit draft first.';
         const built = buildDjDeckEditPlan(raw);
         if (!built.ok) return built.message;
         const base = editState(), result = previewDjDeckEdits(built.plan, base);
@@ -1758,6 +1767,64 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     };
     const editsStale = !!editReview && JSON.stringify(editReview.base) !== JSON.stringify(editState());
     const editsBusy = !active || mediaBusy || recordingActive || !!transition || deckAPlaying || deckBPlaying;
+    const sourceStamp = JSON.stringify([deckAItem.id, deckBItem.id, loops, hotcuesA, hotcuesB, gridSummary, uploadedTracks.map(t => t.id)]);
+    const sourceGuard = useRef({ stamp: sourceStamp, stopped: false });
+    useLayoutEffect(() => { sourceGuard.current = { stamp: sourceStamp, stopped: active && !deckAPlaying && !deckBPlaying && !recordingActive && !transition }; },
+        [sourceStamp, active, deckAPlaying, deckBPlaying, recordingActive, transition]);
+    const resolveSource = (id: string) => uploadedTracks.filter(t => t.origin.kind === 'cc0-demo' ? t.id === id :
+        t.origin.permission === 'user-confirmed-mix' && t.origin.catalogId === id && !!getDjDownload(id));
+    const stageSource = (json: string) => {
+        if (sourceReview || editReview) return 'Apply or discard the open deck edit draft first.';
+        let raw;
+        try { if (json.length > 4096) throw Error(); raw = JSON.parse(json); } catch { return 'Paste a version 1 source/loop plan.'; }
+        const result = buildDjSourceLoopPlan(raw?.result?.plan ?? raw?.plan ?? raw);
+        if (!result.ok) return result.message;
+        const plan = result.plan, current = plan.deck === 'A' ? deckAItem : deckBItem;
+        const demo = demoTracks.find(t => t.id === plan.sourceId);
+        const matches = plan.sourceId ? resolveSource(plan.sourceId) : [];
+        if (matches.length > 1) return 'Multiple local imports match the catalog credit. Select a unique recording first.';
+        const target = plan.sourceId ? matches[0] : current.kind === 'uploaded' ? current : undefined;
+        if (!target && !demo) return 'Import the credited recording with permission before proposing this edit.';
+        if (target?.origin.kind === 'local' && (!target.origin.catalogId || !getDjDownload(target.origin.catalogId) || target.origin.permission !== 'user-confirmed-mix'))
+            return 'Import the credited recording with permission before proposing this edit.';
+        if (plan.loop && target && !validateDjLoopDuration(plan.loop, target.audioBuffer.duration)) return 'Loop is outside the recording.';
+        setSourceReview({ plan, title: target?.name ?? demo!.title, stamp: sourceStamp, generation: sourceGeneration.current });
+        return 'Source and loop draft ready for review. Nothing has changed.';
+    };
+    const applySource = async () => {
+        if (!sourceReview || editsBusy || mediaRequest.current) return;
+        const { plan, stamp, generation } = sourceReview;
+        const safe = () => mixerMounted.current && sourceGuard.current.stopped && sourceGuard.current.stamp === stamp &&
+            generation === sourceGeneration.current && !recordingLock.current && !transitionRef.current &&
+            !djAudioRef.current?.deckA.deck.isPlaying() && !djAudioRef.current?.deckB.deck.isPlaying();
+        if (!safe()) { setSourceNotice('Deck state changed. Review a fresh plan.'); return; }
+        const request = new AbortController(); mediaRequest.current = demoLoadRequest.current = request; setMediaBusy(true);
+        const timeout = window.setTimeout(() => request.abort(), 30_000);
+        try {
+            const current = plan.deck === 'A' ? deckAItem : deckBItem;
+            let target = plan.sourceId ? resolveSource(plan.sourceId)[0] : current.kind === 'uploaded' ? current : undefined;
+            let add = false;
+            if (!target) {
+                const demo = demoTracks.find(t => t.id === plan.sourceId);
+                if (!demo) throw Error('missing');
+                target = await decodeDemo(demo, request.signal, uploadedTracks.reduce((sum, t) => sum + djPcmBytes(t.audioBuffer), 0)); add = true;
+            }
+            if (!safe() || request.signal.aborted || (plan.loop && !validateDjLoopDuration(plan.loop, target.audioBuffer.duration))) throw Error('stale or invalid');
+            const track = target;
+            if (add) setUploadedTracks(previous => [...previous, track]);
+            if (current.id !== track.id) assignDeckSource(plan.deck, { kind: 'uploaded', id: track.id }, 'verified-demo');
+            if (plan.loop) {
+                rememberLoop(plan.deck, plan.loop);
+                if (current.id === track.id) (plan.deck === 'A' ? djAudioRef.current?.deckA : djAudioRef.current?.deckB)?.deck.setLoop(plan.loop);
+            }
+            chatPreview.current = null; setCuedFollower(null); setSourceReview(null); setSourceNotice('Approved deck changes applied. Playback is stopped.');
+        } catch { if (mixerMounted.current) setSourceNotice('Not applied. Check the recording, loop bounds and current deck, then review again.'); }
+        finally {
+            window.clearTimeout(timeout);
+            if (mediaRequest.current === request) { mediaRequest.current = null; if (mixerMounted.current) setMediaBusy(false); }
+            if (demoLoadRequest.current === request) demoLoadRequest.current = null;
+        }
+    };
     const applyEdits = () => {
         if (!editReview || editsBusy || editsStale || editReview.generation !== sourceGeneration.current ||
             mediaRequest.current || recordingLock.current || transitionRef.current || djAudioRef.current?.deckA.deck.isPlaying() || djAudioRef.current?.deckB.deck.isPlaying()) return 'Decks changed or are busy. Review again.';
@@ -1806,6 +1873,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             switch (action.type) {
                 case 'grids': return gridSummary + '. Mark a verified first beat with /dj grid A <seconds> or the grid editor.';
                 case 'edit': return stageEditJson(action.json);
+                case 'deck': return stageSource(action.json);
                 case 'grid': return stageEdits({ version: 1, edits: [{ type: 'set_grid', deck: action.deck, downbeatSec: action.downbeatSec }] });
                 case 'play': return playDeck(action.deck, true) ? `Play requested on Deck ${action.deck}.` : 'Load the planned decks before playing.';
                 case 'cue': {
@@ -1938,6 +2006,20 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     lockDeckSources={lockDeckSources}
                 />
                 <DJDeckEditReview draft={editReview} stage={stageEditJson} apply={applyEdits} discard={() => setEditReview(null)} blocked={editsBusy || editsStale} />
+                <section aria-label="DJ source and loop draft" className="space-y-2 rounded-lg border border-white/10 p-3 text-xs">
+                    <h3 className="font-semibold">DJ source and loop draft</h3>
+                    <p aria-label="DJ reviewed loops">{(['A','B'] as const).map(d => d + ': ' + (loops[d] ? `${loops[d].startSec}–${loops[d].endSec} s (${loops[d].enabled ? 'on' : 'off'})` : 'off')).join('; ')}</p>
+                    {sourceReview ? <>
+                        <p>Deck {sourceReview.plan.deck}: {sourceReview.plan.deck === 'A' ? deckAName : deckBName} → {sourceReview.title}.
+                            {sourceReview.plan.loop && ` Loop ${sourceReview.plan.loop.startSec}–${sourceReview.plan.loop.endSec} s (${sourceReview.plan.loop.enabled ? 'on' : 'off'}).`}
+                            {' '}Replacing a source resets its previous cues and loop.</p>
+                        <button type="button" disabled={editsBusy || sourceReview.stamp !== sourceStamp} onClick={() => void applySource()}>Apply source and loop</button>{' · '}
+                        <button type="button" onClick={() => { demoLoadRequest.current?.abort(); setSourceReview(null); setSourceNotice('Discarded without changes.'); }}>Discard source and loop</button>
+                    </> : <details><summary>Import a source/loop plan from an IDE</summary>
+                        <label>Source/loop JSON<textarea className="block w-full bg-black/30" maxLength={4096} value={sourceJson} onChange={e => setSourceJson(e.target.value)} /></label>
+                        <button type="button" onClick={() => setSourceNotice(stageSource(sourceJson))}>Review source and loop</button></details>}
+                    {sourceNotice && <p role="status">{sourceNotice}</p>}
+                </section>
                 <DJCuePanel active={active} canCueA={deckAIsUploaded} canCueB={deckBIsUploaded} getGraph={getCueGraph} />
                 <DJTransitionPanel
                     key={(loadedSetPhrase?.previousChatId === transitionProposal?.id ? loadedSetPhrase?.id : transitionProposal?.id) ?? 'mixer'}
