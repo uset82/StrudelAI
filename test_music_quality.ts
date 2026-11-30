@@ -17,6 +17,8 @@ import { STRUDEL_TRAINING_CORPUS, formatTrainingExamplesForPrompt, getRelevantTr
 import { validateGeneratedTracks } from './src/lib/music/strudelValidation';
 import { buildStrudelCode, buildArrangementCode, formatStrudelDisplayCode } from './src/lib/strudel/engine';
 import { createDefaultArrangement } from './src/lib/arrangement/sessionSync';
+import { proposeLastBassBar } from './src/lib/studio/chatDraft';
+import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
 import { buildStudioGardenPatch } from './src/lib/studio/gardenPlan';
 import { applyStudioMixerOperations } from './src/lib/studio/mixerPlan';
 import {
@@ -536,8 +538,16 @@ assert.ok(hasTrack(localRockPipeline.tracks.bass), 'local pipeline rock needs ba
 assert.ok(hasTrack(localRockPipeline.tracks.melody), 'local pipeline rock needs guitar-like melody');
 assert.notEqual(localRockPipeline.tracks.melody, GENRE_TEMPLATES.rock.tracks.melody, 'local pipeline should not only copy the rock template melody');
 assert.match(localRockPipeline.tracks.drums || '', /aether_rock_snare:2.*aether_rock_snare:3/i, 'rock backbeats must alternate recorded snare takes');
+assert.match(localRockPipeline.tracks.drums || '', /<[^>]+>/, 'rock drums should include multi-bar turnaround variation');
 assert.match(localRockPipeline.tracks.bass || '', /aether_rock_bass/, 'rock must use recorded electric bass');
+assert.ok(proposeLastBassBar(localRockPipeline.tracks.bass || '')?.includes('slowcat('), 'rock bass must remain compatible with proposeLastBassBar');
 assert.match(localRockPipeline.tracks.melody || '', /aether_rock_guitar/, 'rock must use recorded electric guitar');
+assert.match(localRockPipeline.tracks.melody || '', /^stack\(/, 'rock guitar should layer root and fifth voices for presence');
+assert.match(localRockPipeline.tracks.melody || '', /<[^>]+>/, 'rock guitar should alternate across bars instead of repeating one bar verbatim');
+assert.ok(numericMethodValues(localRockPipeline.tracks.melody || '', 'gain').some((v) => v >= 0.5), 'rock guitar should sit audibly alongside drums and bass');
+for (const role of ['drums', 'bass', 'melody'] as const) {
+    assert.equal(validateStrudelDraft(localRockPipeline.tracks[role] || '').ok, true, `rock ${role} must pass Studio draft validation`);
+}
 const repairedRecordedRock = buildLocalMusicAgentPipeline({
     prompt: 'try again',
     context: buildMusicContext({ currentState: { bpm: localRockPipeline.bpm, tracks: localRockPipeline.tracks } as unknown as SonicSessionState }),
@@ -549,8 +559,25 @@ assert.equal(routeMusicIntent('make rock at 135 bpm', buildMusicContext()).kind,
 const electronicDemo = buildLocalMusicAgentPipeline({ prompt: 'make a dark electronic beat', enableOpenRouter: false });
 assert.equal(electronicDemo.validation.valid, true, JSON.stringify(electronicDemo.validation.issues));
 assert.match(electronicDemo.tracks.drums || '', /\.penv\(/, 'electronic kick should have a pitch transient');
-assert.match(electronicDemo.tracks.bass || '', /note\(/, 'electronic beat should keep a pitched bass');
-assert.match(electronicDemo.tracks.fx || '', /pink.*bpf/, 'electronic beat should keep a filtered noise sweep');
+assert.match(electronicDemo.tracks.drums || '', /<[^>]+>/, 'electronic drums should vary across a 4-bar phrase');
+assert.match(electronicDemo.tracks.bass || '', /note\(.*<[^>]+>/, 'electronic beat should keep a moving multi-bar pitched bass');
+assert.match(electronicDemo.tracks.melody || '', /<[^>]+>/, 'electronic melody should alternate across bars');
+assert.ok(numericMethodValues(electronicDemo.tracks.melody || '', 'gain').some((v) => v >= 0.24), 'electronic melody should be audible above the bass and kick');
+assert.match(electronicDemo.tracks.fx || '', /<~.*pink>.*bpf|pink.*bpf/, 'electronic beat should keep a spaced filtered noise sweep');
+for (const role of ['drums', 'bass', 'melody'] as const) {
+    assert.equal(validateStrudelDraft(electronicDemo.tracks[role] || '').ok, true, `electronic ${role} must pass Studio draft validation`);
+}
+const tonalSynthDrumReject = validateGeneratedTracks({
+    drums: "note(m('<c4 e4 g4>')).s('sawtooth').gain(0.5)",
+    bass: null,
+    melody: null,
+    voice: null,
+    fx: null,
+}, 'drums only');
+assert.equal(tonalSynthDrumReject.valid, false, 'tonal synth chords on drums must still be rejected');
+const negativeCorpus = JSON.parse(readFileSync('training_data/strudel_prompt_code/negative_examples.json', 'utf-8')) as { negativeExamples: Array<{ id: string }> };
+assert.ok(negativeCorpus.negativeExamples.some((ex) => ex.id === 'negative-013'), 'listening audit negative-013 must be recorded');
+assert.ok(negativeCorpus.negativeExamples.some((ex) => ex.id === 'negative-014'), 'listening audit negative-014 must be recorded');
 
 const oneWordRockPipeline = buildLocalMusicAgentPipeline({ prompt: 'rock', enableOpenRouter: false });
 assert.equal(oneWordRockPipeline.brief.genre, 'rock', 'a one-word rock request should keep its genre through the pipeline');
@@ -1066,8 +1093,15 @@ async function verifyStudioPlaybackPatterns() {
         for (const [role, code] of Object.entries(arrangement.tracks)) {
             if (!code || code === 'silence') continue;
             const { pattern } = await strudelCore.evaluate(code);
-            const haps = pattern.queryArc(0, 2);
+            const haps = pattern.queryArc(0, 4);
             assert.ok(haps.length > 0, `${arrangement.brief.genre} ${role} should schedule events in the installed engine`);
+            if ((arrangement === localRockPipeline && (role === 'drums' || role === 'melody')) ||
+                (arrangement === electronicDemo && (role === 'drums' || role === 'bass' || role === 'melody'))) {
+                const bar1 = JSON.stringify(pattern.queryArc(0, 1).map((h: { value: unknown }) => h.value));
+                const bar2 = JSON.stringify(pattern.queryArc(1, 2).map((h: { value: unknown }) => h.value));
+                const bar4 = JSON.stringify(pattern.queryArc(3, 4).map((h: { value: unknown }) => h.value));
+                assert.ok(bar1 !== bar2 || bar1 !== bar4, `${arrangement.brief.genre} ${role} should vary across a 4-bar phrase`);
+            }
         }
     }
 }
@@ -1086,10 +1120,13 @@ assert.match(gardenTracks.bass, /note\("c2 ~ c2 ~ g1/);
 assert.match(gardenTracks.voice, /\.vowel\(/);
 assert.match(gardenTracks.fx, /s\("~ ~ ~.*(?:pink|white)/);
 
-const mutedMixer = applyStudioMixerOperations({ ...controlState, tracks: { ...controlState.tracks,
-    drums: { ...controlState.tracks.drums, pattern: 'expr:s("RolandTR909_bd")' },
-    bass: { ...controlState.tracks.bass, pattern: 'expr:note("c2").s("triangle")' },
-} }, [{ type: 'set_mute', trackId: 'drums', muted: true }]);
+const mutedMixer = applyStudioMixerOperations({
+    ...controlState, tracks: {
+        ...controlState.tracks,
+        drums: { ...controlState.tracks.drums, pattern: 'expr:s("RolandTR909_bd")' },
+        bass: { ...controlState.tracks.bass, pattern: 'expr:note("c2").s("triangle")' },
+    }
+}, [{ type: 'set_mute', trackId: 'drums', muted: true }]);
 const soloMixer = applyStudioMixerOperations(mutedMixer, [{ type: 'set_solo', trackId: 'bass', solo: true }]);
 assert.match(buildStrudelCode(soloMixer), /triangle/);
 assert.doesNotMatch(buildStrudelCode(soloMixer), /RolandTR909_bd/);
