@@ -35,10 +35,12 @@ import {
     HOSTED_LANE_HAS_BASE_REVISION,
     HOSTED_LANE_ROUTES,
     HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_MULTI_TRACK_ROUTE,
     HOSTED_V12_EXAMPLES,
     hostedCommandReceiptSchemaV12,
     hostedDraftReceiptSchemaV12,
     hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
     hostedSnapshotSchemaV12,
     type HostedLane,
 } from './src/lib/studio/hostedLanes';
@@ -1222,6 +1224,16 @@ test('v1.2 HTTP endpoints reject every HOSTED_V12_EXAMPLES.invalid wire payload 
                     headers: ownerHeaders,
                     body: { snapshot: FULL_V12_SNAPSHOT, commandUpdate: example.value },
                 });
+            } else if (
+                name.includes('multi-track draft') ||
+                name.includes('same track twice') ||
+                name.includes('an unknown track') ||
+                name.includes('4096 characters')
+            ) {
+                res = await callJson(handler, `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`, {
+                    headers: ideHeaders,
+                    body: example.value,
+                });
             } else if (name.includes('rejection')) {
                 res = await callJson(handler, `/owner/${sessionId}/sync`, {
                     headers: ownerHeaders,
@@ -1240,7 +1252,256 @@ test('v1.2 HTTP endpoints reject every HOSTED_V12_EXAMPLES.invalid wire payload 
     });
 });
 
-test('v1.2 lane endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
+test('v1.2 multi-track-drafts (A3): validation, single-pending, dedup/conflict across restart, kind multi_track delivery, trackId diagnostics, auto-reject and expiry/revocation', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 1_760_006_000_000;
+        let server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+
+        // Scope check: read-only session cannot post multi-track-drafts (403 insufficient_scope).
+        const readOnly = await pairSession(server.handler, ['read'], BASE_SNAPSHOT);
+        const denied = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${readOnly.sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: readOnly.ideHeaders,
+                body: { ...HOSTED_V12_EXAMPLES.multiTrackRequest, baseRevision: 3 },
+            },
+        );
+        assert.equal(denied.status, 403);
+        assert.equal(denied.payload.ok, false);
+        assert.equal(denied.payload.error.code, 'insufficient_scope');
+
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft'],
+            FULL_V12_SNAPSHOT,
+        );
+
+        // Stale baseRevision -> 409 revision_conflict.
+        const stale = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...HOSTED_V12_EXAMPLES.multiTrackRequest, requestId: 'multi-stale', baseRevision: 2 },
+            },
+        );
+        assert.equal(stale.status, 409);
+        assert.equal(stale.payload.ok, false);
+        assert.equal(stale.payload.error.code, 'revision_conflict');
+
+        // Any single invalid Strudel source in the batch -> 422 invalid_draft.
+        const badSource = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: 'multi-invalid-src',
+                    baseRevision: 3,
+                    edits: [
+                        { trackId: 'bass', source: 'note("e2 g2").s("triangle")' },
+                        { trackId: 'drums', source: 'fetch("https://example.invalid")' },
+                    ],
+                },
+            },
+        );
+        assert.equal(badSource.status, 422);
+        assert.equal(badSource.payload.ok, false);
+        assert.equal(badSource.payload.error.code, 'invalid_draft');
+
+        // Valid multi-track draft -> 200 pending, blocks track & lane drafts (409 draft_pending).
+        const validBatch = {
+            ...HOSTED_V12_EXAMPLES.multiTrackRequest,
+            requestId: 'multi-ok-1',
+            baseRevision: 3,
+        };
+        const submit = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            { headers: ideHeaders, body: validBatch },
+        );
+        assert.equal(submit.status, 200, `${harness.name}: submit multi-track`);
+        assert.ok(submit.payload.ok);
+        assert.equal(submit.payload.result.status, 'pending');
+
+        const blockedLane = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_LANE_ROUTES.dj}`,
+            { headers: ideHeaders, body: HOSTED_V12_EXAMPLES.laneRequests.dj },
+        );
+        assert.equal(blockedLane.status, 409);
+        assert.equal(blockedLane.payload.ok, false);
+        assert.equal(blockedLane.payload.error.code, 'draft_pending');
+
+        // Restart: identical retry deduplicates; different content or cross-kind with same requestId -> 409 request_conflict.
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        const retry = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            { headers: ideHeaders, body: validBatch },
+        );
+        assert.equal(retry.status, 200);
+        assert.deepEqual(retry.payload, submit.payload);
+
+        const conflictEdit = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: {
+                    ...validBatch,
+                    edits: [
+                        { trackId: 'bass', source: 'note("e2 b2").s("triangle")' },
+                        { trackId: 'drums', source: 's("bd*4")' },
+                    ],
+                },
+            },
+        );
+        assert.equal(conflictEdit.status, 409);
+        assert.equal(conflictEdit.payload.ok, false);
+        assert.equal(conflictEdit.payload.error.code, 'request_conflict');
+
+        const conflictTrackKind = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/drafts`,
+            {
+                headers: ideHeaders,
+                body: {
+                    requestId: validBatch.requestId,
+                    trackId: 'bass',
+                    baseRevision: 3,
+                    source: 'note("e2 g2").s("triangle")',
+                },
+            },
+        );
+        assert.equal(conflictTrackKind.status, 409);
+        assert.equal(conflictTrackKind.payload.ok, false);
+        assert.equal(conflictTrackKind.payload.error.code, 'request_conflict');
+
+        // Browser sync delivers kind 'multi_track' matching hostedPendingMultiTrackDraftSchema.
+        now += 500;
+        const deliver = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: FULL_V12_SNAPSHOT },
+        });
+        assert.equal(deliver.status, 200);
+        assert.ok(deliver.payload.ok);
+        const pendingMulti = hostedPendingMultiTrackDraftSchema.parse(deliver.payload.result.pending);
+        assert.equal(pendingMulti.kind, 'multi_track');
+        assert.equal(pendingMulti.requestId, validBatch.requestId);
+        assert.equal(pendingMulti.baseRevision, 3);
+        assert.deepEqual(pendingMulti.edits, validBatch.edits);
+
+        // Rejected ack with trackId diagnostics persists across restart and surfaces in GET /requests/{id}.
+        const trackDiags = [
+            { trackId: 'bass' as const, line: 1, column: 7, message: 'Unknown function fetch.' },
+            { trackId: 'drums' as const, line: 1, column: 2, message: 'Unexpected token.' },
+        ];
+        now += 500;
+        const rejectAck = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: FULL_V12_SNAPSHOT,
+                ack: {
+                    requestId: validBatch.requestId,
+                    status: 'rejected',
+                    reason: 'invalid_draft',
+                    diagnostics: trackDiags,
+                },
+            },
+        });
+        assert.equal(rejectAck.status, 200);
+
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        const rejReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/${validBatch.requestId}`,
+            { headers: ideHeaders },
+        );
+        assert.equal(rejReceipt.status, 200);
+        assert.ok(rejReceipt.payload.ok);
+        const parsedRej = hostedDraftReceiptSchemaV12.parse(rejReceipt.payload.result);
+        assert.equal(parsedRej.status, 'rejected');
+        assert.deepEqual(parsedRej.diagnostics, trackDiags);
+
+        // Stale multi-track batch auto-rejects if track revision advances before delivery.
+        const staleQueued = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-auto-reject' },
+            },
+        );
+        assert.equal(staleQueued.status, 200);
+
+        now += 500;
+        const rev4Snapshot: HostedPairingSnapshot = {
+            ...FULL_V12_SNAPSHOT,
+            revision: 4,
+            tracks: { ...BASE_TRACKS, drums: 's("bd*2 sd")' },
+        };
+        const autoRejectSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: rev4Snapshot },
+        });
+        assert.equal(autoRejectSync.status, 200);
+        assert.ok(autoRejectSync.payload.ok);
+        assert.equal(autoRejectSync.payload.result.pending, null);
+
+        const autoRejectReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/multi-auto-reject`,
+            { headers: ideHeaders },
+        );
+        assert.equal(autoRejectReceipt.status, 200);
+        assert.ok(autoRejectReceipt.payload.ok && autoRejectReceipt.payload.result.status === 'rejected');
+
+        // Expiry within browser lease: expired multi-track batch is never delivered.
+        const expQueued = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-exp-1', baseRevision: 4 },
+            },
+        );
+        assert.equal(expQueued.status, 200);
+        now += 16_000;
+        const expSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: rev4Snapshot },
+        });
+        assert.equal(expSync.status, 200);
+        assert.ok(expSync.payload.ok && expSync.payload.result.pending === null);
+        const expReceipt = await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/requests/multi-exp-1`,
+            { headers: ideHeaders },
+        );
+        assert.equal(expReceipt.status, 200);
+        assert.ok(expReceipt.payload.ok && expReceipt.payload.result.status === 'expired');
+
+        // Revocation removes queued multi-track draft cleanly from storage.
+        await callJson<HostedDraftReceipt>(
+            server.handler,
+            `/sessions/${sessionId}/${HOSTED_MULTI_TRACK_ROUTE}`,
+            {
+                headers: ideHeaders,
+                body: { ...validBatch, requestId: 'multi-rev-1', baseRevision: 4 },
+            },
+        );
+        await callJson<{ revoked: true }>(server.handler, `/owner/${sessionId}/revoke`, {
+            headers: ownerHeaders,
+            body: {},
+        });
+        server = makeServer(harness, { now: () => now, commandTtlMs: 15_000 });
+        assert.equal(await server.store.getSession(sessionId), null);
+    });
+});
+
+test('v1.2 lane and multi-track endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
     const route = createHostedPairingNextRoute({
         getEnv: () => ({
             NODE_ENV: 'test',
@@ -1248,15 +1509,15 @@ test('v1.2 lane endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', as
             [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
         }),
     });
-    for (const lane of HOSTED_LANES) {
+    for (const segment of [...HOSTED_LANES.map((lane) => HOSTED_LANE_ROUTES[lane]), HOSTED_MULTI_TRACK_ROUTE]) {
         const res = await route.handleRequest(
-            new Request(`${PROD_ORIGIN}${PREFIX}/sessions/sess-1/${HOSTED_LANE_ROUTES[lane]}`, {
+            new Request(`${PROD_ORIGIN}${PREFIX}/sessions/sess-1/${segment}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(HOSTED_V12_EXAMPLES.laneRequests[lane]),
+                body: '{}',
             }),
         );
-        assert.equal(res.status, 404, `flag off ${lane}`);
+        assert.equal(res.status, 404, `flag off ${segment}`);
         const payload = (await res.json()) as { ok: boolean; error?: { code?: string } };
         assert.equal(payload.ok, false);
         assert.equal(payload.error?.code, 'not_found');

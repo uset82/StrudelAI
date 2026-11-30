@@ -33,6 +33,7 @@ import {
     HOSTED_V12_EXAMPLES,
     hostedDjSnapshotSchema,
     hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
 } from './src/lib/studio/hostedLanes';
 import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
 import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
@@ -108,7 +109,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 11 expected tools (v1/v1.1 + v1.2 lanes & DJ).
+            // tools/list returns the 12 expected tools (v1/v1.1 + v1.2 lanes, DJ & multi-track).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -124,6 +125,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_dj_read',
                     'hosted_dj_propose_set',
                     'hosted_dj_perform',
+                    'hosted_multi_draft_propose',
                 ],
             );
 
@@ -430,7 +432,7 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 11);
+                assert.equal((await unpaired.client.listTools()).tools.length, 12);
                 now += 120_000; // reaches pairTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -1077,6 +1079,149 @@ test('v1.2 hosted MCP tools (hosted_lane_propose, hosted_dj_read, hosted_dj_prop
                     snapshot: v12Snapshot,
                     commandAck: { requestId: stopId, status: 'scheduled' },
                 });
+
+                // hosted_multi_draft_propose (A3): invalid input, invalid_draft, revision_conflict,
+                // sync delivery as kind 'multi_track', trackId diagnostics, and atomic applied derivation!
+                const badMultiSingle = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        baseRevision: 3,
+                        edits: [{ trackId: 'bass', source: 'note("e2 g2").s("triangle")' }],
+                    },
+                });
+                assert.equal(badMultiSingle.isError, true);
+                assert.equal(((badMultiSingle.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+
+                const badMultiSrc = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        baseRevision: 3,
+                        edits: [
+                            { trackId: 'bass', source: 'note("e2 g2").s("triangle")' },
+                            { trackId: 'drums', source: 'fetch("https://example.invalid")' },
+                        ],
+                    },
+                });
+                assert.equal(badMultiSrc.isError, true);
+                assert.equal(((badMultiSrc.structuredContent as { error: { code: string } }).error).code, 'invalid_draft');
+
+                const staleMulti = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        baseRevision: 2,
+                        edits: HOSTED_V12_EXAMPLES.multiTrackRequest.edits,
+                    },
+                });
+                assert.equal(staleMulti.isError, true);
+                assert.equal(((staleMulti.structuredContent as { error: { code: string } }).error).code, 'revision_conflict');
+
+                // Rejected multi-track draft with per-track diagnostics surfaced by hosted_request_status.
+                const multiRejCall = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        baseRevision: 3,
+                        edits: HOSTED_V12_EXAMPLES.multiTrackRequest.edits,
+                    },
+                });
+                assert.equal(multiRejCall.isError, false, `${backend.name}: hosted_multi_draft_propose`);
+                const multiRejId = (multiRejCall.structuredContent as { requestId: string }).requestId;
+                assert.ok(multiRejId.length > 0);
+                now += 500;
+                const multiRejDeliver = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                const parsedMultiRej = hostedPendingMultiTrackDraftSchema.parse(multiRejDeliver.pending);
+                assert.equal(parsedMultiRej.kind, 'multi_track');
+                assert.equal(parsedMultiRej.requestId, multiRejId);
+                now += 500;
+                const multiDiags = [{ trackId: 'bass' as const, line: 1, column: 3, message: 'Browser rejected bass.' }];
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    ack: {
+                        requestId: multiRejId,
+                        status: 'rejected',
+                        reason: 'invalid_draft',
+                        diagnostics: multiDiags,
+                    },
+                });
+                const multiRejStatus = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: multiRejId },
+                });
+                assert.equal(multiRejStatus.isError, false);
+                const multiRejStruct = multiRejStatus.structuredContent as {
+                    status: string;
+                    kind: string;
+                    applied: boolean;
+                    diagnostics?: unknown;
+                };
+                assert.equal(multiRejStruct.status, 'rejected');
+                assert.equal(multiRejStruct.kind, 'multi_track');
+                assert.equal(multiRejStruct.applied, false);
+                assert.deepEqual(multiRejStruct.diagnostics, multiDiags);
+
+                // Staged multi-track draft -> dedup + conflict + atomic browser apply -> applied: true!
+                const multiOkCall = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-multi-apply',
+                        baseRevision: 3,
+                        edits: HOSTED_V12_EXAMPLES.multiTrackRequest.edits,
+                    },
+                });
+                assert.equal(multiOkCall.isError, false);
+                const multiOkDup = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-multi-apply',
+                        baseRevision: 3,
+                        edits: HOSTED_V12_EXAMPLES.multiTrackRequest.edits,
+                    },
+                });
+                assert.deepEqual(multiOkDup.structuredContent, multiOkCall.structuredContent);
+                const multiOkConflict = await fullClient.client.callTool({
+                    name: 'hosted_multi_draft_propose',
+                    arguments: {
+                        requestId: 'mcp-multi-apply',
+                        baseRevision: 3,
+                        edits: [
+                            { trackId: 'bass', source: 'note("e2 b2").s("triangle")' },
+                            { trackId: 'drums', source: 's("bd*4")' },
+                        ],
+                    },
+                });
+                assert.equal(multiOkConflict.isError, true);
+                assert.equal(((multiOkConflict.structuredContent as { error: { code: string } }).error).code, 'request_conflict');
+
+                now += 500;
+                const multiOkDeliv = await syncOwner(fullOwner, '198.51.100.102', { snapshot: v12Snapshot });
+                assert.equal(hostedPendingMultiTrackDraftSchema.parse(multiOkDeliv.pending).requestId, 'mcp-multi-apply');
+                now += 500;
+                await syncOwner(fullOwner, '198.51.100.102', {
+                    snapshot: v12Snapshot,
+                    ack: { requestId: 'mcp-multi-apply', status: 'staged' },
+                });
+                const multiStaged = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-multi-apply' },
+                });
+                assert.equal((multiStaged.structuredContent as { status: string }).status, 'staged');
+                assert.equal((multiStaged.structuredContent as { applied: boolean }).applied, false);
+
+                now += 500;
+                const appliedV12Snapshot: HostedPairingSnapshot = {
+                    ...v12Snapshot,
+                    revision: 4,
+                    tracks: {
+                        ...v12Snapshot.tracks,
+                        bass: 'expr:note(m("e2 g2")).s("triangle")',
+                        drums: 'expr:s(m("bd*4"))',
+                    },
+                };
+                await syncOwner(fullOwner, '198.51.100.102', { snapshot: appliedV12Snapshot });
+                const multiApplied = await fullClient.client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'mcp-multi-apply' },
+                });
+                assert.equal((multiApplied.structuredContent as { applied: boolean }).applied, true);
 
                 // Revocation kills MCP session immediately.
                 await makeRoute().handleRequest(

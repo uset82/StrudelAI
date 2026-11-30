@@ -6,6 +6,7 @@ import {
     hostedCommandStatusSchemaV12,
     hostedDiagnosticSchema,
     hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
     hostedSnapshotSchemaV12,
     type HostedCommandV12,
     type HostedDiagnostic,
@@ -33,7 +34,11 @@ export const storedHostedDraftSchema = hostedDraftRequestSchema.extend({
     expiresAt: timestampSchema,
 });
 
-export const storedHostedPendingSchema = z.union([storedHostedDraftSchema, hostedPendingLaneItemSchema]);
+export const storedHostedPendingSchema = z.union([
+    storedHostedDraftSchema,
+    hostedPendingLaneItemSchema,
+    hostedPendingMultiTrackDraftSchema,
+]);
 
 export const storedHostedDraftRequestSchema = z.strictObject({
     draft: storedHostedPendingSchema,

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
+import { HOSTED_MULTI_TRACK_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
 import { handleHostedMcpHttpRequest } from './mcp';
 import type { HostedPairingService } from './service';
 import {
@@ -23,6 +23,9 @@ const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
 const SESSION_LANE_DRAFTS_PATTERN = new RegExp(
     `^/sessions/(${UUID_PATTERN})/(arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|dj-drafts)$`,
+);
+const SESSION_MULTI_TRACK_DRAFTS_PATTERN = new RegExp(
+    `^/sessions/(${UUID_PATTERN})/${HOSTED_MULTI_TRACK_ROUTE}$`,
 );
 const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
 const SESSION_COMMANDS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands$`);
@@ -272,6 +275,7 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'mcp'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'multi_track_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'lane_drafts'; sessionId: string; lane: HostedLane; allow: string }
     | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
     | { channel: 'agent'; action: 'commands'; sessionId: string; allow: string }
@@ -297,6 +301,11 @@ function matchRoute(subpath: string): MatchedRoute | null {
 
     const draftsMatch = subpath.match(SESSION_DRAFTS_PATTERN);
     if (draftsMatch) return { channel: 'agent', action: 'drafts', sessionId: draftsMatch[1], allow: 'POST' };
+
+    const multiTrackMatch = subpath.match(SESSION_MULTI_TRACK_DRAFTS_PATTERN);
+    if (multiTrackMatch) {
+        return { channel: 'agent', action: 'multi_track_drafts', sessionId: multiTrackMatch[1], allow: 'POST' };
+    }
 
     const laneDraftsMatch = subpath.match(SESSION_LANE_DRAFTS_PATTERN);
     if (laneDraftsMatch) {
@@ -493,6 +502,9 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
+            } else if (route.action === 'multi_track_drafts') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitMultiTrackDraft(route.sessionId, token, body, callContext);
             } else if (route.action === 'lane_drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitLaneDraft(route.sessionId, token, route.lane, body, callContext);

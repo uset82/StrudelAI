@@ -1,5 +1,5 @@
 import { STUDIO_TRACKS } from '../commands';
-import { HOSTED_LANES } from '../hostedLanes';
+import { HOSTED_LANES, HOSTED_MULTI_TRACK_MAX, HOSTED_MULTI_TRACK_MIN } from '../hostedLanes';
 import type { HostedCallContext, HostedPairingService } from './service';
 import { HostedPairingError } from './types';
 
@@ -222,6 +222,46 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         },
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_multi_draft_propose',
+        title: 'Propose a multi-track draft',
+        description:
+            'Stage a multi-track batch (2 to 5 distinct tracks) at one baseRevision for musician review (draft scope). ' +
+            'Validates every track source; staging never applies the batch or starts playback automatically.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                baseRevision: {
+                    type: 'integer',
+                    minimum: 0,
+                    description: 'Tracks revision the multi-track batch was written against. Stale values fail with revision_conflict.',
+                },
+                edits: {
+                    type: 'array',
+                    minItems: HOSTED_MULTI_TRACK_MIN,
+                    maxItems: HOSTED_MULTI_TRACK_MAX,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                            source: { type: 'string', maxLength: 4096, description: 'Strudel source for the track.' },
+                        },
+                        required: ['trackId', 'source'],
+                        additionalProperties: false,
+                    },
+                    description: 'Two to five distinct whole-track replacements reviewed and applied as one revision.',
+                },
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional idempotency key. Generated automatically when omitted.',
+                },
+            },
+            required: ['baseRevision', 'edits'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -379,6 +419,8 @@ async function dispatchHostedMcpTool(
         }
         case 'hosted_dj_perform':
             return (await service.mcpSubmitDjCommand(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_multi_draft_propose':
+            return (await service.mcpProposeMultiTrackDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }

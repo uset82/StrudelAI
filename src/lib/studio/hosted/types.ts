@@ -7,6 +7,7 @@ import type {
     HostedDiagnostic,
     HostedLane,
     HostedPendingLaneItem,
+    HostedPendingMultiTrackDraft,
     HostedSnapshotV12,
 } from '../hostedLanes';
 
@@ -113,7 +114,10 @@ export type HostedDraftInput = z.infer<typeof hostedDraftRequestSchema>;
 export type HostedSyncInput = z.infer<typeof hostedSyncSchema>;
 export type HostedPairingAck = StudioPairingAck;
 export type HostedPairingDraft = StudioPairingDraft;
-export type HostedPairingPendingItem = HostedPairingDraft | HostedPendingLaneItem;
+export type HostedPairingPendingItem =
+    | HostedPairingDraft
+    | HostedPendingLaneItem
+    | HostedPendingMultiTrackDraft;
 
 export interface HostedStartPairingResult {
     sessionId: string;
