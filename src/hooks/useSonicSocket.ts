@@ -634,7 +634,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             studioProjectRef.current = reply.project;
             setStudioProject(reply.project);
         }
-        if (id === 'code_patch' || id === 'code_discard') setStudioAudition(null);
+        if (id === 'code_patch' || id === 'code_patch_multi' || id === 'code_discard') setStudioAudition(null);
         if (reply.project.revision !== project.revision) {
             activeRequestRef.current?.abort();
             setIsThinking(false);
@@ -684,22 +684,26 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             if (file.size > 2_000_000) throw new Error('This project snapshot is too large.');
             const imported = parseStudioProject(JSON.parse(await file.text()));
             const current = studioProjectRef.current;
-            if (!imported.draft) throw new Error('No staged draft found. Run code patch in the CLI before importing.');
-            if (imported.draft.baseRevision !== current.revision || STUDIO_TRACKS.some((track) => imported.tracks[track] !== current.tracks[track])) {
+            const pending = imported.multiDraft ?? imported.draft;
+            if (!pending) throw new Error('No staged draft found. Stage a patch in your local client before importing.');
+            if (pending.baseRevision !== current.revision || STUDIO_TRACKS.some((track) => imported.tracks[track] !== current.tracks[track])) {
                 throw new Error('The snapshot no longer matches this project. Export a fresh snapshot and rebase the draft.');
             }
-            openStudioDraft(imported.draft.trackId, imported.draft.source);
+            if ('edits' in pending) {
+                const reply = runStudioCommand('code_patch_multi', { baseRevision: pending.baseRevision, edits: pending.edits });
+                if (reply.ok) setStudioFeedback('Multi-track draft imported. Compare every track before applying them together.');
+            } else openStudioDraft(pending.trackId, pending.source);
         } catch (error) {
             setStudioFeedback(error instanceof Error && !/\b(?:expected|invalid_type|JSON)\b/i.test(error.message) ? error.message : 'Not a valid Studio snapshot.');
         }
-    }, [openStudioDraft]);
+    }, [openStudioDraft, runStudioCommand]);
 
     const stagePairedDraft = useCallback((command: StudioPairingDraft): StudioPairingAck => {
         const project = studioProjectRef.current;
         const reject = (reason: string): StudioPairingAck => ({ requestId: command.requestId, status: 'rejected', reason });
         if (command.expiresAt <= Date.now()) return reject('Draft expired.');
         if (command.baseRevision !== project.revision) return reject('The browser revision changed. Read the current project and try again.');
-        if (project.draft) return reject('A draft is already open. Ask the musician to apply or discard it first.');
+        if (project.draft || project.multiDraft) return reject('A draft is already open. Ask the musician to apply or discard it first.');
         const validation = validateStrudelDraft(command.source);
         if (!validation.ok) return draftDiagnosticAck(command.requestId, validation.diagnostics);
         if (!openStudioDraft(command.trackId, command.source)) return reject('The browser could not stage this draft.');
@@ -712,6 +716,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         const draft = project.draft;
         if (action === 'undo' || action === 'redo') {
             if (runStudioCommand(`code_${action}`, { baseRevision: project.revision }).ok) setStudioFeedback(action === 'undo' ? 'Last edit undone.' : 'Edit restored.');
+        } else if (project.multiDraft) {
+            if (action !== 'apply' && action !== 'discard') return;
+            const reply = runStudioCommand(`code_${action}`, {
+                draftId: project.multiDraft.id, ...(action === 'apply' ? { baseRevision: project.revision } : {}),
+            });
+            if (reply.ok) setStudioFeedback(action === 'apply' ? 'Multi-track draft applied as one edit.' : 'Multi-track draft discarded.');
         } else if (draft) {
             if (action === 'test') {
                 const reply = runStudioCommand('code_patch', { trackId: draft.trackId, source: draft.source, baseRevision: project.revision });
@@ -747,6 +757,20 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
         if (!trimmed) return;
+        if (/^\/patch(?:\s|$)/i.test(trimmed)) {
+            let feedback: string;
+            try {
+                if (trimmed.length > 32_768) throw new Error('too large');
+                const payload: unknown = JSON.parse(trimmed.slice('/patch'.length));
+                if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('not a patch');
+                const result = runStudioCommand('code_patch_multi', { baseRevision: studioProjectRef.current.revision, ...payload });
+                feedback = result.ok ? 'Multi-track draft ready. Review the individual tracks below or in Code, then apply them together.' : result.error.message;
+            } catch {
+                feedback = 'Use /patch {"edits":[{"trackId":"bass","source":"note(36)"},{"trackId":"drums","source":"s(\'bd\')"}]}. Nothing was changed.';
+            }
+            setMessages(prev => [...prev, 'You: /patch', `Aether: ${feedback}`]);
+            return;
+        }
         setMessages(prev => [...prev, `You: ${trimmed}`]);
         const djProposal = parseDjChatProposal(trimmed);
         if (djProposal) {
@@ -1061,7 +1085,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
                 setIsThinking(false);
             }
         }
-    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, readSsnn, receiveSsnn]);
+    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, readSsnn, receiveSsnn]);
 
     const startSession = useCallback(async () => {
         try {
