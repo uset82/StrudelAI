@@ -316,22 +316,24 @@ export class StudioHostedHttpClient {
 
     // POST /sessions/{id}/range-drafts [draft] — {requestId, trackId, baseRevision,
     // start, end, expected, replacement}: exact UTF-16 character range replacement on one track.
-    // Records the spliced track when this client read the track at baseRevision so isApplied()
-    // can derive applied: false -> true -> false without guessing.
+    // The splice is computed from the project this client read BEFORE the POST: a concurrent
+    // getProject() can replace the cached snapshot while the request is in flight. That source
+    // lets isApplied() derive applied: false -> true -> false without guessing.
     async proposeRangeDraft({ requestId, trackId, baseRevision, start, end, expected, replacement } = {}) {
         const body = { requestId, trackId, baseRevision, start, end, expected, replacement };
         const check = validateRangeRequest(body);
         if (!check.ok) throw new StudioHostedError(check.code, check.message);
         this.#requirePaired();
+        const baseProject = this.#lastProject;
+        let expectedSource;
+        if (baseProject && baseProject.revision === baseRevision && typeof baseProject.tracks?.[trackId] === 'string') {
+            const spliced = spliceRange(baseProject.tracks[trackId], { start, end, expected, replacement });
+            if (spliced.ok) expectedSource = spliced.source;
+        }
         const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/${RANGE_ROUTE}`, {
             method: 'POST',
             body,
         });
-        let expectedSource;
-        if (this.#lastProject && this.#lastProject.revision === baseRevision && typeof this.#lastProject.tracks?.[trackId] === 'string') {
-            const spliced = spliceRange(this.#lastProject.tracks[trackId], { start, end, expected, replacement });
-            if (spliced.ok) expectedSource = spliced.source;
-        }
         const existing = this.#sentDrafts.get(requestId);
         this.#sentDrafts.set(requestId, {
             kind: 'range',

@@ -85,3 +85,42 @@ test('range draft: local validation rejects bad offsets before the network', asy
     await assert.rejects(client.proposeRangeDraft({ ...RANGE, end: 32_769 }), expectCode('invalid_range'));
     await assert.rejects(client.proposeRangeDraft({ ...RANGE, start: 1.5 }), expectCode('invalid_range'));
 });
+
+test('proposeRangeDraft captures the base splice before awaiting the POST (injected fetch)', async () => {
+    let projectReads = 0;
+    let client;
+    const reply = (result) => ({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, result }) });
+    const fetchImpl = async (url) => {
+        if (url.endsWith('/range-drafts')) {
+            // A concurrent read replaces the cached project while the POST is in flight.
+            await client.getProject();
+            return reply({ requestId: 'range-order', status: 'pending', expiresAt: 1 });
+        }
+        if (url.includes('/requests/range-order')) {
+            return reply({ requestId: 'range-order', status: 'staged', expiresAt: 1 });
+        }
+        projectReads += 1;
+        const project = projectReads === 1
+            ? { revision: RANGE.baseRevision, tracks: { ...FIXTURE.tracks } }
+            : { revision: RANGE.baseRevision + 1, tracks: { ...FIXTURE.tracks, bass: RANGE_RESULT } };
+        return reply(project);
+    };
+
+    client = new StudioHostedHttpClient({
+        baseUrl: 'http://127.0.0.1:54321',
+        session: 'sess-range-order',
+        token: 'test-token-not-secret',
+        fetch: fetchImpl,
+        timeoutMs: 1_000,
+    });
+    assert.equal((await client.getProject()).revision, RANGE.baseRevision);
+    const receipt = await client.proposeRangeDraft({ ...RANGE, requestId: 'range-order' });
+    assert.equal(receipt.status, 'pending');
+
+    const view = await client.isApplied('range-order');
+    assert.equal(view.kind, 'range');
+    assert.equal(view.source, RANGE_RESULT, 'the splice of the pre-POST base must be recorded');
+    assert.equal(view.status, 'staged');
+    assert.equal(view.applied, true);
+});
+
