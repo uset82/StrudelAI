@@ -186,3 +186,16 @@ export {
     type HostedPreflightReport,
     type RunHostedPreflightOptions,
 } from './preflight';
+
+export {
+    evaluateHostedPreviewGate,
+    formatHostedPreviewGateReport,
+    runHostedPreviewGateCli,
+    runHostedPreviewGateDryRun,
+    sanitizePreviewGateText,
+    type EvaluateHostedPreviewGateOptions,
+    type HostedPreviewGateCheck,
+    type HostedPreviewGateReport,
+    type RunHostedPreviewGateCliOptions,
+    type RunHostedPreviewGateDryRunOptions,
+} from './previewGate';

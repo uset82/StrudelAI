@@ -207,3 +207,26 @@ Any new `HostedPairingStore` backend must pass `runHostedStoreConformance(create
 
 - **Local file store conformance:** `test_studio_hosted_store_conformance.ts` (includes real two-OS-process redeem racing).
 - **Real Postgres (PGlite WASM) conformance & route tests:** `test_studio_hosted_postgres.ts` runs `runHostedStoreConformance` against real PostgreSQL in WASM (`@electric-sql/pglite`), marks the two-process test `skipped` with reason (PGlite cannot be shared across OS processes), and exercises interleaved `Promise.all` redeem, CAS, and strict `maxActiveSessions` capacity races, `PostgresHostedRateLimiter`, idempotent migration / `postgresMigrate.ts` redaction, missing-table `503 storage_unavailable`, and the full production Next.js route flow.
+
+## Owner Preview Gate (Single-Command Check)
+
+Before signing off a real Netlify Deploy Preview backed by Neon (or locally in dry-run mode against PGlite), run `src/lib/studio/hosted/previewGate.ts`:
+
+```sh
+# 1. Local dry-run against two cold route instances sharing PGlite (no network or Neon):
+npx tsx src/lib/studio/hosted/previewGate.ts --dry-run
+
+# 2. Live preview with AETHER_HOSTED_PAIRING=1 (disposable session + rate-limiter check):
+npx tsx src/lib/studio/hosted/previewGate.ts https://deploy-preview-123--strudelai.netlify.app
+
+# 3. Rollback / production check with AETHER_HOSTED_PAIRING=0:
+npx tsx src/lib/studio/hosted/previewGate.ts https://deploy-preview-123--strudelai.netlify.app --expect-disabled
+```
+
+What each result means (never prints tokens, pairing codes, or environment variables):
+
+- `[OK] durable_pairing` — a disposable session was created, redeemed, read back via `GET /project`, and immediately revoked (`401 unauthorized` confirmed after revoke).
+- `[OK] shared_rate_limiter` — repeated non-secret invalid `pair/redeem` probes from the same client reached `429 rate_limited`.
+- `[OK] other_client_unaffected` / `[SKIPPED]` — a second client IP stayed unthrottled (`401 invalid_pair_code`, not `429`) while the first client was `429`-limited (`OK` in `--dry-run` or with two client IPs; `SKIPPED` when probing from a single public IP).
+- `[OK] flag_off_404` — with the feature flag disabled, `pair/start` and `pair/redeem` return `404 not_found` without touching storage.
+- Exit code `0` = gate passed; `1` = a check failed; `2` = invalid CLI arguments or unreachable URL.
