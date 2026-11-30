@@ -8,6 +8,7 @@ import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnPresetInputSchema } f
 import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema } from './voicePlan';
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
 import { buildDjDeckEditPlan, djDeckEditInputSchema } from './djDeckEditPlan';
+import { buildDjSourceLoopPlan, djSourceLoopInputSchema } from './djSourceLoopPlan';
 import { mixerPlanInputSchema, type StudioMixerPlan } from './mixerPlan';
 import { describeDjDownloadCatalog } from '../dj/downloadCatalog';
 import { buildStudioCapabilities } from './capabilities';
@@ -21,7 +22,14 @@ const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 const text = z.string().max(32_768);
 const inputText = z.string().max(4096);
 const diagnostics = z.array(z.object({ line: z.number(), column: z.number(), message: z.string() }));
-const draft = z.object({ id, trackId: track, baseRevision: revision, source: inputText, diagnostics });
+const rangeFields = { start: z.number().int().min(0).max(32768), end: z.number().int().min(0).max(32768), expected: inputText, replacement: inputText };
+const range = z.strictObject(rangeFields);
+function spliceRange(source: string, selection: z.infer<typeof range>) {
+    const { start, end, expected, replacement } = selection;
+    if (start > end || end > source.length || source.slice(start, end) !== expected) return null;
+    return source.slice(0, start) + replacement + source.slice(end);
+}
+const draft = z.object({ id, trackId: track, baseRevision: revision, source: inputText, diagnostics, range: range.optional() });
 const checkInput = z.strictObject({ trackId: track, source: inputText });
 const editsInput = z.array(checkInput).min(2).max(STUDIO_TRACKS.length).refine(
     items => new Set(items.map(item => item.trackId)).size === items.length, 'Each track must occur exactly once.');
@@ -71,6 +79,7 @@ export function reconcileStudioTracks(project: StudioProject, tracks: StudioProj
 
 const writeInput = { baseRevision: revision, requestId: id.optional() };
 const multiPatchInput = z.strictObject({ edits: editsInput, ...writeInput });
+const rangeInput = z.strictObject({ trackId: track, ...rangeFields, ...writeInput });
 const definitions = [
     ['studio_status', 'Read the local project status', 'hub', false, z.strictObject({})],
     ['mixer_plan_edit', 'Plan bounded tempo, scale, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
@@ -78,6 +87,7 @@ const definitions = [
     ['code_check', 'Validate a track draft without changing project or playback', 'code', false, checkInput],
     ['code_patch', 'Stage replacement text as a track draft', 'code', true, checkInput.extend(writeInput)],
     ['code_patch_multi', 'Stage two to five distinct track replacements at one base revision for atomic review, apply and undo', 'code', true, multiPatchInput],
+    ['code_patch_range', 'Propose replacing [start,end) UTF-16 offsets of the exact code_read source. expected must match. Review before applying.', 'code', true, rangeInput],
     ['code_apply', 'Apply a validated draft to its track, without starting playback', 'code', true, z.strictObject({ draftId: id, ...writeInput })],
     ['code_discard', 'Discard the current draft without changing tracks', 'code', true, z.strictObject({ draftId: id })],
     ['code_undo', 'Undo the last applied track edit', 'code', true, z.strictObject(writeInput)],
@@ -94,6 +104,7 @@ const definitions = [
     ['dj_list_downloads', 'List reviewed artist download pages and licenses; cannot download, load, or play music', 'dj', false, z.strictObject({})],
     ['dj_plan_set', 'Plan a two-track set with bundled recordings for browser review; cannot load, schedule, or play', 'dj', false, djSetInputSchema],
     ['dj_plan_deck_edits', 'Propose grid and hotcue edits for local browser review; cannot change a deck or start audio', 'dj', false, djDeckEditInputSchema],
+    ['dj_plan_source_loop', 'Propose a recording source or loop for local review. Cannot fetch, load or play audio; catalog media requires a permitted local import.', 'dj', false, djSourceLoopInputSchema],
     ['dj_plan_transition', 'Plan a DJ crossfade for browser review; cannot schedule or perform it', 'dj', false, studioDjTransitionInput],
 ] as const;
 
@@ -127,6 +138,10 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
     if (toolId === 'dj_plan_deck_edits') {
         const built = buildDjDeckEditPlan({ ...input, version: 1 });
         return built.ok ? { project, ok: true, result: { plan: built.plan, browserApprovalRequired: true } } : fail('invalid_dj_deck_edits', built.message);
+    }
+    if (toolId === 'dj_plan_source_loop') {
+        const built = buildDjSourceLoopPlan({ ...input, version: 1 });
+        return built.ok ? { project, ok: true, result: { plan: built.plan, browserApprovalRequired: true } } : fail('invalid_dj_source_loop', built.message);
     }
     if (toolId === 'voice_list_presets') return { project, ok: true, result: { presets: listStudioVoicePresets() } };
     if (toolId === 'voice_plan_preset') {
@@ -175,6 +190,17 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
     if (toolId === 'test_list') return succeed(project, { scenarios: listStudioScenarios() });
     if (toolId === 'test_run' && 'scenarioId' in input) return succeed(project, runStudioScenario(input.scenarioId, runBassEditUndoScenario));
     if (toolId === 'code_read' && 'trackId' in input) return succeed(project, { revision: project.revision, trackId: input.trackId, source: project.tracks[input.trackId] });
+    if (toolId === 'code_patch_range') {
+        if (project.draft || project.multiDraft) return fail('draft_pending', 'Apply or discard the open draft first.');
+        const { trackId, start, end, expected, replacement } = rangeInput.parse(input);
+        const selection = { start, end, expected, replacement };
+        const source = spliceRange(project.tracks[trackId], selection);
+        if (source === null) return fail('range_conflict', 'Read the track again: the selected text or offsets do not match.');
+        const checked = validateStrudelDraft(source);
+        if (!checked.ok) return fail('invalid_draft', 'The resulting track is not a valid Studio draft.', { diagnostics: checked.diagnostics });
+        const next = { id: globalThis.crypto.randomUUID(), baseRevision: project.revision, trackId, source, diagnostics: [], range: selection };
+        return succeed({ ...project, draft: next }, { draftId: next.id, baseRevision: next.baseRevision, trackId, range: selection });
+    }
     if (toolId === 'code_patch_multi') {
         if (project.draft || project.multiDraft) return fail('draft_pending', 'Apply or discard the open draft first.');
         // Recover the concrete schema type from the generic dispatch result.
@@ -194,7 +220,7 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
                 ? succeed(project, { valid: true, source: check.code, diagnostics: [], audio: 'not_tested' })
                 : fail('invalid_draft', 'The Strudel draft did not pass validation.', { diagnostics: problems });
         }
-        if (project.multiDraft) return fail('draft_pending', 'Apply or discard the open multi-track draft first.');
+        if (project.multiDraft || project.draft?.range) return fail('draft_pending', 'Apply or discard the open draft first.');
         const next = { id: globalThis.crypto.randomUUID(), trackId: input.trackId, baseRevision: project.revision, source: input.source, diagnostics: problems };
         return succeed({ ...project, draft: next }, { draftId: next.id, baseRevision: next.baseRevision, diagnostics: problems, diff: { before: project.tracks[input.trackId], after: input.source } });
     }
@@ -222,9 +248,12 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
         if (!pending || pending.id !== input.draftId) return fail('draft_not_found', 'This draft is no longer open.');
         if (toolId === 'code_discard') return succeed({ ...project, draft: null }, { draftId: pending.id, discarded: true });
         if (pending.baseRevision !== project.revision) return fail('revision_conflict', 'The draft was based on an older track session. Re-test it to rebase.', { revision: project.revision });
+        const before = project.tracks[pending.trackId];
+        if (pending.range && spliceRange(before, pending.range) !== pending.source) return fail('range_conflict', 'The range no longer matches this track.');
         const check = validateStrudelDraft(pending.source);
         if (!check.ok) return fail('invalid_draft', 'Fix the draft before applying it.', { diagnostics: check.diagnostics });
-        const entry = { trackId: pending.trackId, before: project.tracks[pending.trackId], after: `expr:${check.code}` };
+        // Unlike whole-track replacement, a range operation must preserve every other character.
+        const entry = { trackId: pending.trackId, before, after: pending.range ? pending.source : `expr:${check.code}` };
         if (entry.before === entry.after) return succeed({ ...project, draft: null }, { revision: project.revision, trackId: pending.trackId, changed: false });
         const next = {
             ...project, revision: project.revision + 1, draft: null,

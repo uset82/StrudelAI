@@ -612,7 +612,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
     const [studioFeedback, setStudioFeedback] = useState('');
     const setStudioDraftSource = useCallback((source: string) => {
         const project = studioProjectRef.current;
-        if (!project.draft) return;
+        if (!project.draft || project.draft.range) return;
         // Editing an older draft does not silently rebase it onto newer code.
         const draft = { ...project.draft, source: source.slice(0, 4096) };
         const validated = validateStrudelDraft(draft.source);
@@ -634,7 +634,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             studioProjectRef.current = reply.project;
             setStudioProject(reply.project);
         }
-        if (id === 'code_patch' || id === 'code_patch_multi' || id === 'code_discard') setStudioAudition(null);
+        if (id === 'code_patch' || id === 'code_patch_multi' || id === 'code_patch_range' || id === 'code_discard') setStudioAudition(null);
         if (reply.project.revision !== project.revision) {
             activeRequestRef.current?.abort();
             setIsThinking(false);
@@ -692,6 +692,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             if ('edits' in pending) {
                 const reply = runStudioCommand('code_patch_multi', { baseRevision: pending.baseRevision, edits: pending.edits });
                 if (reply.ok) setStudioFeedback('Multi-track draft imported. Compare every track before applying them together.');
+            } else if (pending.range) {
+                runStudioCommand('code_patch_range', { baseRevision: pending.baseRevision, trackId: pending.trackId, ...pending.range });
             } else openStudioDraft(pending.trackId, pending.source);
         } catch (error) {
             setStudioFeedback(error instanceof Error && !/\b(?:expected|invalid_type|JSON)\b/i.test(error.message) ? error.message : 'Not a valid Studio snapshot.');
@@ -757,18 +759,19 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
         if (!trimmed) return;
-        if (/^\/patch(?:\s|$)/i.test(trimmed)) {
+        if (/^\/(patch|range)(?:\s|$)/i.test(trimmed)) {
+            const isRange = /^\/range/i.test(trimmed), verb = isRange ? '/range' : '/patch';
             let feedback: string;
             try {
                 if (trimmed.length > 32_768) throw new Error('too large');
-                const payload: unknown = JSON.parse(trimmed.slice('/patch'.length));
+                const payload: unknown = JSON.parse(text.trim().slice(verb.length));
                 if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('not a patch');
-                const result = runStudioCommand('code_patch_multi', { baseRevision: studioProjectRef.current.revision, ...payload });
-                feedback = result.ok ? 'Multi-track draft ready. Review the individual tracks below or in Code, then apply them together.' : result.error.message;
+                const result = runStudioCommand(isRange ? 'code_patch_range' : 'code_patch_multi', { baseRevision: studioProjectRef.current.revision, ...payload });
+                feedback = result.ok ? (isRange ? 'Range draft ready. Review the selection before applying.' : 'Multi-track draft ready. Review the individual tracks below or in Code, then apply them together.') : result.error.message;
             } catch {
-                feedback = 'Use /patch {"edits":[{"trackId":"bass","source":"note(36)"},{"trackId":"drums","source":"s(\'bd\')"}]}. Nothing was changed.';
+                feedback = isRange ? 'Use /range with trackId, start, end, expected and replacement from the exact track text.' : 'Use /patch {"edits":[{"trackId":"bass","source":"note(36)"},{"trackId":"drums","source":"s(\'bd\')"}]}. Nothing was changed.';
             }
-            setMessages(prev => [...prev, 'You: /patch', `Aether: ${feedback}`]);
+            setMessages(prev => [...prev, `You: ${verb}`, `Aether: ${feedback}`]);
             return;
         }
         setMessages(prev => [...prev, `You: ${trimmed}`]);

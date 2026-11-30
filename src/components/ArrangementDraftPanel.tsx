@@ -21,6 +21,12 @@ export function ArrangementDraftPanel({ revision, isPlaying, draft, feedback, ca
             {draft && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 border-l-2 border-amber-400/50 bg-[#151922] px-2 py-1.5">
                     <p className="min-w-0 break-words text-slate-100">{draft.summary}</p>
+                    {draft.sourceChange && <dl className="basis-full space-y-1">
+                        <dt>Current clip source</dt>
+                        <dd><code aria-label="Current clip source" className="block max-h-24 overflow-auto whitespace-pre-wrap break-all">{draft.sourceChange.before}</code></dd>
+                        <dt>Proposed clip source</dt>
+                        <dd><code aria-label="Proposed clip source" className="block max-h-24 overflow-auto whitespace-pre-wrap break-all">{draft.sourceChange.after}</code></dd>
+                    </dl>}
                     <button type="button" ref={applyButton} disabled={stale || isPlaying} className={`${button} border-blue-400/50 text-blue-100`} onClick={apply}>Apply to arrangement</button>
                     <button type="button" ref={discardButton} className={button} onClick={discard}>Discard arrangement draft</button>
                 </div>

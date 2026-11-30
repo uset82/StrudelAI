@@ -81,3 +81,40 @@ test('CLI and writable MCP share one local multi-track review, revision and undo
         } finally { await client.close(); }
     } finally { unlinkSync(file); rmdirSync(dir); }
 });
+
+test('MCP stages an exact CLI-read range; wrong selection and stale base cannot write; CLI Apply and MCP Undo keep other tracks', { timeout: 45_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-local-range-')), file = join(dir, 'project.json');
+    const initial = createStudioProject({ bass: 'expr:note(m("e2 e2 g2 e2")).s("triangle")', drums: 's("hh")' });
+    writeFileSync(file, JSON.stringify(initial), { flag: 'wx' });
+    const read = () => parseStudioProject(JSON.parse(readFileSync(file, 'utf8')));
+    const call = (name: string, data: unknown) => cli(['call', name, '--file', file], data);
+    try {
+        const readout = call('code_read', { trackId: 'bass' });
+        assert.equal(readout.exit, 0);
+        const { source, revision } = readout.value.result;
+        const expected = 'e2', replacement = 'a2', start = source.lastIndexOf(expected);
+        assert.ok(start > source.indexOf(expected));
+        const args = { trackId: 'bass', baseRevision: revision, start, end: start + expected.length, expected, replacement };
+        const tool = 'code_patch_range';
+        for (const invalid of [{ baseRevision: revision + 1 }, { end: source.length + 1 }, { expected: 'q2' }]) {
+            assert.notEqual(call(tool, { ...args, ...invalid }).exit, 0);
+            assert.deepEqual(read(), initial);
+        }
+        const client = await mcp(['--file', file, '--write']);
+        try {
+            assert.ok((await client.listTools()).tools.some(t => t.name === tool));
+            const stage = await client.callTool({ name: tool, arguments: args });
+            assert.equal(stage.isError, false);
+            const review = read();
+            assert.equal(review.revision, revision); assert.deepEqual(review.tracks, initial.tracks);
+            assert.ok(review.draft);
+            assert.equal(call('code_apply', { baseRevision: revision, draftId: review.draft.id }).exit, 0);
+            const applied = read();
+            assert.equal(applied.revision, revision + 1); assert.equal(applied.undo.length, 1);
+            assert.deepEqual(applied.tracks, { ...initial.tracks, bass: source.slice(0, start) + replacement + source.slice(start + expected.length) });
+            const undo = await client.callTool({ name: 'code_undo', arguments: { baseRevision: applied.revision } });
+            assert.equal(undo.isError, false); assert.deepEqual(read().tracks, initial.tracks);
+            assert.equal(read().revision, revision + 2);
+        } finally { await client.close(); }
+    } finally { unlinkSync(file); rmdirSync(dir); }
+});

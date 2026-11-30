@@ -57,6 +57,7 @@ try {
     let denied = false;
     let demoRequests = [];
     const externalAudio = [];
+    let catalogRequests = 0;
     const pending = new Map();
     const send = (method, params = {}) => new Promise((done, fail) => {
         const id = ++seq;
@@ -69,6 +70,7 @@ try {
         if (message.method === 'Fetch.requestPaused') {
             const { requestId, request, resourceType } = message.params;
             const url = new URL(request.url);
+            if (url.origin !== base.origin && /(^|\.)(barktunes\.jp|incompetech\.com|opengameart\.org)$/i.test(url.hostname)) catalogRequests++;
             const audio = /^\/dj-demo\/.+\.(mp3|wav)$/i.test(url.pathname);
             const model = url.pathname === '/api/agent' || url.pathname === '/api/complete';
             if (model) modelCalls++;
@@ -243,6 +245,43 @@ try {
     assert.deepEqual(new Set(demoRequests.slice(2)), new Set(demoPaths));
     await assertIdle(quietStudio, 'explicitly load an entire set');
     console.log('Embedded DJ set passed: chat stages only, one failed asset leaves both decks unchanged, retry loads the exact pair silently.');
+
+    const sourceLoopCommand = async plan => {
+        await replaceInput(chat, '/dj deck ' + JSON.stringify(plan), 'type a source/loop plan in local chat');
+        await pressEnter();
+        await waitFor('local deck command consumed', () => read(`(${chat}).value === ''`));
+    };
+    const loops = () => read(`(${visible('[aria-label="DJ reviewed loops"]')})?.textContent`);
+    const sourceLoopPlan = { version: 1, deck: 'A', sourceId: 'dj-demo-extended', loop: { startSec: 1, endSec: 2, enabled: true } };
+    const applySource = button('Apply source and loop'), discardSource = button('Discard source and loop');
+    const originalLoops = await loops(), requestsBeforeReview = demoRequests.length, catalogBefore = catalogRequests;
+    assert.equal(typeof originalLoops, 'string', 'Loop readout must show the original deck settings.');
+    await sourceLoopCommand(sourceLoopPlan);
+    await waitFor('review source and loop together', () => read(`Boolean(${applySource}) && Boolean(${discardSource})`));
+    assert.equal(await sourceText(), expectedSources);
+    assert.equal(await loops(), originalLoops);
+    await click(discardSource, 'discard both changes');
+    await waitFor('dismiss the source/loop review', async () => !await read(`Boolean(${applySource})`));
+    assert.equal(await sourceText(), expectedSources);
+    assert.equal(await loops(), originalLoops);
+    assert.equal(demoRequests.length, requestsBeforeReview, 'Review and discard must not fetch a source.');
+    await sourceLoopCommand(sourceLoopPlan);
+    await click(applySource, 'approve changing only Deck A and its loop');
+    await waitFor('new source and exact loop on A', async () => (await sourceText()) === 'Deck A: Extended · Deck B: Extended' &&
+        /A: 1–2 s \(on\)/.test(await loops()));
+    await assertIdle(quietStudio, 'enabling an approved loop on a stopped deck');
+    const appliedLoops = await loops();
+    await sourceLoopCommand({ version: 1, deck: 'A', sourceId: 'barktunes-reboot-option-switch' });
+    await waitFor('missing catalog import reported', () => read(`document.body.innerText.includes('Import the credited recording with permission before proposing this edit.')`));
+    assert.equal(await read(`Boolean(${applySource})`), false, 'An unimported catalog item must not be eligible for approval.');
+    assert.equal(await sourceText(), 'Deck A: Extended · Deck B: Extended');
+    assert.equal(await loops(), appliedLoops);
+    assert.equal(catalogRequests, catalogBefore, 'Selecting a catalog ID must not fetch its artist page or media.');
+    await assertIdle(quietStudio, 'rejected catalog source');
+    await click(load, 'restore the reviewed A/B set for the next scenario');
+    await checkLoaded('A');
+    assert.equal(await loops(), originalLoops, 'Replacing the sources also clears their previous loops.');
+    console.log('DJ source/loop passed: staged and discarded without writes, approved source and loop silently, unimported catalog ID refused.');
 
     if (checkPerformance) {
         const chatVerb = async (verb, reply) => {

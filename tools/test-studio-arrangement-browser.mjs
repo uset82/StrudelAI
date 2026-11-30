@@ -116,7 +116,8 @@ try {
     const stoppedTransport = () => read(String.raw`(() => {
         const clock = Array.from(document.querySelectorAll('button[title="Play"]')).filter(el => el.getClientRects().length)
             .map(el => el.parentElement?.nextElementSibling?.textContent?.trim()).find(text => /^\d{2}:\d{2}\.\d{3}$/.test(text ?? ''));
-        return { clock: clock ?? null, playheads: [...document.querySelectorAll('.playhead')].filter(el => el.getClientRects().length).map(el => el.style.left) };
+        const playheads = [...document.querySelectorAll('.playhead')].filter(el => el.getClientRects().length).map(el => el.style.left);
+        return { clock: clock ?? null, positions: [...new Set(playheads)] };
     })()`);
     const planFor = (baseRevision, markerId, name, bar) =>
         ({ version: 1, baseRevision, command: { type: 'add_marker', markerId, name, bar } });
@@ -133,6 +134,7 @@ try {
     assert.equal(await revision(), 0, 'A fresh arrange workspace starts at revision 0.');
     const originalTransport = await stoppedTransport();
     assert.equal(originalTransport.clock, '00:00.000');
+    assert.deepEqual(originalTransport.positions, ['0px']);
     const originalMarkers = await markers();
     assert.ok(originalMarkers.length > 0, 'The timeline must expose actual marker elements.');
     await click(importPlan, 'IDE arrangement plan disclosure');
@@ -189,6 +191,79 @@ try {
     assert.deepEqual(await stoppedTransport(), originalTransport);
     await click(button('Discard arrangement draft'), 'discard chat draft');
 
+    const visibleLanes = () => read(`Array.from(document.querySelectorAll('.lane-track-area')).filter(el => el.getClientRects().length)
+        .map(el => ({ name: el.previousElementSibling.querySelector('.truncate').textContent.trim(),
+            clips: Array.from(el.querySelectorAll('span.truncate'), node => node.textContent.trim()) }))`);
+    async function stage(command) {
+        if (!await read(`(${importPlan})?.parentElement.open`)) await click(importPlan, 'open structure plan editor');
+        const baseRevision = await revision();
+        const before = await visibleLanes();
+        await inputPlan({ version: 1, baseRevision, command });
+        await click(button('Preview arrangement edit'), `preview ${command.type}`);
+        await waitFor(`review ${command.type}`, () => read(`Boolean(${button('Apply to arrangement')})`));
+        assert.deepEqual(await visibleLanes(), before, 'Preview must not change timeline lanes, order or clips.');
+        assert.equal(await revision(), baseRevision);
+        assert.deepEqual(await stoppedTransport(), originalTransport);
+    }
+    async function finish(label, delta = 1) {
+        const before = await revision();
+        await click(button(label), label);
+        await waitFor(label + ' reflected in timeline', async () =>
+            await revision() === before + delta && !await read(`Boolean(${button('Apply to arrangement')})`));
+        assert.deepEqual(await stoppedTransport(), originalTransport);
+    }
+    const sourceComparison = () => read(`['Current clip source', 'Proposed clip source'].map(label =>
+        Array.from(document.querySelectorAll('code[aria-label]')).find(el => el.getClientRects().length && el.getAttribute('aria-label') === label)?.textContent)`);
+    const applyLabel = 'Apply to arrangement', undoLabel = 'Undo arrangement edit', discardLabel = 'Discard arrangement draft';
+    const originalLanes = await visibleLanes();
+    const drumsIndex = originalLanes.findIndex(({ name }) => name === 'Drums');
+    assert.ok(drumsIndex > 0 && originalLanes[0].name === 'Vocals', 'Use the visible demo arrangement.');
+    const laneId = 'qa-structure-lane', clipId = 'qa-structure-clip', laneName = 'QA Synth', clipName = 'QA Phrase';
+
+    await stage({ type: 'add_lane', laneId, laneType: 'synth', name: laneName, beforeLaneId: 'lane-drums' });
+    await finish(applyLabel);
+    const addedLanes = originalLanes.toSpliced(drumsIndex, 0, { name: laneName, clips: [] });
+    assert.deepEqual(await visibleLanes(), addedLanes);
+    await stage({ type: 'reorder_lane', laneId, beforeLaneId: 'lane-vocals' });
+    await finish(applyLabel);
+    assert.deepEqual(await visibleLanes(), [{ name: laneName, clips: [] }, ...originalLanes]);
+    await finish(undoLabel);
+    assert.deepEqual(await visibleLanes(), addedLanes);
+
+    await stage({ type: 'add_clip', laneId, clipId, name: clipName, startBar: 0, lengthBars: 2 });
+    await finish(applyLabel);
+    const lanesWithClip = addedLanes.toSpliced(drumsIndex, 1, { name: laneName, clips: [clipName] });
+    assert.deepEqual(await visibleLanes(), lanesWithClip);
+    const halfTime = { type: 'transform_clip_source', clipId, operation: 'half_time' };
+    const doubleTime = { ...halfTime, operation: 'double_time' };
+    await stage(halfTime);
+    const [originalSource, slowerSource] = await sourceComparison();
+    assert.ok(originalSource && slowerSource !== originalSource && slowerSource?.endsWith('.slow(2)'), 'Review must show the original and transformed local source.');
+    await finish(discardLabel, 0);
+    await stage(halfTime);
+    assert.deepEqual(await sourceComparison(), [originalSource, slowerSource], 'A discarded preview must not have changed the clip source.');
+    await finish(applyLabel);
+    await stage(doubleTime);
+    const [afterApply, fasterSource] = await sourceComparison();
+    assert.equal(afterApply, slowerSource, 'A new proposal must see the applied source.');
+    assert.ok(fasterSource?.endsWith('.fast(2)') && fasterSource !== afterApply);
+    await finish(discardLabel, 0);
+    await finish(undoLabel);
+    await stage(halfTime);
+    assert.deepEqual(await sourceComparison(), [originalSource, slowerSource], 'Undo must restore the exact local source.');
+
+    const beforeStale = await revision();
+    await click(button('Add marker at playhead'), 'manually invalidate the staged transform');
+    await waitFor('manual edit disables the stale transform', async () =>
+        await revision() === beforeStale + 1 && await read(`Boolean((${button(applyLabel)})?.disabled)`));
+    await finish(discardLabel, 0);
+    await stage(halfTime);
+    assert.deepEqual(await sourceComparison(), [originalSource, slowerSource], 'A stale transform must not have changed the clip.');
+    await finish(discardLabel, 0);
+    assert.deepEqual(await visibleLanes(), lanesWithClip);
+    assert.equal(modelRequests, beforeChatRequests);
+    console.log('Arrangement structure QA passed: add, reorder, source comparison, Apply, Undo, stale isolation and stopped transport.');
+
     if (pairingEnabled) {
         const priorRevision = await revision();
         await click(button('Code'), 'Code tab for pairing');
@@ -237,6 +312,30 @@ try {
                 return result.arrangement.revision === priorRevision + 1 && result.arrangement.markers.some(({ id }) => id === 'paired-qa');
             });
             assert.deepEqual(await stoppedTransport(), originalTransport);
+            const remoteId = 'paired-clip-tempo';
+            const remotePlan = { version: 1, baseRevision: priorRevision + 1, command: halfTime };
+            const remoteDraft = await call('arrange-drafts', { requestId: remoteId, plan: remotePlan });
+            assert.equal(remoteDraft.status, 200);
+            await waitFor('redacted transform staged via broker', async () => {
+                const reply = await call(`requests/${remoteId}`);
+                return reply.ok && (await reply.json()).result.status === 'staged';
+            });
+            assert.deepEqual(await sourceComparison(), [originalSource, slowerSource]);
+            const sharedTimeline = async () => {
+                const reply = await call('project');
+                assert.equal(reply.status, 200);
+                return (await reply.json()).result.arrangement;
+            };
+            const staged = await sharedTimeline();
+            assert.equal(staged.revision, remotePlan.baseRevision);
+            const publicClip = staged.lanes.flatMap(lane => lane.clips).find(clip => clip.id === clipId);
+            assert.deepEqual(Object.keys(publicClip).sort(), ['id', 'lengthBars', 'muted', 'name', 'startBar']);
+            await finish(applyLabel);
+            await waitFor('applied transform reveals a new revision only', async () => {
+                const now = await sharedTimeline();
+                return now.revision === staged.revision + 1 && JSON.stringify(now.lanes) === JSON.stringify(staged.lanes);
+            });
+            await finish(undoLabel);
         } finally {
             await click(button('Code'), 'return to Code for revocation');
             const pairingDisclosure = visibleByText('summary', 'Connect an IDE locally');

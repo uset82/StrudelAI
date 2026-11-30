@@ -73,7 +73,8 @@ export function StudioDraftPanel({ project, feedback, auditioning, placement, on
             </div>}
             {draft && (
                 <>
-                    <textarea id={`studio-draft-${placement}`} aria-label={`${draft.trackId} Strudel draft`} spellCheck={false} maxLength={4096} value={draft.source} onChange={(event) => onEdit(event.target.value)} rows={3}
+                    {draft.range && <p>Replace characters [{draft.range.start}, {draft.range.end}): <code>{draft.range.expected || '(insert)'}</code> → <code>{draft.range.replacement || '(delete)'}</code>. Apply or discard this selection before editing again.</p>}
+                    <textarea id={`studio-draft-${placement}`} aria-label={`${draft.trackId} Strudel draft`} readOnly={!!draft.range} spellCheck={false} maxLength={4096} value={draft.source} onChange={(event) => onEdit(event.target.value)} rows={3}
                         className="mt-2 block w-full resize-y rounded border border-white/15 bg-[#0b1018] p-2 font-mono text-xs text-slate-100" />
                     <details className="my-1 text-slate-400">
                         <summary className="cursor-pointer">Compare with applied track</summary>
@@ -82,12 +83,12 @@ export function StudioDraftPanel({ project, feedback, auditioning, placement, on
                             <div>Draft<pre className="whitespace-pre-wrap break-words text-emerald-300">{draft.source}</pre></div>
                         </div>
                     </details>
-                    {stale && <p className="my-1 text-amber-300">The session changed. Review the comparison, then Test to rebase.</p>}
+                    {stale && <p className="my-1 text-amber-300">{draft.range ? 'The session changed. Discard and select the range again.' : 'The session changed. Review the comparison, then Test to rebase.'}</p>}
                     {draft.diagnostics.map(({ line, column, message }) => (
                         <p key={`${line}:${column}:${message}`} className="my-1 text-rose-300">{line}:{column} · {message}</p>
                     ))}
                     <div className="flex flex-wrap gap-1">
-                        <button type="button" className={button} onClick={() => onAction('test')}>Test</button>
+                        {!draft.range && <button type="button" className={button} onClick={() => onAction('test')}>Test</button>}
                         <button type="button" className={button} disabled={Boolean(stale || draft.diagnostics.length)} onClick={() => onAction('audition')}>{auditioning ? 'Return to original' : 'Audition next bar'}</button>
                         <button type="button" className={button} disabled={Boolean(stale || draft.diagnostics.length)} onClick={() => onAction('apply')}>Apply draft</button>
                         <button type="button" className={button} onClick={() => onAction('discard')}>Discard</button>

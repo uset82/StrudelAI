@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ArrangementState, Clip, Lane } from '../../types/sonic';
 import { validateStrudelDraft, type StudioDraftDiagnostic } from '../studio/strudelDraft';
-import { flattenLanes, updateLaneInArrangement } from './sessionSync';
+import { flattenLanes, getArrangementLanePreset, updateLaneInArrangement } from './sessionSync';
 
 const id = z.string().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/);
 const name = z.string().trim().min(1).max(120);
@@ -13,6 +13,9 @@ const op = <T extends string, Shape extends z.ZodRawShape>(type: T, shape: Shape
 
 const addClipFields = { laneId: id, clipId: id, name, startBar: bar, lengthBars: duration };
 const otherEdits = [
+    op('add_lane', { laneId: id, laneType: z.enum(['synth', 'drums', 'bass', 'melody', 'fx', 'voice', 'audio']), name, beforeLaneId: id.optional() }),
+    op('reorder_lane', { laneId: id, beforeLaneId: id.optional() }),
+    op('transform_clip_source', { clipId: id, operation: z.enum(['half_time', 'double_time']) }),
     op('edit_lane', { laneId: id, name: name.optional(), volume: z.number().min(0).max(1).optional(),
         pan: z.number().min(-1).max(1).optional(), muted: z.boolean().optional(), solo: z.boolean().optional() }),
     op('move_clip', { clipId: id, startBar: bar, laneId: id.optional() }),
@@ -159,6 +162,37 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     const saveClip = (replacements: ReadonlyMap<string, Clip[]>, laneId: string, clip: Clip) =>
         succeed(replaceLaneClips(arrangement, replacements), { type: 'clip', laneId, clip: { ...clip } });
 
+    if (command.type === 'add_lane' || command.type === 'reorder_lane') {
+        const anchorId = command.beforeLaneId;
+        const ownGroup = arrangement.groups.find(g => g.lanes.some(l => l.id === command.laneId));
+        const anchorGroup = anchorId === undefined ? (command.type === 'add_lane' ? arrangement.groups[0] : ownGroup)
+            : arrangement.groups.find(g => g.lanes.some(l => l.id === anchorId));
+        if (anchorId !== undefined && !anchorGroup) return fail({ code: 'not_found', message: 'The lane to insert before no longer exists.' });
+        const old = lookupLane(command.laneId);
+        let lane: Lane;
+        if (command.type === 'add_lane') {
+            if (old) return fail({ code: 'id_conflict', message: 'That lane ID is already in use.' });
+            if (lanes.length >= 64) return fail({ code: 'invalid_input', message: 'An arrangement can have at most 64 lanes.' });
+            lane = { ...getArrangementLanePreset(command.laneType), id: command.laneId, name: command.name, clips: [] };
+        } else {
+            if (!old) return fail({ code: 'not_found', message: 'The lane to move no longer exists.' });
+            if (anchorId === old.id) return fail({ code: 'invalid_input', message: 'Choose another lane as the destination.' });
+            if (anchorGroup && (anchorId === undefined ? anchorGroup.lanes.at(-1) : anchorGroup.lanes[anchorGroup.lanes.findIndex(l => l.id === anchorId) - 1]) === old) {
+                return succeed(arrangement, { type: 'lane', laneId: old.id });
+            }
+            lane = old;
+        }
+        const groups = arrangement.groups.map(g => {
+            if (g !== anchorGroup && (!old || !g.lanes.includes(old))) return g;
+            const groupLanes = g.lanes.filter(l => l !== old);
+            if (g === anchorGroup) groupLanes.splice(anchorId === undefined ? groupLanes.length : groupLanes.findIndex(l => l.id === anchorId), 0, lane);
+            return { ...g, lanes: groupLanes };
+        });
+        // Match the workstation's empty-timeline behavior on the first lane.
+        if (!groups.length) groups.push({ id: 'group-main', name: 'Session', collapsed: false, color: '#22d3ee', muted: false, solo: false, volume: 1, lanes: [lane] });
+        return succeed({ ...arrangement, groups }, { type: 'lane', laneId: lane.id });
+    }
+
     if (command.type === 'edit_lane') {
         const { laneId, name, volume, pan, muted, solo } = command;
         const lane = lookupLane(laneId);
@@ -191,6 +225,14 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     const lane = lookupSource(command.clipId);
     const source = lane?.clips.find(({ id }) => id === command.clipId);
     if (!lane || !source) return fail({ code: 'not_found', message: 'The clip no longer exists in this arrangement.' });
+    if (command.type === 'transform_clip_source') {
+        const before = validateStrudelDraft(source.pattern);
+        if (!before.ok) return fail({ code: 'invalid_source', message: 'This clip is outside the supported Studio pattern subset.', diagnostics: before.diagnostics });
+        const after = validateStrudelDraft(before.code + (command.operation === 'half_time' ? '.slow(2)' : '.fast(2)'));
+        if (!after.ok) return fail({ code: 'invalid_source', message: 'The transformed clip exceeds Studio pattern limits.', diagnostics: after.diagnostics });
+        const clip = { ...source, pattern: after.code };
+        return saveClip(new Map([[lane.id, lane.clips.map(c => c === source ? clip : c)]]), lane.id, clip);
+    }
     if (command.type === 'delete_clip') {
         return succeed(replaceLaneClips(arrangement, new Map([[lane.id, lane.clips.filter((clip) => clip !== source)]])),
             { type: 'deleted', id: command.clipId });

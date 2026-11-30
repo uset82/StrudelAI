@@ -173,3 +173,63 @@ test('plan revalidation rejects stale or unsupported commands and shows a human-
     assert.equal(result.next.currentBar, 6.25);
     assert.strictEqual(lane(result.next, 'lane-drums'), lane(source, 'lane-drums'));
 });
+
+test('add/reorder lane plans preserve group membership, other lane objects, and transport', () => {
+    const base = initial(), [first, second, third, ...rest] = base.groups[0].lanes;
+    const state = { ...base, groups: [
+        { ...base.groups[0], lanes: [first, second] }, { ...base.groups[0], id: 'extra-group', name: 'Extra', lanes: [third, ...rest] },
+    ] };
+    const original = structuredClone(state);
+    const add = { type: 'add_lane', laneId: 'answer', laneType: 'voice', name: 'Answer', beforeLaneId: third.id } as const;
+    const proposal = { version: 1, baseRevision: 2, command: add };
+    const preview = previewArrangementPlan(state, 2, proposal);
+    assert.ok(preview.ok); assert.deepEqual(state, original);
+    assert.equal(previewArrangementPlan(state, 3, proposal).ok, false);
+    const { arrangement: added } = apply(state, add);
+    assert.deepEqual(added, preview.next); assert.equal(added.groups[0], state.groups[0]);
+    assert.deepEqual(added.groups[1].lanes.map(l => l.id), ['answer', third.id, ...rest.map(l => l.id)]);
+    assert.deepEqual(lane(added, 'answer').clips, []); assert.equal(lane(added, 'answer').type, 'voice');
+    const move = { type: 'reorder_lane', laneId: first.id, beforeLaneId: third.id } as const;
+    const reordered = apply(added, move).arrangement;
+    assert.deepEqual(reordered.groups.map(g => g.lanes.map(l => l.id)), [[second.id], ['answer', first.id, third.id, ...rest.map(l => l.id)]]);
+    assert.equal(lane(reordered, first.id), first); assert.equal(lane(reordered, third.id), third);
+    assert.equal(reordered.currentBar, state.currentBar); assert.equal(reordered.isPlaying, true); assert.equal(reordered.markers, state.markers);
+    assert.equal(apply(reordered, move).arrangement, reordered);
+    const toEnd = { type: 'reorder_lane', laneId: first.id } as const;
+    const movedToEnd = apply(reordered, toEnd).arrangement;
+    assert.equal(movedToEnd.groups[0], reordered.groups[0]); assert.equal(movedToEnd.groups[1].lanes.at(-1), first);
+    assert.equal(apply(movedToEnd, toEnd).changed, false);
+    refuse(state, { ...move, beforeLaneId: first.id }, 'invalid_input');
+    refuse(state, { ...move, laneId: 'missing' }, 'not_found');
+    refuse(state, { ...move, beforeLaneId: 'missing' }, 'not_found');
+    refuse(added, add, 'id_conflict');
+    refuse(state, { ...add, beforeLaneId: 'missing' }, 'not_found');
+    const append = { type: 'add_lane', laneId: 'end', laneType: 'bass', name: 'End' } as const;
+    assert.equal(apply(state, append).arrangement.groups[0].lanes.at(-1)?.id, 'end');
+    const full = { ...base, groups: [{ ...state.groups[0], lanes: Array.from({ length: 63 }, (_, i) => ({ ...first, id: 'lane-' + i, clips: [] })) }] };
+    const sixtyFour = apply(full, append).arrangement;
+    assert.equal(flattenLanes(sixtyFour).length, 64); refuse(sixtyFour, { ...append, laneId: 'excess' }, 'invalid_input');
+    assert.deepEqual(state, original);
+});
+
+test('half/double-time transforms are parsed, bounded, and cannot supply source or affect clip geometry', () => {
+    const state = initial(), bass = lane(state, 'lane-bass'), [clip] = bass.clips;
+    const command = { type: 'transform_clip_source', clipId: clip.id, operation: 'half_time' } as const;
+    const plan = { version: 1, baseRevision: 7, command };
+    const preview = previewArrangementPlan(state, 7, plan);
+    assert.ok(preview.ok); assert.equal(previewArrangementPlan(state, 8, plan).ok, false);
+    assert.deepEqual(lane(preview.next, bass.id).clips[0], { ...clip, pattern: clip.pattern + '.slow(2)' });
+    assert.deepEqual(lane(apply(state, { ...command, operation: 'double_time' }).arrangement, bass.id).clips[0],
+        { ...clip, pattern: clip.pattern + '.fast(2)' });
+    assert.equal(lane(preview.next, 'lane-drums'), lane(state, 'lane-drums'));
+    assert.equal(preview.next.currentBar, state.currentBar); assert.equal(preview.next.isPlaying, true);
+    assert.equal(state.groups[0].lanes.find(l => l.id === bass.id)?.clips[0], clip);
+    assert.equal(previewArrangementPlan(state, 7, { ...plan, command: { ...command, source: 's("sd")' } }).ok, false);
+    refuse(state, { ...command, operation: 'reverse' }, 'invalid_input');
+    refuse(state, { ...command, clipId: 'missing' }, 'not_found');
+    const withSource = (pattern: string) => ({ ...state, groups: [{ ...state.groups[0], lanes: [{ ...bass, clips: [{ ...clip, pattern }] }] }] });
+    refuse(withSource('s("bd").customMethod()'), command, 'invalid_source');
+    const dense = withSource('s("bd*16").fast(8)');
+    assert.ok(apply(dense, command).changed);
+    refuse(dense, { ...command, operation: 'double_time' }, 'invalid_source');
+});

@@ -14,10 +14,10 @@ export async function checkMultiPatch({ app, output, evaluate, click, send, wait
     const snapshot = () => harness.exportSnapshot(signal);
     const code = 'document.querySelector(\'[aria-label="Track drafts in Code"]\')';
     const action = label => `Array.from(${code}.querySelectorAll('button')).find(e => e.textContent === ${JSON.stringify(label)})`;
-    const chat = async (edits, revision) => {
+    const chat = async (verb, payload) => {
         const input = 'document.querySelector(\'input[aria-label="Chat command input"]\')';
         await click(input, signal);
-        await send('Input.insertText', { text: '/patch ' + JSON.stringify({ baseRevision: revision, edits }) });
+        await send('Input.insertText', { text: verb + ' ' + JSON.stringify(payload) });
         await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await waitFor(() => evaluate(`${input}.value === ''`), 'local patch acknowledgment', 6000);
@@ -25,7 +25,7 @@ export async function checkMultiPatch({ app, output, evaluate, click, send, wait
     await click(`Array.from(document.querySelectorAll('header nav button')).find(e => e.getClientRects().length && e.textContent.trim() === 'Code')`, signal);
     const before = await snapshot();
     const edits = [{ trackId: 'drums', source: 's("bd hh bd sd")' }, { trackId: 'bass', source: 'note("e2 ~ g2 b2").s("triangle")' }];
-    await chat(edits, before.revision);
+    await chat('/patch', { edits, baseRevision: before.revision });
     await waitFor(() => evaluate(`${code}.querySelectorAll('section[aria-label$=" comparison"]').length === 2`), 'one review containing both sources');
     const staged = await snapshot();
     assert.equal(staged.revision, before.revision);
@@ -37,9 +37,25 @@ export async function checkMultiPatch({ app, output, evaluate, click, send, wait
     for (const track of Object.keys(before.tracks)) {
         assert.equal(before.tracks[track] !== applied.tracks[track], edits.some(edit => edit.trackId === track));
     }
+    const bass = applied.tracks.bass, expected = 'g2 b2', replacement = 'a2 c3';
+    const start = bass.indexOf(expected);
+    assert.ok(start >= 0, 'range addresses the source returned by the browser, including its expr: prefix');
+    await chat('/range', { trackId: 'bass', start, end: start + expected.length, expected, replacement, baseRevision: applied.revision });
+    await waitFor(() => evaluate(`Boolean(${action('Apply draft')})`), 'range draft reviewed in Code');
+    const rangeReview = await snapshot();
+    assert.equal(rangeReview.revision, applied.revision);
+    assert.deepEqual(rangeReview.tracks, applied.tracks);
+    await click(action('Apply draft'), signal);
+    const rangeApplied = await snapshot();
+    assert.equal(rangeApplied.revision, applied.revision + 1);
+    assert.deepEqual(rangeApplied.tracks, { ...applied.tracks, bass: bass.slice(0, start) + replacement + bass.slice(start + expected.length) });
+    await click(action('Undo'), signal);
+    const rangeUndo = await snapshot();
+    assert.equal(rangeUndo.revision, rangeApplied.revision + 1);
+    assert.deepEqual(rangeUndo.tracks, applied.tracks);
     await click(action('Undo'), signal);
     const undone = await snapshot();
-    assert.equal(undone.revision, applied.revision + 1);
+    assert.equal(undone.revision, rangeUndo.revision + 1);
     assert.deepEqual(undone.tracks, before.tracks);
     // A real CLI rewrites a snapshot exported from this browser. Import stages it, never applies it.
     const path = join(output, 'multi-cli-project.json');
@@ -58,5 +74,5 @@ export async function checkMultiPatch({ app, output, evaluate, click, send, wait
     assert.deepEqual(imported.multiDraft.edits, edits);
     await click(action('Discard all changes'), signal);
     assert.equal(await evaluate(`!!document.querySelector('[data-studio-main-transport="playing"]') || !!window.__strudelScheduler__?.started`), false);
-    console.log('Chromium multi-track draft: chat stages two, owner applies once, one Undo restores five, CLI snapshot imports for review, transport stays stopped.');
+    console.log('Chromium multi-track and range drafts: chat stages, Apply and Undo each advance one revision, only the selected bass text changes, CLI snapshot imports for review, transport stays stopped.');
 }
