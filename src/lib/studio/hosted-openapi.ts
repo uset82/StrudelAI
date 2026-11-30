@@ -93,7 +93,7 @@ export const STUDIO_HOSTED_SECURITY = {
     },
 } as const;
 
-const content = (schema: Schema) => ({ 'application/json': { schema } });
+const content = <T extends Schema>(schema: T) => ({ 'application/json': { schema } });
 const requestBody = (schema: Schema) => ({ required: true, content: content(schema) });
 const origin = {
     in: 'header', name: 'Origin', required: true, schema: text,
@@ -121,7 +121,7 @@ const authError = 'unauthorized: Missing, invalid, expired, or revoked session c
 const ownerForbidden = 'invalid_origin or insecure_transport: Use an exact configured browser origin and secure transport.';
 const clientForbidden = 'insufficient_scope, invalid_origin, or insecure_transport: Use the required scope and secure transport; external clients must not send Origin.';
 
-const responses = (success: Schema, errors: Readonly<Record<string, string>> = {}) => ({
+const responses = <T extends Schema>(success: T, errors: Readonly<Record<string, string>> = {}) => ({
     '200': { description: 'Successful result.', headers: responseHeaders, content: content(strict({ ok: { const: true }, result: success })) },
     ...Object.fromEntries(Object.entries({
         '400': 'invalid_input: Invalid data or a forbidden URL query.',
