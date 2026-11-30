@@ -101,8 +101,11 @@ export async function runJoinedDjHttp(appOrigin: string, driver: Driver) {
         }, {
             approve: async () => { await click(nav('DJ')); await click(button('Load planned decks')); },
             prepare: async () => {
-                for (const deck of ['A', 'B'] as const) await driver.chat('/dj grid ' + deck + ' ' + scenario.fixtureDownbeatSeconds[deck]);
-                await driver.chat('/dj cue B');
+                for (const deck of ['A', 'B'] as const) {
+                    await driver.chat('/dj grid ' + deck + ' ' + scenario.fixtureDownbeatSeconds[deck]);
+                    await click(button('Apply deck edits'));
+                }
+                await click(button('Prepare B at cue 1'));
                 await click(button('Enable DJ audio'));
             },
         });

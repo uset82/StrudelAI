@@ -162,6 +162,8 @@ Give every source a stable asset ID, artist/title, provider and source page, pro
 
 ### T10 — Perform and export a real set from chat or an IDE
 
+**C2 — local deck edits:** `dj_plan_deck_edits` (CLI/MCP), `/dj edit <plan JSON>` and `/dj grid A <seconds>` propose grid and hotcue settings. Review the old and proposed values and click **Apply deck edits** in DJ, or discard them. An edit never imports, seeks, unlocks audio, starts a deck or schedules a transition. The plan supports cue slots 1–4 (seconds, or null to clear); both decks must be stopped when applying, and the local media and reviewed values must still match. This does not add hosted edit routes.
+
 **Round 5:** local chat and deck controls use the same versioned transition. Chromium recorded the bundled pair in order with an eight-bar overlap, a silent master during a separate cue-only recording and no restart after Stop. The project JSON records the reconstruction metadata separately from the WAV. The saved joined HTTP scenario and mock test are present; real v1.2 HTTP, MCP and musician sign-off remain separate gates. See the [test evidence and replay commands](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-5-dj-y-carriles-del-navegador).
 
 Support the command sequence: **list mixable tracks → load A/B → inspect grids → prepare B at cue 1 → preview an eight-bar transition → perform next phrase → stop and export**. Show the proposed bars and deck actions before performance. Queue the approved transition locally as one versioned schedule, never one tool call per beat. Manual fader/stop overrides automation immediately and the agent receives a cancellation event. Show which sources can be recorded before arming.
