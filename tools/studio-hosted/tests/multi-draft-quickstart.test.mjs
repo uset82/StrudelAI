@@ -1,50 +1,54 @@
-// D6: the README quickstart for a multi-track draft must work from any session
-// revision, not just the fictional one shipped in examples/multi-track-draft.json.
-// Uses the existing client, simulator and helper fixtures: no real server, Apply,
-// perform, provider or audio.
+// D6: the README quickstart must be copy-pasteable. This test extracts the JSON
+// block from the recipe, parses it (valid JSON), checks its edits match the shipped
+// D5 example, and runs it offline against the existing client and simulator. No
+// real server, Apply, perform, provider or audio.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { StudioHostedError } from '../http-client.mjs';
+import { validateMultiTrackRequest } from '../contract.mjs';
 import { FIXTURE, makeBrowser, pairIde, withMock } from './helpers.mjs';
 
-const EXAMPLE = JSON.parse(readFileSync(new URL('../examples/multi-track-draft.json', import.meta.url), 'utf8'));
-const SESSION_REVISION = FIXTURE.revision + 1;
-const SESSION_SNAPSHOT = { ...FIXTURE, revision: SESSION_REVISION };
+const README = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+const D5_EXAMPLE = JSON.parse(readFileSync(new URL('../examples/multi-track-draft.json', import.meta.url), 'utf8'));
+const RECIPE_HEADING = '### Receta: propuesta multipista desde un IDE ya emparejado (v1.2)';
+const headingAt = README.indexOf(RECIPE_HEADING);
+const recipe = headingAt >= 0 ? README.slice(headingAt + RECIPE_HEADING.length).split('\n### ')[0] : '';
+const jsonBlock = recipe.match(/```json\n([\s\S]*?)```/);
 const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
 
-test('README quickstart: reload the revision after revision_conflict, then stage a new multi-track draft', async () => {
+test('README quickstart JSON is copy-pasteable and works from the revision it prints', async () => {
+    assert.ok(headingAt >= 0, 'the quickstart heading must exist');
+    assert.ok(jsonBlock, 'the quickstart must contain a fenced json block');
+    const copied = JSON.parse(jsonBlock[1]); // throws if the reader would copy invalid JSON
+    assert.equal(validateMultiTrackRequest(copied).ok, true, 'the copied block must satisfy the v1.2 contract');
+    assert.deepEqual(copied.edits, D5_EXAMPLE.edits, 'the edits shown must match examples/multi-track-draft.json');
+    assert.equal(Number.isInteger(copied.baseRevision), true);
+    assert.equal(typeof copied.requestId, 'string');
+
     await withMock(async (mock) => {
-        const browser = makeBrowser(mock, { snapshot: SESSION_SNAPSHOT });
+        // A session at the revision printed in the recipe: the copied block works as-is.
+        const browser = makeBrowser(mock, { snapshot: { ...FIXTURE, revision: copied.baseRevision } });
         const { client } = await pairIde(mock, browser);
-        assert.notEqual(EXAMPLE.baseRevision, SESSION_REVISION, 'the D5 example baseRevision is stale for this session');
-
-        // 1. Copying the example as-is: stale base, no pending draft is left behind.
-        await assert.rejects(
-            client.proposeMultiDraft({ requestId: 'quickstart-stale', baseRevision: EXAMPLE.baseRevision, edits: EXAMPLE.edits }),
-            expectCode('revision_conflict'),
-        );
-        const nothingPending = await browser.sync();
-        assert.equal(nothingPending.body.result.pending, null, 'a rejected stale base leaves no pending draft');
-
-        // 2. Read the revision explicitly (the README step with hosted_project_read).
-        const project = await client.getProject();
-        assert.equal(project.revision, SESSION_REVISION);
-
-        // 3. New requestId + read revision + the example edits: pending, then staged on the browser ack.
-        const receipt = await client.proposeMultiDraft({ requestId: 'quickstart-1', baseRevision: project.revision, edits: EXAMPLE.edits });
+        const receipt = await client.proposeMultiDraft(copied);
         assert.equal(receipt.status, 'pending');
         const delivered = await browser.sync();
         assert.equal(delivered.body.result.pending.kind, 'multi_track');
-        assert.equal(delivered.body.result.pending.requestId, 'quickstart-1');
-        const ack = await browser.sync({ ack: { requestId: 'quickstart-1', status: 'staged' } });
+        assert.equal(delivered.body.result.pending.requestId, copied.requestId);
+        const ack = await browser.sync({ ack: { requestId: copied.requestId, status: 'staged' } });
         assert.equal(ack.ok, true);
-        assert.equal((await client.getRequest('quickstart-1')).status, 'staged');
+        assert.equal((await client.getRequest(copied.requestId)).status, 'staged');
 
-        // 4. staged is not applied: no Apply, no perform, revision and all five tracks unchanged.
+        // No Apply or perform: revision and all five tracks stay identical.
         const after = await client.getProject();
-        assert.equal(after.revision, SESSION_REVISION);
+        assert.equal(after.revision, copied.baseRevision);
         assert.deepEqual(after.tracks, FIXTURE.tracks);
+
+        // A session on another revision: the same copied block is stale and leaves no pending draft.
+        const staleBrowser = makeBrowser(mock, { snapshot: { ...FIXTURE, revision: copied.baseRevision + 1 } });
+        const staleClient = (await pairIde(mock, staleBrowser)).client;
+        await assert.rejects(staleClient.proposeMultiDraft(copied), expectCode('revision_conflict'));
+        assert.equal((await staleBrowser.sync()).body.result.pending, null);
     });
 });

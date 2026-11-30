@@ -86,18 +86,33 @@ shared, otherwise the server replies `<lane>_unavailable` (409).
 Requisitos: sesión ya emparejada con permiso `draft` y el navegador compartiendo el
 proyecto. Sirve para cualquier revisión, no solo la del ejemplo.
 
-1. Lee la revisión actual con `hosted_project_read` y anota `revision`. Es la única
-   base válida para una propuesta nueva.
+1. Lee la revisión actual con `hosted_project_read`: el valor que cuenta es su campo
+   `revision`. Es la única base válida para una propuesta nueva.
 2. Abre el ejemplo [multi-track-draft.json](examples/multi-track-draft.json) y copia
    sus `edits` (batería y bajo). **No** copies su `baseRevision` ni su `requestId`:
    son ficticios.
-3. Crea un `requestId` nuevo y propone con `hosted_multi_draft_propose`:
+3. Envía `hosted_multi_draft_propose` con este JSON completo y válido. Sus `edits` ya
+   son los del ejemplo D5; sustituye `4` por la `revision` que acabas de leer y
+   `quickstart-1` por un `requestId` nuevo:
 
    ```json
-   {'baseRevision': <revision leida>, 'requestId': '<requestId nuevo>', 'edits': [ ...edits del ejemplo... ]}
+   {
+     "baseRevision": 4,
+     "requestId": "quickstart-1",
+     "edits": [
+       {
+         "trackId": "drums",
+         "source": "s(\"bd sd bd sd\")"
+       },
+       {
+         "trackId": "bass",
+         "source": "note(\"e2 e2 g2 b2\").s(\"triangle\")"
+       }
+     ]
+   }
    ```
 
-4. Consulta el recibo con `hosted_request_status` para ese `requestId`.
+4. Consulta el recibo de ese `requestId` con `hosted_request_status`.
 
 Interpretación:
 
