@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import demoTracks from './src/lib/dj/demo-tracks.json';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
+import { createDjBrowserSession, type DjBrowserPort, type DjView } from './src/lib/studio/browser-dj-session';
 import { createStudioProject } from './src/lib/studio/commands';
 import { buildStudioDjSetPlan } from './src/lib/studio/djSetPlan';
 import {
@@ -27,7 +28,9 @@ import {
     hostedCommandRequestSchemaV12,
     hostedCommandStatusSchemaV12,
     hostedDjAssetIdSchema,
+    hostedDjSnapshotSchema,
     hostedLaneFromRoute,
+    hostedLaneSnapshotRevision,
     hostedLaneSnapshotSchemas,
     hostedPendingLaneItemSchema,
     hostedSnapshotSchemaV12,
@@ -143,6 +146,32 @@ test('lane snapshots reuse the local schemas and stay optional', () => {
     assert.ok(hostedSnapshotSchemaV12.safeParse({ ...localSnapshot, dj: HOSTED_V12_EXAMPLES.djSnapshot }).success, 'with the DJ lane');
     assert.equal(hostedSnapshotSchemaV12.safeParse({ ...v1, garden: {} }).success, false, 'unknown lanes are refused');
     assert.equal(hostedSnapshotSchema.safeParse(localSnapshot).success, false, 'v1 itself is unchanged');
+});
+
+test('drift guard: the browser DJ session sends snapshots the contract accepts', () => {
+    const view: DjView = {
+        decks: {
+            A: { assetId: 'dj-demo-extended', playing: true, bpm: 120, bpmSource: 'declared' },
+            B: { assetId: null, playing: false, bpm: null, bpmSource: null },
+        },
+        crossfader: 0.25,
+        automation: 'idle',
+    };
+    const port: DjBrowserPort = {
+        view: () => structuredClone(view), isAudioUnlocked: () => true, ready: () => true,
+        play: () => true, perform: () => true, stop() {}, cancelRemote() {},
+    };
+    const session = createDjBrowserSession(true, () => port, () => {}, () => 1_000);
+    const first = session.snapshot();
+    assert.ok(first, 'a shared session publishes a DJ snapshot');
+    const parsed = hostedDjSnapshotSchema.safeParse(first);
+    assert.ok(parsed.success, parsed.success ? '' : parsed.error.message);
+    view.decks.B = { assetId: 'dj-demo-drama', playing: true, bpm: 130, bpmSource: 'measured' };
+    const second = session.snapshot();
+    assert.ok(second && hostedDjSnapshotSchema.safeParse(second).success);
+    assert.ok(hostedLaneSnapshotRevision('dj', second) > hostedLaneSnapshotRevision('dj', first), 'djRevision moves forward');
+    assert.equal(createDjBrowserSession(false, () => port, () => {}, () => 1_000).snapshot(), undefined, 'not shared, no snapshot');
+    assert.equal(hostedLaneSnapshotRevision('mixer', laneSnapshots.mixer), laneSnapshots.mixer.revision);
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {

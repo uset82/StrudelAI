@@ -80,22 +80,19 @@ export const hostedDjAssetIdSchema = z.enum(['dj-demo-extended', 'dj-demo-drama'
 export const hostedDjDeckSchema = z.enum(['A', 'B']);
 
 /**
- * A deck holding a local import or a manual download reports loaded: true with assetId: null.
- * Its title, file name and path never leave the browser.
+ * assetId is null for an empty deck and for a local import or manual download: their title,
+ * file name and path never leave the browser. Matches DjDeckView in ./browser-dj-session.ts.
  */
 export const hostedDjDeckSnapshotSchema = z.strictObject({
     assetId: hostedDjAssetIdSchema.nullable(),
-    loaded: z.boolean(),
     playing: z.boolean(),
     bpm: z.number().min(DJ_GRID_MIN_BPM).max(DJ_GRID_MAX_BPM).nullable(),
     bpmSource: z.enum(['declared', 'measured', 'user']).nullable(),
-}).refine((deck) => deck.loaded || (deck.assetId === null && !deck.playing), {
-    message: 'An empty deck cannot name an asset or be playing.',
 });
 
 export const hostedDjSnapshotSchema = z.strictObject({
-    /** Same role as every lane revision: monotonic, and part of the stale-snapshot checks. */
-    revision: hostedRevisionSchema,
+    /** Monotonic, like every lane revision; read it through hostedLaneSnapshotRevision. */
+    djRevision: hostedRevisionSchema,
     decks: z.strictObject({ A: hostedDjDeckSnapshotSchema, B: hostedDjDeckSnapshotSchema }),
     /** 0 is all deck A and 1 is all deck B, the scale of DjTransitionPlan fractions. */
     crossfader: z.number().min(0).max(1),
@@ -160,6 +157,11 @@ export const hostedLaneSnapshotSchemas = {
     mixer: mixerSnapshotSchema,
     dj: hostedDjSnapshotSchema,
 } as const satisfies Record<HostedLane, z.ZodType>;
+
+/** The revision that stale-snapshot checks compare: `djRevision` for the DJ lane, `revision` elsewhere. */
+export function hostedLaneSnapshotRevision(lane: HostedLane, snapshot: { revision: number } | { djRevision: number }): number {
+    return lane === 'dj' && 'djRevision' in snapshot ? snapshot.djRevision : (snapshot as { revision: number }).revision;
+}
 
 export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
     arrangement: arrangementSnapshotSchema.optional(),
@@ -275,10 +277,10 @@ export type HostedSyncInputV12 = z.infer<typeof hostedSyncSchemaV12>;
 // Shared examples for the server, browser and client tests. Valid ones are type-checked here.
 
 const djSnapshotExample = {
-    revision: 4,
+    djRevision: 4,
     decks: {
-        A: { assetId: 'dj-demo-extended', loaded: true, playing: true, bpm: 120, bpmSource: 'declared' },
-        B: { assetId: 'dj-demo-drama', loaded: true, playing: false, bpm: 130, bpmSource: 'measured' },
+        A: { assetId: 'dj-demo-extended', playing: true, bpm: 120, bpmSource: 'declared' },
+        B: { assetId: 'dj-demo-drama', playing: false, bpm: 130, bpmSource: 'measured' },
     },
     crossfader: 0,
     automation: { state: 'idle', requestId: null },
@@ -301,9 +303,9 @@ export const HOSTED_V12_EXAMPLES = {
         ...HOSTED_LANES.map((lane) => ({ name: `${lane} draft request`, schema: hostedLaneRequestSchemas[lane], value: laneRequestExamples[lane] })),
         { name: 'shared DJ snapshot', schema: hostedDjSnapshotSchema, value: djSnapshotExample },
         {
-            name: 'DJ snapshot with a local file on deck B',
+            name: 'DJ snapshot with a local file playing on deck B',
             schema: hostedDjSnapshotSchema,
-            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, B: { assetId: null, loaded: true, playing: false, bpm: null, bpmSource: null } } },
+            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, B: { assetId: null, playing: true, bpm: null, bpmSource: null } } },
         },
         { name: 'v1.1 transport start', schema: hostedCommandRequestSchemaV12, value: { requestId: 'go-1', command: { type: 'transport', action: 'start' } } },
         { name: 'play deck A', schema: hostedCommandRequestSchemaV12, value: { requestId: 'dj-play-1', command: { type: 'dj', action: 'play', deck: 'A' } } },
@@ -331,11 +333,8 @@ export const HOSTED_V12_EXAMPLES = {
             schema: hostedDjSnapshotSchema,
             value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, A: { ...djSnapshotExample.decks.A, assetId: 'C:/Users/me/song.mp3' } } },
         },
-        {
-            name: 'empty DJ deck that is playing',
-            schema: hostedDjSnapshotSchema,
-            value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, A: { assetId: null, loaded: false, playing: true, bpm: null, bpmSource: null } } },
-        },
+        { name: 'DJ snapshot with the generic revision name', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, djRevision: undefined, revision: 4 } },
+        { name: 'deck carrying a file name', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, decks: { ...djSnapshotExample.decks, B: { ...djSnapshotExample.decks.B, title: 'my-mix.mp3' } } } },
         { name: 'crossfader beyond deck B', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, crossfader: 1.5 } },
         { name: 'DJ plan with a non-bundled track', schema: hostedLaneRequestSchemas.dj, value: { requestId: 'dj-set-2', plan: { ...laneRequestExamples.dj.plan, decks: { A: 'user-upload-1', B: 'dj-demo-drama' } } } },
         { name: 'lane request with an extra field', schema: hostedLaneRequestSchemas.mixer, value: { ...laneRequestExamples.mixer, isPlaying: true } },
