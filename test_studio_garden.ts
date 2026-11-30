@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as core from '@strudel/core';
 import { m } from '@strudel/mini';
+import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
+import { GARDEN_FAVORITES_KEY, GARDEN_FAVORITES_LIMIT, readGardenFavorites, updateGardenFavorites } from './src/lib/studio/gardenFavorites';
 import { buildStudioGardenPatch, gardenPatchInputSchema, gardenPatchPlanSchema, type StudioGardenPatchPlan } from './src/lib/studio/gardenPlan';
 import { interpretStrudelDraft, validateStrudelDraft, type StudioDraftRuntime } from './src/lib/studio/strudelDraft';
 
@@ -91,4 +93,93 @@ test('portable Garden input is strict and refuses unsafe or unbounded values', (
         { ...fixture, seed: 'https://example.org/sample.wav' }, { ...fixture, seed: 'line\nbreak' },
         { ...fixture, isPlaying: true }, { ...fixture, source: 's("bd")' }, { ...fixture, file: 'sample.wav' },
     ]) assert.equal(buildStudioGardenPatch(invalid).ok, false);
+});
+
+function favoriteStorage(initial: string | null = null) {
+    let value = initial;
+    let writes = 0;
+    return {
+        get writes() { return writes; },
+        getItem(key: string) { assert.equal(key, GARDEN_FAVORITES_KEY); return value; },
+        setItem(key: string, next: string) { assert.equal(key, GARDEN_FAVORITES_KEY); writes++; value = next; },
+    };
+}
+
+test('favorites store canonical recipe data, deduplicate normalized inputs and remove only the selected branch', () => {
+    const storage = favoriteStorage();
+    assert.deepEqual(readGardenFavorites(storage), []);
+    assert.equal(storage.writes, 0);
+    const pasted = Object.freeze({ ...fixture, seed: ' Glass-House ' });
+    assert.deepEqual(updateGardenFavorites(storage, 'save', pasted), [fixture]);
+    assert.deepEqual(updateGardenFavorites(storage, 'save', fixture), [fixture]);
+    assert.equal(pasted.seed, ' Glass-House ');
+    const sibling = { ...fixture, branch: 1 };
+    assert.equal(updateGardenFavorites(storage, 'save', sibling).length, 2);
+    const beforeRead = storage.writes;
+    assert.deepEqual(readGardenFavorites(storage).map(plan => plan.branch).sort(), [0, 1]);
+    assert.equal(storage.writes, beforeRead);
+    assert.deepEqual(updateGardenFavorites(storage, 'remove', pasted), [sibling]);
+    assert.deepEqual(readGardenFavorites(favoriteStorage(storage.getItem(GARDEN_FAVORITES_KEY))), [sibling]);
+});
+
+test('saved JSON works unedited in the offline IDE planner and cannot change the Studio project', () => {
+    const storage = favoriteStorage();
+    updateGardenFavorites(storage, 'save', fixture);
+    const [saved] = readGardenFavorites(storage);
+    const project = createStudioProject({ bass: 'note("c2")' });
+    const original = structuredClone(project);
+    const receipt = dispatchStudioCommand(project, 'garden_plan_patch', JSON.parse(JSON.stringify(saved)));
+    assert.ok(receipt.ok);
+    assert.deepEqual(receipt.result.plan, fixture);
+    assert.equal(receipt.result.source, build(fixture).source);
+    assert.deepEqual(receipt.project, original);
+    const { version, ...legacy } = fixture;
+    assert.deepEqual(dispatchStudioCommand(project, 'garden_plan_patch', legacy), receipt);
+    for (const bad of [{ ...legacy, version: version + 1 }, { ...fixture, apply: true }]) {
+        assert.equal(dispatchStudioCommand(project, 'garden_plan_patch', bad).ok, false);
+    }
+    assert.deepEqual(project, original);
+});
+
+test('invalid recipes, corrupt storage and storage failures never replace saved favorites', () => {
+    const storage = favoriteStorage();
+    updateGardenFavorites(storage, 'save', fixture);
+    const original = storage.getItem(GARDEN_FAVORITES_KEY);
+    const writes = storage.writes;
+    for (const operation of ['save', 'remove'] as const) {
+        for (const invalid of [{ ...fixture, version: 2 }, { ...fixture, branch: 9 }, { ...fixture, source: 'unwanted' }]) {
+            assert.throws(() => updateGardenFavorites(storage, operation, invalid));
+        }
+    }
+    assert.equal(storage.getItem(GARDEN_FAVORITES_KEY), original);
+    assert.equal(storage.writes, writes);
+    for (const malformed of ['{', 'null', '{"unrecognized":true}']) {
+        const corrupt = favoriteStorage(malformed);
+        assert.throws(() => readGardenFavorites(corrupt));
+        assert.throws(() => updateGardenFavorites(corrupt, 'save', fixture));
+        assert.equal(corrupt.writes, 0);
+    }
+    const unavailable = { ...storage, getItem() { throw new Error('unavailable'); } };
+    assert.throws(() => readGardenFavorites(unavailable));
+    assert.throws(() => updateGardenFavorites(unavailable, 'remove', fixture));
+    const full = { ...storage, setItem() { throw new Error('quota exceeded'); } };
+    assert.throws(() => updateGardenFavorites(full, 'save', { ...fixture, branch: 2 }));
+    assert.equal(storage.getItem(GARDEN_FAVORITES_KEY), original);
+});
+
+test('a full favorite library refuses overflow without eviction, but can still remove and save', () => {
+    const storage = favoriteStorage();
+    assert.equal(GARDEN_FAVORITES_LIMIT, 24);
+    const plans = Array.from({ length: GARDEN_FAVORITES_LIMIT }, (_, i) => ({ ...fixture, seed: 'seed-' + i }));
+    for (const plan of plans) updateGardenFavorites(storage, 'save', plan);
+    const before = readGardenFavorites(storage);
+    assert.equal(before.length, GARDEN_FAVORITES_LIMIT);
+    assert.equal(updateGardenFavorites(storage, 'save', plans[0]).length, GARDEN_FAVORITES_LIMIT);
+    assert.throws(() => updateGardenFavorites(storage, 'save', fixture));
+    assert.deepEqual(readGardenFavorites(storage), before);
+    assert.equal(updateGardenFavorites(storage, 'remove', plans[0]).length, GARDEN_FAVORITES_LIMIT - 1);
+    const after = updateGardenFavorites(storage, 'save', fixture);
+    assert.equal(after.length, GARDEN_FAVORITES_LIMIT);
+    assert.ok(after.some(plan => plan.seed === fixture.seed));
+    assert.ok(!after.some(plan => plan.seed === plans[0].seed));
 });

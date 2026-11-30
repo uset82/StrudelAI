@@ -97,7 +97,7 @@ const definitions = [
     ['test_list', 'List built-in isolated scenarios and what they verify', 'code', false, z.strictObject({})],
     ['test_run', 'Run a built-in isolated scenario; never reads or operates the live studio', 'code', false, z.strictObject({ scenarioId: studioScenarioIdSchema, target: z.literal('isolated').optional() })],
     ['arrange_plan_edit', 'Plan an arrangement edit against its own revision; does not change the timeline or transport', 'arrange', false, arrangementPlanInputSchema],
-    ['garden_plan_patch', 'Generate a repeatable Garden track patch by seed, depth, and branch without changing the project', 'garden', false, gardenPatchInputSchema],
+    ['garden_plan_patch', 'Generate a repeatable Garden track patch from settings or a saved v1 recipe without changing the project', 'garden', false, gardenPatchInputSchema.extend({ version: z.literal(1).optional() })],
     ['ssnn_list_presets', 'List SSNN factory presets without reading saved local presets or audio state', 'ssnn', false, z.strictObject({})],
     ['ssnn_plan_preset', 'Plan a bounded SSNN factory preset edit against its own revision; cannot enable the synth or listener', 'ssnn', false, ssnnPresetInputSchema],
     ['voice_list_presets', 'List Voice Lab effects presets without reading user clips or text', 'voice', false, z.strictObject({})],

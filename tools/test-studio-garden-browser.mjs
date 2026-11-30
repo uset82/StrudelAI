@@ -134,12 +134,36 @@ try {
         assert.deepEqual(Object.keys(snapshot.tracks).sort(), ['bass', 'drums', 'fx', 'melody', 'voice']);
         return snapshot;
     }
+    async function assertUnchanged(expected, action) {
+        assert.equal(await stopped(), true, `${action}: transport must remain stopped.`);
+        assert.equal(await read('window.__gardenQaAudioContexts'), 0, `${action}: no Web Audio context should have been created.`);
+        const actual = await exportProject();
+        for (const key of ['tracks', 'revision', 'draft', 'multiDraft']) {
+            assert.deepEqual(actual[key], expected[key], `${action}: ${key} changed.`);
+        }
+    }
+    async function reloadStudio() {
+        const before = await read('performance.timeOrigin');
+        await send('Page.reload', { ignoreCache: true });
+        await waitFor('a fresh Studio document', () => read(`performance.timeOrigin !== ${before} && document.readyState === 'complete'`), 30_000);
+        await click(button('Garden'), 'Garden after reload');
+        await waitFor('ready patch form', () => read(`(${button('Save patch favorite')})?.disabled === false`));
+    }
 
     await send('Page.enable');
     await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
     await send('Page.addScriptToEvaluateOnNewDocument', {
         source: `(() => {
             window.__gardenQaSnapshots = [];
+            window.__gardenQaAudioContexts = 0;
+            for (const name of ['AudioContext', 'webkitAudioContext']) {
+                if (typeof window[name] === 'function') window[name] = new Proxy(window[name], {
+                    construct(target, args, ctor) {
+                        window.__gardenQaAudioContexts++;
+                        return Reflect.construct(target, args, ctor);
+                    }
+                });
+            }
             const create = URL.createObjectURL;
             URL.createObjectURL = function(blob) {
                 if (blob instanceof Blob && blob.type === 'application/json') {
@@ -173,11 +197,47 @@ try {
     await delay(250);
     assert.equal(await stopped(), true, 'Selecting or growing a Garden seed must not start playback.');
     await click(button('Patches'), 'Reproducible patches');
+    const favorite = { version: 1, trackId: 'bass', seed: 'fern-qa', depth: 'wild', branch: 5 };
     await choose('Patch track', 'drums');
-    await choose('Patch track', 'bass');
-    await fill(resolveControl('Patch seed'), 'Patch seed', 'subsoil');
-    await choose('Mutation depth', 'gentle');
-    await choose('Patch branch', '0');
+    await choose('Patch track', favorite.trackId);
+    await fill(resolveControl('Patch seed'), 'Patch seed', favorite.seed);
+    await choose('Mutation depth', favorite.depth);
+    await choose('Patch branch', String(favorite.branch));
+    await click(button('Save patch favorite'), 'Save Garden recipe');
+    await assertUnchanged(initial, 'Save Garden favorite');
+    await reloadStudio();
+    const savedRecipes = resolveControl('Saved patch favorites');
+    await waitFor('saved favorite survives reload', () => read(`Array.from((${savedRecipes})?.options ?? []).some(o => o.text.includes('fern-qa'))`));
+    await choose('Patch track', 'melody');
+    await fill(resolveControl('Patch seed'), 'A different unsaved seed', 'other-seed');
+    await choose('Mutation depth', 'chaos');
+    await choose('Patch branch', '8');
+    const formValues = () => read(`[${['Patch track', 'Patch seed', 'Mutation depth', 'Patch branch'].map(label => `(${resolveControl(label)}).value`).join(',')}]`);
+    await click(button('Show favorite JSON'), 'Open the selected recipe as data');
+    const jsonControl = resolveControl('Favorite plan JSON');
+    const favoriteJson = await waitFor('read-only favorite JSON', () => read(`(${jsonControl})?.readOnly && (${jsonControl}).value`));
+    assert.deepEqual(JSON.parse(favoriteJson), favorite, 'Only the validated recipe should be shared, not a project or executable source.');
+    // Exercise the copy button without touching the musician's OS clipboard.
+    await read(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__gardenQaCopied = text; } } }); true`);
+    await click(button('Copy JSON'), 'Copy the displayed recipe');
+    assert.equal(await read('window.__gardenQaCopied'), favoriteJson);
+    await read(`navigator.clipboard.writeText = async () => { throw new DOMException('Not allowed', 'NotAllowedError'); }; true`);
+    await click(button('Copy JSON'), 'Copy with clipboard permission denied');
+    await waitFor('manual copy fallback', () => read(`Array.from(document.querySelectorAll('[role="status"]')).some(el => el.textContent.includes('copy it manually'))`));
+    assert.equal(await read(`(${jsonControl}).value`), favoriteJson);
+    assert.deepEqual(await formValues(), ['melody', 'other-seed', 'chaos', '8'], 'Showing JSON must not recall the favorite.');
+    await click(button('Recall favorite'), 'Recall just the recipe settings');
+    assert.deepEqual(await formValues(), ['bass', 'fern-qa', 'wild', '5']);
+    await assertUnchanged(initial, 'Share and recall Garden favorite');
+    await click(button('Garden'), 'Return to the saved recipes');
+    await click(button('Remove favorite'), 'Remove the saved Garden favorite');
+    await assertUnchanged(initial, 'Remove Garden favorite');
+    await reloadStudio();
+    assert.equal(await read(`Array.from((${savedRecipes})?.options ?? []).some(o => o.text.includes('fern-qa'))`), false, 'A removed recipe must not return on reload.');
+    await choose('Patch track', favorite.trackId);
+    await fill(resolveControl('Patch seed'), 'Patch seed', favorite.seed);
+    await choose('Mutation depth', favorite.depth);
+    await choose('Patch branch', String(favorite.branch));
     await click(button('Prepare Garden patch'), 'Prepare Garden patch');
     const prepared = await waitFor('Garden bass draft', () => read(draftText));
     assert.notEqual(prepared, initial.tracks.bass);
@@ -193,6 +253,16 @@ try {
     assert.equal(staged.revision, initial.revision);
     assert.equal(staged.draft.trackId, 'bass');
     assert.equal(staged.draft.source, prepared);
+
+    // A favorite for a DIFFERENT track cannot replace someone’s already staged work.
+    await click(button('Garden'), 'Garden with a pending bass draft');
+    await choose('Patch track', 'drums');
+    await click(button('Save patch favorite'), 'Save a drums recipe beside a staged bass');
+    await waitFor('drums favorite selected', () => read(`(${savedRecipes})?.selectedOptions[0]?.text.includes('drums')`));
+    await choose('Patch track', 'melody');
+    await click(button('Recall favorite'), 'Recall drums over the form only');
+    assert.equal(await read(`(${resolveControl('Patch track')}).value`), 'drums');
+    await assertUnchanged(staged, 'Recalling drums while a bass draft is pending');
 
     await click(button('Garden'), 'Return to Garden');
     await click(button('Apply draft', gardenDraft), 'Apply Garden draft');
@@ -211,8 +281,24 @@ try {
     assert.equal(reverted.revision, applied.revision + 1);
     assert.equal(await stopped(), true);
 
+    // Reusing the exported JSON is explicit, and must reproduce the same track after Undo.
+    await click(button('Garden'), 'Garden for favorite import');
+    await click(`Array.from(document.querySelectorAll('summary')).find(el => el.getClientRects().length && el.textContent.trim() === 'Import an IDE Garden plan')`, 'Open Garden plan importer');
+    await fill(resolveControl('Garden plan JSON'), 'Import exactly the displayed favorite JSON', favoriteJson);
+    await click(button('Prepare imported patch'), 'Prepare imported favorite');
+    assert.equal(await waitFor('imported favorite draft', () => read(draftText)), prepared);
+    assert.equal(await stopped(), true);
+    const imported = await exportProject();
+    assert.equal(imported.draft.trackId, favorite.trackId);
+    assert.equal(imported.draft.source, prepared);
+    assert.equal(imported.revision, reverted.revision);
+    assert.deepEqual(imported.tracks, initial.tracks);
+    await click(button('Garden'), 'Garden for discard');
+    await click(button('Discard', gardenDraft), 'Discard imported draft');
+    await assertUnchanged(reverted, 'Discard imported favorite');
+
     // The typed chat command should reproduce the form draft after the same track was restored.
-    const chat = '/garden {"trackId":"bass","seed":"subsoil","depth":"gentle","branch":0}';
+    const chat = `/garden ${JSON.stringify(JSON.parse(favoriteJson))}`;
     const beforeChat = modelRequests;
     await click(chatInput, 'Chat command input while in Code');
     await send('Input.insertText', { text: chat });
@@ -226,7 +312,8 @@ try {
     assert.equal(fromChat.revision, reverted.revision);
     assert.deepEqual(fromChat.tracks, initial.tracks);
     assert.equal(await stopped(), true);
-    console.log('Garden browser QA passed: seeded patch parity in Garden/chat, stopped-audition safety, bass-only Apply, Undo, and no model request.');
+    assert.equal(modelRequests, 0, 'Favorites, import and chat must stay local.');
+    console.log('Garden browser QA passed: favorite save/reload/recall/share/remove, matching drafts from form/JSON/chat, stopped transport, bass-only Apply, Undo, and no model request.');
 } finally {
     socket?.close();
     if (browser.exitCode === null && !browser.killed) {

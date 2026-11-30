@@ -333,7 +333,9 @@ test('CLI and read-only MCP produce the same seeded Garden patch without touchin
     assert.ok(!invalid.ok && invalid.error.code === 'invalid_input');
     const invalidSeed = dispatchStudioCommand(original, 'garden_plan_patch', { ...input, seed: 'not/a/slug' });
     assert.ok(!invalidSeed.ok && invalidSeed.error.code === 'invalid_input');
-    const portable = run(['call', 'garden_plan_patch', '--input', '-'], JSON.stringify(input));
+    // Paste the exact browser favorite, including its version, without editing it for an IDE.
+    const favorite = { version: 1, ...input };
+    const portable = run(['call', 'garden_plan_patch', '--input', '-'], JSON.stringify(favorite));
     assert.equal(portable.exitCode, 0, JSON.stringify(portable.payload));
     assert.deepEqual(portable.payload, { ok: true, result: first.result });
     const client = await startMcp();
@@ -341,7 +343,7 @@ test('CLI and read-only MCP produce the same seeded Garden patch without touchin
         const { tools } = await client.listTools();
         assert.ok(tools.some((tool) => tool.name === 'garden_plan_patch' && tool.annotations?.readOnlyHint));
         assert.ok(!tools.some((tool) => tool.name === 'garden_propose_patch'));
-        const fromMcp = await client.callTool({ name: 'garden_plan_patch', arguments: input });
+        const fromMcp = await client.callTool({ name: 'garden_plan_patch', arguments: favorite });
         assert.equal(fromMcp.isError, false);
         assert.deepEqual(fromMcp.structuredContent, portable.payload);
     } finally {
