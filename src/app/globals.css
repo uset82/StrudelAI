@@ -133,7 +133,7 @@ textarea {
 }
 
 .tactile-interactive:hover {
-  transform: translateY(-1px);
+  transform: none;
 }
 
 .tactile-interactive:active {
@@ -162,6 +162,7 @@ textarea {
   }
 }
 
+/* Deprecated in Studio v2: avoid BorderBeam on DAW panels */
 .animate-border-beam {
   animation: border-beam var(--duration, 10s) infinite linear;
 }

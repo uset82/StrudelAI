@@ -12,6 +12,7 @@ import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement'
 import { isPureChatGreeting } from '@/lib/music/musicIntent';
 import { classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } from '@/lib/agent/requestIntent';
 import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
+import { createDefaultTracks } from '@/lib/studio/defaultTracks';
 import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
 import { draftDiagnosticAck } from '@/lib/studio/browser-shared-lanes';
 import { stageHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
@@ -112,16 +113,6 @@ function resolveRoomId() {
     }
 }
 
-function createDefaultTracks(): SonicSessionState['tracks'] {
-    return {
-        drums: { id: 'drums', name: 'Drums', pattern: '', muted: false, solo: false, volume: 1 },
-        bass: { id: 'bass', name: 'Bass', pattern: '', muted: false, solo: false, volume: 1 },
-        melody: { id: 'melody', name: 'Melody', pattern: '', muted: false, solo: false, volume: 1 },
-        voice: { id: 'voice', name: 'Voice', pattern: '', muted: false, solo: false, volume: 1 },
-        fx: { id: 'fx', name: 'FX', pattern: '', muted: false, solo: false, volume: 1 },
-    };
-}
-
 function hydrateSonicState(
     rawState: Partial<SonicSessionState> | null | undefined,
     fallbackPlaying = true
@@ -151,7 +142,13 @@ function hydrateSonicState(
     };
 }
 
-export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNNState; receiveSsnn: (settings: unknown) => void }) {
+export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false, restoreRoom }: {
+    readSsnn: () => SSNNState;
+    receiveSsnn: (settings: unknown) => void;
+    playlistPlaying?: boolean;
+    restoreRoom?: (session: SonicSessionState) => void;
+}) {
+    const roomRestored = useRef(false);
     const [state, setState] = useState<StudioRuntimeState | null>(null);
     const [studioProject, setStudioProject] = useState(createStudioProject);
     const [transitionProposal, setTransitionProposal] = useState<{ id: string; intent: DjTransitionIntent } | null>(null);
@@ -313,7 +310,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
 
         socket.on('sonic:state', (newState) => {
             console.log('[SonicSocket] 📡 Received state:', newState);
-            setState(hydrateSonicState({ ...newState, ssnn: undefined }, false));
+            const session = hydrateSonicState({ ...newState, ssnn: undefined }, false);
+            if (!roomRestored.current) {
+                roomRestored.current = true;
+                restoreRoom?.(session);
+            }
+            setState(session);
         });
 
         socket.on('sonic:message', (msg) => {
@@ -333,7 +335,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
                 socketRef.current = null;
             }
         };
-    }, []); // Run once on mount - socket connection is stable
+    }, [restoreRoom]); // The room restore callback is stable for this session.
 
     // Separate    // Effect to handle audio init when connected (but only once)
     // REMOVED: Automatic initialization causes AudioContext to hang if no user gesture.
@@ -350,6 +352,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
     // Effect 2: sync engine when state changes
     useEffect(() => {
         if (!state) return;
+
+        // The Playlist owns the main audio layer until its transport stops.
+        if (playlistPlaying) {
+            lastAppliedRef.current = '';
+            return;
+        }
 
         // Build code for display (but don't trigger re-renders until we need to)
         const displayCode = state.isPlaying ? buildStrudelCode(state) : '// Audio Paused';
@@ -415,7 +423,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
             setPlaybackStatus('error');
         });
         return () => { current = false; };
-    }, [state, isAudioReady, playbackRetry, studioAudition]);
+    }, [playlistPlaying, state, isAudioReady, playbackRetry, studioAudition]);
 
     // Effect 3: analyser loop
     useEffect(() => {

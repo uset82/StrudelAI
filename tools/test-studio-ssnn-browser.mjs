@@ -98,14 +98,18 @@ try {
     const presetSelect = visible('select', `el.getAttribute('aria-label') === 'Factory SSNN preset' ||
         Array.from(el.labels ?? []).some(label => label.textContent.trim().startsWith('Factory SSNN preset'))`);
     const hasAction = (name) => read(`Boolean(${aria(name)})`);
+    const liveStopped = () => read(`Boolean(document.querySelector('[data-studio-main-transport][data-studio-transport-armed="false"]')) &&
+        !document.querySelector('[data-studio-main-transport="playing"]') && !window.__strudelScheduler__?.started`);
     const actionVisible = (locator) => read(`Boolean(${locator})`);
     async function click(locator, description) {
-        const point = await waitFor(description, () => read(`(() => {
+        const point = await waitFor(description, () => read(`(async () => {
             const node = ${locator};
             if (!node || !node.getClientRects().length || node.disabled) return null;
-            node.scrollIntoView({ block: 'center', inline: 'center' });
+            node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const rect = node.getBoundingClientRect();
-            return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            return node.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
         })()`));
         await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
         await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
@@ -113,7 +117,7 @@ try {
     async function sendChat(prompt) {
         await click(aria('Chat command input', 'input'), 'visible chat command input');
         await send('Input.insertText', { text: prompt });
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     }
     async function choosePreset(id) {
@@ -212,6 +216,18 @@ try {
     const discard = visible('button', `/^Discard (?:SSNN|preset)/i.test(el.textContent.trim())`);
     await waitFor('chat draft available for review', () => actionVisible(apply));
     await idle('opening SSNN');
+    const spikeCanvas = 'document.querySelector(".ssnn-monitor canvas")';
+    await waitFor('idle spike matrix has its recessed background', () => read(`Array.from(${spikeCanvas}.getContext('2d').getImageData(0,0,1,1).data).join(',') === '38,49,56,255'`));
+    for (const [width,height] of [[1440,900],[1280,720],[390,844]]) {
+        await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
+        await waitFor('primary SSNN activity canvas at ' + width, () => read(`(() => {
+            const rect = css => document.querySelector(css).getBoundingClientRect();
+            const plot = rect('.ssnn-monitor'), input = rect('.ssnn-controls'), synth = rect('.ssnn-engines');
+            return ${width} < 768 ? plot.top < input.top && plot.top < synth.top
+                : plot.width > input.width && plot.width > synth.width;
+        })()`));
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
     await click(discard, 'discard the chat draft');
     await waitFor('chat draft discarded', async () => !await actionVisible(apply));
     await choosePreset(2);
@@ -274,7 +290,7 @@ try {
         console.log('SSNN pairing passed: opted-in settings only, staged proposal, local Apply, and revocation.');
     }
 
-    assert.ok(await hasAction('Start playback'), 'The Studio transport stays stopped throughout preset review.');
+    assert.ok(await liveStopped(), 'The Studio transport stays stopped throughout preset review.');
     await click(aria('Run SSNN'), 'explicitly start the SSNN');
     const running = await waitFor('native SSNN worker emits real TICK messages', async () => {
         const report = await stats();
@@ -285,7 +301,7 @@ try {
     assert.equal(running.active[0].enabled, true);
     assert.ok(running.neuralRecorders > 0);
     assert.equal(running.mic.length, 0, 'Starting SSNN does not give microphone consent.');
-    assert.ok(await hasAction('Start playback'), 'Run SSNN works without starting the main transport.');
+    assert.ok(await liveStopped(), 'Run SSNN works without starting the main transport.');
 
     await click(aria('Stop SSNN'), 'stop SSNN without stopping the transport');
     await waitFor('worker terminated and its DSP context became idle', async () => {
@@ -293,7 +309,7 @@ try {
         return report.active.length === 0 && report.entries.some(({ terminated, stops }) => terminated && stops > 0)
             && report.neuralContextStates.every(state => state === 'suspended' || state === 'closed');
     });
-    assert.ok(await hasAction('Start playback'), 'Stopping standalone SSNN must leave the main transport stopped.');
+    assert.ok(await liveStopped(), 'Stopping standalone SSNN must leave the main transport stopped.');
     assert.ok(await hasAction('Run SSNN'));
     assert.equal((await stats()).mic.length, 0);
 

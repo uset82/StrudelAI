@@ -7,25 +7,28 @@ import {
     SonicSessionState,
 } from '@/types/sonic';
 
-const CLIP_COLORS = ['#06b6d4', '#8b5cf6', '#f97316', '#10b981', '#f43f5e', '#6366f1', '#eab308', '#14b8a6'];
+/** Persist plain hex in project data. The workspace uses these defaults as role tokens. */
+export const ARRANGEMENT_TRACK_COLORS: Record<InstrumentType, string> = {
+    drums: '#c49377', bass: '#94ae89', melody: '#8eaec3', voice: '#bc9eb4', fx: '#c3b37f',
+};
 
 const SESSION_TRACKS: Array<{ id: InstrumentType; name: string; type: Lane['type']; laneName: string; color: string }> = [
-    { id: 'voice', name: 'Vocals', type: 'voice', laneName: 'Vocals', color: '#22d3ee' },
-    { id: 'drums', name: 'Drums', type: 'drums', laneName: 'Drums', color: '#f59e0b' },
-    { id: 'bass', name: 'Bass', type: 'bass', laneName: 'Bass', color: '#3b82f6' },
-    { id: 'melody', name: 'Melody', type: 'melody', laneName: 'Guitar', color: '#a855f7' },
-    { id: 'fx', name: 'FX', type: 'fx', laneName: 'Reverb', color: '#14b8a6' },
+    { id: 'voice', name: 'Vocals', type: 'voice', laneName: 'Vocals', color: ARRANGEMENT_TRACK_COLORS.voice },
+    { id: 'drums', name: 'Drums', type: 'drums', laneName: 'Drums', color: ARRANGEMENT_TRACK_COLORS.drums },
+    { id: 'bass', name: 'Bass', type: 'bass', laneName: 'Bass', color: ARRANGEMENT_TRACK_COLORS.bass },
+    { id: 'melody', name: 'Melody', type: 'melody', laneName: 'Guitar', color: ARRANGEMENT_TRACK_COLORS.melody },
+    { id: 'fx', name: 'FX', type: 'fx', laneName: 'Reverb', color: ARRANGEMENT_TRACK_COLORS.fx },
 ];
 
 const DAW_TRACK_PRESETS: Array<Omit<Lane, 'id' | 'clips'>> = [
     { name: 'Audio', type: 'audio', synthType: 'audio', volume: 0.9, pan: 0, muted: false, solo: false, color: '#22c55e' },
-    { name: 'Vocals', type: 'voice', synthType: 'sawtooth', volume: 0.82, pan: 0, muted: false, solo: false, color: '#22d3ee' },
-    { name: 'Drums', type: 'drums', synthType: 'square', volume: 0.95, pan: 0, muted: false, solo: false, color: '#f59e0b' },
-    { name: 'Bass', type: 'bass', synthType: 'triangle', volume: 0.88, pan: 0, muted: false, solo: false, color: '#3b82f6' },
-    { name: 'Guitar', type: 'melody', synthType: 'sawtooth', volume: 0.72, pan: 0.08, muted: false, solo: false, color: '#a855f7' },
+    { name: 'Vocals', type: 'voice', synthType: 'sawtooth', volume: 0.82, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.voice },
+    { name: 'Drums', type: 'drums', synthType: 'square', volume: 0.95, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.drums },
+    { name: 'Bass', type: 'bass', synthType: 'triangle', volume: 0.88, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.bass },
+    { name: 'Guitar', type: 'melody', synthType: 'sawtooth', volume: 0.72, pan: 0.08, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.melody },
     { name: 'Piano', type: 'melody', synthType: 'sine', volume: 0.68, pan: -0.08, muted: false, solo: false, color: '#ec4899' },
     { name: 'Other', type: 'synth', synthType: 'sine', volume: 0.65, pan: 0, muted: false, solo: false, color: '#64748b' },
-    { name: 'Reverb', type: 'fx', synthType: 'sine', volume: 0.55, pan: 0, muted: false, solo: false, color: '#14b8a6' },
+    { name: 'Reverb', type: 'fx', synthType: 'sine', volume: 0.55, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.fx },
 ];
 
 /** Start a new lane with the same instrument and mix settings as its DAW preset. */
@@ -35,7 +38,19 @@ export function getArrangementLanePreset(type: Lane['type']) {
 
 function stripExpr(pattern: string): string {
     const trimmed = pattern.trim();
-    return trimmed.startsWith('expr:') ? trimmed.slice(5) : trimmed;
+    return trimmed.startsWith('expr:') ? trimmed.slice(5).trim() : trimmed;
+}
+
+function usableSessionSource(source: string | undefined): string {
+    const pattern = stripExpr(source ?? '');
+    if (!pattern || /^silence\s*;?$/i.test(pattern) || /^[~\s]+$/.test(pattern) ||
+        /^(?:s|sound|note|n)\(\s*(?:m\(\s*)?(['"])[~\s]*\1\s*\)?\s*\)\s*;?$/i.test(pattern)) return '';
+    return pattern;
+}
+
+/** A connected empty room and an all-silent generation cannot replace arranged music. */
+export function hasSessionPatterns(state?: SonicSessionState | null): state is SonicSessionState {
+    return Boolean(state && SESSION_TRACKS.some(({ id }) => usableSessionSource(state.tracks[id]?.pattern)));
 }
 
 function generateId(prefix: string) {
@@ -74,14 +89,14 @@ export function createDefaultArrangement(): ArrangementState {
             pan: 0,
             muted: false,
             solo: false,
-            color: '#22d3ee',
+            color: ARRANGEMENT_TRACK_COLORS.voice,
             clips: [{
                 id: 'clip-vocals-1',
                 name: 'Verse',
                 pattern: 'note(m("c4 ~ e4 ~ g4 ~")).s("sawtooth").vowel("a").decay(0.25).slow(2)',
                 startBar: 0,
                 lengthBars: 8,
-                color: '#06b6d4',
+                color: ARRANGEMENT_TRACK_COLORS.voice,
                 muted: false,
                 gain: 1,
                 phaseInverted: false,
@@ -96,14 +111,14 @@ export function createDefaultArrangement(): ArrangementState {
             pan: 0,
             muted: false,
             solo: false,
-            color: '#f59e0b',
+            color: ARRANGEMENT_TRACK_COLORS.drums,
             clips: [{
                 id: 'clip-drums-1',
                 name: 'Beat',
                 pattern: 'stack(note(m("c2*4")).s("square").decay(0.1).lpf(200), note(m("~ c3 ~ c3")).s("square").hpf(500).decay(0.08), note(m("c5*8")).s("pink").hpf(6000).decay(0.02).gain(0.45))',
                 startBar: 0,
                 lengthBars: 16,
-                color: '#f97316',
+                color: ARRANGEMENT_TRACK_COLORS.drums,
                 muted: false,
                 gain: 1,
                 phaseInverted: false,
@@ -118,14 +133,14 @@ export function createDefaultArrangement(): ArrangementState {
             pan: 0,
             muted: false,
             solo: false,
-            color: '#3b82f6',
+            color: ARRANGEMENT_TRACK_COLORS.bass,
             clips: [{
                 id: 'clip-bass-1',
                 name: 'Sub',
                 pattern: 'note(m("c2 ~ g1 ~ c2 ~")).s("triangle").decay(0.15).sustain(0.2)',
                 startBar: 8,
                 lengthBars: 8,
-                color: '#6366f1',
+                color: ARRANGEMENT_TRACK_COLORS.bass,
                 muted: false,
                 gain: 1,
                 phaseInverted: false,
@@ -140,14 +155,14 @@ export function createDefaultArrangement(): ArrangementState {
             pan: 0.1,
             muted: false,
             solo: false,
-            color: '#a855f7',
+            color: ARRANGEMENT_TRACK_COLORS.melody,
             clips: [{
                 id: 'clip-melody-1',
                 name: 'Keys',
                 pattern: 'note(m("c4 e4 g4 b4")).s("sawtooth").decay(0.2).sustain(0.3).slow(2)',
                 startBar: 4,
                 lengthBars: 8,
-                color: '#8b5cf6',
+                color: ARRANGEMENT_TRACK_COLORS.melody,
                 muted: false,
                 gain: 1,
                 phaseInverted: false,
@@ -162,7 +177,7 @@ export function createDefaultArrangement(): ArrangementState {
             pan: 0,
             muted: false,
             solo: false,
-            color: '#22c55e',
+            color: ARRANGEMENT_TRACK_COLORS.fx,
             clips: [],
         },
     ];
@@ -188,7 +203,7 @@ export function createDefaultArrangement(): ArrangementState {
             id: 'group-main',
             name: 'Session',
             collapsed: false,
-            color: '#22d3ee',
+            color: '#63747b',
             muted: false,
             solo: false,
             volume: 1,
@@ -200,25 +215,25 @@ export function createDefaultArrangement(): ArrangementState {
 export function createArrangementFromSession(
     state: SonicSessionState | null,
     existing?: ArrangementState,
+    intent?: 'explicit-sync',
 ): ArrangementState {
     const base = existing ?? createDefaultArrangement();
-    if (!state) return base;
+    if (!hasSessionPatterns(state) || (existing && intent !== 'explicit-sync')) return base;
 
-    const loopSpan = Math.max(4, base.loopEnd - base.loopStart);
-    const activeTrackNames = new Set(SESSION_TRACKS.filter((track) => Boolean(state.tracks[track.id]?.pattern?.trim())).map((track) => track.laneName));
-    const presets = activeTrackNames.size > 0 ? DAW_TRACK_PRESETS : DAW_TRACK_PRESETS;
+    const startBar = Math.min(Math.max(0, base.loopStart), base.totalBars - 1);
+    const loopSpan = Math.max(1, Math.min(base.totalBars, base.loopEnd) - startBar);
 
-    const lanes: Lane[] = presets.map((preset) => {
+    const lanes: Lane[] = DAW_TRACK_PRESETS.map((preset) => {
         const sessionTrack = SESSION_TRACKS.find((track) => track.laneName === preset.name);
-        const pattern = sessionTrack ? stripExpr(state.tracks[sessionTrack.id]?.pattern ?? '') : '';
+        const pattern = sessionTrack ? usableSessionSource(state.tracks[sessionTrack.id]?.pattern) : '';
         const muted = sessionTrack ? Boolean(state.tracks[sessionTrack.id]?.muted) : preset.muted;
         const clips: Clip[] = pattern
             ? [makeClip(
                 preset.name,
                 pattern,
-                base.loopStart,
+                startBar,
                 loopSpan,
-                CLIP_COLORS[preset.name.length % CLIP_COLORS.length],
+                sessionTrack?.color ?? preset.color,
                 muted,
             )]
             : [];
@@ -246,13 +261,14 @@ export function createArrangementFromSession(
         ...base,
         bpm: state.bpm,
         scale: state.scale,
+        currentBar: 0,
         isPlaying: false,
         markers,
         groups: [{
             id: 'group-main',
             name: 'Session',
             collapsed: false,
-            color: '#22d3ee',
+            color: '#63747b',
             muted: false,
             solo: false,
             volume: 1,
@@ -273,7 +289,7 @@ export function createEmptyDawArrangement(): ArrangementState {
             id: 'group-main',
             name: 'Session',
             collapsed: false,
-            color: '#22d3ee',
+            color: '#63747b',
             muted: false,
             solo: false,
             volume: 1,

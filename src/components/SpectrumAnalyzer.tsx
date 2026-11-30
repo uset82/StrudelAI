@@ -4,6 +4,7 @@ import { analyserBinToDbfs, measurePcmLevel, normalizeSpectrumDb, SILENCE_FLOOR_
 
 interface SpectrumAnalyzerProps {
     analyser: AnalyserNode | null;
+    compact?: boolean;
 }
 
 const MIN_HZ = 20;
@@ -16,7 +17,92 @@ function formatDbfs(level: number) {
     return level === SILENCE_FLOOR_DBFS ? '−∞' : level.toFixed(1);
 }
 
-export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = ({ analyser }) => {
+function TransportScope({ analyser }: Pick<SpectrumAnalyzerProps, 'analyser'>) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('2d');
+        if (!canvas || !ctx) return;
+        const audio = analyser?.context;
+        const samples = new Float32Array(analyser ? Math.min(analyser.fftSize, Math.ceil(analyser.context.sampleRate * 0.012)) : 0);
+        let frame = 0;
+        let lastPaint = -Infinity;
+
+        const paint = () => {
+            const width = canvas.clientWidth;
+            const height = canvas.clientHeight;
+            if (!width || !height) return;
+            const dpr = window.devicePixelRatio || 1;
+            const pixelsX = Math.round(width * dpr);
+            const pixelsY = Math.round(height * dpr);
+            if (canvas.width !== pixelsX || canvas.height !== pixelsY) {
+                canvas.width = pixelsX;
+                canvas.height = pixelsY;
+            }
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = '#263138';
+            ctx.fillRect(0, 0, width, height);
+            ctx.beginPath();
+            const center = height / 2;
+            if (analyser && audio?.state === 'running') {
+                analyser.getFloatTimeDomainData(samples);
+                for (let i = 0; i < width; i++) {
+                    const value = samples[Math.floor(i * samples.length / width)];
+                    const y = center - Math.min(1, Math.max(-1, value)) * (center - 1);
+                    if (i === 0) ctx.moveTo(i, y);
+                    else ctx.lineTo(i, y);
+                }
+            } else {
+                ctx.moveTo(0, center);
+                ctx.lineTo(width, center);
+            }
+            ctx.strokeStyle = '#aee078';
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+        };
+
+        const animate = (time: number) => {
+            if (time - lastPaint >= 1000 / 30) {
+                paint();
+                lastPaint = time;
+            }
+            frame = requestAnimationFrame(animate);
+        };
+        const refresh = () => {
+            cancelAnimationFrame(frame);
+            paint();
+            if (!document.hidden && canvas.clientWidth && audio?.state === 'running') {
+                frame = requestAnimationFrame(animate);
+            }
+        };
+        const resize = new ResizeObserver(refresh);
+        resize.observe(canvas, {
+            box: 'devicePixelContentBoxSize' in ResizeObserverEntry.prototype ? 'device-pixel-content-box' : 'content-box',
+        });
+        window.addEventListener('resize', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        audio?.addEventListener('statechange', refresh);
+        refresh();
+        return () => {
+            cancelAnimationFrame(frame);
+            resize.disconnect();
+            window.removeEventListener('resize', refresh);
+            document.removeEventListener('visibilitychange', refresh);
+            audio?.removeEventListener('statechange', refresh);
+        };
+    }, [analyser]);
+
+    return <canvas ref={canvasRef} width={120} height={28}
+        className="wb-transport-scope" style={{ width: 120, height: 28 }}
+        role="img" aria-label="Master output waveform" />;
+}
+
+export function SpectrumAnalyzer({ analyser, compact = false }: SpectrumAnalyzerProps) {
+    return compact ? <TransportScope analyser={analyser} /> : <FullSpectrumAnalyzer analyser={analyser} />;
+}
+
+const FullSpectrumAnalyzer: React.FC<Pick<SpectrumAnalyzerProps, 'analyser'>> = ({ analyser }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [peakHold, setPeakHold] = useState(true);
 

@@ -17,11 +17,11 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   viewportFit: "cover",
-  themeColor: "#090b10",
+  themeColor: "#273239",
 };
 
 export const metadata: Metadata = {
-  title: "Strudel AI — Algorithmic Music & Neural Production Studio",
+  title: "StrudelAI | Music workstation",
   description: "AI-assisted live coding, generative neural synthesis, and Strudel music workstation.",
   icons: {
     icon: "/logo.svg",
@@ -31,7 +31,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Strudel AI",
+    title: "StrudelAI",
   },
 };
 

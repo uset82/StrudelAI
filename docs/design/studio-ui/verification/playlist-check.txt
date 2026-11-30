@@ -1,0 +1,25 @@
+Local Edge browser verification, 2026-11-30
+1280 x 720 and 390 x 844
+
+PASS Five starter lanes, four clip previews queried from Strudel at 1280 x 720
+PASS A single Play gesture starts the audio engine and advances the bar/beat display
+PASS Running Strudel scheduler contains events in the starter arrangement
+PASS A Web Audio analyser measured nonzero PCM at the running starter master output (peak 0.5109)
+PASS Stop returns the Playlist to bar 1, beat 1
+PASS Clip selection updates the selected region
+PASS Loop control toggles the visible loop range
+PASS Keyboard resize changes the clip end by one bar
+PASS Keyboard move advances the clip by one bar
+PASS Pointer dragging moves the clip one aligned bar
+PASS Dragging the right edge resizes a clip by one bar
+PASS Double-click adds a real clip and the clip menu duplicates it into free space
+PASS Mute and solo are independent lane switches
+PASS Add marker inserts a fourth timeline marker at the cursor
+PASS Playlist mixer fader reaches silence and updates its decibel readout
+PASS Sync session explicitly replaces Playlist lanes from the live session
+PASS 390 px timeline scrolls horizontally with pinned lane headers
+PASS 390 px phone layout keeps timeline overflow inside the workspace
+PASS All visible mobile Playlist toolbar and lane switches have at least 44 x 44 CSS px hit areas
+PASS Browser emitted no uncaught exceptions during the Playlist checks
+
+Arrangement command tests: 10 passed.

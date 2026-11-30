@@ -1,5 +1,7 @@
 'use client';
 
+import './instruments.css';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InstrumentType, SonicSessionState } from '@/types/sonic';
 import {
@@ -213,6 +215,82 @@ function miniPattern(g: TrackGenome) {
     return g.notes.length > 56 ? `${g.notes.slice(0, 56)}...` : g.notes;
 }
 
+const mapCenter = 100;
+const growthStart = 27;
+const growthTravel = 40;
+
+function branchPoint(index: number, distance: number) {
+    const angle = index * Math.PI / 6 - Math.PI / 2;
+    return { x: mapCenter + Math.cos(angle) * distance, y: mapCenter + Math.sin(angle) * distance };
+}
+
+function BranchMap({ branches, growth, selected, onSelect, onGrowth, onSeed }: {
+    branches: TrackGenome[];
+    growth: number[];
+    selected: number;
+    onSelect: (index: number) => void;
+    onGrowth: (index: number, value: number) => void;
+    onSeed: () => void;
+}) {
+    const [drag, setDrag] = useState<{ index: number; growth: number } | null>(null);
+    const position = (event: React.PointerEvent<SVGSVGElement>, lockedIndex?: number) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * 200 / rect.width - mapCenter;
+        const y = (event.clientY - rect.top) * 200 / rect.height - mapCenter;
+        const index = lockedIndex ?? (Math.round((Math.atan2(y, x) + Math.PI / 2) / (Math.PI / 6)) + 12) % 12;
+        const axis = index * Math.PI / 6 - Math.PI / 2;
+        const radius = x * Math.cos(axis) + y * Math.sin(axis);
+        return { index, growth: Math.round(clamp((radius - growthStart) / growthTravel, 0, 1) * 100) / 100 };
+    };
+    return <div className="garden-map" role="group" aria-label="Seed and branches">
+        <svg viewBox="0 0 200 200" className="garden-spokes" aria-hidden="true"
+            onPointerDown={event => {
+                if (!event.isPrimary || event.button !== 0) return;
+                const next = position(event);
+                event.currentTarget.setPointerCapture(event.pointerId);
+                onSelect(next.index);
+                setDrag(next);
+            }}
+            onPointerMove={event => { if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) setDrag(position(event, drag.index)); }}
+            onPointerUp={event => {
+                if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                const next = position(event, drag.index);
+                if (next.growth !== growth[next.index]) onGrowth(next.index, next.growth);
+                setDrag(null);
+            }}
+            onLostPointerCapture={() => setDrag(null)}>
+            {[growthStart, growthStart + growthTravel / 2, growthStart + growthTravel, 84].map(radius =>
+                <circle className="garden-guide" key={radius} cx={mapCenter} cy={mapCenter} r={radius}/>)}
+            {branches.map((branch, index) => {
+                const tip = branchPoint(index, growthStart + growthTravel * (drag?.index === index ? drag.growth : growth[index]));
+                const root = branchPoint(index, 16);
+                const end = branchPoint(index, 84);
+                return <g key={NOTE_RING[index]} data-selected={index === selected}>
+                    <line className="garden-axis" x1={root.x} y1={root.y} x2={end.x} y2={end.y}/>
+                    <line className="garden-growth" x1={root.x} y1={root.y} x2={tip.x} y2={tip.y}/>
+                    <circle className="garden-tip" cx={tip.x} cy={tip.y} r={index === selected ? 2.7 : 2}/>
+                    <title>{NOTE_RING[index]} · {branch.synth}</title>
+                </g>;
+            })}
+        </svg>
+        <button type="button" className="garden-map-seed" onClick={onSeed} aria-label="Edit parent seed DNA" title="Edit parent seed DNA"><Sprout/><span>Seed</span></button>
+        {branches.map((branch, index) => {
+            const {x, y} = branchPoint(index, 84);
+            const note = NOTE_RING[index];
+            return <button key={note} type="button" className="garden-note" data-branch={index} style={{ left: x / 2 + '%', top: y / 2 + '%' }}
+                aria-label={note + ' branch'} aria-pressed={selected === index} title={note + ' · ' + branch.synth}
+                onClick={() => onSelect(index)}
+                onKeyDown={event => {
+                    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+                    event.preventDefault();
+                    const next = (index + (event.key === 'ArrowRight' ? 1 : 11)) % 12;
+                    onSelect(next);
+                    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[data-branch="' + next + '"]')?.focus();
+                }}>{note}</button>;
+        })}
+    </div>;
+}
+
 export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGardenProps) {
     const initialGarden = useMemo(() => {
         const seeded = randomGenome('voice', 'wild');
@@ -226,7 +304,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         };
     }, []);
 
-    const [page, setPage] = useState<GardenPage>('patches');
+    const [page, setPage] = useState<GardenPage>('grow');
     const [activeTrack, setActiveTrack] = useState<InstrumentType>('voice');
     const [depth, setDepth] = useState<MutationDepth>('wild');
     const [parent, setParent] = useState<TrackGenome>(initialGarden.seeded);
@@ -237,6 +315,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const [growthAll, setGrowthAll] = useState(initialGarden.growthAll);
     const [selectedBranch, setSelectedBranch] = useState(0);
     const [favorites, setFavorites] = useState<TrackGenome[]>(() => loadFavorites());
+    const [library, setLibrary] = useState<'variants' | 'favorites'>('variants');
     const [breedPick, setBreedPick] = useState<TrackGenome | null>(null);
     const [sweepActive, setSweepActive] = useState(false);
     const [sweepProgress, setSweepProgress] = useState(0);
@@ -465,6 +544,8 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const activePatternPreview = currentTrackPattern.replace(/^expr:/, '');
     const activeFx = useMemo(() => parent.fx ?? defaultFx(parent.trackId), [parent.fx, parent.trackId]);
     const meters = useMemo(() => featureMeters(genopatchFeatures), [genopatchFeatures]);
+    const libraryGenomes = library === 'variants' ? forest : favorites;
+    const librarySelection = libraryGenomes.find(genome => genome.id === selectedForestId) ?? libraryGenomes[0];
 
     const toggleFx = useCallback((tag: GenomeFx) => {
         const next = activeFx.includes(tag)
@@ -474,7 +555,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     }, [activeFx, updateParent]);
 
     return (
-        <div className="h-full min-h-0 w-full overflow-hidden bg-[#0b0e12] text-slate-100">
+        <div className="instrument garden-instrument h-full min-h-0 w-full overflow-hidden">
             <div className="flex h-full min-h-0 flex-col">
                 <header className="shrink-0 border-b border-white/10 bg-[#10151c] px-4 py-3 max-sm:px-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -542,223 +623,71 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                 <main className="min-h-0 flex-1 overflow-hidden p-3">
                     {page === 'patches' && <div className="studio-scrollbar h-full overflow-y-auto rounded-lg border border-white/10 bg-[#0e1218]">{patches}</div>}
                     {page === 'grow' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 gap-3 overflow-y-auto md:grid-cols-[minmax(290px,0.82fr)_minmax(340px,1.18fr)] md:overflow-hidden">
-                            <section className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0d1218] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] md:min-h-0">
-                                <div className="mb-3 flex items-center justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">Seed bulb</div>
-                                        <h4 className="truncate text-sm font-semibold text-white">
-                                            {TRACK_LABELS[activeTrack]} / {parentSummary.vibe} {parentSummary.synth}
-                                        </h4>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={newSeed}
-                                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 text-xs font-semibold text-slate-300 transition-colors hover:border-cyan-300/40 hover:text-cyan-100"
-                                    >
-                                        <Shuffle className="h-3.5 w-3.5" />
-                                        New Seed
-                                    </button>
+                        <div className="garden-grow studio-scrollbar">
+                            <section className="garden-seed" aria-label="Branch editor">
+                                <header className="garden-section-header">
+                                    <div><small>Parent seed</small><h4>{TRACK_LABELS[activeTrack]} / {parentSummary.vibe} {parentSummary.synth}</h4></div>
+                                    <button type="button" onClick={newSeed}><Shuffle size={14}/>New Seed</button>
+                                </header>
+                                <div className="garden-map-well">
+                                    <BranchMap branches={bulbBranches} growth={bulbGrowth} selected={selectedBranch}
+                                        onSelect={selectBranch} onGrowth={setBranchGrowth} onSeed={() => setPage('dna')}/>
                                 </div>
-
-                                <div className="flex min-h-0 flex-1 items-center justify-center">
-                                    <div className="relative aspect-square w-full max-w-[390px] rounded-full border border-cyan-300/10 bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.15),transparent_18%),radial-gradient(circle_at_center,rgba(0,0,0,0.45),rgba(2,6,23,0.94)_68%)] shadow-[inset_0_0_80px_rgba(0,0,0,0.7),0_24px_50px_rgba(0,0,0,0.32)]">
-                                        <div className="absolute inset-[10%] rounded-full border border-white/8" />
-                                        <div className="absolute inset-[26%] rounded-full border border-white/6" />
-                                        <button
-                                            type="button"
-                                            onClick={() => selectGenome(parent, activeTrack)}
-                                            className="absolute left-1/2 top-1/2 z-10 flex h-18 w-18 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border border-cyan-300/55 bg-cyan-300/12 text-cyan-100 shadow-[0_0_34px_rgba(34,211,238,0.3)] transition-transform hover:scale-105 max-sm:h-16 max-sm:w-16"
-                                        >
-                                            <Sprout className="h-5 w-5" />
-                                            <span className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em]">Seed</span>
-                                        </button>
-
-                                        {bulbBranches.map((g, idx) => {
-                                            const angle = (idx / NOTE_RING.length) * Math.PI * 2 - Math.PI / 2;
-                                            const radius = 42;
-                                            const x = 50 + radius * Math.cos(angle);
-                                            const y = 50 + radius * Math.sin(angle);
-                                            const summary = summarizeGenome(g);
-                                            const picked = idx === selectedBranch;
-                                            const growth = bulbGrowth[idx] ?? 0;
-                                            return (
-                                                <button
-                                                    key={`${g.id}-${idx}`}
-                                                    type="button"
-                                                    onClick={() => selectBranch(idx)}
-                                                    className={`absolute flex h-13 w-13 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border text-center transition-all max-sm:h-11 max-sm:w-11 ${picked
-                                                        ? 'border-fuchsia-300 bg-fuchsia-300/16 text-fuchsia-50 shadow-[0_0_28px_rgba(217,70,239,0.42)]'
-                                                        : 'border-white/12 bg-black/55 text-slate-400 hover:border-cyan-300/50 hover:text-cyan-100'
-                                                        }`}
-                                                    style={{ left: `${x}%`, top: `${y}%` }}
-                                                    title={`${NOTE_RING[idx]} ${summary.vibe} ${summary.synth}`}
-                                                >
-                                                    <span className="text-[11px] font-semibold">{NOTE_RING[idx]}</span>
-                                                    <span className="max-w-[44px] truncate text-[9px] opacity-70">{summary.vibe}</span>
-                                                    <span
-                                                        className="absolute -bottom-1 h-1 rounded-full bg-fuchsia-300/70"
-                                                        style={{ width: `${Math.max(10, growth * 36)}px` }}
-                                                    />
-                                                </button>
-                                            );
-                                        })}
+                                <div className="garden-selected">
+                                    <div><small>Selected branch</small><h4>{NOTE_RING[selectedBranch]} / {selectedSummary.vibe} {selectedSummary.synth}</h4><code>{selectedGenome.notes}</code></div>
+                                    <div className="garden-actions">
+                                        <button type="button" onClick={replantSelectedBranch}>Replant</button>
+                                        <button type="button" className="garden-apply" onClick={() => {
+                                            applyGenome(activeTrack, selectedGenome);
+                                            showStatus(`${NOTE_RING[selectedBranch]} branch applied`);
+                                        }}>Apply branch</button>
                                     </div>
                                 </div>
+                                <label className="garden-growth-slider">
+                                    <span>Branch growth</span>
+                                    <input type="range" min={0} max={1} step={0.01} value={selectedGrowth} aria-label="Branch growth"
+                                        onChange={event => setBranchGrowth(selectedBranch, event.currentTarget.valueAsNumber)}/>
+                                    <output>{selectedGrowth.toFixed(2)}</output>
+                                </label>
                             </section>
-
-                            <section className="flex min-h-[520px] flex-col gap-3 overflow-hidden md:min-h-0">
-                                <div className="shrink-0 rounded-lg border border-white/10 bg-[#0d1218] p-3">
-                                    <div className="grid gap-3 lg:grid-cols-[1fr_auto]">
-                                        <div className="min-w-0">
-                                            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-fuchsia-300">Selected branch</div>
-                                            <h4 className="mt-1 truncate text-lg font-semibold text-white">
-                                                {NOTE_RING[selectedBranch]} / {selectedSummary.vibe} {selectedSummary.synth}
-                                            </h4>
-                                            <p className="mt-1 truncate font-mono text-xs text-cyan-500">{selectedGenome.notes}</p>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => { applyGenome(activeTrack, selectedGenome); showStatus(`${NOTE_RING[selectedBranch]} branch applied`); }}
-                                                className="h-9 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
-                                            >
-                                                Apply branch
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={replantSelectedBranch}
-                                                className="h-9 rounded-md border border-fuchsia-300/30 bg-fuchsia-300/10 px-3 text-xs font-semibold text-fuchsia-100 transition-colors hover:border-fuchsia-200/50"
-                                            >
-                                                Replant
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr]">
-                                        <label className="rounded-md border border-white/8 bg-black/25 p-3">
-                                            <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                                                Branch growth
-                                                <span className="font-mono text-fuchsia-200">{selectedGrowth.toFixed(2)}</span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min={0}
-                                                max={1}
-                                                step={0.01}
-                                                value={selectedGrowth}
-                                                onChange={(e) => setBranchGrowth(selectedBranch, parseFloat(e.currentTarget.value))}
-                                                className="studio-range w-full accent-fuchsia-300"
-                                            />
-                                        </label>
-
-                                        <div className="rounded-md border border-white/8 bg-black/25 p-3">
-                                            <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">Mutation depth</div>
-                                            <div className="grid grid-cols-3 gap-1.5">
-                                                {(Object.keys(DEPTH_META) as MutationDepth[]).map(d => (
-                                                    <button
-                                                        key={d}
-                                                        type="button"
-                                                        onClick={() => changeDepth(d)}
-                                                        title={DEPTH_META[d].description}
-                                                        className={`flex h-8 items-center justify-center gap-1 rounded-md border text-xs font-semibold transition-colors ${depth === d
-                                                            ? DEPTH_META[d].accent
-                                                            : 'border-white/10 bg-white/[0.03] text-slate-500 hover:text-slate-200'
-                                                            }`}
-                                                    >
-                                                        {DEPTH_META[d].icon}
-                                                        {DEPTH_META[d].label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    </div>
+                            <aside className="garden-library" aria-label="Mutation library">
+                                <header className="garden-section-header"><div><small>Mutation library</small><h4>{TRACK_LABELS[activeTrack]} patches</h4></div>
+                                    <button type="button" onClick={() => { setLibrary('variants'); growForestAction(parent, depth); }}><Shuffle size={14}/>Grow Forest</button>
+                                </header>
+                                <div className="garden-depth" role="group" aria-label="Mutation depth">
+                                    {(Object.keys(DEPTH_META) as MutationDepth[]).map(d => <button key={d} type="button" aria-pressed={depth === d}
+                                        onClick={() => { setLibrary('variants'); changeDepth(d); }} title={DEPTH_META[d].description}>{DEPTH_META[d].label}</button>)}
                                 </div>
-
-                                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0d1218] p-3">
-                                    <div className="mb-3 flex items-center justify-between gap-3">
-                                        <div>
-                                            <h4 className="text-sm font-semibold text-white">Mutation Forest</h4>
-                                            <p className="text-xs text-slate-500">{forest.length} variants / {DEPTH_META[depth].label.toLowerCase()} depth</p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => growForestAction(parent, depth)}
-                                            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 text-xs font-semibold text-slate-300 transition-colors hover:border-cyan-300/35 hover:text-cyan-100"
-                                        >
-                                            <Zap className="h-3.5 w-3.5" />
-                                            Grow Forest
-                                        </button>
-                                    </div>
-
-                                    <div className="studio-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-                                        <div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">
-                                            {forest.map((g, idx) => {
-                                                const summary = summarizeGenome(g);
-                                                const fav = isFavorite(g);
-                                                const picked = selectedForestId === g.id;
-                                                const breedSelected = breedPick?.id === g.id;
-                                                return (
-                                                    <div
-                                                        key={g.id}
-                                                        className={`group rounded-lg border bg-black/24 p-2.5 transition-colors ${picked
-                                                            ? 'border-cyan-300/60 bg-cyan-300/10'
-                                                            : breedSelected
-                                                                ? 'border-fuchsia-300/60 bg-fuchsia-300/12'
-                                                                : 'border-white/10 hover:border-cyan-300/35 hover:bg-cyan-300/6'
-                                                            }`}
-                                                    >
-                                                        <div className="mb-2 flex items-center justify-between gap-2">
-                                                            <span className="font-mono text-[10px] text-slate-600">#{idx + 1}</span>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleFavorite(g)}
-                                                                className={`rounded p-1 transition-colors ${fav ? 'text-amber-300' : 'text-slate-600 hover:text-amber-200'}`}
-                                                                title={fav ? 'Saved' : 'Save'}
-                                                            >
-                                                                <Star className="h-3.5 w-3.5" />
-                                                            </button>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => selectForestVariant(g)}
-                                                            className="block w-full text-left"
-                                                        >
-                                                            <div className="truncate text-sm font-semibold text-white">{summary.vibe} {summary.synth}</div>
-                                                            <div className="mt-1 truncate font-mono text-[11px] text-cyan-500">{miniPattern(g)}</div>
-                                                            <div className="mt-2 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
-                                                                <span>density {summary.density}</span>
-                                                                <span>room {summary.room}</span>
-                                                            </div>
-                                                        </button>
-                                                        <div className="mt-2 grid grid-cols-3 gap-1.5">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleBreed(g)}
-                                                                className="rounded-md border border-fuchsia-300/25 bg-fuchsia-300/8 py-1.5 text-[11px] font-semibold text-fuchsia-200 transition-colors hover:border-fuchsia-200/50"
-                                                            >
-                                                                {breedPick ? 'Breed' : 'Mark'}
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => selectGenome(g, activeTrack)}
-                                                                className="rounded-md border border-white/10 bg-white/[0.03] py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-cyan-300/35 hover:text-cyan-100"
-                                                            >
-                                                                Plant
-                                                            </button>
-                                                            <button type="button" onClick={() => {
-                                                                selectForestVariant(g);
-                                                                applyGenome(activeTrack, g);
-                                                                showStatus('Forest variant applied');
-                                                            }} className="rounded-md border border-cyan-300/30 bg-cyan-300/10 py-1.5 text-[11px] font-semibold text-cyan-100 hover:border-cyan-200/50" title="Apply this variant to the active track">Apply</button>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    </div>
+                                <div className="garden-library-tabs" role="group" aria-label="Patch collection">
+                                    <button type="button" aria-pressed={library === 'variants'} onClick={() => setLibrary('variants')}>Variants <span>{forest.length}</span></button>
+                                    <button type="button" aria-pressed={library === 'favorites'} onClick={() => setLibrary('favorites')}>Favorites <span>{favorites.length}</span></button>
                                 </div>
-                            </section>
+                                <div className="garden-library-list studio-scrollbar">
+                                    {libraryGenomes.map((g, index) => {
+                                        const info = summarizeGenome(g);
+                                        return <div className="garden-patch-row" key={g.id} data-selected={librarySelection?.id === g.id}>
+                                            <button className="garden-patch-select" type="button" onClick={() => selectForestVariant(g)} aria-pressed={librarySelection?.id === g.id}>
+                                                <span>{String(index + 1).padStart(2, '0')}</span><strong>{info.vibe} {info.synth}</strong>
+                                                <code>{miniPattern(g)}</code>
+                                            </button>
+                                            <button type="button" className="garden-star" aria-label={`${isFavorite(g) ? 'Remove' : 'Save'} favorite ${index + 1}`}
+                                                aria-pressed={isFavorite(g)} onClick={() => toggleFavorite(g)}><Star size={15}/></button>
+                                        </div>;
+                                    })}
+                                    {libraryGenomes.length === 0 && <p className="garden-empty">Star a variant to save it here.</p>}
+                                </div>
+                                {librarySelection && <div className="garden-library-footer">
+                                    <div><small>Selected patch</small><h4>{summarizeGenome(librarySelection).vibe} {librarySelection.synth}</h4></div>
+                                    <div className="garden-actions">
+                                        <button type="button" aria-pressed={breedPick?.id === librarySelection.id} onClick={() => handleBreed(librarySelection)}>{breedPick ? 'Breed' : 'Mark'}</button>
+                                        <button type="button" onClick={() => selectGenome(librarySelection, activeTrack)}>Plant</button>
+                                        <button type="button" className="garden-apply" onClick={() => {
+                                            applyGenome(activeTrack, librarySelection);
+                                            showStatus('Selected patch applied');
+                                        }}>Apply patch</button>
+                                    </div>
+                                </div>}
+                            </aside>
                         </div>
                     )}
 

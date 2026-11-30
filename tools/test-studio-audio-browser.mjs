@@ -16,10 +16,11 @@ const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
 const joinedDj = process.argv[3] === '--joined-dj';
 const multiPatch = process.argv[3] === '--multi-patch';
 const viewLinks = process.argv[3] === '--view-links';
+const channelMixer = process.argv[3] === '--channel-mixer';
 const localTransportQa = process.env.AETHER_QA_PERFORM === 'local';
 const performQa = process.env.AETHER_QA_PERFORM === '1' || localTransportQa;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
-assert.ok([performQa, joinedTransport, joinedDj, multiPatch, viewLinks].filter(Boolean).length <= 1, 'Run each isolated scenario in a fresh browser.');
+assert.ok([performQa, joinedTransport, joinedDj, multiPatch, viewLinks, channelMixer].filter(Boolean).length <= 1, 'Run each isolated scenario in a fresh browser.');
 // No override means the browser and the IDE must use Studio's own Next.js route.
 const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
@@ -35,7 +36,7 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const networkIsolated = Boolean(joinedTransport || performQa || joinedDj || multiPatch || viewLinks);
+const networkIsolated = Boolean(joinedTransport || performQa || joinedDj || multiPatch || viewLinks || channelMixer);
 const output = networkIsolated ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
@@ -178,7 +179,7 @@ try {
         }, 'button');
         signal?.throwIfAborted();
         if (point.keyboard) {
-            await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             return;
         }
@@ -221,12 +222,26 @@ try {
     if (viewChecks) await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${viewChecks.observeViewActivity.toString()})()` });
     await send('Page.navigate', { url: app.href });
     const input = 'document.querySelector(\'input[placeholder^="e.g."]\')';
-    const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
+    const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.getClientRects().length && button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
+    // The hosted transport fixtures work on individual rack tracks when they open Code.
+    async function clickInRackWorkflow(locator, signal) {
+        const opensCode = await evaluate(`(${locator})?.matches('nav[aria-label="Studio workspaces"] button[aria-label="Code"]') === true`);
+        await click(locator, signal);
+        if (opensCode) {
+            await click(button('Channel rack'), signal);
+            if (performQa && await evaluate(`document.querySelector('.wb-transport').dataset.transportMode !== 'PAT'`)) {
+                await click(button('PAT'), signal);
+            }
+        }
+    }
     if (!viewChecks) await waitFor(() => evaluate(`Boolean(${input})`), 'studio prompt', 90000);
     if (viewChecks) {
         await viewChecks.checkViewLinks({ app, evaluate, click, send, waitFor });
         assert.equal(viewModelRequests, 0, 'Workspace navigation must not even attempt to invoke a provider.');
         console.log('Chromium view links: seven workspaces, same room, history and chat; navigation remained silent. Voice audition started only after an explicit click.');
+    } else if (channelMixer) {
+        const { checkChannelMixer } = await import('./test-studio-channel-mixer-browser.mjs');
+        await checkChannelMixer({ evaluate, click, send, waitFor, evidenceDirectory: process.argv[4] });
     } else if (multiPatch) {
         const { checkMultiPatch } = await import('./test-studio-multi-patch-browser.mjs');
         await checkMultiPatch({ app, output, evaluate, click, send, waitFor });
@@ -241,7 +256,7 @@ try {
                 await click(selector, AbortSignal.timeout(5000));
                 assert.equal(await evaluate(`(${selector}).value`), '');
                 await send('Input.insertText', { text });
-                await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
                 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
                 await waitFor(() => evaluate(`(${selector}).value === ''`), 'local DJ chat acknowledgment', 5000);
             },
@@ -259,7 +274,7 @@ try {
             clientsCheckout: process.env.AETHER_QA_JOINED_CLIENTS_CHECKOUT,
             verifyApplied: process.env.AETHER_QA_ASSERT_HOSTED_APPLIED === '1',
             driver: {
-                read: evaluate, click,
+                read: evaluate, click: clickInRackWorkflow,
                 insertDraftText: async (text, signal) => {
                     signal.throwIfAborted();
                     await send('Input.dispatchKeyEvent', {
@@ -285,7 +300,7 @@ try {
             localOnly: localTransportQa,
             driver: {
                 read: evaluate,
-                click,
+                click: clickInRackWorkflow,
                 insertText: async (text, signal) => {
                     signal.throwIfAborted();
                     await send('Input.dispatchKeyEvent', {
@@ -308,6 +323,7 @@ try {
         if (!localTransportQa) assert.ok(['start', 'sync', 'revoke'].every(action => ownerRequests.has(action)), 'Chromium must use the same-origin pairing route.');
         console.log(JSON.stringify(report));
     } else {
+    await click(button('Hub'));
     await click(button('initialize audio'));
     await waitFor(() => evaluate('Boolean(window.aetherAudioQA && window.__strudelScheduler__)'), 'audio graph', 45000);
     await evaluate(`(() => {
@@ -445,7 +461,8 @@ try {
             assert.equal(applied.tracks[role], before.tracks[role], `apply preserved ${role} source byte-for-byte`);
         }
         await click(panelAction('Undo'));
-        await click(panelAction('bass'));
+        await click(`${codePanel}.querySelector('[aria-label="Select Bass source"]')`);
+        await click(panelAction('Edit Bass source'));
         assert.equal(await evaluate(`${codeDraft}.value`), source, 'undo restored the previous bass document');
         await click(action('code', 'Discard'));
         const { snapshot, path: snapshotPath } = await exportSnapshot('undone-bass-edit');

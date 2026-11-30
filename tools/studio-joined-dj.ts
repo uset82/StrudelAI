@@ -64,7 +64,7 @@ export async function runJoinedDjHttp(appOrigin: string, driver: Driver) {
     assert.match(appOrigin, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
     const gate = AbortSignal.timeout(125_000), panel = 'document.querySelector("[data-studio-pairing-panel]")';
     const button = (name: string) => `Array.from(document.querySelectorAll("button")).find(e => e.getClientRects().length && !e.disabled && e.textContent.trim() === ${JSON.stringify(name)})`;
-    const nav = (name: string) => `Array.from(document.querySelectorAll('header nav button')).find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
+    const nav = (name: string) => `Array.from(document.querySelectorAll('nav[aria-label="Studio workspaces"] button')).find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
     const click = (locator: string) => driver.click(`location.origin === ${JSON.stringify(appOrigin)} ? (${locator}) : null`, gate);
     let sessionId = '', bearer = '';
     async function call(path: string, body?: object) {
@@ -138,7 +138,7 @@ export async function runJoinedDjMcp(appOrigin: string, driver: Driver, mode: 's
     const gate = AbortSignal.timeout(125_000), panel = 'document.querySelector("[data-studio-pairing-panel]")';
     const panelSummary = 'document.querySelector("[data-studio-pairing-panel] > summary")';
     const button = (name: string) => `Array.from(document.querySelectorAll("button")).find(e => e.getClientRects().length && !e.disabled && e.textContent.trim() === ${JSON.stringify(name)})`;
-    const nav = (name: string) => `Array.from(document.querySelectorAll('header nav button')).find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
+    const nav = (name: string) => `Array.from(document.querySelectorAll('nav[aria-label="Studio workspaces"] button')).find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
     const click = (locator: string) => driver.click(`location.origin === ${JSON.stringify(appOrigin)} ? (${locator}) : null`, gate);
 
     await click(nav('Code')); await click(panelSummary);

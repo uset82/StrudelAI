@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode } from '@/lib/strudel/engine';
+import styles from './StudioChannels.module.css';
 
 interface StrudelCodeViewProps {
     code?: string;
@@ -56,8 +57,7 @@ function resolveApiUrl(path: string) {
     }
 }
 
-export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: StrudelCodeViewProps) {
-    console.log('[StrudelCodeView] Rendering with:', { code: code?.slice(0, 50), isConnected });
+export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewProps) {
     const [editableCode, setEditableCode] = useState(() => formatStrudelDisplayCode(code || ''));
     const [runError, setRunError] = useState<string | null>(null);
     const [isUserEditing, setIsUserEditing] = useState(false);
@@ -71,6 +71,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
     const userEditTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const completionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const autoRunTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const allowTabExit = useRef(false);
 
     // Sync code prop when an external update arrives (e.g. AI generation or preset loading)
     useEffect(() => {
@@ -259,60 +260,60 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
     }, [code, editableCode, handleCodeChange]);
 
     return (
-        <div className="relative flex h-full min-h-0 min-w-0 flex-col font-mono text-[13px] text-[#e6edf3] max-sm:text-base">
+        <div className={`${styles.editor} relative flex h-full min-h-0 min-w-0 flex-col font-mono text-[13px] max-sm:text-base`}>
             {runError && (
-                <div className="mb-3 flex items-center justify-between rounded-md border border-rose-400/20 bg-rose-400/10 px-3 py-2">
-                    <div className="text-xs font-medium text-rose-200">{runError}</div>
+                <div role="alert" className={styles.editorErrorBar}>
+                    <div>{runError}</div>
                     <button
+                        type="button"
                         onClick={autoFix}
-                        className="rounded-md bg-rose-200 px-3 py-1 text-xs font-semibold text-rose-950 transition-colors hover:bg-white"
+                        className={styles.editorErrorBtn}
                     >
                         Auto-Fix
                     </button>
                 </div>
             )}
 
-            <div className="strudel-code-shell relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-white/[0.08] bg-[#0d0f12] shadow-[inset_0_1px_0_rgba(255,255,255,0.035)]">
-                <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#121417] px-3">
-                    <span className="text-xs text-[#8a94a6]">javascript</span>
-                    <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#4b5563]">
-                        <label className="flex items-center gap-1 text-slate-400">
+            <div className={`${styles.editorSurface} strudel-code-shell relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-sm border`}>
+                <div className={styles.editorToolbar}>
+                    <strong>Full mix</strong>
+                    <div>
+                        <label>
                             <input type="checkbox" checked={liveCoding} onChange={(event) => {
                                 if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
                                 setLiveCoding(event.target.checked);
                             }} />
                             Live typing
                         </label>
-                        <button type="button" className="rounded border border-cyan-300/30 px-1.5 py-0.5 text-cyan-100" onClick={() => void runManual(editableCode)}>Run mix</button>
+                        <button type="button" className={styles.runMix} title="Run mix (Ctrl+Enter or ⌘+Enter)" onClick={() => void runManual(editableCode)}>Run mix</button>
                         {isLoadingCompletion && (
                             <>
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-lime-300" />
+                                <span className={styles.editorSuggestDot} />
                                 <span>Suggesting</span>
                             </>
                         )}
                         <button
                             type="button"
                             onClick={replaceWorkspaceCode}
-                            className="rounded border border-cyan-300/20 bg-cyan-300/10 px-1.5 py-0.5 text-[9px] text-cyan-100 transition-colors hover:bg-cyan-300/15"
+                            aria-label="Replace workspace code"
                             title="Replace the editable workspace with the latest generated code"
                         >
-                            Replace Workspace Code
+                            Format source
                         </button>
                         <button
                             type="button"
                             onClick={pasteCodeFromClipboard}
-                            className="rounded border border-cyan-400/30 bg-cyan-400/10 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-400/20 hover:text-cyan-100"
                             title="Paste code from clipboard"
                         >
-                            {pasteFeedback ? pasteFeedback : <span>Paste Code</span>}
+                            {pasteFeedback || 'Paste'}
                         </button>
                         <button
                             type="button"
                             onClick={copyCodeToClipboard}
-                            className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] text-slate-400 transition-colors hover:bg-white/10 hover:text-slate-200"
+                            aria-label="Copy code"
                             title="Copy Code"
                         >
-                            {copyFeedback ? copyFeedback : <span>Copy Code</span>}
+                            {copyFeedback || 'Copy'}
                         </button>
                     </div>
                 </div>
@@ -336,7 +337,7 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                             }}
                         >
                             <div
-                                className="pointer-events-none absolute inset-y-0 left-0 z-20 w-11 border-r border-white/[0.06] pr-3 pt-3 text-right font-mono text-[11px] leading-6 text-[#3f4652] max-sm:w-9 max-sm:pr-2 max-sm:text-[10px] max-sm:leading-6 select-none"
+                                className={`${styles.editorNumbers} pointer-events-none absolute inset-y-0 left-0 z-20 w-11 border-r border-white/10 pr-3 pt-3 text-right font-mono text-xs leading-6 max-sm:w-9 max-sm:pr-2 select-none`}
                                 aria-hidden="true"
                             >
                                 {Array.from({ length: editorLineCount }).map((_, index) => (
@@ -358,7 +359,8 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                                 id="strudel-code-editor"
                                 name="strudelCode"
                                 aria-label="Strudel code editor"
-                                className="absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-16 pr-4 font-mono text-[13px] leading-6 text-transparent caret-lime-200 outline-none selection:bg-cyan-500/35 selection:text-transparent placeholder:text-[#5b6470] focus:outline-none max-sm:pl-12 max-sm:text-base max-sm:leading-6"
+                                title="Run with Ctrl+Enter or ⌘+Enter. Press Escape then Tab to leave the editor."
+                                className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-16 pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-slate-400/40 selection:text-transparent placeholder:text-slate-400 max-sm:pl-12 max-sm:text-base max-sm:leading-6`}
                                 value={editableCode}
                                 wrap="off"
                                 onPaste={(e) => {
@@ -369,7 +371,6 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                                 onChange={(e) => {
                                     const newValue = e.target.value;
                                     const cursorPos = e.target.selectionStart || newValue.length;
-                                    console.log('[StrudelCodeView] Text changed:', newValue.slice(0, 50));
                                     handleCodeChange(newValue, true);
 
                                     // Trigger completion after 500ms of no typing
@@ -383,10 +384,15 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
 
                                     resizeTextarea();
                                 }}
-                                onFocus={() => console.log('[StrudelCodeView] Textarea focused')}
-                                onClick={() => console.log('[StrudelCodeView] Textarea clicked')}
                                 onKeyDown={(e) => {
-                                    console.log('[StrudelCodeView] Key pressed:', e.key);
+                                    if (e.key === 'Escape') {
+                                        allowTabExit.current = true;
+                                        setSuggestion('');
+                                        return;
+                                    }
+                                    const leaveEditor = e.key === 'Tab' && (e.shiftKey || allowTabExit.current);
+                                    allowTabExit.current = false;
+                                    if (leaveEditor) return;
 
                                     // Run on Ctrl+Enter
                                     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -431,10 +437,6 @@ export function StrudelCodeView({ code, isConnected, onCodeChange, onRun }: Stru
                                         return;
                                     }
 
-                                    // Clear suggestion on Escape
-                                    if (e.key === 'Escape') {
-                                        setSuggestion('');
-                                    }
                                 }}
                                 placeholder="// Type Strudel code here...
 // Example: note(m(&quot;c3 ~ c3 ~&quot;)).s(&quot;square&quot;)

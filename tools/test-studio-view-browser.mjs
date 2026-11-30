@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
 // Runs before hydration in a dedicated browser profile. Observe user-facing capabilities,
 // not React internals; a navigation never needs a device, even during the initial mount.
 export function observeViewActivity() {
-    const calls = { contexts: 0, resumes: 0, bufferStarts: 0, mediaPlay: 0, mic: 0, neuralWorkers: 0 };
+    const calls = { contexts: 0, resumes: 0, bufferStarts: 0, mediaPlay: 0, mic: 0, workers: 0, neuralWorkers: 0 };
     window.qaViewActivity = calls;
     const observeConstructor = (Native, onCreate) => new Proxy(Native, {
         construct(target, args, newTarget) {
@@ -31,6 +34,7 @@ export function observeViewActivity() {
     const NativeWorker = window.Worker;
     const post = NativeWorker.prototype.postMessage;
     window.Worker = observeConstructor(NativeWorker, args => {
+        calls.workers++;
         if (/ssnn[._-]worker/i.test(String(args[0]))) calls.neuralWorkers++;
     });
     NativeWorker.prototype.postMessage = function (message, ...args) {
@@ -59,10 +63,57 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const enter = async text => {
         await click(chat);
         await send('Input.insertText', { text });
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     };
     const changeFragment = hash => evaluate(`location.hash = ${JSON.stringify(hash)}`);
+    const key = async (key, code, windowsVirtualKeyCode, text, modifiers = 0) => {
+        const event = { key, code, windowsVirtualKeyCode, modifiers };
+        await send('Input.dispatchKeyEvent', { ...event, type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}) });
+        await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+    };
+    const viewport = (width, height, mobile = false) => send('Emulation.setDeviceMetricsOverride', { width, height, mobile, deviceScaleFactor: 1 });
+    const editor = 'document.getElementById("strudel-code-editor")';
+    const codeTool = label => `[...document.querySelectorAll('.wb-code .wb-segments button')].find(el => el.textContent.trim() === ${JSON.stringify(label)} && el.getClientRects().length)`;
+    const expectCodeEditor = async () => {
+        await waitFor(() => evaluate(`(() => {
+            const field = ${editor}, scroll = field?.closest('.studio-scrollbar');
+            if (!field || field.disabled || field.readOnly || !scroll) return false;
+            const rect = scroll.getBoundingClientRect();
+            return rect.width > 100 && rect.height >= 96 && rect.left < innerWidth && rect.top < innerHeight &&
+                field.value.split(String.fromCharCode(10)).some(line => !line.trimStart().startsWith('//') && /(?:note|sound|s|n)[(]/.test(line)) &&
+                (${codeTool('Code editor')})?.getAttribute('aria-pressed') === 'true';
+        })()`), 'visible editable Strudel source containing a playable starting pattern');
+    };
+    const mode = () => evaluate('document.querySelector("header[data-transport-mode]")?.dataset.transportMode');
+    const button = name => `Array.from(document.querySelectorAll('button')).find(el => el.getAttribute('aria-label') === ${JSON.stringify(name)} && el.getClientRects().length)`;
+    const hint = () => evaluate('document.querySelector(".wb-hint")?.textContent.trim()');
+    const idle = { contexts:0, resumes:0, bufferStarts:0, mediaPlay:0, mic:0, workers:0, neuralWorkers:0 };
+    const assertEditorOwnsKeys = async locator => {
+        const swallowed = await evaluate(`(() => {
+            const target = (${locator});
+            const shortcuts = [[' ', 'Space'], ['l', 'KeyL'], ['F5','F5'], ['F6','F6'], ['F8','F8'], ['F9','F9'],
+                ['z', 'KeyZ', {ctrlKey:true}], ['z', 'KeyZ', {metaKey:true}]];
+            return shortcuts.filter(([key, code, mods]) => !target.dispatchEvent(new KeyboardEvent('keydown', {
+                key, code, ...mods, bubbles:true, cancelable:true
+            }))).map(([key]) => key);
+        })()`);
+        assert.deepEqual(swallowed, [], 'The shell must leave DAW shortcuts to the focused editor');
+    };
+    for (const entry of [...Object.keys(labels), '/dj']) {
+        const url = new URL(app.href);
+        url.searchParams.set('cold-entry', entry);
+        url.hash = entry === '/dj' ? '' : '#studio=' + entry;
+        if (entry === '/dj') url.pathname = '/dj';
+        await send('Page.navigate', { url: url.href });
+        const ready = entry === '/dj' ? 'document.querySelector(".dj-standalone")?.innerText.includes("Deck A")' :
+            '(' + selected + ') === ' + JSON.stringify(labels[entry]);
+        await waitFor(() => evaluate(`location.href === ${JSON.stringify(url.href)} && (${ready})`), 'cold ' + entry, 30000);
+        if (entry === 'code') await expectCodeEditor();
+        await delay(300);
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'cold start of ' + entry + ' stays quiet');
+    }
+    await send('Page.navigate', { url: app.href });
     await expectView('ssnn');
     await waitFor(() => evaluate('Boolean(document.querySelector(\'[aria-label="Run SSNN"]\')?.getClientRects().length)'), 'SSNN is available but stopped');
     const documentId = await evaluate('window.qaViewDocument = crypto.randomUUID()');
@@ -74,10 +125,185 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await expectView('dj');
     await evaluate('history.forward()');
     await expectView('hub');
+    await changeFragment('');
+    await expectView('arrange', '');
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('[data-clip-id]')).some(clip => clip.getClientRects().length)`), true,
+        'The bare Studio URL opens a populated Playlist.');
 
+    const checkDesktopHeader = async (width, height) => {
+        await viewport(width, height);
+        await waitFor(() => evaluate(`innerWidth === ${width} && innerHeight === ${height}`), 'desktop layout');
+        const headerInfo = await evaluate(`(() => {
+        const header = document.querySelector('header[data-transport-mode]');
+        const visible = el => el.getClientRects().length && el.getBoundingClientRect().width > 0;
+        const controls = [...header.querySelectorAll('button,input,canvas,.wb-lcd,.wb-hint')].filter(visible);
+        const tempo = [...document.querySelectorAll('input[type=number]')].filter(el => visible(el) && /tempo|bpm/i.test(el.getAttribute('aria-label') || ''));
+        const clipped = controls.filter(el => {
+            const box = el.getBoundingClientRect(), head = header.getBoundingClientRect();
+            return box.left < -1 || box.right > innerWidth + 1 || box.top < head.top - 1 || box.bottom > head.bottom + 1;
+        });
+        const clickable = controls.filter(el => el.matches('button,input'));
+        const obscured = clickable.filter(el => {
+            const box = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width/2, box.top + box.height/2);
+            return !hit || !(el === hit || el.contains(hit));
+        });
+        const boxes = [...header.children].filter(visible).map(el => el.getBoundingClientRect());
+        const center = header.getBoundingClientRect().top + header.clientHeight/2;
+        const scope = header.querySelector('canvas');
+        const { data } = scope.getContext('2d').getImageData(0, 0, 1, scope.height);
+        const traceRows = [];
+        for (let y = 0; y < scope.height; y++) if (data[y*4 + 1] > 80) traceRows.push(y);
+        return { tempos: tempo.length, headerTempo: header.contains(tempo[0]), controls: controls.length,
+            oneRow: boxes.every((box,i) => box.top < center && box.bottom > center && (!i || box.left >= boxes[i-1].right - 1)),
+            scope: [scope.clientWidth, scope.clientHeight], idleTrace: traceRows.length > 0 && traceRows.every(y => Math.abs(y - scope.height/2) <= 2),
+            clipped: clipped.map(el => el.outerHTML.slice(0,100)), obscured: obscured.map(el => el.getAttribute('aria-label') || el.textContent) };
+    })()`);
+        assert.equal(headerInfo.tempos, 1);
+        assert.ok(headerInfo.headerTempo && headerInfo.controls >= 7 && headerInfo.oneRow, 'Single toolbar row at ' + width);
+        assert.deepEqual(headerInfo.clipped, []);
+        assert.deepEqual(headerInfo.obscured, [], 'Each transport control receives pointer input at ' + width);
+        assert.deepEqual(headerInfo.scope, [120,28]);
+        assert.ok(headerInfo.idleTrace, 'The idle scope draws one centered trace');
+    };
+    await checkDesktopHeader(1440,900);
+    await checkDesktopHeader(1280,720);
+
+    const play = 'document.querySelector("header button[data-shortcut=Space]")';
+    const playHint = await evaluate(play + '.dataset.hint');
+    assert.ok(playHint);
+    const center = await evaluate(`(() => {const r = ${play}.getBoundingClientRect(); return { x:r.left+r.width/2, y:r.top+r.height/2 };})()`);
+    await send('Input.dispatchMouseEvent', { type:'mouseMoved', ...center });
+    await waitFor(async () => (await hint())?.includes(playHint) && (await hint()).includes('Space'), 'Play hover hint and keyboard shortcut');
+    await send('Input.dispatchMouseEvent', { type:'mouseMoved', x:4, y:705 });
+    const stop = button('Stop');
+    const stopHint = await evaluate(stop + '.dataset.hint');
+    assert.ok(stopHint && stopHint !== playHint);
+    await evaluate(stop + '.focus()');
+    await waitFor(async () => (await hint())?.includes(stopHint), 'Stop keyboard focus hint');
+
+    const previousMode = await mode();
+    assert.ok(['SONG','PAT'].includes(previousMode));
+    const mixerTitle = () => evaluate(`Array.from(document.querySelectorAll('.playlist-mix-heading, .wb-mixer-mode-title')).find(el => el.getClientRects().length)?.textContent.trim()`);
+    assert.equal(await mixerTitle(), previousMode === 'SONG' ? 'Playlist Mixer · SONG' : 'Channel Mixer · PAT');
+    await key('L','KeyL',76,undefined,8);
+    assert.notEqual(await mode(), previousMode, 'Uppercase L works with Shift.');
+    assert.equal(await mixerTitle(), previousMode === 'SONG' ? 'Channel Mixer · PAT' : 'Playlist Mixer · SONG');
+    await key('l','KeyL',76);
+    assert.equal(await mode(), previousMode, 'Lowercase L toggles the mode back.');
+    for (const modifier of [1,2,4]) {
+        await key('l','KeyL',76,undefined,modifier);
+        assert.equal(await mode(), previousMode, 'Alt, Control and Meta chords preserve the mode.');
+    }
+    await key('F6','F6',117);
+    await expectView('code');
+    await expectCodeEditor();
+    const codeMode = await mode();
+    const divider = 'document.querySelector(".wb-chat-divider")';
+    const composerInChat = 'document.querySelector(".wb-assistant")?.contains(' + chat + ')';
+    assert.equal(await evaluate(composerInChat), true, 'Code opens with its composer inside the transcript panel');
+    const originalWidth = await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width');
+    await evaluate(divider + '.focus()');
+    await key('ArrowLeft','ArrowLeft',37);
+    assert.equal(await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width'), originalWidth + 24);
+    await key('ArrowRight','ArrowRight',39);
+    await click(codeTool('Channel rack'));
+    const rackMute = button('Toggle Bass rack mute');
+    const muted = () => evaluate(rackMute + '.getAttribute("aria-pressed")');
+    const initialMute = await muted();
+    await click(rackMute);
+    await waitFor(async () => await muted() !== initialMute, 'rack mute edits live bass');
+    await key('z','KeyZ',90,undefined,2);
+    await waitFor(async () => await muted() === initialMute, 'undo rack mute through the shell');
+    await click(codeTool('Code editor'));
+    await expectCodeEditor();
+    await evaluate(editor + '.focus()');
+    await assertEditorOwnsKeys(editor);
+    await key('l','KeyL',76);
+    await key(' ','Space',32);
+    await key('F8','F8',119);
+    assert.equal(await mode(), codeMode);
+    assert.ok(await evaluate('document.activeElement.id === "strudel-code-editor"'));
+    await evaluate('document.activeElement.blur()');
+    await key('F5','F5',116);
+    await expectView('arrange');
+    assert.equal(await mode(), codeMode, 'Changing workspaces preserves the selected transport.');
+    const browser = button('Project browser');
+    const previousBrowser = await evaluate(browser + '.getAttribute("aria-pressed")');
+    await key('F8','F8',119);
+    assert.notEqual(await evaluate(browser + '.getAttribute("aria-pressed")'), previousBrowser);
+    await key('F8','F8',119);
+    assert.equal(await evaluate(browser + '.getAttribute("aria-pressed")'), previousBrowser);
+    const mixer = button('Mixer');
+    const previousMixer = await evaluate(mixer + '.getAttribute("aria-pressed")');
+    await key('F9','F9',120);
+    assert.notEqual(await evaluate(mixer + '.getAttribute("aria-pressed")'), previousMixer);
+    await key('F9','F9',120);
+    assert.equal(await evaluate(mixer + '.getAttribute("aria-pressed")'), previousMixer);
+    await click(chat);
+    await assertEditorOwnsKeys(chat);
+    await key('l','KeyL',76,'l');
+    await key(' ','Space',32,' ');
+    assert.equal(await evaluate(chat + '.value'), 'l ');
+    assert.equal(await mode(), codeMode, 'Typing L in the prompt must preserve transport mode.');
+    // The draft belongs to the musician and follows the composer between the strip and chat.
+    const clearChat = async () => {
+        await click(chat);
+        await evaluate(chat + '.select()');
+        await key('Backspace','Backspace',8);
+    };
+
+    await viewport(390, 844, true);
+    await waitFor(() => evaluate('innerWidth === 390 && innerHeight === 844 && !document.querySelector(".wb-browser")'), 'phone layout');
+    for (const [name, dialogName] of [['Project browser','Project browser'], ['Mixer','Mixer'], ['Studio assistant','Studio assistant']]) {
+        const trigger = button(name);
+        const dialog = `document.querySelector('[role=dialog][aria-modal=true][aria-label="${dialogName}"]')`;
+        const targetSize = await evaluate(`(() => {const b = (${trigger}).getBoundingClientRect(); return [b.width,b.height];})()`);
+        assert.ok(targetSize.every(size => size >= 44), name + ' needs a 44px touch target');
+        await click(trigger);
+        await waitFor(() => evaluate(`Boolean(${dialog}?.contains(document.activeElement))`), dialogName + ' receives focus');
+        if (name === 'Studio assistant') {
+            assert.equal(await evaluate(chat + '.value'), 'l ', 'Opening chat retains unsent text');
+            assert.ok(await evaluate(`(${dialog}).contains(${chat}) && (${dialog}).querySelector('[aria-label="Start voice input"]').getClientRects().length`));
+        }
+        const within = await evaluate(`(() => {const b = ${dialog}.getBoundingClientRect(); return b.left >= -1 && b.right <= 391 && b.top >= -1 && b.bottom <= 845;})()`);
+        assert.ok(within, dialogName + ' fits the phone');
+        const undersized = await evaluate(`(() => {
+            const drawer = ${dialog};
+            for (const detail of drawer.querySelectorAll('details')) detail.open = true;
+            return [...drawer.querySelectorAll('button:not(:disabled), input:not(:disabled), select, summary, textarea')]
+                .filter(el => el.getClientRects().length)
+                .filter(el => { const r = el.getBoundingClientRect(); return r.width < 44 || r.height < 44; })
+                .map(el => el.getAttribute('aria-label') || el.textContent.trim() || el.tagName);
+        })()`);
+        assert.deepEqual(undersized, [], dialogName + ' controls need 44px targets');
+        await key('Escape','Escape',27);
+        await waitFor(() => evaluate(`!${dialog} && document.activeElement === (${trigger})`), dialogName + ' Escape restores focus');
+    }
+    for (const [shortcut, code, name] of [['F8',119,'Project browser'], ['F9',120,'Mixer']]) {
+        await evaluate('document.activeElement.blur()');
+        await key(shortcut,shortcut,code);
+        await waitFor(() => evaluate('Boolean(document.querySelector("[aria-modal=true]"))'), 'open ' + name + ' by shortcut');
+        await key('Escape','Escape',27);
+        await waitFor(() => evaluate(`document.activeElement === (${button(name)})`), 'restore ' + name + ' button after shortcut');
+    }
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
+    await expectView('code');
+    await expectCodeEditor();
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Source lines scroll inside the phone editor');
+    await click(codeTool('Channel rack'));
+    await click(`${buttons}.find(el => el.textContent.trim() === 'Arrange')`);
+    await expectView('arrange');
+    await viewport(1280, 720);
+    await waitFor(() => evaluate('innerWidth === 1280'), 'desktop layout restored');
+
+    assert.equal(await evaluate(chat + '.value'), 'l ', 'Closing the phone drawer retains the same draft');
+    await clearChat();
     // A tab click keeps a subsequently copied URL in sync with the active workspace.
     await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
     await expectView('code');
+    await expectCodeEditor();
     await enter('/view dj');
     await expectView('dj');
     await enter('/view nowhere');
@@ -87,7 +313,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await delay(250);
     await expectView('dj', '#studio=voice&perform=play');
     assert.equal(await evaluate('window.qaViewDocument'), documentId, 'Opening workspaces must preserve this Studio document.');
-    assert.deepEqual(await evaluate('window.qaViewActivity'), { contexts: 0, resumes: 0, bufferStarts: 0, mediaPlay: 0, mic: 0, neuralWorkers: 0 },
+    assert.deepEqual(await evaluate('window.qaViewActivity'), idle,
         JSON.stringify(await evaluate('window.qaFirstContext ?? null')));
     assert.equal(await evaluate(`Boolean(document.querySelector('[data-studio-main-transport="playing"]') || window.__strudelScheduler__?.started)`), false);
 
@@ -98,4 +324,12 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await click(rain);
     await waitFor(() => evaluate('window.qaViewActivity.bufferStarts > 0'), 'owner gesture starts real-time Voice ambience');
     await click(rain);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const harness = fileURLToPath(new URL('./test-studio-audio-browser.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [harness, process.argv[2] ?? 'http://127.0.0.1:3000', '--view-links'],
+        { stdio: 'inherit', windowsHide: true });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
 }

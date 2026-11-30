@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { STUDIO_TRACKS, type StudioProject, type StudioTrack } from '@/lib/studio/commands';
 
 export type StudioDraftPanelProps = {
@@ -13,11 +13,12 @@ export type StudioDraftPanelProps = {
     onAction: (action: 'test' | 'audition' | 'apply' | 'discard' | 'undo' | 'redo') => void;
     onImport: (file: File) => void;
     onShowCode?: () => void;
+    channelRows?: ReactNode;
 };
 
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40 disabled:hover:border-white/15';
 
-export function StudioDraftPanel({ project, feedback, auditioning, placement, onOpen, onEdit, onAction, onImport, onShowCode }: StudioDraftPanelProps) {
+export function StudioDraftPanel({ project, feedback, auditioning, placement, onOpen, onEdit, onAction, onImport, onShowCode, channelRows }: StudioDraftPanelProps) {
     const fileInput = useRef<HTMLInputElement>(null);
     const draft = project.draft;
     const batch = project.multiDraft;
@@ -38,7 +39,7 @@ export function StudioDraftPanel({ project, feedback, auditioning, placement, on
     return (
         <section aria-label={`Track drafts in ${surface}`} className="max-h-[45vh] shrink-0 overflow-auto border-b border-white/10 bg-[#121721] p-2.5 text-xs text-slate-200">
             <div className="flex flex-wrap items-center gap-2">
-                <strong>{batch ? `Multi-track draft · ${batch.edits.length} tracks` : draft ? `${draft.trackId.toUpperCase()} · track draft` : 'Track drafts'}</strong>
+                <strong>{batch ? `Multi-track draft · ${batch.edits.length} tracks` : draft ? `${draft.trackId.toUpperCase()} · track draft` : channelRows ? 'Channel rack' : 'Track drafts'}</strong>
                 <span className="text-[10px] text-slate-400">Revision {project.revision}</span>
                 <button type="button" className={button} onClick={() => onAction('undo')} disabled={!project.undo.length}>Undo</button>
                 <button type="button" className={button} onClick={() => onAction('redo')} disabled={!project.redo.length}>Redo</button>
@@ -46,7 +47,7 @@ export function StudioDraftPanel({ project, feedback, auditioning, placement, on
             </div>
             {placement === 'code' && (
                 <div className="mt-2 flex flex-wrap gap-1">
-                    {STUDIO_TRACKS.map((track) => <button type="button" className={button} aria-pressed={draft?.trackId === track} disabled={Boolean(batch)} key={track} onClick={() => onOpen(track)}>{track}</button>)}
+                    {!channelRows && STUDIO_TRACKS.map((track) => <button type="button" className={button} aria-pressed={draft?.trackId === track} disabled={Boolean(batch)} key={track} onClick={() => onOpen(track)}>{track}</button>)}
                     <button type="button" className={button} onClick={exportSnapshot}>Export snapshot</button>
                     <button type="button" className={button} onClick={() => fileInput.current?.click()}>Import CLI draft</button>
                     <input ref={fileInput} type="file" accept=".json,application/json" className="hidden" onChange={(event) => {
@@ -56,6 +57,7 @@ export function StudioDraftPanel({ project, feedback, auditioning, placement, on
                     }} />
                 </div>
             )}
+            {channelRows}
             {batch && <div id={`studio-draft-${placement}`} tabIndex={-1} className="my-2 space-y-2">
                 <p>Review all changes against revision {batch.baseRevision}. Apply and Undo affect these tracks together.</p>
                 {batch.edits.map(edit => <section key={edit.trackId} aria-label={`${edit.trackId} comparison`}>

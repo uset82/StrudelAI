@@ -1,0 +1,462 @@
+/* FL Studio Vectorial Slate — Extra Primitives
+   Shared stateless controls: hint bar, Edison header strip, FX slot rows and
+   channel rack row controls. Class names are camelCase with the shared `fl`
+   prefix so they can be read as `styles.flSomething` and stay interoperable. */
+
+/* ── Palette utilities ─────────────────────────────────────────────── */
+
+.flCanvas {
+  background: #273239;
+}
+
+.flRecessedWell {
+  background: #263138;
+}
+
+.flPanel {
+  background: #404c54;
+}
+
+.flButton {
+  padding: 2px 8px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  color: #edf0ed;
+}
+
+.flBorder {
+  border: 1px solid #2c373d;
+}
+
+.flEdge {
+  background: #5c676d;
+  color: #727c81;
+}
+
+.flText {
+  color: #edf0ed;
+}
+
+.flMuted {
+  color: #cad1d1;
+}
+
+.flAmber {
+  background: #aee078;
+  color: #f6b765;
+}
+
+.flGreen {
+  background: #aee078;
+  color: #aee078;
+}
+
+.flCrimson {
+  background: #b84a4a;
+  color: #fff5f5;
+}
+
+.flTabularNums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Hint bar ──────────────────────────────────────────────────────── */
+
+.flHintBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px;
+  background: #273239;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #cad1d1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flHintBar > [role='group'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.flHintButton {
+  appearance: none;
+  flex: none;
+  min-width: 38px;
+  padding: 3px 7px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #cad1d1;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.flHintButton:hover {
+  border-color: #727c81;
+  color: #edf0ed;
+}
+
+.flHintButtonActive,
+.flHintButtonActive:hover {
+  background: #f6b765;
+  border-color: #c8934a;
+  color: #241c10;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.flHintButtonSongActive,
+.flHintButtonSongActive:hover {
+  background: #aee078;
+  border-color: #8bbd5c;
+  color: #1d2b1a;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.flHintReadout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 8px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  color: #cad1d1;
+  line-height: 1.3;
+}
+
+.flHintText {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.flHintKbd {
+  flex: none;
+  padding: 1px 5px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-bottom-width: 2px;
+  border-radius: 2px;
+  color: #edf0ed;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+/* ── Edison header strip ───────────────────────────────────────────── */
+
+.flEdisonHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 4px 8px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #edf0ed;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flEdisonTitle {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  color: #edf0ed;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.flEdisonPills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.flEdisonPill {
+  display: inline-block;
+  padding: 2px 6px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.flEdisonDuration {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 6px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  color: #f6b765;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.flEdisonModeToggle {
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+}
+
+.flEdisonModeButton {
+  appearance: none;
+  padding: 3px 8px;
+  background: #4e585e;
+  border: 0;
+  border-left: 1px solid #2c373d;
+  color: #cad1d1;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.flEdisonModeButton:first-child {
+  border-left: 0;
+}
+
+.flEdisonModeButton:hover {
+  background: #56636a;
+  color: #edf0ed;
+}
+
+.flEdisonModeButtonActive,
+.flEdisonModeButtonActive:hover {
+  background: #f6b765;
+  color: #241c10;
+}
+
+/* ── FX slot row ───────────────────────────────────────────────────── */
+
+.flFxSlotRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+  padding: 3px 8px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  color: #cad1d1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flFxSlotIndex {
+  flex: none;
+  min-width: 46px;
+  color: #727c81;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.flFxSlotLed {
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.flFxSlotLed[data-active='true'] {
+  box-shadow: 0 0 6px rgba(174, 224, 120, 0.55);
+}
+
+.flFxSlotLabel {
+  flex: 0 1 auto;
+  min-width: 64px;
+  overflow: hidden;
+  color: #edf0ed;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.flFxSlotControl {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 60px;
+}
+
+.flFxSlotValue {
+  flex: none;
+  margin-left: auto;
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ── Channel rack row controls ─────────────────────────────────────── */
+
+.flChannelRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  color: #edf0ed;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.flChannelMuteLed {
+  appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid #1e272c;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.flChannelMuteLedLive {
+  background: #aee078;
+  box-shadow: 0 0 6px rgba(174, 224, 120, 0.5);
+}
+
+.flChannelMuteLedMuted {
+  background: #4a555b;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.5);
+}
+
+.flChannelVolume {
+  flex: none;
+  min-width: 34px;
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.flChannelRoute {
+  flex: none;
+  min-width: 24px;
+  padding: 1px 4px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  color: #727c81;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.flChannelSelection {
+  flex: none;
+  align-self: stretch;
+  width: 3px;
+  min-height: 16px;
+  background: #f6b765;
+  border-radius: 1px;
+  box-shadow: 0 0 4px rgba(246, 183, 101, 0.55);
+}
+
+.flChannelButton {
+  appearance: none;
+  flex: 1 1 auto;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  overflow: hidden;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  color: #edf0ed;
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flChannelButton:hover {
+  border-color: #727c81;
+}
+
+.flChannelButton[data-sample-warning='true'] {
+  background: #b84a4a;
+  border-color: #8f3434;
+  color: #fff5f5;
+}
+
+.flChannelSelected {
+  border-color: #f6b765;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -2px 0 #f6b765;
+}
+
+.flChannelDraftBadge {
+  flex: none;
+  padding: 1px 4px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  color: #cad1d1;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}

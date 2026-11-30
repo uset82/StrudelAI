@@ -1,5 +1,7 @@
 'use client';
 
+import './instruments.css';
+
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { SSNNState, SSNNPreset, SSNNEngineType } from '../types/ssnn';
 import { SSNNEngine, SSNN_LAYERS, SSNN_NEURONS_PER_LAYER, createDefaultSSNNState } from '../lib/ssnn/engine';
@@ -7,7 +9,7 @@ import { SSNNSynthManager } from '../lib/ssnn/dsp';
 import { SSNNAudioAnalyser } from '../lib/ssnn/fft';
 import { loadAllPresets, savePreset } from '../lib/ssnn/presets';
 import { sanitizeIncomingSsnnConfig } from '../lib/ssnn/safeConfig';
-import { Brain, Save, FileAudio, RefreshCw, Square, Play, VolumeX } from 'lucide-react';
+import { CircuitBoard, Save, FileAudio, RefreshCw, Square, Play, VolumeX } from 'lucide-react';
 
 interface SSNNSynthesizerProps {
     sessionBpm: number;
@@ -21,7 +23,9 @@ interface SSNNSynthesizerProps {
 export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ssnnState, onStateChange, presetDrafts }: SSNNSynthesizerProps) {
     // 1. Core Synthesis State
     const [presets, setPresets] = useState<SSNNPreset[]>([]);
-    const [state, setState] = useState<SSNNState>(() => ssnnState ?? createDefaultSSNNState());
+    const [state, setState] = useState<SSNNState>(() => ({
+        ...(ssnnState ?? createDefaultSSNNState()), isEnabled: false, specListen: false,
+    }));
 
 
     const [activeEngineConfig, setActiveEngineConfig] = useState<SSNNEngineType>('pulse');
@@ -54,8 +58,6 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const lastAudioTriggerRef = useRef<number>(0);
     const fallbackNeuronCursorRef = useRef<number>(0);
     const stateRef = useRef<SSNNState>(state);
-    const shockwavesRef = useRef<Array<{ x: number; y: number; radius: number; maxRadius: number; opacity: number; color: string }>>([]);
-    const sparksRef = useRef<Array<{ x: number; y: number; vx: number; vy: number; size: number; opacity: number; color: string; life: number }>>([]);
 
     const disconnectMicrophone = useCallback(() => {
         const microphoneSource = microphoneSourceRef.current;
@@ -89,7 +91,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         workerRef.current = null;
         if (worker) {
             worker.onmessage = null;
-            worker.postMessage({ type: 'STOP' });
+            try { worker.postMessage({ type: 'STOP' }); }
+            catch { /* A failed worker may already have closed its message port. */ }
             worker.terminate();
         }
     }, []);
@@ -145,7 +148,10 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (!ssnnState) return;
         const next = {
             ...stateRef.current,
-            ...ssnnState
+            ...ssnnState,
+            // Parent state can stop the instrument. Only local gestures can start it or enable the mic.
+            isEnabled: stateRef.current.isEnabled && ssnnState.isEnabled,
+            specListen: stateRef.current.specListen && ssnnState.specListen,
         };
         syncLiveState(next);
         setState(next);
@@ -218,6 +224,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (!state.isEnabled || !isSsnnAudioReady || !engineRef.current || !synthRef.current) {
             stopLoops();
             setNeuralInputLabel(state.isEnabled ? 'INITIALIZING' : 'OFF');
+            drawGridCanvas();
+            drawWaveformCanvas();
             return;
         }
 
@@ -229,45 +237,6 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             const liveState = engine.getState();
             if (visualSpikes) {
                 engine.visualSpikes.set(visualSpikes);
-            }
-
-            // Spawn visual particles/shocks for spikes (limit to 12 spikes to avoid visual clutter)
-            if (liveState.spikeVis) {
-                const visualLimit = 12;
-                const spikesForVisuals = spikesThisFrame.slice(0, visualLimit);
-                spikesForVisuals.forEach(idx => {
-                    const layer = Math.floor(idx / SSNN_NEURONS_PER_LAYER);
-                    const col = idx % SSNN_NEURONS_PER_LAYER;
-                    const x = 38 + col * 9.2;
-                    const y = 20 + layer * 19;
-
-                    // Add shockwave ring
-                    shockwavesRef.current.push({
-                        x, y,
-                        radius: 1,
-                        maxRadius: 15,
-                        opacity: 1.0,
-                        color: Math.random() > 0.4 ? 'rgba(245, 158, 11, 0.85)' : 'rgba(255, 255, 255, 0.95)'
-                    });
-
-                    // Add spark particles
-                    const sparkCount = 3 + Math.floor(Math.random() * 2);
-                    if (sparksRef.current.length < 180) {
-                        for (let s = 0; s < sparkCount; s++) {
-                            const angle = Math.random() * Math.PI * 2;
-                            const speed = 0.5 + Math.random() * 1.5;
-                            sparksRef.current.push({
-                                x, y,
-                                vx: Math.cos(angle) * speed,
-                                vy: Math.sin(angle) * speed,
-                                size: 1.0 + Math.random() * 1.8,
-                                opacity: 1.0,
-                                color: Math.random() > 0.35 ? '#f59e0b' : '#ffffff',
-                                life: 1.0
-                            });
-                        }
-                    }
-                });
             }
 
             const spikesByLayer: { [key: number]: number[] } = {};
@@ -381,6 +350,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             simulationTimerRef.current = window.setInterval(sendWorkerInput, 80);
             usingWorker = true;
         } catch (error) {
+            workerRef.current?.terminate();
+            workerRef.current = null;
             console.warn('[SSNNSynthesizer] Worker unavailable, using main-thread LIF fallback:', error);
         }
 
@@ -487,7 +458,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
         const w = canvas.width;
         const h = canvas.height;
-        ctx.fillStyle = '#0f1218';
+        ctx.fillStyle = '#263138';
         ctx.fillRect(0, 0, w, h);
 
         const synth = synthRef.current;
@@ -523,8 +494,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             // Draw visual waveforms slice
             ctx.beginPath();
             ctx.strokeStyle = liveState.activeEngines.includes('granular') || liveState.activeEngines.includes('tape')
-                ? 'rgba(245, 158, 11, 0.65)' // orange waveform
-                : 'rgba(6, 182, 212, 0.45)'; // cyan waveform
+                ? 'rgba(197, 165, 124, 0.85)'
+                : 'rgba(148, 179, 183, 0.8)';
 
             for (let i = 0; i < w; i++) {
                 const sampleIdx = startIdx + Math.floor((i / w) * 500);
@@ -539,24 +510,6 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             }
             ctx.stroke();
 
-            // Render a flashing playback point if spike visual is active
-            // Find if any neuron in this layer spiked
-            let layerSpiked = false;
-            const layerOffset = layer * SSNN_NEURONS_PER_LAYER;
-            for (let col = 0; col < SSNN_NEURONS_PER_LAYER; col++) {
-                if (engine.visualSpikes[layerOffset + col] > 0.6) {
-                    layerSpiked = true;
-                    break;
-                }
-            }
-
-            if (layerSpiked) {
-                ctx.fillStyle = '#f59e0b';
-                ctx.beginPath();
-                const stableLayerPosition = ((layer * 17) % SSNN_LAYERS) / (SSNN_LAYERS - 1);
-                ctx.arc(w * (0.15 + stableLayerPosition * 0.7), y, 2.5, 0, Math.PI * 2);
-                ctx.fill();
-            }
         }
     };
 
@@ -570,120 +523,20 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         const w = canvas.width;
         const h = canvas.height;
 
-        ctx.fillStyle = '#0e1116';
+        ctx.fillStyle = '#263138';
         ctx.fillRect(0, 0, w, h);
 
         const engine = engineRef.current;
-        if (!engine) return;
-        const liveState = engine.getState();
-
-        // Draw synaptic connection paths (lightning arcs) behind the neurons
-        if (liveState.spikeVis) {
-            ctx.lineWidth = 0.8;
-            for (let layerIdx = 0; layerIdx < SSNN_LAYERS - 1; layerIdx++) {
-                const y_pre = 20 + layerIdx * 19;
-                const y_post = 20 + (layerIdx + 1) * 19;
-                const preOffset = layerIdx * SSNN_NEURONS_PER_LAYER;
-                
-                // Find if any neuron in this pre-layer spiked or is currently glowing
-                for (let pre = 0; pre < SSNN_NEURONS_PER_LAYER; pre++) {
-                    const preNeuronIdx = preOffset + pre;
-                    const glow = engine.visualSpikes[preNeuronIdx];
-                    if (glow > 0.15) {
-                        const x_pre = 38 + pre * 9.2;
-                        const weightBaseIdx = layerIdx * SSNN_NEURONS_PER_LAYER * SSNN_NEURONS_PER_LAYER + pre * SSNN_NEURONS_PER_LAYER;
-                        
-                        for (let post = 0; post < SSNN_NEURONS_PER_LAYER; post++) {
-                            const w = engine.weights[weightBaseIdx + post];
-                            // Only draw active connections above threshold
-                            if (w > 0.62) {
-                                const x_post = 38 + post * 9.2;
-                                ctx.strokeStyle = `rgba(245, 158, 11, ${w * glow * 0.4})`;
-                                
-                                // Jagged lightning arc pathing
-                                const mx = (x_pre + x_post) / 2 + (Math.random() - 0.5) * 4;
-                                const my = (y_pre + y_post) / 2;
-                                ctx.beginPath();
-                                ctx.moveTo(x_pre, y_pre);
-                                ctx.lineTo(mx, my);
-                                ctx.lineTo(x_post, y_post);
-                                ctx.stroke();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Draw & update expanding shockwaves
-        const activeShockwaves = shockwavesRef.current;
-        for (let i = activeShockwaves.length - 1; i >= 0; i--) {
-            const sw = activeShockwaves[i];
-            ctx.strokeStyle = sw.color;
-            ctx.lineWidth = 1.0 * sw.opacity;
-            ctx.beginPath();
-            ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Update parameters
-            sw.radius += 1.2;
-            sw.opacity -= 0.08;
-        }
-        shockwavesRef.current = activeShockwaves.filter(sw => sw.opacity > 0);
-
-        // Draw & update sparks
-        const activeSparks = sparksRef.current;
-        for (let i = activeSparks.length - 1; i >= 0; i--) {
-            const sp = activeSparks[i];
-            ctx.fillStyle = sp.color === '#ffffff' ? `rgba(255, 255, 255, ${sp.opacity})` : `rgba(245, 158, 11, ${sp.opacity})`;
-            ctx.fillRect(sp.x - sp.size / 2, sp.y - sp.size / 2, sp.size, sp.size);
-
-            // Update particle physics
-            sp.x += sp.vx;
-            sp.y += sp.vy;
-            sp.life -= 0.07;
-            sp.opacity = sp.life;
-        }
-        sparksRef.current = activeSparks.filter(sp => sp.life > 0);
-
-        // Draw layers
-        for (let layerIdx = 0; layerIdx < SSNN_LAYERS; layerIdx++) {
-            const y = 20 + layerIdx * 19;
-
-            // Draw layer baseline indicator
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.02)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(35, y);
-            ctx.lineTo(310, y);
-            ctx.stroke();
-
-            // Draw layer label
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-            ctx.font = '8px monospace';
-            ctx.fillText(`L${layerIdx + 1}`, 12, y + 3);
-
-            // Draw 30 neurons per layer
-            for (let colIdx = 0; colIdx < SSNN_NEURONS_PER_LAYER; colIdx++) {
-                const x = 38 + colIdx * 9.2;
-                const neuronIdx = layerIdx * SSNN_NEURONS_PER_LAYER + colIdx;
-                
-                const spikeGlow = liveState.spikeVis ? engine.visualSpikes[neuronIdx] : 0.0;
-                
-                if (spikeGlow > 0.05) {
-                    ctx.fillStyle = `rgba(245, 158, 11, ${0.2 + spikeGlow * 0.8})`;
-                } else {
-                    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-                }
-
-                ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
-
-                // Add a border if it spiked intensely
-                if (spikeGlow > 0.7) {
-                    ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
-                    ctx.lineWidth = 0.5;
-                    ctx.strokeRect(x - 1.5, y - 1.5, 3, 3);
-                }
+        const spikes = engine?.getState().spikeVis ? engine.visualSpikes : null;
+        const layerWidth = w / SSNN_LAYERS;
+        const cellHeight = h / SSNN_NEURONS_PER_LAYER;
+        for (let layer = 0; layer < SSNN_LAYERS; layer++) {
+            for (let neuron = 0; neuron < SSNN_NEURONS_PER_LAYER; neuron++) {
+                const strength = spikes?.[layer * SSNN_NEURONS_PER_LAYER + neuron] ?? 0;
+                ctx.fillStyle = strength > 0.05
+                    ? `rgba(191, 215, 135, ${0.3 + strength * 0.7})`
+                    : (layer % 4 === 0 ? '#46545b' : '#35424a');
+                ctx.fillRect(layer * layerWidth + 1, neuron * cellHeight + 1, layerWidth - 2, cellHeight - 2);
             }
         }
     };
@@ -790,72 +643,19 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         setInfoText(`${engine.toUpperCase()} ${active.includes(engine) ? 'enabled' : 'disabled'}`);
     };
 
-    // Render helper for dials
-    const renderCircularDial = (label: string, value: number, min: number, max: number, onChange: (v: number) => void, colorClass = 'stroke-amber-500') => {
-        const radius = 24;
-        const circ = 2 * Math.PI * radius;
-        const percent = (value - min) / (max - min);
-        const strokeDashoffset = circ - percent * circ;
-
-        return (
-            <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-black/15 border border-white/5 w-20 text-center">
-                <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-[0.08em]">{label}</span>
-                <div 
-                    className="relative mt-2 h-14 w-14 cursor-pointer select-none"
-                    onMouseDown={(e) => {
-                        const startY = e.clientY;
-                        const startVal = value;
-                        const handleMouseMove = (moveEvent: MouseEvent) => {
-                            const dy = startY - moveEvent.clientY;
-                            const sensitivity = (max - min) / 120.0; // drag distance
-                            const next = Math.max(min, Math.min(max, startVal + dy * sensitivity));
-                            onChange(parseFloat(next.toFixed(2)));
-                        };
-                        const handleMouseUp = () => {
-                            window.removeEventListener('mousemove', handleMouseMove);
-                            window.removeEventListener('mouseup', handleMouseUp);
-                        };
-                        window.addEventListener('mousemove', handleMouseMove);
-                        window.addEventListener('mouseup', handleMouseUp);
-                    }}
-                >
-                    <svg className="h-full w-full transform -rotate-90" viewBox="0 0 60 60">
-                        {/* Background track */}
-                        <circle cx="30" cy="30" r={radius} fill="none" className="stroke-white/10" strokeWidth="4.5" />
-                        {/* Active value */}
-                        <circle 
-                            cx="30" 
-                            cy="30" 
-                            r={radius} 
-                            fill="none" 
-                            className={colorClass} 
-                            strokeWidth="4.5" 
-                            strokeDasharray={circ}
-                            strokeDashoffset={strokeDashoffset}
-                            strokeLinecap="round"
-                        />
-                    </svg>
-                    <div className="absolute inset-0 flex items-center justify-center text-[10px] font-mono font-semibold text-white">
-                        {value.toFixed(2)}
-                    </div>
-                </div>
-            </div>
-        );
-    };
-
     return (
-        <div className="flex flex-col h-full min-h-0 bg-[#12151b] text-slate-200 select-none overflow-y-scroll studio-scrollbar max-lg:h-auto">
+        <div className="instrument ssnn-instrument studio-scrollbar">
             {/* Header / Info bar */}
-            <header className="flex min-h-[62px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/5 bg-[#171c24] px-4 py-2.5">
+            <header className="ssnn-console-head">
                 <div className="flex min-w-0 items-center gap-3">
-                    <Brain className="h-5 w-5 shrink-0 text-amber-500" />
+                    <CircuitBoard className="h-5 w-5 shrink-0 text-amber-500" />
                     <div className="min-w-0">
-                        <h2 className="truncate text-sm font-semibold tracking-wide text-amber-400">SSNN — Spiking and Sounding Neural Network</h2>
-                        <p className="truncate text-[10px] text-slate-500 uppercase tracking-widest font-bold">960 Neurons · 32 Layers · Closed-Loop Learning</p>
+                        <h2 className="truncate text-sm font-semibold tracking-wide text-amber-400">SSNN synthesizer</h2>
+                        <p className="truncate text-[10px] text-slate-500 uppercase tracking-widest font-bold">32 layers · 960 neurons</p>
                     </div>
                 </div>
                 
-                <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs">
+                <div className="ssnn-run-controls">
                     {state.isEnabled ? (
                         <button
                             type="button"
@@ -890,29 +690,29 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                         <VolumeX className="h-3.5 w-3.5" />
                         Mute
                     </button>
-                    {infoText && (
-                        <div className="w-[min(360px,28vw)] truncate text-right text-[11px] text-amber-500/80 font-mono italic max-xl:hidden mr-1" title={infoText}>
-                            {infoText}
-                        </div>
-                    )}
-                    <div className="w-[168px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono text-emerald-300 max-lg:hidden">
+                    <label className="ssnn-preset-select">Preset
+                        <select value={state.activePreset} onChange={event => {
+                            const preset = presets.find(item => item.id === Number(event.currentTarget.value));
+                            if (preset) applyPreset(preset);
+                        }}>
+                            {presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select>
+                    </label>
+                    <div className="ssnn-readout">
                         INPUT: <span ref={neuralInputRef} className="font-bold">OFF</span>
                     </div>
-                    <div className="w-[132px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-amber-300 max-sm:hidden">
-                        Active Spikes: <span ref={spikeCountRef} className="inline-block min-w-[3ch] text-right font-bold">0</span>
+                    <div className="ssnn-readout">
+                        Spikes <span ref={spikeCountRef} className="inline-block min-w-[3ch] text-right font-bold">0</span>
                     </div>
-                    <div className="w-[88px] shrink-0 whitespace-nowrap rounded-lg bg-black/35 border border-white/10 px-3 py-1.5 text-center font-mono tabular-nums text-cyan-300 max-sm:hidden">
-                        BPM: <span className="font-bold">{sessionBpm}</span>
-                    </div>
+                    {infoText && <span className="ssnn-run-status" role="status">{infoText}</span>}
                 </div>
             </header>
-            {presetDrafts}
 
             {/* main synthesiser layout split in grid */}
-            <main className="grid flex-1 min-h-0 grid-cols-[260px_1fr_210px_340px] divide-x divide-white/5 max-xl:grid-cols-[240px_1fr_300px] max-lg:grid-cols-1 max-lg:divide-y max-lg:divide-x-0">
+            <main className="ssnn-workbench">
                 
                 {/* 1. Left Controller Panel */}
-                <section className="flex flex-col gap-4 p-4 overflow-y-auto studio-scrollbar bg-[#111319]">
+                <section className="instrument-panel ssnn-controls">
                     <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2">
                         Network Controllers
                     </div>
@@ -991,8 +791,9 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     <div className="grid grid-cols-2 gap-2 mt-2">
                         <button
                             type="button"
+                            aria-pressed={state.spikeVis}
                             onClick={() => handleParameterChange('spikeVis', !state.spikeVis)}
-                            onMouseEnter={() => setInfoText('SpikeVis: Toggles the 60Hz visual rendering of spikes flashing in the central grid.')}
+                            onMouseEnter={() => setInfoText('SpikeVis: Toggles the display of network activity.')}
                             className={`rounded-md border py-1.5 text-[11px] font-semibold transition-colors ${
                                 state.spikeVis ? 'border-amber-500 bg-amber-500/10 text-amber-200' : 'border-white/10 text-slate-500'
                             }`}
@@ -1012,8 +813,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     </div>
 
                     {/* Spiking Model Diagram */}
-                    <div className="mt-4 rounded-lg border border-white/5 bg-[#0f1218] p-3 text-[10px]">
-                        <div className="font-bold text-amber-500/80 mb-2 uppercase tracking-wider text-center">Leaky Integrate-and-Fire Model</div>
+                    <details className="ssnn-model">
+                        <summary>Neuron model</summary>
                         <div className="relative border border-dashed border-white/10 rounded h-24 flex items-center justify-center bg-black/30 overflow-hidden">
                             {/* Hand-drawn style LIF schema */}
                             <svg className="w-full h-full p-2" viewBox="0 0 200 100">
@@ -1033,48 +834,26 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                                 <text x="165" y="35" fill="#f59e0b" fontSize="8" fontWeight="bold">Spike!</text>
                             </svg>
                         </div>
-                    </div>
+                    </details>
                 </section>
 
-                {/* 2. Middle Panel 1: Neural network activity grid */}
-                <section className="flex flex-col p-4 bg-[#0e1116] overflow-hidden min-w-0">
-                    <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2 mb-3">
-                        SPIKING NEURAL NETWORK GRID (960 NEURONS)
-                    </div>
-                    <div className="ssnn-canvas-shell flex-1 overflow-auto studio-scrollbar border border-white/5 bg-black/45 rounded-lg flex items-center justify-center p-3">
-                        <canvas
-                            ref={gridCanvasRef}
-                            width={320}
-                            height={660}
-                            className="w-full h-full block bg-[#0e1116] rounded-lg max-h-[640px] max-w-[600px] min-h-[380px]"
-                        />
-                    </div>
+                <section className="instrument-panel ssnn-monitor" aria-label="Network activity">
+                    <header className="ssnn-monitor-header">
+                        <h3>Network activity</h3>
+                        <span>{state.isEnabled ? (state.spikeVis ? 'Running' : 'Display off') : 'Stopped'}</span>
+                    </header>
+                    <div className="ssnn-layer-scale" aria-hidden="true"><span>Layer 1</span><span>8</span><span>16</span><span>24</span><span>32</span></div>
+                    <canvas ref={gridCanvasRef} width={640} height={240} aria-label="Spike activity by layer and neuron" />
                 </section>
-
-                {/* 3. Middle Panel 2: 32-Channel Wave slices */}
-                <section className="flex flex-col p-4 bg-[#111319] min-w-0 max-xl:hidden">
-                    <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2 mb-3">
-                        Neural Tape Loop Buffers
-                    </div>
-                    
-                    <div className="ssnn-canvas-shell flex-1 rounded-lg overflow-hidden border border-white/5 relative">
-                        <canvas 
-                            ref={waveCanvasRef} 
-                            width={190} 
-                            height={620}
-                            className="w-full h-full block bg-[#0f1218]"
-                        />
-                        {/* Overlay info */}
-                        <div className="absolute top-2 left-2 pointer-events-none rounded bg-black/60 border border-white/10 px-1.5 py-0.5 text-[8px] uppercase tracking-wider text-slate-400">
-                            Layer slices mapping
-                        </div>
-                    </div>
+                <section className="instrument-panel ssnn-tape" aria-label="Tape buffers">
+                    <h3>Tape buffers</h3>
+                    <canvas ref={waveCanvasRef} width={480} height={150} aria-label="Recorded audio by layer" />
                 </section>
 
                 {/* 4. Right Engine Settings Panel */}
-                <section className="flex flex-col gap-4 p-4 overflow-y-auto studio-scrollbar bg-[#141822]">
+                <section className="instrument-panel ssnn-engines">
                     <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2">
-                        SSNN Engine Editor
+                        Engine settings
                     </div>
 
                     {/* SpikeQ (Quantization Settings) */}
@@ -1134,8 +913,14 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
                     {/* Global Dials (Tuning, Decay, WetDry) */}
                     <div className="flex gap-2 justify-around">
-                        {renderCircularDial('Decay', state.decay, 0.05, 1.0, (v) => handleParameterChange('decay', v), 'stroke-amber-500')}
-                        {renderCircularDial('Dry Wet', state.wetDry, 0.0, 1.0, (v) => handleParameterChange('wetDry', v), 'stroke-cyan-500')}
+                        <label className="ssnn-effect">
+                            <span>Decay <output>{state.decay.toFixed(2)}</output></span>
+                            <input type="range" min={0.05} max={1} step={0.01} value={state.decay} onChange={e => handleParameterChange('decay', e.currentTarget.valueAsNumber)} />
+                        </label>
+                        <label className="ssnn-effect">
+                            <span>Dry / wet <output>{state.wetDry.toFixed(2)}</output></span>
+                            <input type="range" min={0} max={1} step={0.01} value={state.wetDry} onChange={e => handleParameterChange('wetDry', e.currentTarget.valueAsNumber)} />
+                        </label>
                     </div>
 
                     {/* Scale Selector */}
@@ -1320,7 +1105,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             </main>
 
             {/* Bottom Dashboard Area */}
-            <footer className="grid grid-cols-[1fr_340px] border-t border-white/5 divide-x divide-white/5 bg-[#0e1116] shrink-0 p-4 max-lg:grid-cols-1 max-lg:divide-y max-lg:divide-x-0">
+            <footer className="ssnn-output">
                 
                 {/* A. Bottom left controls: Column parameters and spectral shift */}
                 <div className="flex flex-col gap-3 pr-4 max-lg:pr-0 max-lg:pb-3">
@@ -1446,7 +1231,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
                 {/* B. Bottom right controls: Preset grid */}
                 <div className="flex flex-col gap-2.5 pl-4 max-lg:pl-0 max-lg:pt-3">
-                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">SSNN Preset Memory bank</div>
+                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Preset memory</div>
                     
                     <div className="grid grid-cols-6 gap-1.5">
                         {Array.from({ length: 12 }).map((_, idx) => {
@@ -1518,6 +1303,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
                 </div>
             </footer>
+            {presetDrafts}
         </div>
     );
 

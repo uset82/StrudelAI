@@ -122,7 +122,7 @@ try {
         return { bpm: value(rawTempo), scale, gain: gain > 1.5 ? gain / 100 : gain, muted: muted(rawMute) };
     }
     async function pressEnter() {
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     }
     async function click(locator, description) {
@@ -190,19 +190,24 @@ try {
     page.searchParams.set('room', `mixer-qa-${process.pid}`);
     const navigation = await send('Page.navigate', { url: page.href });
     assert.equal(navigation.errorText, undefined);
-    const workspace = (label) => text('header nav[aria-label="Studio workspaces"] button', label);
+    const workspace = (label) => text('nav[aria-label="Studio workspaces"] button', label);
+    await click(workspace('Hub'), 'open the Hub');
     await waitFor('Mixer drafts on Hub', () => presented(panel), 30000);
     await click(workspace('Code'), 'open Code for native mixer and track readouts');
+    await click(text('.wb-segments button', 'Channel rack'), 'open the channel rack for snapshot export');
+    await click(text('summary', 'Mixer drafts'), 'open Code mixer draft tools');
     await waitFor('Mixer drafts on Code', () => presented(panel), 30000);
-    assert.equal(await revision(), 0);
     const settingsDisclosure = `Array.from((${panel})?.querySelectorAll('summary') ?? []).find(el => el.textContent.trim() === 'Current mixer settings')`;
     if (await presented(settingsDisclosure) && !await read(`(${settingsDisclosure})?.parentElement.open`)) {
         await click(settingsDisclosure, 'open current mixer settings');
     }
+    await delay(500);
+    // A connected room can supply an initial settings revision during hydration.
+    const initialRevision = await revision();
+    assert.ok(Number.isInteger(initialRevision) && initialRevision >= 0);
     const before = await settings();
     assert.notDeepEqual(before, { bpm: 96, gain: 0.4, muted: true }, 'Fixture starts untouched.');
     const original = await snapshot();
-    await delay(400);
     const audioBaseline = await read('window.qaMixerAudio()');
     const operations = [
         { type: 'set_tempo', bpm: 96 },
@@ -214,19 +219,19 @@ try {
     await send('Input.insertText', { text: `/mix ${JSON.stringify({ operations })}` });
     await pressEnter();
     await waitFor('a staged mixer edit is available to review', () => presented(apply));
-    assert.equal(await revision(), 0);
+    assert.equal(await revision(), initialRevision);
     assert.deepEqual(await settings(), before, 'Staging must not change live controls.');
     assert.deepEqual(await snapshot(), original);
     await quiet(audioBaseline, 'Staging a reviewed mixer edit');
     await click(apply, 'approve the mixer changes locally');
     await waitFor('all mixer settings applied to the same revision', async () => {
         const current = await settings();
-        return await revision() === 1 && current.bpm === 96 && current.scale === 'D dorian' && current.gain === 0.4 && current.muted;
+        return await revision() === initialRevision + 1 && current.bpm === 96 && current.scale === 'D dorian' && current.gain === 0.4 && current.muted;
     });
     assert.deepEqual(await snapshot(), original, 'Mixer settings may not rewrite any track code.');
     await quiet(audioBaseline, 'Applying tempo, scale, gain, and mute while stopped');
     await click(undo, 'undo the mixer edit');
-    await waitFor('mixer revision advanced after undo', async () => await revision() === 2);
+    await waitFor('mixer revision advanced after undo', async () => await revision() === initialRevision + 2);
     assert.deepEqual(await settings(), before);
     assert.deepEqual(await snapshot(), original);
     await quiet(audioBaseline, 'Undoing a mixer edit');
@@ -254,12 +259,12 @@ try {
             const response = await call('project');
             assert.equal(response.status, 200);
             const { result } = await response.json();
-            assert.equal(result.mixer.revision, 2);
+            assert.equal(result.mixer.revision, initialRevision + 2);
             assert.equal(result.mixer.scale, before.scale);
             assert.deepEqual(result.tracks, original.tracks, 'Code is shared via its existing separate lane only.');
             assert.doesNotMatch(JSON.stringify(result.mixer), /"(pattern|source|isPlaying|transport|audio|clip|device)"/i);
             const requestId = 'mixer-browser-qa';
-            const proposed = await call('mixer-drafts', { requestId, plan: { version: 1, baseRevision: 2, operations } });
+            const proposed = await call('mixer-drafts', { requestId, plan: { version: 1, baseRevision: initialRevision + 2, operations } });
             assert.equal(proposed.status, 200);
             assert.equal((await proposed.json()).result.status, 'pending');
             await waitFor('paired request acknowledgement', async () => {
@@ -267,7 +272,7 @@ try {
                 return response.ok && (await response.json()).result.status === 'staged';
             });
             await waitFor('paired mixer review is available', () => presented(apply));
-            assert.equal(await revision(), 2);
+            assert.equal(await revision(), initialRevision + 2);
             assert.deepEqual(await settings(), before);
             const staged = await call('project');
             assert.ok(staged.ok);
@@ -278,7 +283,7 @@ try {
                 const updated = await call('project');
                 if (!updated.ok) return false;
                 const { result: current } = await updated.json();
-                return current.mixer.revision === 3 && current.mixer.bpm === 96 && current.mixer.scale === 'D dorian';
+                return current.mixer.revision === initialRevision + 3 && current.mixer.bpm === 96 && current.mixer.scale === 'D dorian';
             });
             assert.equal((await settings()).scale, 'D dorian');
             assert.deepEqual(await snapshot(), original);
@@ -287,7 +292,7 @@ try {
             await waitFor('both clients see scale restored after Undo', async () => {
                 const restored = await call('project');
                 return restored.ok && (await restored.json()).result.mixer.scale === before.scale &&
-                    await revision() === 4 && (await settings()).scale === before.scale;
+                    await revision() === initialRevision + 4 && (await settings()).scale === before.scale;
             });
             assert.deepEqual(await snapshot(), original);
             await quiet(audioBaseline, 'Undoing the paired scale change');

@@ -95,8 +95,19 @@ try {
             if (!node?.getClientRects().length || node.disabled) return null;
             node.scrollIntoView({ block: 'center', inline: 'center' });
             const r = node.getBoundingClientRect();
-            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            if (node.contains(document.elementFromPoint(x, y))) return { x, y };
+            if (node.matches('button,summary')) {
+                node.focus({ preventScroll: true });
+                if (document.activeElement === node) return { keyboard: true };
+            }
+            return null;
         })()`));
+        if (point.keyboard) {
+            await send('Input.dispatchKeyEvent', { type:'keyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13, text:'\r' });
+            await send('Input.dispatchKeyEvent', { type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13 });
+            return;
+        }
         await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
         await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
     }
@@ -123,10 +134,11 @@ try {
         assert.equal(await read(`(${locator})?.value`), value);
     }
 
-    const stopped = () => read(`Array.from(document.querySelectorAll('button[aria-label="Play"],button[aria-label="Start playback"]')).some(el => el.getClientRects().length)
-        && !Array.from(document.querySelectorAll('button[aria-label="Pause"],button[aria-label="Stop playback"]')).some(el => el.getClientRects().length)`);
+    const stopped = () => read(`Boolean(document.querySelector('[data-studio-main-transport][data-studio-transport-armed="false"]')) &&
+        !document.querySelector('[data-studio-main-transport="playing"]') && !window.__strudelScheduler__?.started`);
     async function exportProject() {
         await click(button('Code'), 'Code tab');
+        await click(button('Channel rack'), 'open track documents');
         const index = await read('window.__gardenQaSnapshots.length');
         await click(button('Export snapshot'), 'Export Studio project');
         const snapshot = await waitFor('exported project JSON', () => read(`window.__gardenQaSnapshots[${index}]`));
@@ -147,6 +159,7 @@ try {
         await send('Page.reload', { ignoreCache: true });
         await waitFor('a fresh Studio document', () => read(`performance.timeOrigin !== ${before} && document.readyState === 'complete'`), 30_000);
         await click(button('Garden'), 'Garden after reload');
+        await click(button('Patches'), 'Patch recipes after reload');
         await waitFor('ready patch form', () => read(`(${button('Save patch favorite')})?.disabled === false`));
     }
 
@@ -189,11 +202,50 @@ try {
     assert.equal(await stopped(), true);
 
     await click(button('Garden'), 'Garden tab');
-    await waitFor('Garden patch drafts heading', () => read(`Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,legend')).some(el =>
-        el.getClientRects().length && el.textContent.trim() === 'Garden patch drafts')`), 30_000);
-    await click(button('Grow'), 'Legacy seed grower');
-    await click(button('Drums'), 'Select a different Garden role');
+    await waitFor('Garden branch editor on entry', () => read('document.querySelector(".garden-map")?.getClientRects().length'));
+    const viewport = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor:1, mobile:width < 768 });
+    const expectGardenLayout = async (stacked, description) => {
+        await waitFor(description, () => read(`(() => {
+            const seed = document.querySelector('.garden-seed').getBoundingClientRect();
+            const library = document.querySelector('.garden-library').getBoundingClientRect();
+            const map = document.querySelector('.garden-map').getBoundingClientRect();
+            return document.querySelectorAll('.garden-map [data-branch]').length === 12
+                && Math.abs(map.width-map.height) < 1 && map.width > 230 && map.right <= innerWidth
+                && map.bottom <= seed.bottom + 1
+                && (${stacked} ? library.top >= seed.bottom && library.top >= map.bottom : seed.width > library.width && library.left >= seed.right);
+        })()`));
+    };
+    for (const [width,height] of [[1440,900],[1280,720],[390,844]]) {
+        await viewport(width,height);
+        await waitFor('Garden viewport at ' + width, () => read(`innerWidth === ${width}`));
+        if (width === 1280) {
+            await expectGardenLayout(true, 'Garden adapts to the open chat on a laptop');
+            await click(firstVisible('button[aria-label="Close assistant"]'), 'give Garden the full editor width');
+        }
+        await expectGardenLayout(width === 390, 'Canvas and library geometry at ' + width);
+    }
+    await viewport(1440,900);
+    await click(button('Drums', 'document.querySelector(".garden-instrument")'), 'Select a different Garden role');
     await click(button('New Seed'), 'Grow a seed without starting playback');
+    await click(firstVisible('[data-branch="3"]'), 'Select the fourth radial branch');
+    await waitFor('branch selection', () => read('document.querySelector(\'[data-branch="3"]\').getAttribute("aria-pressed") === "true"'));
+    const chart = await read('document.querySelector(".garden-spokes").getBoundingClientRect().toJSON()');
+    for (const [type, radius] of [['mousePressed', .20], ['mouseMoved', .30], ['mouseReleased', .30]]) {
+        await send('Input.dispatchMouseEvent', { type, x:chart.left + chart.width*(.5+radius), y:chart.top+chart.height/2,
+            button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1 });
+    }
+    const growth = Number(await read('document.querySelector(\'input[aria-label="Branch growth"]\').value'));
+    assert.ok(growth > .79 && growth < .86, 'Dragged radius determines branch growth');
+    await click(firstVisible('.garden-star'), 'Save a variant from Grow');
+    await click(firstVisible('.garden-library-tabs button:last-child'), 'View favorite variants');
+    assert.equal(await read('document.querySelectorAll(".garden-patch-row").length'), 1);
+    await click(firstVisible('.garden-star'), 'Remove favorite variant');
+    await waitFor('empty library', () => read('Boolean(document.querySelector(".garden-empty"))'));
+    await click(firstVisible('.garden-map-seed'), 'Edit parent DNA');
+    for (const tab of ['DNA', 'Genopatch', 'Perform', 'Grow']) {
+        await click(button(tab), 'Open Garden ' + tab);
+        assert.equal(await read(`(${button(tab)}).getAttribute('aria-pressed')`), 'true');
+    }
     await delay(250);
     assert.equal(await stopped(), true, 'Selecting or growing a Garden seed must not start playback.');
     await click(button('Patches'), 'Reproducible patches');
@@ -302,7 +354,7 @@ try {
     const beforeChat = modelRequests;
     await click(chatInput, 'Chat command input while in Code');
     await send('Input.insertText', { text: chat });
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Enter', key: 'Enter', windowsVirtualKeyCode: 13 });
     await waitFor('chat draft in Code without a view switch', () => read(`Array.from(document.querySelectorAll('textarea[aria-label="bass Strudel draft"]')).some(
         el => el.getClientRects().length && el.value === ${JSON.stringify(prepared)})`));

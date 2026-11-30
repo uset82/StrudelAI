@@ -144,7 +144,7 @@ try {
             return null;
         })()`));
         if (point.keyboard) {
-            await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             return;
         }
@@ -154,7 +154,7 @@ try {
     async function sendChat(text) {
         await click(visible('input[aria-label="Chat command input"]'), 'visible studio chat input');
         await send('Input.insertText', { text });
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     }
     async function noActivation(label, baseline) {
@@ -271,7 +271,7 @@ try {
     assert.equal(modelRequests, 0, 'A typed Voice preset plan does not call a provider.');
     await noActivation('staging a Voice preset in chat', baseline);
 
-    const voiceTab = visible('header button[aria-pressed]', `el.textContent.trim() === 'Voice'`);
+    const voiceTab = visible('nav[aria-label="Studio workspaces"] button[aria-pressed], header button[aria-pressed]', `el.textContent.trim() === 'Voice'`);
     await read(`window.qaVoiceLastControl = null; document.addEventListener('click', event => {
         const node = event.target.closest('button,[role="tab"]');
         if (node) window.qaVoiceLastControl = node.textContent.trim().slice(0, 30);

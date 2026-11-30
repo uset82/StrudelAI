@@ -814,11 +814,11 @@ function stripExprPrefix(pattern: string): string {
     return trimmed.startsWith(EXPR_PREFIX) ? trimmed.slice(EXPR_PREFIX.length) : trimmed;
 }
 
-function applyLaneMix(pattern: string, lane: Lane, group: LaneGroup): string {
+function applyLaneMix(pattern: string, lane: Lane, group: LaneGroup, clip: Clip): string {
     let mixed = pattern;
-    const vol = lane.volume * group.volume;
-    if (vol !== 1 && vol > 0) {
-        mixed = `(${mixed}).gain(${vol.toFixed(3)})`;
+    const vol = lane.volume * group.volume * (clip.gain ?? 1) * (clip.phaseInverted ? -1 : 1);
+    if (vol !== 1) {
+        mixed = `(${mixed}).postgain(${vol.toFixed(3)})`;
     }
     if (lane.pan !== 0) {
         mixed = `(${mixed}).pan(${((lane.pan + 1) / 2).toFixed(3)})`;
@@ -836,31 +836,8 @@ function applyLaneMix(pattern: string, lane: Lane, group: LaneGroup): string {
     return mixed;
 }
 
-/** One cycle = one bar in 4/4 with DEFAULT_BEATS_PER_CYCLE */
-function buildCycleMask(startBar: number, lengthBars: number): string {
-    return [
-        ...Array(Math.max(0, startBar)).fill('0'),
-        ...Array(Math.max(1, lengthBars)).fill('1'),
-    ].join(' ');
-}
-
-/**
- * Convert a clip to timeline-aware Strudel code.
- * Uses cycle masks so clips start/end on the arrangement grid.
- */
-function applyClipModifiers(pattern: string, clip: Clip): string {
-    let modified = pattern;
-    const gain = clip.gain ?? 1;
-    if (clip.phaseInverted && gain !== 0) {
-        modified = `(${modified}).gain(${(-gain).toFixed(3)})`;
-    } else if (gain !== 1) {
-        modified = `(${modified}).gain(${gain.toFixed(3)})`;
-    }
-    return modified;
-}
-
-function buildTimedClipCode(clip: Clip, lane: Lane, group: LaneGroup): string | null {
-    if (clip.muted || lane.muted || group.muted) {
+function buildTimedClipCode(clip: Clip, lane: Lane, group: LaneGroup, totalBars: number): string | null {
+    if (clip.muted || lane.muted || group.muted || !lane.volume || !group.volume || clip.gain === 0) {
         return null;
     }
 
@@ -869,16 +846,16 @@ function buildTimedClipCode(clip: Clip, lane: Lane, group: LaneGroup): string | 
 
     const startBar = Math.max(0, Math.round(clip.startBar));
     const lengthBars = Math.max(1, Math.round(clip.lengthBars));
-    const masked = applyLaneMix(applyClipModifiers(raw, clip), lane, group);
-    const mask = buildCycleMask(startBar, lengthBars);
-
-    return `(${masked}).mask("${mask}")`;
+    const mixed = applyLaneMix(raw, lane, group, clip);
+    // Angle brackets advance by one item per cycle. All lanes share the same song length.
+    const mask = Array.from({ length: totalBars }, (_, bar) => bar >= startBar && bar < startBar + lengthBars ? 1 : 0);
+    return `(${mixed}).mask(m("<${mask.join(' ')}>"))`;
 }
 
 /**
  * Build a Strudel expression for a single lane with all its clips on the timeline.
  */
-function buildLaneCode(lane: Lane, group: LaneGroup, allGroups: LaneGroup[]): string | null {
+function buildLaneCode(lane: Lane, group: LaneGroup, allGroups: LaneGroup[], totalBars: number): string | null {
     if (lane.muted || group.muted || lane.clips.length === 0) {
         return null;
     }
@@ -892,25 +869,21 @@ function buildLaneCode(lane: Lane, group: LaneGroup, allGroups: LaneGroup[]): st
 
     const clipPatterns = lane.clips
         .filter((clip) => !clip.muted)
-        .map((clip) => buildTimedClipCode(clip, lane, group))
+        .map((clip) => buildTimedClipCode(clip, lane, group, totalBars))
         .filter((pattern): pattern is string => pattern !== null);
 
     if (clipPatterns.length === 0) {
         return null;
     }
 
-    if (clipPatterns.length === 1) {
-        return clipPatterns[0];
-    }
-
-    return `stack(${clipPatterns.join(', ')})`;
+    return clipPatterns.length === 1 ? clipPatterns[0] : `stack(${clipPatterns.join(', ')})`;
 }
 
 /**
  * Build complete arrangement Strudel code with per-clip timeline placement.
  * Call setTempoBpm(arrangement.bpm) before eval for correct bar timing.
  */
-export function buildArrangementCode(arrangement: ArrangementState): string {
+export function buildArrangementCode(arrangement: ArrangementState, cycleOrigin = 0): string {
     const { groups } = arrangement;
     const allLanePatterns: string[] = [];
 
@@ -921,7 +894,7 @@ export function buildArrangementCode(arrangement: ArrangementState): string {
         if (hasGroupSolo && !group.solo) continue;
 
         for (const lane of group.lanes) {
-            const laneCode = buildLaneCode(lane, group, groups);
+            const laneCode = buildLaneCode(lane, group, groups, arrangement.totalBars);
             if (laneCode !== null) {
                 allLanePatterns.push(laneCode);
             }
@@ -932,11 +905,16 @@ export function buildArrangementCode(arrangement: ArrangementState): string {
         return 'silence';
     }
 
-    if (allLanePatterns.length === 1) {
-        return `stack(${allLanePatterns[0]})`;
-    }
+    const start = arrangement.loopEnabled ? arrangement.loopStart : 0;
+    const end = arrangement.loopEnabled ? arrangement.loopEnd : arrangement.totalBars;
+    const phrase = `stack(\n  ${allLanePatterns.join(',\n  ')}\n).ribbon(${start}, ${Math.max(1, end - start)})`;
+    return cycleOrigin ? `${phrase}.late(${cycleOrigin.toFixed(5)})` : phrase;
+}
 
-    return `stack(\n  ${allLanePatterns.join(',\n  ')}\n)`;
+/** Shared audio-clock position, also when another layer has already started it. */
+export function getPlaylistSchedulerCycle(): number {
+    const scheduler = getScheduler();
+    return scheduler?.started && typeof scheduler.now === 'function' ? Math.max(0, scheduler.now()) : 0;
 }
 
 async function ensureSynths() {

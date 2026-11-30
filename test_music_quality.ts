@@ -487,8 +487,6 @@ assert.equal(vocalLane!.clips[0].startBar, 0, 'vocal clip should start at bar 1'
 assert.equal(drumsLane!.clips[0].startBar, 0, 'drum clip should start at bar 1');
 assert.equal(bassLane!.clips[0].startBar, 8, 'bass clip should start later in the arrangement');
 const arrangementCode = buildArrangementCode(arrangement);
-assert.match(arrangementCode, /\.mask\("1 1 1 1 1 1 1 1"\)/, 'vocal clip should be masked to the first eight bars');
-assert.match(arrangementCode, /\.mask\("0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1"\)/, 'bass clip should be masked to the second eight bars');
 assert.doesNotMatch(arrangementCode, /\.bank\s*\(|\.slider\s*\(|\.analyze\s*\(/, 'arrangement playback code should stay within supported Strudel helpers');
 
 const compactRawStack = "stack(stack(s('RolandTR909_bd ~ RolandTR909_bd ~').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500)), note(m('c2 ~ eb2 ~ g1 ~ bb1 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58), note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2))";
@@ -503,8 +501,8 @@ assert.equal(formatStrudelDisplayCode(formattedRawStack), formattedRawStack, 'di
 
 const strudelCodeViewSource = readFileSync('src/components/StrudelCodeView.tsx', 'utf-8');
 assert.match(strudelCodeViewSource, /<textarea[\s\S]*aria-label="Strudel code editor"/, 'workspace should keep one editable textarea code editor');
-assert.match(strudelCodeViewSource, />\s*Copy Code\s*</, 'workspace should expose a clear Copy Code button');
-assert.match(strudelCodeViewSource, />\s*Replace Workspace Code\s*</, 'workspace should expose a clear Replace Workspace Code button');
+assert.match(strudelCodeViewSource, /onClick=\{copyCodeToClipboard\}\s+aria-label="Copy code"/, 'workspace should expose an accessible Copy code action');
+assert.match(strudelCodeViewSource, /onClick=\{replaceWorkspaceCode\}\s+aria-label="Replace workspace code"/, 'workspace should expose an accessible replace workspace code action');
 assert.match(strudelCodeViewSource, /strudel-code-highlight[\s\S]*aria-hidden="true"/, 'syntax highlight layer should remain accessibility-hidden');
 assert.doesNotMatch(strudelCodeViewSource, /Formatted \(selectable for copy\)|Selectable formatted Strudel code stack/i, 'workspace must not render a duplicate read-only formatted code box');
 
@@ -1089,6 +1087,26 @@ async function verifyStudioPlaybackPatterns() {
     assert.equal(malformed.newState, undefined);
     await strudelCore.evalScope(strudelCore, strudelMini);
     strudelMini.miniAllStrings();
+    const bassSolo = structuredClone(arrangement);
+    const sub = bassSolo.groups[0].lanes.find(lane => lane.type === 'bass')!;
+    sub.solo = true;
+    sub.clips[0].pattern = 'note(m("c2*4")).s("triangle").gain(0.35)';
+    sub.clips[0].gain = 0.5;
+    bassSolo.loopEnabled = false;
+    const compiled = async (origin = 0) => (await strudelCore.evaluate(buildArrangementCode(bassSolo, origin))).pattern;
+    const song = await compiled();
+    const count = (pattern: typeof song, bar: number) => pattern.queryArc(bar, bar + 1).length;
+    assert.deepEqual(Array.from({ length: 17 }, (_, bar) => count(song, bar)), [...Array(8).fill(0), ...Array(8).fill(4), 0],
+        'a clip begins on its own bar and stops at the song boundary');
+    assert.equal(song.queryArc(8, 9)[0].value.gain, 0.35, 'the mixer preserves the original note dynamics');
+    assert.equal(song.queryArc(8, 9)[0].value.postgain, sub.volume * sub.clips[0].gain, 'lane and clip trims multiply');
+    bassSolo.loopEnabled = true;
+    assert.equal(count(await compiled(), 8), 0, 'the default eight-bar loop excludes the second half of the song');
+    bassSolo.loopStart = 7; bassSolo.loopEnd = 9;
+    const loop = await compiled(3);
+    assert.deepEqual([3, 4, 5, 6].map(bar => count(loop, bar)), [0, 4, 0, 4], 'loop and resume align to the shared scheduler origin');
+    sub.volume = 0;
+    assert.equal(buildArrangementCode(bassSolo), 'silence', 'a zero fader schedules no audio on its solo lane');
     for (const arrangement of [localRockPipeline, electronicDemo]) {
         for (const [role, code] of Object.entries(arrangement.tracks)) {
             if (!code || code === 'silence') continue;

@@ -1,9 +1,10 @@
 'use client';
 
+import './instruments.css';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-    Mic, Play, Pause, Square, Download, Send, 
-    Trash2, Sparkles, RefreshCw, Volume2, Upload 
+import {
+    Mic, Play, Pause, Square, Download, Send,
+    Trash2, RefreshCw, Volume2, Upload,
 } from 'lucide-react';
 import { VoiceClip, VoiceStyle, VoiceEffectSettings, AmbienceType } from '../lib/voice-synthesizer/types';
 import { voicePresets } from '../lib/voice-synthesizer/presets';
@@ -11,7 +12,15 @@ import { ttsAdapter } from '../lib/voice-synthesizer/ttsAdapter';
 import { checkVoiceSafety } from '../lib/voice-synthesizer/safety';
 import { voiceAmbienceManager } from '../lib/voice-synthesizer/ambience';
 import type { StudioVoiceAmbience } from '../lib/studio/voicePlan';
-import { decodeVoiceClip, renderProcessedAudio, renderVoiceBuffer, downloadBlob, VOICE_FILE_LIMIT, VOICE_SECONDS_LIMIT } from '../lib/voice-synthesizer/audioExport';
+import {
+    decodeVoiceClip,
+    renderProcessedAudio,
+    renderVoiceBuffer,
+    downloadBlob,
+    VOICE_FILE_LIMIT,
+    VOICE_SECONDS_LIMIT,
+} from '../lib/voice-synthesizer/audioExport';
+import styles from './VoiceLab.module.css';
 
 type Props = {
     active: boolean;
@@ -24,9 +33,165 @@ type Props = {
     presetDrafts: React.ReactNode;
 };
 
-export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, preparedAmbience, onChoosePreset, onChangeEffect, textSuggestion, presetDrafts }: Props) {
+interface ClipVisualAnalysis {
+    sampleRateHz: number;
+    channels: number;
+    overviewPeaks: number[];
+    spectrogramCols: Uint8Array[];
+    bins: number;
+}
+
+const OVERVIEW_BAR_COUNT = 140;
+const FFT_SIZE = 256;
+const SPECTRAL_BINS = 96;
+const MAX_SPECTRAL_COLS = 180;
+
+export function formatVoiceEdisonDuration(durationSec?: number): string {
+    if (durationSec === undefined || !Number.isFinite(durationSec) || durationSec < 0) {
+        return '00:00.000';
+    }
+    const mins = Math.floor(durationSec / 60);
+    const secs = durationSec % 60;
+    return `${String(mins).padStart(2, '0')}:${secs.toFixed(3).padStart(6, '0')}`;
+}
+
+function computeOverviewPeaks(samples: Float32Array, bucketCount = OVERVIEW_BAR_COUNT): number[] {
+    if (samples.length === 0) return Array.from({ length: bucketCount }, () => 0.04);
+    const peaks: number[] = [];
+    let globalMax = 1e-4;
+    const step = Math.max(1, Math.floor(samples.length / bucketCount));
+
+    for (let b = 0; b < bucketCount; b++) {
+        const start = b * step;
+        const end = Math.min(samples.length, start + step);
+        let maxAbs = 0;
+        for (let i = start; i < end; i++) {
+            const v = Math.abs(samples[i]);
+            if (v > maxAbs) maxAbs = v;
+        }
+        if (maxAbs > globalMax) globalMax = maxAbs;
+        peaks.push(maxAbs);
+    }
+
+    return peaks.map((p) => Math.max(0.06, Math.min(1, p / globalMax)));
+}
+
+function radix2FftInPlace(real: Float64Array, imag: Float64Array): void {
+    const n = real.length;
+    let j = 0;
+    for (let i = 0; i < n; i++) {
+        if (i < j) {
+            const tr = real[i];
+            const ti = imag[i];
+            real[i] = real[j];
+            imag[i] = imag[j];
+            real[j] = tr;
+            imag[j] = ti;
+        }
+        let m = n >> 1;
+        while (m >= 1 && j >= m) {
+            j -= m;
+            m >>= 1;
+        }
+        j += m;
+    }
+
+    for (let len = 2; len <= n; len <<= 1) {
+        const half = len >> 1;
+        const angle = (-2 * Math.PI) / len;
+        const wStepR = Math.cos(angle);
+        const wStepI = Math.sin(angle);
+        for (let i = 0; i < n; i += len) {
+            let wr = 1;
+            let wi = 0;
+            for (let k = 0; k < half; k++) {
+                const evenIdx = i + k;
+                const oddIdx = evenIdx + half;
+                const tr = wr * real[oddIdx] - wi * imag[oddIdx];
+                const ti = wr * imag[oddIdx] + wi * real[oddIdx];
+                real[oddIdx] = real[evenIdx] - tr;
+                imag[oddIdx] = imag[evenIdx] - ti;
+                real[evenIdx] += tr;
+                imag[evenIdx] += ti;
+                const nextWr = wr * wStepR - wi * wStepI;
+                wi = wr * wStepI + wi * wStepR;
+                wr = nextWr;
+            }
+        }
+    }
+}
+
+function computeSpectrogram(samples: Float32Array): { cols: Uint8Array[]; bins: number } {
+    if (samples.length < FFT_SIZE) {
+        return { cols: [], bins: SPECTRAL_BINS };
+    }
+    const colCount = Math.min(MAX_SPECTRAL_COLS, Math.max(24, Math.floor(samples.length / 128)));
+    const hop = Math.max(1, Math.floor((samples.length - FFT_SIZE) / Math.max(1, colCount - 1)));
+    const window = new Float64Array(FFT_SIZE);
+    for (let i = 0; i < FFT_SIZE; i++) {
+        window[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (FFT_SIZE - 1)));
+    }
+
+    const real = new Float64Array(FFT_SIZE);
+    const imag = new Float64Array(FFT_SIZE);
+    const cols: Uint8Array[] = [];
+
+    for (let c = 0; c < colCount; c++) {
+        const offset = Math.min(samples.length - FFT_SIZE, c * hop);
+        for (let i = 0; i < FFT_SIZE; i++) {
+            real[i] = samples[offset + i] * window[i];
+            imag[i] = 0;
+        }
+        radix2FftInPlace(real, imag);
+
+        const col = new Uint8Array(SPECTRAL_BINS);
+        for (let b = 0; b < SPECTRAL_BINS; b++) {
+            const re = real[b + 1];
+            const im = imag[b + 1];
+            const mag = Math.sqrt(re * re + im * im) / (FFT_SIZE * 0.5);
+            const db = 20 * Math.log10(mag + 1e-6);
+            const norm = Math.max(0, Math.min(1, (db + 72) / 72));
+            col[b] = Math.round(norm * 255);
+        }
+        cols.push(col);
+    }
+
+    return { cols, bins: SPECTRAL_BINS };
+}
+
+function spectralColorCss(intensity: number): string {
+    const t = intensity / 255;
+    if (t < 0.25) {
+        const k = t / 0.25;
+        return `rgb(${Math.round(30 + k * 24)}, ${Math.round(41 + k * 45)}, ${Math.round(48 + k * 56)})`;
+    }
+    if (t < 0.58) {
+        const k = (t - 0.25) / 0.33;
+        return `rgb(${Math.round(54 + k * 92)}, ${Math.round(86 + k * 116)}, ${Math.round(104 + k * 16)})`;
+    }
+    if (t < 0.85) {
+        const k = (t - 0.58) / 0.27;
+        return `rgb(${Math.round(146 + k * 100)}, ${Math.round(202 - k * 19)}, ${Math.round(120 - k * 19)})`;
+    }
+    const k = (t - 0.85) / 0.15;
+    return `rgb(${Math.round(246 + k * 9)}, ${Math.round(183 + k * 59)}, ${Math.round(101 + k * 113)})`;
+}
+
+export function VoiceSynthesizer({
+    active,
+    presetId: selectedPresetId,
+    effects,
+    preparedAmbience,
+    onChoosePreset,
+    onChangeEffect,
+    textSuggestion,
+    presetDrafts,
+}: Props) {
     const [clips, setClips] = useState<VoiceClip[]>([]);
     const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+    const [displayMode, setDisplayMode] = useState<'waveform' | 'spectral'>('waveform');
+    const [zoomLevel, setZoomLevel] = useState<1 | 2 | 4 | 8>(1);
+    const [playProgress, setPlayProgress] = useState(0);
     const [text, setText] = useState('');
     const [activeAmbience, setActiveAmbience] = useState<AmbienceType>('none');
     const [ambienceVol, setAmbienceVol] = useState(0.15);
@@ -47,7 +212,9 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
 
     // Refs
     const waveContainerRef = useRef<HTMLDivElement | null>(null);
+    const spectralCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const wavesurferRef = useRef<import('wavesurfer.js').default | null>(null);
+    const clipAnalysisRef = useRef<Map<string, ClipVisualAnalysis>>(new Map());
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const audioChunksRef = useRef<Blob[]>([]);
@@ -61,15 +228,21 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
     const registered = useRef(new Map<string, string>());
     const exportBusy = useRef(false);
 
-    const selectedClip = clips.find(c => c.id === selectedClipId) || null;
+    const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
+    const selectedAnalysis = selectedClip ? clipAnalysisRef.current.get(selectedClip.id) : undefined;
 
-    // ── WaveSurfer.js Initialization ──────────────────────────────────────────
     const releasePreview = useCallback(() => {
         const source = previewSource.current;
         const context = previewContext.current;
         previewSource.current = null;
         previewContext.current = null;
-        if (source) { source.onended = null; try { source.stop(); } catch {} source.disconnect(); }
+        if (source) {
+            source.onended = null;
+            try {
+                source.stop();
+            } catch {}
+            source.disconnect();
+        }
         if (context && context.state !== 'closed') void context.close().catch(() => {});
     }, []);
 
@@ -81,7 +254,7 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
             recorder.onstop = null;
             if (recorder.state !== 'inactive') recorder.stop();
         }
-        mediaStreamRef.current?.getTracks().forEach(track => track.stop());
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
         mediaStreamRef.current = null;
         if (recordingTimerRef.current !== null) window.clearInterval(recordingTimerRef.current);
         recordingTimerRef.current = null;
@@ -114,34 +287,50 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
     useEffect(() => {
         const urls = clipUrls.current;
         const samples = registered.current;
+        const analyses = clipAnalysisRef.current;
         return () => {
             for (const url of urls) URL.revokeObjectURL(url);
             for (const url of samples.values()) URL.revokeObjectURL(url);
-            urls.clear(); samples.clear();
+            urls.clear();
+            samples.clear();
+            analyses.clear();
         };
     }, []);
 
     useEffect(() => {
-        if (!active || !selectedClip) return;
+        if (!active || !selectedClip) {
+            setPlayProgress(0);
+            return;
+        }
         let cancelled = false;
         let instance: import('wavesurfer.js').default | undefined;
-        void import('wavesurfer.js').then(({ default: WaveSurfer }) => {
-            if (cancelled || !waveContainerRef.current) return;
-            const ws = WaveSurfer.create({
-                container: waveContainerRef.current,
-                waveColor: 'rgba(34, 211, 238, 0.25)',
-                progressColor: 'rgba(34, 211, 238, 0.85)',
-                cursorColor: '#22d3ee',
-                height: 100,
-                barWidth: 2,
-                barGap: 3,
-                normalize: true,
+        void import('wavesurfer.js')
+            .then(({ default: WaveSurfer }) => {
+                if (cancelled || !waveContainerRef.current) return;
+                const ws = WaveSurfer.create({
+                    container: waveContainerRef.current,
+                    waveColor: '#9ec99e',
+                    progressColor: '#f6b765',
+                    cursorColor: '#edf0ed',
+                    height: 204,
+                    cursorWidth: 2,
+                    normalize: true,
+                });
+                instance = ws;
+                wavesurferRef.current = ws;
+                ws.on('finish', () => {
+                    setIsPlayingClean(false);
+                    setPlayProgress(0);
+                });
+                ws.on('timeupdate', (currentTime: number) => {
+                    const dur = ws.getDuration();
+                    if (dur > 0) setPlayProgress(Math.min(1, Math.max(0, currentTime / dur)));
+                });
+                return ws.load(selectedClip.url);
+            })
+            .catch(() => {
+                if (!cancelled) setErrorMsg('Unable to display this clip’s waveform.');
             });
-            instance = ws;
-            wavesurferRef.current = ws;
-            ws.on('finish', () => setIsPlayingClean(false));
-            return ws.load(selectedClip.url);
-        }).catch(() => { if (!cancelled) setErrorMsg('Unable to display this clip’s waveform.'); });
         return () => {
             cancelled = true;
             if (wavesurferRef.current === instance) wavesurferRef.current = null;
@@ -152,32 +341,121 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         };
     }, [active, releasePreview, selectedClip]);
 
-    // ── Safety & Feedback Timing ──────────────────────────────────────────────
+    // Apply zoom level to WaveSurfer when loaded
+    useEffect(() => {
+        const ws = wavesurferRef.current;
+        if (!ws || !selectedClip) return;
+        try {
+            ws.zoom(zoomLevel === 1 ? 0 : zoomLevel * 45);
+        } catch {
+            // WaveSurfer may still be decoding; safe no-op
+        }
+    }, [zoomLevel, selectedClip]);
+
+    // Paint Spectral STFT canvas when in 'spectral' display mode
+    useEffect(() => {
+        if (displayMode !== 'spectral' || !spectralCanvasRef.current) return;
+        const canvas = spectralCanvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const width = 720;
+        const height = 210;
+        canvas.width = width;
+        canvas.height = height;
+
+        ctx.fillStyle = '#263138';
+        ctx.fillRect(0, 0, width, height);
+
+        const cols = selectedAnalysis?.spectrogramCols;
+        const bins = selectedAnalysis?.bins ?? SPECTRAL_BINS;
+        if (!cols || cols.length === 0) {
+            ctx.strokeStyle = 'rgba(202, 209, 209, 0.14)';
+            for (let y = 1; y < 4; y++) {
+                ctx.beginPath();
+                ctx.moveTo(0, (height * y) / 4);
+                ctx.lineTo(width, (height * y) / 4);
+                ctx.stroke();
+            }
+            return;
+        }
+
+        const colW = width / cols.length;
+        const binH = height / bins;
+        for (let x = 0; x < cols.length; x++) {
+            const col = cols[x];
+            const px = Math.floor(x * colW);
+            const pw = Math.max(1, Math.ceil(colW));
+            for (let b = 0; b < bins; b++) {
+                const val = col[b];
+                if (val <= 6) continue;
+                ctx.fillStyle = spectralColorCss(val);
+                const py = Math.floor(height - (b + 1) * binH);
+                ctx.fillRect(px, py, pw, Math.max(1, Math.ceil(binH)));
+            }
+        }
+    }, [displayMode, selectedAnalysis, selectedClipId]);
+
     const showSuccess = (msg: string) => {
         setSuccessMsg(msg);
         if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
         noticeTimer.current = window.setTimeout(() => setSuccessMsg(null), 4000);
     };
 
-    const addLocalClip = async (blob: Blob, source: 'recorded' | 'imported', name: string, generation: number) => {
+    const addLocalClip = async (
+        blob: Blob,
+        source: 'recorded' | 'imported',
+        name: string,
+        generation: number,
+    ) => {
         const selection = ++fileGeneration.current;
         try {
             const audio = await decodeVoiceClip(blob);
             if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
-            if (clipUrls.current.size >= 12) { setErrorMsg('Remove a clip before importing more than 12.'); return; }
+            if (clipUrls.current.size >= 12) {
+                setErrorMsg('Remove a clip before importing more than 12.');
+                return;
+            }
+            const pcm = audio.getChannelData(0);
+            const overviewPeaks = computeOverviewPeaks(pcm);
+            const { cols: spectrogramCols, bins } = computeSpectrogram(pcm);
+
             const url = URL.createObjectURL(blob);
             clipUrls.current.add(url);
-            const clip = { id: crypto.randomUUID(), name, source, blob, url, duration: audio.duration, createdAt: Date.now() };
-            setClips(previous => [clip, ...previous]);
+            const id = crypto.randomUUID();
+            clipAnalysisRef.current.set(id, {
+                sampleRateHz: audio.sampleRate,
+                channels: audio.numberOfChannels,
+                overviewPeaks,
+                spectrogramCols,
+                bins,
+            });
+
+            const clip: VoiceClip = {
+                id,
+                name,
+                source,
+                blob,
+                url,
+                duration: audio.duration,
+                createdAt: Date.now(),
+            };
+            setClips((previous) => [clip, ...previous]);
             setSelectedClipId(clip.id);
             showSuccess(source === 'imported' ? 'Audio imported locally.' : 'Voice clip recorded locally.');
         } catch (error) {
             if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
-            setErrorMsg(error instanceof DOMException ? 'Could not decode audio. Import a mono or stereo WAV or MP3.' : error instanceof Error ? error.message : 'Could not import this audio.');
+            setErrorMsg(
+                error instanceof DOMException
+                    ? 'Could not decode audio. Import a mono or stereo WAV or MP3.'
+                    : error instanceof Error
+                      ? error.message
+                      : 'Could not import this audio.',
+            );
         }
     };
 
-    // ── Microphone Recording ──────────────────────────────────────────────────
+    // ── Microphone Recording (Strictly Explicit Gesture Only) ────────────────
     const startRecording = async () => {
         if (isRequestingMic || mediaRecorderRef.current) return;
         const generation = viewGeneration.current;
@@ -188,11 +466,14 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (generation !== viewGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }
+            if (generation !== viewGeneration.current) {
+                stream.getTracks().forEach((track) => track.stop());
+                return;
+            }
             mediaStreamRef.current = stream;
             const recorder = new MediaRecorder(stream);
             let size = 0;
-            
+
             recorder.ondataavailable = (e) => {
                 if (e.data && e.data.size > 0) {
                     size += e.data.size;
@@ -206,12 +487,15 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
                 releaseRecorder();
                 if (generation !== viewGeneration.current) return;
                 setIsRecording(false);
-                if (size > VOICE_FILE_LIMIT) { setErrorMsg('Recording exceeded 12 MiB. Record a shorter clip.'); return; }
+                if (size > VOICE_FILE_LIMIT) {
+                    setErrorMsg('Recording exceeded 12 MiB. Record a shorter clip.');
+                    return;
+                }
                 void addLocalClip(audioBlob, 'recorded', `recorded_voice_${clips.length + 1}`, generation);
             };
 
             mediaRecorderRef.current = recorder;
-            recorder.start(250); // Get chunks every 250ms
+            recorder.start(250);
             setIsRecording(true);
 
             const started = performance.now();
@@ -220,7 +504,6 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
                 setRecordingTime(seconds);
                 if (seconds >= VOICE_SECONDS_LIMIT - 1 && recorder.state === 'recording') recorder.stop();
             }, 1000);
-
         } catch {
             if (generation !== viewGeneration.current) return;
             releaseRecorder();
@@ -241,17 +524,20 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         }
     };
 
-    // ── File Import ───────────────────────────────────────────────────────────
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.currentTarget.files?.[0];
         e.currentTarget.value = '';
         if (!file) return;
         setErrorMsg(null);
-        const name = file.name.replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 80) || 'voice_clip';
+        const name =
+            file.name
+                .replace(/\.[^.]*$/, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9_]/g, '_')
+                .slice(0, 80) || 'voice_clip';
         void addLocalClip(file, 'imported', name, viewGeneration.current);
     };
 
-    // ── TTS Web Speech ────────────────────────────────────────────────────────
     const generateTTS = () => {
         if (!text.trim()) {
             setErrorMsg('Please enter some text to synthesize.');
@@ -271,19 +557,15 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         ttsAdapter.speak(
             text,
             selectedPresetId,
-            () => {
-                setIsGeneratingTTS(false);
-            },
-            () => {
-                setIsTtsPlaying(false);
-            },
+            () => setIsGeneratingTTS(false),
+            () => setIsTtsPlaying(false),
             (err) => {
                 console.error('[TTS] Error:', err);
                 const msg = err instanceof Error ? err.message : 'Speech synthesis failed.';
                 setErrorMsg(msg);
                 setIsGeneratingTTS(false);
                 setIsTtsPlaying(false);
-            }
+            },
         );
     };
 
@@ -293,11 +575,9 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         setIsGeneratingTTS(false);
     };
 
-    // ── Processed Playback ────────────────────────────────────────────────────
     const playProcessed = async () => {
         if (!selectedClip?.blob || previewContext.current) return;
-        
-        // Stop clean playback if running
+
         if (isPlayingClean && wavesurferRef.current) {
             wavesurferRef.current.pause();
             setIsPlayingClean(false);
@@ -310,7 +590,6 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         try {
             context = new AudioContext();
             previewContext.current = context;
-            // Unlock in the originating click, before the offline render awaits.
             if (context.state === 'suspended') await context.resume();
             if (previewContext.current !== context) return;
             const audio = await renderVoiceBuffer(selectedClip.blob, effects);
@@ -333,7 +612,6 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         setIsPlayingProcessed(false);
     };
 
-    // ── WaveSurfer Clean Playback ─────────────────────────────────────────────
     const toggleClean = () => {
         if (!wavesurferRef.current || !selectedClip) return;
 
@@ -346,12 +624,17 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
             setIsPlayingClean(false);
         } else {
             const current = wavesurferRef.current;
-            void current.play().then(() => { if (wavesurferRef.current === current) setIsPlayingClean(true); })
-                .catch(() => { if (wavesurferRef.current === current) setErrorMsg('Could not play this clip.'); });
+            void current
+                .play()
+                .then(() => {
+                    if (wavesurferRef.current === current) setIsPlayingClean(true);
+                })
+                .catch(() => {
+                    if (wavesurferRef.current === current) setErrorMsg('Could not play this clip.');
+                });
         }
     };
 
-    // ── Ambience Control ──────────────────────────────────────────────────────
     const auditionAmbience = (type: AmbienceType, volume: number) => {
         setActiveAmbience(type);
         void voiceAmbienceManager.start(type, volume).catch(() => {
@@ -359,7 +642,9 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
             setErrorMsg('Could not start the atmosphere. Try the audition again.');
         });
     };
-    const toggleAmbience = (type: AmbienceType) => auditionAmbience(activeAmbience === type ? 'none' : type, ambienceVol);
+
+    const toggleAmbience = (type: AmbienceType) =>
+        auditionAmbience(activeAmbience === type ? 'none' : type, ambienceVol);
 
     const handleAmbienceVolChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = parseFloat(e.target.value);
@@ -367,26 +652,24 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         voiceAmbienceManager.setVolume(val);
     };
 
-    // ── Presets Handler ───────────────────────────────────────────────────────
     const choosePreset = (presetId: VoiceStyle) => {
         onChoosePreset(presetId);
         document.getElementById('voice-drafts-title')?.focus();
     };
 
-    // ── Slider Adjustments ─────────────────────────────────────────────────────
     const handleSliderChange = (param: keyof VoiceEffectSettings, val: number) => {
         onChangeEffect(param, val);
     };
 
-    // ── Clip Deletion ──────────────────────────────────────────────────────────
     const deleteClip = (id: string) => {
-        const target = clips.find(c => c.id === id);
+        const target = clips.find((c) => c.id === id);
         if (target) {
             URL.revokeObjectURL(target.url);
             clipUrls.current.delete(target.url);
         }
+        clipAnalysisRef.current.delete(id);
 
-        const remaining = clips.filter(c => c.id !== id);
+        const remaining = clips.filter((c) => c.id !== id);
         setClips(remaining);
 
         if (selectedClipId === id) {
@@ -394,7 +677,6 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         }
     };
 
-    // ── Export Audio File ─────────────────────────────────────────────────────
     const exportAudio = async () => {
         if (!selectedClip?.blob || exportBusy.current) return;
         const generation = viewGeneration.current;
@@ -410,512 +692,651 @@ export function VoiceSynthesizer({ active, presetId: selectedPresetId, effects, 
         } catch {
             if (generation === viewGeneration.current) setErrorMsg('Failed to render and export audio with effects.');
         } finally {
-            if (generation === viewGeneration.current) { exportBusy.current = false; setIsRenderingExport(false); }
+            if (generation === viewGeneration.current) {
+                exportBusy.current = false;
+                setIsRenderingExport(false);
+            }
         }
     };
 
-    // ── Send to Workspace ─────────────────────────────────────────────────────
     const sendToWorkspace = async () => {
         if (!selectedClip?.blob || exportBusy.current) return;
         const name = `voice_${selectedClip.name.slice(0, 48)}_${selectedClip.id.slice(0, 8)}`;
-        if (!registered.current.has(name) && registered.current.size >= 12) { setErrorMsg('This page already has 12 Voice Lab samples.'); return; }
+        if (!registered.current.has(name) && registered.current.size >= 12) {
+            setErrorMsg('This page already has 12 Voice Lab samples.');
+            return;
+        }
         const generation = viewGeneration.current;
         exportBusy.current = true;
         setIsRenderingExport(true);
         setErrorMsg(null);
 
         try {
-            const [{ registerSound, onTriggerSample }, wav] = await Promise.all([import('superdough'), renderProcessedAudio(selectedClip.blob, effects)]);
+            const [{ registerSound, onTriggerSample }, wav] = await Promise.all([
+                import('superdough'),
+                renderProcessedAudio(selectedClip.blob, effects),
+            ]);
             if (generation !== viewGeneration.current) return;
             const url = URL.createObjectURL(wav);
             const bank = [url];
             try {
-                registerSound(name, (time: number, value: Record<string, unknown>, onended: () => void) => onTriggerSample(time, value, onended, bank, (key: string) => key),
-                    { type: 'sample', samples: bank, tag: 'Voice Lab (local)' });
-            } catch (error) { URL.revokeObjectURL(url); throw error; }
+                registerSound(
+                    name,
+                    (time: number, value: Record<string, unknown>, onended: () => void) =>
+                        onTriggerSample(time, value, onended, bank, (key: string) => key),
+                    { type: 'sample', samples: bank, tag: 'Voice Lab (local)' },
+                );
+            } catch (error) {
+                URL.revokeObjectURL(url);
+                throw error;
+            }
             const prior = registered.current.get(name);
             if (prior) URL.revokeObjectURL(prior);
             registered.current.set(name, url);
             showSuccess(`Registered s("${name}") for this session. No audio started.`);
         } catch {
-            if (generation === viewGeneration.current) setErrorMsg('Could not register this local clip as a Studio sample.');
+            if (generation === viewGeneration.current) {
+                setErrorMsg('Could not register this local clip as a Studio sample.');
+            }
         } finally {
-            if (generation === viewGeneration.current) { exportBusy.current = false; setIsRenderingExport(false); }
+            if (generation === viewGeneration.current) {
+                exportBusy.current = false;
+                setIsRenderingExport(false);
+            }
         }
     };
 
-    return (
-        <div className="flex h-full flex-col gap-5 p-5 max-lg:p-3 overflow-y-auto studio-scrollbar text-slate-100 bg-[#0d1117]">
-            {/* Header Banner */}
-            <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
-                <div>
-                    <h2 className="text-xl font-bold tracking-wide text-cyan-400 flex items-center gap-2">
-                        <Sparkles className="h-5 w-5 text-cyan-400 animate-pulse" />
-                        Aether Voice Lab
-                    </h2>
-                    <p className="text-xs text-slate-400">Perform real-time browser-native voice recording, preset morphs, and FX synthesis.</p>
-                </div>
-                
-                {/* Warning notice */}
-                <div className="text-[10px] text-slate-500 bg-white/[0.03] px-3 py-1.5 rounded border border-white/5 max-sm:hidden">
-                    ⚠ Fictional character clone presets only. Real-world impersonation blocked.
-                </div>
-            </div>
-            {presetDrafts}
+    const handleMinimapSeek = (event: React.MouseEvent<HTMLDivElement>) => {
+        if (!wavesurferRef.current || !selectedClip) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+        wavesurferRef.current.seekTo(ratio);
+        setPlayProgress(ratio);
+    };
 
-            {/* Error/Success Feedbacks */}
+    const overviewBars =
+        selectedAnalysis?.overviewPeaks ??
+        Array.from({ length: OVERVIEW_BAR_COUNT }, (_, idx) => (idx % 8 === 0 ? 0.14 : 0.06));
+    const windowWidthPct = Math.max(12.5, 100 / zoomLevel);
+    const windowLeftPct = Math.min(
+        100 - windowWidthPct,
+        Math.max(0, playProgress * 100 - windowWidthPct * 0.5),
+    );
+
+    return (
+        <div className={`instrument studio-scrollbar ${styles.edisonRoot}`}>
             {errorMsg && (
-                <div role="alert" className="rounded border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <div role="alert" className={styles.alertError}>
                     {errorMsg}
                 </div>
             )}
             {successMsg && (
-                <div role="status" className="rounded border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+                <div role="status" className={styles.alertSuccess}>
                     {successMsg}
                 </div>
             )}
 
-            {/* Main Workbench Layout */}
-            <div className="grid grid-cols-3 gap-5 max-xl:grid-cols-1">
-                {/* Column 1: Record / TTS Input / Clip List */}
-                <div className="flex flex-col gap-4 col-span-1">
-                    {/* Recording Zone */}
-                    <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-3 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                        <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Microphone Input</h3>
-                        <div className="flex items-center gap-3">
-                            {isRecording ? (
-                                <button
-                                    onClick={stopRecording}
-                                    className="flex items-center gap-2 px-4 py-2.5 bg-rose-500 hover:bg-rose-600 active:scale-95 text-xs font-semibold rounded-md shadow-md text-white transition-all"
-                                >
-                                    <Square className="h-4.5 w-4.5 fill-current" />
-                                    Stop ({recordingTime}s)
-                                </button>
-                            ) : (
-                                <button
-                                    onClick={startRecording}
-                                    disabled={isRequestingMic}
-                                    className="flex items-center gap-2 px-4 py-2.5 bg-cyan-400 hover:bg-cyan-500 text-slate-950 active:scale-95 text-xs font-bold rounded-md shadow-md transition-all"
-                                >
-                                    <Mic className="h-4.5 w-4.5" />
-                                    {isRequestingMic ? 'Waiting for microphone…' : 'Record Voice'}
-                                </button>
-                            )}
+            {/* ── Edison Sample Editor Frame (≥60% Height) ── */}
+            <section className={styles.edisonFrame} aria-label="Voice Lab Edison sample editor">
+                <header className={styles.edisonHeader} role="group" aria-label="Edison clip info">
+                    <div className={styles.edisonTitleGroup}>
+                        <span className={styles.edisonBadge}>EDISON</span>
+                        <h2 className={styles.edisonClipTitle}>
+                            {selectedClip ? selectedClip.name : 'Voice Lab'}
+                        </h2>
+                    </div>
 
-                            {/* Drag & Drop Import */}
-                            <label className="flex items-center gap-2 px-4 py-2.5 bg-white/[0.04] border border-white/10 hover:bg-white/[0.08] focus-within:ring-2 focus-within:ring-cyan-400 cursor-pointer text-xs text-slate-300 font-semibold rounded-md transition-colors">
-                                <Upload className="h-4 w-4" />
-                                Import Audio
-                                <input
-                                    type="file"
-                                    accept="audio/*"
-                                    onChange={handleFileUpload}
-                                    className="sr-only"
+                    <div className={styles.edisonMetaPills}>
+                        <span className={styles.edisonMetaPill}>
+                            {selectedAnalysis?.sampleRateHz ?? 48000} Hz
+                        </span>
+                        <span className={styles.edisonMetaPill}>
+                            {selectedAnalysis?.channels === 2 ? 'Stereo' : 'Mono'}
+                        </span>
+                        <span className={styles.edisonMetaPill}>
+                            {clips.length} {clips.length === 1 ? 'clip' : 'clips'}
+                        </span>
+                    </div>
+
+                    <span className={styles.edisonDuration}>
+                        {formatVoiceEdisonDuration(selectedClip?.duration)}
+                    </span>
+
+                    <div className={styles.modeSegment} role="group" aria-label="Sample display mode">
+                        <button
+                            type="button"
+                            aria-pressed={displayMode === 'waveform'}
+                            onClick={() => setDisplayMode('waveform')}
+                        >
+                            Waveform
+                        </button>
+                        <button
+                            type="button"
+                            aria-pressed={displayMode === 'spectral'}
+                            onClick={() => setDisplayMode('spectral')}
+                        >
+                            Spectral
+                        </button>
+                    </div>
+                </header>
+
+                {/* Record / Import / Clip Selector Directly Above Waveform */}
+                <div className={styles.edisonToolbar}>
+                    {isRecording ? (
+                        <button type="button" onClick={stopRecording} className={styles.btnStopRecord}>
+                            <Square size={13} fill="currentColor" />
+                            Stop ({recordingTime}s)
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={startRecording}
+                            disabled={isRequestingMic}
+                            className={styles.btnRecord}
+                        >
+                            <Mic size={14} />
+                            {isRequestingMic ? 'Waiting for microphone…' : 'Record Voice'}
+                        </button>
+                    )}
+
+                    <label className={styles.btnImport}>
+                        <Upload size={14} />
+                        Import Audio
+                        <input
+                            type="file"
+                            accept="audio/*"
+                            onChange={handleFileUpload}
+                            className="sr-only"
+                        />
+                    </label>
+
+                    {clips.length > 0 && (
+                        <>
+                            <span className={styles.toolbarDivider} aria-hidden="true" />
+                            <div className={styles.clipStrip} role="group" aria-label="Recorded clips">
+                                {clips.map((clip) => (
+                                    <div
+                                        key={clip.id}
+                                        className={styles.clipPill}
+                                        data-selected={clip.id === selectedClipId}
+                                    >
+                                        <button
+                                            type="button"
+                                            className={styles.clipSelectBtn}
+                                            onClick={() => setSelectedClipId(clip.id)}
+                                            aria-pressed={clip.id === selectedClipId}
+                                        >
+                                            {clip.name}
+                                        </button>
+                                        <span className={styles.clipDurationTag}>
+                                            {clip.duration.toFixed(1)}s
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                deleteClip(clip.id);
+                                            }}
+                                            className={styles.clipDeleteBtn}
+                                            title="Delete clip"
+                                            aria-label={`Delete ${clip.name}`}
+                                        >
+                                            <Trash2 size={12} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        </>
+                    )}
+
+                    {selectedClip && (
+                        <div className={styles.clipActionsRight}>
+                            <button
+                                type="button"
+                                onClick={toggleClean}
+                                data-active={isPlayingClean}
+                                className={styles.btnTransport}
+                            >
+                                {isPlayingClean ? (
+                                    <Pause size={13} fill="currentColor" />
+                                ) : (
+                                    <Play size={13} fill="currentColor" />
+                                )}
+                                {isPlayingClean ? 'Pause clean' : 'Play Clean'}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={isPlayingProcessed ? stopProcessed : playProcessed}
+                                data-active={isPlayingProcessed}
+                                className={styles.btnPrimaryAction}
+                            >
+                                {isPlayingProcessed ? (
+                                    <Square size={13} fill="currentColor" />
+                                ) : (
+                                    <Play size={13} fill="currentColor" />
+                                )}
+                                {isPlayingProcessed ? 'Stop Processed' : 'Play Processed'}
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={sendToWorkspace}
+                                disabled={isRenderingExport}
+                                className={styles.btnSecondaryAction}
+                                title="Registers sample so you can write s('voice_filename') in live-code"
+                            >
+                                <Send size={13} />
+                                Send to Workspace
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={exportAudio}
+                                disabled={isRenderingExport}
+                                className={styles.btnSecondaryAction}
+                            >
+                                {isRenderingExport ? (
+                                    <RefreshCw size={13} className="animate-spin" />
+                                ) : (
+                                    <Download size={13} />
+                                )}
+                                {isRenderingExport ? 'Rendering WAV...' : 'Export WAV'}
+                            </button>
+                        </div>
+                    )}
+                </div>
+
+                {/* Dominant Recessed #263138 Sample Display (Waveform / Spectral FFT) */}
+                <div className={styles.viewportWell}>
+                    <div className={styles.zeroCrossLine} aria-hidden="true" />
+                    <div
+                        ref={waveContainerRef}
+                        className={styles.waveLayer}
+                        hidden={displayMode !== 'waveform'}
+                    />
+                    <div className={styles.spectralWrap} hidden={displayMode !== 'spectral'}>
+                        <canvas
+                            ref={spectralCanvasRef}
+                            className={styles.spectralCanvas}
+                            aria-label="Spectral frequency view"
+                        />
+                        <div className={styles.spectralAxis} aria-hidden="true">
+                            <span>18 kHz</span>
+                            <span>9 kHz</span>
+                            <span>4 kHz</span>
+                            <span>1 kHz</span>
+                            <span>100 Hz</span>
+                        </div>
+                    </div>
+                    {!selectedClip && (
+                        <span className={styles.emptyPrompt}>
+                            Record or import audio to view its waveform.
+                        </span>
+                    )}
+                </div>
+
+                {/* Bottom Edison Overview Minimap & Zoom Strip */}
+                <div className={styles.overviewBar}>
+                    <div
+                        className={styles.minimapTrack}
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Waveform overview position"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(playProgress * 100)}
+                        onClick={handleMinimapSeek}
+                    >
+                        {overviewBars.map((peak, index) => (
+                            <span
+                                key={index}
+                                className={styles.minimapBar}
+                                style={{ height: `${Math.round(peak * 100)}%` }}
+                            />
+                        ))}
+                        {selectedClip && (
+                            <>
+                                <span
+                                    className={styles.minimapWindow}
+                                    style={{
+                                        left: `${windowLeftPct.toFixed(1)}%`,
+                                        width: `${windowWidthPct.toFixed(1)}%`,
+                                    }}
                                 />
-                            </label>
+                                <span
+                                    className={styles.minimapPlayhead}
+                                    style={{ left: `${(playProgress * 100).toFixed(2)}%` }}
+                                />
+                            </>
+                        )}
+                    </div>
+
+                    <div className={styles.zoomControls} role="group" aria-label="Waveform zoom">
+                        <span>ZOOM</span>
+                        {([1, 2, 4, 8] as const).map((factor) => (
+                            <button
+                                key={factor}
+                                type="button"
+                                aria-pressed={zoomLevel === factor}
+                                onClick={() => setZoomLevel(factor)}
+                            >
+                                {factor}×
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* ── Lower Grouped Controls Dock: Voice Presets & TTS | DSP Rack | Ambience & Drafts ── */}
+            <div className={styles.lowerDock}>
+                <div className={styles.dockColumn}>
+                    <div className={styles.panelCard}>
+                        <div className={styles.panelHeader}>
+                            <h3>Voice Preset</h3>
+                        </div>
+                        <div className={styles.presetRow}>
+                            <label htmlFor="voice-preset">Voice preset</label>
+                            <select
+                                id="voice-preset"
+                                value={selectedPresetId}
+                                onChange={(event) => choosePreset(event.currentTarget.value as VoiceStyle)}
+                            >
+                                {voicePresets.map((preset) => (
+                                    <option key={preset.id} value={preset.id}>
+                                        {preset.label}
+                                    </option>
+                                ))}
+                            </select>
+                            <p className={styles.presetDesc}>
+                                {voicePresets.find((preset) => preset.id === selectedPresetId)?.description}
+                            </p>
                         </div>
                     </div>
 
-                    {/* Text to Speech Input */}
-                    <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-3 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                        <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Text-to-Speech (TTS Preview)</h3>
+                    <div className={styles.panelCard}>
+                        <div className={styles.panelHeader}>
+                            <h3>Speech Preview</h3>
+                        </div>
                         <textarea
                             value={text}
                             onChange={(e) => setText(e.target.value)}
                             maxLength={2000}
+                            aria-label="Speech preview text"
                             placeholder="Type a voice transcript here..."
                             rows={3}
-                            className="w-full bg-[#0d1117] border border-white/10 rounded p-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-400/50 resize-none"
+                            className={styles.ttsTextarea}
                         />
-                        {textSuggestion && <button className="self-start rounded border border-white/15 px-2 py-1 text-xs text-slate-200" type="button" onClick={() => setText(textSuggestion.text)}>Use text from chat</button>}
-                        <div className="flex gap-2">
+                        {textSuggestion && (
+                            <button
+                                className={styles.btnSecondaryAction}
+                                type="button"
+                                onClick={() => setText(textSuggestion.text)}
+                            >
+                                Use text from chat
+                            </button>
+                        )}
+                        <div>
                             {isTtsPlaying ? (
                                 <button
+                                    type="button"
                                     onClick={stopTTS}
-                                    className="flex items-center gap-2 px-4 py-2 bg-rose-500 hover:bg-rose-600 active:scale-95 text-xs font-semibold rounded-md shadow text-white transition-all"
+                                    className={styles.btnStopRecord}
                                 >
-                                    <Square className="h-3.5 w-3.5 fill-current" />
+                                    <Square size={13} fill="currentColor" />
                                     Stop Speech
                                 </button>
                             ) : (
                                 <button
+                                    type="button"
                                     onClick={generateTTS}
                                     disabled={isGeneratingTTS}
-                                    className="flex items-center gap-2 px-4 py-2 bg-cyan-400 hover:bg-cyan-500 text-slate-950 disabled:bg-slate-700 disabled:text-slate-500 active:scale-95 text-xs font-bold rounded-md shadow transition-all"
+                                    className={styles.btnPrimaryAction}
                                 >
-                                    <Volume2 className="h-4 w-4" />
+                                    <Volume2 size={14} />
                                     {isGeneratingTTS ? 'Synthesizing...' : 'Speak text'}
                                 </button>
                             )}
                         </div>
                     </div>
-
-                    {/* Clips List */}
-                    <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-3 shadow-[0_4px_12px_rgba(0,0,0,0.15)] max-h-[220px] overflow-y-auto studio-scrollbar">
-                        <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Voice Playlist</h3>
-                        {clips.length === 0 ? (
-                            <p className="text-xs text-slate-500 italic text-center py-4">No recorded or imported voice clips.</p>
-                        ) : (
-                            <div className="flex flex-col gap-1.5">
-                                {clips.map((clip) => (
-                                    <div 
-                                        key={clip.id}
-                                        onClick={() => setSelectedClipId(clip.id)}
-                                        className={`flex items-center justify-between p-2 rounded cursor-pointer border text-xs transition-colors ${clip.id === selectedClipId 
-                                            ? 'border-cyan-400/40 bg-cyan-400/5 text-cyan-200' 
-                                            : 'border-white/5 bg-white/[0.015] hover:bg-white/[0.04] text-slate-300'
-                                        }`}
-                                    >
-                                        <span className="truncate pr-2 font-mono">{clip.name}</span>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                            <span className="text-[10px] text-slate-500">{(clip.duration).toFixed(1)}s</span>
-                                            <button 
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    deleteClip(clip.id);
-                                                }}
-                                                className="text-slate-500 hover:text-rose-400 p-0.5 rounded transition-colors"
-                                                title="Delete clip"
-                                            >
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            </button>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
                 </div>
 
-                {/* Column 2: Waveform display and controls */}
-                <div className="flex flex-col gap-4 col-span-2 max-xl:col-span-1">
-                    {/* Waveform Panel */}
-                    <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-3 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Waveform Analyzer</h3>
-                            {selectedClip && (
-                                <span className="text-[10px] text-slate-500 font-mono">Format: WAV/WebM | Duration: {selectedClip.duration.toFixed(2)}s</span>
-                            )}
-                        </div>
-
-                        {/* Waveform Container */}
-                        <div 
-                            ref={waveContainerRef} 
-                            className="w-full bg-[#0d1117] rounded border border-white/5 min-h-[100px] flex items-center justify-center relative p-1"
-                        >
-                            {!selectedClip && (
-                                <span className="text-xs text-slate-600 italic">Select a voice clip from playlist to analyze waveform.</span>
-                            )}
-                        </div>
-
-                        {/* Transport Buttons */}
-                        {selectedClip && (
-                            <div className="flex items-center gap-2">
-                                {/* Raw Clean Play */}
-                                <button
-                                    onClick={toggleClean}
-                                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border transition-all ${isPlayingClean 
-                                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-400/30' 
-                                        : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.06]'
-                                    }`}
-                                >
-                                    {isPlayingClean ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                                    Play Clean
-                                </button>
-
-                                {/* Processed FX Play */}
-                                <button
-                                    onClick={isPlayingProcessed ? stopProcessed : playProcessed}
-                                    className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border transition-all ${isPlayingProcessed 
-                                        ? 'bg-cyan-400/15 text-cyan-300 border-cyan-400/40 animate-pulse' 
-                                        : 'bg-cyan-400 text-slate-950 border-cyan-400 font-bold hover:bg-cyan-500'
-                                    }`}
-                                >
-                                    {isPlayingProcessed ? <Square className="h-3.5 w-3.5 fill-current" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-                                    {isPlayingProcessed ? 'Stop Processed' : 'Play Processed'}
-                                </button>
-
-                                <div className="h-4 w-px bg-white/10 mx-1" />
-
-                                {/* Send to Workspace */}
-                                <button
-                                    onClick={sendToWorkspace}
-                                    disabled={isRenderingExport}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-violet-600 hover:bg-violet-700 text-xs font-semibold rounded border border-violet-500/40 transition-colors"
-                                    title="Registers sample so you can write s('voice_filename') in live-code"
-                                >
-                                    <Send className="h-3.5 w-3.5" />
-                                    Send to Workspace
-                                </button>
-
-                                {/* Export WAV */}
-                                <button
-                                    onClick={exportAudio}
-                                    disabled={isRenderingExport}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white/[0.03] border border-white/10 hover:bg-white/[0.06] text-xs font-semibold rounded disabled:opacity-50 transition-all ml-auto"
-                                >
-                                    {isRenderingExport ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                                    {isRenderingExport ? 'Rendering WAV...' : 'Export WAV'}
-                                </button>
-                            </div>
-                        )}
+                {/* Column 2: 10-Parameter Vocal DSP Rack */}
+                <div className={styles.panelCard}>
+                    <div className={styles.panelHeader}>
+                        <h3>Effect Controls</h3>
+                        <span>10 DSP Parameters</span>
                     </div>
 
-                    {/* Presets Grid */}
-                    <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-3 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                        <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Creative Presets</h3>
-                        <div className="grid grid-cols-4 gap-2 max-md:grid-cols-2 max-sm:grid-cols-1">
-                            {voicePresets.map((preset) => (
-                                <button
-                                    key={preset.id}
-                                    onClick={() => choosePreset(preset.id)}
-                                    className={`p-2.5 rounded border text-left flex flex-col gap-1 transition-all ${preset.id === selectedPresetId 
-                                        ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200 shadow-md scale-[1.01]' 
-                                        : 'border-white/5 bg-white/[0.015] hover:bg-white/[0.04] text-slate-300'
-                                    }`}
-                                >
-                                    <span className="text-xs font-bold tracking-wide">{preset.label}</span>
-                                    <span className="text-[9px] text-slate-500 leading-tight line-clamp-2">{preset.description}</span>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Bottom Row: Parameter Controls & Ambience Selector */}
-            <div className="grid grid-cols-3 gap-5 max-xl:grid-cols-1">
-                {/* Column 1 & 2: Real-time FX sliders */}
-                <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-4 col-span-2 max-xl:col-span-1 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                    <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Synthesis / FX Parameters</h3>
-                    
-                    <div className="grid grid-cols-2 gap-x-6 gap-y-4 max-sm:grid-cols-1">
-                        {/* Pitch Slider */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Pitch Shift</span>
-                                <span className="text-cyan-300 font-mono">{effects.pitch > 0 ? `+${effects.pitch}` : effects.pitch} st</span>
+                    <div className={styles.dspGrid}>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Pitch Shift</span>
+                                <span>{effects.pitch > 0 ? `+${effects.pitch}` : effects.pitch} st</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="-12" 
-                                max="12" 
+                            <input
+                                type="range"
+                                aria-label="Pitch Shift"
+                                min="-12"
+                                max="12"
                                 step="1"
-                                value={effects.pitch} 
-                                onChange={(e) => handleSliderChange('pitch', parseInt(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
+                                value={effects.pitch}
+                                onChange={(e) => handleSliderChange('pitch', parseInt(e.target.value, 10))}
                             />
                         </div>
 
-                        {/* Speed Slider */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Playback Speed</span>
-                                <span className="text-cyan-300 font-mono">{effects.speed.toFixed(2)}x</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Playback Speed</span>
+                                <span>{effects.speed.toFixed(2)}x</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0.5" 
-                                max="2.0" 
+                            <input
+                                type="range"
+                                aria-label="Playback Speed"
+                                min="0.5"
+                                max="2.0"
                                 step="0.05"
-                                value={effects.speed} 
+                                value={effects.speed}
                                 onChange={(e) => handleSliderChange('speed', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* EQ: Low Cut */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">EQ Low Cut (HPF)</span>
-                                <span className="text-cyan-300 font-mono">{effects.lowCut} Hz</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>EQ Low Cut (HPF)</span>
+                                <span>{effects.lowCut} Hz</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="40" 
-                                max="1000" 
+                            <input
+                                type="range"
+                                aria-label="EQ Low Cut (HPF)"
+                                min="40"
+                                max="1000"
                                 step="10"
-                                value={effects.lowCut} 
-                                onChange={(e) => handleSliderChange('lowCut', parseInt(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
+                                value={effects.lowCut}
+                                onChange={(e) => handleSliderChange('lowCut', parseInt(e.target.value, 10))}
                             />
                         </div>
 
-                        {/* EQ: High Cut */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">EQ High Cut (LPF)</span>
-                                <span className="text-cyan-300 font-mono">{effects.highCut} Hz</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>EQ High Cut (LPF)</span>
+                                <span>{effects.highCut} Hz</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="2000" 
-                                max="16000" 
+                            <input
+                                type="range"
+                                aria-label="EQ High Cut (LPF)"
+                                min="2000"
+                                max="16000"
                                 step="100"
-                                value={effects.highCut} 
-                                onChange={(e) => handleSliderChange('highCut', parseInt(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
+                                value={effects.highCut}
+                                onChange={(e) => handleSliderChange('highCut', parseInt(e.target.value, 10))}
                             />
                         </div>
 
-                        {/* Distortion */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Saturation / Drive</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(effects.distortion * 100)}%</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Saturation / Drive</span>
+                                <span>{Math.round(effects.distortion * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="1.0" 
+                            <input
+                                type="range"
+                                aria-label="Saturation / Drive"
+                                min="0"
+                                max="1.0"
                                 step="0.01"
-                                value={effects.distortion} 
+                                value={effects.distortion}
                                 onChange={(e) => handleSliderChange('distortion', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Reverb */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Space (Reverb)</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(effects.reverb * 100)}%</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Space (Reverb)</span>
+                                <span>{Math.round(effects.reverb * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="0.9" 
+                            <input
+                                type="range"
+                                aria-label="Space (Reverb)"
+                                min="0"
+                                max="0.9"
                                 step="0.01"
-                                value={effects.reverb} 
+                                value={effects.reverb}
                                 onChange={(e) => handleSliderChange('reverb', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Delay */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Echo (Delay)</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(effects.delay * 100)}%</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Echo (Delay)</span>
+                                <span>{Math.round(effects.delay * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="0.8" 
+                            <input
+                                type="range"
+                                aria-label="Echo (Delay)"
+                                min="0"
+                                max="0.8"
                                 step="0.01"
-                                value={effects.delay} 
+                                value={effects.delay}
                                 onChange={(e) => handleSliderChange('delay', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Chorus */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Modulation (Chorus)</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(effects.chorus * 100)}%</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Modulation (Chorus)</span>
+                                <span>{Math.round(effects.chorus * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="0.9" 
+                            <input
+                                type="range"
+                                aria-label="Modulation (Chorus)"
+                                min="0"
+                                max="0.9"
                                 step="0.01"
-                                value={effects.chorus} 
+                                value={effects.chorus}
                                 onChange={(e) => handleSliderChange('chorus', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Bitcrusher */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Digital Crush (Bitcrusher)</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(effects.bitcrusher * 100)}%</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Digital Crush (Bitcrusher)</span>
+                                <span>{Math.round(effects.bitcrusher * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="0.95" 
+                            <input
+                                type="range"
+                                aria-label="Digital Crush (Bitcrusher)"
+                                min="0"
+                                max="0.95"
                                 step="0.01"
-                                value={effects.bitcrusher} 
+                                value={effects.bitcrusher}
                                 onChange={(e) => handleSliderChange('bitcrusher', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Gain volume */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Vocal Gain</span>
-                                <span className="text-cyan-300 font-mono">{effects.gain.toFixed(2)}</span>
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Vocal Gain</span>
+                                <span>{effects.gain.toFixed(2)}</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0.0" 
-                                max="1.5" 
+                            <input
+                                type="range"
+                                aria-label="Vocal Gain"
+                                min="0.0"
+                                max="1.5"
                                 step="0.05"
-                                value={effects.gain} 
+                                value={effects.gain}
                                 onChange={(e) => handleSliderChange('gain', parseFloat(e.target.value))}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
                     </div>
                 </div>
 
-                {/* Column 3: Ambient layer environment selection */}
-                <div className="rounded-lg border border-white/[0.08] bg-[#161b22] p-4 flex flex-col gap-4 col-span-1 shadow-[0_4px_12px_rgba(0,0,0,0.15)]">
-                    <h3 className="text-sm font-semibold tracking-wide text-cyan-200">Atmosphere Layer</h3>
-                    {preparedAmbience && <button type="button" className="rounded border border-white/15 p-2 text-xs" onClick={() => {
-                        auditionAmbience(preparedAmbience.type, preparedAmbience.volume);
-                        setAmbienceVol(preparedAmbience.volume);
-                    }}>{preparedAmbience.type === 'none' ? 'Stop atmosphere' : `Audition prepared ${preparedAmbience.type} · ${Math.round(preparedAmbience.volume * 100)}%`}</button>}
-                    
-                    <div className="flex flex-col gap-4">
-                        {/* Ambience Volume */}
-                        <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between text-xs font-medium">
-                                <span className="text-slate-400">Atmosphere Volume</span>
-                                <span className="text-cyan-300 font-mono">{Math.round(ambienceVol * 100)}%</span>
+                {/* Column 3: Atmosphere & Preset Drafts */}
+                <div className={styles.dockColumn}>
+                    <div className={styles.panelCard}>
+                        <div className={styles.panelHeader}>
+                            <h3>Ambience</h3>
+                        </div>
+                        {preparedAmbience && (
+                            <button
+                                type="button"
+                                className={styles.btnSecondaryAction}
+                                onClick={() => {
+                                    auditionAmbience(preparedAmbience.type, preparedAmbience.volume);
+                                    setAmbienceVol(preparedAmbience.volume);
+                                }}
+                            >
+                                {preparedAmbience.type === 'none'
+                                    ? 'Stop atmosphere'
+                                    : `Audition prepared ${preparedAmbience.type} · ${Math.round(preparedAmbience.volume * 100)}%`}
+                            </button>
+                        )}
+
+                        <div className={styles.dspControl}>
+                            <div className={styles.dspLabelRow}>
+                                <span>Atmosphere Volume</span>
+                                <span>{Math.round(ambienceVol * 100)}%</span>
                             </div>
-                            <input 
-                                type="range" 
-                                min="0" 
-                                max="0.4" 
+                            <input
+                                type="range"
+                                aria-label="Atmosphere Volume"
+                                min="0"
+                                max="0.4"
                                 step="0.01"
-                                value={ambienceVol} 
+                                value={ambienceVol}
                                 onChange={handleAmbienceVolChange}
-                                className="w-full accent-cyan-400 bg-slate-800 rounded-lg cursor-pointer"
                             />
                         </div>
 
-                        {/* Ambience buttons */}
-                        <div className="flex flex-wrap gap-2">
+                        <div className={styles.ambiencePills}>
                             {[
-                                { id: 'rain', label: '🌧 Rain' },
-                                { id: 'wind', label: '💨 Wind' },
-                                { id: 'thunder', label: '⚡ Thunder' },
-                                { id: 'cave', label: '🕳 Cave' },
-                                { id: 'space_ambience', label: '🌌 Space' },
-                                { id: 'electronic_hum', label: '🔌 Hum' },
-                                { id: 'relay_clicks', label: '⌨ Clicks' },
-                                { id: 'robotic_servo', label: '⚙ Servo' },
-                                { id: 'glitch_particles', label: '👾 Glitch' },
-                                { id: 'alarm', label: '🚨 Alarm' },
-                                { id: 'siren', label: '📢 Siren' },
+                                { id: 'rain', label: 'Rain' },
+                                { id: 'wind', label: 'Wind' },
+                                { id: 'thunder', label: 'Thunder' },
+                                { id: 'cave', label: 'Cave' },
+                                { id: 'space_ambience', label: 'Space' },
+                                { id: 'electronic_hum', label: 'Hum' },
+                                { id: 'relay_clicks', label: 'Clicks' },
+                                { id: 'robotic_servo', label: 'Servo' },
+                                { id: 'glitch_particles', label: 'Glitch' },
+                                { id: 'alarm', label: 'Alarm' },
+                                { id: 'siren', label: 'Siren' },
                             ].map((item) => (
                                 <button
                                     key={item.id}
+                                    type="button"
+                                    aria-pressed={activeAmbience === item.id}
                                     onClick={() => toggleAmbience(item.id as AmbienceType)}
-                                    className={`px-3 py-1.5 text-xs font-semibold rounded border transition-colors ${activeAmbience === item.id 
-                                        ? 'bg-cyan-400/15 text-cyan-300 border-cyan-400/40' 
-                                        : 'bg-white/[0.02] border-white/5 hover:bg-white/[0.05] text-slate-400'
-                                    }`}
+                                    className={styles.ambiencePill}
                                 >
                                     {item.label}
                                 </button>
                             ))}
                         </div>
                     </div>
+
+                    {presetDrafts}
                 </div>
             </div>
         </div>

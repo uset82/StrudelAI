@@ -18,11 +18,12 @@ export async function checkMultiPatch({ app, output, evaluate, click, send, wait
         const input = 'document.querySelector(\'input[aria-label="Chat command input"]\')';
         await click(input, signal);
         await send('Input.insertText', { text: verb + ' ' + JSON.stringify(payload) });
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
         await waitFor(() => evaluate(`${input}.value === ''`), 'local patch acknowledgment', 6000);
     };
-    await click(`Array.from(document.querySelectorAll('header nav button')).find(e => e.getClientRects().length && e.textContent.trim() === 'Code')`, signal);
+    await click(`Array.from(document.querySelectorAll('nav[aria-label="Studio workspaces"] button')).find(e => e.getClientRects().length && e.textContent.trim() === 'Code')`, signal);
+    await click(`Array.from(document.querySelectorAll('.wb-code .wb-segments button')).find(el => el.textContent.trim() === 'Channel rack')`, signal);
     const before = await snapshot();
     const edits = [{ trackId: 'drums', source: 's("bd hh bd sd")' }, { trackId: 'bass', source: 'note("e2 ~ g2 b2").s("triangle")' }];
     await chat('/patch', { edits, baseRevision: before.revision });

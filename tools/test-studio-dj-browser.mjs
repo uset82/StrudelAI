@@ -123,7 +123,7 @@ try {
                 return target;
             })()`));
             if (point.keyboard) {
-                await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+                await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
                 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             } else {
                 await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
@@ -167,6 +167,47 @@ try {
                 return play.call(this);
             };
         })()` });
+        for (const path of ['/#studio=dj', '/dj']) {
+            await send('Page.navigate', { url: new URL(path, base).href });
+            await waitFor('visible DJ workspace ' + path, () => run("!!document.querySelector('.dj-decks')?.getClientRects().length"), 60000);
+            for (const [width, height] of [[1440,900], [1280,720]]) {
+                await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+                await waitFor('two symmetric decks and centered mix at ' + width, () => run(`(() => {
+                    const [a, mix, b] = [...document.querySelector('.dj-decks').children].map(el => el.getBoundingClientRect());
+                    return a.width > 200 && Math.abs(a.width-b.width) <= 1 && a.right <= mix.left && mix.right <= b.left
+                        && Math.abs(a.top-b.top) <= 1 && Math.abs(a.top-mix.top) <= 1;
+                })()`));
+                const decks = await run(`[...document.querySelectorAll('.dj-platter')].map(el => {
+                    const r = el.getBoundingClientRect();
+                    return [r.width, r.height, getComputedStyle(el.querySelector('.dj-record')).animationPlayState];
+                })`);
+                assert.equal(decks.length, 2, 'Both jog wheels are present');
+                for (const [w,h,state] of decks) {
+                    assert.ok(w >= 150 && Math.abs(w-h) <= 1, 'Jog wheels are round at '+width);
+                    assert.equal(state, 'paused', 'A stopped deck holds its position');
+                }
+                for (const label of ['Channel A fader','Channel B fader','crossfader', 'DJ headphone cue', 'DJ phrase transition', 'DJ mix recorder'])
+                    assert.ok(await run(`!!document.querySelector('.dj-mixer [aria-label="${label}"]')`), label + ' is at the master mix');
+                const crossfaderReachable = await run(`(() => {
+                    const slider = document.querySelector('.dj-mixer [aria-label="crossfader"]');
+                    const box = slider.getBoundingClientRect();
+                    return slider.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+                })()`);
+                assert.ok(crossfaderReachable, 'Crossfader can be used without scrolling at ' + width);
+            }
+            await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+            for (const name of ['Master mix', 'Deck B', 'Deck A']) {
+                const trigger = `[...document.querySelectorAll('.dj-surface-switch button')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`;
+                await click(trigger, 'select mobile ' + name);
+                await waitFor('visible phone panel '+name, () => run(`(() => {
+                    const button = ${trigger}, rect = button.getBoundingClientRect();
+                    const visible = [...document.querySelector('.dj-decks').children].filter(el => el.getClientRects().length);
+                    return rect.width >= 44 && rect.height >= 44 && visible.length === 1
+                        && document.getElementById(button.getAttribute('aria-controls')) === visible[0];
+                })()`));
+            }
+            await send('Emulation.clearDeviceMetricsOverride');
+        }
         const navigation = await send('Page.navigate', { url: new URL('/dj', base).href });
         assert.equal(navigation.errorText, undefined, 'Chromium navigation failed');
         await waitFor('DJ sources', async () => {
@@ -257,6 +298,9 @@ try {
         await crossfadeTo('Home', -1);
         await click(`Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim() === 'Play')[1]`, 'deck B play');
         await waitFor('deck B moving while cut by crossfader', () => run(`!!${byText('Pause')}`));
+        const disc = `document.querySelector('[aria-label="B platter"] .dj-record')`;
+        const initialAngle = await run('getComputedStyle(' + disc + ').transform');
+        await waitFor('physical platter motion', () => run('getComputedStyle(' + disc + ').transform !== ' + JSON.stringify(initialAngle)));
         await delay(300);
         assert.equal(await peak(), 'Silent', 'An excluded deck must not appear in the file master');
         await crossfadeTo('End', 1);

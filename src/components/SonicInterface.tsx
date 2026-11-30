@@ -5,7 +5,7 @@ import { useSonicSocket } from '@/hooks/useSonicSocket';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
-import { Mic, MicOff, Play, Square, Code, Layers, LayoutGrid, Sprout, Disc3, ChevronLeft, ChevronRight, GripVertical, Send, Brain, Sparkles, X } from 'lucide-react';
+import { GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, FileMusic as FileMusicIcon, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft } from 'lucide-react';
 import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView } from './StrudelCodeView';
 import { StudioDraftPanel } from './StudioDraftPanel';
@@ -29,23 +29,15 @@ import { VoiceSynthesizer } from './VoiceSynthesizer';
 import { VoicePresetDraftPanel } from './VoicePresetDraftPanel';
 import { listStudioVoicePresets } from '@/lib/studio/voicePlan';
 import { StrudelLogo } from './StrudelLogo';
-import { ThinkingOrb, OrbState } from './ui/ThinkingOrb';
-import { BorderBeam } from './ui/BorderBeam';
-import { MainFrontUI } from './MainFrontUI';
-import { evalStrudelCode, buildArrangementCode, buildStrudelCode, setTempoBpm } from '@/lib/strudel/engine';
-import { TrackStrip } from './TrackStrip';
-import { ArrangementView, createDefaultArrangement } from './ArrangementView';
+import { ProjectBrowser, StudioHub } from './MainFrontUI';
+import { FlHintBar } from '@/components/fl-primitives/FlHintBar';
+import { StudioChannelRack, StudioLiveMixer } from './StudioChannelRack';
+import { createArrangementFromSession, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
+import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
+import './workstation.css';
+import { evalStrudelCode, buildArrangementCode, buildStrudelCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
+import { ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
-
-const RIGHT_PANEL_DEFAULT_WIDTH = 520;
-const RIGHT_PANEL_MAX_WIDTH = 900;
-const RIGHT_PANEL_MIN_WIDTH = 320;
-const RIGHT_PANEL_COLLAPSED_WIDTH = 44;
-const SPLITTER_WIDTH = 14;
-const UI_STORAGE_KEYS = {
-    rightPanelWidth: 'aether:rightPanelWidth',
-    rightPanelCollapsed: 'aether:rightPanelCollapsed',
-} as const;
 
 const VIEW_MODE_META: Record<ViewMode, {
     label: string;
@@ -57,13 +49,13 @@ const VIEW_MODE_META: Record<ViewMode, {
         label: 'Hub',
         title: 'Studio Hub',
         subtitle: 'Overview & launchers',
-        Icon: Sparkles,
+        Icon: FolderOpen,
     },
     simple: {
         label: 'Code',
-        title: 'Strudel Engine',
+        title: 'Code Workspace',
         subtitle: 'Live pattern workspace',
-        Icon: LayoutGrid,
+        Icon: Code,
     },
     arrangement: {
         label: 'Arrange',
@@ -97,10 +89,6 @@ const VIEW_MODE_META: Record<ViewMode, {
     },
 };
 
-function clampNumber(value: number, min: number, max: number) {
-    return Math.max(min, Math.min(max, value));
-}
-
 type ChatMessage = {
     role: 'user' | 'assistant' | 'system' | 'error';
     label: string;
@@ -116,11 +104,11 @@ function toChatMessage(raw: string): ChatMessage | null {
     }
 
     if (text.startsWith('AI Thought:')) {
-        return { role: 'assistant', label: 'Aether thought', body: text.replace(/^AI Thought:\s*/, '') };
+        return { role: 'assistant', label: 'StrudelAI', body: text.replace(/^AI Thought:\s*/, '') };
     }
 
-    if (text.startsWith('AI:')) {
-        return { role: 'assistant', label: 'Aether', body: text.replace(/^AI:\s*/, '') };
+    if (text.startsWith('AI:') || text.startsWith('Aether:')) {
+        return { role: 'assistant', label: 'StrudelAI', body: text.replace(/^(AI|Aether):\s*/, '') };
     }
 
     if (/^(Error:|Syntax error:|Error persists:)/.test(text)) {
@@ -128,7 +116,7 @@ function toChatMessage(raw: string): ChatMessage | null {
     }
 
     if (text.startsWith('Fixed code:')) {
-        return { role: 'assistant', label: 'Aether fix', body: text.replace(/^Fixed code:\s*/, '') };
+        return { role: 'assistant', label: 'Correction', body: text.replace(/^Fixed code:\s*/, '') };
     }
 
     if (text.startsWith('System:')) {
@@ -170,12 +158,164 @@ type SpeechWindow = Window &
         SpeechRecognition?: SpeechRecognitionConstructor;
     };
 
-type AudioWindow = Window &
-    typeof globalThis & {
-        webkitAudioContext?: typeof AudioContext;
+type UndoEntry =
+    | { type: 'playlist'; before: ArrangementState; name: string }
+    | { type: 'studio'; entry: object }
+    | { type: 'mixerDraft'; revision: number }
+    | { type: 'liveControl'; restore: () => void };
+
+type TransportMode = 'PAT' | 'SONG';
+type CodeTab = 'source' | 'rack' | 'spectrum';
+
+const STARTER_SOURCE = `stack(
+  // 1. Drums
+  stack(
+    s("bd ~ bd ~").gain(0.75),
+    s("~ sd ~ sd").gain(0.55),
+    s("hh*8").gain(0.18)
+  ),
+  // 2. Bass
+  note("c2 ~ eb2 g1")
+    .s("triangle")
+    .lpf(750)
+    .gain(0.35)
+)`;
+
+function TempoField({ value, playlist, onCommit }: { value: number; playlist: boolean; onCommit: (value: number) => void }) {
+    const [entry, setEntry] = useState<string | null>(null);
+    const commit = () => {
+        const bpm = entry === null ? value : Number(entry);
+        if (Number.isInteger(bpm) && bpm >= 40 && bpm <= 240 && bpm !== value) onCommit(bpm);
+        setEntry(null);
     };
+    return <label className="wb-tempo"><small>BPM</small>
+        <input type="number" min={40} max={240} aria-label={playlist ? 'Arrangement tempo in beats per minute' : 'Live session tempo in beats per minute'}
+            value={entry ?? value} onChange={e => setEntry(e.currentTarget.value)} onBlur={commit}
+            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
+    </label>;
+}
 
 export default function SonicInterface() {
+    const [viewMode, displayView] = useState<ViewMode>(() => studioViewMode(viewFromFragment(window.location.hash) ?? 'arrange'));
+    const [codeTab, setCodeTab] = useState<CodeTab>('source');
+    const [editorDraft, setEditorDraft] = useState<string | null>(null);
+    const [sourceRevision, setSourceRevision] = useState(0);
+    const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
+    const editorRequest = useRef(0);
+    const editorLayer = useRef(false);
+    const [transportMode, setTransportMode] = useState<TransportMode>(() => viewFromFragment(window.location.hash) === 'code' ? 'PAT' : 'SONG');
+    const songMode = transportMode === 'SONG';
+    const [hint, setHint] = useState({ text: '', shortcut: '' });
+    const displayHint = (target: EventTarget | null) => {
+        const control = target instanceof Element ? target.closest<HTMLElement>('[data-hint]') : null;
+        const text = control?.dataset.hint ?? '';
+        const shortcut = control?.dataset.shortcut ?? '';
+        setHint(previous => previous.text === text && previous.shortcut === shortcut ? previous : { text, shortcut });
+    };
+    const {
+        arrangement, updateArrangement: handleArrangementUpdate, controls: arrangementDraftControls,
+        snapshot: arrangementSnapshot, stagePairedArrangement, stageFromChat,
+    } = useArrangementDraft(createDefaultArrangement);
+    const [projectName, setProjectName] = useState('Studio starter');
+    const userEdited = useRef(false);
+    const undoHistory = useRef<UndoEntry[]>([]);
+    const rememberEdit = useCallback((entry: UndoEntry) => {
+        undoHistory.current.push(entry);
+        if (undoHistory.current.length > 40) undoHistory.current.shift();
+    }, []);
+    const lastTimeline = useRef({ arrangement, revision: arrangementDraftControls.revision, name: projectName });
+    const omitTimelineHistory = useRef(false);
+    useEffect(() => {
+        const revision = arrangementDraftControls.revision;
+        const previous = lastTimeline.current;
+        if (revision !== previous.revision) {
+            if (!omitTimelineHistory.current) rememberEdit({ type: 'playlist', before: previous.arrangement, name: previous.name });
+            omitTimelineHistory.current = false;
+        }
+        lastTimeline.current = { arrangement, revision, name: projectName };
+    }, [arrangement, arrangementDraftControls.revision, projectName, rememberEdit]);
+    const restoreRoom = useCallback((session: SonicSessionState) => {
+        if (userEdited.current) return;
+        const hasTracks = hasSessionPatterns(session);
+        if (!session.arrangement && !hasTracks) return;
+        const restored = session.arrangement ?? createArrangementFromSession(session);
+        omitTimelineHistory.current = true;
+        handleArrangementUpdate({ ...restored, currentBar: 0, isPlaying: false });
+        setProjectName('Session arrangement');
+    }, [handleArrangementUpdate]);
+    const updatePlaylist = useCallback((next: typeof arrangement) => {
+        userEdited.current = true;
+        handleArrangementUpdate(next);
+    }, [handleArrangementUpdate]);
+    const [drawer, setDrawer] = useState<'browser' | 'assistant' | 'mixer' | null>(null);
+    const [browserDock, setBrowserDock] = useState(true);
+    const [mixerPreference, setMixerDock] = useState<boolean | null>(null);
+    const mixerDock = mixerPreference ?? (viewMode !== 'simple' || codeTab !== 'source');
+    const [instrumentMixer, setInstrumentMixer] = useState(false);
+    const [narrow, setNarrow] = useState(() => window.innerWidth < 1100);
+    const [mobile, setMobile] = useState(() => window.innerWidth < 768);
+    const [assistantDock, setAssistantDock] = useState<boolean | null>(() => {
+        const stored = window.localStorage.getItem('aether:rightPanelCollapsed');
+        return stored === null ? null : stored === '0';
+    });
+    const [chatWidth, setChatWidth] = useState(() => {
+        const stored = Number(window.localStorage.getItem('aether:rightPanelWidth'));
+        return stored >= 320 ? Math.min(900, stored) : 420;
+    });
+    const resizeChat = (width: number) => {
+        const next = Math.round(Math.max(320, Math.min(900, window.innerWidth - 580, width)));
+        setChatWidth(next);
+        window.localStorage.setItem('aether:rightPanelWidth', String(next));
+    };
+    const resizeOrigin = useRef<{ x: number; width: number } | null>(null);
+    const [promptDraft, setPromptDraft] = useState('');
+    const [selectedTrack, setSelectedTrack] = useState<InstrumentType>('drums');
+    const [beatPosition, setBeatPosition] = useState(0);
+    const [unlockError, setUnlockError] = useState('');
+    const [starting, setStarting] = useState(false);
+    const lastTrigger = useRef<HTMLElement | null>(null);
+    const browserTrigger = useRef<HTMLButtonElement>(null);
+    const mixerTrigger = useRef<HTMLButtonElement>(null);
+    const drawerPanel = useRef<HTMLDivElement>(null);
+    const transportRequest = useRef(0);
+    const playlistRef = useRef(arrangement);
+    useEffect(() => { playlistRef.current = arrangement; }, [arrangement]);
+    useEffect(() => {
+        const update = () => {
+            setNarrow(window.innerWidth < 1100);
+            setMobile(window.innerWidth < 768);
+            setDrawer(null);
+        };
+        const tablet = window.matchMedia('(max-width: 1099px)');
+        const phone = window.matchMedia('(max-width: 767px)');
+        tablet.addEventListener('change', update);
+        phone.addEventListener('change', update);
+        return () => { tablet.removeEventListener('change', update); phone.removeEventListener('change', update); };
+    }, []);
+    const closeDrawer = useCallback(() => {
+        setDrawer(null);
+        requestAnimationFrame(() => {
+            if (lastTrigger.current?.isConnected) lastTrigger.current.focus();
+            else document.querySelector<HTMLElement>('.wb-prompt button[aria-label="Studio assistant"]')?.focus();
+        });
+    }, []);
+    useEffect(() => {
+        if (!drawer) return;
+        const panel = drawerPanel.current;
+        const focusable = () => Array.from(panel?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select, textarea, [tabindex="0"], summary') ?? []).filter(el => el.getClientRects().length);
+        focusable()[0]?.focus();
+        const keyboard = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') { event.preventDefault(); closeDrawer(); }
+            if (event.key === 'Tab') {
+                const items = focusable();
+                const first = items[0], last = items[items.length - 1];
+                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+            }
+        };
+        window.addEventListener('keydown', keyboard);
+        return () => window.removeEventListener('keydown', keyboard);
+    }, [drawer, closeDrawer]);
     const ssnn = useSsnnPresetDraft();
     const { stop: stopSsnn, preview: previewSsnn } = ssnn;
     const voice = useVoicePresetDraft();
@@ -221,38 +361,44 @@ export default function SonicInterface() {
         setTrackFx,
         setBpm,
         setTrackPattern,
-    } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming });
+    } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: songMode && arrangement.isPlaying, restoreRoom });
+
+    const liveStateRef = useRef(state);
+    useEffect(() => { liveStateRef.current = state; }, [state]);
+    const latestTrackUndo = studioProject.undo.at(-1);
+    const trackUndoSeen = useRef<readonly object[]>([]);
+    const mixerUndoRevision = mixer.controls.canUndo ? mixer.snapshot?.revision : undefined;
+    useEffect(() => {
+        if (latestTrackUndo && !trackUndoSeen.current.includes(latestTrackUndo)) rememberEdit({ type: 'studio', entry: latestTrackUndo });
+        trackUndoSeen.current = studioProject.undo;
+    }, [studioProject.undo, latestTrackUndo, rememberEdit]);
+    useEffect(() => {
+        if (mixerUndoRevision !== undefined) rememberEdit({ type: 'mixerDraft', revision: mixerUndoRevision });
+    }, [mixerUndoRevision, rememberEdit]);
 
     const [isRecording, setIsRecording] = useState(false);
-    const [, setTranscript] = useState('');
-    const [speechError, setSpeechError] = useState<string | null>(() => {
-        if (typeof window === 'undefined') return null;
-        const speechWindow = window as SpeechWindow;
-        const supported = Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition);
-        return supported ? null : 'Web Speech API not supported. Please use Chrome or Edge.';
-    });
+    const [speechError, setSpeechError] = useState<string | null>(null);
     const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
     const isRecordingRef = useRef(false);
     const logRef = useRef<HTMLDivElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
-    // View mode: 'hub' (Front UI), 'simple' (tracks), 'arrangement' (Ableton-style), 'garden' (Synplant), 'djmixer', 'ssnn', or 'voice'
-    const [viewMode, displayView] = useState<ViewMode>(() =>
-        studioViewMode(typeof window !== 'undefined' ? viewFromFragment(window.location.hash) ?? 'hub' : 'hub'));
-    const [isMobileAssistantOpen, setIsMobileAssistantOpen] = useState(false);
-    const setViewMode = useCallback((mode: ViewMode) => {
+    const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'source') => {
+        if (mode === 'simple') setCodeTab(tab);
         const fragment = studioViewFragment(viewForMode(mode));
         if (window.location.hash !== fragment) window.location.hash = fragment;
         displayView(mode);
-        setIsMobileAssistantOpen(false);
+        setDrawer(null);
     }, []);
     useEffect(() => {
         const followLink = () => {
             const hash = window.location.hash;
-            const view = hash === '' ? 'hub' : viewFromFragment(hash);
-            if (!view) return;
-            displayView(studioViewMode(view));
-            setIsMobileAssistantOpen(false);
+            const view = hash === '' ? 'arrange' : viewFromFragment(hash);
+            if (view) {
+                if (view !== 'code') setCodeTab('source');
+                displayView(studioViewMode(view));
+                setDrawer(null);
+            }
         };
         window.addEventListener('hashchange', followLink);
         return () => window.removeEventListener('hashchange', followLink);
@@ -277,10 +423,6 @@ export default function SonicInterface() {
         project: studioProject, feedback: studioFeedback, auditioning: studioAuditioning,
         onOpen: openStudioDraft, onEdit: setStudioDraftSource, onAction: controlStudioDraft, onImport: importStudioDraft,
     };
-    const {
-        arrangement, updateArrangement: handleArrangementUpdate, controls: arrangementDraftControls,
-        snapshot: arrangementSnapshot, stagePairedArrangement, stageFromChat,
-    } = useArrangementDraft(createDefaultArrangement);
     const sendCommand = useCallback((text: string) => {
         const prompt = text.trim();
         if (/^\/view(?:\s|$)/i.test(prompt)) {
@@ -412,104 +554,6 @@ export default function SonicInterface() {
         return sendMusicCommand(text);
     }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
-    const [isCompactViewport, setIsCompactViewport] = useState(false);
-    const lastLiveCodeRef = useRef<string | null>(null);
-    const strudelAudioRef = useRef<AudioContext | null>(null);
-
-    const resumeStrudelAudio = useCallback(() => {
-        const existing = strudelAudioRef.current;
-        if (existing) {
-            if (existing.state === 'suspended') {
-                existing.resume().catch(() => {});
-            }
-            return;
-        }
-
-        import('@strudel/webaudio').then(({ getAudioContext }) => {
-            const ctx = getAudioContext();
-            if (!ctx) return;
-            strudelAudioRef.current = ctx;
-            if (ctx.state === 'suspended') {
-                ctx.resume().catch(() => {});
-            }
-        }).catch((err) => {
-            console.warn('[SonicInterface] Strudel audio resume failed:', err);
-        });
-    }, []);
-
-    const clampRightPanelWidth = useCallback((width: number) => {
-        if (typeof window === 'undefined') return clampNumber(width, RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_MAX_WIDTH);
-
-        const minForViewport = Math.min(
-            RIGHT_PANEL_MIN_WIDTH,
-            Math.max(240, Math.round(window.innerWidth * 0.28))
-        );
-        const maxForViewport = Math.min(
-            RIGHT_PANEL_MAX_WIDTH,
-            Math.max(minForViewport, window.innerWidth - 420 - SPLITTER_WIDTH)
-        );
-
-        return clampNumber(width, minForViewport, maxForViewport);
-    }, []);
-
-    const [rightPanelWidth, setRightPanelWidth] = useState<number>(() => {
-        if (typeof window === 'undefined') return RIGHT_PANEL_DEFAULT_WIDTH;
-        const stored = window.localStorage.getItem(UI_STORAGE_KEYS.rightPanelWidth);
-        const storedValue = stored ? Number(stored) : Number.NaN;
-        const defaultForViewport = Math.round(Math.min(RIGHT_PANEL_DEFAULT_WIDTH, window.innerWidth * 0.46));
-        const raw = Number.isFinite(storedValue) ? storedValue : defaultForViewport;
-        return clampRightPanelWidth(raw);
-    });
-    const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState<boolean>(() => {
-        if (typeof window === 'undefined') return false;
-        return window.localStorage.getItem(UI_STORAGE_KEYS.rightPanelCollapsed) === '1';
-    });
-    const rightPanelResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
-    const [isResizingRightPanel, setIsResizingRightPanel] = useState(false);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        window.localStorage.setItem(UI_STORAGE_KEYS.rightPanelWidth, String(Math.round(rightPanelWidth)));
-    }, [rightPanelWidth]);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        window.localStorage.setItem(UI_STORAGE_KEYS.rightPanelCollapsed, isRightPanelCollapsed ? '1' : '0');
-    }, [isRightPanelCollapsed]);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        const media = window.matchMedia('(max-width: 1023px)');
-        const update = () => setIsCompactViewport(media.matches);
-
-        update();
-        media.addEventListener('change', update);
-        return () => media.removeEventListener('change', update);
-    }, []);
-
-    useEffect(() => {
-        if (typeof window === 'undefined') return;
-        const handleResize = () => {
-            if (isRightPanelCollapsed) return;
-            setRightPanelWidth((current) => clampRightPanelWidth(current));
-        };
-        handleResize();
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, [clampRightPanelWidth, isRightPanelCollapsed]);
-
-    useEffect(() => {
-        if (!isResizingRightPanel) return;
-        const previousCursor = document.body.style.cursor;
-        const previousUserSelect = document.body.style.userSelect;
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-        return () => {
-            document.body.style.cursor = previousCursor;
-            document.body.style.userSelect = previousUserSelect;
-        };
-    }, [isResizingRightPanel]);
-
     // Compatibility with the natural-language voice endpoint. Treat its payload
     // as a proposal, never as permission to play ambience, speak, or use a file.
     useEffect(() => {
@@ -534,40 +578,74 @@ export default function SonicInterface() {
         if (viewMode !== 'ssnn') stopSsnn();
     }, [viewMode, stopSsnn]);
 
-    // Timeline-only edits do not touch the shared audio tempo or transport.
+    const releasePlaylist = useRef(false);
+    const cycleOrigin = useRef(0);
     useEffect(() => {
-        if (viewMode === 'arrangement' && isAudioReady) setTempoBpm(arrangement.bpm);
-    }, [arrangement.bpm, viewMode, isAudioReady]);
-
-    // Sync arrangement playback with audio
-    useEffect(() => {
-        if (viewMode !== 'arrangement' || !isAudioReady) return;
-
-        if (arrangement.isPlaying) {
-            if (!lastLiveCodeRef.current) {
-                const fallback = state ? buildStrudelCode(state) : currentCode;
-                lastLiveCodeRef.current = currentCode && !currentCode.startsWith('//') ? currentCode : fallback;
+        if (!isAudioReady) return;
+        if (songMode && arrangement.isPlaying) {
+            let active = true;
+            if (!releasePlaylist.current) {
+                const loopBar = arrangement.loopEnabled ? arrangement.loopStart : 0;
+                cycleOrigin.current = getPlaylistSchedulerCycle() - Math.max(0, arrangement.currentBar - loopBar);
             }
-            const code = buildArrangementCode(arrangement);
-            setCurrentCode(code);
-            evalStrudelCode(code);
-            return;
+            releasePlaylist.current = true;
+            setTempoBpm(arrangement.bpm);
+            void evalStrudelCode(buildArrangementCode(arrangement, cycleOrigin.current)).catch(error => {
+                if (!active) return;
+                setUnlockError(error instanceof Error ? error.message : 'Playback failed.');
+                updatePlaylist({ ...playlistRef.current, isPlaying: false });
+            });
+            return () => { active = false; };
         }
-
-        // When paused in arrangement view, restore whatever was playing before we entered arrangement playback.
-        if (lastLiveCodeRef.current) {
-            const restore = lastLiveCodeRef.current;
-            lastLiveCodeRef.current = null;
-            setCurrentCode(restore);
-            evalStrudelCode(restore);
+        if (releasePlaylist.current) {
+            releasePlaylist.current = false;
+            // A live session is restored by useSonicSocket when it regains the transport.
+            if (!state?.isPlaying) void evalStrudelCode('silence').catch(() => {});
         }
-    }, [arrangement, viewMode, isAudioReady, currentCode, state, setCurrentCode]);
-
-    const handleRunCode = useCallback((code: string) => {
+    }, [arrangement, songMode, isAudioReady, state?.isPlaying, updatePlaylist]);
+    // The editor has its own audio layer so a stopped rack cannot silence a manual take.
+    const releaseEditorLayer = useCallback(() => {
+        editorRequest.current++;
+        if (editorLayer.current) {
+            editorLayer.current = false;
+            void updateAudioLayer('code-editor', 'silence').catch(() => {});
+        }
+    }, []);
+    const stopEditor = useCallback(() => {
+        releaseEditorLayer();
+        setEditorPlayback('idle');
+    }, [releaseEditorLayer]);
+    useEffect(() => releaseEditorLayer, [releaseEditorLayer]);
+    useEffect(() => {
+        if (state?.isPlaying || arrangement.isPlaying) stopEditor();
+    }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
+    const handleRunCode = useCallback(async (source: string) => {
+        const ticket = ++editorRequest.current;
+        const previousLayer = editorLayer.current;
         discardVariation();
-        console.log('[SonicInterface] Running code manually:', code);
-        return evalStrudelCode(code);
-    }, [discardVariation]);
+        transportRequest.current++;
+        setStarting(false);
+        setUnlockError('');
+        const playlist = playlistRef.current;
+        if (playlist.isPlaying) updatePlaylist({ ...playlist, isPlaying: false });
+        setLocalTransport('stop');
+        setTransportMode('PAT');
+        if (!source.trim() || source.trim() === 'silence') { stopEditor(); return; }
+        setEditorPlayback('starting');
+        try {
+            const unlocked = isTransportAudioUnlocked() || await startSession();
+            if (ticket !== editorRequest.current) return;
+            if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
+            editorLayer.current = true;
+            await updateAudioLayer('code-editor', source);
+            if (ticket === editorRequest.current) setEditorPlayback('playing');
+        } catch (error) {
+            if (ticket !== editorRequest.current) return;
+            editorLayer.current = previousLayer;
+            setEditorPlayback(previousLayer ? 'playing' : 'idle');
+            throw error;
+        }
+    }, [discardVariation, isTransportAudioUnlocked, setLocalTransport, startSession, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -599,12 +677,7 @@ export default function SonicInterface() {
             const isFinal = (result as unknown as { isFinal?: boolean })?.isFinal ?? true;
 
             console.log('[Speech] Transcript:', transcript, 'isFinal:', isFinal);
-            setTranscript(transcript);
-
-            // Fill the input field with the transcript - user will press Enter to send
-            if (inputRef.current) {
-                inputRef.current.value = transcript;
-            }
+            setPromptDraft(transcript);
 
             // When final, stop recording but don't send - user reviews and sends manually
             if (isFinal) {
@@ -683,16 +756,6 @@ export default function SonicInterface() {
         });
     }, [chatMessages.length, isThinking]);
 
-    // Auto-focus input when audio becomes ready
-    useEffect(() => {
-        if (isAudioReady && inputRef.current) {
-            console.log('[SonicInterface] Audio ready, focusing input');
-            setTimeout(() => {
-                inputRef.current?.focus();
-            }, 100);
-        }
-    }, [isAudioReady]);
-
     useEffect(() => {
         const recognition = recognitionRef.current;
         if (!recognition) return;
@@ -729,8 +792,10 @@ export default function SonicInterface() {
     const toggleRecording = useCallback(async () => {
         setSpeechError(null);
         if (!isRecording) {
+            if (!recognitionRef.current) { setSpeechError('Voice input is unavailable in this browser. Type your prompt below.'); return; }
             try {
-                await navigator.mediaDevices.getUserMedia({ audio: true });
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                stream.getTracks().forEach(track => track.stop());
                 setIsRecording(true);
             } catch {
                 console.warn('[Speech] Mic permission denied or unavailable');
@@ -742,875 +807,362 @@ export default function SonicInterface() {
         setIsRecording(false);
     }, [isRecording]);
 
-    const testAudio = useCallback(() => {
-        resumeStrudelAudio();
-        const audioWindow = window as AudioWindow;
-        const Ctx = audioWindow.AudioContext || audioWindow.webkitAudioContext;
-        if (!Ctx) return;
-        const ctx = new Ctx();
-        const osc = ctx.createOscillator();
-        osc.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.2);
-        console.log('Test beep played');
-    }, [resumeStrudelAudio]);
 
-    const handleInitClick = useCallback(() => {
-        resumeStrudelAudio();
-        startSession();
-    }, [resumeStrudelAudio, startSession]);
-
-    const startResizeRightPanel = useCallback((clientX: number) => {
-        if (isRightPanelCollapsed) setIsRightPanelCollapsed(false);
-        rightPanelResizeRef.current = { startX: clientX, startWidth: rightPanelWidth };
-        setIsResizingRightPanel(true);
-    }, [isRightPanelCollapsed, rightPanelWidth]);
-
-    const updateResizeRightPanelFromClientX = useCallback((clientX: number) => {
-        if (!rightPanelResizeRef.current) return;
-        const dx = clientX - rightPanelResizeRef.current.startX;
-        const next = rightPanelResizeRef.current.startWidth - dx;
-        setRightPanelWidth(clampRightPanelWidth(next));
-    }, [clampRightPanelWidth]);
-
-    const beginResizeRightPanel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-        if (e.detail > 1) return;
-        e.preventDefault();
-        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-        startResizeRightPanel(e.clientX);
-    }, [startResizeRightPanel]);
-
-    const beginMouseResizeRightPanel = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        if (e.button !== 0 || e.detail > 1) return;
-        e.preventDefault();
-        startResizeRightPanel(e.clientX);
-    }, [startResizeRightPanel]);
-
-    const updateResizeRightPanel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-        if (!isResizingRightPanel) return;
-        updateResizeRightPanelFromClientX(e.clientX);
-    }, [isResizingRightPanel, updateResizeRightPanelFromClientX]);
-
-    const endResizeRightPanel = useCallback(() => {
-        if (!isResizingRightPanel) return;
-        setIsResizingRightPanel(false);
-        rightPanelResizeRef.current = null;
-    }, [isResizingRightPanel]);
-
-    const resetRightPanelWidth = useCallback(() => {
-        setIsRightPanelCollapsed(false);
-        setRightPanelWidth(clampRightPanelWidth(RIGHT_PANEL_DEFAULT_WIDTH));
-    }, [clampRightPanelWidth]);
-
+    const isPlaylist = viewMode === 'arrangement';
+    const livePlaying = playbackStatus === 'playing';
+    const patternArmed = Boolean(state?.isPlaying);
+    const playing = songMode ? arrangement.isPlaying : editorPlayback === 'playing' || livePlaying;
+    const tempo = songMode ? arrangement.bpm : state?.bpm || 120;
+    const hasSession = hasSessionPatterns(state);
+    const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
+    const incomingSource = currentCode.trim() && currentCode !== '// Audio Paused' && currentCode !== 'silence' ? currentCode : null;
+    const editorSource = editorDraft ?? incomingSource ?? sessionSource ?? STARTER_SOURCE;
+    const browserVisible = narrow ? drawer === 'browser' : browserDock;
+    const assistantVisible = narrow ? drawer === 'assistant' : (assistantDock ?? (viewMode !== 'arrangement' && viewMode !== 'djmixer'));
+    const trackMixerView = isPlaylist || viewMode === 'simple';
+    const mixerVisible = mobile ? drawer === 'mixer' : trackMixerView ? mixerDock : instrumentMixer;
+    const [draftTools, setDraftTools] = useState(false);
+    const [playlistDraftTools, setPlaylistDraftTools] = useState(false);
+    const sourceDirty = Boolean(studioProject.draft || studioProject.multiDraft || arrangementDraftControls.draft || mixer.controls.draft);
+    const setAssistant = (open: boolean) => {
+        if (narrow) { if (open) setDrawer('assistant'); else closeDrawer(); }
+        else { setAssistantDock(open); window.localStorage.setItem('aether:rightPanelCollapsed', open ? '0' : '1'); }
+    };
+    const rememberTrigger = () => { lastTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
+    const toggleBrowser = () => {
+        if (narrow) {
+            if (drawer === 'browser') closeDrawer();
+            else { lastTrigger.current = browserTrigger.current; setDrawer('browser'); }
+        }
+        else setBrowserDock(open => !open);
+    };
+    const toggleMixer = () => {
+        if (mobile) {
+            if (drawer === 'mixer') closeDrawer();
+            else { lastTrigger.current = mixerTrigger.current; setDrawer('mixer'); }
+        }
+        else if (trackMixerView) setMixerDock(!mixerDock);
+        else setInstrumentMixer(open => !open);
+    };
+    const beginPlay = async () => {
+        if (editorPlayback !== 'idle') { stopEditor(); return; }
+        if (!songMode) {
+            setLocalTransport(patternArmed || playbackStatus === 'loading' ? 'stop' : 'start');
+            return;
+        }
+        if (arrangement.isPlaying) { updatePlaylist({ ...arrangement, isPlaying: false, currentBar: beatPosition }); return; }
+        if (starting) return;
+        const ticket = ++transportRequest.current;
+        userEdited.current = true;
+        setUnlockError('');
+        setStarting(true);
+        const unlocked = isTransportAudioUnlocked() || await startSession();
+        if (ticket !== transportRequest.current) return;
+        setStarting(false);
+        if (!unlocked) { setUnlockError('Could not start audio. Press Play to retry.'); return; }
+        updatePlaylist({ ...playlistRef.current, isPlaying: true });
+    };
+    const stop = () => {
+        stopEditor();
+        transportRequest.current++;
+        setStarting(false);
+        if (songMode) {
+            if (state?.isPlaying) setLocalTransport('stop');
+            updatePlaylist({ ...arrangement, isPlaying: false, currentBar: 0 });
+            setBeatPosition(0);
+        }
+        else setLocalTransport('stop');
+    };
+    const changeTransportMode = (mode: TransportMode) => {
+        if (mode === transportMode) return;
+        stopEditor();
+        transportRequest.current++;
+        setStarting(false);
+        setUnlockError('');
+        if (arrangement.isPlaying) updatePlaylist({ ...arrangement, isPlaying: false, currentBar: beatPosition });
+        // Cancel both armed playback and a pending unlock without starting the other source.
+        if (!songMode || patternArmed) setLocalTransport('stop');
+        setTransportMode(mode);
+    };
+    const undoLastStudioAction = () => {
+        while (undoHistory.current.length) {
+            const entry = undoHistory.current.pop()!;
+            if (entry.type === 'playlist') {
+                omitTimelineHistory.current = true;
+                const current = playlistRef.current;
+                updatePlaylist({ ...entry.before, isPlaying: current.isPlaying, currentBar: Math.min(current.currentBar, entry.before.totalBars - 1) });
+                setProjectName(entry.name);
+            } else if (entry.type === 'studio') {
+                if (latestTrackUndo !== entry.entry) continue;
+                controlStudioDraft('undo');
+            } else if (entry.type === 'mixerDraft') {
+                if (entry.revision !== mixerUndoRevision) continue;
+                mixer.controls.undoLastEdit();
+            } else entry.restore();
+            return true;
+        }
+        return false;
+    };
     useEffect(() => {
-        if (!isResizingRightPanel) return;
-
-        const handlePointerMove = (event: PointerEvent) => {
-            updateResizeRightPanelFromClientX(event.clientX);
+        const handleKey = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.repeat || event.isComposing) return;
+            const target = event.target instanceof HTMLElement ? event.target : null;
+            if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
+            const key = event.key.toLowerCase();
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+                if (!event.altKey && !event.shiftKey && (event.ctrlKey !== event.metaKey) && key === 'z' && !drawer) {
+                    if (undoLastStudioAction()) event.preventDefault();
+                }
+                // An uppercase L with Shift is also the L shortcut.
+                if (key !== 'l' || !event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+            }
+            if (drawer) {
+                if ((drawer === 'browser' && event.key === 'F8') || (drawer === 'mixer' && event.key === 'F9')) {
+                    event.preventDefault(); closeDrawer();
+                }
+                return;
+            }
+            if (target?.closest('[role="dialog"]')) return;
+            if (event.code === 'Space') {
+                event.preventDefault();
+                if (playing || starting || editorPlayback === 'starting' || (!songMode && patternArmed)) stop();
+                else void beginPlay();
+            } else if (key === 'l') {
+                event.preventDefault(); changeTransportMode(songMode ? 'PAT' : 'SONG');
+            } else if (event.key === 'F5' || event.key === 'F6') {
+                event.preventDefault(); setViewMode(event.key === 'F5' ? 'arrangement' : 'simple');
+            } else if (event.key === 'F8') {
+                event.preventDefault(); toggleBrowser();
+            } else if (event.key === 'F9') {
+                event.preventDefault(); toggleMixer();
+            }
         };
-        const handleMouseMove = (event: MouseEvent) => {
-            updateResizeRightPanelFromClientX(event.clientX);
-        };
-
-        window.addEventListener('pointermove', handlePointerMove);
-        window.addEventListener('pointerup', endResizeRightPanel);
-        window.addEventListener('mousemove', handleMouseMove);
-        window.addEventListener('mouseup', endResizeRightPanel);
-
-        return () => {
-            window.removeEventListener('pointermove', handlePointerMove);
-            window.removeEventListener('pointerup', endResizeRightPanel);
-            window.removeEventListener('mousemove', handleMouseMove);
-            window.removeEventListener('mouseup', endResizeRightPanel);
-        };
-    }, [endResizeRightPanel, isResizingRightPanel, updateResizeRightPanelFromClientX]);
-
-    const activeView = VIEW_MODE_META[viewMode];
-    const trackEntries = state?.tracks ? Object.entries(state.tracks) : [];
-    const soloActive = trackEntries.some(([, track]) => track.solo);
-    const activeTrackCount = trackEntries.filter(([, track]) => Boolean(track.pattern?.trim()) && !track.muted && (!soloActive || track.solo)).length;
-    const isPlaying = playbackStatus === 'playing';
-    const togglePlayback = () => setLocalTransport(isPlaying || playbackStatus === 'loading' ? 'stop' : 'start');
-    const playbackControls = (
-        <div data-studio-main-transport={playbackStatus} data-studio-transport-armed={state?.isPlaying === true} className="flex flex-wrap items-center gap-2 text-xs text-slate-300" aria-live="polite">
-            {playbackStatus === 'loading' && <span>Preparing audio…</span>}
-            {playbackStatus === 'locked' && <span>Start audio to hear this take.</span>}
-            {playbackStatus === 'error' && (
-                <>
-                    <span role="alert">{playbackError}</span>
-                    <button type="button" onClick={handleInitClick} className="rounded border border-white/20 px-2 py-1 text-amber-300">Retry audio</button>
-                </>
-            )}
-            {isRefining && <span>Preparing an AI variation…</span>}
-            {variation === 'ready' && (
-                <button type="button" onClick={auditionVariation} className="rounded border border-amber-400/40 px-2 py-1 text-amber-300">Audition variation</button>
-            )}
-            {variation === 'auditioning' && (
-                <>
-                    <span>Auditioning AI variation</span>
-                    <button type="button" onClick={keepVariation} className="rounded border border-amber-400/40 px-2 py-1 text-amber-300">Keep</button>
-                    <button type="button" onClick={revertVariation} className="rounded border border-white/20 px-2 py-1">Revert</button>
-                </>
-            )}
-        </div>
-    );
-    const bpm = state?.bpm ?? 0;
-    const shouldCollapseRightPanel = isRightPanelCollapsed && !isCompactViewport;
+        window.addEventListener('keydown', handleKey, true);
+        return () => window.removeEventListener('keydown', handleKey, true);
+    });
     const showStudioDraftInCode = () => {
-        setViewMode('simple');
-        setIsMobileAssistantOpen(false);
+        if (narrow) setAssistant(false);
+        setViewMode('simple', 'rack');
         requestAnimationFrame(() => document.getElementById('studio-draft-code')?.focus());
     };
-
-    if (viewMode === 'hub') {
-        return (
-            <div className="flex h-screen w-full flex-col overflow-hidden bg-[#090b10] text-slate-100 selection:bg-cyan-400/20 selection:text-cyan-50">
-                {/* Global Top Nav for Hub */}
-                <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-white/10 bg-[#0e1218] px-4 sm:px-6">
-                    <div className="flex items-center gap-3">
-                        <StrudelLogo variant="full" isPlaying={isPlaying} size="md" />
-                    </div>
-
-                    <nav aria-label="Studio workspaces" className="flex min-w-0 items-center overflow-x-auto studio-scrollbar">
-                        <div className="mx-auto flex w-max shrink-0 rounded-lg border border-white/10 bg-[#06080c] p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-                            {(Object.entries(VIEW_MODE_META) as Array<[ViewMode, typeof activeView]>).map(([mode, meta]) => {
-                                const Icon = meta.Icon;
-                                const active = viewMode === mode;
-                                return (
-                                    <button
-                                        key={mode}
-                                        type="button"
-                                        onClick={() => setViewMode(mode)}
-                                        className={`flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium transition-colors ${
-                                            active
-                                                ? 'bg-slate-100 text-slate-950 shadow-sm font-bold'
-                                                : 'text-slate-500 hover:bg-white/[0.04] hover:text-slate-200'
-                                        }`}
-                                        aria-pressed={active}
-                                    >
-                                        <Icon className="h-3.5 w-3.5" />
-                                        {meta.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </nav>
-
-                    <div className="flex items-center gap-3">
-                        <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-sm:hidden">
-                            <span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                            <span>{isConnected ? 'Socket linked' : 'Socket offline'}</span>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setViewMode('simple')}
-                            className="flex items-center gap-2 rounded-lg bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300 transition-colors shadow-[0_0_14px_rgba(34,211,238,0.25)]"
-                        >
-                            <Code className="h-3.5 w-3.5" />
-                            <span>Open Studio DAW</span>
-                        </button>
-                    </div>
-                </header>
-
-                {/* Main Front UI Body - 100% full width and responsive */}
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                    <MainFrontUI
-                        state={state}
-                        isConnected={isConnected}
-                        isAudioReady={isAudioReady}
-                        isThinking={isThinking}
-                        isPlaying={isPlaying}
-                        bpm={bpm || 120}
-                        playbackControls={playbackControls}
-                        draftEditor={<>
-                            <StudioDraftPanel {...studioDraftProps} placement="chat" onShowCode={showStudioDraftInCode} />
-                            <MixerDraftPanel {...mixer.controls} />
-                        </>}
-                        latestReply={chatMessages.findLast((message) => message.role === 'assistant' || message.role === 'error')?.body}
-                        onSelectView={setViewMode}
-                        onSendCommand={sendCommand}
-                        onInitAudio={handleInitClick}
-                        onTogglePlayback={togglePlayback}
-                        onApplyTemplate={(template) => {
-                            sendCommand(template);
-                        }}
-                    />
-                </div>
-            </div>
-        );
-    }
-
-    const renderControlPanelContent = (isMobileSheet: boolean = false) => {
-        const orbState: OrbState = isThinking ? 'working' : isPlaying ? 'composing' : 'idle';
-
-        return (
-        <>
-            <header className="order-1 shrink-0 border-b border-white/10 pb-4 max-lg:w-full max-lg:bg-[#090b10]">
-                <div className="flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <ThinkingOrb state={orbState} size="sm" showStatusText={false} />
-                        <StrudelLogo variant="compact" isPlaying={isPlaying} size={isMobileSheet ? 'sm' : 'md'} />
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => setIsHelpOpen(true)}
-                        className="shrink-0 rounded border border-white/10 px-2.5 py-1 text-[11px] font-mono text-slate-400 transition-colors hover:border-amber-400/40 hover:text-amber-300 tactile-interactive"
-                    >
-                        VOICE GUIDE
-                    </button>
-                </div>
-
-                <div className="mt-4 grid grid-cols-3 gap-2 max-sm:gap-1.5 font-mono">
-                    <div className="rounded-lg border border-white/10 bg-[#12151c] px-3 py-2 max-sm:px-2">
-                        <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">System</p>
-                        <div className="mt-1 flex items-center gap-2">
-                            <span className={`h-2 w-2 rounded-full ${isConnected ? 'bg-emerald-400 shadow-[0_0_6px_#10b981]' : 'bg-rose-500'}`} />
-                            <span className="text-xs font-medium text-slate-200">{isConnected ? 'LINKED' : 'OFFLINE'}</span>
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={togglePlayback}
-                        className={`rounded-lg border px-3 py-2 text-left transition-colors max-sm:px-2 tactile-interactive ${isPlaying
-                            ? 'border-amber-400/40 bg-amber-400/10 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.15)]'
-                            : 'border-white/10 bg-[#12151c] text-slate-300 hover:border-amber-400/30 hover:text-amber-200'
-                            }`}
-                        aria-label={isPlaying ? 'Stop playback' : 'Start playback'}
-                    >
-                        <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">Transport</p>
-                        <div className="mt-1 flex items-center gap-1.5 text-xs font-semibold">
-                            {isPlaying ? <Square className="h-3 w-3 fill-current text-amber-400" /> : <Play className="h-3 w-3 fill-current text-emerald-400" />}
-                            <span>{isPlaying ? 'PLAYING' : 'IDLE'}</span>
-                        </div>
-                    </button>
-                    <div
-                        className="rounded-lg border border-white/10 bg-[#12151c] px-3 py-2 max-sm:px-2 cursor-ns-resize"
-                        onWheel={(e) => {
-                            if (state?.bpm) {
-                                const delta = e.deltaY > 0 ? -5 : 5;
-                                setBpm(Math.max(60, Math.min(240, state.bpm + delta)));
-                            }
-                        }}
-                        title="Scroll to change BPM"
-                    >
-                        <p className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold">Tempo</p>
-                        <p className="mt-1 text-xs font-bold tabular-nums text-amber-400">{bpm} BPM</p>
-                    </div>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={testAudio}
-                    className="mt-2.5 text-[11px] font-mono text-slate-500 transition-colors hover:text-amber-300"
-                >
-                    &gt; Test system audio output
-                </button>
-            </header>
-
-            {!isAudioReady && (
-                <section className="order-2 shrink-0 border-b border-white/10 py-3 max-lg:w-full max-lg:bg-[#090b10]">
-                    <div className="relative rounded-lg border border-amber-500/30 bg-[#131722] p-3.5 max-sm:p-3 overflow-hidden shadow-lg">
-                        <BorderBeam size={180} duration={8} colorFrom="#f59e0b" colorTo="#3b82f6" borderWidth={1.5} />
-                        <div className="flex items-start gap-3">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300">
-                                <Mic className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100">Initialize Audio Engine</h2>
-                                <p className="mt-0.5 text-xs text-slate-400">Unlock local playback. Microphone and SSNN stay off until you use them.</p>
-                            </div>
-                        </div>
-                        <div className="mt-3 grid grid-cols-[1fr_auto] gap-2 max-sm:grid-cols-1 font-mono">
-                            <button
-                                type="button"
-                                onClick={handleInitClick}
-                                className="min-h-9 rounded-md bg-amber-400 px-3.5 py-1.5 text-xs font-bold uppercase tracking-wider text-slate-950 transition-colors hover:bg-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)] tactile-interactive"
-                            >
-                                START AUDIO
-                            </button>
-                            <button
-                                type="button"
-                                onClick={testAudio}
-                                className="min-h-9 rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-semibold text-slate-300 transition-colors hover:text-white tactile-interactive"
-                            >
-                                TEST
-                            </button>
-                        </div>
-                    </div>
-                </section>
-            )}
-
-            <section className={`order-4 flex min-h-0 flex-1 flex-col py-3 max-lg:w-full max-lg:bg-[#090b10] ${isMobileSheet ? 'min-h-[280px]' : ''}`}>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-1.5">
-                        <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Studio Assistant & Prompts</h2>
-                    </div>
-                    <span className="text-[10px] font-mono text-slate-500">{chatMessages.length > 0 ? `${chatMessages.length} MSGS` : 'READY'}</span>
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0c0f15] shadow-inner">
-                    <div
-                        ref={logRef}
-                        className="studio-scrollbar min-h-0 flex-1 overflow-y-auto p-3"
-                    >
-                        <div className="flex flex-col gap-2.5">
-                            {chatMessages.length === 0 && !isThinking && (
-                                <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.015] px-3 py-4 text-xs leading-5 text-slate-500 font-mono">
-                                    {`// Awaiting music instruction. Type any style, genre, or remix prompt below.`}
-                                </div>
-                            )}
-
-                            {chatMessages.map((message, i) => {
-                                const isUser = message.role === 'user';
-                                const isAssistant = message.role === 'assistant';
-                                const isError = message.role === 'error';
-                                return (
-                                    <div
-                                        key={`${message.label}-${i}`}
-                                        className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
-                                    >
-                                        <div className={`max-w-[90%] rounded-lg border px-3 py-2 text-xs leading-5 ${isUser
-                                            ? 'border-amber-400/30 bg-amber-400/10 text-amber-50'
-                                            : isAssistant
-                                                ? 'border-white/10 bg-[#131722] text-slate-100'
-                                                : isError
-                                                    ? 'border-rose-400/30 bg-rose-500/10 text-rose-100'
-                                                    : 'border-white/8 bg-white/[0.025] text-slate-400'
-                                            }`}
-                                        >
-                                            <div className={`mb-0.5 text-[9px] font-mono font-bold uppercase tracking-wider ${isUser
-                                                ? 'text-amber-300'
-                                                : isAssistant
-                                                    ? 'text-blue-300'
-                                                    : isError
-                                                        ? 'text-rose-300'
-                                                        : 'text-slate-500'
-                                                }`}
-                                            >
-                                                {message.label}
-                                            </div>
-                                            <div className="whitespace-pre-wrap break-words">{message.body}</div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-
-                            {isThinking && (
-                                <div className="flex justify-start">
-                                    <div className="max-w-[90%] rounded-lg border border-amber-400/30 bg-[#131722] px-3 py-2 text-xs leading-5 text-slate-100 flex items-center gap-2">
-                                        <div className="h-3 w-3 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
-                                        <span className="font-mono text-amber-300">Synthesizing audio patterns...</span>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    <StudioDraftPanel {...studioDraftProps} placement="chat" onShowCode={showStudioDraftInCode} />
-                    <div className="shrink-0 border-t border-white/10 p-2.5 bg-[#0a0d13]">
-                        <form
-                            onSubmit={(e) => {
-                                e.preventDefault();
-                                const inputEl = document.getElementById(isMobileSheet ? 'mobile-command-input' : 'command-input') as HTMLInputElement;
-                                if (inputEl) {
-                                    const value = inputEl.value.trim();
-                                    if (value) {
-                                        sendCommand(value);
-                                        inputEl.value = '';
-                                    }
-                                }
-                            }}
-                            className="relative flex items-center gap-2 rounded-lg border border-white/10 bg-[#11151e] pl-2.5 pr-1.5 py-1.5 transition-colors focus-within:border-amber-400/50"
-                        >
-                            <button
-                                type="button"
-                                onClick={() => toggleRecording()}
-                                disabled={!isAudioReady}
-                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded transition-colors tactile-interactive ${isRecording
-                                    ? 'bg-rose-500/20 text-rose-300 shadow-[0_0_8px_#f43f5e]'
-                                    : 'bg-white/[0.04] text-slate-400 hover:text-amber-300'
-                                    } ${!isAudioReady ? 'cursor-not-allowed opacity-40' : ''}`}
-                                aria-label={isRecording ? 'Stop listening' : 'Start voice input'}
-                            >
-                                {isRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                            </button>
-
-                            <div className="relative min-w-0 flex-1 flex items-center">
-                                <input
-                                    ref={isMobileSheet ? undefined : inputRef}
-                                    id={isMobileSheet ? 'mobile-command-input' : 'command-input'}
-                                    name="command"
-                                    type="text"
-                                    autoComplete="off"
-                                    aria-label="Chat command input"
-                                    className="w-full border-none bg-transparent py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none font-sans"
-                                    placeholder={isAudioReady ? 'Type genre, BPM, or tweak (e.g. acid 303)...' : 'Type prompt...'}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            const value = e.currentTarget.value.trim();
-                                            if (value) {
-                                                sendCommand(value);
-                                                e.currentTarget.value = '';
-                                            }
-                                        }
-                                    }}
-                                />
-                                {isRecording && (
-                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 rounded bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[9px] font-mono text-rose-300 animate-pulse">
-                                        REC
-                                    </span>
-                                )}
-                            </div>
-
-                            <button
-                                type="submit"
-                                className="flex h-8 w-8 items-center justify-center rounded bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors shrink-0 shadow-md tactile-interactive"
-                                aria-label="Send prompt"
-                            >
-                                <Send className="h-3.5 w-3.5" />
-                            </button>
-                        </form>
-                        <div className="mt-2">{playbackControls}</div>
-                        {speechError && (
-                            <p className="mt-1.5 text-[11px] font-mono text-rose-400">{speechError}</p>
-                        )}
-                    </div>
-                </div>
-            </section>
-
-            <section className={`order-3 shrink-0 border-b border-white/10 py-3 max-lg:w-full max-lg:bg-[#090b10] ${!isAudioReady ? 'hidden' : ''}`}>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200">Mixer Channels</h2>
-                    <span className="text-[10px] font-mono text-slate-500">{activeTrackCount} ACTIVE</span>
-                </div>
-                {trackEntries.length > 0 ? (
-                    <div className="-mx-3 flex snap-x gap-2.5 overflow-x-auto px-3 pb-1 studio-scrollbar">
-                        {trackEntries.map(([trackId, track]) => (
-                            <TrackStrip
-                                key={trackId}
-                                track={track}
-                                onMute={toggleMute}
-                                onSolo={toggleSoloTrack}
-                                onVolumeChange={setVolume}
-                                onTrackFx={setTrackFx}
-                            />
-                        ))}
-                    </div>
-                ) : (
-                    <div className="rounded-lg border border-dashed border-white/10 bg-white/[0.015] px-3 py-3 text-xs text-slate-500 font-mono">
-                        {`// Start audio session to populate channel strips.`}
-                    </div>
-                )}
-            </section>
-
-            {isHelpOpen && (
-                <div className="absolute inset-0 z-50 overflow-y-auto bg-[#0b0e12]/95 p-5 backdrop-blur-xl">
-                    <div className="mx-auto max-w-2xl">
-                        <div className="mb-4 flex items-center justify-between gap-4">
-                            <div>
-                                <h2 className="text-lg font-semibold text-white">Voice Effects Guide</h2>
-                                <p className="text-xs text-slate-400">Useful phrases and mapped sound treatments.</p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setIsHelpOpen(false)}
-                                className="rounded-md border border-white/10 px-2.5 py-1.5 text-xs font-medium uppercase tracking-[0.12em] text-slate-400 transition-colors hover:text-white"
-                            >
-                                Close
-                            </button>
-                        </div>
-
-                        <div className="space-y-4 text-xs leading-5 text-slate-300">
-                            <section className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
-                                <h3 className="mb-1.5 font-semibold text-slate-100">Voice Synthesis</h3>
-                                <ul className="space-y-1.5 text-slate-300">
-                                    <li><strong className="text-white">Formant vowels:</strong> Add vowel sounds with .vowel(&quot;a e i o u&quot;).</li>
-                                    <li><strong className="text-white">Robot voice:</strong> Combine crush and vowel shaping.</li>
-                                    <li><strong className="text-white">Vocoder:</strong> Use moving band filters for synthetic voice color.</li>
-                                </ul>
-                            </section>
-
-                            <section className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
-                                <h3 className="mb-1.5 font-semibold text-slate-100">Effects</h3>
-                                <ul className="space-y-1.5 text-slate-300">
-                                    <li><strong className="text-white">Filters:</strong> Low pass, high pass, and band pass movements.</li>
-                                    <li><strong className="text-white">Distortion:</strong> Bit crush, lo-fi, and drive treatments.</li>
-                                    <li><strong className="text-white">Spatial:</strong> Reverb, delay, and panning changes.</li>
-                                </ul>
-                            </section>
-                        </div>
-                    </div>
-                </div>
-            )}
-        </>
-        );
+    const submit = (text: string) => {
+        const prompt = text.trim();
+        if (!prompt || isThinking) return false;
+        if (!/^\/view\s+(hub|code|arrange|garden|dj|ssnn|voice)$/i.test(prompt)) {
+            rememberTrigger();
+            setAssistant(true);
+        }
+        userEdited.current = true;
+        void sendCommand(prompt);
+        return true;
     };
-
-    return (
-        <div className="min-h-dvh w-full overflow-x-hidden bg-[#090b10] text-slate-200 selection:bg-amber-400/20 selection:text-amber-100 lg:h-screen lg:overflow-hidden flex flex-col">
-            <div className="flex min-h-dvh min-w-0 flex-1 flex-col lg:h-full lg:flex-row lg:overflow-hidden pb-16 lg:pb-0">
-                <section className="order-5 flex min-w-0 flex-1 flex-col border-r border-white/10 bg-[#0c0f15] max-lg:w-full max-lg:border-b max-lg:border-r-0 lg:order-1 lg:h-screen lg:overflow-hidden">
-                    <header className="flex min-h-14 sm:min-h-16 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#10141c] px-3 sm:px-5 max-lg:w-full">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                            <StrudelLogo variant="compact" isPlaying={isPlaying} size="sm" />
-                            <div className="min-w-0 border-l border-white/10 pl-2.5 max-sm:hidden">
-                                <h2 className="truncate text-xs font-semibold tracking-wide text-slate-200">{activeView.title}</h2>
-                                <p className="truncate text-[10px] font-mono text-slate-500">{activeView.subtitle}</p>
-                            </div>
-                        </div>
-
-                        {/* Desktop View Mode Switcher */}
-                        <nav aria-label="Studio workspaces" className="hidden min-w-0 flex-1 items-center overflow-x-auto lg:flex studio-scrollbar">
-                            <div className="mx-auto flex w-max shrink-0 rounded-lg border border-white/10 bg-[#090b0f] p-1 shadow-inner">
-                                {(Object.entries(VIEW_MODE_META) as Array<[ViewMode, typeof activeView]>).map(([mode, meta]) => {
-                                    const Icon = meta.Icon;
-                                    const active = viewMode === mode;
-                                    return (
-                                        <button
-                                            key={mode}
-                                            type="button"
-                                            onClick={() => setViewMode(mode)}
-                                            className={`flex h-8 shrink-0 items-center gap-2 rounded-md px-3 text-xs font-medium transition-colors tactile-interactive ${active
-                                                ? 'bg-[#1e2432] text-amber-300 shadow-sm font-bold border border-amber-400/20'
-                                                : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200'
-                                                }`}
-                                            aria-pressed={active}
-                                        >
-                                            <Icon className="h-3.5 w-3.5" />
-                                            {meta.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </nav>
-
-                        {/* Mobile Quick Transport & AI Toggle */}
-                        <div className="flex items-center gap-1.5 sm:gap-2 lg:hidden">
-                            <button
-                                type="button"
-                                onClick={togglePlayback}
-                                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-all min-h-[38px] tactile-interactive ${isPlaying
-                                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
-                                    : 'border-white/10 bg-white/[0.04] text-slate-300'
-                                }`}
-                                aria-label={isPlaying ? 'Pause' : 'Play'}
-                            >
-                                {isPlaying ? <Square className="h-3 w-3 fill-current text-amber-400" /> : <Play className="h-3 w-3 fill-current text-emerald-400" />}
-                                <span>{isPlaying ? 'Stop' : 'Play'}</span>
-                            </button>
-
-                            <div className="flex items-center rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5 text-xs font-mono tabular-nums text-amber-400">
-                                <span>{bpm || 120}</span>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={() => setIsMobileAssistantOpen(true)}
-                                className="relative flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5 text-xs font-bold text-amber-300 hover:bg-amber-400/20 transition-all min-h-[38px] tactile-interactive"
-                                aria-label="Open AI Assistant"
-                            >
-                                {isThinking && (
-                                    <span className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-                                )}
-                                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-                                <span className="hidden xs:inline font-mono text-[11px]">ASSISTANT</span>
-                            </button>
-                        </div>
-
-                        {/* Desktop Right Header Controls */}
-                        <div className="hidden lg:flex items-center gap-3">
-                            {ssnn.state.isEnabled && (
-                                <div className="flex items-center gap-2 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200">
-                                    <div className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
-                                    <span className="font-semibold text-[11px] uppercase tracking-wider">SSNN Active</span>
-                                    <button
-                                        type="button"
-                                        onClick={stopSsnn}
-                                        className="flex items-center gap-1 rounded bg-rose-500/25 px-2 py-0.5 text-[10px] font-bold text-rose-100 hover:bg-rose-500/40 transition-colors"
-                                        title="Stop SSNN sound"
-                                    >
-                                        <Square className="h-2.5 w-2.5 fill-current" />
-                                        Stop
-                                    </button>
-                                </div>
-                            )}
-                            <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5">
-                                <div className={`h-2 w-2 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-rose-500'}`} />
-                                <span className="text-xs font-medium text-slate-400">{isConnected ? 'Socket linked' : 'Socket offline'}</span>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setIsRightPanelCollapsed((v) => !v)}
-                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-slate-400 transition-colors hover:border-cyan-400/40 hover:text-cyan-200"
-                                aria-label={isRightPanelCollapsed ? 'Show control panel' : 'Hide control panel'}
-                                title={isRightPanelCollapsed ? 'Show control panel' : 'Hide control panel'}
-                            >
-                                {isRightPanelCollapsed ? (
-                                    <ChevronLeft className="h-4 w-4" />
-                                ) : (
-                                    <ChevronRight className="h-4 w-4" />
-                                )}
-                            </button>
-                        </div>
-                    </header>
-
-                    <div className="flex min-h-0 flex-1 flex-col bg-[#11151b] max-lg:w-full max-lg:max-w-full lg:overflow-hidden">
-                        <div className={`min-h-0 flex-col gap-4 p-5 max-lg:w-full max-lg:max-w-full max-lg:p-3 lg:h-full ${viewMode === 'simple' ? 'flex' : 'hidden'}`}>
-                            <section className="flex min-h-[320px] min-w-0 flex-col overflow-hidden rounded-md border border-white/[0.07] bg-[#090b0f] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] max-lg:h-[430px] max-lg:w-full max-lg:max-w-full max-sm:h-[390px] lg:flex-1">
-                                <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-3 py-2.5">
-                                    <div className="flex items-center gap-2">
-                                        <Code className="h-4 w-4 text-lime-300" />
-                                        <div>
-                                            <h3 className="text-sm font-semibold text-slate-100">Code Workspace</h3>
-                                            <p className="text-xs text-slate-500">Formatted Strudel stack</p>
-                                        </div>
-                                    </div>
-                                    <div className="rounded border border-white/[0.07] bg-white/[0.025] px-2 py-1 text-xs text-slate-500 max-sm:hidden">
-                                        {isConnected ? 'Socket linked' : 'Standalone mode'}
-                                    </div>
-                                </div>
-                                <StudioDraftPanel {...studioDraftProps} placement="code" />
-                                <MixerDraftPanel {...mixer.controls} />
-                                <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot} stageDraft={stagePairedDraft}
-                                    djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
-                                    stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
-                                    isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} />
-                                <div className="min-h-0 flex-1 p-2 max-sm:p-2">
-                                    <StrudelCodeView
-                                        code={currentCode}
-                                        tracks={state?.tracks}
-                                        isConnected={isConnected}
-                                        onCodeChange={setCurrentCode}
-                                        onRun={handleRunCode}
-                                    />
-                                </div>
-                            </section>
-
-                            <section className="flex h-[32%] min-h-[220px] min-w-0 flex-col overflow-hidden rounded-lg border border-white/10 bg-[#0e128] shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] max-lg:h-[180px] max-lg:min-h-0 max-lg:w-full max-lg:max-w-full max-lg:flex-none max-sm:h-[150px]">
-                                <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
-                                    <div>
-                                        <h3 className="text-sm font-semibold text-slate-100">Frequency Spectrum</h3>
-                                        <p className="text-xs text-slate-500">Output monitor</p>
-                                    </div>
-                                    <span className="rounded-full bg-cyan-400/10 px-2.5 py-1 text-xs font-medium text-cyan-200 max-sm:hidden">
-                                        Analyzer
-                                    </span>
-                                </div>
-                                <div className="min-h-0 flex-1">
-                                    <SpectrumAnalyzer analyser={analyser} />
-                                </div>
-                            </section>
-                        </div>
-
-                        <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${viewMode === 'arrangement' ? '' : 'hidden'}`}>
-                            <ArrangementDraftPanel {...arrangementDraftControls} />
-                            <ArrangementView
-                                arrangement={arrangement}
-                                onUpdate={handleArrangementUpdate}
-                                onBuildCode={buildArrangementCode}
-                                active={viewMode === 'arrangement'}
-                                sessionState={state}
-                                isAudioReady={isAudioReady}
-                            />
-                        </div>
-
-                        <div className={`min-h-[620px] overflow-hidden lg:h-full lg:min-h-0 ${viewMode === 'garden' ? '' : 'hidden'}`}>
-                            <SynplantGarden
-                                state={state}
-                                onApplyPattern={setTrackPattern}
-                                patches={<>
-                                    <GardenPatchPanel stagePatch={stageGardenPatch} />
-                                    <StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode} />
-                                </>}
-                            />
-                        </div>
-
-                        <div className={`min-h-[620px] overflow-y-auto overflow-x-hidden lg:h-full lg:min-h-0 ${viewMode === 'djmixer' ? '' : 'hidden'}`}>
-                            <DJMixerView bpm={bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal} djSetProposal={djSetProposal}
-                                actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj}
-                                onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)} />
-                        </div>
-
-                        {viewMode === 'ssnn' && (
-                            <div className="min-h-[620px] overflow-hidden lg:h-full lg:min-h-0">
-                                <SSNNSynthesizer
-                                    sessionBpm={bpm || 128}
-                                    isPlaying={isPlaying}
-                                    workstationAnalyser={analyser}
-                                    ssnnState={ssnn.state}
-                                    onStateChange={ssnn.updateLocal}
-                                    presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls} />}
-                                />
-                            </div>
-                        )}
-
-                        <div className={`min-h-[620px] overflow-hidden lg:h-full lg:min-h-0 ${viewMode === 'voice' ? '' : 'hidden'}`}>
-                            <VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects} preparedAmbience={voice.ambience}
-                                onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect} textSuggestion={voiceTextSuggestion}
-                                presetDrafts={<VoicePresetDraftPanel {...voice.controls} />} />
-                        </div>
-                    </div>
-                </section>
-
-                <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="Resize control panel"
-                    aria-valuenow={Math.round(rightPanelWidth)}
-                    tabIndex={0}
-                    className={`group relative h-screen shrink-0 cursor-col-resize select-none border-x border-cyan-300/10 bg-[#0b0e12] outline-none transition-colors hover:border-cyan-300/25 hover:bg-[#151a21] focus-visible:border-cyan-300/50 focus-visible:bg-[#151a21] max-lg:hidden lg:order-2 ${isResizingRightPanel ? 'border-cyan-300/40 bg-[#151a21]' : ''}`}
-                    style={{ width: SPLITTER_WIDTH, touchAction: 'none' }}
-                    onPointerDown={beginResizeRightPanel}
-                    onPointerMove={updateResizeRightPanel}
-                    onPointerUp={endResizeRightPanel}
-                    onPointerCancel={endResizeRightPanel}
-                    onLostPointerCapture={endResizeRightPanel}
-                    onMouseDown={beginMouseResizeRightPanel}
-                    onKeyDown={(e) => {
-                        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
-                        e.preventDefault();
-                        setIsRightPanelCollapsed(false);
-                        if (e.key === 'Home') {
-                            setRightPanelWidth(clampRightPanelWidth(RIGHT_PANEL_MIN_WIDTH));
-                            return;
-                        }
-                        if (e.key === 'End') {
-                            setRightPanelWidth(clampRightPanelWidth(RIGHT_PANEL_MAX_WIDTH));
-                            return;
-                        }
-                        const delta = e.shiftKey ? 48 : 24;
-                        setRightPanelWidth((current) => clampRightPanelWidth(current + (e.key === 'ArrowLeft' ? delta : -delta)));
-                    }}
-                    onClick={(e) => {
-                        if (e.detail === 2) resetRightPanelWidth();
-                    }}
-                    onDoubleClick={resetRightPanelWidth}
-                >
-                    <div className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${isResizingRightPanel ? 'bg-cyan-300/50' : 'bg-white/15 group-hover:bg-cyan-300/35 group-focus-visible:bg-cyan-300/45'}`} aria-hidden="true" />
-                    <div className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md border px-0.5 py-3 shadow-[0_0_18px_rgba(34,211,238,0.08)] transition-colors ${isResizingRightPanel ? 'border-cyan-300/45 bg-cyan-300/10' : 'border-white/10 bg-[#171c24] group-hover:border-cyan-300/30 group-hover:bg-cyan-300/10 group-focus-visible:border-cyan-300/40 group-focus-visible:bg-cyan-300/10'}`}>
-                        <GripVertical className={`h-5 w-5 transition-colors ${isResizingRightPanel ? 'text-cyan-100' : 'text-slate-400 group-hover:text-cyan-200 group-focus-visible:text-cyan-100'}`} />
-                    </div>
-                </div>
-
-                {/* Desktop Aside Control Panel */}
-                <aside
-                    className={`relative hidden lg:flex shrink-0 flex-col border-l border-white/10 bg-[#0b0e12] lg:order-3 lg:h-screen lg:min-h-0 ${isResizingRightPanel ? 'transition-none' : 'transition-[width] duration-200 ease-out'} ${shouldCollapseRightPanel ? 'overflow-hidden p-0' : 'p-5 lg:overflow-hidden'}`}
-                    style={{
-                        width: shouldCollapseRightPanel
-                            ? RIGHT_PANEL_COLLAPSED_WIDTH
-                            : isCompactViewport
-                                ? '100%'
-                                : `min(${rightPanelWidth}px, 100vw)`,
-                    }}
-                >
-                    {shouldCollapseRightPanel ? (
-                        <button
-                            type="button"
-                            className="flex h-full w-full items-center justify-center text-slate-500 transition-colors hover:text-cyan-200"
-                            onClick={() => setIsRightPanelCollapsed(false)}
-                            aria-label="Show control panel"
-                            title="Show control panel"
-                        >
-                            <ChevronLeft className="h-6 w-6" />
-                        </button>
-                    ) : (
-                        renderControlPanelContent(false)
-                    )}
-                </aside>
-            </div>
-
-            {/* Mobile Bottom Navigation Dock (iPhone & Android) */}
-            <nav
-                aria-label="Mobile Studio Navigation"
-                className="fixed bottom-0 inset-x-0 z-40 flex items-center justify-around border-t border-white/10 bg-[#090b10]/95 backdrop-blur-xl px-1 pt-1.5 pb-safe lg:hidden shadow-[0_-4px_24px_rgba(0,0,0,0.8)]"
-            >
-                {(Object.entries(VIEW_MODE_META) as Array<[ViewMode, typeof activeView]>).map(([mode, meta]) => {
-                    const Icon = meta.Icon;
-                    const active = viewMode === mode && !isMobileAssistantOpen;
-                    return (
-                        <button
-                            key={mode}
-                            type="button"
-                            onClick={() => {
-                                setIsMobileAssistantOpen(false);
-                                setViewMode(mode);
-                            }}
-                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1 px-0.5 transition-all touch-target ${
-                                active
-                                    ? 'text-amber-300 font-bold'
-                                    : 'text-slate-500 hover:text-slate-300'
-                            }`}
-                            aria-label={meta.label}
-                            aria-pressed={active}
-                        >
-                            <Icon className={`h-4.5 w-4.5 ${active ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(245,158,11,0.5)]' : ''}`} />
-                            <span className="text-[10px] font-mono tracking-tight truncate max-w-[50px]">{meta.label}</span>
-                        </button>
-                    );
-                })}
-
-                {/* AI Assistant Mobile Trigger Button */}
-                <button
-                    type="button"
-                    onClick={() => setIsMobileAssistantOpen((prev) => !prev)}
-                    className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1 px-0.5 transition-all touch-target ${
-                        isMobileAssistantOpen
-                            ? 'text-amber-300 font-bold'
-                            : 'text-slate-500 hover:text-slate-300'
-                    }`}
-                    aria-label="AI Assistant"
-                    aria-pressed={isMobileAssistantOpen}
-                >
-                    {isThinking && (
-                        <span className="absolute top-1 right-2 h-2 w-2 rounded-full bg-amber-400 animate-ping" />
-                    )}
-                    <Sparkles className={`h-4.5 w-4.5 ${isMobileAssistantOpen ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(245,158,11,0.6)]' : isThinking ? 'text-amber-400 animate-pulse' : ''}`} />
-                    <span className="text-[10px] font-mono tracking-tight">AI AGENT</span>
-                </button>
-            </nav>
-
-            {/* Mobile Slide-Up AI Sheet (iPhone & Android) */}
-            {isMobileAssistantOpen && (
-                <div className="fixed inset-0 z-50 flex flex-col justify-end lg:hidden">
-                    {/* Backdrop */}
-                    <div
-                        className="fixed inset-0 bg-black/85 backdrop-blur-sm"
-                        onClick={() => setIsMobileAssistantOpen(false)}
-                        aria-hidden="true"
-                    />
-
-                    {/* Sheet Container */}
-                    <div className="relative z-50 flex max-h-[85vh] w-full flex-col rounded-t-2xl border-t border-amber-400/30 bg-[#090b10] shadow-[0_-10px_35px_rgba(0,0,0,0.9)] pb-safe">
-                        {/* Drag Handle & Close Header */}
-                        <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3 bg-[#10141c]">
-                            <div className="flex items-center gap-2">
-                                <Sparkles className="h-4 w-4 text-amber-400" />
-                                <span className="text-sm font-bold uppercase tracking-wider text-white">Aether Music Agent</span>
-                                {isThinking && (
-                                    <span className="rounded bg-amber-500/20 border border-amber-400/30 px-2 py-0.5 text-[10px] font-mono font-semibold text-amber-300 animate-pulse">
-                                        Synthesizing...
-                                    </span>
-                                )}
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setIsMobileAssistantOpen(false)}
-                                className="flex h-8 w-8 items-center justify-center rounded bg-white/10 text-slate-300 hover:bg-white/20 transition-colors"
-                                aria-label="Close Assistant"
-                            >
-                                <X className="h-4 w-4" />
-                            </button>
-                        </div>
-
-                        {/* Sheet Content */}
-                        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto studio-scrollbar p-3">
-                            {renderControlPanelContent(true)}
-                        </div>
-                    </div>
-                </div>
-            )}
+    const syncSession = () => {
+        if (!state || !hasSession) return;
+        if (state.isPlaying) setLocalTransport('stop');
+        updatePlaylist({ ...createArrangementFromSession(state, arrangement, 'explicit-sync'), isPlaying: false, currentBar: 0 });
+        setBeatPosition(0); setProjectName('Session arrangement'); setTransportMode('SONG'); setViewMode('arrangement');
+    };
+    const chatDrafts = <><StudioDraftPanel {...studioDraftProps} placement="chat" onShowCode={showStudioDraftInCode}/><MixerDraftPanel {...mixer.controls}/></>;
+    const editLiveGain = (id: InstrumentType, value: number) => {
+        const previous = state?.tracks[id]?.volume ?? 1;
+        if (previous === value) return;
+        rememberEdit({ type: 'liveControl', restore: () => setVolume(id, previous) }); setVolume(id, value);
+    };
+    const editLiveFx = (id: InstrumentType, effect: keyof NonNullable<TrackState['fx']>, value: number) => {
+        const previous = state?.tracks[id]?.fx?.[effect] ?? (effect === 'speed' || effect === 'pitch' ? 0.5 : 0);
+        if (previous === value) return;
+        rememberEdit({ type: 'liveControl', restore: () => setTrackFx(id, effect, previous) }); setTrackFx(id, effect, value);
+    };
+    const muteLiveTrack = (id: InstrumentType) => {
+        const before = Boolean(state?.tracks[id]?.muted);
+        rememberEdit({ type: 'liveControl', restore: () => {
+            if (liveStateRef.current?.tracks[id]?.muted !== before) toggleMute(id);
+        } });
+        toggleMute(id);
+    };
+    const liveMixer = <><div className="wb-mixer-mode-title"><SlidersHorizontal/>Channel Mixer · PAT</div><StudioLiveMixer tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack}
+        metering={isAudioReady && mixerVisible} onMute={muteLiveTrack}
+        onSolo={id => { const before = Boolean(state?.tracks[id]?.solo); rememberEdit({ type: 'liveControl', restore: () => { if (Boolean(liveStateRef.current?.tracks[id]?.solo) !== before) toggleSoloTrack(id); } }); toggleSoloTrack(id); }}
+        onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
+    const browser = <ProjectBrowser projectName={projectName} arrangement={arrangement} onChoose={submit} onClose={toggleBrowser}
+        onTrack={track => { setSelectedTrack(track); setViewMode('simple', 'rack'); }}/>;
+    const assistant = <>
+        <div className="wb-dock-title"><span><MessageSquare/>Strudel chat</span><button aria-label="Close assistant" onClick={() => setAssistant(false)}><X/></button></div>
+        <div className="wb-chat-log" ref={logRef} role="log" aria-label="Studio conversation">
+            {!chatMessages.length && !isThinking && <div className="wb-chat-welcome">
+                <strong>What are we making?</strong>
+                <p>Describe a sound, paste Strudel code, or ask for a change to your tracks.</p>
+                <div className="wb-chat-examples">{['A dusty Rhodes beat at 86 BPM', 'Give the bass a syncopated rhythm'].map(example =>
+                    <button type="button" key={example} onClick={() => { setPromptDraft(example); inputRef.current?.focus(); }}>{example}</button>)}</div>
+            </div>}
+            {chatMessages.map((message, i) => <article key={i} data-role={message.role}><strong>{message.label}</strong><p>{message.body}</p></article>)}
+            {isThinking && <p role="status">Generating music…</p>}
+            {isRefining && <p role="status">Preparing a variation…</p>}
+            {variation === 'ready' && <button onClick={auditionVariation}>Audition variation</button>}
+            {variation === 'auditioning' && <div><button onClick={keepVariation}>Keep</button><button onClick={revertVariation}>Revert</button></div>}
         </div>
-    );
+        {hasSession && <div className="wb-preview-controls"><span>Session preview</span><button type="button" aria-label={livePlaying ? 'Stop session preview' : 'Play session preview'} onClick={() => setLocalTransport(livePlaying ? 'stop' : 'start')}>{livePlaying ? <Square/> : <Play/>}{livePlaying ? 'Stop' : 'Play'}</button></div>}
+        {hasSession && <button className="wb-sync" onClick={syncSession}><Layers/>Sync session to Playlist</button>}
+        {viewMode !== 'hub' && <details className="wb-reviews" open={draftTools || sourceDirty} onToggle={e => setDraftTools(e.currentTarget.open)}>
+            <summary>Draft review {sourceDirty && <i/>}</summary>{chatDrafts}
+        </details>}
+        <details className="wb-help" open={isHelpOpen} onToggle={e => setIsHelpOpen(e.currentTarget.open)}>
+            <summary><CircleHelp/>Voice guide &amp; session tools</summary>
+            <button onClick={() => void startSession()}>Initialize audio</button>
+            <button type="button" onClick={async () => {
+                const ctx = new AudioContext();
+                try {
+                    await ctx.resume();
+                    const oscillator = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    gain.gain.setValueAtTime(0.055, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+                    oscillator.connect(gain).connect(ctx.destination);
+                    oscillator.onended = () => { void ctx.close(); };
+                    oscillator.start(); oscillator.stop(ctx.currentTime + 0.24);
+                } catch { await ctx.close(); setSpeechError('Audio output is unavailable. Check your device and retry.'); }
+            }}>Test audio output</button>
+            <p>Use the microphone to dictate, edit the transcript, then send it. Type a genre, BPM, or a change such as “thin out the hi-hats”.</p>
+            <p><code>/view code</code> opens the rack. <code>/voice list</code> lists vocal effects. <code>/mix</code> prepares a mixer draft.</p>
+        </details>
+    </>;
+    const promptBar = (inChat = false) => <form className="wb-prompt" onSubmit={e => {
+        e.preventDefault();
+        if (submit(promptDraft)) setPromptDraft('');
+    }}>
+        {!inChat && <button type="button" className="wb-chat-launch" title="Open Strudel chat" aria-label="Studio assistant"
+            onClick={() => { rememberTrigger(); setAssistant(true); }}><MessageSquare/><span>Chat</span></button>}
+        <input name="music-prompt" ref={inputRef} id={inChat && narrow ? 'mobile-command-input' : 'command-input'}
+            value={promptDraft} onChange={e => setPromptDraft(e.currentTarget.value)}
+            aria-label="Chat command input" autoComplete="off" placeholder="e.g. a dusty Rhodes beat at 86 BPM"/>
+        <button type="button" className="wb-voice-input" onClick={() => void toggleRecording()} aria-label={isRecording ? 'Stop listening' : 'Start voice input'} aria-pressed={isRecording}>{isRecording ? <MicOff/> : <Mic/>}</button>
+        <button className="wb-generate" type="submit" disabled={isThinking} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
+    </form>;
+    const chatContents = <>{assistant}
+        {speechError && <p role="alert" className="wb-error">{speechError}</p>}
+        {promptBar(true)}
+    </>;
+    const navOrder: ViewMode[] = ['arrangement', 'simple', 'garden', 'djmixer', 'ssnn', 'voice', 'hub'];
+    const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
+    return <div className="wb-studio" onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
+        onBlur={e => displayHint(e.relatedTarget)} onMouseLeave={() => displayHint(document.activeElement)}>
+        <header className="wb-transport" data-transport-mode={transportMode} data-studio-main-transport={editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing'} data-studio-transport-armed={state?.isPlaying === true || editorPlayback !== 'idle'}>
+            <div className="wb-brand"><StrudelLogo size={30}/><strong>Strudel<span>AI</span></strong></div>
+            <div className="wb-project-caption"><FileMusicIcon/><div><small>Project</small><strong>{projectName}</strong></div></div>
+            <div className="wb-hint" data-studio-hint><FlHintBar mode={transportMode} onModeChange={changeTransportMode}
+                hintText={hint.text || (songMode ? 'Playlist transport' : 'Channel pattern transport')} shortcutHint={hint.shortcut}/></div>
+            <div className="wb-transport-controls" aria-label={songMode ? 'Arrangement transport' : 'Live session transport'}>
+                <button className="wb-play" data-hint={songMode ? "Play / Pause arrangement" : "Play / Pause pattern"} data-shortcut="Space" data-running={playing} title={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} aria-label={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} disabled={starting}
+                    onClick={() => void beginPlay()}>{(playing || (!songMode && patternArmed)) ? <PauseIcon/> : <Play fill="currentColor"/>}</button>
+                <button data-hint={songMode ? "Stop arrangement" : "Stop pattern"} title="Stop" aria-label="Stop" onClick={stop}><Square fill="currentColor"/></button>
+                {(unlockError || playbackStatus === 'error') && <div className="wb-transport-retry" role="alert">
+                    <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
+                    <span className="sr-only">{unlockError || playbackError}</span>
+                </div>}
+            </div>
+            <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : 'IDLE'}</strong></div>
+            <TempoField key={songMode ? 'arrange' : 'live'} value={tempo} playlist={songMode} onCommit={next => {
+                if (songMode) updatePlaylist({ ...arrangement, bpm: next });
+                else { rememberEdit({ type: 'liveControl', restore: () => setBpm(tempo) }); setBpm(next); }
+            }}/>
+            <div className="wb-master-scope" data-hint="Master output waveform"><SpectrumAnalyzer analyser={playing ? analyser : null} compact/></div>
+            <div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>
+            <div className="wb-dock-switches">
+                <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>
+                <button ref={mixerTrigger} data-hint="Toggle mixer" data-shortcut="F9" onClick={toggleMixer} aria-pressed={mixerVisible} aria-label="Mixer" title="Mixer"><SlidersHorizontal/><span>Mixer</span></button>
+                <button data-hint="Toggle studio assistant" onClick={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }} aria-pressed={assistantVisible} aria-label="Toggle assistant" title="Studio assistant"><MessageSquare/><span>Chat</span></button>
+            </div>
+        </header>
+        <nav className="wb-tabs" aria-label="Studio workspaces">{navOrder.map(mode => {
+            const { Icon, label } = VIEW_MODE_META[mode];
+            return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
+        })}</nav>
+        <div className="wb-body">
+            {browserVisible && !narrow && <aside className="wb-browser" aria-label="Project browser">{browser}</aside>}
+            <main className="wb-work">
+                <div className="wb-editor-panels">
+                    <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
+                    <div hidden={!isPlaylist} className="wb-pane">
+                        <ArrangementView arrangement={arrangement} onUpdate={updatePlaylist} onBuildCode={buildArrangementCode} active={isPlaylist} trackTransportWhileHidden={songMode}
+                            sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile}
+                            onRequestPlay={() => void beginPlay()} onPositionChange={setBeatPosition} onSessionSync={() => setProjectName('Session arrangement')}/>
+                        <details className="wb-tools" open={playlistDraftTools || Boolean(arrangementDraftControls.draft)} onToggle={e => setPlaylistDraftTools(e.currentTarget.open)}><summary>Arrangement drafts</summary><ArrangementDraftPanel {...arrangementDraftControls}/></details>
+                    </div>
+                    <div hidden={viewMode !== 'simple'} className="wb-pane wb-code">
+                        <div className="wb-editor-title wb-code-title">
+                            <h1><Code/>Code Workspace <span className="wb-mode-badge">{transportMode}</span></h1>
+                            <div className="wb-segments" role="group" aria-label="Code workspace views">
+                                {(['source','rack','spectrum'] as const).map(tab => <button key={tab} aria-pressed={codeTab === tab} onClick={() => setCodeTab(tab)}>
+                                    {tab === 'source' ? 'Code editor' : tab === 'rack' ? 'Channel rack' : 'Spectrum'}
+                                </button>)}
+                            </div>
+                        </div>
+                        <div className="wb-code-surface" hidden={codeTab !== 'rack'}><StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/></div>
+                        <div className="wb-code-surface wb-source" hidden={codeTab !== 'source'}>
+                            <StrudelCodeView key={sourceRevision} code={editorSource} tracks={state?.tracks} isConnected={isConnected}
+                                onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }} onRun={handleRunCode}/>
+                            <div className="wb-source-status">
+                                <span>{editorDraft !== null ? 'Edited source' : sessionSource || incomingSource ? 'Session source' : 'Starter pattern'}</span>
+                                {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" onClick={() => {
+                                    setEditorDraft(null); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
+                                }}>Load session code</button>}
+                                <span>Ctrl / ⌘ + Enter to run</span>
+                            </div>
+                        </div>
+                        <div className="wb-code-surface" hidden={codeTab !== 'spectrum'}>{viewMode === 'simple' && codeTab === 'spectrum' && <SpectrumAnalyzer analyser={analyser}/>}</div>
+                        <details className="wb-tools"><summary>Mixer drafts</summary><MixerDraftPanel {...mixer.controls}/></details>
+                        <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                            stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
+                            stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
+                            isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport}/>
+                    </div>
+                    <div hidden={viewMode !== 'garden'} className="wb-pane wb-instrument"><SynplantGarden state={state} onApplyPattern={setTrackPattern}
+                        patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
+                    <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><DJMixerView bpm={state?.bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal}
+                        djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj} onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
+                    {viewMode === 'ssnn' && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}
+                        ssnnState={ssnn.state} onStateChange={ssnn.updateLocal} presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls}/>}/></div>}
+                    <div hidden={viewMode !== 'voice'} className="wb-pane wb-instrument"><VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects}
+                        preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
+                        textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
+                </div>
+                {!mobile && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
+                {!assistantVisible && speechError && <p role="alert" className="wb-error">{speechError}</p>}
+                {!assistantVisible && promptBar()}
+            </main>
+            {!narrow && assistantVisible && <aside className="wb-assistant" aria-label="Studio assistant" id="studio-chat"
+                style={{width: `min(${chatWidth}px, calc(100vw - 580px))`}}>
+                <div className="wb-chat-divider" role="separator" aria-label="Resize Strudel chat" aria-orientation="vertical"
+                    aria-controls="studio-chat" aria-valuemin={320} aria-valuemax={Math.min(900, window.innerWidth - 580)}
+                    aria-valuenow={Math.min(chatWidth, window.innerWidth - 580)} tabIndex={0}
+                    onPointerDown={e => {
+                        if (e.button !== 0) return;
+                        resizeOrigin.current = { x: e.clientX, width: e.currentTarget.parentElement!.getBoundingClientRect().width };
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={e => {
+                        const start = resizeOrigin.current;
+                        if (start && e.currentTarget.hasPointerCapture(e.pointerId)) resizeChat(start.width + start.x - e.clientX);
+                    }}
+                    onLostPointerCapture={() => { resizeOrigin.current = null; }}
+                    onDoubleClick={() => resizeChat(420)}
+                    onKeyDown={e => {
+                        if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+                        e.preventDefault();
+                        const width = e.currentTarget.parentElement!.getBoundingClientRect().width;
+                        resizeChat(e.key === 'Home' ? 320 : e.key === 'End' ? 900 : width + (e.key === 'ArrowLeft' ? 24 : -24));
+                    }}><GripVertical size={12}/></div>
+                {chatContents}
+            </aside>}
+        </div>
+        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span><span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
+        {narrow && drawer && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
+            <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
+                {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
+                    <div className="wb-dock-title"><span><SlidersHorizontal/>Mixer</span><button onClick={closeDrawer} aria-label="Close mixer"><X/></button></div>
+                    {songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}
+                </>}
+            </div>
+        </div>}
+    </div>;
 }

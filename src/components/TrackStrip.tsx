@@ -1,166 +1,100 @@
-import React, { useEffect, useRef } from 'react';
-import { InstrumentType, TrackState } from '@/types/sonic';
-import { readStudioStemLevel } from '@/lib/audio/studioMeter';
+'use client';
 
-interface TrackStripProps {
-    track: TrackState;
+import { useEffect, useRef } from 'react';
+import { readStudioStemLevel } from '@/lib/audio/studioMeter';
+import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
+import type { InstrumentType, TrackState } from '@/types/sonic';
+import styles from './StudioChannels.module.css';
+
+export type TrackEffect = keyof NonNullable<TrackState['fx']>;
+
+export type TrackControls = {
     onMute: (id: InstrumentType) => void;
     onSolo: (id: InstrumentType) => void;
-    onVolumeChange: (id: InstrumentType, val: number) => void;
-    onTrackFx?: (id: InstrumentType, type: keyof NonNullable<TrackState['fx']>, val: number) => void;
+    onVolumeChange: (id: InstrumentType, volume: number) => void;
+    onTrackFx?: (id: InstrumentType, effect: TrackEffect, value: number) => void;
+};
+
+type TrackStripProps = TrackControls & {
+    track: TrackState;
+    routeIndex?: number;
+    selected?: boolean;
+    onSelect?: (id: InstrumentType) => void;
+    metering?: boolean;
+};
+
+const ROUTE_NUMBERS: Record<InstrumentType, string> = {
+    drums: '01',
+    bass: '02',
+    melody: '03',
+    voice: '04',
+    fx: '05',
+};
+
+function ChannelMeter({ track, metering }: { track: InstrumentType; metering: boolean }) {
+    const output = useRef<HTMLOutputElement>(null);
+    const fill = useRef<HTMLSpanElement>(null);
+
+    useEffect(() => {
+        let rafId = 0;
+        let lastTextAt = 0;
+        let lastHadSignal: boolean | null = null;
+
+        const renderFrame = (now: number, forceText = false) => {
+            const level = metering ? readStudioStemLevel(track) : null;
+            const hasSignal = Boolean(level && Number.isFinite(level.peakDbfs));
+
+            if (fill.current) {
+                const fraction = hasSignal ? Math.max(0, Math.min(1, (level!.peakDbfs + 60) / 60)) : 0;
+                fill.current.style.transform = `scaleY(${fraction})`;
+                fill.current.dataset.clipping = String(Boolean(hasSignal && level!.peakDbfs >= -0.5));
+                fill.current.dataset.warm = String(Boolean(hasSignal && level!.peakDbfs >= -6 && level!.peakDbfs < -0.5));
+            }
+
+            if (output.current && (forceText || hasSignal !== lastHadSignal || now - lastTextAt >= 85)) {
+                output.current.textContent = hasSignal ? `${level!.peakDbfs.toFixed(1)} dBFS` : '— dBFS';
+                lastTextAt = now;
+                lastHadSignal = hasSignal;
+            }
+        };
+
+        renderFrame(performance.now(), true);
+        if (!metering) return;
+
+        const tick = (now: number) => {
+            renderFrame(now, false);
+            rafId = window.requestAnimationFrame(tick);
+        };
+        rafId = window.requestAnimationFrame(tick);
+        return () => window.cancelAnimationFrame(rafId);
+    }, [track, metering]);
+
+    return <>
+        <span className={styles.meter} aria-hidden="true"><span ref={fill} /></span>
+        <output aria-live="off" aria-label={`${CHANNEL_NAMES[track]} peak level`} title="Post-effects sample peak" ref={output} className={styles.peak}>— dBFS</output>
+    </>;
 }
 
-export function TrackStrip({ track, onMute, onSolo, onVolumeChange, onTrackFx }: TrackStripProps) {
-    const meter = useRef<HTMLOutputElement>(null);
-    useEffect(() => {
-        const update = () => {
-            const level = readStudioStemLevel(track.id);
-            if (meter.current) meter.current.textContent = level ? `${level.peakDbfs.toFixed(1)} dBFS` : '— dBFS';
-        };
-        update();
-        const timer = window.setInterval(update, 100);
-        return () => window.clearInterval(timer);
-    }, [track.id]);
-    const trackThemes: Record<InstrumentType, { dot: string; text: string; accent: string; rail: string }> = {
-        drums: { dot: 'bg-cyan-300', text: 'text-cyan-200', accent: 'accent-cyan-300', rail: 'bg-cyan-300/10' },
-        bass: { dot: 'bg-violet-300', text: 'text-violet-200', accent: 'accent-violet-300', rail: 'bg-violet-300/10' },
-        melody: { dot: 'bg-amber-300', text: 'text-amber-200', accent: 'accent-amber-300', rail: 'bg-amber-300/10' },
-        voice: { dot: 'bg-emerald-300', text: 'text-emerald-200', accent: 'accent-emerald-300', rail: 'bg-emerald-300/10' },
-        fx: { dot: 'bg-rose-300', text: 'text-rose-200', accent: 'accent-rose-300', rail: 'bg-rose-300/10' }
-    };
-
-    const theme = trackThemes[track.id];
-    const commonSliderClass = `studio-range w-full ${theme.accent}`;
+export function TrackStrip({ track, routeIndex, selected, onSelect, metering = true, onMute, onSolo, onVolumeChange }: TrackStripProps) {
+    const { id, name, muted, solo, volume } = track;
+    const insertCode = routeIndex !== undefined ? String(routeIndex).padStart(2, '0') : ROUTE_NUMBERS[id];
 
     return (
-        <div className="min-w-[148px] snap-start rounded-lg border border-white/10 bg-[#111820] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.035)] max-sm:min-w-[136px] max-sm:p-2.5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-                <span className={`truncate text-xs font-semibold uppercase tracking-[0.12em] max-sm:text-[11px] ${theme.text}`}>
-                    {track.name}
-                </span>
-                <div className={`h-2 w-2 rounded-full ${track.muted ? 'bg-slate-700' : theme.dot}`} />
+        <div className={styles.strip} data-channel={id} data-selected={Boolean(selected)}>
+            <span className={styles.insertBadge} aria-hidden="true">INS {insertCode}</span>
+            {onSelect
+                ? <button type="button" className={styles.stripName} onClick={() => onSelect(id)} aria-label={`Inspect ${name} effects`} aria-pressed={Boolean(selected)}>{name}</button>
+                : <span className={styles.stripName}>{name}</span>}
+            <div className={styles.switches}>
+                <button type="button" data-switch="mute" aria-label={`Mute ${name}`} title={`Mute ${name}`} aria-pressed={muted} onClick={() => onMute(id)}>M</button>
+                <button type="button" data-switch="solo" aria-label={`Solo ${name}`} title={`Solo ${name}`} aria-pressed={Boolean(solo)} onClick={() => onSolo(id)}>S</button>
             </div>
-            <output ref={meter} className="mb-2 block text-[10px] tabular-nums text-slate-400" title="Post-effects sample peak">— dBFS</output>
-
-            <div className="mb-3 grid grid-cols-2 gap-1.5">
-                <button
-                    onClick={() => onMute(track.id)}
-                    className={`flex h-7 items-center justify-center rounded-md text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors ${track.muted
-                        ? 'bg-rose-400 text-rose-950'
-                        : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100'
-                        }`}
-                    title="Mute"
-                    aria-label={`Mute ${track.name}`}
-                    aria-pressed={track.muted}
-                >
-                    M
-                </button>
-                <button
-                    onClick={() => onSolo(track.id)}
-                    className={`flex h-7 items-center justify-center rounded-md text-[10px] font-semibold uppercase tracking-[0.14em] transition-colors ${track.solo
-                        ? 'bg-cyan-300 text-slate-950'
-                        : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-100'
-                        }`}
-                    title="Solo"
-                    aria-label={`Solo ${track.name}`}
-                    aria-pressed={Boolean(track.solo)}
-                >
-                    S
-                </button>
+            <div className={styles.faderWell}>
+                <input aria-label={`${name} gain`} aria-orientation="vertical" aria-valuetext={`${Math.round(volume * 100)} percent`} type="range" min="0" max="1" step="0.01" value={volume}
+                    className={styles.fader} onChange={event => onVolumeChange(id, Number(event.currentTarget.value))} />
+                <ChannelMeter track={id} metering={metering} />
             </div>
-
-            <div className={`space-y-2 rounded-md ${theme.rail} p-2 max-sm:p-1.5`}>
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Vol</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.volume}
-                        onChange={(e) => onVolumeChange(track.id, parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Volume: ${(track.volume * 100).toFixed(0)}%`}
-                    />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">LP</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.fx?.lpf || 0}
-                        onChange={(e) => onTrackFx?.(track.id, 'lpf', parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Low pass: ${Math.round(20000 - (track.fx?.lpf || 0) * 19500)} Hz`}
-                    />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Rev</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.fx?.reverb || 0}
-                        onChange={(e) => onTrackFx?.(track.id, 'reverb', parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Reverb: ${((track.fx?.reverb || 0) * 100).toFixed(0)}%`}
-                    />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Dly</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.fx?.delay || 0}
-                        onChange={(e) => onTrackFx?.(track.id, 'delay', parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Delay: ${((track.fx?.delay || 0) * 100).toFixed(0)}%`}
-                    />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Drive</span>
-                    <input type="range" min="0" max="1" step="0.05" value={track.fx?.distortion ?? 0}
-                        aria-label={`${track.name} drive`} title="Drive (zero bypasses)"
-                        onChange={(e) => onTrackFx?.(track.id, 'distortion', Number(e.target.value))} className={commonSliderClass} />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Spd</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.fx?.speed ?? 0.5}
-                        onChange={(e) => onTrackFx?.(track.id, 'speed', parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Speed: ${Math.pow(2, ((track.fx?.speed ?? 0.5) - 0.5) * 2).toFixed(2)}x`}
-                    />
-                </div>
-
-                <div className="grid grid-cols-[32px_1fr] items-center gap-2">
-                    <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-slate-500">Pit</span>
-                    <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        value={track.fx?.pitch ?? 0.5}
-                        onChange={(e) => onTrackFx?.(track.id, 'pitch', parseFloat(e.target.value))}
-                        className={commonSliderClass}
-                        title={`Pitch: ${((track.fx?.pitch ?? 0.5) - 0.5) * 24} semitones`}
-                    />
-                </div>
-            </div>
+            <span className={styles.gainValue}>{Math.round(volume * 100)}%</span>
         </div>
     );
 }

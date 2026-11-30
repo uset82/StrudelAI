@@ -177,7 +177,7 @@ try {
 
     const visible = (selector, cond = 'true') =>
         `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(el => el.getClientRects().length && (${cond}))`;
-    const navButton = (label) => visible('header nav button', `el.textContent.trim() === ${JSON.stringify(label)}`);
+    const navButton = (label) => visible('nav[aria-label="Studio workspaces"] button', `el.textContent.trim() === ${JSON.stringify(label)}`);
     const button = (label) => visible('button', `!el.disabled && el.textContent.trim() === ${JSON.stringify(label)}`);
     const panel = 'document.querySelector("[data-studio-pairing-panel]")';
     const panelSummary = 'document.querySelector("[data-studio-pairing-panel] > summary")';
@@ -200,7 +200,7 @@ try {
             return null;
         })()`));
         if (point.keyboard) {
-            await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
             return;
         }
@@ -245,6 +245,7 @@ try {
     await send('Page.navigate', { url: pageUrl.href });
     await waitFor('Studio loaded', () => read(`Boolean(${navButton('Code')})`), 60_000);
     await click(navButton('Code'), 'open Code workspace');
+    await click(button('Channel rack'), 'open the rack for track draft review');
     await click(panelSummary, 'open pairing disclosure');
 
     async function startPairingWithLabels(labels) {
@@ -481,6 +482,7 @@ try {
 
             // 5. Mixer lane: propose -> staged -> Apply -> Undo.
             await click(navButton('Code'), 'return to Code for Mixer and Multi-track review');
+            await click(button('Channel rack'), 'open channel draft controls');
             const mixerBase = (await ide.project()).mixer;
             const nextBpm = mixerBase.bpm === 132 ? 126 : 132;
             const mixerReq = await ide.proposeLane('mixer', {

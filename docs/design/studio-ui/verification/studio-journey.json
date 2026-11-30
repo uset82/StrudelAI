@@ -1,0 +1,18 @@
+{
+  "browser": "Microsoft Edge",
+  "apiType": "update_tracks",
+  "trackKeys": [
+    "drums",
+    "bass",
+    "melody",
+    "voice",
+    "fx"
+  ],
+  "steps": [
+    "Opened the 16-bar starter and started arrangement playback with one user gesture.",
+    "Generated five tracks through /api/agent and applied a reviewed bass draft while the original Playlist clips stayed intact.",
+    "Explicitly synchronized the live session to the Playlist and moved a generated clip one bar using the keyboard.",
+    "Changed the arrangement gain, played the edited Playlist and stopped it at bar one."
+  ],
+  "uncaughtPageErrors": []
+}

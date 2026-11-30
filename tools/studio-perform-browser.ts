@@ -159,16 +159,19 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
 
     async function unlockAudio() {
         const signal = AbortSignal.timeout(25_000);
+        await click(within(`document.querySelector('nav[aria-label="Studio workspaces"]')`, 'Hub'), signal);
         await click(`Array.from(document.querySelectorAll('button')).find(el => ['START AUDIO', 'INITIALIZE AUDIO'].includes(el.textContent.trim().toUpperCase()) && el.getClientRects().length)`, signal);
         await show('Boolean(window.aetherAudioQA && window.__strudelScheduler__)', signal);
+        await click(within(`document.querySelector('nav[aria-label="Studio workspaces"]')`, 'Code'), signal);
     }
 
     let needsDisconnect = false;
     try {
         await control('open Code, apply the bass fixture without unlocking audio, and open the hosted pairing panel', async () => {
             const signal = AbortSignal.timeout(25_000);
-            await click(within(`document.querySelector('header nav[aria-label="Studio workspaces"]')`, 'Code'), signal);
-            await click(within(section, 'bass'), signal);
+            await click(within(`document.querySelector('nav[aria-label="Studio workspaces"]')`, 'Code'), signal);
+            await click(`${section}?.querySelector('[aria-label="Select Bass source"]')`, signal);
+            await click(within(section, 'Edit Bass source'), signal);
             await click(textarea, signal);
             assert.equal(await read(`document.activeElement === (${textarea})`, signal), true);
             await driver.insertText(fixtureSource, signal);
@@ -183,10 +186,10 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
             const signal = AbortSignal.timeout(20_000);
             await read(`(() => {
                 window.qaLocalTransportClicks = 0;
-                document.querySelector('button[aria-label="Start playback"]').addEventListener('click', () => { window.qaLocalTransportClicks++; });
+                document.querySelector('[aria-label="Live session transport"] button[aria-label="Play"]').addEventListener('click', () => { window.qaLocalTransportClicks++; });
                 return true;
             })()`);
-            await control('click the native local Start playback button', () => click(`document.querySelector('button[aria-label="Start playback"]')`, signal));
+            await control('click the native local Start playback button', () => click(`document.querySelector('[aria-label="Live session transport"] button[aria-label="Play"]')`, signal));
             await control('native local Start enters playing state', () => show(transportPlaying, signal)).catch(async () => {
                 const phase = await read(`document.querySelector('[data-studio-main-transport]')?.getAttribute('data-studio-main-transport')`);
                 const active = await read(`/\\b1 ACTIVE\\b/.test(document.body.innerText)`);
@@ -201,7 +204,7 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
                 assert.ok(level > -55);
                 return level;
             });
-            await control('native Stop control is clickable', () => click(`document.querySelector('button[aria-label="Stop playback"]')`, signal));
+            await control('native Stop control is clickable', () => click(`document.querySelector('[aria-label="Live session transport"] button[aria-label="Stop"]')`, signal));
             const stop = await control('native Stop silences master PCM', quiet);
             return { ok: true, mode: 'local_only', peakMasterDbfs: { initial, start, stop } };
         }

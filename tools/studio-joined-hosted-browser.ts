@@ -43,12 +43,13 @@ export async function runHostedBrowserAcceptance(options: {
         try { return await action(); }
         catch { throw new Error(`Joined browser fixture did not complete: ${step}.`); }
     };
-    await setup('open Code', () => click(`Array.from(document.querySelectorAll('header nav[aria-label="Studio workspaces"] button')).find(el => el.getClientRects().length && el.textContent.trim() === 'Code')`));
+    await setup('open Code', () => click(`Array.from(document.querySelectorAll('nav[aria-label="Studio workspaces"] button')).find(el => el.getClientRects().length && el.textContent.trim() === 'Code')`));
     // Start with a real bass document without ever playing or calling a model.
     const drafts = `document.querySelector('section[aria-label="Track drafts in Code"]')`;
     const nativeButton = (label: string) => `Array.from(${drafts}?.querySelectorAll('button') ?? []).find(el => !el.disabled && el.textContent.trim() === ${JSON.stringify(label)})`;
     const bassTextarea = `${drafts}?.querySelector('textarea[aria-label="bass Strudel draft"]')`;
-    await setup('open bass draft', () => click(nativeButton('bass')));
+    await setup('select bass', () => click(`${drafts}?.querySelector('[aria-label="Select Bass source"]')`));
+    await setup('open bass draft', () => click(nativeButton('Edit Bass source')));
     await setup('focus bass draft', () => click(bassTextarea));
     await setup('enter bass fixture', async () => {
         if (!await driver.read(`(${bassTextarea}) != null && document.activeElement === (${bassTextarea})`, bootstrap)) throw new Error('Not focused.');
