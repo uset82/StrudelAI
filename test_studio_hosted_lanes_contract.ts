@@ -28,7 +28,10 @@ import {
     HOSTED_MULTI_TRACK_MAX,
     HOSTED_MULTI_TRACK_MIN,
     HOSTED_MULTI_TRACK_ROUTE,
+    HOSTED_RANGE_OFFSET_MAX,
+    HOSTED_RANGE_RESULT_MAX,
     HOSTED_RANGE_ROUTE,
+    HOSTED_RANGE_TEXT_MAX,
     HOSTED_V12_EXAMPLES,
     expectsCommandUpdate,
     hostedAckSchemaV12,
@@ -262,6 +265,10 @@ test('drift guard: the IDE clients copy the contract constants exactly and never
     assert.equal(c.MULTI_TRACK_ROUTE, HOSTED_MULTI_TRACK_ROUTE);
     assert.equal(c.MULTI_TRACK_MIN, HOSTED_MULTI_TRACK_MIN);
     assert.equal(c.MULTI_TRACK_MAX, HOSTED_MULTI_TRACK_MAX);
+    assert.equal(c.RANGE_ROUTE, HOSTED_RANGE_ROUTE);
+    assert.equal(c.RANGE_OFFSET_MAX, HOSTED_RANGE_OFFSET_MAX);
+    assert.equal(c.RANGE_TEXT_MAX, HOSTED_RANGE_TEXT_MAX);
+    assert.equal(c.RANGE_RESULT_MAX, HOSTED_RANGE_RESULT_MAX);
     assert.equal(c.MAX_DIAGNOSTICS, HOSTED_MAX_DIAGNOSTICS);
     assert.equal(c.DIAGNOSTIC_MESSAGE_MAX, HOSTED_DIAGNOSTIC_MESSAGE_MAX);
     assert.deepEqual([...c.DJ_DECKS], [...hostedDjDeckSchema.options]);
@@ -273,12 +280,14 @@ test('drift guard: the IDE clients copy the contract constants exactly and never
     }
 
     // What each client validator answers for a body of a given contract schema. The clients check
-    // multi-track batches completely, so those must agree both ways. Lane plans, commands and DJ
-    // snapshots are deliberately shallower on the client (the server validates their internals),
-    // so there the rule is one-way: a body the contract accepts must never be refused by a client.
+    // multi-track batches and range drafts completely, so those must agree both ways. Lane plans,
+    // commands and DJ snapshots are deliberately shallower on the client (the server validates
+    // their internals), so there the rule is one-way: a body the contract accepts must never be
+    // refused by a client.
     const lanesBySchema = new Map<unknown, typeof HOSTED_LANES[number]>(HOSTED_LANES.map((lane) => [hostedLaneRequestSchemas[lane], lane]));
     const clientAccepts = (schema: unknown, value: unknown): boolean | undefined => {
         if (schema === hostedMultiTrackDraftRequestSchema) return c.validateMultiTrackRequest(value).ok;
+        if (schema === hostedRangeDraftRequestSchema) return c.validateRangeRequest(value).ok;
         const lane = lanesBySchema.get(schema);
         if (lane) return c.validateLaneRequest(lane, value).ok;
         if (schema === hostedCommandRequestSchemaV12) return c.validateCommand((value as { command?: unknown }).command).ok;
@@ -293,11 +302,26 @@ test('drift guard: the IDE clients copy the contract constants exactly and never
         assert.equal(accepted, true, `${name}: the contract accepts it, so a client must too`);
     }
     for (const { name, schema, value } of HOSTED_V12_EXAMPLES.invalid) {
-        if (schema !== hostedMultiTrackDraftRequestSchema) continue;
+        if (schema !== hostedMultiTrackDraftRequestSchema && schema !== hostedRangeDraftRequestSchema) continue;
         checked++;
         assert.equal(clientAccepts(schema, value), false, `${name}: the contract refuses it, so the client must too`);
     }
-    assert.ok(checked >= 15, `cross-checked ${checked} shared examples`);
+    assert.ok(checked >= 25, `cross-checked ${checked} shared examples`);
+
+    // Client spliceRange must match spliceHostedRange across valid, conflict, and oversize cases.
+    const { rangeTrackSource, rangeRequest } = HOSTED_V12_EXAMPLES;
+    for (const change of [
+        {},
+        { start: 17, end: 17, expected: '', replacement: ' b1' },
+        { start: 14, end: 17, expected: ' e2', replacement: '' },
+        { expected: 'g2' },
+        { start: 17, end: 15, expected: '' },
+        { start: 30, end: 40, expected: 'x' },
+        { start: 0, end: 0, expected: '', replacement: '/'.repeat(4096) },
+    ]) {
+        const input = { ...rangeRequest, ...change };
+        assert.deepEqual(c.spliceRange(rangeTrackSource, input), spliceHostedRange(rangeTrackSource, input));
+    }
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {

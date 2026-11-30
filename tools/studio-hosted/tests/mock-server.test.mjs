@@ -509,6 +509,67 @@ test('v1.2 multi-track drafts: 2..5 distinct edits, stale revision, invalid_draf
     });
 });
 
+test('v1.2 range drafts: validation, range_conflict, revision_conflict, dedup/conflict, kind:range delivery and auto-reject', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const client = await rawPair(mock, browser, ['read', 'draft']);
+        const path = `/sessions/${client.sessionId}/range-drafts`;
+        const body = {
+            requestId: 'wire-range-1',
+            trackId: 'bass',
+            baseRevision: FIXTURE.revision,
+            start: 15,
+            end: 17,
+            expected: 'e2',
+            replacement: 'b1',
+        };
+
+        const badShape = await agentCall(mock, 'POST', path, { token: client.token, body: { ...body, start: -1 } });
+        assert.equal(badShape.status, 400);
+        assert.equal(badShape.body.error.code, 'invalid_input');
+
+        const stale = await agentCall(mock, 'POST', path, { token: client.token, body: { ...body, requestId: 'wire-range-stale', baseRevision: FIXTURE.revision - 1 } });
+        assert.equal(stale.status, 409);
+        assert.equal(stale.body.error.code, 'revision_conflict');
+
+        const mismatch = await agentCall(mock, 'POST', path, { token: client.token, body: { ...body, requestId: 'wire-range-mismatch', expected: 'g2' } });
+        assert.equal(mismatch.status, 409);
+        assert.equal(mismatch.body.error.code, 'range_conflict');
+
+        const tooLong = await agentCall(mock, 'POST', path, {
+            token: client.token,
+            body: { ...body, requestId: 'wire-range-long', start: 0, end: 0, expected: '', replacement: '/'.repeat(4096) },
+        });
+        assert.equal(tooLong.status, 422);
+        assert.equal(tooLong.body.error.code, 'invalid_draft');
+
+        const first = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.equal(first.status, 200);
+        assert.equal(first.body.result.status, 'pending');
+        const replay = await agentCall(mock, 'POST', path, { token: client.token, body });
+        assert.deepEqual(replay.body, first.body, 'identical retry replays the receipt');
+        const conflict = await agentCall(mock, 'POST', path, { token: client.token, body: { ...body, replacement: 'c2' } });
+        assert.equal(conflict.status, 409);
+        assert.equal(conflict.body.error.code, 'request_conflict');
+
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.pending.kind, 'range');
+        assert.equal(delivered.body.result.pending.requestId, 'wire-range-1');
+        assert.equal(delivered.body.result.pending.expected, 'e2');
+        await browser.sync({ ack: { requestId: 'wire-range-1', status: 'staged' } });
+        const staged = await agentCall(mock, 'GET', `/sessions/${client.sessionId}/requests/wire-range-1`, { token: client.token });
+        assert.equal(staged.body.result.status, 'staged');
+
+        // Auto-reject when browser revision moves before delivery.
+        const second = await agentCall(mock, 'POST', path, { token: client.token, body: { ...body, requestId: 'wire-range-2' } });
+        assert.equal(second.status, 200);
+        const advanced = await browser.publish({ bass: 'note("d2 d2 d2 d2").s("triangle")' }, FIXTURE.revision + 1);
+        assert.equal(advanced.body.result.pending, null);
+        const autoRej = await agentCall(mock, 'GET', `/sessions/${client.sessionId}/requests/wire-range-2`, { token: client.token });
+        assert.equal(autoRej.body.result.status, 'rejected');
+    });
+});
+
 test('v1.2 DJ commands: play, perform_transition completed/cancelled and v1.2 ack rules', async () => {
     await withMock(async (mock) => {
         const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });

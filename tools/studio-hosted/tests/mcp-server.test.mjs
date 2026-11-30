@@ -41,7 +41,8 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
             const names = tools.result.tools.map((tool) => tool.name);
             assert.deepEqual(names, [
                 'hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status',
-                'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform', 'hosted_multi_draft_propose',
+                'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform',
+                'hosted_multi_draft_propose', 'hosted_range_draft_propose',
             ]);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
@@ -63,6 +64,10 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
             assert.deepEqual(byName.hosted_multi_draft_propose.inputSchema.properties.edits.minItems, 2);
             assert.equal(byName.hosted_multi_draft_propose.inputSchema.properties.edits.maxItems, 5);
             assert.equal(byName.hosted_multi_draft_propose.annotations.readOnlyHint, false);
+            assert.deepEqual(byName.hosted_range_draft_propose.inputSchema.required, ['trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement']);
+            assert.equal(byName.hosted_range_draft_propose.inputSchema.properties.start.maximum, 32_768);
+            assert.equal(byName.hosted_range_draft_propose.inputSchema.properties.replacement.maxLength, 4096);
+            assert.equal(byName.hosted_range_draft_propose.annotations.readOnlyHint, false);
         } finally {
             await mcp.stop();
         }
@@ -253,6 +258,47 @@ test('v1.2 tools: shared DJ, lane plan, multi-track draft and DJ perform statuse
             assert.equal(multiApplied.result.isError, false);
             assert.equal(multiApplied.result.structuredContent.applied, true);
 
+            // Range draft via stdio MCP (D9): read project -> hosted_range_draft_propose -> staged -> Apply -> Undo.
+            const proj = await mcp.request('tools/call', { name: 'hosted_project_read', arguments: {} });
+            assert.equal(proj.result.isError, false);
+            const curRev = proj.result.structuredContent.revision;
+            const curBass = proj.result.structuredContent.tracks.bass; // expr:note("e2 g2").s("triangle")
+            const g2At = curBass.indexOf('g2');
+            assert.ok(g2At > 0);
+            const range = await mcp.request('tools/call', {
+                name: 'hosted_range_draft_propose',
+                arguments: {
+                    trackId: 'bass',
+                    baseRevision: curRev,
+                    start: g2At,
+                    end: g2At + 2,
+                    expected: 'g2',
+                    replacement: 'b1',
+                },
+            });
+            assert.equal(range.result.isError, false);
+            const rangeId = range.result.structuredContent.requestId;
+            assert.match(rangeId, /^[A-Za-z0-9_-]{1,80}$/, 'an omitted requestId is generated');
+            assert.equal(range.result.structuredContent.status, 'pending');
+            const deliveredRange = await browser.sync();
+            assert.equal(deliveredRange.body.result.pending.kind, 'range');
+            assert.equal(deliveredRange.body.result.pending.requestId, rangeId);
+            await browser.sync({ ack: { requestId: rangeId, status: 'staged' } });
+            const rangeStaged = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: rangeId } });
+            assert.equal(rangeStaged.result.isError, false);
+            assert.equal(rangeStaged.result.structuredContent.status, 'staged');
+            assert.equal(rangeStaged.result.structuredContent.kind, 'range');
+            assert.equal(rangeStaged.result.structuredContent.applied, false);
+
+            const splicedBass = `${curBass.slice(0, g2At)}b1${curBass.slice(g2At + 2)}`;
+            await browser.publish({ bass: splicedBass }, curRev + 1);
+            const rangeApplied = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: rangeId } });
+            assert.equal(rangeApplied.result.structuredContent.applied, true);
+
+            await browser.publish({ bass: curBass }, curRev + 2);
+            const rangeUndone = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: rangeId } });
+            assert.equal(rangeUndone.result.structuredContent.applied, false);
+
             const play = await mcp.request('tools/call', { name: 'hosted_dj_perform', arguments: { action: 'play', deck: 'A' } });
             assert.equal(play.result.isError, false);
             const playId = play.result.structuredContent.requestId;
@@ -406,7 +452,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 11);
+            assert.equal(tools.result.tools.length, 12);
         } finally {
             await mcp.stop();
         }

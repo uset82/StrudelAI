@@ -276,6 +276,10 @@ test('v1.2 envelope validation happens locally before any network call', async (
     await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [V12_PLANS.multiEdits[0]] }), expectCode('invalid_edits'));
     await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [V12_PLANS.multiEdits[0], V12_PLANS.multiEdits[0]] }), expectCode('invalid_edits'));
     await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [...V12_PLANS.multiEdits, ...V12_PLANS.multiEdits, ...V12_PLANS.multiEdits] }), expectCode('invalid_edits'));
+    await assert.rejects(client.proposeRangeDraft({ requestId: 'range-1', trackId: 'guitar', baseRevision: 3, start: 0, end: 2, expected: 'e2', replacement: 'b1' }), expectCode('invalid_track'));
+    await assert.rejects(client.proposeRangeDraft({ requestId: 'range-1', trackId: 'bass', baseRevision: 3, start: -1, end: 2, expected: 'e2', replacement: 'b1' }), expectCode('invalid_range'));
+    await assert.rejects(client.proposeRangeDraft({ requestId: 'range-1', trackId: 'bass', baseRevision: 3, start: 0, end: 32_769, expected: 'e2', replacement: 'b1' }), expectCode('invalid_range'));
+    await assert.rejects(client.proposeRangeDraft({ requestId: 'range-1', trackId: 'bass', baseRevision: 3, start: 0, end: 2, expected: 'e2', replacement: 'x'.repeat(4097) }), expectCode('invalid_range'));
 });
 
 test('v1.2: shared lane drafts, shared DJ and multi-track drafts', async () => {
@@ -317,6 +321,75 @@ test('v1.2: shared lane drafts, shared DJ and multi-track drafts', async () => {
         assert.deepEqual(deliveredMulti.body.result.pending.edits, V12_PLANS.multiEdits);
         await browser.sync({ ack: { requestId: 'client-multi-1', status: 'staged' } });
         assert.equal((await client.getRequest('client-multi-1')).status, 'staged');
+
+        // Range draft (D9): read -> proposeRangeDraft -> range_conflict -> staged -> Apply -> Undo.
+        const project = await client.getProject();
+        const bass = project.tracks.bass; // 'note("e2 e2 e2 e2").s("triangle")'
+        assert.equal(bass.slice(15, 17), 'e2');
+        await assert.rejects(
+            client.proposeRangeDraft({
+                requestId: 'client-range-mismatch',
+                trackId: 'bass',
+                baseRevision: project.revision,
+                start: 15,
+                end: 17,
+                expected: 'g2',
+                replacement: 'b1',
+            }),
+            expectCode('range_conflict'),
+        );
+        const range = await client.proposeRangeDraft({
+            requestId: 'client-range-1',
+            trackId: 'bass',
+            baseRevision: project.revision,
+            start: 15,
+            end: 17,
+            expected: 'e2',
+            replacement: 'b1',
+        });
+        assert.equal(range.status, 'pending');
+        const deliveredRange = await browser.sync();
+        assert.equal(deliveredRange.body.result.pending.kind, 'range');
+        assert.equal(deliveredRange.body.result.pending.requestId, 'client-range-1');
+        await browser.sync({ ack: { requestId: 'client-range-1', status: 'staged' } });
+        const stagedRange = await client.isApplied('client-range-1');
+        assert.equal(stagedRange.status, 'staged');
+        assert.equal(stagedRange.kind, 'range');
+        assert.equal(stagedRange.applied, false);
+
+        const splicedBass = `${bass.slice(0, 15)}b1${bass.slice(17)}`;
+        await browser.publish({ bass: splicedBass }, project.revision + 1);
+        const appliedRange = await client.isApplied('client-range-1');
+        assert.equal(appliedRange.applied, true);
+        assert.equal(appliedRange.revision, project.revision + 1);
+
+        await browser.publish({ bass }, project.revision + 2);
+        const undoneRange = await client.isApplied('client-range-1');
+        assert.equal(undoneRange.applied, false);
+        assert.equal(undoneRange.revision, project.revision + 2);
+    });
+});
+
+test('v1.2 range draft without prior getProject at baseRevision yields applied: null instead of guessing', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const { client } = await pairIde(mock, browser, { scopes: ['read', 'draft'] });
+        const range = await client.proposeRangeDraft({
+            requestId: 'client-range-blind',
+            trackId: 'bass',
+            baseRevision: FIXTURE.revision,
+            start: 15,
+            end: 17,
+            expected: 'e2',
+            replacement: 'b1',
+        });
+        assert.equal(range.status, 'pending');
+        await browser.sync();
+        await browser.sync({ ack: { requestId: 'client-range-blind', status: 'staged' } });
+        const status = await client.isApplied('client-range-blind');
+        assert.equal(status.status, 'staged');
+        assert.equal(status.kind, 'range');
+        assert.equal(status.applied, null);
     });
 });
 

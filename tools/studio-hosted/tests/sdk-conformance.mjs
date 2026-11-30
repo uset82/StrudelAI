@@ -57,9 +57,10 @@ await withMock(async (mock) => {
         const { tools } = await client.listTools();
         assert.deepEqual(tools.map((tool) => tool.name), [
             'hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status',
-            'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform', 'hosted_multi_draft_propose',
+            'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform',
+            'hosted_multi_draft_propose', 'hosted_range_draft_propose',
         ]);
-        process.stdout.write('PASS tools/list (11 tools)\n');
+        process.stdout.write('PASS tools/list (12 tools)\n');
 
         const browser = makeBrowser(mock);
         const started = await browser.start();

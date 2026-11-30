@@ -187,3 +187,71 @@ test('live: pair codes are single-use; bad codes are rejected; IDE routes reject
     assert.equal(withOrigin.status, 403);
     assert.equal((await withOrigin.json()).error.code, 'invalid_origin', 'IDE routes never accept browser contexts');
 });
+
+test('live: v1.2 range-drafts check range_conflict, 422 diagnostics, kind:range delivery, and Apply/Undo applied parity', { skip: live ? false : SKIP_REASON }, async () => {
+    const session = await pairIde();
+    const project = await session.ide.getProject();
+    const originalBass = project.tracks.bass; // 'note("e2 e2 e2 e2").s("triangle")'
+    assert.equal(originalBass.slice(15, 17), 'e2');
+
+    await assert.rejects(
+        session.ide.proposeRangeDraft({
+            requestId: 'live-range-mismatch',
+            trackId: 'bass',
+            baseRevision: project.revision,
+            start: 15,
+            end: 17,
+            expected: 'g2',
+            replacement: 'b1',
+        }),
+        expectApiCode('range_conflict'),
+    );
+
+    await assert.rejects(
+        session.ide.proposeRangeDraft({
+            requestId: 'live-range-bad',
+            trackId: 'bass',
+            baseRevision: project.revision,
+            start: 0,
+            end: originalBass.length,
+            expected: originalBass,
+            replacement: 'fetch("https://example.invalid")',
+        }),
+        (error) => error instanceof StudioHostedError
+            && error.code === 'invalid_draft'
+            && Array.isArray(error.details.diagnostics)
+            && error.details.diagnostics.length >= 1,
+    );
+
+    const receipt = await session.ide.proposeRangeDraft({
+        requestId: 'live-range-1',
+        trackId: 'bass',
+        baseRevision: project.revision,
+        start: 15,
+        end: 17,
+        expected: 'e2',
+        replacement: 'b1',
+    });
+    assert.equal(receipt.status, 'pending');
+
+    const delivered = expectOk(await sync(session, { snapshot: structuredClone(INITIAL_SNAPSHOT) }), 'deliver range');
+    assert.equal(delivered.pending?.kind, 'range');
+    assert.equal(delivered.pending?.requestId, 'live-range-1');
+    expectOk(await sync(session, { snapshot: structuredClone(INITIAL_SNAPSHOT), ack: { requestId: 'live-range-1', status: 'staged' } }), 'ack range staged');
+
+    let view = await session.ide.isApplied('live-range-1');
+    assert.equal(view.status, 'staged');
+    assert.equal(view.kind, 'range');
+    assert.equal(view.applied, false);
+
+    const splicedBass = `${originalBass.slice(0, 15)}b1${originalBass.slice(17)}`;
+    expectOk(await sync(session, { snapshot: { revision: project.revision + 1, tracks: { ...INITIAL_SNAPSHOT.tracks, bass: splicedBass } } }), 'apply range');
+    view = await session.ide.isApplied('live-range-1');
+    assert.equal(view.applied, true);
+    assert.equal(view.revision, project.revision + 1);
+
+    expectOk(await sync(session, { snapshot: { revision: project.revision + 2, tracks: { ...INITIAL_SNAPSHOT.tracks, bass: originalBass } } }), 'undo range');
+    view = await session.ide.isApplied('live-range-1');
+    assert.equal(view.applied, false);
+    assert.equal(view.revision, project.revision + 2);
+});

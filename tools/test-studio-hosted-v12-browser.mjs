@@ -70,6 +70,7 @@ async function createIdeAdapter(kind, origin) {
             proposeDraft: (draft) => client.proposeDraft(draft),
             proposeLane: (lane, plan, requestId = randomUUID()) => client.proposeLane({ lane, plan, requestId }),
             proposeMulti: (baseRevision, edits, requestId = randomUUID()) => client.proposeMultiDraft({ baseRevision, edits, requestId }),
+            proposeRange: (range) => client.proposeRangeDraft({ requestId: randomUUID(), ...range }),
             status: (requestId) => client.isApplied(requestId),
             rawRequest: (requestId) => client.getRequest(requestId),
             close: async () => {},
@@ -93,6 +94,7 @@ async function createIdeAdapter(kind, origin) {
             const payload = reply.structuredContent ?? {};
             const err = new Error(payload?.error?.message ?? `MCP ${name} failed`);
             err.code = payload?.error?.code ?? 'mcp_error';
+            if (payload?.error?.diagnostics) err.diagnostics = payload.error.diagnostics;
             throw err;
         }
         return reply.structuredContent;
@@ -109,6 +111,7 @@ async function createIdeAdapter(kind, origin) {
         proposeDraft: (draft) => call('hosted_draft_propose', draft),
         proposeLane: (lane, plan, requestId = randomUUID()) => call('hosted_lane_propose', { lane, plan, requestId }),
         proposeMulti: (baseRevision, edits, requestId = randomUUID()) => call('hosted_multi_draft_propose', { baseRevision, edits, requestId }),
+        proposeRange: (range) => call('hosted_range_draft_propose', { requestId: randomUUID(), ...range }),
         status: (requestId) => call('hosted_request_status', { requestId }),
         rawRequest: (requestId) => call('hosted_request_status', { requestId }),
         close: () => mcp.close().catch(() => {}),
@@ -302,13 +305,32 @@ try {
             assert.ok(Array.isArray(multiReceipt.diagnostics) && multiReceipt.diagnostics.length >= 2, 'Expected per-track diagnostics on rejected multi-track receipt');
             const tracksTagged = new Set(multiReceipt.diagnostics.map((d) => d.trackId));
             assert.ok(tracksTagged.has('bass') && tracksTagged.has('drums'), 'Multi-track diagnostics must tag failing trackId');
+
+            // 3. Range draft invalid spliced source rejected by browser with trackId diagnostics.
+            const badRangeId = 'diag-range-1';
+            const bassNow = snap.tracks.bass;
+            await ide.proposeRange({
+                requestId: badRangeId,
+                trackId: 'bass',
+                baseRevision: snap.revision,
+                start: 0,
+                end: bassNow.length,
+                expected: bassNow,
+                replacement: 'fetch("https://example.invalid")',
+            });
+            const rangeReceipt = await waitFor('range draft browser diagnostic rejection', async () => {
+                const r = await ide.rawRequest(badRangeId);
+                return r.status === 'rejected' ? r : null;
+            });
+            assert.ok(Array.isArray(rangeReceipt.diagnostics) && rangeReceipt.diagnostics.length >= 1, 'Expected diagnostics on rejected range receipt');
+            assert.ok(rangeReceipt.diagnostics.every((d) => d.trackId === 'bass' && Number.isInteger(d.line) && d.line >= 1 && Number.isInteger(d.column) && d.column >= 1 && typeof d.message === 'string'));
             assert.deepEqual(await read('window.__qaV12Guards()'), { ssnnWorkers: 0, mic: 0, resumes: 0, started: false });
         } finally {
             await disconnectPairing();
             await assert.rejects(() => ide.project(), isRevokedError);
             await ide.close();
         }
-        console.log(JSON.stringify({ ok: true, mode: 'mock-diagnostics', singleDiagnostics: true, multiTrackDiagnostics: true, disconnect: 'confirmed' }));
+        console.log(JSON.stringify({ ok: true, mode: 'mock-diagnostics', singleDiagnostics: true, multiTrackDiagnostics: true, rangeDiagnostics: true, disconnect: 'confirmed' }));
     } else {
         // Phase A: unshared lanes return 409 <lane>_unavailable and omit lane snapshots.
         const unsharedCode = await startPairingWithLabels(['Allow the IDE to propose drafts']);
@@ -354,7 +376,7 @@ try {
             assert.ok(initial.arrangement && initial.ssnn && initial.voice && initial.mixer, 'All 4 shared lanes must appear in project snapshot');
             assert.equal('dj' in initial, false, 'DJ remains unshared when checkbox was left off');
 
-            // 1. Server-side invalid_draft defense on real server (single + multi-track).
+            // 1. Server-side invalid_draft & range_conflict defense on real server (single, multi-track & range).
             await assert.rejects(
                 () => ide.proposeDraft({ requestId: 'bad-srv-1', trackId: 'bass', baseRevision: initial.revision, source: 'fetch("https://example.invalid")' }),
                 (err) => err.code === 'invalid_draft',
@@ -365,6 +387,33 @@ try {
                     { trackId: 'drums', source: 'fetch("https://example.invalid")' },
                 ], 'bad-srv-multi'),
                 (err) => err.code === 'invalid_draft',
+            );
+            await assert.rejects(
+                () => ide.proposeRange({
+                    requestId: 'bad-srv-range-conflict',
+                    trackId: 'bass',
+                    baseRevision: initial.revision,
+                    start: 0,
+                    end: 0,
+                    expected: 'NEVER_MATCHES',
+                    replacement: 'note("e2").s("triangle")',
+                }),
+                (err) => err.code === 'range_conflict',
+            );
+            await assert.rejects(
+                () => ide.proposeRange({
+                    requestId: 'bad-srv-range-invalid',
+                    trackId: 'bass',
+                    baseRevision: initial.revision,
+                    start: 0,
+                    end: initial.tracks.bass.length,
+                    expected: initial.tracks.bass,
+                    replacement: 'fetch("https://example.invalid")',
+                }),
+                (err) => {
+                    const diags = err.diagnostics ?? err.details?.diagnostics;
+                    return err.code === 'invalid_draft' && Array.isArray(diags) && diags.length >= 1 && diags[0].trackId === 'bass';
+                },
             );
 
             // 2. Arrange lane: propose -> staged -> Apply -> Undo.
@@ -489,6 +538,81 @@ try {
             });
             assert.deepEqual((await ide.project()).tracks, beforeMulti.tracks);
 
+            // 7. Hosted range draft (A4 + C12 + D9): ensure bass has notes (insert via range draft if empty),
+            //    then replace only the last bass note via range draft -> staged (applied:false) -> Apply (applied:true, +1 rev)
+            //    -> Undo (+1 rev, applied:false, exact track restored).
+            let beforeRange = await ide.project();
+            if (!beforeRange.tracks.bass.includes('e2')) {
+                const seedSource = 'note("e2 e2 e2 e2").s("triangle")';
+                const seedReq = await ide.proposeRange({
+                    trackId: 'bass',
+                    baseRevision: beforeRange.revision,
+                    start: 0,
+                    end: beforeRange.tracks.bass.length,
+                    expected: beforeRange.tracks.bass,
+                    replacement: seedSource,
+                });
+                assert.equal(seedReq.status, 'pending');
+                await waitFor('seed range draft staged', async () => (await ide.status(seedReq.requestId)).status === 'staged');
+                await click(button('Apply draft'), 'apply seed range draft');
+                await waitFor('seed range draft applied', async () => (await ide.status(seedReq.requestId)).applied === true);
+                beforeRange = await ide.project();
+                assert.equal(beforeRange.tracks.bass, seedSource);
+            }
+            const lastE2 = beforeRange.tracks.bass.lastIndexOf('e2');
+            assert.ok(lastE2 >= 0, 'expected e2 in bass track before range replacement');
+            const expectedAfterRange = `${beforeRange.tracks.bass.slice(0, lastE2)}b1${beforeRange.tracks.bass.slice(lastE2 + 2)}`;
+            const rangeReq = await ide.proposeRange({
+                trackId: 'bass',
+                baseRevision: beforeRange.revision,
+                start: lastE2,
+                end: lastE2 + 2,
+                expected: 'e2',
+                replacement: 'b1',
+            });
+            assert.equal(rangeReq.status, 'pending');
+            const rangeStaged = await waitFor('range draft staged in browser', async () => {
+                const s = await ide.status(rangeReq.requestId);
+                return s.status === 'staged' ? s : null;
+            });
+            assert.equal(rangeStaged.applied, false);
+            assert.equal(rangeStaged.kind, 'range');
+            assert.equal(
+                await read(`document.querySelector('[aria-label="Track drafts in Code"]')?.textContent?.includes(${JSON.stringify(`Replace characters [${lastE2}, ${lastE2 + 2}):`)}) === true`),
+                true,
+                'Code review panel must show the exact character range selection',
+            );
+            assert.equal(
+                await read(`document.querySelector('#studio-draft-code')?.readOnly === true`),
+                true,
+                'Range draft textarea stays read-only during review',
+            );
+            const stillUnappliedRange = await ide.project();
+            assert.equal(stillUnappliedRange.revision, beforeRange.revision);
+            assert.deepEqual(stillUnappliedRange.tracks, beforeRange.tracks);
+
+            await click(button('Apply draft'), 'apply hosted range draft');
+            const rangeApplied = await waitFor('range draft applied', async () => {
+                const s = await ide.status(rangeReq.requestId);
+                return s.applied === true ? s : null;
+            });
+            assert.equal(rangeApplied.revision, beforeRange.revision + 1);
+            const afterRangeApply = await ide.project();
+            assert.equal(afterRangeApply.revision, beforeRange.revision + 1);
+            assert.equal(afterRangeApply.tracks.bass, expectedAfterRange, 'range apply must preserve every untouched character byte-for-byte');
+            assert.equal(afterRangeApply.tracks.drums, beforeRange.tracks.drums);
+            assert.equal(afterRangeApply.tracks.melody, beforeRange.tracks.melody);
+            assert.equal(afterRangeApply.tracks.voice, beforeRange.tracks.voice);
+            assert.equal(afterRangeApply.tracks.fx, beforeRange.tracks.fx);
+
+            await click(`Array.from(${codeDrafts}.querySelectorAll('button')).find(el => !el.disabled && el.textContent.trim() === 'Undo')`, 'undo hosted range draft');
+            await waitFor('range draft undone', async () => {
+                const p = await ide.project();
+                const s = await ide.status(rangeReq.requestId);
+                return p.revision === beforeRange.revision + 2 && s.applied === false ? p : null;
+            });
+            assert.deepEqual((await ide.project()).tracks, beforeRange.tracks);
+
             // Verify zero audio, zero SSNN workers, zero mic, zero model calls throughout.
             assert.deepEqual(await read('window.__qaV12Guards()'), { ssnnWorkers: 0, mic: 0, resumes: 0, started: false });
             assert.equal(modelCalls, 0);
@@ -504,6 +628,7 @@ try {
             unsharedUnavailable: 'passed',
             lanes: { arrangement: 'passed', ssnn: 'passed', voice: 'passed', mixer: 'passed' },
             multiTrack: { stagedApplied: false, postApplyApplied: true, postUndoApplied: false, restoredAllFiveTracks: true },
+            rangeDraft: { stagedApplied: false, postApplyApplied: true, postUndoApplied: false, byteExactSpliceAndUndo: true },
             guards: { ssnnWorkers: 0, mic: 0, resumes: 0, started: false, modelCalls: 0 },
             disconnect: 'confirmed',
         }));

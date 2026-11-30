@@ -19,6 +19,7 @@ Envelope: `{ok:true,result}` / `{ok:false,error:{code,message}}`.
 | IDE | `GET /sessions/{id}/requests/{requestId}` | `draft` | Receipt (unknown → `request_not_found`) |
 | IDE | `POST /sessions/{id}/<arrange\|ssnn\|voice\|mixer\|dj>-drafts` | `draft` | v1.2 lane parity: `{requestId, plan}` → receipt `pending`; stale `plan.baseRevision` → `revision_conflict`; unshared lane → `<lane>_unavailable` |
 | IDE | `POST /sessions/{id}/multi-track-drafts` | `draft` | v1.2 batch: `{requestId, baseRevision, edits:[{trackId, source}]}` with two to five distinct tracks |
+| IDE | `POST /sessions/{id}/range-drafts` | `draft` | v1.2 character-range edit: `{requestId, trackId, baseRevision, start, end, expected, replacement}` (UTF-16 offsets `0..32768`, texts `<= 4096`) |
 | IDE | `POST /sessions/{id}/commands` | `perform` | v1.1 `{type:'transport', action:'start'\|'stop'}` or v1.2 DJ commands (see below) → receipt `pending` (short TTL) |
 | IDE | `GET /sessions/{id}/commands/{requestId}` | `perform` | Command receipt (unknown → `request_not_found`) |
 | Browser | `POST /pair/start {scopes, snapshot}` | owner | Exact `Origin` required → `{sessionId, ownerToken, code, expiresAt}`; the snapshot may carry the shared lanes |
@@ -246,11 +247,12 @@ simulator: the integrated server still lacks the lane/DJ/multi-track routes.
 | Desconexión/red (puerto cerrado, teardown, timeout) | ✅ | ⬜ solo simulador (no desconectamos el servidor real a propósito) | ⬜ |
 | Comandos transport `pending` → `scheduled`/`rejected`/`expired` (scope `perform`) | ✅ | ⬜ no en live suite (cubierto por las pruebas del servidor) | ⬜ |
 | Un comando por sync, acuse at-most-once y TTL corto | ✅ | ⬜ no en live suite | ⬜ |
-| MCP: 11 herramientas, token solo en memoria, MCP stdio | ✅ (+ SDK oficial) | 🟡 mismo binario que el simulador; protocolo idéntico | ⬜ |
-| v1.2 `hosted_lane_propose`: borradores de carril compartido + `<lane>_unavailable` | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_dj_read`, snapshot DJ en `/project` y `dj_not_shared` | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_dj_perform`: play/transición/stop, `completed`/`cancelled` y motivos de rechazo | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
-| v1.2 `hosted_multi_draft_propose`: 2–5 pistas, `kind:multi_track` y diagnósticos por pista | ✅ | ⬜ servidor v1.2 aún no integrado | ⬜ |
+| MCP: 12 herramientas, token solo en memoria, MCP stdio | ✅ (+ SDK oficial) | ✅ Chromium real + servidor integrado | ⬜ |
+| v1.2 `hosted_lane_propose`: borradores de carril compartido + `<lane>_unavailable` | ✅ | ✅ Chromium real (`http`, `mcp`, `hosted-mcp`) | ⬜ |
+| v1.2 `hosted_dj_read`, snapshot DJ en `/project` y `dj_not_shared` | ✅ | ✅ Chromium real (`--joined-dj`) | ⬜ |
+| v1.2 `hosted_dj_perform`: play/transición/stop, `completed`/`cancelled` y motivos de rechazo | ✅ | ✅ Chromium real (`--joined-dj`) | ⬜ |
+| v1.2 `hosted_multi_draft_propose`: 2–5 pistas, `kind:multi_track` y diagnósticos por pista | ✅ | ✅ Chromium real (`http`, `mcp`, `hosted-mcp`) | ⬜ |
+| v1.2 `hosted_range_draft_propose`: `[start, end)`, `range_conflict`, `422` diagnósticos y `kind:range` | ✅ | ✅ Chromium real (`http`, `mcp`, `hosted-mcp`) + live suite 5/5 | ⬜ |
 | Recetas `examples/vscode-mcp.json` y `examples/cursor-mcp.json` ejecutadas | ✅ (`tests/ide-examples.test.mjs`) | ⬜ mismo binario que el simulador | ⬜ |
 
 "IDE real" stays unchecked until a person runs the checklist below in VS Code and
@@ -271,10 +273,10 @@ Checklist to tick "IDE real" (same steps for both editors):
 1. Start a server: the simulator (`node tools/studio-hosted/mock-server.mjs --port 8431`)
    or the real one, and set the example's `--base-url` accordingly.
 2. Reload the window and enable the `strudel-studio-hosted` MCP server; confirm it
-   lists **11 tools** (`hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`,
+   lists **12 tools** (`hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`,
    `hosted_draft_propose`, `hosted_request_status`, `hosted_transport`,
    `hosted_command_status`, `hosted_lane_propose`, `hosted_dj_read`,
-   `hosted_dj_perform`, `hosted_multi_draft_propose`).
+   `hosted_dj_perform`, `hosted_multi_draft_propose`, `hosted_range_draft_propose`).
 3. In the browser studio, start pairing (Track drafts panel) and copy the one-use
    code; ask the agent: "empareja con el estudio usando hosted_pair_redeem con este
    código" — confirm the answer contains `sessionId`/`scopes`/`expiresAt` and NO token.
@@ -289,18 +291,21 @@ Checklist to tick "IDE real" (same steps for both editors):
 ## What is NOT covered by automation here
 
 - The VS Code / Cursor UI integration itself (needs a human; checklist above).
-- `invalid_draft` (422) against the real server: the live suite uses valid Strudel
-  sources; the server's own tests cover the validator, and the simulator only
-  approximates it.
 - Network-level failures against the real server (we do not kill the real server
   mid-request on purpose); disconnect/timeout coverage lives in the simulator suite.
 - Time-based expiry against the real server: the draft TTL is 30 s by default; the
-  simulator proves the transition with a controlled clock, and a live run with a
-  short `--command-ttl-ms` would cover it end to end.
-- Perform commands against the real server: the simulator proves
-  `pending → scheduled/rejected/expired` and the v1.2 DJ lifecycle; the live suite does
-  not submit commands yet.
-- v1.2 lane/DJ/multi-track against the real server: the integrated server does not
-  implement those routes yet, so the simulator is the only executed target. The
-  simulator validates the lane request envelope and `plan.baseRevision`, not each
-  plan's internals or Strudel source (same known approximation as v1 drafts).
+  simulator and server unit suites prove expiry transitions with controlled clocks,
+  and a live run with a short `--command-ttl-ms` would cover it over HTTP.
+- Destructive or live transport/DJ perform commands inside `tests/live.test.mjs`:
+  `live.test.mjs` runs 5 live HTTP checks (including single drafts and v1.2 range
+  drafts) without triggering playback; v1.2 lane, multi-track, range-draft, 422
+  range `invalid_draft` diagnostics, and DJ perform lifecycles against the real
+  integrated server are covered by `tools/test-studio-hosted-v12-browser.mjs` and
+  `tools/test-studio-audio-browser.mjs --joined-dj`.
+- Real Neon Postgres / Netlify Deploy Preview hosting: automated tests here cover
+  FileStore, PGlite, and local Next.js same-origin runs; real cloud preview still
+  requires `npm run studio:hosted:preflight` and manual verification against the
+  deployed preview URL.
+- Simulator approximations: the standalone `mock-server.mjs` validates request
+  envelopes, revisions, and range bounds/slices, not full Strudel compilation or
+  lane-plan internals (full validation runs in the real integrated server).

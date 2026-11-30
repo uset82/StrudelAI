@@ -56,7 +56,7 @@ const inventory = {
             exception('code.audition', 'audition a draft', 'user_gesture', 'Audition is a separate local action and requires already-running unlocked audio.'),
             exception('code.provider_explanation', 'provider-backed code explanation and generation', 'provider', 'Model-backed chat needs a configured provider; deterministic editor operations do not.'),
             covered('code.selection_patch', 'stage two to five whole-track replacements, apply and undo together', 'portable_tool', 'hosted_pairing'),
-            covered('code.range_patch', 'stage an exact character range replacement on one track for local review', 'portable_tool'),
+            covered('code.range_patch', 'stage an exact character range replacement on one track for local or hosted review', 'portable_tool', 'hosted_pairing'),
             {
                 id: 'code.hosted_diagnostics', label: 'hosted browser diagnostic details', status: 'covered' as const,
                 channels: ['hosted_pairing'] as const, requiredScope: 'draft' as const, protocolVersion: '1.2' as const,
