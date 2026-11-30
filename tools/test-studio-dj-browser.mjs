@@ -482,6 +482,30 @@ try {
         await waitFor('guard recorder ready', () => run(`!!${byText('Stop recording')}`));
         const mixCheckbox = `${area}.querySelector('input[type=checkbox]')`;
         if (!await run(`${mixCheckbox}.checked`)) await click(mixCheckbox, 'mix-only rights checkbox during the take');
+        const libraryState = () => run(`(() => {
+            const slider = document.querySelector('[aria-label="Browse library"]');
+            return [slider.max, slider.value, slider.parentElement.parentElement.innerText];
+        })()`);
+        const libraryBefore = await libraryState();
+        async function rejectImport(name, contents, message) {
+            await drop(contents);
+            await status(message);
+            assert.deepEqual(await libraryState(), libraryBefore, name + ' changed the library or its selection');
+            assert.deepEqual(await deckLabel(), deckBefore, name + ' changed a deck');
+            assert.ok(await run(`!!${byText('Stop recording')}`), name + ' interrupted the active take');
+        }
+        // Unlike the bad signature above, this file passes sniffing but has no audio chunks.
+        await rejectImport('truncated WAV',
+            `transfer.items.add(new File(['RIFF0000WAVE'], 'truncated.wav', { type: 'audio/wav' }));`,
+            'Could not decode this recording');
+        // Real File.size, exactly one byte over the limit. Reuse an immutable 1 MiB blob.
+        await rejectImport('oversized WAV', `(() => {
+            const chunk = new Blob([new Uint8Array(1024 * 1024)]);
+            const file = new File([...Array(50).fill(chunk), 'x'], 'oversized.wav', { type: 'audio/wav' });
+            if (file.size !== 50 * 1024 * 1024 + 1) throw new Error('Wrong QA file size');
+            transfer.items.add(file);
+        })()`, 'Choose an audio file up to 50 MiB.');
+        // The valid import below and the final cue sheet also prove the UI recovered.
         await drop(`(() => {
             const samples = 44100;
             const bytes = new ArrayBuffer(44 + samples * 2);
@@ -662,6 +686,7 @@ try {
             },
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
             recordingSourceGuard: guardReport, libraryRemoval: removalReport,
+            rejectedImportsDuringTake: ['truncated WAV', '50 MiB + 1 byte'],
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
         };
