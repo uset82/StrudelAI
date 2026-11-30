@@ -4,10 +4,10 @@
 // URL, pair through hosted_pair_redeem, and drive a full session. What this does NOT
 // cover is the IDE UI integration itself.
 //
-// The MCP server path used by the test is the one WRITTEN in the recipe (after expanding
-// ${workspaceFolder} for VS Code, or adapting only the sample root for Cursor). A recipe
-// that points at the wrong folder therefore fails the handshake, even if the final name
-// is still mcp-server.mjs.
+// The MCP server path used by the test is the one WRITTEN in the recipe: VS Code only
+// expands ${workspaceFolder}; Cursor replaces only the known sample-root prefix of its
+// recipe. Nothing else in the path is repaired, so a wrong folder or an extra prefix
+// before tools/ fails the handshake even when the final name is still mcp-server.mjs.
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -21,6 +21,7 @@ const EXAMPLES_DIR = fileURLToPath(new URL('../examples/', import.meta.url));
 const REPO_ROOT = path.resolve(EXAMPLES_DIR, '..', '..', '..');
 const DRAFT = { requestId: 'ide-example-1', trackId: 'bass', source: 'note("e2 e2 g2 b2").s("triangle")' };
 const WRONG_FOLDER = 'carpeta-incorrecta';
+const SCRIPT_TAIL = '/tools/studio-hosted/mcp-server.mjs';
 
 function readExample(name) {
     return JSON.parse(readFileSync(path.join(EXAMPLES_DIR, name), 'utf8'));
@@ -32,33 +33,38 @@ function serverEntry(label) {
         : readExample('cursor-mcp.json').mcpServers?.['strudel-studio-hosted'];
 }
 
-// Resolve the MCP script path as written, adapting only the checkout-dependent part:
-// VS Code's ${workspaceFolder} placeholder and Cursor's absolute sample root. The rest of
-// the written path stays untouched, so a wrong folder stays wrong.
-function resolveScriptPath(label, writtenPath) {
+// The Cursor recipe ships an absolute sample path (author checkout + the known tail).
+const CURSOR_SAMPLE_SCRIPT = serverEntry('cursor').args.find((arg) => arg.endsWith('mcp-server.mjs'));
+const CURSOR_SAMPLE_ROOT = CURSOR_SAMPLE_SCRIPT.replaceAll('\\', '/').slice(0, -SCRIPT_TAIL.length);
+
+// Expand/adjust only the checkout-dependent prefix; never rewrite the rest of the path.
+function resolveScriptPath(label, writtenPath, repoRoot = REPO_ROOT) {
     const normalized = writtenPath.replaceAll('\\', '/');
-    if (label === 'vscode' && normalized.includes('${workspaceFolder}')) {
-        return normalized.replaceAll('${workspaceFolder}', REPO_ROOT.replaceAll('\\', '/'));
+    if (label === 'vscode') {
+        assert.ok(normalized.includes('${workspaceFolder}'), 'vscode: the recipe must use ${workspaceFolder}');
+        return normalized.replace('${workspaceFolder}', repoRoot.replaceAll('\\', '/'));
     }
-    // Cursor ships an absolute sample path from the author's checkout. Keep everything from
-    // /tools/ onwards (the relative tail) and swap only the root for this checkout.
-    const toolsAt = normalized.toLowerCase().indexOf('/tools/');
-    if (toolsAt >= 0) return path.resolve(REPO_ROOT, normalized.slice(toolsAt + 1));
-    return path.isAbsolute(writtenPath) ? writtenPath : path.resolve(REPO_ROOT, writtenPath);
+    assert.ok(CURSOR_SAMPLE_ROOT.length > 0, 'cursor: the recipe must ship a readable sample path');
+    if (normalized.startsWith(`${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`)) {
+        return path.join(repoRoot, ...SCRIPT_TAIL.slice(1).split('/'));
+    }
+    // Not the known Cursor recipe path: leave it as written (absolute or relative to the
+    // checkout) so a wrong prefix or folder is rejected by the spawn/handshake below.
+    return path.isAbsolute(writtenPath) ? writtenPath : path.resolve(repoRoot, writtenPath);
 }
 
-function resolveRecipe(label, entry, mock) {
+function resolveRecipe(label, entry, mock, repoRoot = REPO_ROOT) {
     assert.equal(entry.command, 'node', `${label}: command must be node`);
     const args = [...entry.args];
     const scriptIndex = args.findIndex((arg) => arg.endsWith('mcp-server.mjs'));
-    assert.ok(scriptIndex >= 0, `${label}: recipe must launch mcp-server.mjs`);
-    const scriptPath = resolveScriptPath(label, args[scriptIndex]);
+    assert.equal(scriptIndex, 0, `${label}: the MCP script must be the first argument`);
+    const scriptPath = resolveScriptPath(label, args[0], repoRoot);
     // Arguments after the script keep their own elements; only the simulator URL changes.
-    const serverArgs = args.slice(scriptIndex + 1);
+    const serverArgs = args.slice(1);
     const baseUrlIndex = serverArgs.indexOf('--base-url');
     assert.ok(baseUrlIndex >= 0, `${label}: recipe must pass --base-url`);
     serverArgs[baseUrlIndex + 1] = mock.url;
-    return { command: entry.command, scriptPath, serverArgs, writtenPath: args[scriptIndex] };
+    return { command: entry.command, scriptPath, serverArgs, writtenPath: args[0] };
 }
 
 async function runRecipe(mock, label, entry) {
@@ -127,34 +133,55 @@ test('cursor-mcp.json launches a tokenless working MCP session against the simul
     });
 });
 
-test('a recipe pointing at the wrong MCP folder is rejected even with the right basename', async () => {
+test('a wrong MCP folder or an extra prefix before tools/ is rejected with the right basename', async () => {
     await withMock(async (mock) => {
         for (const label of ['vscode', 'cursor']) {
             const entry = serverEntry(label);
             assert.ok(entry, `${label}: example entry must exist`);
 
-            // Simulate the failure in memory only: the distributed JSON is never modified.
-            const broken = {
-                ...entry,
-                args: entry.args.map((arg) => arg.endsWith('mcp-server.mjs')
+            // Simulate both failures in memory only: the distributed JSON is never modified.
+            const variants = [
+                ['wrong sibling folder', entry.args.map((arg) => arg.endsWith('mcp-server.mjs')
                     ? arg.replace(/([\\/])studio-hosted([\\/])mcp-server\.mjs$/, `$1${WRONG_FOLDER}$2mcp-server.mjs`)
-                    : arg),
-            };
-            const recipe = resolveRecipe(label, broken, mock);
-            assert.match(
-                recipe.writtenPath.replaceAll('\\', '/'),
-                new RegExp(`/${WRONG_FOLDER}/mcp-server\\.mjs$`),
-                `${label}: the in-memory recipe path is wrong`,
-            );
-            assert.equal(path.basename(recipe.scriptPath), 'mcp-server.mjs', `${label}: basename still looks right`);
-            assert.equal(existsSync(recipe.scriptPath), false, `${label}: the wrong folder must not exist`);
+                    : arg)],
+                ['extra prefix before tools', entry.args.map((arg) => arg.endsWith('mcp-server.mjs')
+                    ? arg.replace(/([\\/])tools([\\/])studio-hosted/, `$1${WRONG_FOLDER}$2tools$2studio-hosted`)
+                    : arg)],
+            ];
 
-            const mcp = startMcp({ args: recipe.serverArgs, scriptPath: recipe.scriptPath });
-            try {
-                await assert.rejects(handshake(mcp), /exited|closed|timeout|Cannot find module/i, `${label}: a wrong MCP path must not hand shake`);
-            } finally {
-                await mcp.stop();
+            for (const [variant, args] of variants) {
+                const recipe = resolveRecipe(label, { ...entry, args }, mock);
+                assert.match(
+                    recipe.scriptPath.replaceAll('\\', '/'),
+                    new RegExp(`/${WRONG_FOLDER}/`),
+                    `${label} (${variant}): the wrong component must stay in the resolved path`,
+                );
+                assert.equal(path.basename(recipe.scriptPath), 'mcp-server.mjs', `${label} (${variant}): basename still looks right`);
+                assert.equal(existsSync(recipe.scriptPath), false, `${label} (${variant}): the wrong path must not exist`);
+
+                const mcp = startMcp({ args: recipe.serverArgs, scriptPath: recipe.scriptPath });
+                try {
+                    await assert.rejects(
+                        handshake(mcp),
+                        /exited|closed|timeout|Cannot find module/i,
+                        `${label} (${variant}): a wrong MCP path must not hand shake`,
+                    );
+                } finally {
+                    await mcp.stop();
+                }
             }
         }
     });
+});
+
+test('recipe resolution keeps a checkout root with spaces as one intact path', () => {
+    const spacedRoot = path.join(REPO_ROOT, '..', 'checkout with spaces');
+    const expected = path.join(spacedRoot, 'tools', 'studio-hosted', 'mcp-server.mjs');
+    for (const label of ['vscode', 'cursor']) {
+        const entry = serverEntry(label);
+        const scriptPath = resolveScriptPath(label, entry.args[0], spacedRoot);
+        assert.equal(path.normalize(scriptPath), path.normalize(expected), `${label}: spaces must not split the path`);
+        assert.match(scriptPath, /checkout with spaces/);
+        assert.equal(path.basename(scriptPath), 'mcp-server.mjs');
+    }
 });
