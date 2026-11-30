@@ -39,6 +39,8 @@ type TransitionState = {
     crossfadeFraction: number;
     leader: DjTransitionTimeline;
     follower: DjTransitionTimeline;
+    /** A prepared, stopped follower starts exactly at this cue on an eight-bar phrase. */
+    preparedCueSec?: number;
 };
 
 type GainLane = Pick<AudioParam, 'cancelScheduledValues' | 'setValueAtTime' | 'setValueCurveAtTime'> &
@@ -61,7 +63,10 @@ export function planDjTransition(intent: DjTransitionIntent, state: TransitionSt
         !Number.isFinite(now) || now < 0 || !Number.isFinite(crossfadeFraction) || crossfadeFraction < 0 || crossfadeFraction > 1) {
         return failure('invalid', 'Choose a valid leader, transition length and fader position.');
     }
-    if (!leader.playing || !follower.playing) return failure('not_playing', 'Start both file decks before previewing a transition.');
+    const cue = state.preparedCueSec;
+    if (!leader.playing || (cue === undefined ? !follower.playing : follower.playing)) {
+        return failure('not_playing', 'Play the leader and either prepare a stopped follower at cue 1 or play both decks.');
+    }
     if (leader.looping || follower.looping) return failure('looping', 'Exit deck loops before scheduling a transition.');
     if (!isTimelineValid(leader) || !isTimelineValid(follower)) return failure('grid_unknown', 'Set BPM and downbeat on both file decks first.');
     const endFraction = intent.from === 'A' ? 1 : 0;
@@ -81,17 +86,21 @@ export function planDjTransition(intent: DjTransitionIntent, state: TransitionSt
 
     const leaderBarInMedia = leaderBarOnClock * leader.playbackRate;
     const earliestBarAtMedia = leader.positionSec + LOOKAHEAD_SECONDS * leader.playbackRate;
-    const barIndex = Math.max(0, Math.ceil((earliestBarAtMedia - leader.downbeatSec) / leaderBarInMedia));
+    const phraseBars = cue === undefined ? 1 : 8;
+    if (cue !== undefined && (!Number.isFinite(cue) || cue < 0 || cue >= follower.durationSec)) {
+        return failure('grid_unknown', 'Set a valid cue 1 within the follower recording.');
+    }
+    const barIndex = phraseBars * Math.max(0, Math.ceil((earliestBarAtMedia - leader.downbeatSec) / (leaderBarInMedia * phraseBars)));
     const wait = (leader.downbeatSec + barIndex * leaderBarInMedia - leader.positionSec) / leader.playbackRate;
-    if (wait < LOOKAHEAD_SECONDS - 1e-8 || wait > leaderBarOnClock + LOOKAHEAD_SECONDS + 1e-8) {
+    if (wait < LOOKAHEAD_SECONDS - 1e-8 || wait > leaderBarOnClock * phraseBars + LOOKAHEAD_SECONDS + 1e-8) {
         return failure('no_bar', 'The leader’s next usable bar is not available soon enough.');
     }
     if (leader.positionSec + (wait + duration) * leader.playbackRate > leader.durationSec + 1e-8 ||
-        follower.positionSec + (wait + duration) * follower.playbackRate > follower.durationSec + 1e-8) {
+        (cue ?? follower.positionSec + wait * follower.playbackRate) + duration * follower.playbackRate > follower.durationSec + 1e-8) {
         return failure('not_enough_audio', 'There is not enough audio left on both decks for this transition.');
     }
 
-    const elapsedFollowerBeatClock = (follower.positionSec - follower.downbeatSec) / follower.playbackRate + wait;
+    const elapsedFollowerBeatClock = ((cue ?? follower.positionSec) - follower.downbeatSec) / follower.playbackRate + (cue === undefined ? wait : 0);
     const followerBeatIndex = Math.max(0, Math.round(elapsedFollowerBeatClock / followerBeatOnClock));
     const startError = followerBeatIndex * followerBeatOnClock - elapsedFollowerBeatClock;
     if (Math.max(Math.abs(startError), Math.abs(startError + drift)) > MAX_PHASE_ERROR_SECONDS) {

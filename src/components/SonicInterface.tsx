@@ -14,6 +14,7 @@ import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
+import { DEFAULT_DJ_SET, parseDjLocalAction, type DjLocalActions } from '@/lib/studio/djChat';
 import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
 import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
@@ -238,6 +239,8 @@ export default function SonicInterface() {
     const [viewMode, setViewMode] = useState<ViewMode>('hub');
     const stageMixer = mixer.stage;
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
+    const djActions = useRef<DjLocalActions>(null);
+    const djNotice = useCallback((message: string) => logLocalExchange(null, message), [logLocalExchange]);
     useEffect(() => { if (transitionProposal) setViewMode('djmixer'); }, [transitionProposal]);
     const studioDraftProps = {
         project: studioProject, feedback: studioFeedback, auditioning: studioAuditioning,
@@ -276,13 +279,19 @@ export default function SonicInterface() {
         }
         if (/^\/dj(?:\s|$)/i.test(prompt)) {
             const json = prompt.slice('/dj'.length).trim();
+            const action = parseDjLocalAction(json);
             let reply: string;
             if (/^list$/i.test(json)) {
-                reply = `Bundled CC0 recordings: ${listStudioDjTracks().map(({ id, title, bpm }) => `${title} (${bpm} BPM; ${id})`).join('; ')}.`;
+                reply = `Bundled CC0 recordings: ${listStudioDjTracks().map(({ id, title, bpm }) => `${title} (${bpm} BPM; ${id})`).join('; ')}. Use /dj load demo to review the two-deck set.`;
+            } else if (action) {
+                if (viewMode !== 'djmixer') {
+                    setViewMode('djmixer');
+                    reply = 'DJ opened. Repeat your command here to use these decks.';
+                } else reply = djActions.current?.run(action) ?? 'DJ is opening. Try again.';
             } else {
                 try {
                     if (json.length > 4096) throw new Error('Plan too large');
-                    const input: unknown = JSON.parse(json);
+                    const input: unknown = /^(?:load|prepare) (?:demo|a\/b)$/i.test(json) ? DEFAULT_DJ_SET : JSON.parse(json);
                     const plan = input && typeof input === 'object' && !Array.isArray(input) ? { version: 1, ...input } : input;
                     const validated = buildStudioDjSetPlan(plan);
                     if (validated.ok) {
@@ -359,7 +368,7 @@ export default function SonicInterface() {
             return;
         }
         return sendMusicCommand(text);
-    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer]);
+    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isCompactViewport, setIsCompactViewport] = useState(false);
     const lastLiveCodeRef = useRef<string | null>(null);
@@ -1378,6 +1387,7 @@ export default function SonicInterface() {
 
                         <div className={`min-h-[620px] overflow-y-auto overflow-x-hidden lg:h-full lg:min-h-0 ${viewMode === 'djmixer' ? '' : 'hidden'}`}>
                             <DJMixerView bpm={bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal} djSetProposal={djSetProposal}
+                                actionsRef={djActions} onDjNotice={djNotice}
                                 onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)} />
                         </div>
 
@@ -1395,7 +1405,7 @@ export default function SonicInterface() {
                         )}
 
                         <div className={`min-h-[620px] overflow-hidden lg:h-full lg:min-h-0 ${viewMode === 'voice' ? '' : 'hidden'}`}>
-                            <VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects}
+                            <VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects} preparedAmbience={voice.ambience}
                                 onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect} textSuggestion={voiceTextSuggestion}
                                 presetDrafts={<VoicePresetDraftPanel {...voice.controls} />} />
                         </div>

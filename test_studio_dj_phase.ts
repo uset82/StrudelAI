@@ -125,3 +125,20 @@ test('position tracks detune as well as source playbackRate without jumping on u
     clock.currentTime = 13;
     near(deck.getCurrentTimeSec(), 4);
 });
+
+test('prepared source and fade can share one future clock instant; Stop disarms the source', () => {
+    const { deck, clock, sources, ended } = fixture();
+    deck.pause();
+    assert.equal(deck.playAt(clock.currentTime, 2), false);
+    assert.equal(deck.playAt(15, 3), true);
+    assert.deepEqual(sources[1].starts, [[15, 3]]);
+    assert.equal(deck.playAt(15, 3), false);
+    deck.play();
+    assert.equal(sources.length, 2, 'synchronizing UI state does not create a second source');
+    near(deck.getCurrentTimeSec(), 3);
+    deck.stop();
+    assert.equal(sources[1].disconnected, true);
+    clock.currentTime = 20;
+    assert.equal(deck.isPlaying(), false);
+    assert.equal(ended(), 0);
+});

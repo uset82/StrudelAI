@@ -55,6 +55,20 @@ test('reports beat-aligned tracks whose four-beat bar phases differ', () => {
     assert.equal(result.plan.followerBarAligned, false);
 });
 
+test('prepared cue enters on the next eight-bar phrase; only the leader advances before it', () => {
+    const follower = { ...follow, playing: false, positionSec: 0, durationSec: 17 };
+    const result = planDjTransition(intent, { ...state, follower, preparedCueSec: follow.downbeatSec });
+    assert(result.ok);
+    assert.equal(result.plan.leaderBar, 9);
+    near(result.plan.when, now + 15.5);
+    near(result.plan.duration, 16);
+    assert.equal(result.plan.followerBarAligned, true);
+    for (const cue of [NaN, -1, 17, 0.95]) {
+        assert.equal(planDjTransition(intent, { ...state, follower, preparedCueSec: cue }).ok, false);
+    }
+    assert.equal(planDjTransition(intent, { ...state, preparedCueSec: 0.75 }).ok, false);
+});
+
 test('refuses unknown grids, inactive decks, loops, mismatches and insufficient remaining audio', () => {
     const options: [Parameters<typeof planDjTransition>[1], string][] = [
         [{ ...state, follower: { ...follow, playing: false } }, 'not_playing'],

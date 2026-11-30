@@ -1169,8 +1169,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         });
     }, [createBaseState, discardVariation, ensureAudioReady, isAudioReady, normalizeLocalPattern]);
 
-    const logLocalExchange = useCallback((prompt: string, reply: string) => {
-        setMessages((previous) => [...previous, `You: ${prompt}`, `Aether: ${reply}`]);
+    const logLocalExchange = useCallback((prompt: string | null, reply: string) => {
+        setMessages((previous) => [...previous, ...(prompt === null ? [] : [`You: ${prompt}`]), `Aether: ${reply}`]);
     }, []);
 
     return {

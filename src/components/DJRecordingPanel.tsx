@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getDjRecordingBlocker, startDjMixRecording, type DjMixExport, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
+import { startDjProjectJournal, type DjProjectExport, type DjProjectState } from '@/lib/dj/projectExport';
 
 const MAX_RECORDING_SECONDS = 120;
 const controls = 'rounded-md border border-white/15 px-3 py-1.5 text-xs text-slate-100 hover:border-cyan-300/60 disabled:opacity-40';
@@ -14,6 +15,8 @@ interface Props extends MixState {
     mediaBusy: boolean;
     getSource: () => Promise<AudioNode>;
     lockDeckSources: (locked: boolean) => void;
+    projectState: DjProjectState;
+    getPositions: (audioTime: number) => Record<DeckId, number>;
 }
 
 function download(blob: Blob, name: string) {
@@ -25,11 +28,13 @@ function download(blob: Blob, name: string) {
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader }: Props) {
+export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
     const [authorizedSources, setAuthorizedSources] = useState<string | null>(null);
     const [status, setStatus] = useState<'idle' | 'arming' | 'recording' | 'stopping'>('idle');
     const [notice, setNotice] = useState('');
-    const [completed, setCompleted] = useState<DjMixExport | null>(null);
+    const [completed, setCompleted] = useState<(DjMixExport & { project: DjProjectExport }) | null>(null);
+    const currentProject = useRef(projectState);
+    const capture = useRef<{ journal: ReturnType<typeof startDjProjectJournal>; clock: BaseAudioContext } | null>(null);
     const pending = useRef<AbortController | null>(null);
     const recorder = useRef<DjMixRecorder | null>(null);
     const previous = useRef<{ a?: boolean; b?: boolean; crossfader?: number; fadeTime: number }>({ fadeTime: -Infinity });
@@ -38,6 +43,12 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
     const allowsLocalExport = authorizedSources === assetIdentities;
     const active = status !== 'idle';
     const blocker = getDjRecordingBlocker(assets, allowsLocalExport);
+
+    useEffect(() => {
+        currentProject.current = projectState;
+        const take = capture.current;
+        if (take) take.journal.observe(projectState, take.clock.currentTime);
+    }, [projectState]);
 
     useEffect(() => () => {
         const request = pending.current;
@@ -82,6 +93,8 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
                 maxSeconds: MAX_RECORDING_SECONDS, signal: request.signal,
             });
             if (request.signal.aborted) { handle.cancel(); return; }
+            const journal = startDjProjectJournal(currentProject.current, source.context.currentTime, getPositions(handle.audioStartTime));
+            capture.current = { journal, clock: source.context };
             setAuthorizedSources(null);
             recorder.current = handle;
             previous.current = { fadeTime: -Infinity };
@@ -89,14 +102,15 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
             setNotice(`Recording the DJ master, including crossfader, EQ and level changes (up to ${Math.floor(handle.maxDurationSeconds)} seconds).`);
             const result = await handle.finished;
             if (pending.current !== request) return;
-            setCompleted(result);
-            setNotice('Mix ready. Download the WAV and the cue sheet separately.');
+            setCompleted({ ...result, project: journal.finish(result.cueSheet, handle.audioStartTime) });
+            setNotice('Mix ready. Download the WAV, cue sheet and editable project separately. Local recordings must be relinked.');
         } catch (error) {
             if (pending.current === request && !request.signal.aborted) {
                 setNotice(error instanceof Error ? error.message : 'The mix could not be recorded.');
             }
         } finally {
             if (pending.current === request) {
+                capture.current = null;
                 pending.current = null;
                 recorder.current = null;
                 lockDeckSources(false);
@@ -114,6 +128,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
     };
 
     const cancel = () => {
+        capture.current = null;
         const request = pending.current;
         pending.current = null;
         request?.abort();
@@ -146,6 +161,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
                     <>
                         <button type="button" className={controls} onClick={() => download(new Blob([completed.wav], { type: 'audio/wav' }), 'strudel-dj-mix.wav')}>Download WAV</button>
                         <button type="button" className={controls} onClick={() => download(new Blob([JSON.stringify(completed.cueSheet, null, 2)], { type: 'application/json' }), 'strudel-dj-cue-sheet.json')}>Download cue sheet</button>
+                        <button type="button" className={controls} onClick={() => download(new Blob([JSON.stringify(completed.project, null, 2)], { type: 'application/json' }), 'strudel-dj-project.json')}>Download project JSON</button>
                     </>
                 )}
             </div>

@@ -205,6 +205,16 @@ export class AudioDeck {
         this.startTimeSec = when;
     }
 
+    /** Arm a stopped file once on the audio clock. pause()/stop() also disarm future starts. */
+    playAt(when: number, offset: number) {
+        if (!this.buffer || this.isPlaying() || !Number.isFinite(when) || when <= this.ctx.currentTime ||
+            !Number.isFinite(offset) || offset < 0 || offset >= this.buffer.duration) return false;
+        this.source = this.startSource(when, offset);
+        this.startTimeSec = when;
+        this.offsetSec = offset;
+        return this.source !== null;
+    }
+
     private startSource(when: number, offset: number) {
         const buf = this.buffer;
         if (!buf) return null;

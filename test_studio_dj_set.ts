@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { buildStudioDjSetPlan, listStudioDjTracks } from './src/lib/studio/djSetPlan';
+import { parseDjLocalAction } from './src/lib/studio/djChat';
 
 const decks = { A: 'dj-demo-extended', B: 'dj-demo-drama' } as const;
 const transition = { from: 'A', bars: 8 } as const;
@@ -56,4 +57,17 @@ test('set planning rejects filenames, URLs, duplicate decks and playback control
         assert.equal(result.project, project);
     }
     assert.ok(!buildStudioDjSetPlan({ ...input, version: 2 }).ok);
+});
+test('the local chat accepts only explicit DJ actions, never performance hidden in a draft', () => {
+    assert.deepEqual(parseDjLocalAction('show grids'), { type: 'grids' });
+    assert.deepEqual(parseDjLocalAction('grid A 0.25'), { type: 'grid', deck: 'A', downbeatSec: 0.25 });
+    assert.deepEqual(parseDjLocalAction('cue B at cue 1'), { type: 'cue', deck: 'B' });
+    assert.deepEqual(parseDjLocalAction('play A'), { type: 'play', deck: 'A' });
+    assert.deepEqual(parseDjLocalAction('preview 8 bars'), { type: 'preview' });
+    assert.deepEqual(parseDjLocalAction('perform next phrase'), { type: 'perform' });
+    assert.deepEqual(parseDjLocalAction('stop'), { type: 'stop' });
+    assert.deepEqual(parseDjLocalAction('export'), { type: 'export' });
+    for (const invalid of ['play A then perform', 'grid X 20', 'play https://example.invalid', '{"action":"play"}']) {
+        assert.equal(parseDjLocalAction(invalid), null);
+    }
 });

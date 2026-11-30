@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildStudioDjSetPlan, type StudioDjSetPlan } from '@/lib/studio/djSetPlan';
+import { DEFAULT_DJ_SET } from '@/lib/studio/djChat';
 
 export type DJSetProposal = { id: string; plan: StudioDjSetPlan };
 type ReviewedSet = Extract<ReturnType<typeof buildStudioDjSetPlan>, { ok: true }>;
 
-const DEFAULT_SET = { version: 1, decks: { A: 'dj-demo-extended', B: 'dj-demo-drama' }, transition: { from: 'A', bars: 8 } } satisfies StudioDjSetPlan;
 const button = 'min-h-8 rounded border border-white/15 px-2.5 py-1 text-xs font-medium text-slate-100 hover:border-amber-300/50 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-45';
 
 function downloadSetPlan(plan: StudioDjSetPlan) {
@@ -105,7 +105,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
                     <h3 id="dj-set-drafts" className="font-semibold text-slate-100">DJ set drafts</h3>
                     <p className="mt-0.5 text-slate-400">Review a two-track plan before replacing the decks. This doesn’t play, record, or export.</p>
                 </div>
-                <button type="button" className={button} disabled={loading} onClick={() => preview(DEFAULT_SET)}>Prepare demo set</button>
+                <button type="button" className={button} disabled={loading} onClick={() => preview(DEFAULT_DJ_SET)}>Prepare demo set</button>
             </div>
             {draft && <div className="flex flex-wrap items-start justify-between gap-3 border-l-2 border-amber-400/60 bg-[#1b202c] p-2">
                 <div className="min-w-[190px] flex-1 space-y-1">

@@ -46,6 +46,8 @@ export type DjMixExport = { wav: ArrayBuffer; cueSheet: DjMixCueSheet };
 type DjMixState = 'recording' | 'stopping' | 'done' | 'cancelled' | 'failed';
 export type DjMixRecorder = {
     readonly state: DjMixState;
+    /** Same clock as transition scheduling; the first captured frame is known at completion. */
+    readonly audioStartTime: number;
     readonly maxDurationSeconds: number;
     readonly finished: Promise<DjMixExport>;
     mark: (event: DjMixCueEvent) => void;
@@ -301,6 +303,7 @@ export async function startDjMixRecording({
 
     return {
         get state() { return state; },
+        get audioStartTime() { return (firstFrame ?? requestedFrame) / sampleRate; },
         maxDurationSeconds: limitFrames / sampleRate,
         finished,
         mark(event) {
