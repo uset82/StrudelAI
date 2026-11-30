@@ -11,6 +11,8 @@ import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 import { mixerPlanSchema, mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
 import { browserSharedSnapshot, browserWireAck, draftDiagnosticAck } from './src/lib/studio/browser-shared-lanes';
+import { isHostedBrowserRangeDraft, stageHostedBrowserRangeDraft } from './src/lib/studio/browser-range-draft';
+import { HOSTED_RANGE_RESULT_MAX, HOSTED_V12_EXAMPLES, type HostedPendingRangeDraft } from './src/lib/studio/hostedLanes';
 
 const project = createStudioProject({
     drums: 's("bd sd")',
@@ -59,6 +61,85 @@ const mixerPlan = mixerPlanSchema.parse({
     version: 1, baseRevision: mixer.revision, operations: [{ type: 'set_tempo', bpm: 126 }],
 });
 const mixerDraft = { requestId: 'mixer-1', plan: mixerPlan };
+
+const rangeNow = 1_800_000_000_000;
+const rangePending = {
+    ...HOSTED_V12_EXAMPLES.rangeRequest, kind: 'range', expiresAt: rangeNow + 1000,
+} satisfies HostedPendingRangeDraft;
+
+function receiveRange(initial = project, pending: HostedPendingRangeDraft = rangePending) {
+    let current = initial;
+    let calls = 0;
+    const ack = stageHostedBrowserRangeDraft(initial, pending, input => {
+        calls++;
+        const reply = dispatchStudioCommand(current, 'code_patch_range', input);
+        if (reply.ok) current = reply.project;
+        return reply;
+    }, rangeNow);
+    return { current, ack, calls };
+}
+
+test('browser recognizes only a complete, strict hosted range delivery', () => {
+    assert.ok(isHostedBrowserRangeDraft(rangePending));
+    for (const bad of [null, HOSTED_V12_EXAMPLES.rangeRequest, { ...rangePending, kind: 'multi_track' },
+        { ...rangePending, start: -1 }, { ...rangePending, source: HOSTED_V12_EXAMPLES.rangeResult }]) {
+        assert.equal(isHostedBrowserRangeDraft(bad), false);
+    }
+});
+
+test('hosted range stays staged until Apply, changes only the last bass note, and undoes in one operation', () => {
+    const initial = createStudioProject({ ...project.tracks, bass: HOSTED_V12_EXAMPLES.rangeTrackSource });
+    const { current, ack, calls } = receiveRange(initial);
+    assert.deepEqual(ack, { requestId: rangePending.requestId, status: 'staged' });
+    assert.equal(calls, 1);
+    assert.deepEqual({ ...current, draft: null }, initial, 'staging cannot change tracks, revision or history');
+    assert.ok(current.draft);
+    assert.equal(current.draft.source, HOSTED_V12_EXAMPLES.rangeResult);
+    const { start, end, expected, replacement } = rangePending;
+    assert.deepEqual(current.draft.range, { start, end, expected, replacement });
+    const applied = dispatchStudioCommand(current, 'code_apply', { draftId: current.draft.id, baseRevision: current.revision });
+    assert.ok(applied.ok);
+    assert.equal(applied.project.revision, initial.revision + 1);
+    assert.equal(applied.project.draft, null);
+    assert.equal(applied.project.undo.length, 1);
+    assert.deepEqual(applied.project.tracks, { ...initial.tracks, bass: HOSTED_V12_EXAMPLES.rangeResult });
+    const undone = dispatchStudioCommand(applied.project, 'code_undo', { baseRevision: applied.project.revision });
+    assert.ok(undone.ok);
+    assert.equal(undone.project.revision, applied.project.revision + 1);
+    assert.equal(undone.project.undo.length, 0);
+    assert.deepEqual(undone.project.tracks, initial.tracks);
+});
+
+test('range delivery rechecks the live browser text even at the same revision; rejected edits leave no draft', () => {
+    const initial = createStudioProject({ ...project.tracks, bass: HOSTED_V12_EXAMPLES.rangeResult });
+    const before = structuredClone(initial);
+    const rejected = receiveRange(initial);
+    assert.equal(rejected.calls, 0, 'a nonmatching range must never reach the staging callback');
+    assert.deepEqual(browserWireAck(rejected.ack, true), { requestId: rangePending.requestId, status: 'rejected', reason: 'range_conflict' });
+    assert.deepEqual(rejected.current, before);
+    for (const pending of [{ ...rangePending, expiresAt: rangeNow }, { ...rangePending, baseRevision: 1 }]) {
+        const unavailable = receiveRange(project, pending);
+        assert.equal(unavailable.ack.status, 'rejected');
+        assert.equal(unavailable.calls, 0);
+        assert.equal(unavailable.current, project);
+    }
+});
+
+test('range rejection preserves an open draft and refuses invalid or oversized spliced tracks', () => {
+    const staged = dispatchStudioCommand(project, 'code_patch', { trackId: 'melody', source: 'note("c4")', baseRevision: project.revision });
+    assert.ok(staged.ok);
+    const occupied = receiveRange(staged.project);
+    assert.equal(occupied.ack.status, 'rejected');
+    assert.equal(occupied.ack.reason, 'draft_pending');
+    assert.equal(occupied.current, staged.project);
+    for (const replacement of ['")(', ' '.repeat(HOSTED_RANGE_RESULT_MAX)]) {
+        const invalid = receiveRange(project, { ...rangePending, replacement });
+        assert.equal(invalid.ack.status, 'rejected');
+        assert.equal(invalid.ack.reason, 'invalid_draft');
+        assert.equal(invalid.current, project);
+        assert.equal(invalid.current.draft, null);
+    }
+});
 
 test('browser start and sync expose exactly the opted-in lanes on either relay', () => {
     const broker = new StudioPairingBroker();
