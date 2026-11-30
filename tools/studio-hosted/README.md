@@ -81,6 +81,37 @@ shared, otherwise the server replies `<lane>_unavailable` (409).
   track. Local envelope checks run in the client; the real server validates each
   plan's internals and each Strudel source.
 
+### Receta: propuesta multipista desde un IDE ya emparejado (v1.2)
+
+Requisitos: sesión ya emparejada con permiso `draft` y el navegador compartiendo el
+proyecto. Sirve para cualquier revisión, no solo la del ejemplo.
+
+1. Lee la revisión actual con `hosted_project_read` y anota `revision`. Es la única
+   base válida para una propuesta nueva.
+2. Abre el ejemplo [multi-track-draft.json](examples/multi-track-draft.json) y copia
+   sus `edits` (batería y bajo). **No** copies su `baseRevision` ni su `requestId`:
+   son ficticios.
+3. Crea un `requestId` nuevo y propone con `hosted_multi_draft_propose`:
+
+   ```json
+   {'baseRevision': <revision leida>, 'requestId': '<requestId nuevo>', 'edits': [ ...edits del ejemplo... ]}
+   ```
+
+4. Consulta el recibo con `hosted_request_status` para ese `requestId`.
+
+Interpretación:
+
+- `staged` significa que el navegador recibió la propuesta para revisión humana.
+  **No** la aplica y **no** reproduce audio: el Apply es un gesto del músico en el
+  navegador.
+- `revision_conflict` (409) significa que la base quedó vieja. Vuelve al paso 1,
+  revisa si la intención sigue teniendo sentido con la revisión nueva y usa un
+  `requestId` **nuevo**. No rebases ni reintentes automáticamente el anterior.
+- Un `requestId` solo se repite para reintentar exactamente el mismo contenido; si
+  cambia la propuesta, usa uno nuevo.
+- `pending` es solo cola; `staged` no es aplicado. Verifica la aplicación releyendo
+  la revisión y las pistas, nunca con un estado inventado.
+
 ### Application detection (no applied status exists)
 
 `staged` is NOT applied. The client answers "was MY draft applied?" with
