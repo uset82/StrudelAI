@@ -33,9 +33,10 @@ function serverEntry(label) {
         : readExample('cursor-mcp.json').mcpServers?.['strudel-studio-hosted'];
 }
 
-// The Cursor recipe ships an absolute sample path (author checkout + the known tail).
-const CURSOR_SAMPLE_SCRIPT = serverEntry('cursor').args.find((arg) => arg.endsWith('mcp-server.mjs'));
-const CURSOR_SAMPLE_ROOT = CURSOR_SAMPLE_SCRIPT.replaceAll('\\', '/').slice(0, -SCRIPT_TAIL.length);
+// Contract constant: the sample checkout root written in examples/cursor-mcp.json. It is
+// deliberately NOT derived from the input path: a wrong prefix inserted before tools/
+// would otherwise become part of the "known" root and be hidden by the swap.
+const CURSOR_SAMPLE_ROOT = 'D:/Proyectos/StrudelAI-main/StrudelAI-main';
 
 // Expand/adjust only the checkout-dependent prefix; never rewrite the rest of the path.
 function resolveScriptPath(label, writtenPath, repoRoot = REPO_ROOT) {
@@ -44,8 +45,7 @@ function resolveScriptPath(label, writtenPath, repoRoot = REPO_ROOT) {
         assert.ok(normalized.includes('${workspaceFolder}'), 'vscode: the recipe must use ${workspaceFolder}');
         return normalized.replace('${workspaceFolder}', repoRoot.replaceAll('\\', '/'));
     }
-    assert.ok(CURSOR_SAMPLE_ROOT.length > 0, 'cursor: the recipe must ship a readable sample path');
-    if (normalized.startsWith(`${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`)) {
+    if (normalized === `${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`) {
         return path.join(repoRoot, ...SCRIPT_TAIL.slice(1).split('/'));
     }
     // Not the known Cursor recipe path: leave it as written (absolute or relative to the
@@ -131,6 +131,21 @@ test('cursor-mcp.json launches a tokenless working MCP session against the simul
         assert.equal(entry.env, undefined, 'the example ships without secrets');
         await runRecipe(mock, 'cursor', entry);
     });
+});
+
+test('the Cursor sample root is a contract constant and is never inferred from the input', () => {
+    const sample = serverEntry('cursor').args[0];
+    assert.equal(sample.replaceAll('\\', '/'), `${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`, 'the constant must match the distributed recipe');
+
+    const wrongPrefix = sample.replace(/([\\/])tools([\\/])studio-hosted/, `$1${WRONG_FOLDER}$2tools$2studio-hosted`);
+    assert.equal(
+        resolveScriptPath('cursor', wrongPrefix),
+        wrongPrefix,
+        'a prefix inserted before tools/ must stay in the path, not become part of the sample root',
+    );
+
+    const otherRoot = 'C:/otro/checkout/tools/studio-hosted/mcp-server.mjs';
+    assert.equal(resolveScriptPath('cursor', otherRoot), otherRoot, 'an unknown absolute root is left untouched');
 });
 
 test('a wrong MCP folder or an extra prefix before tools/ is rejected with the right basename', async () => {
