@@ -37,7 +37,191 @@ export const SCOPES = Object.freeze(['read', 'draft', 'perform']);
 
 export const TRANSPORT_ACTIONS = Object.freeze(['start', 'stop']);
 
-export const COMMAND_STATUSES = Object.freeze(['pending', 'scheduled', 'rejected', 'expired']);
+/**
+ * v1.2 command statuses. pending/scheduled/rejected/expired are v1.1; completed and
+ * cancelled exist only for a scheduled `perform_transition`, which the browser ends
+ * with a commandUpdate in a later sync.
+ */
+export const COMMAND_STATUSES = Object.freeze(['pending', 'scheduled', 'rejected', 'expired', 'completed', 'cancelled']);
+
+// ---------------------------------------------------------------------------------------------
+// v1.2 lane parity (mirrors src/lib/studio/hostedLanes.ts; shapes are copied here because
+// the clients are zero-dependency .mjs and must not import the TypeScript server module).
+
+export const LANES = Object.freeze(['arrangement', 'ssnn', 'voice', 'mixer', 'dj']);
+
+/** Path segment under /sessions/{id}/ for each lane's draft route. */
+export const LANE_ROUTES = Object.freeze({
+    arrangement: 'arrange-drafts',
+    ssnn: 'ssnn-drafts',
+    voice: 'voice-drafts',
+    mixer: 'mixer-drafts',
+    dj: 'dj-drafts',
+});
+
+/** Error code (HTTP 409) when the browser is not sharing that lane. */
+export const LANE_UNAVAILABLE_CODES = Object.freeze({
+    arrangement: 'arrangement_unavailable',
+    ssnn: 'ssnn_unavailable',
+    voice: 'voice_unavailable',
+    mixer: 'mixer_unavailable',
+    dj: 'dj_unavailable',
+});
+
+/** Stale-plan checks compare plan.baseRevision with the lane revision; DJ plans name decks instead. */
+export const LANE_HAS_BASE_REVISION = Object.freeze({
+    arrangement: true,
+    ssnn: true,
+    voice: true,
+    mixer: true,
+    dj: false,
+});
+
+export const MULTI_TRACK_ROUTE = 'multi-track-drafts';
+
+export const MULTI_TRACK_MIN = 2;
+
+export const MULTI_TRACK_MAX = TRACK_IDS.length;
+
+export const MAX_DIAGNOSTICS = 10;
+
+export const DIAGNOSTIC_MESSAGE_MAX = 200;
+
+export const DJ_DECKS = Object.freeze(['A', 'B']);
+
+export const DJ_ACTIONS = Object.freeze(['play', 'perform_transition', 'stop']);
+
+/** Reasons a browser may reject a perform command with (v1.2 ack refinement). */
+export const COMMAND_REJECT_REASONS = Object.freeze([
+    'user_action_required',
+    'late',
+    'plan_not_ready',
+    'deck_not_playing',
+    'not_shared',
+]);
+
+/** Reasons a browser may cancel a scheduled perform_transition with. */
+export const COMMAND_CANCEL_REASONS = Object.freeze(['manual_override', 'stopped', 'revoked']);
+
+export const LANE_UNAVAILABLE = Object.freeze(
+    Object.fromEntries(LANES.map((lane) => [LANE_UNAVAILABLE_CODES[lane], lane])),
+);
+
+function isPlainObject(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** GET /project also carries the shared lane snapshots; the DJ one is what hosted_dj_read reads. */
+export function isHostedDjSnapshot(value) {
+    return isPlainObject(value)
+        && Number.isInteger(value.djRevision) && value.djRevision >= 0
+        && isPlainObject(value.decks)
+        && DJ_DECKS.every((deck) => isPlainObject(value.decks[deck])
+            && (value.decks[deck].assetId === null || ['dj-demo-extended', 'dj-demo-drama'].includes(value.decks[deck].assetId))
+            && typeof value.decks[deck].playing === 'boolean')
+        && typeof value.crossfader === 'number' && value.crossfader >= 0 && value.crossfader <= 1
+        && isPlainObject(value.automation)
+        && ['idle', 'scheduled', 'running'].includes(value.automation.state);
+}
+
+/**
+ * Request envelope for POST /sessions/{id}/<lane>-drafts: {requestId, plan}. The plan's
+ * internals are validated by the real server; the clients only enforce its version and
+ * the baseRevision the route compares, so a bad plan still surfaces as invalid_input.
+ */
+export function validateLaneRequest(lane, request) {
+    if (!LANES.includes(lane)) {
+        return { ok: false, code: 'invalid_lane', message: `lane must be one of: ${LANES.join(', ')}.` };
+    }
+    if (!isPlainObject(request)) {
+        return { ok: false, code: 'invalid_request', message: 'Lane request must be an object.' };
+    }
+    const unknownKeys = Object.keys(request).filter((key) => key !== 'requestId' && key !== 'plan');
+    if (unknownKeys.length > 0) {
+        return { ok: false, code: 'invalid_request', message: `Unknown lane request fields: ${unknownKeys.join(', ')}.` };
+    }
+    if (typeof request.requestId !== 'string' || !REQUEST_ID_PATTERN.test(request.requestId)) {
+        return { ok: false, code: 'invalid_request_id', message: 'requestId must match ^[A-Za-z0-9_-]{1,80}$.' };
+    }
+    if (!isPlainObject(request.plan) || request.plan.version !== 1) {
+        return { ok: false, code: 'invalid_plan', message: 'plan must be a version 1 object.' };
+    }
+    if (LANE_HAS_BASE_REVISION[lane] && (!Number.isInteger(request.plan.baseRevision) || request.plan.baseRevision < 0)) {
+        return { ok: false, code: 'invalid_plan', message: 'plan.baseRevision must be a non-negative integer.' };
+    }
+    return { ok: true };
+}
+
+/** Request body for POST /sessions/{id}/multi-track-drafts. */
+export function validateMultiTrackRequest(request) {
+    if (!isPlainObject(request)) {
+        return { ok: false, code: 'invalid_request', message: 'Multi-track request must be an object.' };
+    }
+    const unknownKeys = Object.keys(request).filter((key) => key !== 'requestId' && key !== 'baseRevision' && key !== 'edits');
+    if (unknownKeys.length > 0) {
+        return { ok: false, code: 'invalid_request', message: `Unknown multi-track request fields: ${unknownKeys.join(', ')}.` };
+    }
+    if (typeof request.requestId !== 'string' || !REQUEST_ID_PATTERN.test(request.requestId)) {
+        return { ok: false, code: 'invalid_request_id', message: 'requestId must match ^[A-Za-z0-9_-]{1,80}$.' };
+    }
+    if (!Number.isInteger(request.baseRevision) || request.baseRevision < 0) {
+        return { ok: false, code: 'invalid_base_revision', message: 'baseRevision must be a non-negative integer.' };
+    }
+    if (!Array.isArray(request.edits) || request.edits.length < MULTI_TRACK_MIN || request.edits.length > MULTI_TRACK_MAX) {
+        return { ok: false, code: 'invalid_edits', message: `edits must contain ${MULTI_TRACK_MIN} to ${MULTI_TRACK_MAX} tracks.` };
+    }
+    const seen = new Set();
+    for (const edit of request.edits) {
+        if (!isPlainObject(edit) || Object.keys(edit).some((key) => key !== 'trackId' && key !== 'source')) {
+            return { ok: false, code: 'invalid_edits', message: 'Each edit must be a {trackId, source} object.' };
+        }
+        if (!TRACK_IDS.includes(edit.trackId) || seen.has(edit.trackId)) {
+            return { ok: false, code: 'invalid_edits', message: `Each track must occur exactly once: ${TRACK_IDS.join(', ')}.` };
+        }
+        if (typeof edit.source !== 'string' || edit.source.length > MAX_SOURCE_CHARS) {
+            return { ok: false, code: 'invalid_edits', message: `source must be a string of at most ${MAX_SOURCE_CHARS} characters.` };
+        }
+        seen.add(edit.trackId);
+    }
+    return { ok: true };
+}
+
+/** A validation failure here is local (isError) and mirrors a 400 invalid_input / 422 on the server. */
+export function validateDjCommand(command) {
+    if (!isPlainObject(command) || command.type !== 'dj') {
+        return { ok: false, code: 'invalid_command', message: "command must be {type:'dj', ...}." };
+    }
+    if (!DJ_ACTIONS.includes(command.action)) {
+        return { ok: false, code: 'invalid_dj_action', message: `action must be one of: ${DJ_ACTIONS.join(', ')}.` };
+    }
+    const keys = Object.keys(command);
+    if (command.action === 'play') {
+        if (keys.length !== 3 || !DJ_DECKS.includes(command.deck)) {
+            return { ok: false, code: 'invalid_deck', message: "play takes exactly {type:'dj', action:'play', deck:'A'|'B'}." };
+        }
+    } else if (command.action === 'perform_transition') {
+        if (keys.length !== 3 || typeof command.planRequestId !== 'string' || !REQUEST_ID_PATTERN.test(command.planRequestId)) {
+            return { ok: false, code: 'invalid_plan_request_id', message: "perform_transition takes exactly {type:'dj', action:'perform_transition', planRequestId}." };
+        }
+    } else if (keys.length !== 2) {
+        return { ok: false, code: 'invalid_command', message: "stop takes exactly {type:'dj', action:'stop'}." };
+    }
+    return { ok: true };
+}
+
+/** v1.1 transport commands and v1.2 DJ commands share the same /commands route. */
+export function validateCommand(command) {
+    if (!isPlainObject(command)) {
+        return { ok: false, code: 'invalid_command', message: 'command must be an object.' };
+    }
+    if (command.type === 'transport') {
+        if (Object.keys(command).length !== 2 || !TRANSPORT_ACTIONS.includes(command.action)) {
+            return { ok: false, code: 'invalid_transport_action', message: "command must be {type:'transport', action:'start'|'stop'}." };
+        }
+        return { ok: true };
+    }
+    return validateDjCommand(command);
+}
 
 // Canonical form of a Studio track source for applied-detection comparisons.
 // The browser never stores proposals verbatim: it keeps "expr:" + the source

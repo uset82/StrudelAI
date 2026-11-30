@@ -10,6 +10,53 @@ import { StudioHostedHttpClient } from '../http-client.mjs';
 export const TEST_ORIGIN = 'http://localhost:3000';
 export const FIXTURE = fixtureSnapshot();
 
+// v1.2 shared lanes (shapes copied from HOSTED_V12_EXAMPLES; the simulator validates
+// lane revisions and the DJ snapshot, and stores plans opaquely).
+export const V12_LANES = {
+    arrangement: {
+        revision: 3,
+        totalBars: 8,
+        bpm: 120,
+        timeSignature: { beats: 4, noteValue: 4 },
+        loop: { startBar: 0, endBar: 8, enabled: true },
+        lanes: [],
+        markers: [],
+    },
+    dj: {
+        djRevision: 4,
+        decks: {
+            A: { assetId: 'dj-demo-extended', playing: true, bpm: 120, bpmSource: 'declared' },
+            B: { assetId: 'dj-demo-drama', playing: false, bpm: 130, bpmSource: 'measured' },
+        },
+        crossfader: 0,
+        automation: { state: 'idle', requestId: null },
+    },
+};
+
+export const V12_FIXTURE = { ...FIXTURE, ...V12_LANES };
+
+export const V12_PLANS = {
+    arrangement: {
+        version: 1,
+        baseRevision: 3,
+        command: { type: 'set_loop', startBar: 0, endBar: 4, enabled: true },
+    },
+    mixer: {
+        version: 1,
+        baseRevision: 5,
+        operations: [{ type: 'set_gain', trackId: 'bass', gain: 0.6 }],
+    },
+    dj: {
+        version: 1,
+        decks: { A: 'dj-demo-extended', B: 'dj-demo-drama' },
+        transition: { from: 'A', bars: 8 },
+    },
+    multiEdits: [
+        { trackId: 'bass', source: 'note("c2 g2").s("triangle")' },
+        { trackId: 'drums', source: 's("bd*4")' },
+    ],
+};
+
 export async function withMock(run, options = {}) {
     const mock = await startMockStudioServer(options);
     try {
@@ -20,10 +67,11 @@ export async function withMock(run, options = {}) {
 }
 
 // Acts as the studio browser page: exact Origin header on every owner call.
+// The snapshot may include the v1.2 shared lanes; every read returns a clone.
 export function makeBrowser(mock, { origin = TEST_ORIGIN, snapshot = FIXTURE } = {}) {
     let sessionId = null;
     let ownerToken = null;
-    let current = { revision: snapshot.revision, tracks: { ...snapshot.tracks } };
+    let current = structuredClone(snapshot);
     const call = async (path, body) => {
         const response = await fetch(`${mock.url}${API_PREFIX}${path}`, {
             method: 'POST',
@@ -44,7 +92,7 @@ export function makeBrowser(mock, { origin = TEST_ORIGIN, snapshot = FIXTURE } =
             return ownerToken;
         },
         get snapshot() {
-            return { revision: current.revision, tracks: { ...current.tracks } };
+            return structuredClone(current);
         },
         async start({ scopes = ['read', 'draft'] } = {}) {
             const reply = await call('/pair/start', { scopes, snapshot: current });
@@ -54,15 +102,20 @@ export function makeBrowser(mock, { origin = TEST_ORIGIN, snapshot = FIXTURE } =
             }
             return reply;
         },
-        async sync({ ack, commandAck } = {}) {
+        async sync({ ack, commandAck, commandUpdate } = {}) {
             return call(`/owner/${sessionId}/sync`, {
                 snapshot: current,
                 ...(ack ? { ack } : {}),
                 ...(commandAck ? { commandAck } : {}),
+                ...(commandUpdate ? { commandUpdate } : {}),
             });
         },
         async publish(trackUpdates, revision) {
-            current = { revision, tracks: { ...current.tracks, ...trackUpdates } };
+            current = { ...current, revision, tracks: { ...current.tracks, ...trackUpdates } };
+            return call(`/owner/${sessionId}/sync`, { snapshot: current });
+        },
+        async publishSnapshot(next) {
+            current = structuredClone(next);
             return call(`/owner/${sessionId}/sync`, { snapshot: current });
         },
         async revoke() {

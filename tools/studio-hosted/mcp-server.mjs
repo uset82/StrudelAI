@@ -15,7 +15,15 @@ import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { StudioHostedError, StudioHostedHttpClient } from './http-client.mjs';
-import { MAX_SOURCE_CHARS, TRACK_IDS } from './contract.mjs';
+import {
+    DJ_ACTIONS,
+    DJ_DECKS,
+    LANES,
+    MAX_SOURCE_CHARS,
+    MULTI_TRACK_MAX,
+    MULTI_TRACK_MIN,
+    TRACK_IDS,
+} from './contract.mjs';
 
 const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.2.0' };
 const INSTRUCTIONS =
@@ -24,7 +32,9 @@ const INSTRUCTIONS =
     'hosted_request_status derives applied from the proposals recorded by THIS session plus the published revision and track: ' +
     'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
     'false when it clearly did not happen; null for requestIds this session never proposed. pending and staged never mean applied on their own. ' +
-    'hosted_transport requires explicit perform permission and unlocked browser audio.';
+    'hosted_transport requires explicit perform permission and unlocked browser audio. ' +
+    'hosted_lane_propose stages arrangement/ssnn/voice/mixer/dj plans for browser review; hosted_dj_read shows the shared DJ; ' +
+    'hosted_dj_perform queues DJ play/transition/stop; hosted_multi_draft_propose stages two to five track replacements as one batch.';
 
 const INPUT_SCHEMAS = {
     hosted_pair_redeem: {
@@ -67,6 +77,52 @@ const INPUT_SCHEMAS = {
         type: 'object',
         properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
         required: ['requestId'],
+        additionalProperties: false,
+    },
+    hosted_lane_propose: {
+        type: 'object',
+        properties: {
+            lane: { type: 'string', enum: [...LANES], description: 'Shared lane to stage a versioned plan for.' },
+            plan: { type: 'object', description: 'Versioned lane plan (plan.version must be 1); shapes per lane are in HOSTED_V12_EXAMPLES.' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Identical retries replay the receipt; different content fails with request_conflict. Generated when omitted.' },
+        },
+        required: ['lane', 'plan'],
+        additionalProperties: false,
+    },
+    hosted_dj_read: { type: 'object', properties: {}, additionalProperties: false },
+    hosted_dj_perform: {
+        type: 'object',
+        properties: {
+            action: { type: 'string', enum: [...DJ_ACTIONS], description: 'DJ action to queue for the paired browser.' },
+            deck: { type: 'string', enum: [...DJ_DECKS], description: "Deck for action 'play'." },
+            planRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: "Approved DJ plan requestId for action 'perform_transition'." },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Generated when omitted.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+    },
+    hosted_multi_draft_propose: {
+        type: 'object',
+        properties: {
+            baseRevision: { type: 'integer', minimum: 0, description: 'Tracks revision the batch was written against. A stale value fails with revision_conflict.' },
+            edits: {
+                type: 'array',
+                minItems: MULTI_TRACK_MIN,
+                maxItems: MULTI_TRACK_MAX,
+                items: {
+                    type: 'object',
+                    properties: {
+                        trackId: { type: 'string', enum: [...TRACK_IDS] },
+                        source: { type: 'string', maxLength: MAX_SOURCE_CHARS, description: 'Strudel source for the whole track.' },
+                    },
+                    required: ['trackId', 'source'],
+                    additionalProperties: false,
+                },
+                description: 'Two to five distinct whole-track replacements.',
+            },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Generated when omitted.' },
+        },
+        required: ['baseRevision', 'edits'],
         additionalProperties: false,
     },
 };
@@ -122,6 +178,36 @@ const TOOLS = [
             'scheduled means the browser accepted it; rejected and expired never run.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
+    {
+        name: 'hosted_lane_propose',
+        title: 'Propose a shared-lane plan',
+        description: 'Stage a versioned plan for one shared lane (arrangement, ssnn, voice, mixer or dj) for browser review. ' +
+            'Never applies or plays it, and never starts audio. The browser must share that lane or the reply is the lane_unavailable code. ' +
+            'A stale plan.baseRevision fails with revision_conflict; only one request may be pending per session.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_dj_read',
+        title: 'Read the shared DJ state',
+        description: 'Read the paired project DJ snapshot: djRevision, decks A/B (assetId, playing, bpm, bpmSource), crossfader and automation. ' +
+            'Read-only. Fails with dj_not_shared until the musician shares the DJ lane.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_dj_perform',
+        title: 'Queue a DJ transport command',
+        description: 'Queue a short-lived DJ command: play deck A/B, perform the approved transition (planRequestId), or stop. ' +
+            'Requires perform scope and unlocked browser audio; the browser executes only accepted commands and reports completed or cancelled later.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_multi_draft_propose',
+        title: 'Propose a multi-track draft',
+        description: 'Stage two to five distinct whole-track replacements at one baseRevision for review. ' +
+            'The browser applies them as one revision and undoes them as one batch; a rejection names the failing track in diagnostics. ' +
+            'Never applies or plays automatically.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ];
 
 function toolPayload(error) {
@@ -173,6 +259,23 @@ async function main() {
             requestId: args?.requestId ?? randomUUID(),
         }),
         hosted_command_status: (args) => client.getCommandStatus(args?.requestId),
+        hosted_lane_propose: (args) => client.proposeLane({
+            lane: args?.lane,
+            plan: args?.plan,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_dj_read: () => client.getDj(),
+        hosted_dj_perform: (args) => client.performDj({
+            action: args?.action,
+            deck: args?.deck,
+            planRequestId: args?.planRequestId,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_multi_draft_propose: (args) => client.proposeMultiDraft({
+            requestId: args?.requestId ?? randomUUID(),
+            baseRevision: args?.baseRevision,
+            edits: args?.edits,
+        }),
     };
 
     const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

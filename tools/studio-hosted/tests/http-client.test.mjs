@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { FIXTURE, makeBrowser, pairIde, withMock } from './helpers.mjs';
+import { FIXTURE, V12_FIXTURE, V12_LANES, V12_PLANS, makeBrowser, pairIde, withMock } from './helpers.mjs';
 import { StudioHostedHttpClient, StudioHostedError } from '../http-client.mjs';
 
 // Reference pair generated with the real validator (fixtures/generate-canonical-pairs.ts):
@@ -40,6 +40,10 @@ test('without pairing every IDE operation fails with not_paired; redeem fixes it
         await assert.rejects(client.isApplied('client-a'), expectCode('not_paired'));
         await assert.rejects(client.requestTransport({ action: 'start', requestId: 'client-cmd-1' }), expectCode('not_paired'));
         await assert.rejects(client.getCommandStatus('client-cmd-1'), expectCode('not_paired'));
+        await assert.rejects(client.proposeLane({ lane: 'arrangement', plan: V12_PLANS.arrangement, requestId: 'client-lane-1' }), expectCode('not_paired'));
+        await assert.rejects(client.getDj(), expectCode('not_paired'));
+        await assert.rejects(client.performDj({ action: 'stop', requestId: 'client-dj-stop' }), expectCode('not_paired'));
+        await assert.rejects(client.proposeMultiDraft({ requestId: 'client-multi-1', baseRevision: 3, edits: V12_PLANS.multiEdits }), expectCode('not_paired'));
 
         const pairing = await client.redeem(started.body.result.code);
         assert.deepEqual(pairing, { sessionId: pairing.sessionId, scopes: ['read', 'draft'], expiresAt: pairing.expiresAt });
@@ -258,6 +262,98 @@ test('transport validation happens locally before any network call', async () =>
     await assert.rejects(client.requestTransport({ requestId: 'client-cmd-1' }), expectCode('invalid_transport_action'));
     await assert.rejects(client.requestTransport({ action: 'start' }), expectCode('invalid_request_id'));
     await assert.rejects(client.getCommandStatus('bad id!'), expectCode('invalid_request_id'));
+});
+
+test('v1.2 envelope validation happens locally before any network call', async () => {
+    const client = new StudioHostedHttpClient({ baseUrl: 'http://127.0.0.1:1', session: 'x', token: 'y', timeoutMs: 1_000 });
+    await assert.rejects(client.proposeLane({ lane: 'guitar', plan: V12_PLANS.arrangement, requestId: 'lane-1' }), expectCode('invalid_lane'));
+    await assert.rejects(client.proposeLane({ lane: 'arrangement', plan: { version: 1 }, requestId: 'lane-1' }), expectCode('invalid_plan'));
+    await assert.rejects(client.proposeLane({ lane: 'arrangement', plan: V12_PLANS.arrangement }), expectCode('invalid_request_id'));
+    await assert.rejects(client.performDj({ action: 'play', requestId: 'dj-1' }), expectCode('invalid_deck'));
+    await assert.rejects(client.performDj({ action: 'perform_transition', requestId: 'dj-1' }), expectCode('invalid_plan_request_id'));
+    await assert.rejects(client.performDj({ action: 'seek', deck: 'A', requestId: 'dj-1' }), expectCode('invalid_dj_action'));
+    await assert.rejects(client.performDj({ action: 'stop' }), expectCode('invalid_request_id'));
+    await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [V12_PLANS.multiEdits[0]] }), expectCode('invalid_edits'));
+    await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [V12_PLANS.multiEdits[0], V12_PLANS.multiEdits[0]] }), expectCode('invalid_edits'));
+    await assert.rejects(client.proposeMultiDraft({ requestId: 'multi-1', baseRevision: 3, edits: [...V12_PLANS.multiEdits, ...V12_PLANS.multiEdits, ...V12_PLANS.multiEdits] }), expectCode('invalid_edits'));
+});
+
+test('v1.2: shared lane drafts, shared DJ and multi-track drafts', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const { client } = await pairIde(mock, browser, { scopes: ['read', 'draft', 'perform'] });
+
+        const dj = await client.getDj();
+        assert.equal(dj.djRevision, 4);
+        assert.equal(dj.decks.A.assetId, 'dj-demo-extended');
+
+        const lane = await client.proposeLane({ lane: 'arrangement', plan: V12_PLANS.arrangement, requestId: 'client-lane-1' });
+        assert.equal(lane.status, 'pending');
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.pending.kind, 'arrangement');
+        assert.equal(delivered.body.result.pending.requestId, 'client-lane-1');
+        await browser.sync({ ack: { requestId: 'client-lane-1', status: 'staged' } });
+        assert.equal((await client.getRequest('client-lane-1')).status, 'staged');
+
+        await assert.rejects(
+            client.proposeLane({ lane: 'mixer', plan: V12_PLANS.mixer, requestId: 'client-lane-2' }),
+            expectCode('mixer_unavailable'),
+            'a lane the browser does not share is unavailable',
+        );
+        await browser.publishSnapshot({
+            ...browser.snapshot,
+            arrangement: { ...V12_LANES.arrangement, revision: 4 },
+        });
+        await assert.rejects(
+            client.proposeLane({ lane: 'arrangement', plan: V12_PLANS.arrangement, requestId: 'client-lane-3' }),
+            expectCode('revision_conflict'),
+            'the stale plan.baseRevision is rejected after the lane revision moved',
+        );
+
+        const multi = await client.proposeMultiDraft({ requestId: 'client-multi-1', baseRevision: browser.snapshot.revision, edits: V12_PLANS.multiEdits });
+        assert.equal(multi.status, 'pending');
+        const deliveredMulti = await browser.sync();
+        assert.equal(deliveredMulti.body.result.pending.kind, 'multi_track');
+        assert.deepEqual(deliveredMulti.body.result.pending.edits, V12_PLANS.multiEdits);
+        await browser.sync({ ack: { requestId: 'client-multi-1', status: 'staged' } });
+        assert.equal((await client.getRequest('client-multi-1')).status, 'staged');
+    });
+});
+
+test('v1.2: DJ perform commands reach scheduled, completed and cancelled', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const { client } = await pairIde(mock, browser, { scopes: ['read', 'draft', 'perform'] });
+
+        const play = await client.performDj({ action: 'play', deck: 'A', requestId: 'client-dj-play' });
+        assert.equal(play.status, 'pending');
+        const delivered = await browser.sync();
+        assert.deepEqual(delivered.body.result.command.command, { type: 'dj', action: 'play', deck: 'A' });
+        await browser.sync({ commandAck: { requestId: 'client-dj-play', status: 'scheduled' } });
+        assert.equal((await client.getCommandStatus('client-dj-play')).status, 'scheduled');
+
+        await client.proposeLane({ lane: 'dj', plan: V12_PLANS.dj, requestId: 'client-dj-plan' });
+        await browser.sync();
+        await browser.sync({ ack: { requestId: 'client-dj-plan', status: 'staged' } });
+        await client.performDj({ action: 'perform_transition', planRequestId: 'client-dj-plan', requestId: 'client-dj-fade' });
+        await browser.sync();
+        await browser.sync({ commandAck: { requestId: 'client-dj-fade', status: 'scheduled' } });
+        await browser.sync({ commandUpdate: { requestId: 'client-dj-fade', status: 'completed' } });
+        assert.equal((await client.getCommandStatus('client-dj-fade')).status, 'completed');
+
+        const stop = await client.performDj({ action: 'stop', requestId: 'client-dj-stop' });
+        assert.equal(stop.status, 'pending');
+        await browser.sync();
+        await browser.sync({ commandAck: { requestId: 'client-dj-stop', status: 'scheduled' } });
+        assert.equal((await client.getCommandStatus('client-dj-stop')).status, 'scheduled');
+    });
+});
+
+test('getDj fails with dj_not_shared while the browser does not share the DJ lane', async () => {
+    await withMock(async (mock) => {
+        const { client } = await pairIde(mock, makeBrowser(mock));
+        await assert.rejects(client.getDj(), expectCode('dj_not_shared'));
+    });
 });
 
 test('after revocation every operation is unauthorized', async () => {
