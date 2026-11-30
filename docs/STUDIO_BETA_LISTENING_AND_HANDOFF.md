@@ -32,6 +32,8 @@ Anota navegador, sistema, tipo de salida y tres resultados: **pitido solo en aur
 
 ## Probar IDE → borrador → navegador → deshacer
 
+**C1, edición multipista local:** con un Studio de desarrollo ya abierto en bucle local, ejecutar `node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000 --multi-patch`. En Chromium fresco, el chat preparó bajo y batería sin cambiar las pistas ni la revisión; Apply incrementó la revisión una vez y Undo restauró las cinco pistas en un solo paso. La CLI también preparó un lote en el snapshot exportado y Code lo importó para revisión sin iniciar el transporte. La prueba de MCP usa un cliente local por stdio, no un IDE real ni el relé alojado.
+
 Usa una sesión desechable con cinco pistas de prueba. No ejecutes esto sobre una sesión musical activa. La prueba conjunta vive en `tools/test-studio-joined-bass.ts`, con pruebas en `test_studio_joined_bass.ts`:
 
 ```sh

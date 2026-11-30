@@ -1,12 +1,47 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createStudioProject, dispatchStudioCommand, reconcileStudioTracks, STUDIO_CAPABILITIES, STUDIO_TOOLS } from './src/lib/studio/commands';
+import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_CAPABILITIES, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { parseStudioChat, proposeLastBassBar } from './src/lib/studio/chatDraft';
 import { parseDjChatProposal } from './src/lib/studio/djChat';
 import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
 import { createStudioLiveClient } from './tools/studio-live-client';
 
 const fixture = { bass: 'expr:note(m("e1 e1 ~ g1 a1 ~ g1 ~")).s("aether_rock_bass").n("1 0 0 1").gain(0.52)', drums: 'expr:s("bd ~ sd ~")', melody: 'expr:note("e4")', voice: '', fx: '' };
+
+test('one multi-track draft validates all roles, applies once, and undoes/redoes once', () => {
+    const p = createStudioProject(fixture);
+    const edits = [{ trackId: 'bass', source: 'note("d2")' }, { trackId: 'drums', source: 's("hh*4")' }];
+    const input = { baseRevision: 0, requestId: 'batch', edits };
+    for (const bad of [[edits[0], edits[0]], [edits[0]], [edits[0], { trackId: 'fx', source: 's("sd").unknown()' }]]) {
+        const invalid = dispatchStudioCommand(p, 'code_patch_multi', { ...input, edits: bad });
+        assert.equal(invalid.ok, false); assert.equal(invalid.project, p);
+    }
+    const staged = dispatchStudioCommand(p, 'code_patch_multi', input);
+    assert.ok(staged.ok && staged.project.multiDraft);
+    assert.equal(staged.project.tracks, p.tracks);
+    assert.equal(staged.project.revision, 0);
+    assert.deepEqual(dispatchStudioCommand(staged.project, 'code_patch_multi', input).project, staged.project);
+    assert.equal(dispatchStudioCommand(staged.project, 'code_patch', { ...edits[0], baseRevision: 0 }).ok, false);
+    const apply = { baseRevision: 0, draftId: staged.project.multiDraft.id, requestId: 'apply-batch' };
+    const applied = dispatchStudioCommand(parseStudioProject(staged.project), 'code_apply', apply);
+    assert.ok(applied.ok);
+    assert.equal(applied.project.revision, 1); assert.equal(applied.project.undo.length, 1);
+    assert.deepEqual(applied.project.tracks, { ...p.tracks, bass: 'expr:note(m("d2"))', drums: 'expr:s("hh*4")' });
+    assert.deepEqual(dispatchStudioCommand(applied.project, 'code_apply', apply).project, applied.project);
+    const undo = dispatchStudioCommand(parseStudioProject(applied.project), 'code_undo', { baseRevision: 1 });
+    assert.ok(undo.ok); assert.deepEqual(undo.project.tracks, p.tracks);
+    assert.equal(undo.project.revision, 2);
+    const redo = dispatchStudioCommand(undo.project, 'code_redo', { baseRevision: 2 });
+    assert.ok(redo.ok); assert.deepEqual(redo.project.tracks, applied.project.tracks);
+    assert.equal(reconcileStudioTracks(applied.project, { ...applied.project.tracks, bass: 'silence' }).undo.length, 0);
+    assert.equal(reconcileStudioTracks(applied.project, { ...applied.project.tracks, fx: 'silence' }).undo.length, 1);
+    const stale = reconcileStudioTracks(staged.project, { ...p.tracks, fx: 'silence' });
+    assert.equal(dispatchStudioCommand(stale, 'code_apply', { ...apply, baseRevision: 1 }).ok, false);
+    const discard = dispatchStudioCommand(stale, 'code_discard', { draftId: apply.draftId });
+    assert.ok(discard.ok); assert.equal(discard.project.tracks, stale.tracks); assert.equal(discard.project.multiDraft, null);
+    const tampered = parseStudioProject({ ...staged.project, multiDraft: { ...staged.project.multiDraft, edits: [edits[0], { trackId: 'drums', source: 'unknown()' }] } });
+    assert.equal(dispatchStudioCommand(tampered, 'code_apply', apply).project, tampered);
+});
 
 test('DJ chat recognizes a proposal but does not intercept regular Strudel prompts', () => {
     assert.deepEqual(parseDjChatProposal('plan an eight-bar transition from Deck A to Deck B'), { from: 'A', bars: 8 });
@@ -22,7 +57,7 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
         hub: [['status', 'mixer', 'transport', 'metering'], ['audio_unlock', 'mixer_apply'], ['external_view', 'hosted_mixer']],
-        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios'], ['browser_review', 'audition', 'provider_explanation'], ['selection_patch', 'hosted_diagnostics']],
+        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch'], ['browser_review', 'audition', 'provider_explanation'], ['range_patch', 'hosted_diagnostics']],
         arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer'], ['apply', 'audition'], ['structure', 'hosted']],
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
         ssnn: [['factory', 'settings', 'engine_settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'hosted']],
