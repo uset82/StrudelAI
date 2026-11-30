@@ -310,7 +310,7 @@ async function runCli(): Promise<void> {
                 `Hosted Studio pairing server listening on ${running.url}${running.prefix}`,
                 `  allowed origins: ${running.allowedOrigins.join(', ')}`,
                 `  store (${running.temporaryStore ? 'temporary' : 'explicit'}): ${running.storePath}`,
-                '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId} | POST /sessions/{id}/commands | GET /sessions/{id}/commands/{requestId}',
+                '  IDE routes:   POST /mcp | POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId} | POST /sessions/{id}/commands | GET /sessions/{id}/commands/{requestId}',
                 '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke (supports v1.1 perform scope)',
                 '  Press Ctrl+C to stop (local loopback only; Netlify routes remain disabled).',
             ].join('\n') + '\n',

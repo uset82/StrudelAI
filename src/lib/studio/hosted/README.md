@@ -14,6 +14,7 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 
 | Method & Path | Auth / Scope | Behavior |
 | --- | --- | --- |
+| `POST /api/studio/v1/mcp` | `Mcp-Session-Id` (after `initialize`) | Stateless Streamable HTTP MCP endpoint (JSON responses only, no SSE; `GET` → `405`, `DELETE` → `204`). `initialize` creates an unpaired hashed MCP session that expires in `pairTtlMs` (`2 min`). Exposes `hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`, `hosted_draft_propose`, `hosted_request_status`, `hosted_transport`, and `hosted_command_status`. The IDE bearer token never leaves the server, and the MCP session dies on revocation or browser lease expiry. |
 | `POST /api/studio/v1/pair/redeem` | None (single-use `{ code }`) | Atomically consumes the one-time pairing code and issues `{ sessionId, token, scopes, expiresAt }`. Replay or expiry returns `401 invalid_pair_code`. |
 | `GET /api/studio/v1/sessions/{id}/project` | `Bearer <clientToken>`, scope `read` | Returns `{ revision, tracks: { drums, bass, melody, voice, fx } }` where every track value is a plain Strudel string. |
 | `POST /api/studio/v1/sessions/{id}/drafts` | `Bearer <clientToken>`, scope `draft` | Accepts `{ requestId, trackId, baseRevision, source }`. Enqueues `pending` without mutating tracks or playback. Identical retries deduplicate without creating duplicates; differing payload with same `requestId` → `409 request_conflict`; stale `baseRevision` with new `requestId` → `409 revision_conflict`; invalid Strudel → `422 invalid_draft`. |
