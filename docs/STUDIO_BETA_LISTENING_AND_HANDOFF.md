@@ -115,6 +115,8 @@ Ejecuta `npm run build` y después `npm run test:studio-hosted-production`. La p
 
 Esta prueba no ejecuta migraciones ni conecta con Neon o Netlify. `enabled` en discovery indica que el flag está activo, no que el almacén esté listo. La suite `npm run test:studio-hosted-pairing` cubre el almacén con PGlite y el límite por cliente de `650c00f`; falta validarlo con Neon real.
 
+Con el emparejamiento alojado habilitado en producción, la ruta responde `503 storage_unavailable` si falta `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` o si es demasiado corta.
+
 ### Ronda 4: transporte remoto autorizado
 
 En **Code → Connect an IDE**, el permiso **Allow playback control** viene apagado y se vuelve a pedir al crear cada sesión. El músico desbloquea el audio con **Start audio** en Studio; ni emparejar ni recibir un comando desbloquean el motor. Tanto Play/Stop locales como Start/Stop remotos usan el mismo registro del transporte. Un Stop local puede desarmar el transporte aunque el contexto esté suspendido.

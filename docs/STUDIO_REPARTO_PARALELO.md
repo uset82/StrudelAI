@@ -1,4 +1,4 @@
-# Reparto del trabajo: Antigravity, Zocde y Codex
+# Reparto del trabajo: Antigravity, Qoder y Codex
 
 **Base común publicada:** `ccc6294` en `origin/codex/browser-audio-pipeline`. Cada colaborador arranca desde ese commit en **su propio checkout**. No cambies de rama en la carpeta de otro colaborador: la de Codex tiene cambios locales de la beta de audio y notas ajenas sin commit. Este reparto no requiere subirlos primero.
 
@@ -77,4 +77,5 @@ Errores: `401 unauthorized`, `401 invalid_pair_code`, `403 insufficient_scope`, 
 
 - **Codex:** opt-in en el panel, registro común para Play/Stop, acuse antes de programar, historial local, catálogo de cobertura y OpenAPI. Las pruebas del navegador contra el relé simulado están en `test:studio-joined`.
 - **Antigravity:** servidor de `perform` `4ffa414` y límite por cliente `650c00f`, integrados en `bf43f5c`. La [aceptación real en Chromium](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-4-transporte-remoto-autorizado) pasó contra la ruta del mismo origen: Start/Stop, audio bloqueado, revocación en cola, desconexión mayor que el TTL e invariancia de las cinco pistas y la revisión.
-- **Zcode:** matriz de compatibilidad y evidencia del cliente. Las celdas de IDEs reales, Netlify y auriculares físicos siguen sin acreditarse con los arneses locales.
+- **Qoder (relevo de Zcode desde la ronda 4):** mantiene los clientes y su documentación en el mismo checkout, `StrudelAI-hosted-clients`, y la misma rama, `codex/zocde-hosted-clients`. Qoder es responsable de `docs/STUDIO_SWITCHES.md` (variables de entorno y cómo volver atrás).
+- **Entrega de Zcode:** la [matriz de compatibilidad](STUDIO_COMPATIBILITY.md) de `67ce3bc` se integró sin cambios. La [aceptación estricta de la ronda 3](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-3-parte-b-http-y-mcp-estrictos) se verificó después de esa captura. Los IDEs reales, Netlify y los auriculares físicos siguen sin acreditarse con los arneses locales.
