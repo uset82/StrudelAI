@@ -7,6 +7,7 @@ import { buildStudioGardenPatch, gardenPatchInputSchema } from './gardenPlan';
 import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnPresetInputSchema } from './ssnnPlan';
 import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema } from './voicePlan';
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
+import { buildDjDeckEditPlan, djDeckEditInputSchema } from './djDeckEditPlan';
 import { mixerPlanInputSchema, type StudioMixerPlan } from './mixerPlan';
 import { describeDjDownloadCatalog } from '../dj/downloadCatalog';
 import { buildStudioCapabilities } from './capabilities';
@@ -21,17 +22,25 @@ const text = z.string().max(32_768);
 const inputText = z.string().max(4096);
 const diagnostics = z.array(z.object({ line: z.number(), column: z.number(), message: z.string() }));
 const draft = z.object({ id, trackId: track, baseRevision: revision, source: inputText, diagnostics });
+const checkInput = z.strictObject({ trackId: track, source: inputText });
+const editsInput = z.array(checkInput).min(2).max(STUDIO_TRACKS.length).refine(
+    items => new Set(items.map(item => item.trackId)).size === items.length, 'Each track must occur exactly once.');
+const multiDraft = z.strictObject({ id, baseRevision: revision, edits: editsInput });
 const edit = z.object({ trackId: track, before: text, after: text });
-const receipt = z.object({ id, fingerprint: z.string().max(24_600), result: z.record(z.string(), z.unknown()) });
+// Keep old single-edit history readable. A batch is one indivisible undo/redo entry.
+const historyEntry = z.union([edit, z.strictObject({ edits: z.array(edit).min(1).max(STUDIO_TRACKS.length).refine(
+    items => new Set(items.map(item => item.trackId)).size === items.length) })]);
+const receipt = z.object({ id, fingerprint: z.string().max(124_000), result: z.record(z.string(), z.unknown()) });
 const projectSchema = z.strictObject({
     version: z.literal(1),
     revision,
     tracks: z.object({ drums: text, bass: text, melody: text, voice: text, fx: text }),
     draft: draft.nullable(),
-    undo: z.array(edit).max(40),
-    redo: z.array(edit).max(40),
+    multiDraft: multiDraft.nullish(),
+    undo: z.array(historyEntry).max(40),
+    redo: z.array(historyEntry).max(40),
     receipts: z.array(receipt).max(40),
-});
+}).refine(p => !(p.draft && p.multiDraft), 'Review one draft at a time.');
 export type StudioProject = z.infer<typeof projectSchema>;
 export type StudioDraft = NonNullable<StudioProject['draft']>;
 export type StudioDiagnostic = StudioDraft['diagnostics'][number];
@@ -52,21 +61,23 @@ export function parseStudioProject(input: unknown): StudioProject {
 export function reconcileStudioTracks(project: StudioProject, tracks: StudioProject['tracks']): StudioProject {
     const changed = new Set(STUDIO_TRACKS.filter((key) => project.tracks[key] !== tracks[key]));
     if (!changed.size) return project;
+    const unaffected = (item: StudioProject['undo'][number]) => ('edits' in item ? item.edits : [item]).every(e => !changed.has(e.trackId));
     return {
         ...project, tracks, revision: project.revision + 1,
-        undo: project.undo.filter((entry) => !changed.has(entry.trackId)),
-        redo: project.redo.filter((entry) => !changed.has(entry.trackId)),
+        undo: project.undo.filter(unaffected),
+        redo: project.redo.filter(unaffected),
     };
 }
 
-const checkInput = z.strictObject({ trackId: track, source: inputText });
 const writeInput = { baseRevision: revision, requestId: id.optional() };
+const multiPatchInput = z.strictObject({ edits: editsInput, ...writeInput });
 const definitions = [
     ['studio_status', 'Read the local project status', 'hub', false, z.strictObject({})],
     ['mixer_plan_edit', 'Plan bounded tempo, scale, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
     ['code_read', 'Read a single Strudel track document', 'code', false, z.strictObject({ trackId: track })],
     ['code_check', 'Validate a track draft without changing project or playback', 'code', false, checkInput],
     ['code_patch', 'Stage replacement text as a track draft', 'code', true, checkInput.extend(writeInput)],
+    ['code_patch_multi', 'Stage two to five distinct track replacements at one base revision for atomic review, apply and undo', 'code', true, multiPatchInput],
     ['code_apply', 'Apply a validated draft to its track, without starting playback', 'code', true, z.strictObject({ draftId: id, ...writeInput })],
     ['code_discard', 'Discard the current draft without changing tracks', 'code', true, z.strictObject({ draftId: id })],
     ['code_undo', 'Undo the last applied track edit', 'code', true, z.strictObject(writeInput)],
@@ -82,6 +93,7 @@ const definitions = [
     ['dj_list_demo_tracks', 'List curated bundled DJ recordings and their license metadata', 'dj', false, z.strictObject({})],
     ['dj_list_downloads', 'List reviewed artist download pages and licenses; cannot download, load, or play music', 'dj', false, z.strictObject({})],
     ['dj_plan_set', 'Plan a two-track set with bundled recordings for browser review; cannot load, schedule, or play', 'dj', false, djSetInputSchema],
+    ['dj_plan_deck_edits', 'Propose grid and hotcue edits for local browser review; cannot change a deck or start audio', 'dj', false, djDeckEditInputSchema],
     ['dj_plan_transition', 'Plan a DJ crossfade for browser review; cannot schedule or perform it', 'dj', false, studioDjTransitionInput],
 ] as const;
 
@@ -111,6 +123,10 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
         const built = buildStudioDjSetPlan({ ...input, version: 1 });
         if (!built.ok) return fail('invalid_dj_set', built.message);
         return { project, ok: true, result: { plan: built.plan, tracks: built.tracks, browserApprovalRequired: true } };
+    }
+    if (toolId === 'dj_plan_deck_edits') {
+        const built = buildDjDeckEditPlan({ ...input, version: 1 });
+        return built.ok ? { project, ok: true, result: { plan: built.plan, browserApprovalRequired: true } } : fail('invalid_dj_deck_edits', built.message);
     }
     if (toolId === 'voice_list_presets') return { project, ok: true, result: { presets: listStudioVoicePresets() } };
     if (toolId === 'voice_plan_preset') {
@@ -152,13 +168,24 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
     if ('baseRevision' in input && input.baseRevision !== project.revision) {
         return fail('revision_conflict', 'The track session changed. Reopen it and retry your edit.', { revision: project.revision });
     }
-    if (toolId === 'studio_status') return succeed(project, { revision: project.revision, activeDraft: project.draft?.id ?? null, capabilities: STUDIO_CAPABILITIES, audio: 'not_tested' });
+    if (toolId === 'studio_status') return succeed(project, { revision: project.revision, activeDraft: project.draft?.id ?? project.multiDraft?.id ?? null, capabilities: STUDIO_CAPABILITIES, audio: 'not_tested' });
     if (toolId === 'dj_plan_transition' && 'from' in input && 'bars' in input) {
         return succeed(project, { ...planStudioDjTransition({ from: input.from, bars: input.bars }) });
     }
     if (toolId === 'test_list') return succeed(project, { scenarios: listStudioScenarios() });
     if (toolId === 'test_run' && 'scenarioId' in input) return succeed(project, runStudioScenario(input.scenarioId, runBassEditUndoScenario));
     if (toolId === 'code_read' && 'trackId' in input) return succeed(project, { revision: project.revision, trackId: input.trackId, source: project.tracks[input.trackId] });
+    if (toolId === 'code_patch_multi') {
+        if (project.draft || project.multiDraft) return fail('draft_pending', 'Apply or discard the open draft first.');
+        // Recover the concrete schema type from the generic dispatch result.
+        const { edits } = multiPatchInput.parse(input);
+        for (const e of edits) {
+            const valid = validateStrudelDraft(e.source);
+            if (!valid.ok) return fail('invalid_draft', `Fix ${e.trackId} before staging the patch.`, { diagnostics: valid.diagnostics });
+        }
+        const next = { id: globalThis.crypto.randomUUID(), baseRevision: project.revision, edits };
+        return succeed({ ...project, multiDraft: next }, { draftId: next.id, baseRevision: next.baseRevision, trackIds: next.edits.map(e => e.trackId) });
+    }
     if ('source' in input && (toolId === 'code_check' || toolId === 'code_patch')) {
         const check = validateStrudelDraft(input.source);
         const problems = check.ok ? [] : check.diagnostics;
@@ -167,10 +194,30 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
                 ? succeed(project, { valid: true, source: check.code, diagnostics: [], audio: 'not_tested' })
                 : fail('invalid_draft', 'The Strudel draft did not pass validation.', { diagnostics: problems });
         }
+        if (project.multiDraft) return fail('draft_pending', 'Apply or discard the open multi-track draft first.');
         const next = { id: globalThis.crypto.randomUUID(), trackId: input.trackId, baseRevision: project.revision, source: input.source, diagnostics: problems };
         return succeed({ ...project, draft: next }, { draftId: next.id, baseRevision: next.baseRevision, diagnostics: problems, diff: { before: project.tracks[input.trackId], after: input.source } });
     }
     if ((toolId === 'code_apply' || toolId === 'code_discard') && 'draftId' in input) {
+        const multi = project.multiDraft;
+        if (multi?.id === input.draftId) {
+            if (toolId === 'code_discard') return succeed({ ...project, multiDraft: null }, { draftId: multi.id, discarded: true });
+            if (multi.baseRevision !== project.revision) return fail('revision_conflict', 'Discard the stale batch and prepare it against the current project.', { revision: project.revision });
+            const edits: z.infer<typeof edit>[] = [];
+            for (const e of multi.edits) {
+                const checked = validateStrudelDraft(e.source);
+                if (!checked.ok) return fail('invalid_draft', `Fix ${e.trackId} before applying the patch.`, { diagnostics: checked.diagnostics });
+                const after = `expr:${checked.code}`, before = project.tracks[e.trackId];
+                if (after !== before) edits.push({ trackId: e.trackId, before, after });
+            }
+            const next = { ...project, multiDraft: null };
+            if (edits.length) {
+                next.tracks = { ...project.tracks };
+                for (const e of edits) next.tracks[e.trackId] = e.after;
+                next.revision++; next.undo = [...project.undo, { edits }].slice(-40); next.redo = [];
+            }
+            return succeed(next, { revision: next.revision, trackIds: edits.map(e => e.trackId), changed: edits.length > 0 });
+        }
         const pending = project.draft;
         if (!pending || pending.id !== input.draftId) return fail('draft_not_found', 'This draft is no longer open.');
         if (toolId === 'code_discard') return succeed({ ...project, draft: null }, { draftId: pending.id, discarded: true });
@@ -190,13 +237,16 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
         const isUndo = toolId === 'code_undo';
         const entry = (isUndo ? project.undo : project.redo).at(-1);
         if (!entry) return fail('empty_history', isUndo ? 'There is no studio edit to undo.' : 'There is no studio edit to redo.');
+        const entries = 'edits' in entry ? entry.edits : [entry];
+        const nextTracks = { ...project.tracks };
+        for (const e of entries) nextTracks[e.trackId] = isUndo ? e.before : e.after;
         const next = {
             ...project, revision: project.revision + 1,
-            tracks: { ...project.tracks, [entry.trackId]: isUndo ? entry.before : entry.after },
+            tracks: nextTracks,
             undo: isUndo ? project.undo.slice(0, -1) : [...project.undo, entry].slice(-40),
             redo: isUndo ? [...project.redo, entry].slice(-40) : project.redo.slice(0, -1),
         };
-        return succeed(next, { revision: next.revision, trackId: entry.trackId, changed: true });
+        return succeed(next, { revision: next.revision, ...('edits' in entry ? { trackIds: entries.map(e => e.trackId) } : { trackId: entry.trackId }), changed: true });
     }
     return fail('invalid_input', 'The studio command input did not match its schema.');
 }

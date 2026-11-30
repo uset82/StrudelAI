@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementPlan';
+import { STUDIO_TRACKS } from './commands';
 import { djSetPlanSchema } from './djSetPlan';
 import {
     hostedAckSchema,
@@ -178,11 +179,12 @@ export type HostedSnapshotV12 = z.infer<typeof hostedSnapshotSchemaV12>;
 export const HOSTED_MAX_DIAGNOSTICS = 10;
 export const HOSTED_DIAGNOSTIC_MESSAGE_MAX = 200;
 
-/** Line and column are 1-based, as validateStrudelDraft reports them. */
+/** Line and column are 1-based, as validateStrudelDraft reports them. A multi-track rejection names the track. */
 export const hostedDiagnosticSchema = z.strictObject({
     line: z.number().int().min(1),
     column: z.number().int().min(1),
     message: z.string().min(1).max(HOSTED_DIAGNOSTIC_MESSAGE_MAX),
+    trackId: z.enum(STUDIO_TRACKS).optional(),
 });
 export type HostedDiagnostic = z.infer<typeof hostedDiagnosticSchema>;
 const diagnostics = z.array(hostedDiagnosticSchema).min(1).max(HOSTED_MAX_DIAGNOSTICS);
@@ -194,14 +196,56 @@ export const hostedAckSchemaV12 = hostedAckSchema.extend({ diagnostics: diagnost
         path: ['diagnostics'],
     });
 
-/** Clamp browser diagnostics to the wire limits before acknowledging a rejected track draft. */
-export function toHostedDiagnostics(found: readonly StudioDraftDiagnostic[]): HostedDiagnostic[] {
-    return found.slice(0, HOSTED_MAX_DIAGNOSTICS).map(({ line, column, message }) => ({
+/**
+ * Clamp browser diagnostics to the wire limits before acknowledging a rejected draft. For a
+ * multi-track draft, pass each track's diagnostics as { trackId, diagnostics }; the total stays ≤ 10.
+ */
+type HostedTrackDiagnostics = { trackId: typeof STUDIO_TRACKS[number]; diagnostics: readonly StudioDraftDiagnostic[] };
+type TaggedDiagnostic = StudioDraftDiagnostic & { trackId?: typeof STUDIO_TRACKS[number] };
+export function toHostedDiagnostics(found: readonly (StudioDraftDiagnostic | HostedTrackDiagnostics)[]): HostedDiagnostic[] {
+    const tagged = found.flatMap<TaggedDiagnostic>((item) => 'diagnostics' in item
+        ? item.diagnostics.map((diagnostic) => ({ ...diagnostic, trackId: item.trackId }))
+        : [item]);
+    return tagged.slice(0, HOSTED_MAX_DIAGNOSTICS).map(({ line, column, message, trackId }) => ({
         line: Number.isFinite(line) ? Math.max(1, Math.trunc(line)) : 1,
         column: Number.isFinite(column) ? Math.max(1, Math.trunc(column)) : 1,
         message: (message.trim() || 'The Strudel draft did not pass validation.').slice(0, HOSTED_DIAGNOSTIC_MESSAGE_MAX),
+        ...(trackId ? { trackId } : {}),
     }));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Multi-track drafts (code.selection_patch), adopted from Codex's C1 proposal. Two to five
+// distinct whole-track replacements at one base revision: the browser reviews them, applies them
+// as a single revision and undoes them as one batch. Same server rules as v1 track drafts:
+// validate every source (422 `invalid_draft`), baseRevision equal to the tracks revision
+// (409 `revision_conflict`), one pending request per session across every kind (409 `draft_pending`),
+// an identical retry returns the same receipt, and the same requestId with other content is
+// 409 `request_conflict`. A rejection changes nothing; its diagnostics name the track.
+
+export const HOSTED_MULTI_TRACK_ROUTE = 'multi-track-drafts' as const;
+export const HOSTED_MULTI_TRACK_MIN = 2;
+export const HOSTED_MULTI_TRACK_MAX = STUDIO_TRACKS.length;
+
+/** Mirrors code_patch_multi in ./commands.ts, so local and hosted accept the same batches. */
+export const hostedMultiTrackEditsSchema = z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().max(4096) }))
+    .min(HOSTED_MULTI_TRACK_MIN)
+    .max(HOSTED_MULTI_TRACK_MAX)
+    .refine((edits) => new Set(edits.map(({ trackId }) => trackId)).size === edits.length, 'Each track must occur exactly once.');
+
+export const hostedMultiTrackDraftRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    baseRevision: hostedRevisionSchema,
+    edits: hostedMultiTrackEditsSchema,
+});
+export type HostedMultiTrackDraftRequest = z.infer<typeof hostedMultiTrackDraftRequestSchema>;
+
+/** Delivered to the browser in sync, next to the other pending kinds. */
+export const hostedPendingMultiTrackDraftSchema = hostedMultiTrackDraftRequestSchema.extend({
+    kind: z.literal('multi_track'),
+    expiresAt,
+});
+export type HostedPendingMultiTrackDraft = z.infer<typeof hostedPendingMultiTrackDraftSchema>;
 
 export const hostedDraftReceiptSchemaV12 = z.strictObject({
     requestId: hostedRequestIdSchema,
@@ -296,9 +340,19 @@ const laneRequestExamples = {
 
 type Example = { name: string; schema: z.ZodType; value: unknown };
 
+const multiTrackExample = {
+    requestId: 'multi-1',
+    baseRevision: 0,
+    edits: [
+        { trackId: 'bass', source: 'note("e2 g2").s("triangle")' },
+        { trackId: 'drums', source: 's("bd*4")' },
+    ],
+} satisfies z.input<typeof hostedMultiTrackDraftRequestSchema>;
+
 export const HOSTED_V12_EXAMPLES = {
     laneRequests: laneRequestExamples,
     djSnapshot: djSnapshotExample,
+    multiTrackRequest: multiTrackExample,
     valid: [
         ...HOSTED_LANES.map((lane) => ({ name: `${lane} draft request`, schema: hostedLaneRequestSchemas[lane], value: laneRequestExamples[lane] })),
         { name: 'shared DJ snapshot', schema: hostedDjSnapshotSchema, value: djSnapshotExample },
@@ -324,6 +378,17 @@ export const HOSTED_V12_EXAMPLES = {
             name: 'rejected ack with diagnostics',
             schema: hostedAckSchemaV12,
             value: { requestId: 'bass-2', status: 'rejected', reason: 'invalid_draft', diagnostics: [{ line: 1, column: 7, message: 'Unknown function fetch.' }] },
+        },
+        { name: 'multi-track draft for bass and drums', schema: hostedMultiTrackDraftRequestSchema, value: multiTrackExample },
+        {
+            name: 'pending multi-track draft',
+            schema: hostedPendingMultiTrackDraftSchema,
+            value: { ...multiTrackExample, kind: 'multi_track', expiresAt: 1_800_000_000_000 },
+        },
+        {
+            name: 'rejected multi-track ack naming the track',
+            schema: hostedAckSchemaV12,
+            value: { requestId: 'multi-1', status: 'rejected', reason: 'invalid_draft', diagnostics: [{ trackId: 'bass', line: 1, column: 7, message: 'Unknown function fetch.' }] },
         },
     ] satisfies Example[],
     invalid: [
@@ -358,5 +423,23 @@ export const HOSTED_V12_EXAMPLES = {
             value: { requestId: 'bass-2', status: 'rejected', diagnostics: [{ line: 1, column: 1, message: 'x'.repeat(201) }] },
         },
         { name: 'zero-based diagnostic line', schema: hostedAckSchemaV12, value: { requestId: 'bass-2', status: 'rejected', diagnostics: [{ line: 0, column: 1, message: 'x' }] } },
+        { name: 'multi-track draft with one track', schema: hostedMultiTrackDraftRequestSchema, value: { ...multiTrackExample, edits: [multiTrackExample.edits[0]] } },
+        { name: 'the same track twice', schema: hostedMultiTrackDraftRequestSchema, value: { ...multiTrackExample, edits: [multiTrackExample.edits[0], multiTrackExample.edits[0]] } },
+        {
+            name: 'an unknown track',
+            schema: hostedMultiTrackDraftRequestSchema,
+            value: { ...multiTrackExample, edits: [multiTrackExample.edits[0], { trackId: 'guitar', source: 's("bd")' }] },
+        },
+        {
+            name: 'a source over 4096 characters',
+            schema: hostedMultiTrackDraftRequestSchema,
+            value: { ...multiTrackExample, edits: [multiTrackExample.edits[0], { trackId: 'drums', source: 'x'.repeat(4097) }] },
+        },
+        { name: 'a multi-track draft without a base revision', schema: hostedMultiTrackDraftRequestSchema, value: { requestId: 'multi-2', edits: multiTrackExample.edits } },
+        {
+            name: 'a diagnostic naming an unknown track',
+            schema: hostedAckSchemaV12,
+            value: { requestId: 'multi-1', status: 'rejected', diagnostics: [{ trackId: 'guitar', line: 1, column: 1, message: 'x' }] },
+        },
     ] satisfies Example[],
 };

@@ -7,10 +7,16 @@
 //     GET  /sessions/{id}/project [read] -> {revision, tracks:{drums,bass,melody,voice,fx}} (text)
 //     POST /sessions/{id}/drafts [draft] {requestId,trackId,baseRevision,source} -> receipt
 //     GET  /sessions/{id}/requests/{requestId} [draft] -> receipt (unknown -> request_not_found)
+// - v1.1 addition (perform scope; mirrors the real server): short-lived transport commands
+//     POST /sessions/{id}/commands [perform] {requestId, command:{type:'transport',action}} -> receipt
+//     GET  /sessions/{id}/commands/{requestId} [perform] -> receipt (unknown -> request_not_found)
+//     Browser sync gains {commandAck?: {requestId, status:'scheduled'|'rejected', reason?}}
+//     and returns command/commandAckResult; commands never mutate tracks or revision.
 // - Browser routes (exact Origin + owner token returned by pair/start):
-//     POST /pair/start, POST /owner/{id}/sync {snapshot, ack?}, POST /owner/{id}/revoke
+//     POST /pair/start, POST /owner/{id}/sync {snapshot, ack?, commandAck?}, POST /owner/{id}/revoke
 // - Receipts: {requestId, status, expiresAt, reason?} — no baseRevision, no applied.
-// - Statuses: pending | staged | rejected | expired. "staged" is NOT applied.
+// - Draft statuses: pending | staged | rejected | expired. "staged" is NOT applied.
+// - Command statuses: pending | scheduled | rejected | expired. Never applied to tracks.
 
 export const API_PREFIX = '/api/studio/v1';
 
@@ -27,7 +33,11 @@ export const DRAFT_STATUSES = Object.freeze(['pending', 'staged', 'rejected', 'e
 // Open statuses are the live ones. rejected and expired are terminal.
 export const OPEN_STATUSES = Object.freeze(['pending', 'staged']);
 
-export const SCOPES = Object.freeze(['read', 'draft']);
+export const SCOPES = Object.freeze(['read', 'draft', 'perform']);
+
+export const TRANSPORT_ACTIONS = Object.freeze(['start', 'stop']);
+
+export const COMMAND_STATUSES = Object.freeze(['pending', 'scheduled', 'rejected', 'expired']);
 
 // Canonical form of a Studio track source for applied-detection comparisons.
 // The browser never stores proposals verbatim: it keeps "expr:" + the source

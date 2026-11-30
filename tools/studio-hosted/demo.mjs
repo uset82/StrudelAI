@@ -1,9 +1,11 @@
 // End-to-end walkthrough against the SIMULATED hosted server (no real backend).
 // Browser role (exact Origin + owner token) and IDE role (redeem + drafts) share
 // the flow a real pairing session would have. Run: node tools/studio-hosted/demo.mjs
+// Import runDemo() from tests/demo.test.mjs to exercise the same walkthrough.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { makeBrowser, pairIde, withMock } from './tests/helpers.mjs';
 import { StudioHostedError } from './http-client.mjs';
 
@@ -13,7 +15,7 @@ const BASS_PAIR = pairs.find((candidate) => candidate.input === 'note("e2 g2").s
 const log = (title, value) => process.stdout.write(`${title}\n  ${JSON.stringify(value)}\n\n`);
 const expectCode = (code) => (error) => error instanceof StudioHostedError && error.code === code;
 
-await withMock(async (mock) => {
+export async function runDemo(mock) {
     const browser = makeBrowser(mock);
 
     log('1. Browser: pair/start with the exact Origin (mints a one-use code)', { origin: 'http://localhost:3000', scopes: ['read', 'draft'] });
@@ -66,7 +68,7 @@ await withMock(async (mock) => {
     log('10. Regression: staged bass + drums edit raises the revision but is NOT applied', { status: view.status, revision: view.revision, applied: view.applied });
     assert.equal(view.applied, false);
 
-    const outsider = await pairIde(mock, browser);
+    const outsider = await pairIde(mock, makeBrowser(mock));
     const unknown = await outsider.client.isApplied(draft.requestId);
     log('11. A client that never proposed this requestId reports applied:null', unknown);
     assert.deepEqual(unknown, { requestId: draft.requestId, status: null, applied: null });
@@ -76,4 +78,8 @@ await withMock(async (mock) => {
     log('12. Browser revokes the pairing — IDE access is unauthorized', { code: 'unauthorized' });
 
     process.stdout.write('Demo finished: all simulator checks passed.\n');
-});
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+    await withMock(runDemo);
+}

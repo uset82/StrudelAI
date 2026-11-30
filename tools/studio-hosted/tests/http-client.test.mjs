@@ -38,6 +38,8 @@ test('without pairing every IDE operation fails with not_paired; redeem fixes it
         await assert.rejects(client.proposeDraft(DRAFT_A), expectCode('not_paired'));
         await assert.rejects(client.getRequest('client-a'), expectCode('not_paired'));
         await assert.rejects(client.isApplied('client-a'), expectCode('not_paired'));
+        await assert.rejects(client.requestTransport({ action: 'start', requestId: 'client-cmd-1' }), expectCode('not_paired'));
+        await assert.rejects(client.getCommandStatus('client-cmd-1'), expectCode('not_paired'));
 
         const pairing = await client.redeem(started.body.result.code);
         assert.deepEqual(pairing, { sessionId: pairing.sessionId, scopes: ['read', 'draft'], expiresAt: pairing.expiresAt });
@@ -194,6 +196,68 @@ test('a read-only pairing reads project and bass but cannot draft or read receip
         await assert.rejects(client.proposeDraft(DRAFT_A), expectCode('insufficient_scope'));
         await assert.rejects(client.getRequest('client-a'), expectCode('insufficient_scope'));
     });
+});
+
+test('perform commands require the perform scope on both routes', async () => {
+    await withMock(async (mock) => {
+        const { client, pairing } = await pairIde(mock, makeBrowser(mock), { scopes: ['read', 'draft'] });
+        assert.deepEqual(pairing.scopes, ['read', 'draft']);
+        await assert.rejects(client.requestTransport({ action: 'start', requestId: 'client-cmd-denied' }), expectCode('insufficient_scope'));
+        await assert.rejects(client.getCommandStatus('client-cmd-denied'), expectCode('insufficient_scope'));
+    });
+});
+
+test('perform transport commands: pending receipt, dedupe, scheduled and rejected statuses', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const { client } = await pairIde(mock, browser, { scopes: ['read', 'draft', 'perform'] });
+
+        const receipt = await client.requestTransport({ action: 'start', requestId: 'client-cmd-1' });
+        assert.deepEqual(Object.keys(receipt).sort(), ['expiresAt', 'requestId', 'status']);
+        assert.equal(receipt.status, 'pending');
+        assert.equal(typeof receipt.expiresAt, 'number');
+        assert.deepEqual(await client.requestTransport({ action: 'start', requestId: 'client-cmd-1' }), receipt, 'identical retry replays the receipt');
+        await assert.rejects(client.requestTransport({ action: 'stop', requestId: 'client-cmd-1' }), expectCode('request_conflict'));
+        assert.equal((await client.getCommandStatus('client-cmd-1')).status, 'pending');
+
+        const delivered = await browser.sync();
+        assert.equal(delivered.body.result.command.requestId, 'client-cmd-1');
+        const acked = await browser.sync({ commandAck: { requestId: 'client-cmd-1', status: 'scheduled' } });
+        assert.deepEqual(acked.body.result.commandAckResult, { requestId: 'client-cmd-1', accepted: true });
+        assert.equal((await client.getCommandStatus('client-cmd-1')).status, 'scheduled');
+
+        await client.requestTransport({ action: 'stop', requestId: 'client-cmd-2' });
+        await browser.sync();
+        const rejected = await browser.sync({ commandAck: { requestId: 'client-cmd-2', status: 'rejected', reason: 'user_action_required' } });
+        assert.deepEqual(rejected.body.result.commandAckResult, { requestId: 'client-cmd-2', accepted: true });
+        const rejectedView = await client.getCommandStatus('client-cmd-2');
+        assert.equal(rejectedView.status, 'rejected');
+        assert.equal(rejectedView.reason, 'user_action_required');
+
+        await assert.rejects(client.getCommandStatus('client-cmd-missing'), expectCode('request_not_found'));
+    });
+});
+
+test('a transport command expires by time and a late ack is never accepted', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock);
+        const { client } = await pairIde(mock, browser, { scopes: ['read', 'draft', 'perform'] });
+        await client.requestTransport({ action: 'start', requestId: 'client-cmd-exp' });
+        await mock.control({ action: 'advance_clock', ms: 1_100 });
+        assert.equal((await client.getCommandStatus('client-cmd-exp')).status, 'expired');
+
+        const lateAck = await browser.sync({ commandAck: { requestId: 'client-cmd-exp', status: 'scheduled' } });
+        assert.deepEqual(lateAck.body.result.commandAckResult, { requestId: 'client-cmd-exp', accepted: false });
+        assert.equal((await client.getCommandStatus('client-cmd-exp')).status, 'expired');
+    }, { performCommandTtlMs: 1_000 });
+});
+
+test('transport validation happens locally before any network call', async () => {
+    const client = new StudioHostedHttpClient({ baseUrl: 'http://127.0.0.1:1', session: 'x', token: 'y', timeoutMs: 1_000 });
+    await assert.rejects(client.requestTransport({ action: 'pause', requestId: 'client-cmd-1' }), expectCode('invalid_transport_action'));
+    await assert.rejects(client.requestTransport({ requestId: 'client-cmd-1' }), expectCode('invalid_transport_action'));
+    await assert.rejects(client.requestTransport({ action: 'start' }), expectCode('invalid_request_id'));
+    await assert.rejects(client.getCommandStatus('bad id!'), expectCode('invalid_request_id'));
 });
 
 test('after revocation every operation is unauthorized', async () => {

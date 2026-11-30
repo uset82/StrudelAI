@@ -3,6 +3,33 @@ import { test } from 'node:test';
 import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from './src/lib/studio/commands';
 import { buildStudioDjSetPlan, listStudioDjTracks } from './src/lib/studio/djSetPlan';
 import { parseDjLocalAction } from './src/lib/studio/djChat';
+import { previewDjDeckEdits, type DjDeckEditState } from './src/lib/studio/djDeckEditPlan';
+
+test('cue/grid plan is review-only; resolving it is atomic, bounded by each local file, and detached', () => {
+    const state: DjDeckEditState = {
+        A: { assetKey: 'demo-a', bpm: 120, downbeatSec: null, durationSec: 8, cues: [null,null,null,null] },
+        B: { assetKey: 'demo-b', bpm: 130, downbeatSec: null, durationSec: 12, cues: [null,2,null,null] },
+    };
+    const edits = [{ type: 'set_grid', deck: 'A', bpm: 126, downbeatSec: 0.5 }, { type: 'set_cue', deck: 'B', slot: 2, positionSec: null }];
+    const project = createStudioProject(), reply = dispatchStudioCommand(project, 'dj_plan_deck_edits', { edits });
+    assert.ok(reply.ok && reply.result.browserApprovalRequired); assert.equal(reply.project, project);
+    const command = 'edit ' + JSON.stringify(reply.result.plan);
+    assert.deepEqual(parseDjLocalAction(command), { type: 'edit', json: JSON.stringify(reply.result.plan) });
+    const original = structuredClone(state), preview = previewDjDeckEdits(reply.result.plan, state);
+    assert.ok(preview.ok); assert.deepEqual(preview.changed, ['A','B']); assert.equal(preview.after.A.bpm, 126);
+    assert.equal(preview.after.B.cues[1], null); assert.deepEqual(state, original);
+    for (const extra of [
+        { type: 'set_cue', deck: 'B', slot: 3, positionSec: 12 },
+        { type: 'set_cue', deck: 'B', slot: 0, positionSec: 0 },
+        { type: 'set_grid', deck: 'B' }, { type: 'set_grid', deck: 'B', bpm: 241 },
+        { type: 'set_cue', deck: 'A', slot: 1, positionSec: -1 },
+        { type: 'set_grid', deck: 'A', downbeatSec: 1 },
+        { type: 'play', deck: 'A' },
+    ]) assert.equal(previewDjDeckEdits({ version: 1, edits: [...edits, extra] }, state).ok, false);
+    assert.equal(previewDjDeckEdits(reply.result.plan, { ...state, B: { ...state.B, assetKey: null } }).ok, false);
+    assert.equal(previewDjDeckEdits(reply.result.plan, { ...state, B: state.A }).ok, false);
+    assert.deepEqual(state, original);
+});
 
 const decks = { A: 'dj-demo-extended', B: 'dj-demo-drama' } as const;
 const transition = { from: 'A', bars: 8 } as const;

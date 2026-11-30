@@ -54,8 +54,12 @@ export function makeBrowser(mock, { origin = TEST_ORIGIN, snapshot = FIXTURE } =
             }
             return reply;
         },
-        async sync({ ack } = {}) {
-            return call(`/owner/${sessionId}/sync`, { snapshot: current, ...(ack ? { ack } : {}) });
+        async sync({ ack, commandAck } = {}) {
+            return call(`/owner/${sessionId}/sync`, {
+                snapshot: current,
+                ...(ack ? { ack } : {}),
+                ...(commandAck ? { commandAck } : {}),
+            });
         },
         async publish(trackUpdates, revision) {
             current = { revision, tracks: { ...current.tracks, ...trackUpdates } };

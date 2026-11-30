@@ -12,6 +12,7 @@
 // The client token lives in this process' memory and is never in any tool result.
 
 import { parseArgs } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { StudioHostedError, StudioHostedHttpClient } from './http-client.mjs';
 import { MAX_SOURCE_CHARS, TRACK_IDS } from './contract.mjs';
@@ -22,7 +23,8 @@ const INSTRUCTIONS =
     'Then read the hosted project or propose single-track drafts for review. Proposing only stages a draft; the server has no applied status. ' +
     'hosted_request_status derives applied from the proposals recorded by THIS session plus the published revision and track: ' +
     'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
-    'false when it clearly did not happen; null for requestIds this session never proposed. pending and staged never mean applied on their own.';
+    'false when it clearly did not happen; null for requestIds this session never proposed. pending and staged never mean applied on their own. ' +
+    'hosted_transport requires explicit perform permission and unlocked browser audio.';
 
 const INPUT_SCHEMAS = {
     hosted_pair_redeem: {
@@ -47,6 +49,21 @@ const INPUT_SCHEMAS = {
         additionalProperties: false,
     },
     hosted_request_status: {
+        type: 'object',
+        properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
+        required: ['requestId'],
+        additionalProperties: false,
+    },
+    hosted_transport: {
+        type: 'object',
+        properties: {
+            action: { type: 'string', enum: ['start', 'stop'], description: 'Transport action to queue for the paired browser.' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Identical retries replay the receipt; different content fails with request_conflict. Generated when omitted.' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+    },
+    hosted_command_status: {
         type: 'object',
         properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
         required: ['requestId'],
@@ -89,6 +106,20 @@ const TOOLS = [
             'applied is derived from the proposal recorded by THIS session plus the published revision and track, ' +
             'and is null for requestIds this session never proposed. pending and staged never mean applied on their own; ' +
             'rejected and expired never apply.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_transport',
+        title: 'Queue a short-lived transport command',
+        description: 'Queue a short-lived start or stop command (v1.1 perform scope). Never modifies tracks or revision; ' +
+            'browser audio must already be unlocked by the musician. It only runs after the browser acknowledges it.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_command_status',
+        title: 'Read a transport command status',
+        description: 'Read a perform command receipt (pending, scheduled, rejected, or expired). Read-only. ' +
+            'scheduled means the browser accepted it; rejected and expired never run.',
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
 ];
@@ -137,6 +168,11 @@ async function main() {
         hosted_bass_read: () => client.getBass(),
         hosted_draft_propose: (args) => client.proposeDraft(args ?? {}),
         hosted_request_status: (args) => client.isApplied(args?.requestId),
+        hosted_transport: (args) => client.requestTransport({
+            action: args?.action,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_command_status: (args) => client.getCommandStatus(args?.requestId),
     };
 
     const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);

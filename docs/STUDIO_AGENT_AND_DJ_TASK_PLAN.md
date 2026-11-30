@@ -82,6 +82,8 @@ For example, a proposed `code_patch` takes `{sessionId, documentId, baseRevision
 
 ### T03 — Make code editable directly inside chat and Code
 
+**Local multi-track review (T07):** in chat, for example, enter `/patch {"edits":[{"trackId":"drums","source":"s('bd sd')"},{"trackId":"bass","source":"note('d2')"}]}`. Review both replacements, then Apply once; Undo restores both together. An IDE can instead call `code_patch_multi` with the same edits and the project's explicit `baseRevision` via the local CLI or write-enabled MCP. Import its staged snapshot into the matching browser project for human review. A stale revision, duplicate role or invalid source cannot partially update the music. This is whole-track replacement, not a range patch or a hosted endpoint.
+
 Build an editable Strudel block in a chat reply, backed by the same project document as the Code tab. Show the target role or whole document, changed lines, diagnostics and actions **Test**, **Audition**, **Apply** and **Undo**. Code typed by the user in chat and code proposed by a model follow the same path. Opening Code focuses the corresponding range; switching tabs must not reset text or clear undo. Keep opt-in live coding for human typing; agent/remote drafts never trigger the existing editor debounce or playback before approval. Return line/column diagnostics to IDEs as data.
 
 Use the repo’s Strudel validation and sample catalog for musical checks. For untrusted code, parse a documented Strudel subset into an allowlisted representation, bound its event density, time and memory, and interpret only that representation. The privileged audio runtime should receive validated patterns/events, not arbitrary JS. Existing syntax checks are not a sandbox. Unsupported user-authored constructs can remain text to edit; never silently execute them via a fallback evaluator.
@@ -159,6 +161,8 @@ Give every source a stable asset ID, artist/title, provider and source page, pro
 **Done when:** pass the T11 timing, spectrum, meter and cue-isolation tests for file/file and pattern/file mixes, and a musician can fix a bad downbeat without re-importing the song. Use [Mixxx’s transport, sync, loop and cue features](https://mixxx.org/features/) as a behavioral reference, not as a dependency or promise of desktop hardware parity.
 
 ### T10 — Perform and export a real set from chat or an IDE
+
+**C2 — local deck edits:** `dj_plan_deck_edits` (CLI/MCP), `/dj edit <plan JSON>` and `/dj grid A <seconds>` propose grid and hotcue settings. Review the old and proposed values and click **Apply deck edits** in DJ, or discard them. An edit never imports, seeks, unlocks audio, starts a deck or schedules a transition. The plan supports cue slots 1–4 (seconds, or null to clear); both decks must be stopped when applying, and the local media and reviewed values must still match. This does not add hosted edit routes.
 
 **Round 5:** local chat and deck controls use the same versioned transition. Chromium recorded the bundled pair in order with an eight-bar overlap, a silent master during a separate cue-only recording and no restart after Stop. The project JSON records the reconstruction metadata separately from the WAV. The saved joined HTTP scenario and mock test are present; real v1.2 HTTP, MCP and musician sign-off remain separate gates. See the [test evidence and replay commands](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-5-dj-y-carriles-del-navegador).
 

@@ -14,16 +14,17 @@ const app = new URL(process.argv[2] ?? 'http://localhost:3000');
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(app.hostname), 'Run audio QA against a local app.');
 const joinedTransport = process.env.AETHER_QA_JOINED_TRANSPORT;
 const joinedDj = process.argv[3] === '--joined-dj';
+const multiPatch = process.argv[3] === '--multi-patch';
 const localTransportQa = process.env.AETHER_QA_PERFORM === 'local';
 const performQa = process.env.AETHER_QA_PERFORM === '1' || localTransportQa;
 assert.ok(!joinedTransport || joinedTransport === 'http' || joinedTransport === 'mcp', 'Joined QA transport must be http or mcp.');
-assert.ok(Number(performQa) + Number(!!joinedTransport) + Number(joinedDj) <= 1, 'Run each hosted scenario in a fresh browser.');
+assert.ok(Number(performQa) + Number(!!joinedTransport) + Number(joinedDj) + Number(multiPatch) <= 1, 'Run each isolated scenario in a fresh browser.');
 // No override means the browser and the IDE must use Studio's own Next.js route.
 const joinedRelay = process.env.AETHER_QA_JOINED_RELAY_ORIGIN || app.origin;
 if (joinedTransport) {
     const match = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/.exec(joinedRelay ?? '');
     assert.ok(app.protocol === 'http:' && match && match[0] === joinedRelay && Number(match[1]) <= 65535, 'Joined QA requires exact loopback HTTP origins.');
-} else if (!joinedDj) app.searchParams.set('audioQA', '1');
+} else if (!joinedDj && !multiPatch) app.searchParams.set('audioQA', '1');
 if (performQa) assert.match(app.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/, 'Perform QA requires an exact same-origin loopback server.');
 app.searchParams.set('room', `audio-qa-${process.pid}`);
 
@@ -32,7 +33,7 @@ const browserExecutable = process.env.AETHER_QA_BROWSER ?? (process.platform ===
     : 'chromium');
 assert.ok(browserExecutable, 'Set AETHER_QA_BROWSER to a Chromium executable.');
 const profile = await mkdtemp(join(tmpdir(), 'aether-browser-'));
-const networkIsolated = Boolean(joinedTransport || performQa || joinedDj);
+const networkIsolated = Boolean(joinedTransport || performQa || joinedDj || multiPatch);
 const output = networkIsolated ? profile : process.argv[3] ? resolve(process.argv[3]) : await mkdtemp(join(tmpdir(), 'aether-audio-'));
 const bars = process.env.AETHER_QA_FAST === '1' ? 2 : 8;
 await mkdir(output, { recursive: true });
@@ -216,7 +217,10 @@ try {
     const input = 'document.querySelector(\'input[placeholder^="e.g."]\')';
     const button = (label) => `Array.from(document.querySelectorAll('button')).find(button => button.textContent.trim().toUpperCase() === ${JSON.stringify(label.toUpperCase())})`;
     await waitFor(() => evaluate(`Boolean(${input})`), 'studio prompt', 90000);
-    if (joinedDj) {
+    if (multiPatch) {
+        const { checkMultiPatch } = await import('./test-studio-multi-patch-browser.mjs');
+        await checkMultiPatch({ app, output, evaluate, click, send, waitFor });
+    } else if (joinedDj) {
         const { runJoinedDjHttp } = await import('./studio-joined-dj.ts');
         const report = await runJoinedDjHttp(app.origin, {
             read: evaluate, click,
@@ -659,7 +663,7 @@ try {
     }
 } finally {
     socket?.close();
-    if (joinedTransport) {
+    if (joinedTransport || multiPatch) {
         if (browser.exitCode === null && browser.signalCode === null) {
             const stopped = new Promise(done => browser.once('exit', done));
             browser.kill();
