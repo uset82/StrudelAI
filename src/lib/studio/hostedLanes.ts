@@ -247,6 +247,65 @@ export const hostedPendingMultiTrackDraftSchema = hostedMultiTrackDraftRequestSc
 });
 export type HostedPendingMultiTrackDraft = z.infer<typeof hostedPendingMultiTrackDraftSchema>;
 
+// ---------------------------------------------------------------------------------------------
+// Range drafts (code.range_patch), adopted from Codex's C4 proposal: the hosted form of the local
+// code_patch_range. One track and one [start, end) range of UTF-16 offsets into the exact source
+// the IDE read; `expected` must equal that slice. The splice becomes a whole-track draft that the
+// browser reviews, applies as one revision and undoes in one step. Server rules, in this order:
+// - a body outside the fields and bounds below: 400 `invalid_input`, as for every v1.2 body;
+// - baseRevision equal to the tracks revision, or 409 `revision_conflict`;
+// - the range must match the server's copy of the track (spliceHostedRange), or 409 `range_conflict`;
+// - the spliced track must pass the v1 draft validation and fit 4096 characters, or
+//   422 `invalid_draft`, with diagnostics when the validator gave any;
+// - one pending request per session across every kind (409 `draft_pending`); an identical retry
+//   returns the same receipt; the same requestId with other content is 409 `request_conflict`.
+// The browser runs spliceHostedRange again on its own track before staging. Staging never applies,
+// a rejection changes nothing, and nothing here plays audio or runs code remotely.
+
+export const HOSTED_RANGE_ROUTE = 'range-drafts' as const;
+export const HOSTED_RANGE_OFFSET_MAX = 32_768;
+export const HOSTED_RANGE_TEXT_MAX = 4096;
+/** A spliced track must still fit a v1 track draft. */
+export const HOSTED_RANGE_RESULT_MAX = 4096;
+
+const rangeOffset = z.number().int().min(0).max(HOSTED_RANGE_OFFSET_MAX);
+const rangeText = z.string().max(HOSTED_RANGE_TEXT_MAX);
+
+/** Field for field the input of code_patch_range in ./commands.ts, so local and hosted accept the same ranges. */
+export const hostedRangeDraftRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    trackId: z.enum(STUDIO_TRACKS),
+    baseRevision: hostedRevisionSchema,
+    start: rangeOffset,
+    end: rangeOffset,
+    expected: rangeText,
+    replacement: rangeText,
+});
+export type HostedRangeDraftRequest = z.infer<typeof hostedRangeDraftRequestSchema>;
+
+/** Delivered to the browser in sync, next to the other pending kinds. */
+export const hostedPendingRangeDraftSchema = hostedRangeDraftRequestSchema.extend({
+    kind: z.literal('range'),
+    expiresAt,
+});
+export type HostedPendingRangeDraft = z.infer<typeof hostedPendingRangeDraftSchema>;
+
+export type HostedRangeSplice = { ok: true; source: string } | { ok: false; code: 'range_conflict' | 'invalid_draft' };
+
+/**
+ * The one range check for the server and the browser, with code_patch_range's semantics: splice
+ * `replacement` over [start, end) only when that slice of `source` is exactly `expected`. An empty
+ * range inserts and an empty replacement deletes. Run the usual draft validation on the result.
+ */
+export function spliceHostedRange(
+    source: string,
+    { start, end, expected, replacement }: Pick<HostedRangeDraftRequest, 'start' | 'end' | 'expected' | 'replacement'>,
+): HostedRangeSplice {
+    if (start > end || end > source.length || source.slice(start, end) !== expected) return { ok: false, code: 'range_conflict' };
+    const spliced = source.slice(0, start) + replacement + source.slice(end);
+    return spliced.length > HOSTED_RANGE_RESULT_MAX ? { ok: false, code: 'invalid_draft' } : { ok: true, source: spliced };
+}
+
 export const hostedDraftReceiptSchemaV12 = z.strictObject({
     requestId: hostedRequestIdSchema,
     status: hostedDraftStatusSchema,
@@ -349,10 +408,28 @@ const multiTrackExample = {
     ],
 } satisfies z.input<typeof hostedMultiTrackDraftRequestSchema>;
 
+/** The bass track a range example applies to: tests create their session with this source. */
+const rangeTrackSource = 'note("e2 e2 e2 e2").s("triangle")';
+/** Change only the last note: [15, 17) is the last "e2" of rangeTrackSource. */
+const rangeExample = {
+    requestId: 'range-1',
+    trackId: 'bass',
+    baseRevision: 0,
+    start: 15,
+    end: 17,
+    expected: 'e2',
+    replacement: 'b1',
+} satisfies z.input<typeof hostedRangeDraftRequestSchema>;
+const rangeResultExample = 'note("e2 e2 e2 b1").s("triangle")';
+
 export const HOSTED_V12_EXAMPLES = {
     laneRequests: laneRequestExamples,
     djSnapshot: djSnapshotExample,
     multiTrackRequest: multiTrackExample,
+    rangeTrackSource,
+    rangeRequest: rangeExample,
+    /** rangeTrackSource after rangeRequest. */
+    rangeResult: rangeResultExample,
     valid: [
         ...HOSTED_LANES.map((lane) => ({ name: `${lane} draft request`, schema: hostedLaneRequestSchemas[lane], value: laneRequestExamples[lane] })),
         { name: 'shared DJ snapshot', schema: hostedDjSnapshotSchema, value: djSnapshotExample },
@@ -390,6 +467,10 @@ export const HOSTED_V12_EXAMPLES = {
             schema: hostedAckSchemaV12,
             value: { requestId: 'multi-1', status: 'rejected', reason: 'invalid_draft', diagnostics: [{ trackId: 'bass', line: 1, column: 7, message: 'Unknown function fetch.' }] },
         },
+        { name: 'range draft changing the last bass note', schema: hostedRangeDraftRequestSchema, value: rangeExample },
+        { name: 'pending range draft', schema: hostedPendingRangeDraftSchema, value: { ...rangeExample, kind: 'range', expiresAt: 1_800_000_000_000 } },
+        { name: 'an empty range inserts', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, requestId: 'range-2', start: 17, end: 17, expected: '', replacement: ' b1' } },
+        { name: 'an empty replacement deletes', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, requestId: 'range-3', start: 14, end: 17, expected: ' e2', replacement: '' } },
     ] satisfies Example[],
     invalid: [
         { name: 'DJ snapshot leaking a file name', schema: hostedDjSnapshotSchema, value: { ...djSnapshotExample, fileName: 'my-mix.mp3' } },
@@ -441,5 +522,14 @@ export const HOSTED_V12_EXAMPLES = {
             schema: hostedAckSchemaV12,
             value: { requestId: 'multi-1', status: 'rejected', diagnostics: [{ trackId: 'guitar', line: 1, column: 1, message: 'x' }] },
         },
+        { name: 'a range draft without a base revision', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, baseRevision: undefined } },
+        { name: 'a range draft without expected text', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, expected: undefined } },
+        { name: 'a range on an unknown track', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, trackId: 'guitar' } },
+        { name: 'a range offset past 32768', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, end: 32_769 } },
+        { name: 'a negative range offset', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, start: -1 } },
+        { name: 'a fractional range offset', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, start: 15.5 } },
+        { name: 'a replacement over 4096 characters', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, replacement: 'x'.repeat(4097) } },
+        { name: 'a range draft that also carries a source', schema: hostedRangeDraftRequestSchema, value: { ...rangeExample, source: rangeResultExample } },
+        { name: 'a pending range draft without its kind', schema: hostedPendingRangeDraftSchema, value: { ...rangeExample, expiresAt: 1_800_000_000_000 } },
     ] satisfies Example[],
 };

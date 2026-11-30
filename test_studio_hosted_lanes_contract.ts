@@ -21,6 +21,7 @@ import {
     HOSTED_LANE_HAS_BASE_REVISION,
     HOSTED_LANE_ROUTES,
     HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_RANGE_ROUTE,
     HOSTED_V12_EXAMPLES,
     expectsCommandUpdate,
     hostedAckSchemaV12,
@@ -34,9 +35,11 @@ import {
     hostedLaneSnapshotSchemas,
     hostedMultiTrackDraftRequestSchema,
     hostedPendingLaneItemSchema,
+    hostedRangeDraftRequestSchema,
     hostedSnapshotSchemaV12,
     hostedSyncSchemaV12,
     parseHostedLaneRequest,
+    spliceHostedRange,
     toHostedDiagnostics,
     type HostedCommandV12,
 } from './src/lib/studio/hostedLanes';
@@ -194,6 +197,47 @@ test('drift guard: the local multi-track tool accepts and refuses the same batch
     assert.deepEqual(wire[0], { line: 2, column: 3, message: 'Bad bass.', trackId: 'bass' });
     assert.equal(wire[1].trackId, 'drums');
     assert.ok(hostedAckSchemaV12.safeParse({ requestId: 'multi-1', status: 'rejected', diagnostics: wire }).success);
+});
+
+test('drift guard: the local range tool and the hosted contract accept, splice and refuse the same ranges', () => {
+    const { rangeTrackSource, rangeRequest, rangeResult } = HOSTED_V12_EXAMPLES;
+    const fresh = createStudioProject({ bass: rangeTrackSource });
+    assert.equal(fresh.revision, rangeRequest.baseRevision);
+
+    const local = (change: Record<string, unknown>) => dispatchStudioCommand(fresh, 'code_patch_range', { ...rangeRequest, ...change });
+    // What a server answers before it has stored anything: shape (400), then range (409), then size (422).
+    const hosted = (change: Record<string, unknown>) => {
+        const parsed = hostedRangeDraftRequestSchema.safeParse({ ...rangeRequest, ...change });
+        return parsed.success ? spliceHostedRange(rangeTrackSource, parsed.data) : { ok: false as const, code: 'invalid_input' };
+    };
+
+    const cases: [string, Record<string, unknown>][] = [
+        ['the shared example', {}],
+        ['an insertion', { start: 17, end: 17, expected: '', replacement: ' b1' }],
+        ['a deletion', { start: 14, end: 17, expected: ' e2', replacement: '' }],
+        ['stale expected text', { expected: 'g2' }],
+        ['start after end', { start: 17, end: 15, expected: '' }],
+        ['a range past the end of the track', { start: 30, end: 40, expected: 'x' }],
+        ['a result over 4096 characters', { start: 0, end: 0, expected: '', replacement: '/'.repeat(4096) }],
+        ['an offset past 32768', { end: 32_769 }],
+        ['a replacement over 4096 characters', { replacement: 'x'.repeat(4097) }],
+        ['an unknown track', { trackId: 'guitar' }],
+    ];
+    for (const [name, change] of cases) {
+        const fromLocal = local(change);
+        const fromHosted = hosted(change);
+        if (fromLocal.ok) {
+            assert.ok(fromHosted.ok, `${name}: hosted accepts what local accepts`);
+            if (fromHosted.ok) assert.equal(fromHosted.source, fromLocal.project.draft?.source, `${name}: the same spliced track`);
+        } else {
+            assert.equal(fromHosted.ok, false, `${name}: hosted refuses what local refuses`);
+            if (!fromHosted.ok) assert.equal(fromHosted.code, fromLocal.error.code, `${name}: for the same reason`);
+        }
+    }
+
+    const example = spliceHostedRange(rangeTrackSource, rangeRequest);
+    assert.ok(example.ok && example.source === rangeResult, 'the example changes only the last note');
+    assert.equal(hostedLaneFromRoute(HOSTED_RANGE_ROUTE), undefined, 'a range draft is a track draft, not a lane');
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {
