@@ -118,7 +118,10 @@ test('hosted v1.1 documents exact transport wire shapes and a separate perform s
     assert.deepEqual(schemas.HostedTransportCommand.properties.type, { const: 'transport' });
     assert.deepEqual(schemas.HostedTransportCommand.properties.action.enum, ['start', 'stop']);
     assert.deepEqual(schemas.HostedCommand.required, ['requestId', 'command']);
-    assert.deepEqual(schemas.HostedCommandQueued.properties.status, { const: 'pending' });
+    assert.deepEqual(submit.responses['200'].content['application/json'].schema.properties.result,
+        { $ref: '#/components/schemas/HostedCommandReceipt' }, 'An identical retry can return a terminal receipt.');
+    assert.match(submit.description, /new command returns pending/i);
+    assert.equal(schemas.HostedCommandReceipt.properties.reason.maxLength, 120);
     assert.deepEqual(schemas.HostedCommandReceipt.properties.status.enum, ['pending', 'scheduled', 'rejected', 'expired']);
     assert.deepEqual(schemas.HostedCommandDelivery.required, ['requestId', 'command', 'ttlMs']);
     assert.deepEqual(schemas.HostedSyncWithCommandAck.required, ['snapshot', 'commandAck']);

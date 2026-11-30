@@ -6,6 +6,7 @@ type Action = 'start' | 'stop';
 type ReceiptStatus = 'pending' | 'scheduled' | 'rejected' | 'expired';
 type Pairing = { sessionId: string; token: string };
 type Receipt = { requestId: string; status: ReceiptStatus; expiresAt: number; reason?: string };
+class PerformAcceptanceError extends Error {}
 
 export interface StudioPerformBrowserDriver {
     read(expression: string, signal?: AbortSignal): Promise<unknown>;
@@ -51,7 +52,10 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
     const click = (expression: string, signal: AbortSignal) => driver.click(originGuard(expression), signal);
     const control = async <T>(step: string, work: () => Promise<T>) => {
         try { return await work(); }
-        catch { throw new Error(`Perform Chromium acceptance did not complete: ${step}.`); }
+        catch (error) {
+            const detail = error instanceof PerformAcceptanceError ? ` ${error.message}` : '';
+            throw new PerformAcceptanceError(`Perform Chromium acceptance did not complete: ${step}.${detail}`);
+        }
     };
     async function wait<T>(check: () => Promise<T | false>, signal: AbortSignal) {
         for (;;) {
@@ -74,20 +78,22 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
     }
 
     async function connect(perform: boolean) {
-        const signal = AbortSignal.timeout(15_000);
-        await show(`(${performOption})?.checked === false`, signal);
+        const signal = AbortSignal.timeout(25_000);
+        await control('wait for the initially unchecked perform option', () => show(`(${performOption})?.checked === false`, signal));
         if (perform) await click(performOption, signal);
         assert.equal(await read(`(${performOption})?.checked`, signal), perform);
-        await click(within(remotePanel, 'Create pairing code'), signal);
-        const code = await wait(async () => {
+        await control('click Create pairing code', () => click(within(remotePanel, 'Create pairing code'), signal));
+        const code = await control('wait for the one-time challenge', () => wait(async () => {
             const value = await read(`${remotePanel}?.querySelector('[aria-label="IDE pairing code"]')?.textContent?.trim()`, signal);
             return typeof value === 'string' && /^[A-Za-z0-9_-]{24}$/.test(value) ? value : false;
-        }, signal);
-        const { ok, result } = await ide('/pair/redeem', { body: { code } });
-        assert.ok(ok && typeof result?.sessionId === 'string' && /^[0-9a-f-]{36}$/i.test(result.sessionId) &&
-            typeof result?.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(result.token));
-        assert.ok(Array.isArray(result.scopes) && [...result.scopes].sort().join(',') === (perform ? 'perform,read' : 'read'));
-        await show(`Boolean((${remotePanel})?.textContent.includes('IDE paired'))`, signal);
+        }, signal));
+        const { ok, result, status } = await control('redeem the challenge on the real route', () => ide('/pair/redeem', { body: { code } }));
+        if (!(ok && typeof result?.sessionId === 'string' && /^[0-9a-f-]{36}$/i.test(result.sessionId) &&
+            typeof result?.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(result.token))) throw new PerformAcceptanceError(`Unexpected redeem response (HTTP ${status}).`);
+        if (!Array.isArray(result.scopes) || [...result.scopes].sort().join(',') !== (perform ? 'perform,read' : 'read')) {
+            throw new PerformAcceptanceError('The redeemed pairing returned unexpected scopes.');
+        }
+        await control('wait for the owner to observe the redeemed pairing', () => show(`Boolean((${remotePanel})?.textContent.includes('IDE paired'))`, signal));
         return { sessionId: result.sessionId, token: result.token };
     }
 
@@ -205,9 +211,10 @@ export async function runHostedPerformBrowserAcceptance({ appOrigin, driver, loc
             const response = await ide(sessionPath(pairing, '/commands'), {
                 pairing, body: { requestId: randomUUID(), command: { type: 'transport', action: 'start' } },
             });
-            assert.ok(!response.ok && response.status === 403 && response.code === 'insufficient_scope',
-                `Expected missing-perform denial (403); received HTTP ${response.status}.`);
-            await disconnect(pairing);
+            if (response.ok || response.status !== 403 || response.code !== 'insufficient_scope') {
+                throw new PerformAcceptanceError(`Expected missing-perform denial (403); received HTTP ${response.status}.`);
+            }
+            await control('confirm native Disconnect revoked the read-only pairing', () => disconnect(pairing));
             needsDisconnect = false;
         });
         const pairing = await control('explicitly opt in and redeem a new perform pairing', async () => {

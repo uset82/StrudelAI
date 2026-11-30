@@ -113,7 +113,7 @@ En una sesión nueva, el flujo MCP normal (`AETHER_QA_ASSERT_HOSTED_APPLIED=0`) 
 
 Ejecuta `npm run build` y después `npm run test:studio-hosted-production`. La prueba inicia dos instancias temporales de Next en loopback con las variables de base de datos vacías: comprueba `404 not_found` con el flag apagado y `503 storage_unavailable` con el flag encendido. También verifica el estado anunciado por `/api/studio/capabilities` y que las trazas y los artefactos de producción no incluyan PGlite.
 
-Esta prueba no ejecuta migraciones ni conecta con Neon o Netlify. `enabled` en discovery indica que el flag está activo, no que el almacén esté listo. La suite `npm run test:studio-hosted-pairing` cubre el almacén con PGlite; la validación con Neon real y el límite por cliente siguen pendientes.
+Esta prueba no ejecuta migraciones ni conecta con Neon o Netlify. `enabled` en discovery indica que el flag está activo, no que el almacén esté listo. La suite `npm run test:studio-hosted-pairing` cubre el almacén con PGlite y el límite por cliente de `650c00f`; falta validarlo con Neon real.
 
 ### Ronda 4: transporte remoto autorizado
 
@@ -131,3 +131,9 @@ node --import tsx tools/test-studio-audio-browser.mjs http://127.0.0.1:3000
 La aceptación usa una sesión desechable, genera una pista de bajo local y mide el máster de Chromium. No acredita una salida de auriculares física, un IDE real ni un despliegue en Netlify.
 
 Con `AETHER_QA_PERFORM=local`, el mismo arnés aísla Play y Stop locales sin emparejar. Chromium midió un pico del máster de `−120 dBFS` antes de Play, `−16.49 dBFS` con el bajo reproduciéndose y `−120 dBFS` tras Stop. También comprobó la transición de estado visible. El reloj de Strudel tiene prioridad sobre `window.scheduler`, el planificador de tareas nativo del navegador.
+
+**Ruta real del mismo origen:** `4ffa414` (merge `bf43f5c`). La casilla inicial quedó desmarcada; un cliente sin `perform` recibió `403 insufficient_scope`. Con permiso, el audio bloqueado dio `user_action_required` y siguió mudo tras el desbloqueo. Start produjo `−16.49 dBFS` y Stop volvió a `−120 dBFS`; también se midieron `−120 dBFS` al reconectar después del TTL y tras revocar con Start en cola. Las cinco pistas y la revisión 1 quedaron intactas.
+
+Sobre esa misma integración, la regresión v1 repitió HTTP y MCP estrictos en sesiones nuevas con `[false,true]`, Undo y revocación. La suite en vivo v1 pasó 4/4 y la publicación de discovery/OpenAPI se comprobó por HTTP local (7/7).
+
+**Para Antigravity, antes de la preview:** documentar `401 unauthorized` tras revocar la sesión, frente a `accepted:false` para un acuse inválido o tardío en una sesión todavía autorizada. Revisar que las búsquedas por ID solo consulten entradas propias del almacén y que el vencimiento se revalide durante una escritura lenta en Postgres. La prueba local no cubre esos casos con Neon.

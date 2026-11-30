@@ -38,7 +38,7 @@ const redeemed = { sessionId, token: credential, scopes: v1Scopes, expiresAt };
 const draft = { requestId, trackId, source, baseRevision: revision };
 const sync = { snapshot: ref('HostedSnapshot'), ack: ref('HostedDraftAck') };
 const syncResult = { paired: { type: 'boolean' }, pending: nullable('HostedPendingDraft') };
-const commandReason = { ...text, description: 'Optional rejection reason, including user_action_required (audio locked) or late (not enough time remains).' };
+const commandReason = { ...text, maxLength: 120, description: 'Optional rejection reason, including user_action_required (audio locked) or late (not enough time remains).' };
 
 export const STUDIO_HOSTED_SCHEMAS = {
     HostedError: strict({ ok: { const: false }, error: strict({ code: text, message: text }) }),
@@ -70,7 +70,6 @@ export const STUDIO_HOSTED_SCHEMAS = {
     HostedRevoked: strict({ revoked: { const: true } }),
     HostedTransportCommand: strict({ type: { const: 'transport' }, action: { ...text, enum: ['start', 'stop'] } }),
     HostedCommand: strict({ requestId, command: ref('HostedTransportCommand') }),
-    HostedCommandQueued: strict({ requestId, status: { const: 'pending' }, expiresAt }),
     HostedCommandReceipt: strict({
         requestId, status: { ...text, enum: ['pending', 'scheduled', 'rejected', 'expired'] }, expiresAt, reason: commandReason,
     }, ['requestId', 'status', 'expiresAt']),
@@ -239,10 +238,11 @@ export const STUDIO_HOSTED_PATHS = {
         post: {
             ...v11, operationId: 'queueHostedStudioTransport', 'x-studio-required-scope': 'perform',
             summary: 'Queue a short-lived start or stop command without changing tracks or revision',
-            description: 'A pending receipt does not indicate playback. The request ID identifies this submission; reusing it with different command content returns request_conflict.',
+            description: 'A new command returns pending. An identical retry returns the current receipt without queueing it again. Reusing the same request ID with different content returns request_conflict. No receipt by itself proves playback.',
             security: clientAuth, requestBody: requestBody(ref('HostedCommand')),
-            responses: responses(ref('HostedCommandQueued'), {
+            responses: responses(ref('HostedCommandReceipt'), {
                 ...bodyErrors, '401': authError, '403': clientForbidden, '409': 'request_conflict: Request ID reused with different command content.',
+                '429': 'rate_limited or session_limit: Request rate or per-pairing limit exceeded.',
             }),
         },
     },

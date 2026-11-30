@@ -76,5 +76,5 @@ Errores: `401 unauthorized`, `401 invalid_pair_code`, `403 insufficient_scope`, 
 ## Ronda 4: permiso de transporte y contrato v1.1
 
 - **Codex:** opt-in en el panel, registro común para Play/Stop, acuse antes de programar, historial local, catálogo de cobertura y OpenAPI. Las pruebas del navegador contra el relé simulado están en `test:studio-joined`.
-- **Antigravity:** servidor de `perform`. Cuando se integre, ejecutar la [aceptación en Chromium](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-4-transporte-remoto-autorizado): Start/Stop, audio bloqueado, revocación en cola, desconexión mayor que el TTL e invariancia de las cinco pistas y la revisión. La simulación no acredita esta prueba.
+- **Antigravity:** servidor de `perform` `4ffa414` y límite por cliente `650c00f`, integrados en `bf43f5c`. La [aceptación real en Chromium](STUDIO_BETA_LISTENING_AND_HANDOFF.md#ronda-4-transporte-remoto-autorizado) pasó contra la ruta del mismo origen: Start/Stop, audio bloqueado, revocación en cola, desconexión mayor que el TTL e invariancia de las cinco pistas y la revisión.
 - **Zcode:** matriz de compatibilidad y evidencia del cliente. Las celdas de IDEs reales, Netlify y auriculares físicos siguen sin acreditarse con los arneses locales.
