@@ -7,7 +7,7 @@ export const DEFAULT_DJ_SET: StudioDjSetPlan = {
 export type DjLocalAction = { type: 'grids' | 'preview' | 'perform' | 'stop' | 'export' }
     | { type: 'play' | 'cue'; deck: 'A' | 'B' }
     | { type: 'grid'; deck: 'A' | 'B'; downbeatSec: number };
-export type DjLocalActions = {
+export type DjLocalActions = import('./browser-dj-session').DjBrowserPort & {
     run(action: DjLocalAction): string;
     isAudioUnlocked(): boolean;
     play(deck: 'A' | 'B', allowUnlock: boolean): boolean;

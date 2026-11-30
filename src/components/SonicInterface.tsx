@@ -13,6 +13,8 @@ import { StudioPairingPanel } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
+import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
+import { readStudioMixerLevels } from '@/lib/audio/studioMeter';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, parseDjLocalAction, type DjLocalActions } from '@/lib/studio/djChat';
 import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
@@ -240,6 +242,17 @@ export default function SonicInterface() {
     const stageMixer = mixer.stage;
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
     const djActions = useRef<DjLocalActions>(null);
+    const djEvents = useRef<ReturnType<typeof createDjBrowserSession> | null>(null);
+    const endDj = useCallback((reason: Parameters<NonNullable<typeof djEvents.current>['end']>[0]) => djEvents.current?.end(reason), []);
+    const reviewDj = useCallback((review: DjReview) => {
+        if (review.signal.aborted) return;
+        const entry = { ...review, settle(loaded: boolean) {
+            review.settle(loaded);
+            setDjSetProposal(prev => prev?.review !== entry ? prev : loaded ? { id: review.id, plan: review.plan } : null);
+        } };
+        setDjSetProposal({ id: review.id, plan: review.plan, review: entry });
+        review.signal.addEventListener('abort', () => setDjSetProposal(prev => prev?.review === entry ? null : prev), { once: true });
+    }, []);
     const djNotice = useCallback((message: string) => logLocalExchange(null, message), [logLocalExchange]);
     useEffect(() => { if (transitionProposal) setViewMode('djmixer'); }, [transitionProposal]);
     const studioDraftProps = {
@@ -1333,6 +1346,7 @@ export default function SonicInterface() {
                                 <StudioDraftPanel {...studioDraftProps} placement="code" />
                                 <MixerDraftPanel {...mixer.controls} />
                                 <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot} stageDraft={stagePairedDraft}
+                                    djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} />
                                 <div className="min-h-0 flex-1 p-2 max-sm:p-2">
@@ -1387,7 +1401,7 @@ export default function SonicInterface() {
 
                         <div className={`min-h-[620px] overflow-y-auto overflow-x-hidden lg:h-full lg:min-h-0 ${viewMode === 'djmixer' ? '' : 'hidden'}`}>
                             <DJMixerView bpm={bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal} djSetProposal={djSetProposal}
-                                actionsRef={djActions} onDjNotice={djNotice}
+                                actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj}
                                 onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)} />
                         </div>
 

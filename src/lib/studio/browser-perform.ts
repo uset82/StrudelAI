@@ -1,18 +1,22 @@
 export type BrowserPerformAction = 'start' | 'stop';
-type RelayRejection = 'user_action_required' | 'late';
+export type BrowserDjCommand = { type: 'dj'; action: 'play'; deck: 'A' | 'B' } |
+    { type: 'dj'; action: 'perform_transition'; planRequestId: string } | { type: 'dj'; action: 'stop' };
+export type DjDenial = 'not_shared' | 'user_action_required' | 'plan_not_ready' | 'deck_not_playing';
+type RelayRejection = DjDenial | 'late';
 
 export type BrowserPerformAck = Readonly<
     { requestId: string; status: 'scheduled' }
     | { requestId: string; status: 'rejected'; reason: RelayRejection }
 >;
 
-export type BrowserPerformActivity = { requestId: string; action: BrowserPerformAction } & (
+export type BrowserPerformActivity = { requestId: string; action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' } & (
     { status: 'executed' }
     | { status: 'rejected'; reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed' }
 );
 
 type SyncAttempt = Readonly<{ commandAck?: BrowserPerformAck }>;
-type Delivery = { requestId: string; action: BrowserPerformAction; expiresAt: number; ack: BrowserPerformAck };
+type Parsed = { requestId: string; ttlMs: number } & ({ action: BrowserPerformAction; dj?: undefined } | { action: 'dj_play' | 'dj_stop' | 'dj_transition'; dj: BrowserDjCommand });
+type Delivery = Parsed & { expiresAt: number; ack: BrowserPerformAck };
 
 // Fail closed if the reply is too old or there is not enough time for the ack to travel.
 export const BROWSER_PERFORM_ACK_SLACK_MS = 250;
@@ -26,21 +30,31 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
         : undefined;
 }
 
-function readDelivery(value: unknown) {
+function readDelivery(value: unknown): Parsed | undefined {
     const delivery = asRecord(value);
     const command = asRecord(delivery?.command);
     const requestId = delivery?.requestId;
     const ttlMs = delivery?.ttlMs;
     if (typeof requestId !== 'string' || requestId.length < 1 || requestId.length > 80 || /[^A-Za-z0-9_-]/.test(requestId)
-        || typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || command?.type !== 'transport'
-        || (command.action !== 'start' && command.action !== 'stop')) return;
-    return { requestId, ttlMs, action: command.action } as const;
+        || typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || !command) return;
+    if (command.type === 'transport' && (command.action === 'start' || command.action === 'stop')) return { requestId, ttlMs, action: command.action };
+    if (command.type !== 'dj') return;
+    const keys = Object.keys(command).length;
+    if (keys === 2 && command.action === 'stop') return { requestId, ttlMs, action: 'dj_stop', dj: { type: 'dj', action: 'stop' } };
+    if (keys === 3 && command.action === 'play' && (command.deck === 'A' || command.deck === 'B')) return {
+        requestId, ttlMs, action: 'dj_play', dj: { type: 'dj', action: 'play', deck: command.deck },
+    };
+    if (keys === 3 && command.action === 'perform_transition' && typeof command.planRequestId === 'string'
+        && /^[A-Za-z0-9_-]{1,80}$/.test(command.planRequestId)) return {
+        requestId, ttlMs, action: 'dj_transition', dj: { type: 'dj', action: 'perform_transition', planRequestId: command.planRequestId },
+    };
 }
 
-export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, onAction, now = () => performance.now() }: {
+export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, dj, onAction, now = () => performance.now() }: {
     allowed: boolean;
     isAudioUnlocked: () => boolean;
     execute: (action: BrowserPerformAction, expiresAtMonotonic: number) => boolean;
+    dj?: { check(command: BrowserDjCommand): DjDenial | undefined; execute(command: BrowserDjCommand, requestId: string, expiresAt: number): boolean };
     onAction?: (event: BrowserPerformActivity) => void;
     now?: () => number;
 }) {
@@ -50,8 +64,11 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
     let active: { attempt: SyncAttempt; startedAt: number } | undefined;
     const seen = new Set<string>();
 
-    function unlocked() {
-        try { return isAudioUnlocked(); } catch { return false; }
+    function denied(delivery: Parsed): DjDenial | undefined {
+        try {
+            if (delivery.dj) return dj ? dj.check(delivery.dj) : 'not_shared';
+            return isAudioUnlocked() ? undefined : 'user_action_required';
+        } catch { return 'user_action_required'; }
     }
 
     function reject(delivery: Delivery, reason: Extract<BrowserPerformActivity, { status: 'rejected' }>['reason']) {
@@ -71,8 +88,10 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
         seen.clear();
     }
 
-    function chooseAck(requestId: string, expiresAt: number, at: number): BrowserPerformAck {
-        if (!unlocked()) return Object.freeze({ requestId, status: 'rejected', reason: 'user_action_required' });
+    function chooseAck(delivery: Parsed, expiresAt: number, at: number): BrowserPerformAck {
+        const { requestId } = delivery;
+        const reason = denied(delivery);
+        if (reason) return Object.freeze({ requestId, status: 'rejected', reason });
         if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
         return Object.freeze({ requestId, status: 'scheduled' });
     }
@@ -82,7 +101,7 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
         if (!allowed || closed) return Object.freeze({});
         // There should be one poll at a time. Superseding an in-flight ack cannot allow a later replay.
         if (active) clearPending('unconfirmed');
-        if (pending?.ack.status === 'scheduled') pending.ack = chooseAck(pending.requestId, pending.expiresAt, startedAt);
+        if (pending?.ack.status === 'scheduled') pending.ack = chooseAck(pending, pending.expiresAt, startedAt);
         const attempt = Object.freeze(pending ? { commandAck: pending.ack } : {});
         active = { attempt, startedAt };
         return attempt;
@@ -113,10 +132,14 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
             if (delivery.ack.status === 'rejected') reject(delivery, delivery.ack.reason);
             else if (!result.accepted) reject(delivery, 'unconfirmed');
             else if (now() >= delivery.expiresAt) reject(delivery, 'late');
-            else if (!unlocked()) reject(delivery, 'user_action_required');
             else {
+                const reason = denied(delivery);
+                if (reason) { reject(delivery, reason); return; }
                 let executed = false;
-                try { executed = execute(delivery.action, delivery.expiresAt); } catch { /* Keep a rejected outcome. */ }
+                try {
+                    executed = delivery.dj ? !!dj?.execute(delivery.dj, delivery.requestId, delivery.expiresAt)
+                        : execute(delivery.action, delivery.expiresAt);
+                } catch { /* Keep a rejected outcome. */ }
                 if (executed) onAction?.({ requestId: delivery.requestId, action: delivery.action, status: 'executed' });
                 else reject(delivery, 'execution_failed');
             }
@@ -132,7 +155,7 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
         // The server measured remaining TTL sometime after this request began. Starting from
         // the request timestamp is conservative even after a stalled response or a suspended tab.
         const expiresAt = startedAt + Math.min(next.ttlMs, MAX_TTL_MS);
-        pending = { requestId: next.requestId, action: next.action, expiresAt, ack: chooseAck(next.requestId, expiresAt, now()) };
+        pending = { ...next, expiresAt, ack: chooseAck(next, expiresAt, now()) };
     }
 
     function failSync(attempt: SyncAttempt) {

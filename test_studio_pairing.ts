@@ -10,6 +10,7 @@ import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './src/lib/studio/ssnnP
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 import { mixerPlanSchema, mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { browserSharedSnapshot, browserWireAck, draftDiagnosticAck } from './src/lib/studio/browser-shared-lanes';
 
 const project = createStudioProject({
     drums: 's("bd sd")',
@@ -58,6 +59,30 @@ const mixerPlan = mixerPlanSchema.parse({
     version: 1, baseRevision: mixer.revision, operations: [{ type: 'set_tempo', bpm: 126 }],
 });
 const mixerDraft = { requestId: 'mixer-1', plan: mixerPlan };
+
+test('browser start and sync expose exactly the opted-in lanes on either relay', () => {
+    const broker = new StudioPairingBroker();
+    for (let mask = 0; mask < 16; mask++) {
+        const consent = { shareArrangement: !!(mask & 1), shareSsnn: !!(mask & 2), shareVoice: !!(mask & 4), shareMixer: !!(mask & 8) };
+        const projected = browserSharedSnapshot(project, consent, allWithMixer);
+        const owner = broker.consent({ scopes: ['read'], snapshot: projected });
+        const client = broker.redeem({ code: owner.code });
+        broker.sync(owner.sessionId, owner.ownerToken, { snapshot: projected });
+        const expected = { ...snapshot, ...(mask & 1 && { arrangement: arrange }), ...(mask & 2 && { ssnn }), ...(mask & 4 && { voice }), ...(mask & 8 && { mixer }) };
+        assert.deepEqual(broker.inspect(owner.sessionId, client.token), expected);
+        assert.deepEqual(browserSharedSnapshot(project, consent, {}), snapshot);
+    }
+});
+
+test('hosted rejections include bounded diagnostics; local and staged receipts keep their v1 shape', () => {
+    const ack = draftDiagnosticAck('bad-bass', Array.from({ length: 14 }, (_, i) => ({ line: i + 1, column: 3, message: 'x'.repeat(220), privateField: 'never sent' })));
+    const hosted = browserWireAck(ack, true);
+    assert.ok('diagnostics' in hosted);
+    assert.equal(hosted.diagnostics.length, 10);
+    assert.deepEqual(hosted.diagnostics[9], { line: 10, column: 3, message: 'x'.repeat(200) });
+    assert.equal('diagnostics' in browserWireAck(ack, false), false);
+    assert.equal('diagnostics' in browserWireAck({ ...ack, status: 'staged' }, true), false);
+});
 
 test('consent, redemption, read scope, isolation and revocation', () => {
     const broker = new StudioPairingBroker();

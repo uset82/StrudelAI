@@ -18,6 +18,7 @@ import { DJSetDraftPanel, type DJSetProposal } from './DJSetDraftPanel';
 import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
 import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
 import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
+import type { DjDeckView } from '@/lib/studio/browser-dj-session';
 import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, type DjLocalActions } from '@/lib/studio/djChat';
 
@@ -70,6 +71,7 @@ type UploadedLibraryItem = {
     bpm: number | null;
     downbeatSec: number | null;
     gridSource?: 'artist-tempo' | 'user-grid';
+    bpmSource?: 'declared' | 'measured' | 'user';
     audioBuffer: AudioBuffer;
     waveform: number[];
     origin: DjFileOrigin;
@@ -1577,6 +1579,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     id: demo.id,
                     name: demo.title,
                     bpm: demo.bpm,
+                    bpmSource: 'declared',
                     downbeatSec: null,
                     gridSource: 'artist-tempo',
                     audioBuffer,
@@ -1627,7 +1630,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         setMediaStatus({ message: 'Recording removed from this session.' });
     }, [browseItem.id, canRemoveLocal]);
 
-    const updateItemGrid = useCallback((item: LibraryItem, data: unknown) => {
+    const updateItemGrid = useCallback((item: LibraryItem, data: unknown, source: 'measured' | 'user' = 'user') => {
         if (item.kind !== 'uploaded') return false;
         const parsed = parseDjBeatgrid(data, item.audioBuffer.duration);
         if (!parsed) {
@@ -1639,13 +1642,14 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         setUploadedTracks(prev => prev.map(t => t.id === item.id ? {
             ...t,
             bpm: parsed.bpm ?? t.bpm,
+            bpmSource: parsed.bpm === null || (parsed.bpm === t.bpm && source !== 'measured') ? t.bpmSource : source,
             downbeatSec: parsed.downbeatSec ?? t.downbeatSec,
             gridSource: 'user-grid',
         } : t));
         setMediaStatus({ message: `Grid updated for ${item.name}. This grid is user-supplied, not measured.` });
         return true;
     }, [cancelPhaseJump]);
-    const updateBrowseGrid = useCallback((data: unknown) => updateItemGrid(browseItem, data), [browseItem, updateItemGrid]);
+    const updateBrowseGrid = useCallback((data: unknown, source?: 'measured' | 'user') => updateItemGrid(browseItem, data, source), [browseItem, updateItemGrid]);
 
     const importBeatgridFile = useCallback(async (file: File) => {
         if (browseItem.kind !== 'uploaded') return;
@@ -1726,6 +1730,25 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     };
     const gridSummary = [deckAItem, deckBItem].map((item, i) => `${i ? 'B' : 'A'}: ${item.bpm ?? 'unknown'} BPM, downbeat ${item.kind === 'uploaded' && item.downbeatSec !== null ? item.downbeatSec + ' s' : 'not set'}`).join('; ');
     React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
+        view() {
+            const visibleDeck = (item: LibraryItem, playing: boolean): DjDeckView => {
+                if (item.kind !== 'uploaded' || item.origin.kind !== 'cc0-demo' || (item.id !== 'dj-demo-extended' && item.id !== 'dj-demo-drama')) {
+                    return { assetId: null, playing, bpm: null, bpmSource: null };
+                }
+                return { assetId: item.id, playing, bpm: item.bpm, bpmSource: item.bpm === null ? null : item.bpmSource ?? 'declared' };
+            };
+            const plan = transitionRef.current, audio = djAudioRef.current;
+            return { crossfader: (crossfaderRef.current + 1) / 2, decks: {
+                A: visibleDeck(deckAItem, !!audio?.deckA.deck.isPlaying()), B: visibleDeck(deckBItem, !!audio?.deckB.deck.isPlaying()),
+            }, automation: !plan || !audio ? 'idle' : audio.ctx.currentTime < plan.when ? 'scheduled' : 'running' };
+        },
+        ready(plan) {
+            if (!approvedSetPlan || plan.decks.A !== approvedSetPlan.decks.A || plan.decks.B !== approvedSetPlan.decks.B ||
+                plan.transition.from !== approvedSetPlan.transition.from || plan.transition.bars !== approvedSetPlan.transition.bars || transitionRef.current) return false;
+            const prepared = prepareTransition({ version: 1, ...plan.transition });
+            return prepared.ready && prepared.preparedCue !== null;
+        },
+        cancelRemote() { cancelTransition('IDE transition cancelled: pairing revoked.', 'revoked'); },
         isAudioUnlocked, play: playDeck, stop: stopDjDecks,
         perform(intent) {
             if (!isAudioUnlocked()) return false;
@@ -2540,7 +2563,7 @@ function MixerPanel({
     browseTrackBpm: number | null;
     browseOrigin?: DjFileOrigin;
     browseGrid?: BrowseGridInfo;
-    onEditGrid: (values: DjBeatgrid) => void;
+    onEditGrid: (values: DjBeatgrid, source?: 'measured' | 'user') => void;
     onBrowseIndex: (idx: number) => void;
     onLoadA: () => void;
     onLoadB: () => void;
@@ -2727,7 +2750,7 @@ function MixerPanel({
     );
 }
 
-function DjBeatgridEditor({ grid, onSave }: { grid: BrowseGridInfo; onSave: (values: DjBeatgrid) => void }) {
+function DjBeatgridEditor({ grid, onSave }: { grid: BrowseGridInfo; onSave: (values: DjBeatgrid, source?: 'measured' | 'user') => void }) {
     const status = grid.gridSource === 'artist-tempo' ? 'Artist tempo, downbeat not set'
         : grid.bpm !== null && grid.downbeatSec !== null ? 'User-supplied grid'
         : grid.bpm !== null || grid.downbeatSec !== null ? 'Incomplete user grid' : 'No beatgrid';
@@ -2757,7 +2780,7 @@ function DjBeatgridEditor({ grid, onSave }: { grid: BrowseGridInfo; onSave: (val
                 </label>
                 <button type="submit" className="rounded border border-cyan-300/30 bg-cyan-300/10 px-2 py-1 font-semibold text-cyan-100">Save grid</button>
             </form>
-            <DJBeatSuggestion key={grid.id} audio={grid.audioBuffer} onApply={onSave} />
+            <DJBeatSuggestion key={grid.id} audio={grid.audioBuffer} onApply={values => onSave(values, 'measured')} />
         </details>
     );
 }

@@ -15,7 +15,7 @@
     "studio:pairing": "tsx tools/studio-pairing.ts",
     "studio:hosted:migrate": "tsx src/lib/studio/hosted/postgresMigrate.ts",
     "test:studio-cli": "tsx --test test_studio_cli.ts",
-    "test:studio-joined": "tsx --test test_studio_joined_bass.ts test_studio_joined_client_adapters.ts test_studio_joined_browser_adapter.ts test_studio_joined_runner.ts test_studio_browser_pairing_relay.ts test_studio_browser_perform.ts test_studio_browser_transport.ts",
+    "test:studio-joined": "tsx --test test_studio_joined_bass.ts test_studio_joined_client_adapters.ts test_studio_joined_browser_adapter.ts test_studio_joined_runner.ts test_studio_browser_pairing_relay.ts test_studio_browser_perform.ts test_studio_browser_transport.ts test_studio_browser_dj_session.ts",
     "test:studio-hosted": "node --test \"tools/studio-hosted/tests/*.test.mjs\"",
     "test:studio-hosted-pairing": "tsx --test test_studio_hosted_pairing.ts test_studio_hosted_route.ts test_studio_hosted_store_conformance.ts test_studio_hosted_t05.ts test_studio_hosted_postgres.ts test_studio_hosted_ratelimit.ts test_studio_hosted_perform.ts",
     "test:studio-hosted-production": "node --test tools/test-studio-hosted-production.mjs",

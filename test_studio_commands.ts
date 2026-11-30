@@ -21,13 +21,13 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // Independent inventory of operation families visible in T01, including where local gestures,
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
-        hub: [['status', 'mixer', 'transport'], ['audio_unlock', 'mixer_apply'], ['external_view', 'metering', 'hosted_mixer']],
+        hub: [['status', 'mixer', 'transport', 'metering'], ['audio_unlock', 'mixer_apply'], ['external_view', 'hosted_mixer']],
         code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios'], ['browser_review', 'audition', 'provider_explanation'], ['selection_patch', 'hosted_diagnostics']],
-        arrange: [['timeline', 'edits'], ['apply', 'audition'], ['clip_creation', 'lane_mixer', 'hosted']],
+        arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer'], ['apply', 'audition'], ['structure', 'hosted']],
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
-        ssnn: [['factory', 'settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'engine_settings', 'hosted']],
-        voice: [['presets', 'effects'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference', 'more_effects', 'hosted']],
-        dj: [['catalog', 'plans'], ['import', 'review', 'cue', 'record_export'], ['deck_snapshot', 'deck_edits', 'performance']],
+        ssnn: [['factory', 'settings', 'engine_settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'hosted']],
+        voice: [['presets', 'effects', 'more_effects'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference', 'hosted']],
+        dj: [['catalog', 'plans'], ['import', 'review', 'cue', 'record_export', 'private_library'], ['deck_snapshot', 'deck_edits', 'performance']],
     };
     const statuses = ['covered', 'documented_exception', 'pending'] as const;
     const controlIds = new Set<string>();

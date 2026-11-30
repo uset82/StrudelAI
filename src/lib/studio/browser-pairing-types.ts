@@ -1,4 +1,4 @@
-import type { StudioTrack } from './commands';
+import type { StudioDiagnostic, StudioTrack } from './commands';
 import type { StudioArrangementPlan } from './arrangementPlan';
 import type { StudioSsnnPresetPlan } from './ssnnPlan';
 import type { StudioVoicePresetPlan } from './voicePlan';
@@ -43,4 +43,4 @@ export type StudioPairedMixerEdit = {
 
 export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit;
 
-export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string };
+export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: StudioDiagnostic[] };

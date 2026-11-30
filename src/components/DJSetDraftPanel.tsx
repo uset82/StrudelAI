@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildStudioDjSetPlan, type StudioDjSetPlan } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET } from '@/lib/studio/djChat';
 
-export type DJSetProposal = { id: string; plan: StudioDjSetPlan };
+export type DJSetProposal = { id: string; plan: StudioDjSetPlan; review?: import('@/lib/studio/browser-dj-session').DjReview };
 type ReviewedSet = Extract<ReturnType<typeof buildStudioDjSetPlan>, { ok: true }>;
 
 const button = 'min-h-8 rounded border border-white/15 px-2.5 py-1 text-xs font-medium text-slate-100 hover:border-amber-300/50 focus-visible:outline-2 focus-visible:outline-amber-300 disabled:opacity-45';
@@ -37,6 +37,16 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
     const [loaded, setLoaded] = useState(false);
     const consumedId = useRef(proposal?.id);
     const requestRef = useRef<AbortController | null>(null);
+    const reviewed = proposal?.review;
+
+    useEffect(() => {
+        if (!reviewed) return;
+        const abort = () => { requestRef.current?.abort(); setDraft(null); setNotice('IDE review ended. No new approval is possible.'); };
+        if (reviewed.signal.aborted || reviewed.expiresAt <= Date.now()) abort();
+        else reviewed.signal.addEventListener('abort', abort, { once: true });
+        const timer = window.setTimeout(() => { abort(); reviewed.settle(false); }, Math.max(0, reviewed.expiresAt - Date.now()));
+        return () => { clearTimeout(timer); reviewed.signal.removeEventListener('abort', abort); };
+    }, [reviewed]);
 
     const preview = useCallback((raw: unknown) => {
         const result = buildStudioDjSetPlan(raw);
@@ -49,7 +59,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
     }, []);
 
     useEffect(() => {
-        if (!active || !proposal || consumedId.current === proposal.id || requestRef.current) return;
+        if (!active || !proposal || proposal.review?.signal.aborted || consumedId.current === proposal.id || requestRef.current) return;
         consumedId.current = proposal.id;
         preview(proposal.plan);
     }, [active, loading, preview, proposal]);
@@ -72,7 +82,8 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
     };
 
     const loadPlan = async () => {
-        if (!active || !draft || blocked || mediaBusy || requestRef.current) return;
+        if (!active || !draft || blocked || mediaBusy || requestRef.current || reviewed?.signal.aborted || (reviewed && reviewed.expiresAt <= Date.now())) return;
+        if (reviewed && (consumedId.current !== proposal?.id || JSON.stringify(draft.plan) !== JSON.stringify(reviewed.plan))) return;
         const request = new AbortController();
         requestRef.current = request;
         setLoading(true);
@@ -80,6 +91,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
         setNotice('Preparing both recordings. Neither deck starts while loading.');
         try {
             const didLoad = await load(draft.plan, request.signal);
+            reviewed?.settle(didLoad && !request.signal.aborted);
             if (request.signal.aborted) {
                 setNotice('Set load cancelled. Your current decks were left in place.');
             } else if (didLoad) {
@@ -90,6 +102,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
                 setNotice('The set wasn’t loaded. See DJ audio sources for details.');
             }
         } catch {
+            reviewed?.settle(false);
             if (!request.signal.aborted) { setError(true); setNotice('The set could not load. Your decks are unchanged.'); }
         } finally {
             if (requestRef.current === request) { requestRef.current = null; setLoading(false); }
@@ -105,7 +118,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
                     <h3 id="dj-set-drafts" className="font-semibold text-slate-100">DJ set drafts</h3>
                     <p className="mt-0.5 text-slate-400">Review a two-track plan before replacing the decks. This doesn’t play, record, or export.</p>
                 </div>
-                <button type="button" className={button} disabled={loading} onClick={() => preview(DEFAULT_DJ_SET)}>Prepare demo set</button>
+                <button type="button" className={button} disabled={loading || !!reviewed} onClick={() => preview(DEFAULT_DJ_SET)}>Prepare demo set</button>
             </div>
             {draft && <div className="flex flex-wrap items-start justify-between gap-3 border-l-2 border-amber-400/60 bg-[#1b202c] p-2">
                 <div className="min-w-[190px] flex-1 space-y-1">
@@ -127,6 +140,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
                         <button type="button" className={`${button} border-amber-400/50 bg-amber-400/10`} disabled={blocked || mediaBusy} onClick={() => void loadPlan()}>Load planned decks</button>
                         <button type="button" className={button} onClick={() => downloadSetPlan(draft.plan)}>Download set plan</button>
                         <button type="button" className={button} onClick={() => {
+                            reviewed?.settle(false);
                             if (consumedId.current) dismiss?.(consumedId.current);
                             setDraft(null); setNotice('Set draft discarded.'); setError(false);
                         }}>Discard set draft</button>
@@ -137,7 +151,7 @@ export function DJSetDraftPanel({ proposal, active, blocked, mediaBusy, names, s
                 <summary className="w-fit cursor-pointer text-slate-400 focus-visible:outline-2 focus-visible:outline-amber-300">Import an IDE DJ set plan</summary>
                 <label className="mt-1 block">DJ set plan JSON<textarea value={portable} onChange={event => setPortable(event.currentTarget.value)} maxLength={4096} rows={3} spellCheck={false}
                     className="mt-1 block w-full max-w-xl rounded border border-white/15 bg-[#080a0d] p-2 font-mono focus-visible:outline-2 focus-visible:outline-amber-300" /></label>
-                <button type="button" className={`${button} mt-1`} disabled={loading || !portable.trim()} onClick={importPlan}>Preview DJ set</button>
+                <button type="button" className={`${button} mt-1`} disabled={loading || !!reviewed || !portable.trim()} onClick={importPlan}>Preview DJ set</button>
             </details>
             {notice && <p role={error ? 'alert' : 'status'} className={error ? 'text-rose-300' : 'text-slate-300'}>{notice}</p>}
         </section>

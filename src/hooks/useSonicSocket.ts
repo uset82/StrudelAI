@@ -13,6 +13,7 @@ import { isPureChatGreeting } from '@/lib/music/musicIntent';
 import { classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } from '@/lib/agent/requestIntent';
 import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
 import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
+import { draftDiagnosticAck } from '@/lib/studio/browser-shared-lanes';
 import { parseStudioChat, proposeLastBassBar } from '@/lib/studio/chatDraft';
 import { parseDjChatProposal } from '@/lib/studio/djChat';
 import type { DjTransitionIntent } from '@/lib/dj/transition';
@@ -699,7 +700,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         if (command.expiresAt <= Date.now()) return reject('Draft expired.');
         if (command.baseRevision !== project.revision) return reject('The browser revision changed. Read the current project and try again.');
         if (project.draft) return reject('A draft is already open. Ask the musician to apply or discard it first.');
-        if (!validateStrudelDraft(command.source).ok) return reject('The draft did not pass the browser’s Strudel validation.');
+        const validation = validateStrudelDraft(command.source);
+        if (!validation.ok) return draftDiagnosticAck(command.requestId, validation.diagnostics);
         if (!openStudioDraft(command.trackId, command.source)) return reject('The browser could not stage this draft.');
         setStudioFeedback('Draft staged from the paired IDE. Review it before you test, audition, or apply.');
         return { requestId: command.requestId, status: 'staged' };
