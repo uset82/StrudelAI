@@ -6,21 +6,28 @@ import demoTracks from './src/lib/dj/demo-tracks.json';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
 import { arrangementSnapshotSchema } from './src/lib/studio/arrangementPlan';
 import { createDjBrowserSession, type DjBrowserPort, type DjView } from './src/lib/studio/browser-dj-session';
-import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
+import { STUDIO_TRACKS, createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
 import { buildStudioDjSetPlan } from './src/lib/studio/djSetPlan';
 import {
     hostedAckSchema,
     hostedCommandRequestSchema,
     hostedCommandStatusSchema,
+    hostedRequestIdSchema,
     hostedSnapshotSchema,
     hostedSyncSchema,
 } from './src/lib/studio/hosted/types';
 import {
+    HOSTED_COMMAND_CANCEL_REASONS,
     HOSTED_COMMAND_REJECT_REASONS,
+    HOSTED_DIAGNOSTIC_MESSAGE_MAX,
     HOSTED_LANES,
     HOSTED_LANE_HAS_BASE_REVISION,
     HOSTED_LANE_ROUTES,
     HOSTED_LANE_UNAVAILABLE_CODES,
+    HOSTED_MAX_DIAGNOSTICS,
+    HOSTED_MULTI_TRACK_MAX,
+    HOSTED_MULTI_TRACK_MIN,
+    HOSTED_MULTI_TRACK_ROUTE,
     HOSTED_RANGE_ROUTE,
     HOSTED_V12_EXAMPLES,
     expectsCommandUpdate,
@@ -29,8 +36,10 @@ import {
     hostedCommandRequestSchemaV12,
     hostedCommandStatusSchemaV12,
     hostedDjAssetIdSchema,
+    hostedDjDeckSchema,
     hostedDjSnapshotSchema,
     hostedLaneFromRoute,
+    hostedLaneRequestSchemas,
     hostedLaneSnapshotRevision,
     hostedLaneSnapshotSchemas,
     hostedMultiTrackDraftRequestSchema,
@@ -48,6 +57,8 @@ import { StudioPairingBroker, StudioPairingError } from './src/lib/studio/pairin
 import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
 import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
 import { voiceSnapshotSchema } from './src/lib/studio/voicePlan';
+// The IDE clients' zero-dependency copy of this contract (DeepSeek's lane), checked below.
+import * as clientContract from './tools/studio-hosted/contract.mjs';
 
 const LOCAL_LANES = ['arrangement', 'ssnn', 'voice', 'mixer'] as const;
 const expectCode = (code: string) => (error: unknown) => error instanceof StudioPairingError && error.code === code;
@@ -238,6 +249,55 @@ test('drift guard: the local range tool and the hosted contract accept, splice a
     const example = spliceHostedRange(rangeTrackSource, rangeRequest);
     assert.ok(example.ok && example.source === rangeResult, 'the example changes only the last note');
     assert.equal(hostedLaneFromRoute(HOSTED_RANGE_ROUTE), undefined, 'a range draft is a track draft, not a lane');
+});
+
+test('drift guard: the IDE clients copy the contract constants exactly and never refuse a valid body', () => {
+    // tools/studio-hosted/contract.mjs copies these by hand, because the clients are .mjs with no dependencies.
+    const c = clientContract;
+    assert.deepEqual([...c.TRACK_IDS], [...STUDIO_TRACKS]);
+    assert.deepEqual([...c.LANES], [...HOSTED_LANES]);
+    assert.deepEqual({ ...c.LANE_ROUTES }, HOSTED_LANE_ROUTES);
+    assert.deepEqual({ ...c.LANE_UNAVAILABLE_CODES }, HOSTED_LANE_UNAVAILABLE_CODES);
+    assert.deepEqual({ ...c.LANE_HAS_BASE_REVISION }, HOSTED_LANE_HAS_BASE_REVISION);
+    assert.equal(c.MULTI_TRACK_ROUTE, HOSTED_MULTI_TRACK_ROUTE);
+    assert.equal(c.MULTI_TRACK_MIN, HOSTED_MULTI_TRACK_MIN);
+    assert.equal(c.MULTI_TRACK_MAX, HOSTED_MULTI_TRACK_MAX);
+    assert.equal(c.MAX_DIAGNOSTICS, HOSTED_MAX_DIAGNOSTICS);
+    assert.equal(c.DIAGNOSTIC_MESSAGE_MAX, HOSTED_DIAGNOSTIC_MESSAGE_MAX);
+    assert.deepEqual([...c.DJ_DECKS], [...hostedDjDeckSchema.options]);
+    assert.deepEqual([...c.COMMAND_REJECT_REASONS], [...HOSTED_COMMAND_REJECT_REASONS]);
+    assert.deepEqual([...c.COMMAND_CANCEL_REASONS], [...HOSTED_COMMAND_CANCEL_REASONS]);
+    assert.deepEqual([...c.COMMAND_STATUSES], [...hostedCommandStatusSchemaV12.options]);
+    for (const id of ['a', 'ok_id-1', 'a'.repeat(80), 'a'.repeat(81), 'bad id', 'bad/id', '']) {
+        assert.equal(c.REQUEST_ID_PATTERN.test(id), hostedRequestIdSchema.safeParse(id).success, `requestId ${JSON.stringify(id)}`);
+    }
+
+    // What each client validator answers for a body of a given contract schema. The clients check
+    // multi-track batches completely, so those must agree both ways. Lane plans, commands and DJ
+    // snapshots are deliberately shallower on the client (the server validates their internals),
+    // so there the rule is one-way: a body the contract accepts must never be refused by a client.
+    const lanesBySchema = new Map<unknown, typeof HOSTED_LANES[number]>(HOSTED_LANES.map((lane) => [hostedLaneRequestSchemas[lane], lane]));
+    const clientAccepts = (schema: unknown, value: unknown): boolean | undefined => {
+        if (schema === hostedMultiTrackDraftRequestSchema) return c.validateMultiTrackRequest(value).ok;
+        const lane = lanesBySchema.get(schema);
+        if (lane) return c.validateLaneRequest(lane, value).ok;
+        if (schema === hostedCommandRequestSchemaV12) return c.validateCommand((value as { command?: unknown }).command).ok;
+        if (schema === hostedDjSnapshotSchema) return c.isHostedDjSnapshot(value);
+        return undefined; // acks, updates and pending items: the clients only read those
+    };
+    let checked = 0;
+    for (const { name, schema, value } of HOSTED_V12_EXAMPLES.valid) {
+        const accepted = clientAccepts(schema, value);
+        if (accepted === undefined) continue;
+        checked++;
+        assert.equal(accepted, true, `${name}: the contract accepts it, so a client must too`);
+    }
+    for (const { name, schema, value } of HOSTED_V12_EXAMPLES.invalid) {
+        if (schema !== hostedMultiTrackDraftRequestSchema) continue;
+        checked++;
+        assert.equal(clientAccepts(schema, value), false, `${name}: the contract refuses it, so the client must too`);
+    }
+    assert.ok(checked >= 15, `cross-checked ${checked} shared examples`);
 });
 
 test('the DJ lane exposes bundled IDs only and accepts the planner output', () => {
