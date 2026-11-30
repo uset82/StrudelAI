@@ -1,5 +1,10 @@
 // Shared MCP stdio test harness: spawns mcp-server.mjs and speaks
 // newline-delimited JSON-RPC 2.0 exactly like an IDE host would.
+//
+// scriptPath lets a caller run the exact path written in an IDE recipe (the default
+// is this checkout's mcp-server.mjs, so every other suite keeps its behavior). The
+// path and its arguments travel as separate spawn() elements: no shell, so spaces
+// in the checkout path are safe.
 
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -7,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 export const MCP_SERVER_PATH = fileURLToPath(new URL('../mcp-server.mjs', import.meta.url));
 
-export function startMcp({ env = {}, args = [] } = {}) {
-    const child = spawn(process.execPath, [MCP_SERVER_PATH, ...args], {
+export function startMcp({ env = {}, args = [], scriptPath = MCP_SERVER_PATH } = {}) {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
         env: { ...process.env, ...env },
         stdio: ['pipe', 'pipe', 'pipe'],
     });
