@@ -39,26 +39,30 @@ function serverEntry(label) {
 const CURSOR_SAMPLE_ROOT = 'D:/Proyectos/StrudelAI-main/StrudelAI-main';
 
 // Expand/adjust only the checkout-dependent prefix; never rewrite the rest of the path.
-function resolveScriptPath(label, writtenPath, repoRoot = REPO_ROOT) {
+// pathApi is injectable so the resolution rules can be exercised under path.posix even
+// when the test runs on another platform.
+function resolveScriptPath(label, writtenPath, repoRoot = REPO_ROOT, pathApi = path) {
     const normalized = writtenPath.replaceAll('\\', '/');
     if (label === 'vscode') {
         assert.ok(normalized.includes('${workspaceFolder}'), 'vscode: the recipe must use ${workspaceFolder}');
         return normalized.replace('${workspaceFolder}', repoRoot.replaceAll('\\', '/'));
     }
     if (normalized === `${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`) {
-        return path.join(repoRoot, ...SCRIPT_TAIL.slice(1).split('/'));
+        return pathApi.join(repoRoot, ...SCRIPT_TAIL.slice(1).split('/'));
     }
     // Not the known Cursor recipe path: leave it as written (absolute or relative to the
     // checkout) so a wrong prefix or folder is rejected by the spawn/handshake below.
-    return path.isAbsolute(writtenPath) ? writtenPath : path.resolve(repoRoot, writtenPath);
+    // win32.isAbsolute keeps a C:/... path intact even when the active API is POSIX-like.
+    const absolute = pathApi.isAbsolute(writtenPath) || path.win32.isAbsolute(writtenPath);
+    return absolute ? writtenPath : pathApi.resolve(repoRoot, writtenPath);
 }
 
-function resolveRecipe(label, entry, mock, repoRoot = REPO_ROOT) {
+function resolveRecipe(label, entry, mock, repoRoot = REPO_ROOT, pathApi = path) {
     assert.equal(entry.command, 'node', `${label}: command must be node`);
     const args = [...entry.args];
     const scriptIndex = args.findIndex((arg) => arg.endsWith('mcp-server.mjs'));
     assert.equal(scriptIndex, 0, `${label}: the MCP script must be the first argument`);
-    const scriptPath = resolveScriptPath(label, args[0], repoRoot);
+    const scriptPath = resolveScriptPath(label, args[0], repoRoot, pathApi);
     // Arguments after the script keep their own elements; only the simulator URL changes.
     const serverArgs = args.slice(1);
     const baseUrlIndex = serverArgs.indexOf('--base-url');
@@ -146,6 +150,27 @@ test('the Cursor sample root is a contract constant and is never inferred from t
 
     const otherRoot = 'C:/otro/checkout/tools/studio-hosted/mcp-server.mjs';
     assert.equal(resolveScriptPath('cursor', otherRoot), otherRoot, 'an unknown absolute root is left untouched');
+});
+
+test('unrecognised recipe paths respect win32 and POSIX absolutes when resolved with path.posix', () => {
+    const posixRoot = '/opt/checkout with spaces';
+    const knownSample = resolveScriptPath('cursor', `${CURSOR_SAMPLE_ROOT}${SCRIPT_TAIL}`, posixRoot, path.posix);
+    assert.equal(knownSample, path.posix.join(posixRoot, 'tools', 'studio-hosted', 'mcp-server.mjs'), 'only the sample root is swapped');
+
+    for (const absolute of ['C:/otro/checkout/tools/studio-hosted/mcp-server.mjs', '/opt/otro/checkout/tools/studio-hosted/mcp-server.mjs']) {
+        assert.equal(
+            resolveScriptPath('cursor', absolute, posixRoot, path.posix),
+            absolute,
+            `${absolute} is absolute and must not be re-rooted`,
+        );
+    }
+
+    const relative = 'tools/carpeta-incorrecta/mcp-server.mjs';
+    assert.equal(
+        resolveScriptPath('cursor', relative, posixRoot, path.posix),
+        path.posix.join(posixRoot, relative),
+        'a relative recipe path still resolves under the given checkout',
+    );
 });
 
 test('a wrong MCP folder or an extra prefix before tools/ is rejected with the right basename', async () => {
