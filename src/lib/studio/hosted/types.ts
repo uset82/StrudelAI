@@ -1,6 +1,14 @@
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import type { StudioPairingAck, StudioPairingDraft } from '../browser-pairing-types';
+import type {
+    HostedCommandStatusV12,
+    HostedCommandV12,
+    HostedDiagnostic,
+    HostedLane,
+    HostedPendingLaneItem,
+    HostedSnapshotV12,
+} from '../hostedLanes';
 
 export const STUDIO_HOSTED_API_PREFIX = '/api/studio/v1' as const;
 
@@ -94,17 +102,18 @@ export const hostedSyncSchema = z.strictObject({
 
 export type HostedPairingScope = z.infer<typeof hostedScopeSchema>;
 export type HostedDraftStatus = z.infer<typeof hostedDraftStatusSchema>;
-export type HostedCommandStatus = z.infer<typeof hostedCommandStatusSchema>;
+export type HostedCommandStatus = HostedCommandStatusV12;
 export type HostedTransportAction = z.infer<typeof hostedTransportActionSchema>;
 export type HostedTransportCommand = z.infer<typeof hostedTransportCommandSchema>;
 export type HostedCommandInput = z.infer<typeof hostedCommandRequestSchema>;
 export type HostedCommandAck = z.infer<typeof hostedCommandAckSchema>;
-export type HostedPairingSnapshot = z.infer<typeof hostedSnapshotSchema>;
+export type HostedPairingSnapshot = HostedSnapshotV12;
 export type HostedStartPairingInput = z.infer<typeof hostedStartPairingSchema>;
 export type HostedDraftInput = z.infer<typeof hostedDraftRequestSchema>;
 export type HostedSyncInput = z.infer<typeof hostedSyncSchema>;
 export type HostedPairingAck = StudioPairingAck;
 export type HostedPairingDraft = StudioPairingDraft;
+export type HostedPairingPendingItem = HostedPairingDraft | HostedPendingLaneItem;
 
 export interface HostedStartPairingResult {
     sessionId: string;
@@ -126,6 +135,7 @@ export interface HostedDraftReceipt {
     status: HostedDraftStatus;
     expiresAt: number;
     reason?: string;
+    diagnostics?: HostedDiagnostic[];
 }
 
 export interface HostedCommandReceipt {
@@ -137,7 +147,7 @@ export interface HostedCommandReceipt {
 
 export interface HostedDeliveredCommand {
     requestId: string;
-    command: HostedTransportCommand;
+    command: HostedCommandV12;
     ttlMs: number;
 }
 
@@ -148,7 +158,7 @@ export interface HostedCommandAckResult {
 
 export interface HostedSyncResult {
     paired: boolean;
-    pending: HostedPairingDraft | null;
+    pending: HostedPairingPendingItem | null;
     command?: HostedDeliveredCommand | null;
     commandAckResult?: HostedCommandAckResult;
 }
@@ -231,6 +241,7 @@ export interface HostedPairingAuditEvent {
         | 'command_delivered'
         | 'command_acknowledged'
         | 'command_ack_rejected'
+        | 'command_updated'
         | 'mcp_session_initialized'
         | 'mcp_session_paired'
         | 'mcp_session_terminated'
@@ -246,8 +257,9 @@ export interface HostedPairingAuditEvent {
     sessionId?: string;
     projectId?: string;
     requestId?: string;
+    lane?: HostedLane;
     status?: HostedDraftStatus | HostedCommandStatus;
-    commandAction?: HostedTransportAction;
+    commandAction?: HostedTransportAction | 'play' | 'perform_transition';
     accepted?: boolean;
     errorCode?: string;
 }
@@ -273,5 +285,10 @@ export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairi
             voice: snapshot.tracks.voice,
             fx: snapshot.tracks.fx,
         },
+        ...(snapshot.arrangement ? { arrangement: structuredClone(snapshot.arrangement) } : {}),
+        ...(snapshot.ssnn ? { ssnn: structuredClone(snapshot.ssnn) } : {}),
+        ...(snapshot.voice ? { voice: structuredClone(snapshot.voice) } : {}),
+        ...(snapshot.mixer ? { mixer: structuredClone(snapshot.mixer) } : {}),
+        ...(snapshot.dj ? { dj: structuredClone(snapshot.dj) } : {}),
     };
 }

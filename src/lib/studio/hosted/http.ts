@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
 import { handleHostedMcpHttpRequest } from './mcp';
 import type { HostedPairingService } from './service';
 import {
@@ -20,6 +21,9 @@ const BEARER_HEADER_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
 const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke)$`);
 const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
+const SESSION_LANE_DRAFTS_PATTERN = new RegExp(
+    `^/sessions/(${UUID_PATTERN})/(arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|dj-drafts)$`,
+);
 const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
 const SESSION_COMMANDS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands$`);
 const SESSION_COMMAND_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands/(${REQUEST_ID_PATTERN})$`);
@@ -268,6 +272,7 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'mcp'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'lane_drafts'; sessionId: string; lane: HostedLane; allow: string }
     | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
     | { channel: 'agent'; action: 'commands'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'command_status'; sessionId: string; requestId: string; allow: string };
@@ -292,6 +297,14 @@ function matchRoute(subpath: string): MatchedRoute | null {
 
     const draftsMatch = subpath.match(SESSION_DRAFTS_PATTERN);
     if (draftsMatch) return { channel: 'agent', action: 'drafts', sessionId: draftsMatch[1], allow: 'POST' };
+
+    const laneDraftsMatch = subpath.match(SESSION_LANE_DRAFTS_PATTERN);
+    if (laneDraftsMatch) {
+        const lane = hostedLaneFromRoute(laneDraftsMatch[2]);
+        if (lane) {
+            return { channel: 'agent', action: 'lane_drafts', sessionId: laneDraftsMatch[1], lane, allow: 'POST' };
+        }
+    }
 
     const requestMatch = subpath.match(SESSION_REQUEST_PATTERN);
     if (requestMatch) {
@@ -480,6 +493,9 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
+            } else if (route.action === 'lane_drafts') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitLaneDraft(route.sessionId, token, route.lane, body, callContext);
             } else if (route.action === 'request_status') {
                 result = await service.getRequestStatus(route.sessionId, token, route.requestId, callContext);
             } else if (route.action === 'commands') {
