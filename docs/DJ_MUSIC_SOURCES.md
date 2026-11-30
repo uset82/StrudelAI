@@ -1,6 +1,6 @@
 # Fuentes de música para el DJ (T08, paso 4)
 
-Revisado el 30-11-2026 por Claude, en la rama `codex/claude-hosted-v12`. Este documento recoge **sitios de varios países e índices de GitHub** donde se puede descargar música gratis y legalmente para mezclar, y qué pistas concretas se han comprobado. No cambia el catálogo: la lista corta de abajo entra en `src/lib/dj/downloadCatalog.ts` cuando se cumplan los pasos de la última sección.
+Revisado el 30-11-2026 por Claude, en la rama `codex/claude-hosted-v12`. Este documento recoge **sitios de varios países e índices de GitHub** donde se puede descargar música gratis y legalmente para mezclar, y qué pistas concretas se han comprobado. Cinco de ellas ya están en `src/lib/dj/downloadCatalog.ts`.
 
 ## Reglas
 
@@ -31,16 +31,18 @@ Los sellos latinoamericanos que encontré publican con licencias NC o ND, así q
 
 ### Índice de GitHub (DJ Drosophila crate), comprobado en OpenGameArt
 
-| Pista | Autor | Licencia en la página | Duración | BPM | Formatos | Veredicto |
+| Pista | Autor | Licencia en la página | Duración medida | BPM | Formato en el catálogo | Veredicto |
 | --- | --- | --- | --- | --- | --- | --- |
-| Technomania101, versión sin cambios de tempo | Fupi | CC0 | Por medir | No declarado | OGG, FLAC | Candidata. Usar `technomania101_notempochange`: la versión principal cambia de tempo |
-| tEcHNo gEeK | mrpoly | CC0 | Por medir (MP3 de 1,3 MB: es corta) | No declarado | MP3 | Candidata |
-| Drive | Zane Little Music | CC0 | Por medir | No declarado | MP3, WAV | Candidata. Es jazz-funk de videojuego, no música de baile |
-| Ocean Trance | MintoDog | CC0 | Por medir | 140 (en el nombre del archivo) | OGG, FLAC | Candidata |
-| Takeover | Deva («Abyss») | CC0 | — | — | MP3 | **Excluida.** El autor dice que la hizo con loops de Looperman: su CC0 no cubre loops de terceros, y el título y el crédito no coinciden |
-| Celestial Harmony | vitalezzz | CC0 | Por medir | No declarado | MP3, WAV, FLAC | Candidata |
-| Hyperspace | vitalezzz | CC0 | Por medir (el WAV de 61,5 MB podría pasar de 5:32) | No declarado | MP3, WAV | Candidata si cabe |
-| Freeflow | iamoneabe | CC0 | Por medir (el WAV de 65,2 MB podría pasar de 5:32) | No declarado | MP3, WAV | Candidata si cabe |
+| Technomania101, versión sin cambios de tempo | Fupi | CC0 | 2:22 | No declarado | FLAC | **En el catálogo.** Medida en el OGG de la misma página; la versión principal cambia de tempo |
+| tEcHNo gEeK | mrpoly | CC0 | 1:24 | No declarado | MP3 | **En el catálogo.** Corta |
+| Drive | Zane Little Music (Estados Unidos: «here in the states») | CC0 | 1:38 | No declarado | — | Cabe, pero es jazz-funk de videojuego. Fuera, para que el catálogo siga siendo de música electrónica de baile |
+| Ocean Trance | MintoDog | CC0 | 2:45 | 140 (en el nombre del archivo) | FLAC | **En el catálogo.** Medida en el OGG de la misma página |
+| Takeover | Deva («Abyss») | CC0 | — | — | — | **Excluida.** El autor dice que la hizo con loops de Looperman: su CC0 no cubre loops de terceros, y el título y el crédito no coinciden |
+| Celestial Harmony | Vitalezzz | CC0 | 3:10 | No declarado | MP3 | **En el catálogo** |
+| Hyperspace | Vitalezzz | CC0 | 3:52 | No declarado | MP3 | **En el catálogo** |
+| Freeflow | iamoneabe | CC0 | 6:10 | No declarado | — | **Excluida.** No cabe en el presupuesto estéreo de 5:32 |
+
+Cómo se midió (30-11-2026, con permiso del usuario): se descargaron 7 archivos de `opengameart.org` (39 MB en total), cada uno en su propia carpeta temporal fuera de los repositorios, y se borraron después. Los tamaños coincidían con los publicados. La duración de los OGG sale de la posición del último paquete; la de los MP3, de contar cada trama (con el encabezado Xing/LAME como contraste cuando existe). Los perfiles de OpenGameArt no indican país, así que esas entradas dicen «Not stated».
 
 Las páginas: `opengameart.org/content/` + `technomania101-2000s-europop-electronic-dance-music`, `techno-geek`, `drive-0`, `ocean-trance`, `kuesopop-takeover-electronic-music`, `celestial-harmony`, `hyperspace` y `freeflow`.
 
@@ -55,10 +57,18 @@ El álbum se declara CC0 1.0, pero pide mirar cada pista. La página del artista
 | 03 After Party | 2:57 | Sin comprobar todavía | Comprobar la página |
 | 04 It feels good to be alive too | 3:40 | Sin comprobar todavía | Comprobar la página |
 
-## Antes de añadirlas al catálogo
+## Política del catálogo
 
-1. **Medir la duración** de las candidatas de OpenGameArt, y estimar el BPM con el analizador del estudio solo como ayuda, sin publicarlo como dato. Hace falta descargar estos archivos (unos 39 MB en total) a una carpeta temporal fuera de los repositorios, que no se sube a ninguna parte:
-   `technomania101_notempochange.ogg` (2,9 MB), `technogeek.mp3` (1,3 MB), `drive.mp3` (3,9 MB), `ocean_trance_bpm140.ogg` (5,1 MB), `celestial_harmony.mp3` (7,6 MB), `hyperspace.mp3` (9,3 MB) y `freeflow.mp3` (8,9 MB).
-2. **Confirmar a mano** si Free Music Archive pide cuenta para descargar, y la licencia de las pistas 01, 03 y 04.
-3. **Ampliar la política del catálogo** en `downloadCatalog.ts`: hosts `opengameart.org` y `freemusicarchive.org`, licencia `CC0-1.0` y país «Not stated» cuando el artista no lo publica. Eso cambia unas líneas de `test_studio_dj.ts` (el test de Codex: hosts, licencias y países fijos), así que va coordinado con Codex.
-4. **Escuchar** cada pista antes de fijar puntos de cue, como pide el plan.
+`downloadCatalog.ts` exporta la política, y `test_studio_dj.ts` la comprueba desde ahí:
+
+- `DJ_DOWNLOAD_LICENSES`: CC BY 4.0 y CC0 1.0, cada una con el enlace oficial a su licencia.
+- `DJ_DOWNLOAD_HOSTS`: `barktunes.jp`, `incompetech.com` y `opengameart.org`.
+- País: el que declara el artista, o «Not stated».
+
+El test sigue exigiendo enlaces https a páginas (nunca a archivos de audio), sin usuario ni contraseña, y que cualquier par de pistas quepa a la vez en los dos decks.
+
+## Pendiente
+
+1. **Free Music Archive:** confirmar a mano si la descarga pide cuenta, y la licencia de las pistas 01, 03 y 04 de *ROBOT DANCE !*. Hasta entonces, `freemusicarchive.org` no está en `DJ_DOWNLOAD_HOSTS`.
+2. **Escuchar** cada pista antes de fijar puntos de cue, como pide el plan. Las duraciones están medidas; la calidad musical no.
+3. **Más países:** para Latinoamérica solo encontré licencias NC o ND. Una pista nueva entra solo si cumple las reglas de arriba.
