@@ -60,16 +60,32 @@ export {
     isHostedSessionExpired,
     storedHostedDraftRequestSchema,
     storedHostedDraftSchema,
+    storedHostedMcpSentDraftSchema,
+    storedHostedMcpSessionSchema,
     storedHostedPerformCommandSchema,
     storedHostedSessionSchema,
+    type HostedCreateMcpSessionOptions,
     type HostedCreateSessionOptions,
+    type HostedMcpStoreMutationResult,
     type HostedPairingStore,
     type HostedSessionExpiryOptions,
     type HostedStoreMutationResult,
     type StoredHostedDraftRequest,
+    type StoredHostedMcpSentDraft,
+    type StoredHostedMcpSession,
     type StoredHostedPerformCommand,
     type StoredHostedSession,
 } from './store';
+
+export {
+    handleHostedMcpHttpRequest,
+    HOSTED_MCP_INSTRUCTIONS,
+    HOSTED_MCP_SERVER_INFO,
+    HOSTED_MCP_TOOLS,
+    MCP_SESSION_ID_HEADER,
+    SUPPORTED_MCP_PROTOCOL_VERSIONS,
+    type HostedMcpToolDefinition,
+} from './mcp';
 
 export {
     FileHostedPairingStore,
@@ -77,6 +93,7 @@ export {
 } from './fileStore';
 
 export {
+    canonicalHostedStudioSource,
     HostedPairingService,
     type HostedCallContext,
     type HostedPairingServiceOptions,

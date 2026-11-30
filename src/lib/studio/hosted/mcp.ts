@@ -1,0 +1,473 @@
+import { STUDIO_TRACKS } from '../commands';
+import type { HostedCallContext, HostedPairingService } from './service';
+import { HostedPairingError } from './types';
+
+export const MCP_SESSION_ID_HEADER = 'mcp-session-id' as const;
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+    '2025-11-25',
+    '2025-06-18',
+    '2025-03-26',
+    '2024-11-05',
+] as const;
+
+const DEFAULT_MCP_PROTOCOL_VERSION = '2025-03-26';
+
+export const HOSTED_MCP_SERVER_INFO = Object.freeze({
+    name: 'strudel-studio-hosted',
+    version: '0.2.0',
+});
+
+export const HOSTED_MCP_INSTRUCTIONS =
+    'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the client token never leaves the server. ' +
+    'Then read the hosted project or propose single-track drafts for review. Proposing only stages a draft; the server has no applied status. ' +
+    'hosted_request_status derives applied from proposals recorded by THIS MCP session plus the published revision and track: ' +
+    'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
+    'false when it clearly did not happen; null for requestIds this session never proposed. ' +
+    'hosted_transport requires explicit perform permission and unlocked browser audio.';
+
+export interface HostedMcpToolDefinition {
+    name: string;
+    title: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    annotations: { readOnlyHint: boolean; openWorldHint: boolean };
+}
+
+export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freeze([
+    {
+        name: 'hosted_pair_redeem',
+        title: 'Pair with the hosted studio',
+        description:
+            'Redeem the one-use pairing code from the browser studio. Returns sessionId, scopes and expiry; ' +
+            'the IDE bearer token stays inside the server and is never exposed. Further tools fail with not_paired before this.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                code: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{24}$',
+                    description: 'One-use pairing code from the browser studio. Single-use: a retry fails with invalid_pair_code.',
+                },
+            },
+            required: ['code'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_project_read',
+        title: 'Read the hosted project',
+        description:
+            'Read the paired session project: revision and the drums, bass, melody, voice and fx track sources (plain text). Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_bass_read',
+        title: 'Read the bass track',
+        description: 'Read the paired project revision and the bass track source. Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_draft_propose',
+        title: 'Propose a track draft',
+        description:
+            'Stage a single-track draft for review with requestId, trackId, baseRevision and source. ' +
+            'Staging never applies the draft and never starts playback: pending and staged never mean applied on their own.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                requestId: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Idempotency key. Retrying with identical content replays the receipt; differing content fails with request_conflict.',
+                },
+                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                baseRevision: {
+                    type: 'integer',
+                    minimum: 0,
+                    description: 'Project revision the draft was written against. Stale values fail with revision_conflict.',
+                },
+                source: { type: 'string', maxLength: 4096, description: 'Strudel source for the track.' },
+            },
+            required: ['requestId', 'trackId', 'baseRevision', 'source'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_request_status',
+        title: 'Read a draft request status',
+        description:
+            'Read a draft receipt and whether it has been applied. The server has no applied status: ' +
+            'applied is derived from the proposal recorded by THIS MCP session plus the published revision and track, ' +
+            'and is null for requestIds this session never proposed.',
+        inputSchema: {
+            type: 'object',
+            properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
+            required: ['requestId'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_transport',
+        title: 'Queue a short-lived transport command',
+        description:
+            'Queue a short-lived start or stop command (v1.1 perform scope). Never modifies tracks or revision; ' +
+            'browser audio must already be unlocked by the musician.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['start', 'stop'] },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            },
+            required: ['action'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_command_status',
+        title: 'Read a transport command status',
+        description: 'Read a perform command receipt (pending, scheduled, rejected, or expired). Read-only.',
+        inputSchema: {
+            type: 'object',
+            properties: { requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' } },
+            required: ['requestId'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+]);
+
+interface JsonRpcRequestObject {
+    jsonrpc: '2.0';
+    id?: string | number | null;
+    method: string;
+    params?: Record<string, unknown>;
+}
+
+type JsonRpcResponseObject =
+    | { jsonrpc: '2.0'; id: string | number | null; result: unknown }
+    | { jsonrpc: '2.0'; id: string | number | null; error: { code: number; message: string } };
+
+function mcpSecurityHeaders(extra?: Record<string, string>): Headers {
+    return new Headers({
+        'Cache-Control': 'no-store',
+        Pragma: 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        Vary: 'Origin',
+        ...extra,
+    });
+}
+
+function jsonRpcHttpResponse(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: mcpSecurityHeaders({
+            'Content-Type': 'application/json; charset=utf-8',
+            ...extraHeaders,
+        }),
+    });
+}
+
+function emptyHttpResponse(status: number, extraHeaders?: Record<string, string>): Response {
+    return new Response(null, {
+        status,
+        headers: mcpSecurityHeaders(extraHeaders),
+    });
+}
+
+function negotiateProtocolVersion(requested: unknown): string {
+    if (
+        typeof requested === 'string' &&
+        (SUPPORTED_MCP_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
+    ) {
+        return requested;
+    }
+    return DEFAULT_MCP_PROTOCOL_VERSION;
+}
+
+function formatToolSuccess(id: string | number | null, output: Record<string, unknown>): JsonRpcResponseObject {
+    return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+            content: [{ type: 'text', text: JSON.stringify(output) }],
+            structuredContent: output,
+            isError: false,
+        },
+    };
+}
+
+function formatToolError(id: string | number | null, code: string, message: string): JsonRpcResponseObject {
+    const payload = { ok: false, error: { code, message } };
+    return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+            content: [{ type: 'text', text: JSON.stringify(payload) }],
+            structuredContent: payload,
+            isError: true,
+        },
+    };
+}
+
+function isJsonRpcMessageObject(candidate: unknown): candidate is JsonRpcRequestObject {
+    return (
+        typeof candidate === 'object' &&
+        candidate !== null &&
+        !Array.isArray(candidate) &&
+        (candidate as { jsonrpc?: unknown }).jsonrpc === '2.0'
+    );
+}
+
+async function dispatchHostedMcpTool(
+    service: HostedPairingService,
+    mcpSessionId: string,
+    toolName: string,
+    rawArgs: unknown,
+    context?: HostedCallContext,
+): Promise<Record<string, unknown>> {
+    const args =
+        rawArgs === undefined ? {} : typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs) ? rawArgs : null;
+    if (args === null) {
+        throw new HostedPairingError('invalid_input', 'Tool arguments must be a JSON object.', 400);
+    }
+
+    switch (toolName) {
+        case 'hosted_pair_redeem':
+            return (await service.mcpRedeemPairing(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_project_read':
+            return (await service.mcpGetProject(mcpSessionId, context)) as unknown as Record<string, unknown>;
+        case 'hosted_bass_read': {
+            const project = await service.mcpGetProject(mcpSessionId, context);
+            const source = project.tracks.bass;
+            if (typeof source !== 'string' || source.length === 0) {
+                throw new HostedPairingError('track_missing', 'The hosted project has no bass track.', 404);
+            }
+            return { revision: project.revision, trackId: 'bass', source };
+        }
+        case 'hosted_draft_propose':
+            return (await service.mcpProposeDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_request_status':
+            return await service.mcpGetRequestStatus(mcpSessionId, (args as { requestId?: unknown }).requestId, context);
+        case 'hosted_transport':
+            return (await service.mcpSubmitTransport(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_command_status':
+            return (await service.mcpGetCommandStatus(
+                mcpSessionId,
+                (args as { requestId?: unknown }).requestId,
+                context,
+            )) as unknown as Record<string, unknown>;
+        default:
+            throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
+    }
+}
+
+/**
+ * Handle Streamable HTTP MCP requests (`POST`, `GET`, `DELETE`) on `/api/studio/v1/mcp`
+ * with JSON-only responses, zero SSE streams, and zero in-memory session state.
+ */
+export async function handleHostedMcpHttpRequest(
+    request: Request,
+    service: HostedPairingService,
+    options: {
+        readBody: (req: Request) => Promise<{ ok: true; value: unknown } | { ok: false; error: HostedPairingError }>;
+        context?: HostedCallContext;
+    },
+): Promise<Response> {
+    const method = request.method.toUpperCase();
+    const sessionHeader = request.headers.get(MCP_SESSION_ID_HEADER);
+
+    // 1. Standalone SSE stream (`GET`) is intentionally unsupported in stateless serverless JSON mode.
+    if (method === 'GET') {
+        return jsonRpcHttpResponse(
+            405,
+            { ok: false, error: { code: 'method_not_allowed', message: 'SSE streaming is not enabled on hosted MCP.' } },
+            { Allow: 'POST, DELETE' },
+        );
+    }
+
+    // 2. Explicit client session termination (`DELETE` with `Mcp-Session-Id`).
+    if (method === 'DELETE') {
+        await request.body?.cancel().catch(() => {});
+        if (!sessionHeader) {
+            return jsonRpcHttpResponse(400, {
+                ok: false,
+                error: { code: 'invalid_input', message: 'Missing Mcp-Session-Id header.' },
+            });
+        }
+        await service.terminateMcpSession(sessionHeader, options.context);
+        return emptyHttpResponse(204);
+    }
+
+    if (method !== 'POST') {
+        return jsonRpcHttpResponse(
+            405,
+            { ok: false, error: { code: 'method_not_allowed', message: 'Method not allowed for hosted MCP.' } },
+            { Allow: 'POST, DELETE' },
+        );
+    }
+
+    const parsedBody = await options.readBody(request);
+    if (!parsedBody.ok) {
+        if (parsedBody.error.code === 'invalid_json') {
+            return jsonRpcHttpResponse(400, {
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32700, message: 'Parse error: invalid JSON.' },
+            });
+        }
+        throw parsedBody.error;
+    }
+
+    const rawPayload = parsedBody.value;
+    const isBatch = Array.isArray(rawPayload);
+    const items = isBatch ? rawPayload : [rawPayload];
+    if (items.length === 0 || items.length > 16) {
+        return jsonRpcHttpResponse(400, {
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32600, message: 'Invalid JSON-RPC request batch.' },
+        });
+    }
+
+    // Handle initial `initialize` handshake (single message without existing Mcp-Session-Id).
+    if (
+        !isBatch &&
+        isJsonRpcMessageObject(items[0]) &&
+        items[0].method === 'initialize' &&
+        items[0].id !== undefined
+    ) {
+        if (sessionHeader) {
+            return jsonRpcHttpResponse(400, {
+                jsonrpc: '2.0',
+                id: items[0].id ?? null,
+                error: { code: -32600, message: 'Session is already initialized.' },
+            });
+        }
+        const { mcpSessionId } = await service.initializeMcpSession(options.context);
+        const protocolVersion = negotiateProtocolVersion(items[0].params?.protocolVersion);
+        const responseBody: JsonRpcResponseObject = {
+            jsonrpc: '2.0',
+            id: items[0].id ?? null,
+            result: {
+                protocolVersion,
+                capabilities: { tools: {} },
+                serverInfo: HOSTED_MCP_SERVER_INFO,
+                instructions: HOSTED_MCP_INSTRUCTIONS,
+            },
+        };
+        return jsonRpcHttpResponse(200, responseBody, { [MCP_SESSION_ID_HEADER]: mcpSessionId });
+    }
+
+    if (!sessionHeader) {
+        return jsonRpcHttpResponse(400, {
+            jsonrpc: '2.0',
+            id: isJsonRpcMessageObject(items[0]) ? (items[0].id ?? null) : null,
+            error: { code: -32600, message: 'Missing Mcp-Session-Id header. Call initialize first.' },
+        });
+    }
+
+    const responses: JsonRpcResponseObject[] = [];
+    let validatedProtocolSession = false;
+    const ensureProtocolSession = async () => {
+        if (!validatedProtocolSession) {
+            await service.resolveMcpSession(sessionHeader, options.context, 'protocol');
+            validatedProtocolSession = true;
+        }
+    };
+
+    for (const item of items) {
+        if (!isJsonRpcMessageObject(item)) {
+            responses.push({
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32600, message: 'Invalid JSON-RPC message.' },
+            });
+            continue;
+        }
+
+        // JSON-RPC notifications or client responses (no `id` property) produce no response object.
+        if (!('id' in item) || item.id === undefined) {
+            await ensureProtocolSession();
+            continue;
+        }
+
+        const id = item.id ?? null;
+        if (typeof item.method !== 'string') {
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32600, message: 'Invalid JSON-RPC request.' },
+            });
+            continue;
+        }
+
+        if (item.method === 'ping') {
+            await ensureProtocolSession();
+            responses.push({ jsonrpc: '2.0', id, result: {} });
+            continue;
+        }
+
+        if (item.method === 'tools/list') {
+            await ensureProtocolSession();
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                result: { tools: HOSTED_MCP_TOOLS },
+            });
+            continue;
+        }
+
+        if (item.method === 'tools/call') {
+            const toolName = item.params?.name;
+            if (typeof toolName !== 'string' || !HOSTED_MCP_TOOLS.some((t) => t.name === toolName)) {
+                await ensureProtocolSession();
+                responses.push({
+                    jsonrpc: '2.0',
+                    id,
+                    error: { code: -32602, message: `Unknown tool: ${String(toolName ?? '')}` },
+                });
+                continue;
+            }
+            try {
+                const output = await dispatchHostedMcpTool(
+                    service,
+                    sessionHeader,
+                    toolName,
+                    item.params?.arguments,
+                    options.context,
+                );
+                responses.push(formatToolSuccess(id, output));
+            } catch (error) {
+                if (error instanceof HostedPairingError) {
+                    if (error.code === 'mcp_session_not_found' || error.status === 503) {
+                        throw error;
+                    }
+                    responses.push(formatToolError(id, error.code, error.message));
+                } else {
+                    responses.push(formatToolError(id, 'internal_error', 'Unexpected hosted MCP tool failure.'));
+                }
+            }
+            continue;
+        }
+
+        await ensureProtocolSession();
+        responses.push({
+            jsonrpc: '2.0',
+            id,
+            error: { code: -32601, message: `Method not found: ${item.method}` },
+        });
+    }
+
+    if (responses.length === 0) {
+        return emptyHttpResponse(202);
+    }
+
+    return jsonRpcHttpResponse(200, isBatch ? responses : responses[0]);
+}

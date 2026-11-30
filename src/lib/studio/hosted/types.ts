@@ -11,6 +11,7 @@ export const HOSTED_PAIRING_DEFAULTS = Object.freeze({
     performCommandTtlMs: 10_000,
     browserLeaseMs: 30_000,
     maxActiveSessions: 128,
+    maxActiveMcpSessions: 256,
     maxRequestsPerSession: 40,
     maxCommandsPerSession: 80,
     ownerBodyLimitBytes: 1_100_000,
@@ -169,7 +170,9 @@ export type HostedRateLimitAction =
     | 'agent_draft'
     | 'agent_status'
     | 'agent_command'
-    | 'agent_command_status';
+    | 'agent_command_status'
+    | 'mcp_initialize'
+    | 'mcp_request';
 
 export const DEFAULT_HOSTED_CLIENT_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
     pair_start: 20,
@@ -181,6 +184,8 @@ export const DEFAULT_HOSTED_CLIENT_RATE_LIMITS: Readonly<Record<HostedRateLimitA
     agent_status: 240,
     agent_command: 30,
     agent_command_status: 240,
+    mcp_initialize: 20,
+    mcp_request: 240,
 });
 
 export const DEFAULT_HOSTED_GLOBAL_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
@@ -193,6 +198,8 @@ export const DEFAULT_HOSTED_GLOBAL_RATE_LIMITS: Readonly<Record<HostedRateLimitA
     agent_status: 2_400,
     agent_command: 300,
     agent_command_status: 2_400,
+    mcp_initialize: 200,
+    mcp_request: 2_400,
 });
 
 export interface HostedRateLimitDecision {
@@ -224,6 +231,9 @@ export interface HostedPairingAuditEvent {
         | 'command_delivered'
         | 'command_acknowledged'
         | 'command_ack_rejected'
+        | 'mcp_session_initialized'
+        | 'mcp_session_paired'
+        | 'mcp_session_terminated'
         | 'browser_synced'
         | 'draft_acknowledged'
         | 'draft_auto_rejected'

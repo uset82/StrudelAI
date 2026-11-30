@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { STUDIO_TRACKS, type StudioTrack } from '../commands';
 import {
     hostedCommandStatusSchema,
     hostedDraftRequestSchema,
     hostedDraftStatusSchema,
     hostedProjectIdSchema,
     hostedRequestIdSchema,
+    hostedRevisionSchema,
     hostedScopeSchema,
     hostedSessionIdSchema,
     hostedSnapshotSchema,
@@ -44,6 +46,22 @@ export const storedHostedPerformCommandSchema = z.strictObject({
     updatedAt: timestampSchema,
 });
 
+export const storedHostedMcpSentDraftSchema = z.strictObject({
+    trackId: z.enum(STUDIO_TRACKS),
+    baseRevision: hostedRevisionSchema,
+    source: z.string().max(4096),
+});
+
+export const storedHostedMcpSessionSchema = z.strictObject({
+    schemaVersion: z.literal(1),
+    version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    mcpSessionHash: sha256HexSchema,
+    createdAt: timestampSchema,
+    unpairedExpiresAt: timestampSchema,
+    pairingSessionId: hostedSessionIdSchema.optional(),
+    sentDrafts: z.record(z.string(), storedHostedMcpSentDraftSchema),
+});
+
 export const storedHostedSessionSchema = z.strictObject({
     schemaVersion: z.literal(1),
     version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -52,6 +70,7 @@ export const storedHostedSessionSchema = z.strictObject({
     ownerOrigin: z.string().min(1).max(256),
     ownerTokenHash: sha256HexSchema,
     clientTokenHash: sha256HexSchema.optional(),
+    mcpSessionHash: sha256HexSchema.optional(),
     pairCodeHash: sha256HexSchema.optional(),
     pairExpiresAt: timestampSchema,
     createdAt: timestampSchema,
@@ -83,6 +102,25 @@ export interface StoredHostedPerformCommand {
     updatedAt: number;
 }
 
+export interface StoredHostedMcpSentDraft {
+    trackId: StudioTrack;
+    baseRevision: number;
+    source: string;
+}
+
+export interface StoredHostedMcpSession {
+    schemaVersion: 1;
+    version: number;
+    /** Hex-encoded SHA-256 hash of the opaque `Mcp-Session-Id` header value. Raw IDs are never stored. */
+    mcpSessionHash: string;
+    createdAt: number;
+    unpairedExpiresAt: number;
+    /** Linked pairing session ID once `hosted_pair_redeem` succeeds. */
+    pairingSessionId?: string;
+    /** Proposals submitted by THIS MCP session for stateless `applied` derivation. */
+    sentDrafts: Record<string, StoredHostedMcpSentDraft>;
+}
+
 export interface StoredHostedSession {
     schemaVersion: 1;
     /** Store-level optimistic concurrency counter, incremented on every persisted mutation. */
@@ -94,6 +132,8 @@ export interface StoredHostedSession {
     ownerTokenHash: string;
     /** Hex-encoded SHA-256 hash of the redeemed IDE client bearer token. */
     clientTokenHash?: string;
+    /** Hex-encoded SHA-256 hash of the bound hosted MCP session (when redeemed via `/mcp`). */
+    mcpSessionHash?: string;
     /** Hex-encoded SHA-256 hash of the single-use pairing code. Cleared atomically upon redemption. */
     pairCodeHash?: string;
     pairExpiresAt: number;
@@ -112,6 +152,11 @@ export type HostedStoreMutationResult<T> =
     | { kind: 'delete'; result: T }
     | { kind: 'noop'; result: T };
 
+export type HostedMcpStoreMutationResult<T> =
+    | { kind: 'commit'; session: StoredHostedMcpSession; result: T }
+    | { kind: 'delete'; result: T }
+    | { kind: 'noop'; result: T };
+
 export interface HostedSessionExpiryOptions {
     now: number;
     browserLeaseMs: number;
@@ -119,6 +164,10 @@ export interface HostedSessionExpiryOptions {
 
 export interface HostedCreateSessionOptions extends HostedSessionExpiryOptions {
     maxActiveSessions: number;
+}
+
+export interface HostedCreateMcpSessionOptions extends HostedSessionExpiryOptions {
+    maxActiveMcpSessions: number;
 }
 
 /**
@@ -178,4 +227,17 @@ export interface HostedPairingStore {
      * Purge expired or abandoned sessions and return the number removed.
      */
     pruneExpired(options: HostedSessionExpiryOptions): Promise<number>;
+
+    /**
+     * Optional durable hosted MCP session operations (implemented by `FileHostedPairingStore`
+     * and `PostgresHostedPairingStore`). Kept optional on the interface so external minimal
+     * `HostedPairingStore` test harnesses remain compatible without boilerplate.
+     */
+    createMcpSession?(session: StoredHostedMcpSession, options: HostedCreateMcpSessionOptions): Promise<void>;
+    getMcpSession?(mcpSessionHash: string): Promise<StoredHostedMcpSession | null>;
+    updateMcpSession?<T>(
+        mcpSessionHash: string,
+        mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,
+    ): Promise<T>;
+    deleteMcpSession?(mcpSessionHash: string): Promise<boolean>;
 }

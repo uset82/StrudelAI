@@ -7,6 +7,8 @@ import {
     type HostedPairingStore,
     type HostedStoreMutationResult,
     type StoredHostedDraftRequest,
+    type StoredHostedMcpSentDraft,
+    type StoredHostedMcpSession,
     type StoredHostedPerformCommand,
     type StoredHostedSession,
 } from './store';
@@ -21,6 +23,7 @@ import {
     hostedSessionIdSchema,
     hostedStartPairingSchema,
     hostedSyncSchema,
+    hostedTransportActionSchema,
     HostedPairingError,
     type HostedCommandAckResult,
     type HostedCommandReceipt,
@@ -48,6 +51,7 @@ export interface HostedPairingServiceOptions {
     performCommandTtlMs?: number;
     browserLeaseMs?: number;
     maxActiveSessions?: number;
+    maxActiveMcpSessions?: number;
     maxRequestsPerSession?: number;
     maxCommandsPerSession?: number;
     rateLimiter?: HostedRateLimiter;
@@ -74,6 +78,70 @@ function verifySecretHash(expectedHex: string | undefined, rawToken: string): bo
     const expected = Buffer.from(expectedHex, 'hex');
     const actual = createHash('sha256').update(rawToken, 'utf8').digest();
     return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+function verifyHexDigest(expectedHex: string | undefined, actualHex: string): boolean {
+    if (!expectedHex || expectedHex.length !== 64 || actualHex.length !== 64) return false;
+    const expected = Buffer.from(expectedHex, 'hex');
+    const actual = Buffer.from(actualHex, 'hex');
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+/**
+ * Canonicalize Studio Strudel source strings so `hosted_request_status` derives `applied`
+ * identically to `tools/studio-hosted/contract.mjs` after browser normalization (`expr:` prefix,
+ * quote style, numeric literals, `m("...")` mini-notation wrapper, and `silence` -> `s("~")`).
+ */
+export function canonicalHostedStudioSource(input: unknown): string {
+    let text = typeof input === 'string' ? input : String(input ?? '');
+    text = text.trim();
+    while (/^expr:/i.test(text)) text = text.slice('expr:'.length).trim();
+    while (text.endsWith(';')) text = text.slice(0, -1).trim();
+
+    let out = '';
+    let index = 0;
+    while (index < text.length) {
+        const ch = text[index];
+        if (ch === '"' || ch === "'") {
+            const quote = ch;
+            let value = '';
+            index += 1;
+            while (index < text.length) {
+                if (text[index] === '\\' && index + 1 < text.length) {
+                    value += text[index] + text[index + 1];
+                    index += 2;
+                    continue;
+                }
+                if (text[index] === quote) {
+                    index += 1;
+                    break;
+                }
+                value += text[index];
+                index += 1;
+            }
+            out += JSON.stringify(value);
+            continue;
+        }
+        if (/\s/.test(ch)) {
+            index += 1;
+            continue;
+        }
+        const rest = text.slice(index);
+        const numberMatch = rest.match(/^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/);
+        if (numberMatch && !/[A-Za-z0-9_$.]/.test(text[index - 1] ?? '')) {
+            out += String(Number(numberMatch[0]));
+            index += numberMatch[0].length;
+            continue;
+        }
+        out += ch;
+        index += 1;
+    }
+
+    const unwrapped = out.replace(
+        /(^|[^A-Za-z0-9_$.])m\("((?:[^"\\]|\\.)*)"\)/g,
+        (_all, prefix: string, value: string) => `${prefix}"${value}"`,
+    );
+    return unwrapped === 'silence' ? 's("~")' : unwrapped;
 }
 
 function parseInput<T>(schema: z.ZodType<T>, raw: unknown): T {
@@ -162,6 +230,7 @@ export class HostedPairingService {
     private readonly performCommandTtlMs: number;
     private readonly browserLeaseMs: number;
     private readonly maxActiveSessions: number;
+    private readonly maxActiveMcpSessions: number;
     private readonly maxRequestsPerSession: number;
     private readonly maxCommandsPerSession: number;
     private readonly rateLimiter?: HostedRateLimiter;
@@ -179,6 +248,10 @@ export class HostedPairingService {
         );
         this.browserLeaseMs = assertPositiveInt('browserLeaseMs', options.browserLeaseMs ?? HOSTED_PAIRING_DEFAULTS.browserLeaseMs);
         this.maxActiveSessions = assertPositiveInt('maxActiveSessions', options.maxActiveSessions ?? HOSTED_PAIRING_DEFAULTS.maxActiveSessions);
+        this.maxActiveMcpSessions = assertPositiveInt(
+            'maxActiveMcpSessions',
+            options.maxActiveMcpSessions ?? HOSTED_PAIRING_DEFAULTS.maxActiveMcpSessions,
+        );
         this.maxRequestsPerSession = assertPositiveInt(
             'maxRequestsPerSession',
             options.maxRequestsPerSession ?? HOSTED_PAIRING_DEFAULTS.maxRequestsPerSession,
@@ -1095,5 +1168,630 @@ export class HostedPairingService {
     /** Purge expired sessions from the backing store. */
     async pruneExpired(): Promise<number> {
         return this.store.pruneExpired({ now: this.now(), browserLeaseMs: this.browserLeaseMs });
+    }
+
+    private ensureMcpStore() {
+        if (
+            !this.store.createMcpSession ||
+            !this.store.getMcpSession ||
+            !this.store.updateMcpSession ||
+            !this.store.deleteMcpSession
+        ) {
+            throw new HostedPairingError('storage_unavailable', 'Hosted MCP session storage is unavailable.', 503);
+        }
+        return {
+            createMcpSession: this.store.createMcpSession.bind(this.store),
+            getMcpSession: this.store.getMcpSession.bind(this.store),
+            updateMcpSession: this.store.updateMcpSession.bind(this.store),
+            deleteMcpSession: this.store.deleteMcpSession.bind(this.store),
+        };
+    }
+
+    /** Create an unpaired hosted MCP session (`Mcp-Session-Id` stored strictly as SHA-256 hash). */
+    async initializeMcpSession(context?: HostedCallContext): Promise<{ mcpSessionId: string; unpairedExpiresAt: number }> {
+        const now = this.now();
+        await this.enforceRateLimit('mcp_initialize', context, now);
+        const mcpStore = this.ensureMcpStore();
+        const mcpSessionId = randomBytes(32).toString('base64url');
+        const mcpSessionHash = hashSecret(mcpSessionId);
+        const unpairedExpiresAt = now + this.pairTtlMs;
+
+        const record: StoredHostedMcpSession = {
+            schemaVersion: 1,
+            version: 1,
+            mcpSessionHash,
+            createdAt: now,
+            unpairedExpiresAt,
+            sentDrafts: {},
+        };
+        await mcpStore.createMcpSession(record, {
+            now,
+            browserLeaseMs: this.browserLeaseMs,
+            maxActiveMcpSessions: this.maxActiveMcpSessions,
+        });
+        this.emit({ event: 'mcp_session_initialized', at: now });
+        return { mcpSessionId, unpairedExpiresAt };
+    }
+
+    /** Validate a hosted MCP session for protocol requests (`ping`, `tools/list`, notifications) or `tools/call`. */
+    async resolveMcpSession(
+        rawMcpSessionId: unknown,
+        context?: HostedCallContext,
+        mode: 'protocol' | 'tool' = 'protocol',
+    ): Promise<{
+        mcpSessionHash: string;
+        mcpSession: StoredHostedMcpSession;
+        pairingSession: StoredHostedSession | null;
+        now: number;
+    }> {
+        const now = this.now();
+        await this.enforceRateLimit('mcp_request', context, now);
+        const mcpStore = this.ensureMcpStore();
+        const parsedId = hostedBearerSchema.safeParse(rawMcpSessionId);
+        if (!parsedId.success) {
+            throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
+        }
+        const mcpSessionHash = hashSecret(parsedId.data);
+        const mcpSession = await mcpStore.getMcpSession(mcpSessionHash);
+        if (!mcpSession) {
+            throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
+        }
+
+        if (!mcpSession.pairingSessionId) {
+            if (mcpSession.unpairedExpiresAt <= now) {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+                this.emit({ event: 'mcp_session_terminated', at: now, errorCode: 'session_expired' });
+                throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
+            }
+            return { mcpSessionHash, mcpSession, pairingSession: null, now };
+        }
+
+        const pairingSession = await this.store.getSession(mcpSession.pairingSessionId);
+        const pairingInvalid =
+            !pairingSession ||
+            isHostedSessionExpired(pairingSession, now, this.browserLeaseMs) ||
+            !verifyHexDigest(pairingSession.mcpSessionHash, mcpSessionHash);
+
+        if (pairingInvalid) {
+            await mcpStore.deleteMcpSession(mcpSessionHash);
+            if (pairingSession && isHostedSessionExpired(pairingSession, now, this.browserLeaseMs)) {
+                await this.store.updateSession(pairingSession.sessionId, () => ({ kind: 'delete', result: undefined }));
+            }
+            this.emit({
+                event: 'mcp_session_terminated',
+                at: now,
+                sessionId: mcpSession.pairingSessionId,
+                errorCode: 'unauthorized',
+            });
+            if (mode === 'tool') {
+                throw unauthorizedError();
+            }
+            throw new HostedPairingError('mcp_session_not_found', 'MCP session terminated.', 404);
+        }
+
+        return { mcpSessionHash, mcpSession, pairingSession, now };
+    }
+
+    /** Explicitly terminate a hosted MCP session (`DELETE /api/studio/v1/mcp`). */
+    async terminateMcpSession(rawMcpSessionId: unknown, context?: HostedCallContext): Promise<void> {
+        const now = this.now();
+        await this.enforceRateLimit('mcp_request', context, now);
+        const mcpStore = this.ensureMcpStore();
+        const parsedId = hostedBearerSchema.safeParse(rawMcpSessionId);
+        if (!parsedId.success) {
+            throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
+        }
+        const removed = await mcpStore.deleteMcpSession(hashSecret(parsedId.data));
+        if (!removed) {
+            throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
+        }
+        this.emit({ event: 'mcp_session_terminated', at: now });
+    }
+
+    /**
+     * Redeem a single-use pairing code directly inside the server for a hosted MCP session.
+     * The IDE bearer token is NEVER returned to the caller or persisted in plaintext.
+     */
+    async mcpRedeemPairing(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
+        const { mcpSessionHash, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        await this.enforceRateLimit('pair_redeem', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        const parsedCode = hostedRedeemSchema.safeParse(rawArgs);
+        if (!parsedCode.success) {
+            this.emit({ event: 'pair_redeem_failed', at: now, errorCode: 'invalid_pair_code' });
+            throw new HostedPairingError('invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.', 401);
+        }
+        const { code } = parsedCode.data;
+        const codeHash = hashSecret(code);
+
+        type McpRedeemOutcome =
+            | { ok: true; projectId: string; value: { sessionId: string; scopes: HostedPairingScope[]; expiresAt: number } }
+            | { ok: false };
+
+        const outcome = await this.store.redeemByCodeHash<McpRedeemOutcome>(codeHash, (session) => {
+            if (!session) return { kind: 'noop', result: { ok: false } };
+            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false } };
+            }
+            if (!verifySecretHash(session.pairCodeHash, code)) {
+                return { kind: 'noop', result: { ok: false } };
+            }
+            // Populate `clientTokenHash` from an ephemeral discarded secret so browser `paired` status
+            // behaves identically while zero bearer tokens ever leave the server.
+            const internalEphemeralSecret = randomBytes(32).toString('base64url');
+            const nextSession: StoredHostedSession = {
+                ...session,
+                pairCodeHash: undefined,
+                clientTokenHash: hashSecret(internalEphemeralSecret),
+                mcpSessionHash,
+            };
+            return {
+                kind: 'commit',
+                session: nextSession,
+                result: {
+                    ok: true,
+                    projectId: session.projectId,
+                    value: {
+                        sessionId: session.sessionId,
+                        scopes: [...session.scopes],
+                        expiresAt: session.expiresAt,
+                    },
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            this.emit({ event: 'pair_redeem_failed', at: now, errorCode: 'invalid_pair_code' });
+            throw new HostedPairingError('invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.', 401);
+        }
+
+        await mcpStore.updateMcpSession(mcpSessionHash, (current) => {
+            if (!current) {
+                throw new HostedPairingError('unauthorized', 'This studio pairing is invalid, expired or revoked.', 401);
+            }
+            return {
+                kind: 'commit',
+                session: {
+                    ...current,
+                    pairingSessionId: outcome.value.sessionId,
+                    sentDrafts: {},
+                },
+                result: undefined,
+            };
+        });
+
+        this.emit({
+            event: 'mcp_session_paired',
+            at: now,
+            sessionId: outcome.value.sessionId,
+            projectId: outcome.projectId,
+        });
+        return outcome.value;
+    }
+
+    async mcpGetProject(rawMcpSessionId: unknown, context?: HostedCallContext): Promise<HostedPairingSnapshot> {
+        const { pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_read', context, now);
+        if (!pairingSession.scopes.includes('read')) {
+            this.emit({
+                event: 'scope_rejected',
+                at: now,
+                sessionId: pairingSession.sessionId,
+                projectId: pairingSession.projectId,
+                errorCode: 'insufficient_scope',
+            });
+            throw insufficientScopeError('read');
+        }
+        this.emit({ event: 'project_read', at: now, sessionId: pairingSession.sessionId, projectId: pairingSession.projectId });
+        return copyHostedSnapshot(pairingSession.snapshot);
+    }
+
+    async mcpProposeDraft(rawMcpSessionId: unknown, rawDraft: unknown, context?: HostedCallContext): Promise<HostedDraftReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_draft', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        const parsedDraft = hostedDraftRequestSchema.safeParse(rawDraft);
+        if (!parsedDraft.success) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const input = parsedDraft.data;
+
+        type SubmitOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitOutcome>(pairingSession.sessionId, (session) => {
+            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('draft')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('draft'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+            const swept = sweepRequestExpiries(session, now);
+            const preserveSweep = (result: SubmitOutcome): HostedStoreMutationResult<SubmitOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const existing = session.requests[input.requestId];
+            if (existing) {
+                const prior = existing.draft;
+                if (
+                    prior.trackId !== input.trackId ||
+                    prior.source !== input.source ||
+                    prior.baseRevision !== input.baseRevision
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different draft.', 409),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectReceipt(existing, now),
+                });
+            }
+
+            if (input.baseRevision !== session.snapshot.revision) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'revision_conflict',
+                        'The browser project changed; read a fresh revision before submitting.',
+                        409,
+                    ),
+                });
+            }
+
+            if (!validateStrudelDraft(input.source).ok) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('invalid_draft', 'Draft source did not pass Studio syntax and limits.', 422),
+                });
+            }
+
+            if (Object.values(session.requests).some((req) => req.status === 'pending')) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError('draft_pending', 'Wait for the browser to acknowledge the pending draft.', 409),
+                });
+            }
+
+            if (Object.keys(session.requests).length >= this.maxRequestsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxRequestsPerSession}-request limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const draft: HostedPairingDraft = {
+                requestId: input.requestId,
+                trackId: input.trackId,
+                source: input.source,
+                baseRevision: input.baseRevision,
+                expiresAt: Math.min(now + this.commandTtlMs, session.expiresAt),
+            };
+            const record: StoredHostedDraftRequest = {
+                draft,
+                delivered: false,
+                status: 'pending',
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.requests[draft.requestId] = record;
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        const sentEntry: StoredHostedMcpSentDraft = {
+            trackId: input.trackId,
+            baseRevision: input.baseRevision,
+            source: input.source,
+        };
+        await mcpStore.updateMcpSession(mcpSessionHash, (current) => {
+            if (!current) return { kind: 'noop', result: undefined };
+            return {
+                kind: 'commit',
+                session: {
+                    ...current,
+                    sentDrafts: { ...current.sentDrafts, [input.requestId]: sentEntry },
+                },
+                result: undefined,
+            };
+        });
+
+        this.emit({
+            event: outcome.deduplicated ? 'draft_deduplicated' : 'draft_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+        });
+        return outcome.value;
+    }
+
+    async mcpGetRequestStatus(
+        rawMcpSessionId: unknown,
+        rawRequestId: unknown,
+        context?: HostedCallContext,
+    ): Promise<Record<string, unknown>> {
+        const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_status', context, now);
+        const parsedReqId = hostedRequestIdSchema.safeParse(rawRequestId);
+        if (!parsedReqId.success) {
+            throw new HostedPairingError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.', 400);
+        }
+        const requestId = parsedReqId.data;
+        const sent = mcpSession.sentDrafts[requestId];
+        if (!sent) {
+            return { requestId, status: null, applied: null };
+        }
+        if (!pairingSession.scopes.includes('draft')) {
+            throw insufficientScopeError('draft');
+        }
+        if (!pairingSession.scopes.includes('read')) {
+            throw insufficientScopeError('read');
+        }
+        const request = pairingSession.requests[requestId];
+        if (!request) {
+            throw new HostedPairingError('request_not_found', 'There is no draft request with that ID in this session.', 404);
+        }
+        const receipt = projectReceipt(request, now);
+        const snapshot = copyHostedSnapshot(pairingSession.snapshot);
+        const isOpen = receipt.status === 'pending' || receipt.status === 'staged';
+        const applied =
+            isOpen &&
+            snapshot.revision > sent.baseRevision &&
+            canonicalHostedStudioSource(snapshot.tracks[sent.trackId]) === canonicalHostedStudioSource(sent.source);
+
+        this.emit({
+            event: 'draft_status_read',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: pairingSession.projectId,
+            requestId: receipt.requestId,
+            status: receipt.status,
+        });
+        return {
+            ...receipt,
+            trackId: sent.trackId,
+            baseRevision: sent.baseRevision,
+            source: sent.source,
+            revision: snapshot.revision,
+            applied,
+        };
+    }
+
+    async mcpSubmitTransport(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_command', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const unknownKeys = Object.keys(candidate).filter((k) => k !== 'action' && k !== 'requestId');
+        if (unknownKeys.length > 0) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        const parsedAction = hostedTransportActionSchema.safeParse(candidate.action);
+        if (!parsedAction.success) {
+            throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+        }
+        let requestId: string = randomUUID();
+        if (candidate.requestId !== undefined) {
+            const parsedId = hostedRequestIdSchema.safeParse(candidate.requestId);
+            if (!parsedId.success) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            requestId = parsedId.data;
+        }
+        const action = parsedAction.data;
+
+        type SubmitCommandOutcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitCommandOutcome>(pairingSession.sessionId, (session) => {
+            if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, now, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('perform')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('perform'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const swept = sweepCommandExpiries(session, now);
+            const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const commands = session.commands ?? {};
+            const existing = commands[requestId];
+            if (existing) {
+                if (existing.command.type !== 'transport' || existing.command.action !== action) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    value: projectCommandReceipt(existing, now),
+                });
+            }
+
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxCommandsPerSession}-command limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: { type: 'transport', action },
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    value: projectCommandReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') {
+                await mcpStore.deleteMcpSession(mcpSessionHash);
+            }
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: pairingSession.sessionId,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: action,
+        });
+        return outcome.value;
+    }
+
+    async mcpGetCommandStatus(
+        rawMcpSessionId: unknown,
+        rawRequestId: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_command_status', context, now);
+        if (!pairingSession.scopes.includes('perform')) {
+            this.emit({
+                event: 'scope_rejected',
+                at: now,
+                sessionId: pairingSession.sessionId,
+                projectId: pairingSession.projectId,
+                errorCode: 'insufficient_scope',
+            });
+            throw insufficientScopeError('perform');
+        }
+        const validRequestId = parseInput(hostedRequestIdSchema, rawRequestId);
+        const command = pairingSession.commands?.[validRequestId];
+        if (!command) {
+            throw new HostedPairingError('request_not_found', 'There is no perform command with that ID in this session.', 404);
+        }
+        const receipt = projectCommandReceipt(command, now);
+        this.emit({
+            event: 'command_status_read',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: pairingSession.projectId,
+            requestId: receipt.requestId,
+            status: receipt.status,
+            commandAction: command.command.action,
+        });
+        return receipt;
     }
 }
