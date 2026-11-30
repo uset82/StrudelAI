@@ -8,6 +8,19 @@ import { createStudioLiveClient } from './tools/studio-live-client';
 
 const fixture = { bass: 'expr:note(m("e1 e1 ~ g1 a1 ~ g1 ~")).s("aether_rock_bass").n("1 0 0 1").gain(0.52)', drums: 'expr:s("bd ~ sd ~")', melody: 'expr:note("e4")', voice: '', fx: '' };
 
+test('range Apply rechecks the selected bytes and rejects a stale or inconsistent snapshot without writes', () => {
+    const p = createStudioProject(fixture), start = p.tracks.drums.lastIndexOf('sd');
+    const args = { trackId: 'drums', baseRevision: 0, start, end: start + 2, expected: 'sd', replacement: 'hh' };
+    const staged = dispatchStudioCommand(p, 'code_patch_range', args);
+    assert.ok(staged.ok && staged.project.draft?.range);
+    const changed = reconcileStudioTracks(staged.project, { ...p.tracks, melody: 'silence' });
+    const id = staged.project.draft.id;
+    for (const candidate of [changed, { ...staged.project, tracks: { ...p.tracks, drums: 'expr:s("hh")' } }]) {
+        const result = dispatchStudioCommand(candidate, 'code_apply', { draftId: id, baseRevision: candidate.revision });
+        assert.ok(!result.ok); assert.equal(result.project, candidate);
+    }
+});
+
 test('one multi-track draft validates all roles, applies once, and undoes/redoes once', () => {
     const p = createStudioProject(fixture);
     const edits = [{ trackId: 'bass', source: 'note("d2")' }, { trackId: 'drums', source: 's("hh*4")' }];
@@ -57,7 +70,7 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
         hub: [['status', 'mixer', 'transport', 'metering'], ['audio_unlock', 'mixer_apply'], ['external_view', 'hosted_mixer']],
-        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch'], ['browser_review', 'audition', 'provider_explanation'], ['range_patch', 'hosted_diagnostics']],
+        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch'], ['browser_review', 'audition', 'provider_explanation'], ['hosted_diagnostics']],
         arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer'], ['apply', 'audition'], ['structure', 'hosted']],
         garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
         ssnn: [['factory', 'settings', 'engine_settings'], ['review', 'lifecycle', 'listening'], ['custom_presets', 'hosted']],

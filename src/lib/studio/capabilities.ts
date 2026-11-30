@@ -52,7 +52,7 @@ const inventory = {
             exception('code.audition', 'audition a draft', 'user_gesture', 'Audition is a separate local action and requires already-running unlocked audio.'),
             exception('code.provider_explanation', 'provider-backed code explanation and generation', 'provider', 'Model-backed chat needs a configured provider; deterministic editor operations do not.'),
             covered('code.selection_patch', 'stage two to five whole-track replacements, apply and undo together', 'portable_tool'),
-            pending('code.range_patch', 'patch a character range within a track', 'Multi-track proposals replace whole track sources, not text ranges.'),
+            covered('code.range_patch', 'stage an exact character range replacement on one track for local review', 'portable_tool'),
             pending('code.hosted_diagnostics', 'hosted browser diagnostic details', 'Browser rejections include bounded diagnostics; real v1.2 receipt verification is pending.'),
         ],
     },
