@@ -153,16 +153,29 @@ try {
             if (!navigator.mediaDevices) return;
             const speakers = { kind: 'audiooutput', deviceId: 'default', groupId: 'qa-speakers' };
             const headphones = { kind: 'audiooutput', deviceId: 'qa-headphones', groupId: 'qa-headphones' };
-            Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => [speakers, headphones], configurable: true });
-            Object.defineProperty(navigator.mediaDevices, 'selectAudioOutput', { value: async () => headphones, configurable: true });
+            let available = true;
+            const fixture = window.qaCueDevice = {
+                picks: 0, streamSinks: [],
+                plug(present) {
+                    available = present;
+                    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+                },
+            };
+            Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', { value: async () => available ? [speakers, headphones] : [speakers], configurable: true });
+            Object.defineProperty(navigator.mediaDevices, 'selectAudioOutput', { value: async () => {
+                fixture.picks++;
+                if (!available) throw new DOMException('QA output removed', 'NotFoundError');
+                return headphones;
+            }, configurable: true });
             const mediaProto = HTMLMediaElement.prototype;
             const play = mediaProto.play;
             Object.defineProperty(mediaProto, 'sinkId', { get() { return this.qaSinkId ?? ''; }, configurable: true });
             Object.defineProperty(mediaProto, 'setSinkId', { value: async function(id) { this.qaSinkId = id; }, configurable: true });
             mediaProto.play = function() {
-                if (this.qaSinkId === headphones.deviceId && this.srcObject instanceof MediaStream) {
+                if (this.srcObject instanceof MediaStream) {
                     this.muted = true;
-                    window.qaCueStream = this.srcObject;
+                    fixture.streamSinks.push(this.sinkId);
+                    if (this.sinkId === headphones.deviceId) window.qaCueStream = this.srcObject;
                 }
                 return play.call(this);
             };
@@ -198,6 +211,9 @@ try {
         await click(byText('Start recording'), 'record file master');
         await waitFor('recorder ready', () => run(`!!${byText('Stop recording')}`));
         assert.equal(await run(`${byText('Load demo decks')}.disabled`), true, 'source changes are locked while recording');
+        await click(`${cueScope}.querySelector('input[type="checkbox"]')`, 'simulate local cue confirmation for the emulated output');
+        await click(byText('Cue B'), 'select deck B on the emulated headphones');
+        assert.equal(await run(`${byText('Cue B')}.getAttribute('aria-pressed')`), 'true');
         await run(`(() => {
             const context = window.getStudioAudioOutput().context;
             const source = context.createMediaStreamSource(window.qaCueStream);
@@ -211,6 +227,14 @@ try {
             window.qaCueTimer = setInterval(() => {
                 analyser.getFloatTimeDomainData(pcm);
                 for (const sample of pcm) window.qaCuePeak = Math.max(window.qaCuePeak, Math.abs(sample));
+                if (window.qaCuePeak > 0.005) {
+                    clearInterval(window.qaCueTimer);
+                    window.qaLostStream = window.qaCueStream;
+                    window.qaCueDevice.plug(false);
+                    source.disconnect();
+                    analyser.disconnect();
+                    silent.disconnect();
+                }
             }, 8);
         })()`);
         // The recorder opens with 50ms audio-clock lookahead; capture before the tone starts.
@@ -218,11 +242,24 @@ try {
         await click(byText('Test cue'), 'play tone only into the isolated cue stream');
         const cuePcmPeak = await waitFor('real PCM measured in cue stream', () => run('window.qaCuePeak > 0.005 && window.qaCuePeak'));
         assert.equal(await peak(), 'Silent', 'cue-only tone must not reach DJ master');
-        await click(`${cueScope}.querySelector('input[type="checkbox"]')`, 'confirm independently heard cue');
-        assert.equal(await run(`${byText('Cue B')}.disabled`), false);
-        await delay(390);
+        const cueNotice = message => waitFor(message, () => run(`${cueScope}.querySelector('[role="status"]')?.textContent === ${JSON.stringify(message)}`));
+        await cueNotice('The device changed. Cue audio is off; choose an output again.');
+        assert.deepEqual(await run('window.qaLostStream.getAudioTracks().map(track => track.readyState)'), ['ended']);
+        assert.equal(await run(`Boolean(${byText('Cue A')} || ${byText('Cue B')} || ${byText('Test cue')})`), false);
+        assert.ok(await run(`Boolean(${byText('Stop recording')})`), 'loss of cue must not stop the master recorder');
+        await click(byText('Choose headphones'), 'attempt cue selection with no headphones available');
+        await cueNotice('The selected cue output is no longer available.');
+        await run('window.qaCueDevice.plug(true)');
+        assert.equal(await run('window.qaCueDevice.picks'), 2, 'plugging headphones back must not reopen the picker');
+        assert.equal(await run(`Boolean(${byText('Test cue')})`), false);
+        await click(byText('Choose headphones'), 'explicitly select the returned device');
+        await waitFor('new cue stream after reselection', () => run('window.qaCueStream !== window.qaLostStream && window.qaCueStream.active'));
+        await waitFor('fresh cue confirmation', () => run(`!!${cueScope}.querySelector('input[type="checkbox"]')`));
+        assert.equal(await run(`${cueScope}.querySelector('input[type="checkbox"]').checked`), false);
+        assert.ok(await run(`${byText('Cue A')}.disabled && ${byText('Cue B')}.disabled`), 'the old confirmation does not carry over');
+        assert.deepEqual(await run('window.qaCueDevice.streamSinks'), ['qa-headphones', 'qa-headphones'], 'no stream played on default speakers');
         await click(byText('Turn cue off'), 'disconnect isolated cue');
-        await run('clearInterval(window.qaCueTimer)');
+        assert.equal(await peak(), 'Silent', 'the master remains silent through loss and recovery');
         await click(byText('Stop recording'), 'finish the cue-only control take');
         await click(byText('Download WAV'), 'export the cue-only master WAV');
         const cueControlWav = await waitFor('read cue-only WAV', () => readFile(join(cueTestOutput, 'strudel-dj-mix.wav')));
@@ -685,6 +722,7 @@ try {
                 middleCueSeconds: middle.offsetSeconds, deckBOnlyCueSeconds: end.offsetSeconds,
             },
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
+            cueDeviceLoss: { device: 'emulated', oldStream: 'ended', recorderContinued: true, reselectionAndConfirmationRequired: true },
             recordingSourceGuard: guardReport, libraryRemoval: removalReport,
             rejectedImportsDuringTake: ['truncated WAV', '50 MiB + 1 byte'],
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
