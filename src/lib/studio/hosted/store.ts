@@ -1,15 +1,20 @@
 import { z } from 'zod';
 import {
+    hostedCommandStatusSchema,
     hostedDraftRequestSchema,
     hostedDraftStatusSchema,
     hostedProjectIdSchema,
+    hostedRequestIdSchema,
     hostedScopeSchema,
     hostedSessionIdSchema,
     hostedSnapshotSchema,
+    hostedTransportCommandSchema,
+    type HostedCommandStatus,
     type HostedDraftStatus,
     type HostedPairingDraft,
     type HostedPairingScope,
     type HostedPairingSnapshot,
+    type HostedTransportCommand,
 } from './types';
 
 const sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -28,6 +33,17 @@ export const storedHostedDraftRequestSchema = z.strictObject({
     updatedAt: timestampSchema,
 });
 
+export const storedHostedPerformCommandSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    command: hostedTransportCommandSchema,
+    delivered: z.boolean(),
+    status: hostedCommandStatusSchema,
+    reason: z.string().max(240).optional(),
+    expiresAt: timestampSchema,
+    createdAt: timestampSchema,
+    updatedAt: timestampSchema,
+});
+
 export const storedHostedSessionSchema = z.strictObject({
     schemaVersion: z.literal(1),
     version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -41,9 +57,10 @@ export const storedHostedSessionSchema = z.strictObject({
     createdAt: timestampSchema,
     expiresAt: timestampSchema,
     lastBrowserSyncAt: timestampSchema,
-    scopes: z.array(hostedScopeSchema).min(1).max(2),
+    scopes: z.array(hostedScopeSchema).min(1).max(3),
     snapshot: hostedSnapshotSchema,
     requests: z.record(z.string(), storedHostedDraftRequestSchema),
+    commands: z.record(z.string(), storedHostedPerformCommandSchema).optional(),
 });
 
 export interface StoredHostedDraftRequest {
@@ -51,6 +68,17 @@ export interface StoredHostedDraftRequest {
     delivered: boolean;
     status: HostedDraftStatus;
     reason?: string;
+    createdAt: number;
+    updatedAt: number;
+}
+
+export interface StoredHostedPerformCommand {
+    requestId: string;
+    command: HostedTransportCommand;
+    delivered: boolean;
+    status: HostedCommandStatus;
+    reason?: string;
+    expiresAt: number;
     createdAt: number;
     updatedAt: number;
 }
@@ -75,6 +103,8 @@ export interface StoredHostedSession {
     scopes: HostedPairingScope[];
     snapshot: HostedPairingSnapshot;
     requests: Record<string, StoredHostedDraftRequest>;
+    /** Optional v1.1 perform transport command queue (stored inside the session for zero-schema-change compatibility). */
+    commands?: Record<string, StoredHostedPerformCommand>;
 }
 
 export type HostedStoreMutationResult<T> =

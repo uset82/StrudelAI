@@ -7,12 +7,14 @@ import {
     type HostedPairingStore,
     type HostedStoreMutationResult,
     type StoredHostedDraftRequest,
+    type StoredHostedPerformCommand,
     type StoredHostedSession,
 } from './store';
 import {
     copyHostedSnapshot,
     HOSTED_PAIRING_DEFAULTS,
     hostedBearerSchema,
+    hostedCommandRequestSchema,
     hostedDraftRequestSchema,
     hostedRedeemSchema,
     hostedRequestIdSchema,
@@ -20,9 +22,13 @@ import {
     hostedStartPairingSchema,
     hostedSyncSchema,
     HostedPairingError,
+    type HostedCommandAckResult,
+    type HostedCommandReceipt,
+    type HostedDeliveredCommand,
     type HostedDraftReceipt,
     type HostedPairingAuditEvent,
     type HostedPairingDraft,
+    type HostedPairingScope,
     type HostedPairingSnapshot,
     type HostedRateLimitAction,
     type HostedRateLimiter,
@@ -30,6 +36,7 @@ import {
     type HostedRevokeResult,
     type HostedStartPairingResult,
     type HostedSyncResult,
+    type HostedTransportAction,
 } from './types';
 
 export interface HostedPairingServiceOptions {
@@ -38,9 +45,11 @@ export interface HostedPairingServiceOptions {
     sessionTtlMs?: number;
     pairTtlMs?: number;
     commandTtlMs?: number;
+    performCommandTtlMs?: number;
     browserLeaseMs?: number;
     maxActiveSessions?: number;
     maxRequestsPerSession?: number;
+    maxCommandsPerSession?: number;
     rateLimiter?: HostedRateLimiter;
     onEvent?: (event: HostedPairingAuditEvent) => void;
 }
@@ -79,7 +88,7 @@ function unauthorizedError(): HostedPairingError {
     return new HostedPairingError('unauthorized', 'This studio pairing is invalid, expired or revoked.', 401);
 }
 
-function insufficientScopeError(scope: 'read' | 'draft'): HostedPairingError {
+function insufficientScopeError(scope: HostedPairingScope): HostedPairingError {
     return new HostedPairingError('insufficient_scope', `This pairing does not permit ${scope} operations.`, 403);
 }
 
@@ -99,6 +108,19 @@ function sweepRequestExpiries(session: StoredHostedSession, now: number): boolea
     return changed;
 }
 
+function sweepCommandExpiries(session: StoredHostedSession, now: number): boolean {
+    if (!session.commands) return false;
+    let changed = false;
+    for (const entry of Object.values(session.commands)) {
+        if (entry.status === 'pending' && entry.expiresAt <= now) {
+            entry.status = 'expired';
+            entry.updatedAt = now;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedDraftReceipt {
     const status = request.status === 'pending' && request.draft.expiresAt <= now ? 'expired' : request.status;
     return {
@@ -109,15 +131,27 @@ function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedD
     };
 }
 
+function projectCommandReceipt(entry: StoredHostedPerformCommand, now: number): HostedCommandReceipt {
+    const status = entry.status === 'pending' && entry.expiresAt <= now ? 'expired' : entry.status;
+    return {
+        requestId: entry.requestId,
+        status,
+        expiresAt: entry.expiresAt,
+        ...(entry.reason ? { reason: entry.reason } : {}),
+    };
+}
+
 /**
  * Durable hosted Studio pairing domain service.
  *
  * Enforces single-use pairing codes, strict browser-owner vs. IDE-client separation,
- * per-project/session isolation, `read`/`draft` scopes, revision checks, deduplication,
- * expiry leases, and immediate revocation backed by an injected `HostedPairingStore`.
+ * per-project/session isolation, `read`/`draft`/`perform` scopes, revision checks,
+ * deduplication, expiry leases, and immediate revocation backed by an injected `HostedPairingStore`.
  *
  * Staging a draft (`staged`) means received by the browser for human review — never applied
- * or played automatically.
+ * or played automatically. Transport `perform` commands require explicit `perform` scope,
+ * use a short TTL, never mutate tracks or revision, and are executed by the browser only
+ * after receiving `commandAckResult.accepted === true`.
  */
 export class HostedPairingService {
     private readonly store: HostedPairingStore;
@@ -125,9 +159,11 @@ export class HostedPairingService {
     private readonly sessionTtlMs: number;
     private readonly pairTtlMs: number;
     private readonly commandTtlMs: number;
+    private readonly performCommandTtlMs: number;
     private readonly browserLeaseMs: number;
     private readonly maxActiveSessions: number;
     private readonly maxRequestsPerSession: number;
+    private readonly maxCommandsPerSession: number;
     private readonly rateLimiter?: HostedRateLimiter;
     private readonly onEvent?: (event: HostedPairingAuditEvent) => void;
 
@@ -137,11 +173,19 @@ export class HostedPairingService {
         this.sessionTtlMs = assertPositiveInt('sessionTtlMs', options.sessionTtlMs ?? HOSTED_PAIRING_DEFAULTS.sessionTtlMs);
         this.pairTtlMs = assertPositiveInt('pairTtlMs', options.pairTtlMs ?? HOSTED_PAIRING_DEFAULTS.pairTtlMs);
         this.commandTtlMs = assertPositiveInt('commandTtlMs', options.commandTtlMs ?? HOSTED_PAIRING_DEFAULTS.commandTtlMs);
+        this.performCommandTtlMs = assertPositiveInt(
+            'performCommandTtlMs',
+            options.performCommandTtlMs ?? HOSTED_PAIRING_DEFAULTS.performCommandTtlMs,
+        );
         this.browserLeaseMs = assertPositiveInt('browserLeaseMs', options.browserLeaseMs ?? HOSTED_PAIRING_DEFAULTS.browserLeaseMs);
         this.maxActiveSessions = assertPositiveInt('maxActiveSessions', options.maxActiveSessions ?? HOSTED_PAIRING_DEFAULTS.maxActiveSessions);
         this.maxRequestsPerSession = assertPositiveInt(
             'maxRequestsPerSession',
             options.maxRequestsPerSession ?? HOSTED_PAIRING_DEFAULTS.maxRequestsPerSession,
+        );
+        this.maxCommandsPerSession = assertPositiveInt(
+            'maxCommandsPerSession',
+            options.maxCommandsPerSession ?? HOSTED_PAIRING_DEFAULTS.maxCommandsPerSession,
         );
         this.rateLimiter = options.rateLimiter;
         this.onEvent = options.onEvent;
@@ -531,7 +575,197 @@ export class HostedPairingService {
     }
 
     /**
-     * Browser-owner heartbeat, snapshot publication, draft delivery, and staging acknowledgement.
+     * Queue a short-lived transport perform command (`start` | `stop`) for an IDE client
+     * with the explicit `perform` scope. Never mutates tracks or revision; identical retries
+     * deduplicate cleanly without creating duplicates.
+     */
+    async submitCommand(
+        sessionId: string,
+        token: unknown,
+        raw: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_command', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+
+        type SubmitCommandOutcome =
+            | {
+                  ok: true;
+                  deduplicated: boolean;
+                  projectId: string;
+                  action: HostedTransportAction;
+                  value: HostedCommandReceipt;
+              }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<SubmitCommandOutcome>(id, (session) => {
+            if (!session) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (isHostedSessionExpired(session, now, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!verifySecretHash(session.clientTokenHash, secret)) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!session.scopes.includes('perform')) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: insufficientScopeError('perform'),
+                        auditEvent: 'scope_rejected',
+                        projectId: session.projectId,
+                    },
+                };
+            }
+
+            const parsed = hostedCommandRequestSchema.safeParse(raw);
+            if (!parsed.success) {
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
+                    },
+                };
+            }
+            const input = parsed.data;
+            const swept = sweepCommandExpiries(session, now);
+            const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+
+            const commands = session.commands ?? {};
+            const existing = commands[input.requestId];
+            if (existing) {
+                if (
+                    existing.command.type !== input.command.type ||
+                    existing.command.action !== input.command.action
+                ) {
+                    return preserveSweep({
+                        ok: false,
+                        error: new HostedPairingError(
+                            'request_conflict',
+                            'The request ID was already used for a different command.',
+                            409,
+                        ),
+                    });
+                }
+                return preserveSweep({
+                    ok: true,
+                    deduplicated: true,
+                    projectId: session.projectId,
+                    action: existing.command.action,
+                    value: projectCommandReceipt(existing, now),
+                });
+            }
+
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({
+                    ok: false,
+                    error: new HostedPairingError(
+                        'session_limit',
+                        `This pairing reached its ${this.maxCommandsPerSession}-command limit. Create a new pairing to continue.`,
+                        429,
+                    ),
+                });
+            }
+
+            const record: StoredHostedPerformCommand = {
+                requestId: input.requestId,
+                command: { type: input.command.type, action: input.command.action },
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(now + this.performCommandTtlMs, session.expiresAt),
+                createdAt: now,
+                updatedAt: now,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+
+            return {
+                kind: 'commit',
+                session,
+                result: {
+                    ok: true,
+                    deduplicated: false,
+                    projectId: session.projectId,
+                    action: record.command.action,
+                    value: projectCommandReceipt(record, now),
+                },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.auditEvent) {
+                this.emit({
+                    event: outcome.auditEvent,
+                    at: now,
+                    sessionId: id,
+                    projectId: outcome.projectId,
+                    errorCode: outcome.error.code,
+                });
+            }
+            throw outcome.error;
+        }
+
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: id,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: outcome.action,
+        });
+        return outcome.value;
+    }
+
+    /** Check the status (`pending`, `scheduled`, `rejected`, or `expired`) of a submitted perform command. */
+    async getCommandStatus(
+        sessionId: string,
+        token: unknown,
+        requestId: string,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_command_status', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+        const session = await this.store.getSession(id);
+        if (!session || isHostedSessionExpired(session, now, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
+            this.emit({ event: 'auth_rejected', at: now, sessionId: id, errorCode: 'unauthorized' });
+            throw unauthorizedError();
+        }
+        if (!session.scopes.includes('perform')) {
+            this.emit({
+                event: 'scope_rejected',
+                at: now,
+                sessionId: session.sessionId,
+                projectId: session.projectId,
+                errorCode: 'insufficient_scope',
+            });
+            throw insufficientScopeError('perform');
+        }
+        const validRequestId = parseInput(hostedRequestIdSchema, requestId);
+        const command = session.commands?.[validRequestId];
+        if (!command) {
+            throw new HostedPairingError('request_not_found', 'There is no perform command with that ID in this session.', 404);
+        }
+        const receipt = projectCommandReceipt(command, now);
+        this.emit({
+            event: 'command_status_read',
+            at: now,
+            sessionId: session.sessionId,
+            projectId: session.projectId,
+            requestId: receipt.requestId,
+            status: receipt.status,
+            commandAction: command.command.action,
+        });
+        return receipt;
+    }
+
+    /**
+     * Browser-owner heartbeat, snapshot publication, draft/command delivery, and acknowledgements.
      * Requires the owner bearer token and the exact origin that started the session.
      */
     async syncBrowser(
@@ -552,6 +786,13 @@ export class HostedPairingService {
                   value: HostedSyncResult;
                   ackAudit?: { requestId: string; status: 'staged' | 'rejected' };
                   autoRejectedRequestId?: string;
+                  commandAckAudit?: {
+                      requestId: string;
+                      status: 'scheduled' | 'rejected';
+                      accepted: boolean;
+                      commandAction?: HostedTransportAction;
+                  };
+                  deliveredCommandAudit?: { requestId: string; commandAction: HostedTransportAction };
               }
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
 
@@ -587,8 +828,10 @@ export class HostedPairingService {
                     },
                 };
             }
-            const { snapshot, ack } = parsed.data;
-            const swept = sweepRequestExpiries(session, now);
+            const { snapshot, ack, commandAck } = parsed.data;
+            const sweptDrafts = sweepRequestExpiries(session, now);
+            const sweptCommands = sweepCommandExpiries(session, now);
+            const swept = sweptDrafts || sweptCommands;
             const preserveSweep = (result: SyncOutcome): HostedStoreMutationResult<SyncOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
 
@@ -627,47 +870,105 @@ export class HostedPairingService {
                 }
             }
 
+            let commandAckResult: HostedCommandAckResult | undefined;
+            let commandAckAudit:
+                | {
+                      requestId: string;
+                      status: 'scheduled' | 'rejected';
+                      accepted: boolean;
+                      commandAction?: HostedTransportAction;
+                  }
+                | undefined;
+            if (commandAck) {
+                const target = session.commands?.[commandAck.requestId];
+                if (
+                    session.scopes.includes('perform') &&
+                    target &&
+                    target.delivered &&
+                    target.status === 'pending' &&
+                    target.expiresAt > now
+                ) {
+                    target.status = commandAck.status;
+                    target.reason = commandAck.reason;
+                    target.updatedAt = now;
+                    commandAckResult = { requestId: commandAck.requestId, accepted: true };
+                    commandAckAudit = {
+                        requestId: commandAck.requestId,
+                        status: commandAck.status,
+                        accepted: true,
+                        commandAction: target.command.action,
+                    };
+                } else {
+                    commandAckResult = { requestId: commandAck.requestId, accepted: false };
+                    commandAckAudit = {
+                        requestId: commandAck.requestId,
+                        status: commandAck.status,
+                        accepted: false,
+                        commandAction: target?.command.action,
+                    };
+                }
+            }
+
             session.snapshot = copyHostedSnapshot(snapshot);
             session.lastBrowserSyncAt = now;
 
-            const pending = Object.values(session.requests).find((request) => request.status === 'pending');
             const paired = session.clientTokenHash !== undefined;
-
-            if (!pending) {
-                return {
-                    kind: 'commit',
-                    session,
-                    result: { ok: true, projectId: session.projectId, value: { paired, pending: null }, ackAudit },
-                };
+            let pendingDraft: HostedPairingDraft | null = null;
+            let autoRejectedRequestId: string | undefined;
+            const pending = Object.values(session.requests).find((request) => request.status === 'pending');
+            if (pending) {
+                if (pending.draft.baseRevision !== snapshot.revision) {
+                    pending.status = 'rejected';
+                    pending.reason = 'The browser project changed before the draft was acknowledged.';
+                    pending.updatedAt = now;
+                    autoRejectedRequestId = pending.draft.requestId;
+                } else {
+                    pending.delivered = true;
+                    pending.updatedAt = now;
+                    pendingDraft = structuredClone(pending.draft);
+                }
             }
 
-            if (pending.draft.baseRevision !== snapshot.revision) {
-                pending.status = 'rejected';
-                pending.reason = 'The browser project changed before the draft was acknowledged.';
-                pending.updatedAt = now;
-                return {
-                    kind: 'commit',
-                    session,
-                    result: {
-                        ok: true,
-                        projectId: session.projectId,
-                        value: { paired, pending: null },
-                        ackAudit,
-                        autoRejectedRequestId: pending.draft.requestId,
-                    },
-                };
+            let deliveredCommand: HostedDeliveredCommand | null = null;
+            let deliveredCommandAudit: { requestId: string; commandAction: HostedTransportAction } | undefined;
+            if (session.scopes.includes('perform') && session.commands) {
+                const nextCommand = Object.values(session.commands)
+                    .filter((entry) => entry.status === 'pending' && entry.expiresAt > now)
+                    .sort((a, b) => a.createdAt - b.createdAt)[0];
+                if (nextCommand) {
+                    nextCommand.delivered = true;
+                    nextCommand.updatedAt = now;
+                    deliveredCommand = {
+                        requestId: nextCommand.requestId,
+                        command: { type: nextCommand.command.type, action: nextCommand.command.action },
+                        ttlMs: Math.max(0, nextCommand.expiresAt - now),
+                    };
+                    deliveredCommandAudit = {
+                        requestId: nextCommand.requestId,
+                        commandAction: nextCommand.command.action,
+                    };
+                }
             }
 
-            pending.delivered = true;
-            pending.updatedAt = now;
+            const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
+            const value: HostedSyncResult = {
+                paired,
+                pending: pendingDraft,
+                ...(includeCommandField ? { command: deliveredCommand } : {}),
+                ...(commandAckResult ? { commandAckResult } : {}),
+            };
+
             return {
                 kind: 'commit',
                 session,
                 result: {
                     ok: true,
                     projectId: session.projectId,
-                    value: { paired, pending: structuredClone(pending.draft) },
+                    value,
                     ackAudit,
+                    autoRejectedRequestId,
+                    commandAckAudit,
+                    deliveredCommandAudit,
                 },
             };
         });
@@ -703,6 +1004,29 @@ export class HostedPairingService {
                 projectId: outcome.projectId,
                 requestId: outcome.autoRejectedRequestId,
                 status: 'rejected',
+            });
+        }
+        if (outcome.commandAckAudit) {
+            this.emit({
+                event: outcome.commandAckAudit.accepted ? 'command_acknowledged' : 'command_ack_rejected',
+                at: now,
+                sessionId: id,
+                projectId: outcome.projectId,
+                requestId: outcome.commandAckAudit.requestId,
+                status: outcome.commandAckAudit.status,
+                commandAction: outcome.commandAckAudit.commandAction,
+                accepted: outcome.commandAckAudit.accepted,
+            });
+        }
+        if (outcome.deliveredCommandAudit) {
+            this.emit({
+                event: 'command_delivered',
+                at: now,
+                sessionId: id,
+                projectId: outcome.projectId,
+                requestId: outcome.deliveredCommandAudit.requestId,
+                status: 'pending',
+                commandAction: outcome.deliveredCommandAudit.commandAction,
             });
         }
         this.emit({ event: 'browser_synced', at: now, sessionId: id, projectId: outcome.projectId });

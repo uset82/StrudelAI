@@ -10,6 +10,8 @@ import {
     HOSTED_PAIRING_DEV_STORE_PATH_ENV,
     HOSTED_PAIRING_ENABLED_ENV,
     HOSTED_PAIRING_ORIGINS_ENV,
+    HOSTED_PAIRING_RATE_KEY_SECRET_ENV,
+    NETLIFY_CLIENT_IP_HEADER,
     resetDefaultHostedPairingNextRoute,
     STUDIO_HOSTED_API_PREFIX,
     type HostedDraftReceipt,
@@ -22,6 +24,7 @@ import {
 const PREFIX = STUDIO_HOSTED_API_PREFIX;
 const LOCAL_ORIGIN = 'http://localhost:3000';
 const PROD_ORIGIN = 'https://strudelai.netlify.app';
+const TEST_RATE_KEY_SECRET = 'test-only-rate-key-secret-do-not-use-in-prod-012345';
 
 const SNAPSHOT_REV3: HostedPairingSnapshot = {
     revision: 3,
@@ -240,6 +243,7 @@ test('Next.js /api/studio/v1 route fails closed with 503 storage_unavailable in 
                 NETLIFY: 'true',
                 [HOSTED_PAIRING_ENABLED_ENV]: '1',
                 [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_KEY_SECRET,
             }),
             createDurableStore: () => null,
         });
@@ -391,6 +395,7 @@ test('Next.js /api/studio/v1 route delegates full pairing workflow locally when 
                 NETLIFY: 'true',
                 [HOSTED_PAIRING_ENABLED_ENV]: '1',
                 [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_KEY_SECRET,
             }),
             createDurableStore: () => {
                 factoryCount += 1;
@@ -405,6 +410,7 @@ test('Next.js /api/studio/v1 route delegates full pairing workflow locally when 
                     Origin: PROD_ORIGIN,
                     'Content-Type': 'application/json',
                     'X-Forwarded-Proto': 'https',
+                    [NETLIFY_CLIENT_IP_HEADER]: '203.0.113.10',
                 },
                 body: JSON.stringify({ scopes: ['read'], snapshot: SNAPSHOT_REV3 }),
             }),
@@ -415,7 +421,10 @@ test('Next.js /api/studio/v1 route delegates full pairing workflow locally when 
         const prodRedeem = await prodRoute.handleRequest(
             new Request(`https://strudelai.netlify.app${PREFIX}/pair/redeem`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    [NETLIFY_CLIENT_IP_HEADER]: '203.0.113.11',
+                },
                 body: JSON.stringify({ code: prodOwner.code }),
             }),
         );

@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { HostedPairingService } from './service';
 import {
+    DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
+    DEFAULT_HOSTED_GLOBAL_RATE_LIMITS,
     HOSTED_PAIRING_DEFAULTS,
     HostedPairingError,
     STUDIO_HOSTED_API_PREFIX,
@@ -18,6 +20,8 @@ const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke)$
 const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
 const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
+const SESSION_COMMANDS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands$`);
+const SESSION_COMMAND_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands/(${REQUEST_ID_PATTERN})$`);
 
 export interface HostedPairingHttpOptions {
     /**
@@ -50,52 +54,106 @@ export interface HostedPairingHttpHandler {
 export interface FixedWindowRateLimiterOptions {
     windowMs?: number;
     limits?: Partial<Record<HostedRateLimitAction, number>>;
+    globalLimits?: Partial<Record<HostedRateLimitAction, number>>;
     maxBuckets?: number;
 }
 
-const DEFAULT_RATE_LIMITS: Record<HostedRateLimitAction, number> = {
-    pair_start: 20,
-    pair_redeem: 20,
-    owner_sync: 240,
-    owner_revoke: 30,
-    agent_read: 180,
-    agent_draft: 60,
-    agent_status: 240,
-};
+function resolveRateLimitConfig(
+    limits?: Partial<Record<HostedRateLimitAction, number>>,
+    globalLimits?: Partial<Record<HostedRateLimitAction, number>>,
+): {
+    clientLimits: Record<HostedRateLimitAction, number>;
+    resolvedGlobalLimits: Record<HostedRateLimitAction, number>;
+} {
+    const clientLimits: Record<HostedRateLimitAction, number> = {
+        ...DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
+        ...limits,
+    };
+    const resolvedGlobalLimits = {} as Record<HostedRateLimitAction, number>;
+    for (const action of Object.keys(DEFAULT_HOSTED_CLIENT_RATE_LIMITS) as HostedRateLimitAction[]) {
+        const clientLimit = clientLimits[action];
+        if (!Number.isSafeInteger(clientLimit) || clientLimit <= 0) {
+            throw new Error(`Rate limiter per-client limit for "${action}" must be a positive integer.`);
+        }
+        const explicitGlobal = globalLimits?.[action];
+        const globalLimit =
+            explicitGlobal !== undefined
+                ? explicitGlobal
+                : Math.max(DEFAULT_HOSTED_GLOBAL_RATE_LIMITS[action], clientLimit);
+        if (!Number.isSafeInteger(globalLimit) || globalLimit < clientLimit) {
+            throw new Error(
+                `Rate limiter global backup limit for "${action}" must be an integer >= per-client limit (${clientLimit}).`,
+            );
+        }
+        resolvedGlobalLimits[action] = globalLimit;
+    }
+    return { clientLimits, resolvedGlobalLimits };
+}
 
 /**
- * Simple bounded in-memory fixed-window rate limiter for local verification and single-instance use.
- * Multi-instance production deployments on Netlify should supply a shared store or edge rate limiter.
+ * Simple bounded in-memory fixed-window rate limiter with per-client isolation and a higher
+ * global backup cap for local verification and single-instance use.
+ * Multi-instance production deployments on Netlify use `PostgresHostedRateLimiter`.
  */
 export class FixedWindowRateLimiter implements HostedRateLimiter {
     private readonly windowMs: number;
     private readonly limits: Record<HostedRateLimitAction, number>;
+    private readonly globalLimits: Record<HostedRateLimitAction, number>;
     private readonly maxBuckets: number;
     private readonly buckets = new Map<string, { count: number; resetAt: number }>();
 
     constructor(options: FixedWindowRateLimiterOptions = {}) {
-        this.windowMs = options.windowMs ?? 60_000;
-        this.limits = { ...DEFAULT_RATE_LIMITS, ...options.limits };
-        this.maxBuckets = options.maxBuckets ?? 2_048;
+        const windowMs = options.windowMs ?? 60_000;
+        if (!Number.isSafeInteger(windowMs) || windowMs <= 0) {
+            throw new Error('FixedWindowRateLimiter option "windowMs" must be a positive integer.');
+        }
+        const maxBuckets = options.maxBuckets ?? 2_048;
+        if (!Number.isSafeInteger(maxBuckets) || maxBuckets <= 0) {
+            throw new Error('FixedWindowRateLimiter option "maxBuckets" must be a positive integer.');
+        }
+        const { clientLimits, resolvedGlobalLimits } = resolveRateLimitConfig(options.limits, options.globalLimits);
+        this.windowMs = windowMs;
+        this.limits = clientLimits;
+        this.globalLimits = resolvedGlobalLimits;
+        this.maxBuckets = maxBuckets;
+    }
+
+    private sweepExpired(now: number): void {
+        if (this.buckets.size < this.maxBuckets) return;
+        for (const [bucketKey, entry] of this.buckets) {
+            if (entry.resetAt <= now) this.buckets.delete(bucketKey);
+        }
     }
 
     check({ key, action, now }: { key: string; action: HostedRateLimitAction; now: number }): HostedRateLimitDecision {
-        if (this.buckets.size >= this.maxBuckets) {
-            for (const [bucketKey, entry] of this.buckets) {
-                if (entry.resetAt <= now) this.buckets.delete(bucketKey);
-            }
+        this.sweepExpired(now);
+
+        // 1. Per-client bucket checked first so one abusive client cannot exhaust the global backup cap.
+        const clientBucketKey = `${action}:c:${key}`;
+        const clientLimit = this.limits[action];
+        const existingClient = this.buckets.get(clientBucketKey);
+        if (existingClient && existingClient.resetAt > now && existingClient.count >= clientLimit) {
+            return { allowed: false, retryAfterMs: Math.max(0, existingClient.resetAt - now) };
         }
-        const bucketKey = `${action}:${key}`;
-        const limit = this.limits[action];
-        const existing = this.buckets.get(bucketKey);
-        if (!existing || existing.resetAt <= now) {
-            this.buckets.set(bucketKey, { count: 1, resetAt: now + this.windowMs });
-            return { allowed: true };
+        if (!existingClient || existingClient.resetAt <= now) {
+            this.buckets.set(clientBucketKey, { count: 1, resetAt: now + this.windowMs });
+        } else {
+            existingClient.count += 1;
         }
-        if (existing.count >= limit) {
-            return { allowed: false, retryAfterMs: Math.max(0, existing.resetAt - now) };
+
+        // 2. Higher global backup cap protects aggregate capacity across many distinct clients.
+        const globalBucketKey = `${action}:global`;
+        const globalLimit = this.globalLimits[action];
+        const existingGlobal = this.buckets.get(globalBucketKey);
+        if (existingGlobal && existingGlobal.resetAt > now && existingGlobal.count >= globalLimit) {
+            return { allowed: false, retryAfterMs: Math.max(0, existingGlobal.resetAt - now) };
         }
-        existing.count += 1;
+        if (!existingGlobal || existingGlobal.resetAt <= now) {
+            this.buckets.set(globalBucketKey, { count: 1, resetAt: now + this.windowMs });
+        } else {
+            existingGlobal.count += 1;
+        }
+
         return { allowed: true };
     }
 }
@@ -208,7 +266,9 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'pair_redeem'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
-    | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string };
+    | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
+    | { channel: 'agent'; action: 'commands'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'command_status'; sessionId: string; requestId: string; allow: string };
 
 function matchRoute(subpath: string): MatchedRoute | null {
     if (subpath === '/pair/start') return { channel: 'owner', action: 'pair_start', allow: 'POST, OPTIONS' };
@@ -237,6 +297,20 @@ function matchRoute(subpath: string): MatchedRoute | null {
             action: 'request_status',
             sessionId: requestMatch[1],
             requestId: requestMatch[2],
+            allow: 'GET',
+        };
+    }
+
+    const commandsMatch = subpath.match(SESSION_COMMANDS_PATTERN);
+    if (commandsMatch) return { channel: 'agent', action: 'commands', sessionId: commandsMatch[1], allow: 'POST' };
+
+    const commandMatch = subpath.match(SESSION_COMMAND_PATTERN);
+    if (commandMatch) {
+        return {
+            channel: 'agent',
+            action: 'command_status',
+            sessionId: commandMatch[1],
+            requestId: commandMatch[2],
             allow: 'GET',
         };
     }
@@ -353,7 +427,10 @@ export function createHostedPairingHttpHandler(
                 if (origin !== null) {
                     throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
                 }
-                const expectedMethod = route.action === 'project' || route.action === 'request_status' ? 'GET' : 'POST';
+                const expectedMethod =
+                    route.action === 'project' || route.action === 'request_status' || route.action === 'command_status'
+                        ? 'GET'
+                        : 'POST';
                 if (method !== expectedMethod) {
                     allowHeader = route.allow;
                     throw new HostedPairingError('method_not_allowed', 'Method not allowed for this pairing endpoint.', 405);
@@ -381,8 +458,13 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
-            } else {
+            } else if (route.action === 'request_status') {
                 result = await service.getRequestStatus(route.sessionId, token, route.requestId, callContext);
+            } else if (route.action === 'commands') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitCommand(route.sessionId, token, body, callContext);
+            } else {
+                result = await service.getCommandStatus(route.sessionId, token, route.requestId, callContext);
             }
 
             return jsonResponse(200, { ok: true, result }, corsOrigin);

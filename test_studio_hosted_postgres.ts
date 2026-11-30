@@ -7,10 +7,12 @@ import {
     HOSTED_PAIRING_DATABASE_URL_ENV,
     HOSTED_PAIRING_ENABLED_ENV,
     HOSTED_PAIRING_ORIGINS_ENV,
+    HOSTED_PAIRING_RATE_KEY_SECRET_ENV,
     HOSTED_STORE_CONFORMANCE_CASES,
     HostedPairingError,
     HostedPairingService,
     migrateHostedPairingPostgres,
+    NETLIFY_CLIENT_IP_HEADER,
     NETLIFY_DATABASE_URL_ENV,
     PostgresHostedPairingStore,
     PostgresHostedRateLimiter,
@@ -31,6 +33,7 @@ const PGLITE_TWO_PROCESS_SKIP_REASON =
 
 const PROD_ORIGIN = 'https://strudelai.netlify.app';
 const PREFIX = STUDIO_HOSTED_API_PREFIX;
+const TEST_RATE_KEY_SECRET = 'test-only-pg-rate-key-secret-do-not-use-in-prod-9876';
 
 const SNAPSHOT_REV3: HostedPairingSnapshot = {
     revision: 3,
@@ -424,8 +427,8 @@ test('PostgresHostedRateLimiter enforces atomic window limits under Promise.all 
         const nextWindow = await limiter.check({ key: 'client-burst', action: 'pair_redeem', now: 11_000 });
         assert.deepEqual(nextWindow, { allowed: true });
 
-        // Prune expired removes buckets past reset_at.
-        assert.equal(await limiter.pruneExpired(25_000), 1);
+        // Prune expired removes both the per-client bucket and the global backup bucket past reset_at.
+        assert.equal(await limiter.pruneExpired(25_000), 2);
     } finally {
         await pg.close();
     }
@@ -441,6 +444,7 @@ test('production Next.js /api/studio/v1 route with missing table returns redacte
                 NETLIFY: 'true',
                 [HOSTED_PAIRING_ENABLED_ENV]: '1',
                 [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_KEY_SECRET,
             }),
             createDurableStore: () => new PostgresHostedPairingStore({ sql: unmigratedPg }),
             createRateLimiter: () => new PostgresHostedRateLimiter({ sql: unmigratedPg }),
@@ -449,7 +453,11 @@ test('production Next.js /api/studio/v1 route with missing table returns redacte
         const res503 = await missingTableRoute.handleRequest(
             new Request(`https://strudelai.netlify.app${PREFIX}/pair/start`, {
                 method: 'POST',
-                headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json' },
+                headers: {
+                    Origin: PROD_ORIGIN,
+                    'Content-Type': 'application/json',
+                    [NETLIFY_CLIENT_IP_HEADER]: '203.0.113.50',
+                },
                 body: JSON.stringify({ scopes: ['read'], snapshot: SNAPSHOT_REV3 }),
             }),
         );
@@ -472,13 +480,18 @@ test('production Next.js /api/studio/v1 route with missing table returns redacte
             NETLIFY: 'true',
             [HOSTED_PAIRING_ENABLED_ENV]: '1',
             [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+            [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_KEY_SECRET,
             [HOSTED_PAIRING_DATABASE_URL_ENV]: badUrl,
         }),
     });
     const badUrlRes = await badUrlRoute.handleRequest(
         new Request(`https://strudelai.netlify.app${PREFIX}/pair/start`, {
             method: 'POST',
-            headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json' },
+            headers: {
+                Origin: PROD_ORIGIN,
+                'Content-Type': 'application/json',
+                [NETLIFY_CLIENT_IP_HEADER]: '203.0.113.51',
+            },
             body: JSON.stringify({ scopes: ['read'], snapshot: SNAPSHOT_REV3 }),
         }),
     );
@@ -497,6 +510,7 @@ test('production Next.js /api/studio/v1 route with missing table returns redacte
                 NETLIFY: 'true',
                 [HOSTED_PAIRING_ENABLED_ENV]: '1',
                 [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_KEY_SECRET,
             }),
             createDurableStore: () => new PostgresHostedPairingStore({ sql: pg }),
             createRateLimiter: () => new PostgresHostedRateLimiter({ sql: pg, windowMs: 60_000, limits: { pair_redeem: 2 } }),
