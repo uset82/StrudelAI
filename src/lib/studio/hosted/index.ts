@@ -171,3 +171,14 @@ export {
     runHostedPairingMigrationCli,
     type RunHostedMigrationCliOptions,
 } from './postgresMigrate';
+
+export {
+    evaluateHostedPairingPreflight,
+    formatHostedPreflightTable,
+    REQUIRED_HOSTED_POSTGRES_INDEXES,
+    REQUIRED_HOSTED_POSTGRES_TABLES,
+    runHostedPairingPreflightCli,
+    type HostedPreflightCheck,
+    type HostedPreflightReport,
+    type RunHostedPreflightOptions,
+} from './preflight';

@@ -91,6 +91,25 @@ When `AETHER_HOSTED_PAIRING=1` is set alongside `AETHER_HOSTED_PAIRING_DATABASE_
 
 See [`STORAGE_DECISION.md`](./STORAGE_DECISION.md) for the backend selection decision and approved retention parameters (`HOSTED_PAIRING_DEFAULTS`).
 
+### Human Checklist for Activating a Netlify Deploy Preview (`preflight.ts`)
+
+Before enabling hosted pairing on a Netlify Deploy Preview (never on `main` / production without explicit approval):
+
+1. **Configure server-only environment variables in Netlify** (Deploy Preview context only — **never** prefix any of these with `NEXT_PUBLIC_`):
+   - `AETHER_HOSTED_PAIRING=1`
+   - `AETHER_HOSTED_PAIRING_ORIGINS=<exact https:// deploy-preview origin(s), comma-separated>` (no trailing slash, no path, no `*`, no `http://`)
+   - `AETHER_HOSTED_PAIRING_DATABASE_URL` (or `NETLIFY_DATABASE_URL` when using Netlify DB / Neon)
+   - `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` (random secret of at least 16 characters, e.g. `openssl rand -base64 32`)
+   - Optional (only outside Netlify/DB auto-detection): `AETHER_HOSTED_PAIRING_TRUST_PROXY_PROTO=1`
+2. **Apply the idempotent Postgres schema migration once on that preview database branch:**
+   ```sh
+   npx tsx src/lib/studio/hosted/postgresMigrate.ts
+   ```
+3. **Run the preview preflight check** (verifies flag, exact `https://` origins, database reachability, required tables/indexes, secret length, and proxy isolation without printing any secret or URL; exits non-zero if anything is missing):
+   ```sh
+   npx tsx src/lib/studio/hosted/preflight.ts
+   ```
+
 ## Standalone Local HTTP Server CLI (Temporary Storage)
 
 You can also run the real `/api/studio/v1` server independently of Next.js on loopback (`127.0.0.1:43762` by default) backed by a fresh temporary `FileHostedPairingStore` in `os.tmpdir()` (cleaned up on graceful exit):
