@@ -22,6 +22,8 @@ import {
     MAX_SOURCE_CHARS,
     MULTI_TRACK_MAX,
     MULTI_TRACK_MIN,
+    RANGE_OFFSET_MAX,
+    RANGE_TEXT_MAX,
     TRACK_IDS,
 } from './contract.mjs';
 
@@ -34,7 +36,8 @@ const INSTRUCTIONS =
     'false when it clearly did not happen; null for requestIds this session never proposed. pending and staged never mean applied on their own. ' +
     'hosted_transport requires explicit perform permission and unlocked browser audio. ' +
     'hosted_lane_propose stages arrangement/ssnn/voice/mixer/dj plans for browser review; hosted_dj_read shows the shared DJ; ' +
-    'hosted_dj_perform queues DJ play/transition/stop; hosted_multi_draft_propose stages two to five track replacements as one batch.';
+    'hosted_dj_perform queues DJ play/transition/stop; hosted_multi_draft_propose stages two to five track replacements as one batch; ' +
+    'hosted_range_draft_propose stages an exact [start, end) UTF-16 character range replacement on one track.';
 
 const INPUT_SCHEMAS = {
     hosted_pair_redeem: {
@@ -125,6 +128,20 @@ const INPUT_SCHEMAS = {
         required: ['baseRevision', 'edits'],
         additionalProperties: false,
     },
+    hosted_range_draft_propose: {
+        type: 'object',
+        properties: {
+            trackId: { type: 'string', enum: [...TRACK_IDS] },
+            baseRevision: { type: 'integer', minimum: 0, description: 'Tracks revision the range edit was written against. A stale value fails with revision_conflict.' },
+            start: { type: 'integer', minimum: 0, maximum: RANGE_OFFSET_MAX, description: 'Zero-based inclusive UTF-16 start offset into the exact track source.' },
+            end: { type: 'integer', minimum: 0, maximum: RANGE_OFFSET_MAX, description: 'Zero-based exclusive UTF-16 end offset into the exact track source.' },
+            expected: { type: 'string', maxLength: RANGE_TEXT_MAX, description: 'Exact text currently at [start, end); mismatch fails with range_conflict.' },
+            replacement: { type: 'string', maxLength: RANGE_TEXT_MAX, description: 'Replacement text for [start, end). Empty string deletes.' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Generated when omitted.' },
+        },
+        required: ['trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement'],
+        additionalProperties: false,
+    },
 };
 
 const TOOLS = [
@@ -208,6 +225,14 @@ const TOOLS = [
             'Never applies or plays automatically.',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_range_draft_propose',
+        title: 'Propose a track character-range draft',
+        description: 'Stage a [start, end) UTF-16 character range replacement on one track at baseRevision for review. ' +
+            'expected must equal the exact slice read from the track; the browser rechecks the selection before staging and applies or undoes it as one revision. ' +
+            'Never applies or plays automatically.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ];
 
 function toolPayload(error) {
@@ -275,6 +300,15 @@ async function main() {
             requestId: args?.requestId ?? randomUUID(),
             baseRevision: args?.baseRevision,
             edits: args?.edits,
+        }),
+        hosted_range_draft_propose: (args) => client.proposeRangeDraft({
+            requestId: args?.requestId ?? randomUUID(),
+            trackId: args?.trackId,
+            baseRevision: args?.baseRevision,
+            start: args?.start,
+            end: args?.end,
+            expected: args?.expected,
+            replacement: args?.replacement,
         }),
     };
 

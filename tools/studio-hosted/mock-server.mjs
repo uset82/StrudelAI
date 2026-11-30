@@ -36,13 +36,16 @@ import {
     MAX_SOURCE_CHARS,
     MULTI_TRACK_ROUTE,
     PAIR_CODE_PATTERN,
+    RANGE_ROUTE,
     REQUEST_ID_PATTERN,
     SCOPES,
     TRACK_IDS,
     isHostedDjSnapshot,
+    spliceRange,
     validateCommand,
     validateLaneRequest,
     validateMultiTrackRequest,
+    validateRangeRequest,
 } from './contract.mjs';
 
 export const DEMO_ORIGIN = 'http://localhost:3000';
@@ -112,6 +115,7 @@ function receipt(request, now) {
 function pendingItem(request) {
     if (request.kind === 'track') return { ...request.draft, trackId: request.draft.trackId };
     if (request.kind === 'multi_track') return { kind: 'multi_track', ...request.draft };
+    if (request.kind === 'range') return { kind: 'range', ...request.draft };
     return { kind: request.kind, requestId: request.draft.requestId, plan: request.draft.plan, expiresAt: request.draft.expiresAt };
 }
 
@@ -451,7 +455,7 @@ export function createMockStudioServer({
             return fail(res, 401, 'invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.');
         }
 
-        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
+        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/range-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
         if (sessionMatch) {
             const sessionId = decodeURIComponent(sessionMatch[1]);
             const target = sessionMatch[2] ?? '';
@@ -590,6 +594,73 @@ export function createMockStudioServer({
                 const record = {
                     kind: 'multi_track',
                     draft: { requestId: body.requestId, baseRevision: body.baseRevision, edits: cloneJson(body.edits), expiresAt: Math.min(now() + commandTtlMs, session.expiresAt) },
+                    delivered: false,
+                    status: 'pending',
+                    createdAt: now(),
+                };
+                session.requests.set(record.draft.requestId, record);
+                return sendJson(res, 200, { ok: true, result: receipt(record, now()) });
+            }
+            if (target === `/${RANGE_ROUTE}` && req.method === 'POST') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('draft')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit draft operations.');
+                await honorPause(session);
+                const body = await parseBody(req, res);
+                if (body === undefined) return;
+                if (!validateRangeRequest(body).ok) {
+                    return fail(res, 400, 'invalid_input', 'This studio pairing request has invalid fields.');
+                }
+                sweepRequestExpiries(session, now());
+                const existing = session.requests.get(body.requestId);
+                if (existing) {
+                    const prior = existing.draft;
+                    if (
+                        existing.kind !== 'range'
+                        || prior.trackId !== body.trackId
+                        || prior.baseRevision !== body.baseRevision
+                        || prior.start !== body.start
+                        || prior.end !== body.end
+                        || prior.expected !== body.expected
+                        || prior.replacement !== body.replacement
+                    ) {
+                        return fail(res, 409, 'request_conflict', 'The request ID was already used for a different request.');
+                    }
+                    return sendJson(res, 200, { ok: true, result: receipt(existing, now()) });
+                }
+                if (body.baseRevision !== session.snapshot.revision) {
+                    return fail(res, 409, 'revision_conflict', 'The browser project changed; read a fresh revision before submitting.');
+                }
+                const spliced = spliceRange(session.snapshot.tracks[body.trackId], body);
+                if (!spliced.ok) {
+                    return spliced.code === 'range_conflict'
+                        ? fail(res, 409, 'range_conflict', 'Read the track again: the selected text or offsets do not match.')
+                        : fail(res, 422, 'invalid_draft', 'Draft source did not pass Studio syntax and limits.');
+                }
+                // The real server validates Strudel syntax; the simulator only rejects blank spliced tracks.
+                if (!spliced.source.trim()) {
+                    return fail(res, 422, 'invalid_draft', 'Draft source did not pass Studio syntax and limits.');
+                }
+                for (const request of session.requests.values()) {
+                    if (request.status === 'pending') {
+                        return fail(res, 409, 'draft_pending', 'Wait for the browser to acknowledge the pending draft.');
+                    }
+                }
+                if (session.requests.size >= maxRequestsPerSession) {
+                    return fail(res, 429, 'session_limit', `This pairing reached its ${maxRequestsPerSession}-request limit.`);
+                }
+                const record = {
+                    kind: 'range',
+                    draft: {
+                        requestId: body.requestId,
+                        trackId: body.trackId,
+                        baseRevision: body.baseRevision,
+                        start: body.start,
+                        end: body.end,
+                        expected: body.expected,
+                        replacement: body.replacement,
+                        expiresAt: Math.min(now() + commandTtlMs, session.expiresAt),
+                    },
                     delivered: false,
                     status: 'pending',
                     createdAt: now(),
@@ -755,6 +826,9 @@ export function createMockStudioServer({
                 let stale;
                 if (pending.kind === 'track' || pending.kind === 'multi_track') {
                     stale = pending.draft.baseRevision !== snapshot.revision;
+                } else if (pending.kind === 'range') {
+                    stale = pending.draft.baseRevision !== snapshot.revision
+                        || !spliceRange(snapshot.tracks[pending.draft.trackId], pending.draft).ok;
                 } else if (pending.kind !== 'dj') {
                     const sharedRevision = laneRevision(session, pending.kind);
                     stale = sharedRevision === null || pending.draft.plan.baseRevision !== sharedRevision;
@@ -859,7 +933,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
         `  allowed browser origins: ${[DEMO_ORIGIN, 'http://127.0.0.1:3000'].join(', ')}\n` +
         '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId}\n' +
         '                POST /sessions/{id}/commands | GET /sessions/{id}/commands/{requestId} (perform scope)\n' +
-        '                POST /sessions/{id}/<arrange|ssnn|voice|mixer|dj>-drafts | POST /sessions/{id}/multi-track-drafts (draft scope)\n' +
+        '                POST /sessions/{id}/<arrange|ssnn|voice|mixer|dj>-drafts | POST /sessions/{id}/multi-track-drafts | POST /sessions/{id}/range-drafts (draft scope)\n' +
         '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke\n' +
         '  Pair from the browser page, redeem the one-use code with the client, then propose drafts.\n' +
         '  test-only control: POST /_mock/control\n' +
