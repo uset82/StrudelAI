@@ -401,7 +401,7 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
 
     if (drums && drums !== 'silence') {
         const hasDrumRole = /aether_rock_(?:kick|snare|hat)|rolandtr(?:808|909)_(?:bd|sd|cp|hh|oh)|\b(?:bd|sd|sn|cp|hh|kick|snare|clap|hat)\b|\.s\(['"](?:square|pink)['"]\)/i.test(drums);
-        const tonalSynthDrums = /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[a-g][^>]*[a-g]|[a-g][4-7]/i.test(drums);
+        const tonalSynthDrums = /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[^>]*\b[a-g](?:#|b)?[0-8]\b[^>]*\b[a-g](?:#|b)?[0-8]\b|\b[a-g](?:#|b)?[4-7]\b/i.test(drums);
         if (!hasDrumRole || tonalSynthDrums) {
             issues.push({ trackId: 'drums', reason: 'drums track must contain kick/snare/hat roles, not tonal melodic synth material' });
         }
