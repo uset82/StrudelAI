@@ -236,6 +236,59 @@ export async function runDjBrowserPerformance({ read, click, waitFor, button, vi
     }
     assert.equal(await read(`Boolean(${button('Pause')}) || Boolean(${button('Cancel transition')})`), false);
 
+    // A separate take keeps this exercise out of the measured transition and its cue sheet.
+    const loop = { enabled: true, startSec: 1.25, endSec: 2.75 };
+    const loopPanel = 'section[aria-label="DJ source and loop draft"]';
+    const loopReadout = visible('[aria-label="DJ reviewed loops"]');
+    await click(visible(loopPanel + ' summary'), 'open the local loop proposal');
+    await click(visible(loopPanel + ' textarea'), 'enter a reviewed loop for the included A source');
+    await send('Input.insertText', { text: JSON.stringify({ version: 1, deck: 'A', sourceId: plan.decks.A, loop }) });
+    await click(button('Review source and loop'), 'review the loop without playing it');
+    await waitFor('loop is staged but not applied', () => read(`Boolean(${button('Apply source and loop')}) && (${loopReadout}).textContent === 'A: off; B: off'`));
+    await click(button('Apply source and loop'), 'approve the stopped A deck loop');
+    await waitFor('only A has the selected loop', () => read(`(${loopReadout}).textContent === 'A: 1.25–2.75 s (on); B: off'`));
+    await cleanDownloads();
+    await click(button('Start recording'), 'record the loop configuration separately from the measured performance');
+    await waitFor('loop project recorder ready', () => read(`Boolean(${button('Stop recording')})`));
+    // The recorder arms before the first captured frame. Exercise the pad inside
+    // the take, and hold it across audio-clock ticks as a musician would.
+    await delay(250);
+    const bMode = visible('button', `el.textContent.trim() === 'Loop' && el.parentElement.querySelector('[aria-label="B shift"]')`);
+    await click(bMode, 'choose loop pads on Deck B');
+    const bPad = visible('button[aria-label="B pad 1"]');
+    const point = await waitFor('first B loop pad is reachable', () => read(`(() => {
+        const pad = ${bPad};
+        if (!pad) return null;
+        pad.scrollIntoView({ block: 'center' });
+        const r = pad.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        return pad.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+    })()`));
+    await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+    let heldLoop;
+    try {
+        heldLoop = await waitFor('B loop active while its pad is held', async () => {
+            const value = await read(`(${loopReadout}).textContent`);
+            const match = /^A: 1\.25–2\.75 s \(on\); B: ([\d.]+)–([\d.]+) s \(on\)$/.exec(value);
+            return match && { enabled: true, startSec: Number(match[1]), endSec: Number(match[2]) };
+        });
+        await delay(250);
+    } finally {
+        await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
+    }
+    await waitFor('releasing the B pad clears only B', () => read(`(${loopReadout}).textContent === 'A: 1.25–2.75 s (on); B: off'`));
+    await click(button('Stop DJ decks'), 'stop Deck B before ending the take');
+    await delay(150);
+    await click(button('Stop recording'), 'finish the loop project recording');
+    await click(button('Download project JSON'), 'download the project with the reviewed loop');
+    const withLoop = await downloaded(PROJECT);
+    assert.equal(withLoop.version, 1);
+    assert.deepEqual(withLoop.decks.map(({ deck, asset, initial }) => [deck, asset.id, initial.loop]),
+        [['A', plan.decks.A, loop], ['B', plan.decks.B, null]], 'Only the approved deck should export its exact loop.');
+    assert.deepEqual(withLoop.edits.map(e => [e.deck, e.settings.loop]), [['B', heldLoop], ['B', null]]);
+    const [held, cleared] = withLoop.edits;
+    assert.ok(held.offsetSeconds >= 0 && held.offsetSeconds < cleared.offsetSeconds && cleared.offsetSeconds <= withLoop.durationSeconds,
+        `Loop changes must be ordered within the WAV: hold=${held.offsetSeconds}, clear=${cleared.offsetSeconds}, duration=${withLoop.durationSeconds}.`);
+
     // The approved fictional file is audible media only inside this test tab. The browser export must not retain its name.
     const privateFixtureName = 'qa-private-unpublished-file.wav';
     const sourcePanel = 'document.querySelector(\'section[aria-label="DJ audio sources"]\')';
@@ -265,10 +318,12 @@ export async function runDjBrowserPerformance({ read, click, waitFor, button, vi
     const relink = await downloaded(PROJECT);
     assert.equal(relink.plan, null, 'a replaced demo no longer matches the saved two-demo plan');
     assert.deepEqual(relink.decks[0].asset, { id: 'relink-A', source: 'local', relinkRequired: true });
+    assert.equal(relink.decks[0].initial.loop, null, 'Replacing a source must not export the previous source’s loop.');
     assert.doesNotMatch(JSON.stringify(relink), /qa-private-unpublished-file|\/dj-demo\/|\.(?:mp3|wav)\b|(?:blob|data|file):|sourceFile/i);
 
     return { orderedSources: ['Extended', 'Drama'], seconds: recordedFade.durationSeconds, aOnly, overlap, bOnly,
         masterWav: { frames: wav.frames, sampleRate: wav.sampleRate, windowPeaks: wav.peaks }, cuePeak, cueOnlyMasterInt16Peak: cueWav.peak,
-        projectJson: { version: project.version, plan: project.plan, transitions: project.transitions.length, privateFileRelink: true },
+        projectJson: { version: project.version, plan: project.plan, transitions: project.transitions.length,
+            reviewedLoop: withLoop.decks[0].initial.loop, privateFileRelink: true },
         earlyStop: { fader: cancelledAt.fader, tailSamples, tailPeakDbfs, restarted: false } };
 }
