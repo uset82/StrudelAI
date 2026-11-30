@@ -1,9 +1,13 @@
 import {
+    storedHostedMcpSessionSchema,
     storedHostedSessionSchema,
+    type HostedCreateMcpSessionOptions,
     type HostedCreateSessionOptions,
+    type HostedMcpStoreMutationResult,
     type HostedPairingStore,
     type HostedSessionExpiryOptions,
     type HostedStoreMutationResult,
+    type StoredHostedMcpSession,
     type StoredHostedSession,
 } from './store';
 import {
@@ -53,6 +57,7 @@ export interface NeonHttpQueryClient {
 
 export interface HostedPairingPostgresSchemaOptions {
     sessionsTable?: string;
+    mcpSessionsTable?: string;
     rateLimitsTable?: string;
 }
 
@@ -69,6 +74,7 @@ function assertSqlIdentifier(name: string, label: string): string {
  */
 export function buildHostedPairingPostgresDdl(options: HostedPairingPostgresSchemaOptions = {}): string[] {
     const sessionsTable = assertSqlIdentifier(options.sessionsTable ?? 'hosted_pairing_sessions', 'sessionsTable');
+    const mcpSessionsTable = assertSqlIdentifier(options.mcpSessionsTable ?? 'hosted_pairing_mcp_sessions', 'mcpSessionsTable');
     const rateLimitsTable = assertSqlIdentifier(options.rateLimitsTable ?? 'hosted_pairing_rate_limits', 'rateLimitsTable');
     return [
         `CREATE TABLE IF NOT EXISTS ${sessionsTable} (
@@ -90,6 +96,19 @@ export function buildHostedPairingPostgresDdl(options: HostedPairingPostgresSche
             ON ${sessionsTable} (slot_index)`,
         `CREATE INDEX IF NOT EXISTS ${sessionsTable}_expiry_idx
             ON ${sessionsTable} (expires_at, last_browser_sync_at, pair_expires_at)`,
+        `CREATE TABLE IF NOT EXISTS ${mcpSessionsTable} (
+            mcp_session_hash TEXT PRIMARY KEY,
+            version INTEGER NOT NULL,
+            slot_index INTEGER NOT NULL CHECK (slot_index >= 0),
+            pairing_session_id TEXT,
+            created_at BIGINT NOT NULL,
+            unpaired_expires_at BIGINT NOT NULL,
+            data TEXT NOT NULL
+        )`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS ${mcpSessionsTable}_slot_index_uidx
+            ON ${mcpSessionsTable} (slot_index)`,
+        `CREATE INDEX IF NOT EXISTS ${mcpSessionsTable}_expiry_idx
+            ON ${mcpSessionsTable} (unpaired_expires_at, pairing_session_id)`,
         `CREATE TABLE IF NOT EXISTS ${rateLimitsTable} (
             bucket_key TEXT PRIMARY KEY,
             count INTEGER NOT NULL,
@@ -208,11 +227,33 @@ function decodeSessionRow(row: SessionRow): StoredHostedSession {
     return structuredClone(parsed.data) as StoredHostedSession;
 }
 
+function decodeMcpSessionRow(row: SessionRow): StoredHostedMcpSession {
+    let rawData: unknown = row.data;
+    if (typeof rawData === 'string') {
+        try {
+            rawData = JSON.parse(rawData) as unknown;
+        } catch {
+            throw new HostedPairingError('store_corrupt', 'The persisted MCP session JSON is malformed.', 500);
+        }
+    }
+    const parsed = storedHostedMcpSessionSchema.safeParse(rawData);
+    if (!parsed.success) {
+        throw new HostedPairingError('store_corrupt', 'The persisted MCP session failed schema validation.', 500);
+    }
+    const rowVersion = Number(row.version);
+    if (!Number.isSafeInteger(rowVersion) || rowVersion !== parsed.data.version) {
+        throw new HostedPairingError('store_corrupt', 'The persisted MCP session version metadata is inconsistent.', 500);
+    }
+    return structuredClone(parsed.data) as StoredHostedMcpSession;
+}
+
 export interface PostgresHostedPairingStoreOptions {
     /** Stateless parameterized SQL executor (`createNeonHttpSqlExecutor(neon(url))` or `PGlite`). */
     sql: HostedSqlExecutor;
     /** Target sessions table name (default `hosted_pairing_sessions`). */
     tableName?: string;
+    /** Target MCP sessions table name (default `hosted_pairing_mcp_sessions`). */
+    mcpTableName?: string;
     /** Maximum optimistic CAS / slot-allocation retry attempts (default `12`). */
     maxCasRetries?: number;
 }
@@ -234,6 +275,7 @@ export interface PostgresHostedPairingStoreOptions {
 export class PostgresHostedPairingStore implements HostedPairingStore {
     private readonly sql: HostedSqlExecutor;
     private readonly table: string;
+    private readonly mcpTable: string;
     private readonly maxCasRetries: number;
 
     constructor(options: PostgresHostedPairingStoreOptions) {
@@ -242,6 +284,7 @@ export class PostgresHostedPairingStore implements HostedPairingStore {
         }
         this.sql = options.sql;
         this.table = assertSqlIdentifier(options.tableName ?? 'hosted_pairing_sessions', 'tableName');
+        this.mcpTable = assertSqlIdentifier(options.mcpTableName ?? 'hosted_pairing_mcp_sessions', 'mcpTableName');
         const retries = options.maxCasRetries ?? 12;
         if (!Number.isSafeInteger(retries) || retries < 1 || retries > 64) {
             throw new Error('PostgresHostedPairingStore option "maxCasRetries" must be an integer between 1 and 64.');
@@ -478,7 +521,153 @@ export class PostgresHostedPairingStore implements HostedPairingStore {
              RETURNING session_id`,
             [now, browserLeaseMs],
         );
+        // Best-effort purge of expired unpaired or orphaned MCP sessions if the MCP table exists.
+        await this.sql
+            .query(
+                `DELETE FROM ${this.mcpTable}
+                 WHERE (pairing_session_id IS NULL AND unpaired_expires_at <= $1)
+                    OR (pairing_session_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM ${this.table} s WHERE s.session_id = ${this.mcpTable}.pairing_session_id
+                    ))`,
+                [now],
+            )
+            .catch(() => {});
         return effectiveRowCount(result);
+    }
+
+    async createMcpSession(session: StoredHostedMcpSession, options: HostedCreateMcpSessionOptions): Promise<void> {
+        const validated = storedHostedMcpSessionSchema.parse(structuredClone(session)) as StoredHostedMcpSession;
+        const maxActive = options.maxActiveMcpSessions;
+        if (!Number.isSafeInteger(maxActive) || maxActive <= 0) {
+            throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
+        }
+
+        await this.pruneExpired(options);
+
+        for (let attempt = 0; attempt < this.maxCasRetries; attempt += 1) {
+            const startOffset = Math.floor(Math.random() * maxActive);
+            try {
+                const inserted = await this.sql.query<{ mcp_session_hash: string }>(
+                    `INSERT INTO ${this.mcpTable} (
+                        mcp_session_hash, version, slot_index, pairing_session_id,
+                        created_at, unpaired_expires_at, data
+                    )
+                    SELECT $1, $2, s.slot, $3, $4, $5, $6
+                    FROM generate_series(0, $7::int - 1) AS s(slot)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM ${this.mcpTable} WHERE slot_index = s.slot
+                    )
+                      AND (SELECT COUNT(*) FROM ${this.mcpTable}) < $7::int
+                    ORDER BY ((s.slot + $8::int) % $7::int)
+                    LIMIT 1
+                    RETURNING mcp_session_hash`,
+                    [
+                        validated.mcpSessionHash,
+                        validated.version,
+                        validated.pairingSessionId ?? null,
+                        validated.createdAt,
+                        validated.unpairedExpiresAt,
+                        JSON.stringify(validated),
+                        maxActive,
+                        startOffset,
+                    ],
+                );
+                if (effectiveRowCount(inserted) === 1) return;
+                throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
+            } catch (error) {
+                if (error instanceof HostedPairingError) throw error;
+                if (getPgErrorCode(error) === '23505') {
+                    const constraint = getPgConstraintName(error) ?? '';
+                    const isSlotCollision =
+                        constraint.includes('slot_index') ||
+                        (!constraint.includes('pkey') &&
+                            !constraint.includes('mcp_session_hash') &&
+                            (await this.getMcpSession(validated.mcpSessionHash)) === null);
+                    if (isSlotCollision && attempt + 1 < this.maxCasRetries) {
+                        await delay(3 + Math.floor(Math.random() * 10));
+                        continue;
+                    }
+                    if (!isSlotCollision) {
+                        throw new HostedPairingError('session_conflict', 'An MCP session with this ID already exists.', 409);
+                    }
+                    throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
+                }
+                throw storageUnavailableError();
+            }
+        }
+
+        throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
+    }
+
+    async getMcpSession(mcpSessionHash: string): Promise<StoredHostedMcpSession | null> {
+        const result = await this.exec<SessionRow>(
+            `SELECT version, data FROM ${this.mcpTable} WHERE mcp_session_hash = $1`,
+            [mcpSessionHash],
+        );
+        if (result.rows.length === 0) return null;
+        return decodeMcpSessionRow(result.rows[0]);
+    }
+
+    async updateMcpSession<T>(
+        mcpSessionHash: string,
+        mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,
+    ): Promise<T> {
+        for (let attempt = 0; attempt < this.maxCasRetries; attempt += 1) {
+            const found = await this.exec<SessionRow>(
+                `SELECT version, data FROM ${this.mcpTable} WHERE mcp_session_hash = $1`,
+                [mcpSessionHash],
+            );
+            const current = found.rows.length > 0 ? decodeMcpSessionRow(found.rows[0]) : null;
+            const previousVersion = current?.version ?? 0;
+            const outcome = mutate(current ? structuredClone(current) : null);
+
+            if (outcome.kind === 'noop') return outcome.result;
+            if (outcome.kind === 'delete') {
+                if (!current) return outcome.result;
+                const deleted = await this.exec<{ mcp_session_hash: string }>(
+                    `DELETE FROM ${this.mcpTable} WHERE mcp_session_hash = $1 AND version = $2 RETURNING mcp_session_hash`,
+                    [mcpSessionHash, previousVersion],
+                );
+                if (effectiveRowCount(deleted) === 1) return outcome.result;
+            } else {
+                if (!current) throw storageUnavailableError();
+                const nextSession = storedHostedMcpSessionSchema.parse({
+                    ...structuredClone(outcome.session),
+                    version: previousVersion + 1,
+                }) as StoredHostedMcpSession;
+                const updated = await this.exec<{ version: number }>(
+                    `UPDATE ${this.mcpTable}
+                     SET version = $2,
+                         pairing_session_id = $3,
+                         unpaired_expires_at = $4,
+                         data = $5
+                     WHERE mcp_session_hash = $1 AND version = $6
+                     RETURNING version`,
+                    [
+                        mcpSessionHash,
+                        nextSession.version,
+                        nextSession.pairingSessionId ?? null,
+                        nextSession.unpairedExpiresAt,
+                        JSON.stringify(nextSession),
+                        previousVersion,
+                    ],
+                );
+                if (effectiveRowCount(updated) === 1) return outcome.result;
+            }
+
+            if (attempt + 1 < this.maxCasRetries) {
+                await delay(4 + Math.floor(Math.random() * 12));
+            }
+        }
+        throw storageUnavailableError();
+    }
+
+    async deleteMcpSession(mcpSessionHash: string): Promise<boolean> {
+        const deleted = await this.exec<{ mcp_session_hash: string }>(
+            `DELETE FROM ${this.mcpTable} WHERE mcp_session_hash = $1 RETURNING mcp_session_hash`,
+            [mcpSessionHash],
+        );
+        return effectiveRowCount(deleted) === 1;
     }
 }
 

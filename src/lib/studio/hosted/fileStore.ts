@@ -4,11 +4,15 @@ import { dirname } from 'node:path';
 import { z } from 'zod';
 import {
     isHostedSessionExpired,
+    storedHostedMcpSessionSchema,
     storedHostedSessionSchema,
+    type HostedCreateMcpSessionOptions,
     type HostedCreateSessionOptions,
+    type HostedMcpStoreMutationResult,
     type HostedPairingStore,
     type HostedSessionExpiryOptions,
     type HostedStoreMutationResult,
+    type StoredHostedMcpSession,
     type StoredHostedSession,
 } from './store';
 import { HostedPairingError } from './types';
@@ -16,11 +20,13 @@ import { HostedPairingError } from './types';
 const persistedStoreSchema = z.strictObject({
     schemaVersion: z.literal(1),
     sessions: z.record(z.string(), storedHostedSessionSchema),
+    mcpSessions: z.record(z.string(), storedHostedMcpSessionSchema).optional(),
 });
 
 interface PersistedStoreDocument {
     schemaVersion: 1;
     sessions: Record<string, StoredHostedSession>;
+    mcpSessions: Record<string, StoredHostedMcpSession>;
 }
 
 export interface FileHostedPairingStoreOptions {
@@ -132,10 +138,11 @@ export class FileHostedPairingStore implements HostedPairingStore {
             return {
                 schemaVersion: 1,
                 sessions: structuredClone(validated.data.sessions) as Record<string, StoredHostedSession>,
+                mcpSessions: structuredClone(validated.data.mcpSessions ?? {}) as Record<string, StoredHostedMcpSession>,
             };
         } catch (error) {
             if (isErrno(error, ['ENOENT'])) {
-                return { schemaVersion: 1, sessions: {} };
+                return { schemaVersion: 1, sessions: {}, mcpSessions: {} };
             }
             if (error instanceof HostedPairingError) throw error;
             throw new HostedPairingError('store_corrupt', 'The persisted pairing store could not be read.', 500);
@@ -177,6 +184,13 @@ export class FileHostedPairingStore implements HostedPairingStore {
             if (isHostedSessionExpired(session, now, browserLeaseMs)) {
                 delete doc.sessions[id];
                 removed += 1;
+            }
+        }
+        for (const [hash, mcpSession] of Object.entries(doc.mcpSessions)) {
+            const expiredUnpaired = !mcpSession.pairingSessionId && mcpSession.unpairedExpiresAt <= now;
+            const orphanedPaired = Boolean(mcpSession.pairingSessionId && !doc.sessions[mcpSession.pairingSessionId]);
+            if (expiredUnpaired || orphanedPaired) {
+                delete doc.mcpSessions[hash];
             }
         }
         return removed;
@@ -262,11 +276,71 @@ export class FileHostedPairingStore implements HostedPairingStore {
     async pruneExpired(options: HostedSessionExpiryOptions): Promise<number> {
         return this.withLock(async () => {
             const doc = await this.readDocument();
+            const beforeMcp = Object.keys(doc.mcpSessions).length;
             const removed = this.pruneDocument(doc, options);
-            if (removed > 0) {
+            if (removed > 0 || Object.keys(doc.mcpSessions).length !== beforeMcp) {
                 await this.writeDocument(doc);
             }
             return removed;
+        });
+    }
+
+    async createMcpSession(session: StoredHostedMcpSession, options: HostedCreateMcpSessionOptions): Promise<void> {
+        await this.withLock(async () => {
+            const doc = await this.readDocument();
+            this.pruneDocument(doc, options);
+            if (Object.keys(doc.mcpSessions).length >= options.maxActiveMcpSessions) {
+                throw new HostedPairingError('capacity', 'Too many active MCP sessions. Retry shortly.', 429);
+            }
+            if (doc.mcpSessions[session.mcpSessionHash]) {
+                throw new HostedPairingError('session_conflict', 'An MCP session with this ID already exists.', 409);
+            }
+            doc.mcpSessions[session.mcpSessionHash] = storedHostedMcpSessionSchema.parse(
+                structuredClone(session),
+            ) as StoredHostedMcpSession;
+            await this.writeDocument(doc);
+        });
+    }
+
+    async getMcpSession(mcpSessionHash: string): Promise<StoredHostedMcpSession | null> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            const found = doc.mcpSessions[mcpSessionHash];
+            return found ? structuredClone(found) : null;
+        });
+    }
+
+    async updateMcpSession<T>(
+        mcpSessionHash: string,
+        mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,
+    ): Promise<T> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            const current = doc.mcpSessions[mcpSessionHash] ? structuredClone(doc.mcpSessions[mcpSessionHash]) : null;
+            const previousVersion = current?.version ?? 0;
+            const outcome = mutate(current);
+            if (outcome.kind === 'commit') {
+                const nextSession: StoredHostedMcpSession = {
+                    ...structuredClone(outcome.session),
+                    version: previousVersion + 1,
+                };
+                doc.mcpSessions[mcpSessionHash] = storedHostedMcpSessionSchema.parse(nextSession) as StoredHostedMcpSession;
+                await this.writeDocument(doc);
+            } else if (outcome.kind === 'delete' && mcpSessionHash in doc.mcpSessions) {
+                delete doc.mcpSessions[mcpSessionHash];
+                await this.writeDocument(doc);
+            }
+            return outcome.result;
+        });
+    }
+
+    async deleteMcpSession(mcpSessionHash: string): Promise<boolean> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            if (!(mcpSessionHash in doc.mcpSessions)) return false;
+            delete doc.mcpSessions[mcpSessionHash];
+            await this.writeDocument(doc);
+            return true;
         });
     }
 }

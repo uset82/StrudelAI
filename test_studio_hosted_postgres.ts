@@ -310,7 +310,7 @@ test('idempotent schema migration, postgresMigrate CLI redaction/precedence, and
         );
         assert.deepEqual(
             tables.rows.map((r) => r.table_name),
-            ['hosted_pairing_rate_limits', 'hosted_pairing_sessions'],
+            ['hosted_pairing_mcp_sessions', 'hosted_pairing_rate_limits', 'hosted_pairing_sessions'],
         );
 
         // CLI env precedence: AETHER_HOSTED_PAIRING_DATABASE_URL > NETLIFY_DATABASE_URL, never printed.

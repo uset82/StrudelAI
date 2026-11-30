@@ -14,6 +14,7 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 
 | Method & Path | Auth / Scope | Behavior |
 | --- | --- | --- |
+| `POST /api/studio/v1/mcp` | `Mcp-Session-Id` (after `initialize`) | Stateless Streamable HTTP MCP endpoint (JSON responses only, no SSE; `GET` → `405`, `DELETE` → `204`). `initialize` creates an unpaired hashed MCP session that expires in `pairTtlMs` (`2 min`). Exposes `hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`, `hosted_draft_propose`, `hosted_request_status`, `hosted_transport`, and `hosted_command_status`. The IDE bearer token never leaves the server, and the MCP session dies on revocation or browser lease expiry. |
 | `POST /api/studio/v1/pair/redeem` | None (single-use `{ code }`) | Atomically consumes the one-time pairing code and issues `{ sessionId, token, scopes, expiresAt }`. Replay or expiry returns `401 invalid_pair_code`. |
 | `GET /api/studio/v1/sessions/{id}/project` | `Bearer <clientToken>`, scope `read` | Returns `{ revision, tracks: { drums, bass, melody, voice, fx } }` where every track value is a plain Strudel string. |
 | `POST /api/studio/v1/sessions/{id}/drafts` | `Bearer <clientToken>`, scope `draft` | Accepts `{ requestId, trackId, baseRevision, source }`. Enqueues `pending` without mutating tracks or playback. Identical retries deduplicate without creating duplicates; differing payload with same `requestId` → `409 request_conflict`; stale `baseRevision` with new `requestId` → `409 revision_conflict`; invalid Strudel → `422 invalid_draft`. |
@@ -89,6 +90,25 @@ When `AETHER_HOSTED_PAIRING=1` is set alongside `AETHER_HOSTED_PAIRING_DATABASE_
 - **Migration and corruption safety:** `migrateHostedPairingPostgres` creates tables and indexes idempotently (one statement per HTTP call). Corrupted `data` JSON, schema mismatches, or `version` column mismatches fail closed with `500 store_corrupt`. Missing tables (`42P01`) or connection errors return redacted `503 storage_unavailable`.
 
 See [`STORAGE_DECISION.md`](./STORAGE_DECISION.md) for the backend selection decision and approved retention parameters (`HOSTED_PAIRING_DEFAULTS`).
+
+### Human Checklist for Activating a Netlify Deploy Preview (`preflight.ts`)
+
+Before enabling hosted pairing on a Netlify Deploy Preview (never on `main` / production without explicit approval):
+
+1. **Configure server-only environment variables in Netlify** (Deploy Preview context only — **never** prefix any of these with `NEXT_PUBLIC_`):
+   - `AETHER_HOSTED_PAIRING=1`
+   - `AETHER_HOSTED_PAIRING_ORIGINS=<exact https:// deploy-preview origin(s), comma-separated>` (no trailing slash, no path, no `*`, no `http://`)
+   - `AETHER_HOSTED_PAIRING_DATABASE_URL` (or `NETLIFY_DATABASE_URL` when using Netlify DB / Neon)
+   - `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` (random secret of at least 16 characters, e.g. `openssl rand -base64 32`)
+   - Optional (only outside Netlify/DB auto-detection): `AETHER_HOSTED_PAIRING_TRUST_PROXY_PROTO=1`
+2. **Apply the idempotent Postgres schema migration once on that preview database branch:**
+   ```sh
+   npx tsx src/lib/studio/hosted/postgresMigrate.ts
+   ```
+3. **Run the preview preflight check** (verifies flag, exact `https://` origins, database reachability, required tables/indexes, secret length, and proxy isolation without printing any secret or URL; exits non-zero if anything is missing):
+   ```sh
+   npx tsx src/lib/studio/hosted/preflight.ts
+   ```
 
 ## Standalone Local HTTP Server CLI (Temporary Storage)
 

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { handleHostedMcpHttpRequest } from './mcp';
 import type { HostedPairingService } from './service';
 import {
     DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
@@ -264,6 +265,7 @@ type MatchedRoute =
     | { channel: 'owner'; action: 'owner_sync'; sessionId: string; allow: string }
     | { channel: 'owner'; action: 'owner_revoke'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'pair_redeem'; allow: string }
+    | { channel: 'agent'; action: 'mcp'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
@@ -273,6 +275,7 @@ type MatchedRoute =
 function matchRoute(subpath: string): MatchedRoute | null {
     if (subpath === '/pair/start') return { channel: 'owner', action: 'pair_start', allow: 'POST, OPTIONS' };
     if (subpath === '/pair/redeem') return { channel: 'agent', action: 'pair_redeem', allow: 'POST' };
+    if (subpath === '/mcp') return { channel: 'agent', action: 'mcp', allow: 'POST, DELETE' };
 
     const ownerMatch = subpath.match(OWNER_ROUTE_PATTERN);
     if (ownerMatch) {
@@ -426,6 +429,25 @@ export function createHostedPairingHttpHandler(
                 // External IDE / agent routes never emit CORS headers and reject browser Origin contexts.
                 if (origin !== null) {
                     throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
+                }
+                if (route.action === 'mcp') {
+                    const callContext = options.getClientKey ? { rateLimitKey: options.getClientKey(request) } : undefined;
+                    return await handleHostedMcpHttpRequest(request, service, {
+                        context: callContext,
+                        readBody: async (req) => {
+                            try {
+                                return { ok: true, value: await readJsonBody(req, agentBodyLimitBytes) };
+                            } catch (err) {
+                                return {
+                                    ok: false,
+                                    error:
+                                        err instanceof HostedPairingError
+                                            ? err
+                                            : new HostedPairingError('invalid_json', 'Studio pairing request is not valid JSON.', 400),
+                                };
+                            }
+                        },
+                    });
                 }
                 const expectedMethod =
                     route.action === 'project' || route.action === 'request_status' || route.action === 'command_status'
