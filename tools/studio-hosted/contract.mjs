@@ -83,6 +83,14 @@ export const MULTI_TRACK_MIN = 2;
 
 export const MULTI_TRACK_MAX = TRACK_IDS.length;
 
+export const RANGE_ROUTE = 'range-drafts';
+
+export const RANGE_OFFSET_MAX = 32_768;
+
+export const RANGE_TEXT_MAX = 4096;
+
+export const RANGE_RESULT_MAX = 4096;
+
 export const MAX_DIAGNOSTICS = 10;
 
 export const DIAGNOSTIC_MESSAGE_MAX = 200;
@@ -184,6 +192,49 @@ export function validateMultiTrackRequest(request) {
         seen.add(edit.trackId);
     }
     return { ok: true };
+}
+
+/** Request body for POST /sessions/{id}/range-drafts (mirrors hostedRangeDraftRequestSchema). */
+export function validateRangeRequest(request) {
+    if (!isPlainObject(request)) {
+        return { ok: false, code: 'invalid_request', message: 'Range request must be an object.' };
+    }
+    const allowed = ['requestId', 'trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement'];
+    const unknownKeys = Object.keys(request).filter((key) => !allowed.includes(key));
+    if (unknownKeys.length > 0) {
+        return { ok: false, code: 'invalid_request', message: `Unknown range request fields: ${unknownKeys.join(', ')}.` };
+    }
+    if (typeof request.requestId !== 'string' || !REQUEST_ID_PATTERN.test(request.requestId)) {
+        return { ok: false, code: 'invalid_request_id', message: 'requestId must match ^[A-Za-z0-9_-]{1,80}$.' };
+    }
+    if (!TRACK_IDS.includes(request.trackId)) {
+        return { ok: false, code: 'invalid_track', message: `trackId must be one of: ${TRACK_IDS.join(', ')}.` };
+    }
+    if (!Number.isSafeInteger(request.baseRevision) || request.baseRevision < 0) {
+        return { ok: false, code: 'invalid_base_revision', message: 'baseRevision must be a non-negative integer.' };
+    }
+    if (!Number.isSafeInteger(request.start) || request.start < 0 || request.start > RANGE_OFFSET_MAX) {
+        return { ok: false, code: 'invalid_range', message: `start must be an integer in 0..${RANGE_OFFSET_MAX}.` };
+    }
+    if (!Number.isSafeInteger(request.end) || request.end < 0 || request.end > RANGE_OFFSET_MAX) {
+        return { ok: false, code: 'invalid_range', message: `end must be an integer in 0..${RANGE_OFFSET_MAX}.` };
+    }
+    if (typeof request.expected !== 'string' || request.expected.length > RANGE_TEXT_MAX) {
+        return { ok: false, code: 'invalid_range', message: `expected must be a string of at most ${RANGE_TEXT_MAX} characters.` };
+    }
+    if (typeof request.replacement !== 'string' || request.replacement.length > RANGE_TEXT_MAX) {
+        return { ok: false, code: 'invalid_range', message: `replacement must be a string of at most ${RANGE_TEXT_MAX} characters.` };
+    }
+    return { ok: true };
+}
+
+/** Mirrors spliceHostedRange in src/lib/studio/hostedLanes.ts. */
+export function spliceRange(source, { start, end, expected, replacement }) {
+    if (typeof source !== 'string' || start > end || end > source.length || source.slice(start, end) !== expected) {
+        return { ok: false, code: 'range_conflict' };
+    }
+    const spliced = source.slice(0, start) + replacement + source.slice(end);
+    return spliced.length > RANGE_RESULT_MAX ? { ok: false, code: 'invalid_draft' } : { ok: true, source: spliced };
 }
 
 /** A validation failure here is local (isError) and mirrors a 400 invalid_input / 422 on the server. */
@@ -302,7 +353,7 @@ export function canonicalStudioSource(input) {
 // A revision bump caused by an edit in another track does NOT count, because the
 // published track would not match the proposed source.
 export function deriveApplied(sent, receipt, snapshot) {
-    if (!sent || sent.kind === 'lane') return null;
+    if (!sent || sent.kind === 'lane' || (sent.kind === 'range' && typeof sent.source !== 'string')) return null;
     if (!receipt || !OPEN_STATUSES.includes(receipt.status)) return false;
     if (!snapshot || !Number.isInteger(snapshot.revision) || !snapshot.tracks) return false;
     if (!(snapshot.revision > sent.baseRevision)) return false;
