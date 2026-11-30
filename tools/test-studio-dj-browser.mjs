@@ -530,6 +530,125 @@ try {
             loadedAfterStop: true, startRecordingDisabledAfterStop: true,
         };
 
+        // CL5: removing a library entry mid-take must not disturb the decks or the
+        // take's credits. A file loaded on a deck offers no Remove control; an
+        // unused file is removable during the take; the exported cue sheet still
+        // credits the loaded WAV on A and Drama on B, never the removed file.
+        const removalOutput = join(profile, 'removal');
+        await mkdir(removalOutput);
+        await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: removalOutput });
+        if (await run(`!!${byText('Stop DJ decks')}`)) {
+            await click(byText('Stop DJ decks'), 'stop decks before the removal take');
+            await waitFor('decks stopped before the removal take', () => run(`!${byText('Stop DJ decks')}`));
+        }
+        await click(byText('Load demo decks'), 'reset demos before the removal take');
+        await status('Extended on Deck A, Drama on Deck B');
+        const libraryMenu = 'document.querySelector(\'[aria-label="Browse library"]\')';
+        const cardShows = needle => run(`(() => ${libraryMenu}.closest('section')?.innerText.includes(${JSON.stringify(needle)}) ?? false)()`);
+        const mixRights = `${area}.querySelector('input[type=checkbox]')`;
+        const armMixRights = async label => {
+            if (!await run(`${mixRights}.checked`)) await click(mixRights, label);
+            assert.equal(await run(`${mixRights}.checked`), true, 'local mix rights are confirmed before the import');
+        };
+        await armMixRights('confirm mix rights before the first removal import');
+        await drop(`(() => {
+            const sample = (name, tone) => {
+                const samples = 44100;
+                const bytes = new ArrayBuffer(44 + samples * 2);
+                const wav = new DataView(bytes);
+                const text = (offset, chars) => [...chars].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
+                text(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true); text(8, 'WAVE');
+                text(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+                wav.setUint32(24, 44100, true); wav.setUint32(28, 88200, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+                text(36, 'data'); wav.setUint32(40, samples * 2, true);
+                for (let i = 0; i < 441; i++) wav.setInt16(44 + i * 2, Math.round(12000 * Math.sin(i * tone)), true);
+                transfer.items.add(new File([bytes], name, { type: 'audio/wav' }));
+            };
+            sample('removal-deck-7201.wav', 0.2);
+        })()`);
+        await status('Choose Load A or Load B');
+        assert.equal(await cardShows('removal-deck-7201'), true, 'the first WAV reached the library');
+        await click(byText('Load A'), 'load the first synthetic WAV on deck A');
+        await waitFor('first WAV on deck A', () => run(`document.body.innerText.includes('Deck A: removal-deck-7201 · Deck B: Drama')`));
+        await armMixRights('confirm mix rights before the second removal import');
+        await drop(`(() => {
+            const samples = 44100;
+            const bytes = new ArrayBuffer(44 + samples * 2);
+            const wav = new DataView(bytes);
+            const text = (offset, chars) => [...chars].forEach((c, i) => wav.setUint8(offset + i, c.charCodeAt(0)));
+            text(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true); text(8, 'WAVE');
+            text(12, 'fmt '); wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+            wav.setUint32(24, 44100, true); wav.setUint32(28, 88200, true); wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+            text(36, 'data'); wav.setUint32(40, samples * 2, true);
+            for (let i = 0; i < 441; i++) wav.setInt16(44 + i * 2, Math.round(12000 * Math.sin(i * 0.31)), true);
+            transfer.items.add(new File([bytes], 'removal-library-7202.wav', { type: 'audio/wav' }));
+        })()`);
+        await status('Choose Load A or Load B');
+        assert.equal(await cardShows('removal-library-7202'), true, 'the second WAV reached the library');
+        // The import selects the new file; the deck-loaded WAV is one slot earlier.
+        const findSlot = async needle => waitFor(`find ${needle} in the library`, () => run(`(() => {
+            const slider = ${libraryMenu};
+            const card = slider.closest('section');
+            const max = Number(slider.max);
+            for (let i = 0; i <= max; i++) {
+                slider.value = String(i);
+                slider.dispatchEvent(new Event('input', { bubbles: true }));
+                if (card?.innerText.includes(${JSON.stringify(needle)})) return i;
+            }
+            return null;
+        })()`));
+        const selectSlot = slot => run(`(() => {
+            const slider = ${libraryMenu};
+            slider.value = String(${Number(slot)});
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            return slider.value;
+        })()`);
+        const slotShows = needle => run(`document.body.innerText.includes(${JSON.stringify(needle)})`);
+        assert.equal(await slotShows('removal-deck-7201'), true, 'the deck-loaded WAV is in the library');
+        assert.equal(await slotShows('removal-library-7202'), true, 'the unused WAV is in the library');
+        const mixOnly = `${area}.querySelector('input[type=checkbox]')`;
+        await click(byText('Start recording'), 'arm the removal take');
+        await waitFor('removal recorder ready', () => run(`!!${byText('Stop recording')}`));
+        assert.equal(await run(`${mixOnly}.checked`), true, 'the take records explicit permission for the loaded local source');
+        const deckSourcesDuringTake = await deckLabel();
+        assert.deepEqual(deckSourcesDuringTake, ['removal-deck-7201', 'Drama'], 'the take starts from the loaded WAV and Drama');
+        await selectSlot(await findSlot('removal-deck-7201'));
+        await waitFor('deck WAV selected in the library', () => cardShows('removal-deck-7201'));
+        assert.equal(await run(`!!${byText('Remove')}`), false, 'a file loaded on a deck must not offer Remove');
+        await selectSlot(await findSlot('removal-library-7202'));
+        await waitFor('unused WAV selected in the library', () => cardShows('removal-library-7202'));
+        assert.equal(await run(`!!${byText('Remove')}`), true, 'an unused local file can be removed while recording');
+        await click(byText('Remove'), 'remove the unused local file during the take');
+        await status('Recording removed from this session.');
+        assert.equal(await cardShows('removal-library-7202'), false, 'the removed file actually left the library');
+        assert.equal(await run(`document.body.innerText.includes('removal-deck-7201')`), true, 'the loaded WAV is still in the library');
+        assert.deepEqual(await deckLabel(), deckSourcesDuringTake, 'removing an unused file must not change the deck sources');
+        assert.equal(await run(`!!${byText('Stop recording')}`), true, 'the removal take is still recording');
+        await delay(250);
+        await click(byText('Stop recording'), 'finish the removal take');
+        await click(byText('Download cue sheet'), 'download the removal cue sheet');
+        const removalCue = await waitFor('read removal cue sheet', async () => JSON.parse(await readFile(join(removalOutput, 'strudel-dj-cue-sheet.json'), 'utf8')));
+        assert.deepEqual(removalCue.assets.map(({ title }) => title), ['removal-deck-7201', 'Drama'], 'the cue sheet credits the loaded WAV and Drama');
+        assert.equal(removalCue.assets.some(({ title }) => title === 'removal-library-7202'), false, 'the removed file must not appear in the cue sheet');
+        // Inverse control: once A is freed, the same file becomes removable.
+        await waitFor('recorder idle before the removal inverse control', () => run(`!${byText('Stop recording')}`));
+        await click(byText('Load demo decks'), 'free deck A by loading the demos');
+        await waitFor('demos reloaded', () => run(`document.body.innerText.includes('Extended on Deck A, Drama on Deck B')`));
+        const freedSlot = await findSlot('removal-deck-7201');
+        assert.notEqual(freedSlot, null, 'the freed WAV is still in the library');
+        await selectSlot(freedSlot);
+        await waitFor('freed WAV selected', () => cardShows('removal-deck-7201'));
+        assert.equal(await run(`!!${byText('Remove')}`), true, 'a WAV no longer loaded on a deck offers Remove again');
+        await click(byText('Remove'), 'remove the freed WAV from the library');
+        await status('Recording removed from this session.');
+        assert.equal(await cardShows('removal-deck-7201'), false, 'the freed WAV left the library');
+        const removalReport = {
+            deckWav: 'removal-deck-7201.wav', libraryWav: 'removal-library-7202.wav',
+            removeOfferedWhileLoaded: false, unusedRemovableDuringTake: true,
+            decksUnchangedAfterRemoval: true, cueAssetsAfterRemoval: removalCue.assets.map(({ title, source }) => [title, source]),
+            freedWavRemovableAfterTake: true,
+        };
+
         const [deckModule, beatgridModule, transitionModule] = await Promise.all([
             loadDjTestModule('../src/lib/dj/audio-deck.ts'),
             loadDjTestModule('../src/lib/dj/beatgrid.ts'),
@@ -560,7 +679,7 @@ try {
                 middleCueSeconds: middle.offsetSeconds, deckBOnlyCueSeconds: end.offsetSeconds,
             },
             cueControl: { frames: cueControlFrames, sampleRate: cueControlRate, peakPcm16: cueControlPeak, device: 'emulated' },
-            recordingSourceGuard: guardReport,
+            recordingSourceGuard: guardReport, libraryRemoval: removalReport,
             physicalHeadphonesVerified: false, musicalDownbeatsVerified: false,
             estimatedFixtureBpm: Number(estimate), mixIncludesStrudelAndFile: true, patternSignal, nonDjOutputExcluded: true, cuePcmPeak, transitionPcm,
         };
