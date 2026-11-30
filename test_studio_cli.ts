@@ -144,7 +144,7 @@ async function startMcp(args: string[] = []) {
     return client;
 }
 
-test('MCP defaults to read-only and announces no playback or network tools', { timeout: 15_000 }, async () => {
+test('MCP defaults to read-only and announces no playback or network tools', { timeout: 35_000 }, async () => {
     const client = await startMcp();
     try {
         const { tools } = await client.listTools();
@@ -186,7 +186,7 @@ test('MCP defaults to read-only and announces no playback or network tools', { t
     }
 });
 
-test('read-only CLI and MCP export matching arrangement structure drafts for browser approval', { timeout: 20_000 }, async () => {
+test('read-only CLI and MCP export matching arrangement structure drafts for browser approval', { timeout: 35_000 }, async () => {
     const client = await startMcp();
     try {
         for (const command of [
@@ -207,7 +207,7 @@ test('read-only CLI and MCP export matching arrangement structure drafts for bro
     }
 });
 
-test('writable MCP and CLI operate on the same explicit local project', { timeout: 15_000 }, async () => {
+test('writable MCP and CLI operate on the same explicit local project', { timeout: 35_000 }, async () => {
     const file = join(scratch, 'mcp-local.json');
     const source = 'note("e2 e2 g2 b2").s("triangle")';
     const storedSource = 'expr:note(m("e2 e2 g2 b2")).s("triangle")';

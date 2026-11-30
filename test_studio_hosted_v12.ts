@@ -1501,6 +1501,74 @@ test('v1.2 multi-track-drafts (A3): validation, single-pending, dedup/conflict a
     });
 });
 
+test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while control mutations at same revision still fail', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 3_000_000;
+        const server = makeServer(harness, { now: () => now });
+        const initialMixer = {
+            ...ALL_LANE_SNAPSHOTS.mixer,
+            levels: {
+                master: { peakDbfs: -18.5, rmsDbfs: -22.1 },
+                tracks: { bass: { peakDbfs: -19.0, rmsDbfs: -23.0 } },
+            },
+        };
+        const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
+            server.handler,
+            ['read', 'draft'],
+            { ...FULL_V12_SNAPSHOT, mixer: initialMixer },
+        );
+
+        now += 750;
+        const nextLevelsMixer = {
+            ...initialMixer,
+            levels: {
+                master: { peakDbfs: -9.2, rmsDbfs: -13.4 },
+                tracks: { bass: { peakDbfs: -10.1, rmsDbfs: -14.2 } },
+            },
+        };
+        const telemetrySync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: { ...FULL_V12_SNAPSHOT, mixer: nextLevelsMixer } },
+        });
+        assert.equal(telemetrySync.status, 200);
+        assert.ok(telemetrySync.payload.ok);
+
+        const readLatest = await callJson<HostedPairingSnapshot>(
+            server.handler,
+            `/sessions/${sessionId}/project`,
+            { headers: ideHeaders },
+        );
+        assert.equal(readLatest.status, 200);
+        assert.ok(readLatest.payload.ok);
+        assert.deepEqual(readLatest.payload.result.mixer?.levels, nextLevelsMixer.levels);
+
+        // Omitting levels on a subsequent sync at the same revision is also accepted.
+        now += 750;
+        const omitLevelsSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: { ...FULL_V12_SNAPSHOT, mixer: ALL_LANE_SNAPSHOTS.mixer } },
+        });
+        assert.equal(omitLevelsSync.status, 200);
+
+        // Mutating an actual mixer control (bpm) without bumping mixer.revision must still fail with 409.
+        now += 750;
+        const mutatedControlSync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: {
+                snapshot: {
+                    ...FULL_V12_SNAPSHOT,
+                    mixer: { ...ALL_LANE_SNAPSHOTS.mixer, bpm: ALL_LANE_SNAPSHOTS.mixer.bpm + 4 },
+                },
+            },
+        });
+        assert.equal(mutatedControlSync.status, 409);
+        assert.equal(mutatedControlSync.payload.ok, false);
+        if (!mutatedControlSync.payload.ok) {
+            assert.equal(mutatedControlSync.payload.error.code, 'revision_conflict');
+        }
+    });
+});
+
 test('v1.2 lane and multi-track endpoints return 404 when AETHER_HOSTED_PAIRING flag is off', async () => {
     const route = createHostedPairingNextRoute({
         getEnv: () => ({
