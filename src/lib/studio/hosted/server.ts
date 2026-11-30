@@ -28,6 +28,7 @@ export interface HostedLocalServerOptions {
     sessionTtlMs?: number;
     pairTtlMs?: number;
     commandTtlMs?: number;
+    performCommandTtlMs?: number;
     browserLeaseMs?: number;
     onEvent?: (event: HostedPairingAuditEvent) => void;
 }
@@ -95,6 +96,7 @@ export function parseHostedLocalServerArgs(argv: readonly string[]): ParsedHoste
             'session-ttl-ms': { type: 'string' },
             'pair-ttl-ms': { type: 'string' },
             'command-ttl-ms': { type: 'string' },
+            'perform-command-ttl-ms': { type: 'string' },
             'browser-lease-ms': { type: 'string' },
         },
     });
@@ -132,6 +134,7 @@ export function parseHostedLocalServerArgs(argv: readonly string[]): ParsedHoste
         sessionTtlMs: parsePositiveIntOption('session-ttl-ms', values['session-ttl-ms']),
         pairTtlMs: parsePositiveIntOption('pair-ttl-ms', values['pair-ttl-ms']),
         commandTtlMs: parsePositiveIntOption('command-ttl-ms', values['command-ttl-ms']),
+        performCommandTtlMs: parsePositiveIntOption('perform-command-ttl-ms', values['perform-command-ttl-ms']),
         browserLeaseMs: parsePositiveIntOption('browser-lease-ms', values['browser-lease-ms']),
     };
 }
@@ -161,6 +164,7 @@ export async function startHostedLocalServer(
             sessionTtlMs: options.sessionTtlMs ?? HOSTED_PAIRING_DEFAULTS.sessionTtlMs,
             pairTtlMs: options.pairTtlMs ?? HOSTED_PAIRING_DEFAULTS.pairTtlMs,
             commandTtlMs: options.commandTtlMs ?? HOSTED_PAIRING_DEFAULTS.commandTtlMs,
+            performCommandTtlMs: options.performCommandTtlMs ?? HOSTED_PAIRING_DEFAULTS.performCommandTtlMs,
             browserLeaseMs: options.browserLeaseMs ?? HOSTED_PAIRING_DEFAULTS.browserLeaseMs,
             rateLimiter: new FixedWindowRateLimiter(),
             onEvent: options.onEvent,
@@ -226,6 +230,7 @@ function usageText(): string {
         `  --origin <origin>          Allowed browser origin, repeatable (default: ${DEFAULT_HOSTED_LOCAL_ORIGINS.join(', ')})`,
         '  --store <filePath>         Persistent JSON store path (default: fresh temp file in OS tmpdir)',
         '  --keep-store               Keep auto-created temporary store directory after shutdown',
+        '  --perform-command-ttl-ms   Short TTL for v1.1 perform transport commands (default: 10000)',
         '  --json                     Print one JSON readiness line on stdout',
         '  --audit                    Emit redacted audit events (no secrets) as JSON lines on stderr',
         '  -h, --help                 Show this help message',
@@ -273,6 +278,7 @@ async function runCli(): Promise<void> {
             sessionTtlMs: parsed.sessionTtlMs,
             pairTtlMs: parsed.pairTtlMs,
             commandTtlMs: parsed.commandTtlMs,
+            performCommandTtlMs: parsed.performCommandTtlMs,
             browserLeaseMs: parsed.browserLeaseMs,
             onEvent: parsed.audit
                 ? (event) => {
@@ -304,8 +310,8 @@ async function runCli(): Promise<void> {
                 `Hosted Studio pairing server listening on ${running.url}${running.prefix}`,
                 `  allowed origins: ${running.allowedOrigins.join(', ')}`,
                 `  store (${running.temporaryStore ? 'temporary' : 'explicit'}): ${running.storePath}`,
-                '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId}',
-                '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke',
+                '  IDE routes:   POST /pair/redeem | GET /sessions/{id}/project | POST /sessions/{id}/drafts | GET /sessions/{id}/requests/{requestId} | POST /sessions/{id}/commands | GET /sessions/{id}/commands/{requestId}',
+                '  Owner routes: POST /pair/start  | POST /owner/{id}/sync      | POST /owner/{id}/revoke (supports v1.1 perform scope)',
                 '  Press Ctrl+C to stop (local loopback only; Netlify routes remain disabled).',
             ].join('\n') + '\n',
         );

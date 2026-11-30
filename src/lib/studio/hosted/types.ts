@@ -8,9 +8,11 @@ export const HOSTED_PAIRING_DEFAULTS = Object.freeze({
     sessionTtlMs: 20 * 60_000,
     pairTtlMs: 2 * 60_000,
     commandTtlMs: 30_000,
+    performCommandTtlMs: 10_000,
     browserLeaseMs: 30_000,
     maxActiveSessions: 128,
     maxRequestsPerSession: 40,
+    maxCommandsPerSession: 80,
     ownerBodyLimitBytes: 1_100_000,
     agentBodyLimitBytes: 65_536,
 });
@@ -22,8 +24,26 @@ export const hostedBearerSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const hostedRequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const hostedRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const hostedTrackSourceSchema = z.string().max(32_768);
-export const hostedScopeSchema = z.enum(['read', 'draft']);
+export const hostedScopeSchema = z.enum(['read', 'draft', 'perform']);
 export const hostedDraftStatusSchema = z.enum(['pending', 'staged', 'rejected', 'expired']);
+export const hostedCommandStatusSchema = z.enum(['pending', 'scheduled', 'rejected', 'expired']);
+export const hostedTransportActionSchema = z.enum(['start', 'stop']);
+
+export const hostedTransportCommandSchema = z.strictObject({
+    type: z.literal('transport'),
+    action: hostedTransportActionSchema,
+});
+
+export const hostedCommandRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    command: hostedTransportCommandSchema,
+});
+
+export const hostedCommandAckSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    status: z.enum(['scheduled', 'rejected']),
+    reason: z.string().max(120).optional(),
+});
 
 export const hostedTracksSchema = z.strictObject({
     drums: hostedTrackSourceSchema,
@@ -42,7 +62,7 @@ export const hostedStartPairingSchema = z.strictObject({
     scopes: z
         .array(hostedScopeSchema)
         .min(1)
-        .max(2)
+        .max(3)
         .refine((scopes) => new Set(scopes).size === scopes.length, 'Scopes must be unique.'),
     snapshot: hostedSnapshotSchema,
     projectId: hostedProjectIdSchema.optional(),
@@ -68,10 +88,16 @@ export const hostedAckSchema = z.strictObject({
 export const hostedSyncSchema = z.strictObject({
     snapshot: hostedSnapshotSchema,
     ack: hostedAckSchema.optional(),
+    commandAck: hostedCommandAckSchema.optional(),
 });
 
 export type HostedPairingScope = z.infer<typeof hostedScopeSchema>;
 export type HostedDraftStatus = z.infer<typeof hostedDraftStatusSchema>;
+export type HostedCommandStatus = z.infer<typeof hostedCommandStatusSchema>;
+export type HostedTransportAction = z.infer<typeof hostedTransportActionSchema>;
+export type HostedTransportCommand = z.infer<typeof hostedTransportCommandSchema>;
+export type HostedCommandInput = z.infer<typeof hostedCommandRequestSchema>;
+export type HostedCommandAck = z.infer<typeof hostedCommandAckSchema>;
 export type HostedPairingSnapshot = z.infer<typeof hostedSnapshotSchema>;
 export type HostedStartPairingInput = z.infer<typeof hostedStartPairingSchema>;
 export type HostedDraftInput = z.infer<typeof hostedDraftRequestSchema>;
@@ -101,9 +127,29 @@ export interface HostedDraftReceipt {
     reason?: string;
 }
 
+export interface HostedCommandReceipt {
+    requestId: string;
+    status: HostedCommandStatus;
+    expiresAt: number;
+    reason?: string;
+}
+
+export interface HostedDeliveredCommand {
+    requestId: string;
+    command: HostedTransportCommand;
+    ttlMs: number;
+}
+
+export interface HostedCommandAckResult {
+    requestId: string;
+    accepted: boolean;
+}
+
 export interface HostedSyncResult {
     paired: boolean;
     pending: HostedPairingDraft | null;
+    command?: HostedDeliveredCommand | null;
+    commandAckResult?: HostedCommandAckResult;
 }
 
 export interface HostedRevokeResult {
@@ -121,7 +167,9 @@ export type HostedRateLimitAction =
     | 'owner_revoke'
     | 'agent_read'
     | 'agent_draft'
-    | 'agent_status';
+    | 'agent_status'
+    | 'agent_command'
+    | 'agent_command_status';
 
 export const DEFAULT_HOSTED_CLIENT_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
     pair_start: 20,
@@ -131,6 +179,8 @@ export const DEFAULT_HOSTED_CLIENT_RATE_LIMITS: Readonly<Record<HostedRateLimitA
     agent_read: 180,
     agent_draft: 60,
     agent_status: 240,
+    agent_command: 30,
+    agent_command_status: 240,
 });
 
 export const DEFAULT_HOSTED_GLOBAL_RATE_LIMITS: Readonly<Record<HostedRateLimitAction, number>> = Object.freeze({
@@ -141,6 +191,8 @@ export const DEFAULT_HOSTED_GLOBAL_RATE_LIMITS: Readonly<Record<HostedRateLimitA
     agent_read: 1_800,
     agent_draft: 600,
     agent_status: 2_400,
+    agent_command: 300,
+    agent_command_status: 2_400,
 });
 
 export interface HostedRateLimitDecision {
@@ -156,7 +208,7 @@ export interface HostedRateLimiter {
     }): Promise<HostedRateLimitDecision> | HostedRateLimitDecision;
 }
 
-/** Redacted structured audit event. Never contains bearer tokens, owner tokens, pair codes, or raw source. */
+/** Redacted structured audit event. Never contains bearer tokens, owner tokens, pair codes, raw IPs, or raw source. */
 export interface HostedPairingAuditEvent {
     event:
         | 'pair_started'
@@ -166,6 +218,12 @@ export interface HostedPairingAuditEvent {
         | 'draft_submitted'
         | 'draft_deduplicated'
         | 'draft_status_read'
+        | 'command_submitted'
+        | 'command_deduplicated'
+        | 'command_status_read'
+        | 'command_delivered'
+        | 'command_acknowledged'
+        | 'command_ack_rejected'
         | 'browser_synced'
         | 'draft_acknowledged'
         | 'draft_auto_rejected'
@@ -178,7 +236,9 @@ export interface HostedPairingAuditEvent {
     sessionId?: string;
     projectId?: string;
     requestId?: string;
-    status?: HostedDraftStatus;
+    status?: HostedDraftStatus | HostedCommandStatus;
+    commandAction?: HostedTransportAction;
+    accepted?: boolean;
     errorCode?: string;
 }
 

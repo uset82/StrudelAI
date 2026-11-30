@@ -19,6 +19,24 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | `POST /api/studio/v1/sessions/{id}/drafts` | `Bearer <clientToken>`, scope `draft` | Accepts `{ requestId, trackId, baseRevision, source }`. Enqueues `pending` without mutating tracks or playback. Identical retries deduplicate without creating duplicates; differing payload with same `requestId` → `409 request_conflict`; stale `baseRevision` with new `requestId` → `409 revision_conflict`; invalid Strudel → `422 invalid_draft`. |
 | `GET /api/studio/v1/sessions/{id}/requests/{requestId}` | `Bearer <clientToken>`, scope `draft` | Returns `{ requestId, status, expiresAt, reason? }` (no `baseRevision` or `applied` fields) where `status` is `pending`, `staged`, `rejected`, or `expired`. **`staged` means received for browser review, never applied.** After manual approval in the browser, verify the new revision and track with `GET /project`. |
 
+### Additive v1.1 `perform` Scope & Transport Commands (v1 unchanged)
+
+The `perform` scope is strictly additive and opt-in: browsers only include `"perform"` in `POST /pair/start` `scopes` when the musician explicitly enables the opt-in checkbox (unchecked by default). Without `"perform"`, v1 routes and `/owner/{id}/sync` responses remain unchanged.
+
+| Method & Path | Auth / Scope | Behavior |
+| --- | --- | --- |
+| `POST /api/studio/v1/sessions/{id}/commands` | `Bearer <clientToken>`, scope `perform` | Accepts `{ requestId, command: { type: "transport", action: "start" \| "stop" } }`. Enqueues `pending` with a short TTL (`performCommandTtlMs = 10_000` ms) and returns `{ requestId, status, expiresAt }`. Identical retries deduplicate without creating duplicates; differing command content with the same `requestId` → `409 request_conflict`; missing `perform` scope → `403 insufficient_scope`. Never mutates tracks or `revision`. |
+| `GET /api/studio/v1/sessions/{id}/commands/{requestId}` | `Bearer <clientToken>`, scope `perform` | Returns `{ requestId, status, expiresAt, reason? }` where `status` is `pending`, `scheduled`, `rejected`, or `expired`. Missing `perform` scope → `403 insufficient_scope`. |
+
+#### Browser Owner Sync with `perform` (`POST /api/studio/v1/owner/{id}/sync`)
+
+- For sessions with `"perform"`, the sync response includes `command: { requestId, command, ttlMs } | null` (at most **one** unexpired pending command per sync, with remaining `ttlMs > 0`).
+- The browser acknowledges a delivered command in a subsequent sync with `commandAck: { requestId, status: "scheduled" \| "rejected", reason? }`.
+- The server responds with `commandAckResult: { requestId, accepted }`. **The browser only executes transport `start`/`stop` when `accepted === true`.**
+- **Expiry & revocation safety:** Expired commands (`ttlMs <= 0`) are never delivered and any late `commandAck` receives `{ requestId, accepted: false }`. Replayed acks for already finalized commands also receive `accepted: false` (at-most-once execution). Revoking the session deletes all queued/delivered commands immediately and rejects subsequent syncs/acks with `401 unauthorized`.
+- **Locked audio (`user_action_required`):** When browser audio is not unlocked, the browser acknowledges `status: "rejected", reason: "user_action_required"`. The command is finalized as `rejected` and is never re-delivered or executed later even if audio is subsequently unlocked.
+- **Storage, rate limiting, and audit:** Commands are stored inside the session document (zero Postgres schema migration required), rate-limited per client HMAC key + global backup cap (`agent_command`, `agent_command_status`), and logged with redacted audit events (`command_submitted`, `command_deduplicated`, `command_status_read`, `command_delivered`, `command_acknowledged`, `command_ack_rejected`) containing no tokens, pairing codes, or raw IPs.
+
 ### Browser Owner Routes (exact configured `Origin` required; `OPTIONS` preflight allowed for `POST`)
 
 | Method & Path | Auth | Behavior |
@@ -85,6 +103,7 @@ Optional flags:
 - `--port <0-65535>` (default `43762`; use `0` for an ephemeral port)
 - `--origin <origin>` (repeatable; defaults to `http://localhost:3000` and `http://127.0.0.1:3000`)
 - `--store <filePath>` (use an explicit local JSON store file to test restarts across runs)
+- `--perform-command-ttl-ms <ms>` (short TTL for v1.1 `perform` commands; defaults to `10000`)
 - `--json` (emit a single readiness JSON line on stdout)
 - `--audit` (emit redacted audit events without secrets on stderr)
 

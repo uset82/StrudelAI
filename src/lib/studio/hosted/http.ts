@@ -20,6 +20,8 @@ const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke)$
 const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
 const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
+const SESSION_COMMANDS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands$`);
+const SESSION_COMMAND_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands/(${REQUEST_ID_PATTERN})$`);
 
 export interface HostedPairingHttpOptions {
     /**
@@ -264,7 +266,9 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'pair_redeem'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
-    | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string };
+    | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
+    | { channel: 'agent'; action: 'commands'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'command_status'; sessionId: string; requestId: string; allow: string };
 
 function matchRoute(subpath: string): MatchedRoute | null {
     if (subpath === '/pair/start') return { channel: 'owner', action: 'pair_start', allow: 'POST, OPTIONS' };
@@ -293,6 +297,20 @@ function matchRoute(subpath: string): MatchedRoute | null {
             action: 'request_status',
             sessionId: requestMatch[1],
             requestId: requestMatch[2],
+            allow: 'GET',
+        };
+    }
+
+    const commandsMatch = subpath.match(SESSION_COMMANDS_PATTERN);
+    if (commandsMatch) return { channel: 'agent', action: 'commands', sessionId: commandsMatch[1], allow: 'POST' };
+
+    const commandMatch = subpath.match(SESSION_COMMAND_PATTERN);
+    if (commandMatch) {
+        return {
+            channel: 'agent',
+            action: 'command_status',
+            sessionId: commandMatch[1],
+            requestId: commandMatch[2],
             allow: 'GET',
         };
     }
@@ -409,7 +427,10 @@ export function createHostedPairingHttpHandler(
                 if (origin !== null) {
                     throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
                 }
-                const expectedMethod = route.action === 'project' || route.action === 'request_status' ? 'GET' : 'POST';
+                const expectedMethod =
+                    route.action === 'project' || route.action === 'request_status' || route.action === 'command_status'
+                        ? 'GET'
+                        : 'POST';
                 if (method !== expectedMethod) {
                     allowHeader = route.allow;
                     throw new HostedPairingError('method_not_allowed', 'Method not allowed for this pairing endpoint.', 405);
@@ -437,8 +458,13 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
-            } else {
+            } else if (route.action === 'request_status') {
                 result = await service.getRequestStatus(route.sessionId, token, route.requestId, callContext);
+            } else if (route.action === 'commands') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitCommand(route.sessionId, token, body, callContext);
+            } else {
+                result = await service.getCommandStatus(route.sessionId, token, route.requestId, callContext);
             }
 
             return jsonResponse(200, { ok: true, result }, corsOrigin);
