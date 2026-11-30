@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
 import { type buildStudioGardenPatch, type StudioGardenPatchPlan } from '@/lib/studio/gardenPlan';
+import { GardenPatchFavorites } from './GardenPatchFavorites';
 
 type Depth = StudioGardenPatchPlan['depth'];
 type StagePatch = (raw: unknown) => ReturnType<typeof buildStudioGardenPatch>;
@@ -17,11 +18,16 @@ export function GardenPatchPanel({ stagePatch }: { stagePatch: StagePatch }) {
     const [json, setJson] = useState('');
     const [notice, setNotice] = useState('');
 
+    function fillForm(plan: StudioGardenPatchPlan) {
+        setTrackId(plan.trackId); setSeed(plan.seed); setDepth(plan.depth); setBranch(plan.branch);
+        setNotice('');
+    }
+
     function prepare(raw: unknown) {
         const result = stagePatch(raw);
         if (!result.ok) { setNotice(result.message); return false; }
         const { plan, summary } = result;
-        setTrackId(plan.trackId); setSeed(plan.seed); setDepth(plan.depth); setBranch(plan.branch);
+        fillForm(plan);
         setNotice(`${plan.trackId} · ${plan.seed} / ${plan.depth} / branch ${plan.branch} · ${summary.synth}. Ready in Track drafts; no audio started.`);
         return true;
     }
@@ -48,6 +54,7 @@ export function GardenPatchPanel({ stagePatch }: { stagePatch: StagePatch }) {
                 </select></label>
                 <button type="submit" className={button}>Prepare Garden patch</button>
             </form>
+            <GardenPatchFavorites current={{ version: 1, trackId, seed, depth, branch }} onRecall={fillForm} button={button} control={control} />
             <details className="mt-1 text-slate-400">
                 <summary className="w-fit cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-300">Import an IDE Garden plan</summary>
                 <label className="mt-1 block max-w-2xl">Garden plan JSON<textarea className={`${control} block py-1.5 font-mono`} rows={2} spellCheck={false} maxLength={2048} value={json} onChange={(event) => setJson(event.currentTarget.value)} /></label>

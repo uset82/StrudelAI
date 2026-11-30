@@ -190,6 +190,8 @@ To verify the browser flow on a local development server, run `node tools/test-s
 
 In **Garden → Patches**, choose a track, seed, mutation depth, and branch (`0`–`8`), then select **Prepare Garden patch**. The same version, role, normalized seed, depth, and branch always produce the same Strudel source. Pitched patches use C minor; drums use the bundled recorded kit. This does not call an AI provider, load a user file, or start audio.
 
+To keep a recipe for later, choose **Save patch favorite**. Up to 24 recipes stay in this browser profile, shared across Studio rooms on this origin. **Recall favorite** fills the form without preparing a draft. **Show favorite JSON → Copy JSON** shares just that recipe, never the library, audio, or current project. Paste it unchanged into the plan importer, after `/garden`, or as the input to `garden_plan_patch`. A full library never evicts older favorites; choose **Remove favorite** to free a slot. These recipes are separate from Grow’s genome favorites.
+
 Chat accepts `/garden {"trackId":"bass","seed":"subsoil","depth":"gentle","branch":0}`. Review the same draft in Garden, Code, or chat. Select **Audition next bar** during playback with the target track unmuted, **Return to original** to stop the audition, or **Apply draft** to replace only that track. Applying while stopped keeps playback stopped; **Undo** restores the previous source. Preparing another patch does not replace an unfinished draft.
 
 For an offline IDE or MCP host, use `garden_plan_patch` with the same arguments as chat. For the CLI, save the arguments to `scratch/garden-input.json` and run:
