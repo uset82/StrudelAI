@@ -155,7 +155,24 @@ export class StudioHostedHttpClient {
         const sent = this.#sentDrafts.get(requestId);
         if (!sent) return { requestId, status: null, applied: null };
         const receipt = await this.getRequest(requestId);
+        if (sent.kind === 'lane') {
+            return {
+                ...receipt,
+                kind: sent.lane,
+                applied: null,
+            };
+        }
         const snapshot = await this.getProject();
+        if (sent.kind === 'multi_track') {
+            return {
+                ...receipt,
+                kind: 'multi_track',
+                baseRevision: sent.baseRevision,
+                edits: sent.edits.map((edit) => ({ ...edit })),
+                revision: snapshot.revision,
+                applied: deriveApplied(sent, receipt, snapshot),
+            };
+        }
         return {
             ...receipt,
             trackId: sent.trackId,
@@ -210,6 +227,7 @@ export class StudioHostedHttpClient {
             method: 'POST',
             body: { requestId, plan },
         });
+        this.#sentDrafts.set(requestId, { kind: 'lane', lane });
         return normalizeRequestView(receipt);
     }
 
@@ -257,6 +275,11 @@ export class StudioHostedHttpClient {
         const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/multi-track-drafts`, {
             method: 'POST',
             body: { requestId, baseRevision, edits },
+        });
+        this.#sentDrafts.set(requestId, {
+            kind: 'multi_track',
+            baseRevision,
+            edits: edits.map(({ trackId, source }) => ({ trackId, source })),
         });
         return normalizeRequestView(receipt);
     }

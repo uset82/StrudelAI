@@ -229,6 +229,11 @@ test('v1.2 tools: shared DJ, lane plan, multi-track draft and DJ perform statuse
             const deliveredLane = await browser.sync();
             assert.equal(deliveredLane.body.result.pending.kind, 'arrangement');
             await browser.sync({ ack: { requestId: laneId, status: 'staged' } });
+            const laneStatus = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: laneId } });
+            assert.equal(laneStatus.result.isError, false);
+            assert.equal(laneStatus.result.structuredContent.status, 'staged');
+            assert.equal(laneStatus.result.structuredContent.kind, 'arrangement');
+            assert.equal(laneStatus.result.structuredContent.applied, null);
 
             const multi = await mcp.request('tools/call', { name: 'hosted_multi_draft_propose', arguments: { baseRevision: FIXTURE.revision, edits: V12_PLANS.multiEdits } });
             assert.equal(multi.result.isError, false);
@@ -237,6 +242,16 @@ test('v1.2 tools: shared DJ, lane plan, multi-track draft and DJ perform statuse
             const deliveredMulti = await browser.sync();
             assert.equal(deliveredMulti.body.result.pending.kind, 'multi_track');
             await browser.sync({ ack: { requestId: multiId, status: 'staged' } });
+            const multiStaged = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: multiId } });
+            assert.equal(multiStaged.result.isError, false);
+            assert.equal(multiStaged.result.structuredContent.status, 'staged');
+            assert.equal(multiStaged.result.structuredContent.applied, false);
+
+            const appliedTracks = Object.fromEntries(V12_PLANS.multiEdits.map((edit) => [edit.trackId, `expr:${edit.source}`]));
+            await browser.publish(appliedTracks, FIXTURE.revision + 1);
+            const multiApplied = await mcp.request('tools/call', { name: 'hosted_request_status', arguments: { requestId: multiId } });
+            assert.equal(multiApplied.result.isError, false);
+            assert.equal(multiApplied.result.structuredContent.applied, true);
 
             const play = await mcp.request('tools/call', { name: 'hosted_dj_perform', arguments: { action: 'play', deck: 'A' } });
             assert.equal(play.result.isError, false);

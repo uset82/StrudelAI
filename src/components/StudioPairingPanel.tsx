@@ -12,14 +12,15 @@ import { browserSharedSnapshot, browserWireAck } from '@/lib/studio/browser-shar
 import { createDjBrowserSession, isPairedDjDraft, type DjBrowserPort, type DjReview, type PairedDjDraft } from '@/lib/studio/browser-dj-session';
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import type { HostedPairingStatus } from '@/lib/studio/discovery';
-import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
+import { hostedPendingMultiTrackDraftSchema } from '@/lib/studio/hostedLanes';
+import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedMultiTrackDraft, StudioPairedSsnnPreset, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft, StudioPairingPending } from '@/lib/studio/browser-pairing-types';
 
 const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
 type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean };
-type SyncReply = { pending: StudioPairingPending | PairedDjDraft | null; paired: boolean };
+type SyncReply = { pending: StudioPairingPending | StudioPairedMultiTrackDraft | PairedDjDraft | null; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
 
@@ -73,6 +74,10 @@ function isMixerDraft(value: unknown): value is StudioPairedMixerEdit {
         && Number.isFinite(candidate.expiresAt) && mixerPlanSchema.safeParse(candidate.plan).success;
 }
 
+function isMultiTrackDraft(value: unknown): value is StudioPairedMultiTrackDraft {
+    return hostedPendingMultiTrackDraftSchema.safeParse(value).success;
+}
+
 class PairingRefused extends Error { constructor(readonly status: number) { super('The Studio pairing service refused this request.'); } }
 async function relay<T>(config: BrowserPairingRelay, path: string, body: object, { token, signal, keepalive }: RequestOptions = {}): Promise<T> {
     const response = await fetch(`${config.origin}${config.prefix}${path}`, {
@@ -91,7 +96,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
 
 export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter }: {
     project: StudioProject;
-    stageDraft: (draft: StudioPairingDraft) => StudioPairingAck;
+    stageDraft: (draft: StudioPairingDraft | StudioPairedMultiTrackDraft) => StudioPairingAck;
     arrangement?: StudioArrangementSnapshot;
     stagePairedArrangement: (draft: StudioPairedArrangementDraft) => StudioPairingAck;
     ssnn?: StudioSsnnSnapshot;
@@ -211,12 +216,12 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 if (isPairedDjDraft(result.pending)) {
                     ack = session.dj.receive(result.pending, session.allowDraft);
                     setNotice(ack ? (ack.status === 'staged' ? 'DJ plan approved and both recordings loaded.' : 'DJ plan rejected.') : 'Open DJ to review the proposed decks. No audio was started.');
-                } else if (result.pending && (isArrangementDraft(result.pending) || isSsnnDraft(result.pending) || isVoiceDraft(result.pending) || isMixerDraft(result.pending) || isDraft(result.pending))) {
+                } else if (result.pending && (isArrangementDraft(result.pending) || isSsnnDraft(result.pending) || isVoiceDraft(result.pending) || isMixerDraft(result.pending) || isMultiTrackDraft(result.pending) || isDraft(result.pending))) {
                     const draft = result.pending;
                     const reject = (reason: string): StudioPairingAck => ({ requestId: draft.requestId, status: 'rejected', reason });
                     let location = 'Track drafts';
                     const route = () => {
-                        if (!('kind' in draft)) return currentProps.current.stageDraft(draft);
+                        if (!('kind' in draft) || draft.kind === 'multi_track') return currentProps.current.stageDraft(draft);
                         if (draft.kind === 'arrangement') {
                             location = 'Arrange → Arrangement drafts';
                             return session.shareArrangement ? currentProps.current.stagePairedArrangement(draft) : reject('This browser did not share the arrangement.');

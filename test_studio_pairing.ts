@@ -82,6 +82,18 @@ test('hosted rejections include bounded diagnostics; local and staged receipts k
     assert.deepEqual(hosted.diagnostics[9], { line: 10, column: 3, message: 'x'.repeat(200) });
     assert.equal('diagnostics' in browserWireAck(ack, false), false);
     assert.equal('diagnostics' in browserWireAck({ ...ack, status: 'staged' }, true), false);
+
+    const multiAck = draftDiagnosticAck('bad-multi', [
+        { trackId: 'bass', diagnostics: [{ line: 2, column: 4, message: 'Bad bass syntax.' }] },
+        { trackId: 'drums', diagnostics: [{ line: 1, column: 1, message: 'Bad drums syntax.' }] },
+    ]);
+    const hostedMulti = browserWireAck(multiAck, true);
+    assert.ok('diagnostics' in hostedMulti);
+    assert.deepEqual(hostedMulti.diagnostics, [
+        { line: 2, column: 4, message: 'Bad bass syntax.', trackId: 'bass' },
+        { line: 1, column: 1, message: 'Bad drums syntax.', trackId: 'drums' },
+    ]);
+    assert.equal('diagnostics' in browserWireAck(multiAck, false), false);
 });
 
 test('consent, redemption, read scope, isolation and revocation', () => {

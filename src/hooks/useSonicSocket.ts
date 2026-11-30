@@ -17,7 +17,7 @@ import { draftDiagnosticAck } from '@/lib/studio/browser-shared-lanes';
 import { parseStudioChat, proposeLastBassBar } from '@/lib/studio/chatDraft';
 import { parseDjChatProposal } from '@/lib/studio/djChat';
 import type { DjTransitionIntent } from '@/lib/dj/transition';
-import type { StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+import type { StudioPairedMultiTrackDraft, StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
 import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
@@ -700,18 +700,29 @@ export function useSonicSocket({ readSsnn, receiveSsnn }: { readSsnn: () => SSNN
         }
     }, [openStudioDraft, runStudioCommand]);
 
-    const stagePairedDraft = useCallback((command: StudioPairingDraft): StudioPairingAck => {
+    const stagePairedDraft = useCallback((command: StudioPairingDraft | StudioPairedMultiTrackDraft): StudioPairingAck => {
         const project = studioProjectRef.current;
         const reject = (reason: string): StudioPairingAck => ({ requestId: command.requestId, status: 'rejected', reason });
         if (command.expiresAt <= Date.now()) return reject('Draft expired.');
         if (command.baseRevision !== project.revision) return reject('The browser revision changed. Read the current project and try again.');
         if (project.draft || project.multiDraft) return reject('A draft is already open. Ask the musician to apply or discard it first.');
+        if ('kind' in command) {
+            const failures = command.edits.flatMap((edit) => {
+                const check = validateStrudelDraft(edit.source);
+                return check.ok ? [] : [{ trackId: edit.trackId, diagnostics: check.diagnostics }];
+            });
+            if (failures.length > 0) return draftDiagnosticAck(command.requestId, failures);
+            const reply = runStudioCommand('code_patch_multi', { baseRevision: command.baseRevision, edits: command.edits });
+            if (!reply.ok) return reject(reply.error.message);
+            setStudioFeedback('Multi-track draft staged from the paired IDE. Compare every track before applying them together.');
+            return { requestId: command.requestId, status: 'staged' };
+        }
         const validation = validateStrudelDraft(command.source);
         if (!validation.ok) return draftDiagnosticAck(command.requestId, validation.diagnostics);
         if (!openStudioDraft(command.trackId, command.source)) return reject('The browser could not stage this draft.');
         setStudioFeedback('Draft staged from the paired IDE. Review it before you test, audition, or apply.');
         return { requestId: command.requestId, status: 'staged' };
-    }, [openStudioDraft]);
+    }, [openStudioDraft, runStudioCommand]);
 
     const controlStudioDraft = useCallback((action: 'test' | 'audition' | 'apply' | 'discard' | 'undo' | 'redo') => {
         const project = studioProjectRef.current;

@@ -1,7 +1,8 @@
-import type { StudioDiagnostic, StudioTrack } from './commands';
+import type { StudioTrack } from './commands';
 import type { StudioArrangementPlan } from './arrangementPlan';
 import type { StudioSsnnPresetPlan } from './ssnnPlan';
 import type { StudioVoicePresetPlan } from './voicePlan';
+import type { HostedDiagnostic, HostedPendingMultiTrackDraft } from './hostedLanes';
 import type { z } from 'zod';
 import type { mixerPlanSchema } from './mixerPlan';
 
@@ -12,6 +13,8 @@ export type StudioPairingDraft = {
     baseRevision: number;
     expiresAt: number;
 };
+
+export type StudioPairedMultiTrackDraft = HostedPendingMultiTrackDraft;
 
 export type StudioPairedArrangementDraft = {
     kind: 'arrangement';
@@ -43,4 +46,4 @@ export type StudioPairedMixerEdit = {
 
 export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit;
 
-export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: StudioDiagnostic[] };
+export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: HostedDiagnostic[] };

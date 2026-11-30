@@ -1,8 +1,9 @@
-import type { StudioDiagnostic, StudioProject } from './commands';
+import type { StudioProject } from './commands';
 import type { StudioArrangementSnapshot } from './arrangementPlan';
 import type { StudioSsnnSnapshot } from './ssnnPlan';
 import type { StudioVoiceSnapshot } from './voicePlan';
 import type { StudioMixerSnapshot } from './mixerPlan';
+import { toHostedDiagnostics } from './hostedLanes';
 import type { StudioPairingAck } from './browser-pairing-types';
 
 export type LaneSnapshots = {
@@ -23,10 +24,10 @@ export function browserSharedSnapshot({ tracks, revision }: Pick<StudioProject, 
     };
 }
 
-export function draftDiagnosticAck(requestId: string, diagnostics: StudioDiagnostic[]): StudioPairingAck {
+export function draftDiagnosticAck(requestId: string, diagnostics: Parameters<typeof toHostedDiagnostics>[0]): StudioPairingAck {
     return {
         requestId, status: 'rejected', reason: 'The draft did not pass the browser’s Strudel validation.',
-        diagnostics: diagnostics.slice(0, 10).map(({ line, column, message }) => ({ line, column, message: message.slice(0, 200) })),
+        diagnostics: toHostedDiagnostics(diagnostics),
     };
 }
 

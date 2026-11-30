@@ -302,10 +302,15 @@ export function canonicalStudioSource(input) {
 // A revision bump caused by an edit in another track does NOT count, because the
 // published track would not match the proposed source.
 export function deriveApplied(sent, receipt, snapshot) {
-    if (!sent) return null;
+    if (!sent || sent.kind === 'lane') return null;
     if (!receipt || !OPEN_STATUSES.includes(receipt.status)) return false;
     if (!snapshot || !Number.isInteger(snapshot.revision) || !snapshot.tracks) return false;
     if (!(snapshot.revision > sent.baseRevision)) return false;
+    if (sent.kind === 'multi_track') {
+        return Array.isArray(sent.edits)
+            && sent.edits.length > 0
+            && sent.edits.every((edit) => canonicalStudioSource(snapshot.tracks[edit.trackId]) === canonicalStudioSource(edit.source));
+    }
     const published = snapshot.tracks[sent.trackId];
     return canonicalStudioSource(published) === canonicalStudioSource(sent.source);
 }
