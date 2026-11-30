@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { HOSTED_MULTI_TRACK_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
+import { HOSTED_MULTI_TRACK_ROUTE, HOSTED_RANGE_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
 import { handleHostedMcpHttpRequest } from './mcp';
 import type { HostedPairingService } from './service';
 import {
@@ -26,6 +26,9 @@ const SESSION_LANE_DRAFTS_PATTERN = new RegExp(
 );
 const SESSION_MULTI_TRACK_DRAFTS_PATTERN = new RegExp(
     `^/sessions/(${UUID_PATTERN})/${HOSTED_MULTI_TRACK_ROUTE}$`,
+);
+const SESSION_RANGE_DRAFTS_PATTERN = new RegExp(
+    `^/sessions/(${UUID_PATTERN})/${HOSTED_RANGE_ROUTE}$`,
 );
 const SESSION_REQUEST_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/requests/(${REQUEST_ID_PATTERN})$`);
 const SESSION_COMMANDS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/commands$`);
@@ -276,6 +279,7 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'multi_track_drafts'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'range_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'lane_drafts'; sessionId: string; lane: HostedLane; allow: string }
     | { channel: 'agent'; action: 'request_status'; sessionId: string; requestId: string; allow: string }
     | { channel: 'agent'; action: 'commands'; sessionId: string; allow: string }
@@ -305,6 +309,11 @@ function matchRoute(subpath: string): MatchedRoute | null {
     const multiTrackMatch = subpath.match(SESSION_MULTI_TRACK_DRAFTS_PATTERN);
     if (multiTrackMatch) {
         return { channel: 'agent', action: 'multi_track_drafts', sessionId: multiTrackMatch[1], allow: 'POST' };
+    }
+
+    const rangeMatch = subpath.match(SESSION_RANGE_DRAFTS_PATTERN);
+    if (rangeMatch) {
+        return { channel: 'agent', action: 'range_drafts', sessionId: rangeMatch[1], allow: 'POST' };
     }
 
     const laneDraftsMatch = subpath.match(SESSION_LANE_DRAFTS_PATTERN);
@@ -505,6 +514,9 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'multi_track_drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitMultiTrackDraft(route.sessionId, token, body, callContext);
+            } else if (route.action === 'range_drafts') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitRangeDraft(route.sessionId, token, body, callContext);
             } else if (route.action === 'lane_drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitLaneDraft(route.sessionId, token, route.lane, body, callContext);
@@ -527,7 +539,14 @@ export function createHostedPairingHttpHandler(
             const responseCorsOrigin = failure.code === 'invalid_origin' ? undefined : corsOrigin;
             return jsonResponse(
                 failure.status,
-                { ok: false, error: { code: failure.code, message: failure.message } },
+                {
+                    ok: false,
+                    error: {
+                        code: failure.code,
+                        message: failure.message,
+                        ...(failure.diagnostics ? { diagnostics: failure.diagnostics } : {}),
+                    },
+                },
                 responseCorsOrigin,
                 extra,
             );
