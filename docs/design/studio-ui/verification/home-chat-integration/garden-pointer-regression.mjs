@@ -76,6 +76,7 @@ export function verifyOwnership(results) {
             if (onCode) {
                 assert.equal(onCode.contexts, 0, 'cold navigation');
                 assert.equal(final.contexts, 0, 'pending unlock fired on Code');
+                assert.equal(final.radius, onCode.radius, 'hidden Garden changed its branch after exit');
             }
             assert.ok(final.rms < .0001 && !final.listening, 'the owning gesture ended in silence');
         } catch (error) { failures.push(name + ': ' + error.message); }

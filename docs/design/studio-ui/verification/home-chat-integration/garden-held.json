@@ -1,0 +1,306 @@
+{
+  "mouse": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "cold": {
+      "contexts": 0,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 0,
+      "listening": false,
+      "radius": 0.25,
+      "armed": "false",
+      "branch": "C branch"
+    },
+    "held": [
+      {
+        "target": 0,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.23729904174665684,
+        "centroidHz": 383,
+        "seconds": 0.392,
+        "listening": true,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.25,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.24422312276580363,
+        "centroidHz": 450,
+        "seconds": 0.832,
+        "listening": true,
+        "radius": 0.25,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.5,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.2137015874500767,
+        "centroidHz": 424,
+        "seconds": 1.272,
+        "listening": true,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 1,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.18204266567517485,
+        "centroidHz": 784,
+        "seconds": 1.7013333333333334,
+        "listening": true,
+        "radius": 1,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.5,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.21396565090698277,
+        "centroidHz": 429,
+        "seconds": 2.1306666666666665,
+        "listening": true,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.23713392952817658,
+        "centroidHz": 383,
+        "seconds": 2.592,
+        "listening": true,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D# branch"
+      }
+    ],
+    "startElement": [
+      "line",
+      null,
+      "garden-growth"
+    ],
+    "released": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 3.04,
+      "listening": false,
+      "radius": 0,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "beforeCancel": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0.22050045910345173,
+      "centroidHz": 405,
+      "seconds": 3.432,
+      "listening": true,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "cancelled": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 3.8506666666666667,
+      "listening": false,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "beforeExit": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0.2206230400832674,
+      "centroidHz": 410,
+      "seconds": 4.192,
+      "listening": true,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "afterExit": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 4.690666666666667,
+      "listening": false,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "exitHash": "#studio=code"
+  },
+  "touch": {
+    "viewport": [
+      390,
+      844
+    ],
+    "cold": {
+      "contexts": 0,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 0,
+      "listening": false,
+      "radius": 0.25,
+      "armed": "false",
+      "branch": "C branch"
+    },
+    "held": [
+      {
+        "target": 0,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.23836343554498235,
+        "centroidHz": 383,
+        "seconds": 0.84,
+        "listening": true,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.25,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.24497605883935333,
+        "centroidHz": 450,
+        "seconds": 1.2906666666666666,
+        "listening": true,
+        "radius": 0.25,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.5,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.21382731633712504,
+        "centroidHz": 434,
+        "seconds": 1.7306666666666666,
+        "listening": true,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 1,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.17927063067237733,
+        "centroidHz": 786,
+        "seconds": 2.2,
+        "listening": true,
+        "radius": 1,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0.5,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.21426241311416394,
+        "centroidHz": 432,
+        "seconds": 2.64,
+        "listening": true,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D# branch"
+      },
+      {
+        "target": 0,
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0.23778682136300702,
+        "centroidHz": 385,
+        "seconds": 3.072,
+        "listening": true,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D# branch"
+      }
+    ],
+    "startElement": [
+      "line",
+      null,
+      "garden-growth"
+    ],
+    "released": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 3.472,
+      "listening": false,
+      "radius": 0,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "beforeCancel": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0.2203529860403126,
+      "centroidHz": 411,
+      "seconds": 3.8613333333333335,
+      "listening": true,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "cancelled": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 4.250666666666667,
+      "listening": false,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "beforeExit": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0.2198182382621149,
+      "centroidHz": 407,
+      "seconds": 4.581333333333333,
+      "listening": true,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "afterExit": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 5.04,
+      "listening": false,
+      "radius": 0.4,
+      "armed": "false",
+      "branch": "D# branch"
+    },
+    "exitHash": "#studio=code"
+  }
+}

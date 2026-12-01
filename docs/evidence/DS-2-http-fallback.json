@@ -1,0 +1,23 @@
+{
+  "generatedAt": "2026-12-01T12:19:00+01:00",
+  "command": "POST http://127.0.0.1:3100/api/agent (local dev server, no generationMode)",
+  "prompt": "Create a deep house track at 120 BPM with drums, bass, melody, vocal chops and fx.",
+  "note": "Real app request through the provider path. No secret values are stored here. The server exhausted the free candidates and returned the built-in take with the notice.",
+  "elapsedMs": 15155,
+  "response": {
+    "type": "update_tracks",
+    "bpm": 120,
+    "thoughtPrefix": "Made with the built-in generator.",
+    "activeTracks": ["drums", "bass", "melody", "voice", "fx"]
+  },
+  "expectedClientBehaviour": {
+    "notice": "Made with the built-in generator.",
+    "playAndSeeCode": true,
+    "furtherVariation": false
+  },
+  "relatedEvidence": [
+    "docs/evidence/DS-3-comparison.json",
+    "docs/evidence/DS-1-baseline.json",
+    "docs/evidence/DS-1-audio/measurements.json"
+  ]
+}

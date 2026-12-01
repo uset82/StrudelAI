@@ -1,0 +1,280 @@
+{
+  "capturedAt": "2026-12-01T10:56:14.420Z",
+  "baselineCommit": "9250623",
+  "branch": {
+    "index": 3,
+    "note": "D#"
+  },
+  "desktopMouse": {
+    "mode": "mouse",
+    "emulated": "Chromium desktop headless (1440x900, Input.dispatchMouseEvent)",
+    "elementAtRadiusZero": "line.garden-growth",
+    "initialReadout": {
+      "seedTitle": "Bass / fire sawtooth",
+      "selectedTitle": "D# / riot sawtooth",
+      "selectedNotes": "~ g2 bb1 ~ c1 ~",
+      "sliderValue": 0.45,
+      "audio": {
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0
+      }
+    },
+    "timeline": [
+      {
+        "phase": "press_0.15",
+        "targetRadius": 0.15,
+        "elapsedMs": 472,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_0.25",
+        "targetRadius": 0.25,
+        "elapsedMs": 1144,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 1778,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_1.00",
+        "targetRadius": 1,
+        "elapsedMs": 2573,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "hold_1.00",
+        "targetRadius": 1,
+        "elapsedMs": 3320,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_back_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 4239,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "release_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 5113,
+        "sliderValue": 0.5,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb2 bb2 c1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      }
+    ],
+    "repeatabilityCheckAt050": {
+      "first": {
+        "slider": 0.5,
+        "title": "D# / riot sawtooth",
+        "notes": "~ g2 bb2 bb2 c1"
+      },
+      "second": {
+        "sliderValue": 0.5,
+        "selectedTitle": "D# / riot sawtooth",
+        "selectedNotes": "~ g2 bb1 ~ c1 ~"
+      },
+      "matched": false
+    },
+    "applyCheck": {
+      "beforeApplyTracks": "Synplant Garden",
+      "afterApplyStatus": {
+        "statusText": "PatchesGrowDNAGenopatchPerformD# branch applied",
+        "contextsAfterApply": 0,
+        "transportPlaying": false
+      },
+      "dnaPatternAfterApply": "((((stack(note(m(\"~ g2 bb1 ~ c1 ~\")).s(\"sine\").att(0.005).decay(0.73).lpf(120).gain(1.00), note(m(\"~ g2 bb1 ~ c1 ~\")).s(\"sawtooth\").att(0.01).decay(0.51).lpf(800).gain(0.50))).lpf(2824)).room(1.00)).slow(5.28)).gain(0.40)",
+      "applySucceeded": true
+    },
+    "wavPath": "docs/fixtures/studio-garden-listening/ag1-baseline-mouse.wav",
+    "videoPath": "docs/fixtures/studio-garden-listening/ag1-baseline-mouse.mp4",
+    "frameCount": 16
+  },
+  "mobileTouch": {
+    "mode": "touch",
+    "emulated": "Chromium CDP mobile emulation (390x844, Input.dispatchTouchEvent)",
+    "elementAtRadiusZero": "line.garden-growth",
+    "initialReadout": {
+      "seedTitle": "Bass / groove triangle",
+      "selectedTitle": "D# / brutal triangle",
+      "selectedNotes": "eb1*12 c1 bb1",
+      "sliderValue": 0.45,
+      "audio": {
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0
+      }
+    },
+    "timeline": [
+      {
+        "phase": "press_0.15",
+        "targetRadius": 0.15,
+        "elapsedMs": 284,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_0.25",
+        "targetRadius": 0.25,
+        "elapsedMs": 746,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 1241,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_1.00",
+        "targetRadius": 1,
+        "elapsedMs": 1808,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "hold_1.00",
+        "targetRadius": 1,
+        "elapsedMs": 2510,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "drag_back_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 3191,
+        "sliderValue": 0.45,
+        "selectedTitle": "D# / brutal triangle",
+        "selectedNotes": "eb1*12 c1 bb1",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      },
+      {
+        "phase": "release_0.50",
+        "targetRadius": 0.5,
+        "elapsedMs": 3917,
+        "sliderValue": 0.5,
+        "selectedTitle": "D# / brutal sawtooth",
+        "selectedNotes": "~ ~ <bb2 eb2> <eb1 c2> bb2 <c2 g1 bb1 g2>",
+        "contexts": 0,
+        "resumes": 0,
+        "oscStarts": 0,
+        "peak": 0,
+        "transportPlaying": false
+      }
+    ],
+    "repeatabilityCheckAt050": {
+      "first": {
+        "slider": 0.5,
+        "title": "D# / brutal sawtooth",
+        "notes": "~ ~ <bb2 eb2> <eb1 c2> bb2 <c2 g1 bb1 g2>"
+      },
+      "second": {
+        "sliderValue": 0.95,
+        "selectedTitle": "D# / insane triangle",
+        "selectedNotes": "~ ~ <bb2 eb2> <eb1 c2> bb2 <c2 g1 bb1 g2>"
+      },
+      "matched": false
+    },
+    "applyCheck": {
+      "beforeApplyTracks": "Synplant Garden",
+      "afterApplyStatus": {
+        "statusText": "PatchesGrowDNAGenopatchPerformD# branch applied",
+        "contextsAfterApply": 0,
+        "transportPlaying": false
+      },
+      "dnaPatternAfterApply": "((((stack(note(m(\"~ ~ <bb2 eb2> <eb1 c2> bb2 <c2 g1 bb1 g2>\")).s(\"sine\").att(0.005).decay(0.96).lpf(120).gain(1.00), note(m(\"~ ~ <bb2 eb2> <eb1 c2> bb2 <c2 g1 bb1 g2>\")).s(\"triangle\").att(0.01).decay(0.67).lpf(800).gain(0.50))).lpf(500)).room(1.00)).slow(7.64)).gain(1.50)",
+      "applySucceeded": true
+    },
+    "wavPath": "docs/fixtures/studio-garden-listening/ag1-baseline-touch.wav",
+    "videoPath": "docs/fixtures/studio-garden-listening/ag1-baseline-touch.mp4",
+    "frameCount": 16
+  }
+}

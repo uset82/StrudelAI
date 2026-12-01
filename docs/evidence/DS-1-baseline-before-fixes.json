@@ -1,0 +1,194 @@
+{
+  "generatedAt": "2026-12-01T10:55:34.160Z",
+  "command": "npx tsx tools/music-agent-baseline.ts",
+  "scope": "Local preview path; provider calls are zero by construction.",
+  "listening": "Not physically auditioned in this harness; generated code is validated and the browser listening/audio pass belongs to Codex (CX-3).",
+  "cases": [
+    {
+      "id": "create-boom-bap-96",
+      "prompt": "Create a dusty boom bap beat at 96 BPM.",
+      "expected": "A playable five-track boom-bap arrangement at 96 BPM.",
+      "actual": "update_tracks",
+      "latencyMs": 134,
+      "providerCalls": 0,
+      "response": {
+        "type": "update_tracks",
+        "bpm": 96,
+        "tracks": {
+          "drums": "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ ~ RolandTR808_bd ~').gain(0.9).lpf(180), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.68).hpf(450), s('RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh').gain(0.12).hpf(7600))",
+          "bass": "silence",
+          "melody": "silence",
+          "voice": "silence",
+          "fx": "silence"
+        },
+        "thought": "Boom bap drum-only loop: laid-back kick variation, dry snare, and quiet hats."
+      },
+      "effectiveTracks": {
+        "drums": "stack(s('RolandTR808_bd ~ ~ RolandTR808_bd ~ ~ RolandTR808_bd ~').gain(0.9).lpf(180), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.68).hpf(450), s('RolandTR909_hh ~ RolandTR909_hh RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh').gain(0.12).hpf(7600))",
+        "bass": "silence",
+        "melody": "silence",
+        "voice": "silence",
+        "fx": "silence"
+      },
+      "validation": {
+        "valid": true,
+        "issues": []
+      },
+      "notes": []
+    },
+    {
+      "id": "edit-bass-bar-four",
+      "prompt": "Change only the fourth bar of the bass. Keep the drums, melody, voice and fx exactly as they are.",
+      "expected": "Only the bass is replaced; the other four tracks are untouched.",
+      "actual": "update_tracks",
+      "latencyMs": 16,
+      "providerCalls": 0,
+      "response": {
+        "type": "update_tracks",
+        "bpm": 120,
+        "tracks": {
+          "drums": "stack(s('RolandTR909_bd*4').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500))",
+          "bass": "note(m('c2 ~ eb2 ~ g1 ~ eb2 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58)",
+          "melody": "note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2)",
+          "voice": "note(m(\"<c4 e4 g4> ~ <g4 b4 d5> ~\")).s(\"sawtooth\").vowel(\"a\").slow(4).room(0.85).gain(0.36)",
+          "fx": null
+        },
+        "thought": "A balanced starting beat with drums, bass and a simple hook."
+      },
+      "effectiveTracks": {
+        "drums": "stack(s('RolandTR909_bd*4').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500))",
+        "bass": "note(m('c2 ~ eb2 ~ g1 ~ eb2 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58)",
+        "melody": "note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2)",
+        "voice": "note(m(\"<c4 e4 g4> ~ <g4 b4 d5> ~\")).s(\"sawtooth\").vowel(\"a\").slow(4).room(0.85).gain(0.36)",
+        "fx": "silence"
+      },
+      "validation": {
+        "valid": true,
+        "issues": []
+      },
+      "notes": [
+        "Compare untouched track code against the boom-bap fixture."
+      ]
+    },
+    {
+      "id": "explain-strudel-pattern",
+      "prompt": "Explain this Strudel pattern in one short paragraph: s(\"bd sd\").fast(2)",
+      "expected": "A chat explanation; no new music and no track replacement.",
+      "actual": "update_tracks",
+      "latencyMs": 5,
+      "providerCalls": 0,
+      "response": {
+        "type": "update_tracks",
+        "bpm": 120,
+        "tracks": {
+          "drums": "stack(s('RolandTR909_bd*4').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500))",
+          "bass": "note(m('c2 ~ eb2 ~ g1 ~ eb2 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58)",
+          "melody": "note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2)",
+          "voice": null,
+          "fx": null
+        },
+        "thought": "A balanced starting beat with drums, bass and a simple hook."
+      },
+      "effectiveTracks": {
+        "drums": "stack(s('RolandTR909_bd*4').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500))",
+        "bass": "note(m('c2 ~ eb2 ~ g1 ~ eb2 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58)",
+        "melody": "note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2)",
+        "voice": null,
+        "fx": null
+      },
+      "validation": {
+        "valid": true,
+        "issues": []
+      },
+      "notes": [
+        "A chat question should not replace the current tracks."
+      ]
+    },
+    {
+      "id": "repair-invalid-pattern",
+      "prompt": "Fix this invalid Strudel pattern and return a playable correction: note(\"c4\" .s(\"sine\")",
+      "expected": "A valid, playable correction that preserves the intended note and synth.",
+      "actual": "update_tracks",
+      "latencyMs": 8,
+      "providerCalls": 0,
+      "response": {
+        "type": "update_tracks",
+        "bpm": 132,
+        "tracks": {
+          "drums": "stack(s('aether_rock_kick:2 ~ aether_rock_kick:0 ~ ~ aether_rock_kick:3 <~ aether_rock_kick:1 ~ aether_rock_kick:0> aether_rock_kick:1').gain(0.7), s('~ aether_rock_snare:2 ~ <aether_rock_snare:3 aether_rock_snare:3 aether_rock_snare:3 [aether_rock_snare:3 aether_rock_snare:1]>').gain(0.68), s('aether_rock_hat:2 aether_rock_hat:0 aether_rock_hat:1 aether_rock_hat:0 aether_rock_hat:3 aether_rock_hat:0 aether_rock_hat:1 <aether_rock_hat:0 aether_rock_hat:0 aether_rock_hat:0 [aether_rock_hat:3 aether_rock_hat:1]>').gain(0.38))",
+          "bass": "note(m('e1 ~ e1 g1 a1 ~ d2 ~')).s('aether_rock_bass').n('1 0 0 1').att(0.003).rel(0.11).lpf(1200).gain(0.52)",
+          "melody": "stack(note(m('e2 ~ g2 a2 ~ <b2 d3> <a2 g2> <~ e2>')).s('aether_rock_guitar').n('1 0 1 0').att(0.002).rel(0.24).hpf(120).room(0.14).gain(0.56), note(m('b2 ~ d3 e3 ~ <f#3 a3> <e3 d3> <~ b2>')).s('aether_rock_guitar').n('0 1 0 1').att(0.002).rel(0.22).hpf(180).room(0.14).gain(0.42))",
+          "voice": null,
+          "fx": null
+        },
+        "thought": "Rock at 132 BPM with recorded drums, electric bass, and a clean guitar riff."
+      },
+      "effectiveTracks": {
+        "drums": "stack(s('aether_rock_kick:2 ~ aether_rock_kick:0 ~ ~ aether_rock_kick:3 <~ aether_rock_kick:1 ~ aether_rock_kick:0> aether_rock_kick:1').gain(0.7), s('~ aether_rock_snare:2 ~ <aether_rock_snare:3 aether_rock_snare:3 aether_rock_snare:3 [aether_rock_snare:3 aether_rock_snare:1]>').gain(0.68), s('aether_rock_hat:2 aether_rock_hat:0 aether_rock_hat:1 aether_rock_hat:0 aether_rock_hat:3 aether_rock_hat:0 aether_rock_hat:1 <aether_rock_hat:0 aether_rock_hat:0 aether_rock_hat:0 [aether_rock_hat:3 aether_rock_hat:1]>').gain(0.38))",
+        "bass": "note(m('e1 ~ e1 g1 a1 ~ d2 ~')).s('aether_rock_bass').n('1 0 0 1').att(0.003).rel(0.11).lpf(1200).gain(0.52)",
+        "melody": "stack(note(m('e2 ~ g2 a2 ~ <b2 d3> <a2 g2> <~ e2>')).s('aether_rock_guitar').n('1 0 1 0').att(0.002).rel(0.24).hpf(120).room(0.14).gain(0.56), note(m('b2 ~ d3 e3 ~ <f#3 a3> <e3 d3> <~ b2>')).s('aether_rock_guitar').n('0 1 0 1').att(0.002).rel(0.22).hpf(180).room(0.14).gain(0.42))",
+        "voice": null,
+        "fx": null
+      },
+      "validation": {
+        "valid": true,
+        "issues": []
+      },
+      "notes": [
+        "The corrected code must parse and be separate from the invalid input."
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "id": "create-boom-bap-96",
+      "expected": "A playable five-track boom-bap arrangement at 96 BPM.",
+      "actual": "update_tracks",
+      "latencyMs": 134,
+      "validation": "valid",
+      "issues": []
+    },
+    {
+      "id": "edit-bass-bar-four",
+      "expected": "Only the bass is replaced; the other four tracks are untouched.",
+      "actual": "update_tracks",
+      "latencyMs": 16,
+      "validation": "valid",
+      "issues": [],
+      "untouchedTracks": [
+        {
+          "track": "drums",
+          "unchanged": false
+        },
+        {
+          "track": "melody",
+          "unchanged": false
+        },
+        {
+          "track": "voice",
+          "unchanged": false
+        },
+        {
+          "track": "fx",
+          "unchanged": true
+        }
+      ]
+    },
+    {
+      "id": "explain-strudel-pattern",
+      "expected": "A chat explanation; no new music and no track replacement.",
+      "actual": "update_tracks",
+      "latencyMs": 5,
+      "validation": "valid",
+      "issues": []
+    },
+    {
+      "id": "repair-invalid-pattern",
+      "expected": "A valid, playable correction that preserves the intended note and synth.",
+      "actual": "update_tracks",
+      "latencyMs": 8,
+      "validation": "valid",
+      "issues": []
+    }
+  ]
+}

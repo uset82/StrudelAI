@@ -159,7 +159,7 @@ try {
         result.startElement = await read('(() => {const n=document.elementFromPoint('+ (box.left+box.width*(.5+27/200)) +','+(box.top+box.height*.5)+');return n ? [n.tagName,n.getAttribute("aria-label"),n.getAttribute("class")] : null;})()');
         if (device === 'touch') {
             // Mobile browsers grant Web Audio sticky user activation on a completed tap (touchend), not on cold touchstart.
-            const tapTarget = await read("(() => { const b = document.querySelector('#garden-radial-control [aria-label=\"Branch 4, D#\"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+            const tapTarget = await read("(() => { const b = document.querySelector('#garden-radial-control [data-branch=\"3\"], #garden-radial-control [aria-label=\"D# branch\"], #garden-radial-control [aria-label=\"Branch 4, D#\"]'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
             await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tapTarget.x, y: tapTarget.y }] });
             await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
             await delay(380);

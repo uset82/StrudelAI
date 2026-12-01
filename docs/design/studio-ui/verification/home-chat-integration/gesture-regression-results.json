@@ -1,0 +1,167 @@
+{
+  "command": "node docs/design/studio-ui/verification/home-chat-integration/measure-garden.mjs <loopback-origin> --pointer-ownership",
+  "browser": "headless Chromium; trusted CDP mouse and emulated touch",
+  "units": "linear RMS; final measurements taken after 500 ms",
+  "baseline": {
+    "origin": "http://127.0.0.1:3123",
+    "exitCode": 1,
+    "cases": {
+      "foreign-release": {
+        "coldContexts": 0,
+        "heldRms": 0.15429,
+        "otherReleasedRms": 0.2211,
+        "finalContexts": 1,
+        "finalRms": 0.22141,
+        "finalListening": true,
+        "finalRadius": 0.4,
+        "trustedPointerEvents": [
+          "mouse 1 pointerdown",
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "mouse 1 pointerup"
+        ],
+        "finalMic": 0,
+        "finalTransportArmed": false
+      },
+      "cold-cancel": {
+        "coldContexts": 0,
+        "contextsOnCode": 0,
+        "finalContexts": 1,
+        "finalRms": 0,
+        "finalListening": false,
+        "radiusOnCode": 0.4,
+        "finalRadius": 0.4,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointercancel",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "finalMic": 0,
+        "finalTransportArmed": false
+      },
+      "cold-exit": {
+        "coldContexts": 0,
+        "contextsOnCode": 0,
+        "finalContexts": 1,
+        "finalRms": 0,
+        "finalListening": false,
+        "radiusOnCode": 0.4,
+        "finalRadius": 1,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "finalMic": 0,
+        "finalTransportArmed": false
+      },
+      "deliberate-unlock": {
+        "coldContexts": 0,
+        "heldRms": 0.21508,
+        "finalContexts": 1,
+        "finalRms": 0,
+        "finalListening": false,
+        "finalRadius": 0.4,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "finalMic": 0,
+        "finalTransportArmed": false
+      }
+    },
+    "revision": "bc7d658b"
+  },
+  "candidate": {
+    "origin": "http://127.0.0.1:3125",
+    "revision": "5fe4748e",
+    "exitCode": 0,
+    "cases": {
+      "foreign-release": {
+        "coldContexts": 0,
+        "finalContexts": 1,
+        "finalRms": 0,
+        "finalListening": false,
+        "finalRadius": 0.4,
+        "finalMic": 0,
+        "finalTransportArmed": false,
+        "trustedPointerEvents": [
+          "mouse 1 pointerdown",
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "mouse 1 pointerup"
+        ],
+        "heldRms": 0.10892966902101947,
+        "otherReleasedRms": 0.22158532740942224
+      },
+      "cold-cancel": {
+        "coldContexts": 0,
+        "finalContexts": 0,
+        "finalRms": 0,
+        "finalListening": false,
+        "finalRadius": 0.4,
+        "finalMic": 0,
+        "finalTransportArmed": false,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointercancel",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "contextsOnCode": 0,
+        "radiusOnCode": 0.4
+      },
+      "cold-exit": {
+        "coldContexts": 0,
+        "finalContexts": 0,
+        "finalRms": 0,
+        "finalListening": false,
+        "finalRadius": 0.4,
+        "finalMic": 0,
+        "finalTransportArmed": false,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "contextsOnCode": 0,
+        "radiusOnCode": 0.4
+      },
+      "deliberate-unlock": {
+        "coldContexts": 0,
+        "finalContexts": 1,
+        "finalRms": 0,
+        "finalListening": false,
+        "finalRadius": 0.4,
+        "finalMic": 0,
+        "finalTransportArmed": false,
+        "trustedPointerEvents": [
+          "touch 2 pointerdown",
+          "touch 2 pointerup",
+          "touch 2 lostpointercapture",
+          "touch 3 pointerdown",
+          "touch 3 pointerup",
+          "touch 3 lostpointercapture"
+        ],
+        "heldRms": 0.009589027087933072
+      }
+    }
+  }
+}

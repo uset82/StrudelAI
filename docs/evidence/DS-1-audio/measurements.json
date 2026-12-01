@@ -1,0 +1,196 @@
+{
+  "generatedAt": "2026-12-01T11:36:33.538Z",
+  "command": "node tools/ds1-audio-capture.mjs http://127.0.0.1:3100",
+  "note": "Real Web Audio graph, local Chromium; no human listening claim.",
+  "measurements": {
+    "create-boom-bap-96": {
+      "bpm": 96,
+      "report": {
+        "drums": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.058734264417145646,
+          "peakDbfs": -8.648878806437956,
+          "rmsDbfs": -24.622169318880577,
+          "peakFrequencyHz": 70.3125,
+          "spectralCentroid": 89.37195288115265,
+          "bassEnergy": 0.9919185690337994,
+          "midEnergy": 0.00696920011460196,
+          "highEnergy": 0.0011122308516014537
+        },
+        "bass": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.08322062108346048,
+          "peakDbfs": -11.278555411697734,
+          "rmsDbfs": -21.595380946993814,
+          "peakFrequencyHz": 46.875,
+          "spectralCentroid": 41.45347708746876,
+          "bassEnergy": 0.9999998203175182,
+          "midEnergy": 1.7955168162541128e-7,
+          "highEnergy": 1.30799264013202e-10
+        },
+        "melody": {
+          "status": "unavailable"
+        },
+        "voice": {
+          "status": "unavailable"
+        },
+        "fx": {
+          "status": "unavailable"
+        },
+        "master": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.09862036567099033,
+          "peakDbfs": -5.727788806114932,
+          "rmsDbfs": -20.12066782993277,
+          "peakFrequencyHz": 46.875,
+          "spectralCentroid": 56.05041414040734,
+          "bassEnergy": 0.9971850959432659,
+          "midEnergy": 0.0024279867545350226,
+          "highEnergy": 0.00038691730220070117
+        }
+      }
+    },
+    "edit-bass-bar-four": {
+      "bpm": 96,
+      "report": {
+        "drums": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.05438508171504542,
+          "peakDbfs": -8.648878806437956,
+          "rmsDbfs": -25.290404291832836,
+          "peakFrequencyHz": 70.3125,
+          "spectralCentroid": 89.05132511055392,
+          "bassEnergy": 0.9921010401875505,
+          "midEnergy": 0.006799894213161577,
+          "highEnergy": 0.0010990655992903285
+        },
+        "bass": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.07863884135085546,
+          "peakDbfs": -10.682212701493034,
+          "rmsDbfs": -22.087257878756695,
+          "peakFrequencyHz": 46.875,
+          "spectralCentroid": 46.24378943397937,
+          "bassEnergy": 0.9999997921595338,
+          "midEnergy": 2.0777462718039323e-7,
+          "highEnergy": 6.584090882209086e-11
+        },
+        "melody": {
+          "status": "unavailable"
+        },
+        "voice": {
+          "status": "unavailable"
+        },
+        "fx": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.0005141231665895452,
+          "peakDbfs": -54.05835472014675,
+          "rmsDbfs": -65.77865652428073,
+          "peakFrequencyHz": 1851.5625,
+          "spectralCentroid": 2691.910890266015,
+          "bassEnergy": 0.000044005534568353846,
+          "midEnergy": 0.8985114721292309,
+          "highEnergy": 0.1014445223361992
+        },
+        "master": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.09191109638687418,
+          "peakDbfs": -5.150264366250537,
+          "rmsDbfs": -20.732641065276056,
+          "peakFrequencyHz": 46.875,
+          "spectralCentroid": 60.08647638458715,
+          "bassEnergy": 0.9971050100757564,
+          "midEnergy": 0.002494612713026539,
+          "highEnergy": 0.0004003772112160383
+        }
+      }
+    },
+    "repair-invalid-pattern": {
+      "bpm": 120,
+      "report": {
+        "drums": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0,
+          "peakDbfs": -120,
+          "rmsDbfs": -120,
+          "peakFrequencyHz": null,
+          "spectralCentroid": 0,
+          "bassEnergy": 0,
+          "midEnergy": 0,
+          "highEnergy": 0
+        },
+        "bass": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0,
+          "peakDbfs": -120,
+          "rmsDbfs": -120,
+          "peakFrequencyHz": null,
+          "spectralCentroid": 0,
+          "bassEnergy": 0,
+          "midEnergy": 0,
+          "highEnergy": 0
+        },
+        "melody": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.10246735440650605,
+          "peakDbfs": -11.732322681099046,
+          "rmsDbfs": -19.78828953301562,
+          "peakFrequencyHz": 257.8125,
+          "spectralCentroid": 261.6120090170013,
+          "bassEnergy": 0.049847397227807545,
+          "midEnergy": 0.9501526023432347,
+          "highEnergy": 4.2895672509457784e-10
+        },
+        "voice": {
+          "status": "unavailable"
+        },
+        "fx": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.000514260432870696,
+          "peakDbfs": -54.05835472014675,
+          "rmsDbfs": -65.77633777906385,
+          "peakFrequencyHz": 1851.5625,
+          "spectralCentroid": 2681.631985592567,
+          "bassEnergy": 0.00004366311246200985,
+          "midEnergy": 0.8991988272355455,
+          "highEnergy": 0.10075750965198947
+        },
+        "master": {
+          "status": "measured",
+          "sampleRate": 48000,
+          "frames": 168000,
+          "rms": 0.10246851898097876,
+          "peakDbfs": -11.71626835126367,
+          "rmsDbfs": -19.788190815644395,
+          "peakFrequencyHz": 257.8125,
+          "spectralCentroid": 261.67340133479945,
+          "bassEnergy": 0.049846254260166416,
+          "midEnergy": 0.9501511895575818,
+          "highEnergy": 0.0000025561822511897975
+        }
+      }
+    }
+  }
+}

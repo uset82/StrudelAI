@@ -1,0 +1,46 @@
+{
+  "checks": [
+    {
+      "name": "Home: Enter submits exact multiline prompt",
+      "ok": true
+    },
+    {
+      "name": "Home: exact source and built-in notice render",
+      "ok": true
+    },
+    {
+      "name": "Home: Play, See code and Stop hand over the exact source",
+      "ok": true
+    },
+    {
+      "name": "Home: Play and See code survive a recoverable error",
+      "ok": true
+    },
+    {
+      "name": "Garden: mouse drag emits start, five moves and end with the repeatable radius path",
+      "ok": true,
+      "frames": 12
+    },
+    {
+      "name": "Garden: Fine changes radius by 0.01 versus 0.05 at the same keyboard step",
+      "ok": true
+    },
+    {
+      "name": "Garden: release outside the control ends at a clamped radius",
+      "ok": true
+    },
+    {
+      "name": "Garden: emulated touch emits start, moves and cancel, no end",
+      "ok": true,
+      "frames": 4
+    },
+    {
+      "name": "Garden: all touch targets remain at least 44 px at phone width",
+      "ok": true
+    }
+  ],
+  "screenshots": [
+    "interactive-home-error-1440",
+    "interactive-garden-touch-390"
+  ]
+}

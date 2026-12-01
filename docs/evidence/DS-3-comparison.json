@@ -1,0 +1,324 @@
+{
+  "generatedAt": "2026-12-01T11:30:18.734Z",
+  "command": "npx tsx tools/music-agent-compare.ts",
+  "note": "Provider calls use the server-side key from .env.local; values are never logged. Listen/pitch checks belong to CX-3.",
+  "harnessDecision": "Not integrated: see docs/music-agent/DS-2-harness-evaluation.md.",
+  "revertPath": {
+    "builtInOnly": "Unset OPENROUTER_API_KEY (preview remains the built-in path; variation is disabled).",
+    "legacyPath": "Set MUSIC_AGENT_PIPELINE=legacy to use the previous OpenAI-compatible provider loop.",
+    "providerPath": "Leave OPENROUTER_API_KEY set; preview is built-in and variation uses the pinned @openrouter/agent loop."
+  },
+  "providerCallsTotal": 2,
+  "results": [
+    {
+      "fixture": {
+        "id": "five-track-groove",
+        "prompt": "Create a deep house track at 120 BPM with drums, bass, melody, vocal chops and fx.",
+        "kind": "music"
+      },
+      "builtIn": {
+        "name": "built-in",
+        "type": "update_tracks",
+        "bpm": 120,
+        "thought": "House: warm kick, clap on 2 and 4, offbeat hats, and simple chord color.",
+        "notice": null,
+        "source": "local_pipeline",
+        "providerFailure": null,
+        "latencyMs": 54,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": true,
+          "bass": true,
+          "melody": true,
+          "voice": true,
+          "fx": true
+        },
+        "activeTracks": [
+          "drums",
+          "bass",
+          "melody",
+          "voice",
+          "fx"
+        ],
+        "tracks": {
+          "drums": "stack(s('RolandTR808_bd*4').gain(0.9), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.66), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.28).hpf(7000), s('RolandTR909_hh*8').gain(0.12).hpf(7600))",
+          "bass": "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.008).decay(0.22).lpf(650).gain(0.64)",
+          "melody": "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.28).slow(2)",
+          "voice": "stack(note(m(\"<c4 e4 g4> <g4 b4 d5>\")).s(\"sawtooth\").vowel(\"a\").slow(4).room(0.92).delay(0.35).gain(0.38), note(m(\"<e4 g4 b4> <c5 e5 g5>\")).s(\"sine\").vowel(\"o\").slow(4).room(0.88).gain(0.28))",
+          "fx": "s('pink').lpf(sine.range(600, 7500).slow(4)).gain(sine.range(0.03, 0.16).slow(4)).room(0.32)"
+        },
+        "previewSource": null
+      },
+      "providerPath": {
+        "name": "provider-path",
+        "type": "update_tracks",
+        "bpm": 120,
+        "thought": "Made with the built-in generator. House: warm kick, clap on 2 and 4, offbeat hats, and simple chord color.",
+        "notice": "Made with the built-in generator.",
+        "source": "local_pipeline",
+        "providerFailure": "quota",
+        "latencyMs": 9031,
+        "providerCalls": 2,
+        "tracksPresent": {
+          "drums": true,
+          "bass": true,
+          "melody": true,
+          "voice": true,
+          "fx": true
+        },
+        "activeTracks": [
+          "drums",
+          "bass",
+          "melody",
+          "voice",
+          "fx"
+        ],
+        "tracks": {
+          "drums": "stack(s('RolandTR808_bd*4').gain(0.9), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.66), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.28).hpf(7000), s('RolandTR909_hh*8').gain(0.12).hpf(7600))",
+          "bass": "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.008).decay(0.22).lpf(650).gain(0.64)",
+          "melody": "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.28).slow(2)",
+          "voice": "stack(note(m(\"<c4 e4 g4> <g4 b4 d5>\")).s(\"sawtooth\").vowel(\"a\").slow(4).room(0.92).delay(0.35).gain(0.38), note(m(\"<e4 g4 b4> <c5 e5 g5>\")).s(\"sine\").vowel(\"o\").slow(4).room(0.88).gain(0.28))",
+          "fx": "s('pink').lpf(sine.range(600, 7500).slow(4)).gain(sine.range(0.03, 0.16).slow(4)).room(0.32)"
+        },
+        "previewSource": null
+      },
+      "variation": null,
+      "comparison": {
+        "sameInput": true,
+        "builtInTracks": [
+          "drums",
+          "bass",
+          "melody",
+          "voice",
+          "fx"
+        ],
+        "providerTracks": [
+          "drums",
+          "bass",
+          "melody",
+          "voice",
+          "fx"
+        ],
+        "fallbackUsed": true,
+        "providerFailure": "quota",
+        "providerTimeMs": 9031,
+        "builtInTimeMs": 54
+      }
+    },
+    {
+      "fixture": {
+        "id": "bass-only-edit",
+        "prompt": "Change only the fourth bar of the bass. Keep the drums, melody, voice and fx exactly as they are.",
+        "kind": "edit"
+      },
+      "builtIn": {
+        "name": "built-in",
+        "type": "update_tracks",
+        "bpm": 96,
+        "thought": "Edited only the bass line; the other tracks are untouched.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 5,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": true,
+          "melody": false,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [
+          "bass"
+        ],
+        "tracks": {
+          "drums": null,
+          "bass": "note('c2 ~ eb2 ~ g1 ~ bb1 ~').s('triangle').lpf(520).gain(0.58)",
+          "melody": null,
+          "voice": null,
+          "fx": null
+        },
+        "previewSource": null
+      },
+      "providerPath": {
+        "name": "provider-path",
+        "type": "update_tracks",
+        "bpm": 96,
+        "thought": "Edited only the bass line; the other tracks are untouched.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 4,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": true,
+          "melody": false,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [
+          "bass"
+        ],
+        "tracks": {
+          "drums": null,
+          "bass": "note('c2 ~ eb2 ~ g1 ~ bb1 ~').s('triangle').lpf(520).gain(0.58)",
+          "melody": null,
+          "voice": null,
+          "fx": null
+        },
+        "previewSource": null
+      },
+      "variation": null,
+      "comparison": {
+        "sameInput": true,
+        "builtInTracks": [
+          "bass"
+        ],
+        "providerTracks": [
+          "bass"
+        ],
+        "fallbackUsed": false,
+        "providerFailure": null,
+        "providerTimeMs": 4,
+        "builtInTimeMs": 5
+      }
+    },
+    {
+      "fixture": {
+        "id": "pattern-chat",
+        "prompt": "Explain this Strudel pattern in one short paragraph: s(\"bd sd\").fast(2)",
+        "kind": "chat"
+      },
+      "builtIn": {
+        "name": "built-in",
+        "type": "chat",
+        "bpm": null,
+        "message": "This pattern: It triggers bass drum and snare in sequence, one step per event. `fast(2)` speeds the whole figure up 2×, so it repeats more often per cycle.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 2,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": false,
+          "melody": false,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [],
+        "previewSource": null
+      },
+      "providerPath": {
+        "name": "provider-path",
+        "type": "chat",
+        "bpm": null,
+        "message": "This pattern: It triggers bass drum and snare in sequence, one step per event. `fast(2)` speeds the whole figure up 2×, so it repeats more often per cycle.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 1,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": false,
+          "melody": false,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [],
+        "previewSource": null
+      },
+      "variation": null,
+      "comparison": {
+        "sameInput": true,
+        "builtInTracks": [],
+        "providerTracks": [],
+        "fallbackUsed": false,
+        "providerFailure": null,
+        "providerTimeMs": 1,
+        "builtInTimeMs": 2
+      }
+    },
+    {
+      "fixture": {
+        "id": "invalid-repair",
+        "prompt": "Fix this invalid Strudel pattern and return a playable correction: note(\"c4\" .s(\"sine\")",
+        "kind": "repair"
+      },
+      "builtIn": {
+        "name": "built-in",
+        "type": "update_tracks",
+        "bpm": 96,
+        "thought": "Repaired the invalid pattern and left the rest of the session untouched.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 2,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": false,
+          "melody": true,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [
+          "melody"
+        ],
+        "tracks": {
+          "drums": null,
+          "bass": null,
+          "melody": "note(\"c4\").s(\"sine\")",
+          "voice": null,
+          "fx": null
+        },
+        "previewSource": null
+      },
+      "providerPath": {
+        "name": "provider-path",
+        "type": "update_tracks",
+        "bpm": 96,
+        "thought": "Repaired the invalid pattern and left the rest of the session untouched.",
+        "notice": null,
+        "source": null,
+        "providerFailure": null,
+        "latencyMs": 1,
+        "providerCalls": 0,
+        "tracksPresent": {
+          "drums": false,
+          "bass": false,
+          "melody": true,
+          "voice": false,
+          "fx": false
+        },
+        "activeTracks": [
+          "melody"
+        ],
+        "tracks": {
+          "drums": null,
+          "bass": null,
+          "melody": "note(\"c4\").s(\"sine\")",
+          "voice": null,
+          "fx": null
+        },
+        "previewSource": null
+      },
+      "variation": null,
+      "comparison": {
+        "sameInput": true,
+        "builtInTracks": [
+          "melody"
+        ],
+        "providerTracks": [
+          "melody"
+        ],
+        "fallbackUsed": false,
+        "providerFailure": null,
+        "providerTimeMs": 1,
+        "builtInTimeMs": 2
+      }
+    }
+  ]
+}
