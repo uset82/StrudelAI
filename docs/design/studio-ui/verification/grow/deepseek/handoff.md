@@ -11,7 +11,7 @@
 - [x] **02 dependency.** Versioned inspect/request/acknowledgement agrees with Codex's `gardenComparison.ts`; room, target, project/plant revisions, request ID and candidate IDs are included. The deterministic fixture is in this folder.
 - [x] **06 (inspect + three variants).** Legacy `garden_plan_patch` v1 and `garden_propose_patch` remain intact; live twelve-branch inspection works for read-only pairings; draft pairings can request exactly three variants. No external model is needed for the deterministic protocol test.
 - [x] **06 (intent, ack, failures).** Pending stays pending until acknowledgement; duplicate IDs are idempotent; stale, disconnected, wrong-room and cold/silent cases are tested. Selection, capture, Apply and Playlist sync are separate actions.
-- [x] **10.** The integrated Chromium + stdio MCP harness now passes the complete joined workflow on the live dev preview: same A/B/C IDs in browser and IDE, B audition without microphone, timbre-only Apply, Undo, preserved manual Playlist clip, and explicit Playlist sync. Caveat: this is Codex's MCP harness, not a human typing in a desktop IDE GUI; the production preview still needs a rebuild rerun for release evidence.
+- [x] **10.** The integrated Chromium + stdio MCP harness passed the complete joined workflow: same A/B/C IDs in browser and IDE, B audition without microphone, timbre-only Apply, Undo, preserved manual Playlist clip, and explicit Playlist sync. The release-path run at `127.0.0.1:3144` exited 0. Caveat: this is Codex's MCP harness, not a human typing in a desktop IDE GUI.
 
 ## Status by task
 
@@ -19,7 +19,7 @@
 |---|---|---|
 | 02 dependency | **passed** | The paired request/receipt uses Codex's `GardenComparisonSnapshot`/`GardenVariationRequest`/`GardenVariationReceipt` from `src/lib/studio/gardenComparison.ts`, not a parallel shape. Fixture: `docs/design/studio-ui/verification/grow/deepseek/fixtures.json`. |
 | 06 | **passed** | `garden_inspect` (read) and `garden_request_variations` (draft) added to the live client; broker route `POST /v1/sessions/{id}/garden-variations`; pending, duplicate, stale, project-edit, selection-growth, wrong-room, disconnected and silent-state tests pass. Integrated Chromium + stdio MCP reached the ready receipt with the same three IDs, duplicate retry and wrong-room 409. `garden_plan_patch` v1 and `garden_propose_patch` remain untouched and their existing tests still pass. |
-| 10 | **passed (harness path)** | `node --import tsx tools/test-studio-grow-paired-browser.mjs http://127.0.0.1:3100` finished with: "PASS: production Chromium + stdio MCP returned the same three IDs, rejected wrong-room and stale requests, auditioned B without a microphone, applied only bass timbre, and kept the manual Playlist clip through Apply and Undo. Explicit sync updated the Playlist." The pair was a real MCP stdio client, not a human GUI session; the production preview at 3137/3138 predates the final growth-fingerprint fix and must be rebuilt by Codex for release evidence. |
+| 10 | **passed** | Release-path run `node --import tsx tools/test-studio-grow-paired-browser.mjs http://127.0.0.1:3144` exited 0: "PASS: production Chromium + stdio MCP returned the same three IDs, rejected wrong-room and stale requests, auditioned B without a microphone, applied only bass timbre, and kept the manual Playlist clip through Apply and Undo. Explicit sync updated the Playlist." Evidence: [`antigravity/paired-passed.txt`](../antigravity/paired-passed.txt). The pair was a real MCP stdio client, not a human GUI session. |
 
 ## Contract delivered
 
@@ -150,14 +150,13 @@ node --import tsx tools/test-studio-grow-paired-browser.mjs http://127.0.0.1:310
 # Explicit sync updated the Playlist.
 ```
 
-That run used the current working tree (including the two fingerprint fixes) and a real MCP stdio client. The production preview must be rebuilt and re-run by Codex for release evidence.
+That run used the current working tree (including the two fingerprint fixes) and a real MCP stdio client. The release-path Chromium + MCP run at `127.0.0.1:3144` then exited 0; see [`../antigravity/paired-passed.txt`](../antigravity/paired-passed.txt).
 
-`npx tsc --noEmit` was **not green** at handoff time because Codex's in-flight files referenced `@/lib/studio/gardenPhraseCapture` and `captureGardenPhrase`, which did not yet exist, and `SynplantGarden.tsx` had an in-progress audition-status type. None of those errors are in this lane. Re-run after Codex lands those files; do not report this lane as type-checked until then.
+`npx tsc --noEmit` is green in the integrated working tree. The earlier handoff draft recorded an intermediate failure while Codex's `gardenPhraseCapture` files were still landing; that dependency is now present and type-checked.
 
 ## What was not tested
 
 - A real desktop VS Code/Cursor **GUI** pairing: the MCP stdio client is real, but the harness drives it, not a person typing in an IDE chat.
-- The rebuilt **production** preview: the passing integrated run used the dev preview at `127.0.0.1:3100`; the existing 3137/3138 builds predate the final fingerprint fix. Codex must rebuild for release evidence.
 - The public hosted pairing path. The local loopback broker/client is exercised; if the public hosted path is expected to carry Grow, it still needs its own adapter/ack route and is not covered here.
 - No provider, external model, microphone or secret was used. The fixture is redacted and contains no tokens.
 
