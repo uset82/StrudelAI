@@ -152,7 +152,6 @@ interface ActiveDragState {
     lastRawRadius: number;
     effectiveRadius: number;
     pointer: GardenPointerType;
-    unlockOnRelease: boolean;
 }
 
 const slotToGrowId = (slot: GardenSlot): GrowSlotId => (slot === 'Original' ? 'original' : slot);
@@ -865,28 +864,17 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         if (gesture.type === 'start') {
             const currentStored = bulbGrowthRef.current[safeBranch] ?? 0;
             const effective = isFine ? currentStored : gesture.radius;
-            const unlockOnRelease = gesture.pointer === 'touch' &&
-                typeof navigator !== 'undefined' && 'userActivation' in navigator &&
-                !navigator.userActivation.hasBeenActive;
             dragRef.current = {
                 branch: safeBranch,
                 lastRawRadius: gesture.radius,
                 effectiveRadius: effective,
                 pointer: gesture.pointer,
-                unlockOnRelease,
             };
             const evolved = applyBranchRadiusState(safeBranch, effective);
-            if (unlockOnRelease) {
-                showStatus('Tap once to unlock mobile audio, then drag any branch to hear growth');
-            } else {
-                void engine.startHold(evolved, {
-                    branch: safeBranch,
-                    radius: effective,
-                    noteName,
-                    slot: activeGrowSlot,
-                });
-                showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${effective.toFixed(2)}${isFine ? ' · fine' : ''}`);
-            }
+            void engine.startHold(evolved, { branch: safeBranch, radius: effective, noteName, slot: activeGrowSlot });
+            showStatus(engine.getStatus().listening
+                ? `Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${effective.toFixed(2)}`
+                : 'Starting Garden audio…');
             return;
         }
 
@@ -905,24 +893,20 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         const evolved = applyBranchRadiusState(safeBranch, radius);
         if (gesture.type === 'move') {
             dragRef.current = { ...active, lastRawRadius: gesture.radius, effectiveRadius: radius };
-            if (!active.unlockOnRelease) {
-                engine.updateHold(evolved, {
-                    branch: safeBranch,
-                    radius,
-                    noteName,
-                    slot: activeGrowSlot,
-                });
+            engine.updateHold(evolved, { branch: safeBranch, radius, noteName, slot: activeGrowSlot });
+            if (engine.getStatus().listening) {
                 showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${radius.toFixed(2)}${isFine ? ' · fine' : ''}`);
             }
         } else if (gesture.type === 'end') {
             dragRef.current = null;
-            if (active.unlockOnRelease) {
-                engine.stopHold(false);
-                void engine.unlock();
-                showStatus(`${NOTE_RING[safeBranch]} unlocked · drag any branch to hear growth`);
+            engine.stopHold(false);
+            if (active.pointer === 'touch' && engine.getStatus().audioState === 'idle') {
+                // Touchend may confer activation. The released hold must never start afterwards.
+                void engine.unlock().then(result => {
+                    if (result.ok && !dragRef.current && engineRef.current === engine) showStatus('Garden audio ready');
+                });
                 return;
             }
-            engine.stopHold(false);
             showStatus(`${NOTE_RING[safeBranch]} branch set to ${radius.toFixed(2)} (audition stopped)`);
         }
     }, [applyBranchRadiusState, getEngine, showStatus, stopAuditionNow]);
@@ -1296,7 +1280,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
     const handleRetryAudio = useCallback(async () => {
         const engine = getEngine();
-        const res = await engine.retryUnlock();
+        const res = engine.getStatus().audioState === 'blocked' ? await engine.retryUnlock() : await engine.unlock();
         if (res.ok) {
             showStatus('Garden audio unlocked and ready');
         } else if (res.error) {
@@ -1615,6 +1599,12 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         <small>Parent seed · {selectedSlot}</small>
                                         <h4>{TRACK_LABELS[activeTrack]} / {activeSlotSeed.seedKey ?? 'seed'} · {parentSummary.vibe} {parentSummary.synth}</h4>
                                     </div>
+                                    <button type="button" onClick={() => void handleRetryAudio()}
+                                        disabled={auditionStatus.audioState !== 'idle'}
+                                        className="w-32 shrink-0 px-2 text-xs font-semibold disabled:opacity-70">
+                                        {auditionStatus.audioState === 'running' ? 'Audio ready'
+                                            : auditionStatus.audioState === 'blocked' ? 'Audio unavailable' : 'Enable Garden audio'}
+                                    </button>
                                 </header>
 
                                 <div className="garden-map-well">

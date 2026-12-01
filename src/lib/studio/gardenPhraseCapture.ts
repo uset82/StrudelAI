@@ -4,6 +4,7 @@ import type { InstrumentType } from '@/types/sonic';
 import type { GardenPhrase, GardenPhraseEvent } from './gardenComparison';
 import { captureGardenControls } from './gardenSoundEdit';
 import { interpretStrudelDraft, STUDIO_DRAFT_LIMITS, type StudioDraftRuntime } from './strudelDraft';
+import { applyStudioSineRange } from './strudelDraftSignal';
 
 const PHRASE_CYCLES = 2;
 const EVENT_LIMIT = PHRASE_CYCLES * STUDIO_DRAFT_LIMITS.cycleEvents;
@@ -98,6 +99,7 @@ const phraseRuntime: StudioDraftRuntime<QueryPattern> = {
     index: value => core.n(miniValue(value)),
     stack: patterns => core.stack(...patterns),
     slowcat: patterns => core.slowcat(...patterns),
+    sineRange: applyStudioSineRange,
     method(pattern, name, value) {
         const methods = pattern as unknown as Record<string, (input: unknown) => QueryPattern>;
         return methods[name].call(pattern, name === 's' || name === 'n' ? miniValue(value) : value);

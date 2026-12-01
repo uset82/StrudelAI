@@ -115,6 +115,7 @@ interface ActiveHoldGraph {
 export class GardenAuditionEngine {
     private readonly filterWheel = new GardenFilterWheel();
     private ctx: AudioContext | null = null;
+    private unlockAttempt = 0;
     private masterGain: GainNode | null = null;
     private compressor: DynamicsCompressorNode | null = null;
     private noiseBuffer: AudioBuffer | null = null;
@@ -237,15 +238,22 @@ export class GardenAuditionEngine {
     }
 
     async unlock(): Promise<AuditionResult> {
+        const attempt = ++this.unlockAttempt;
         const { ctx, error } = this.ensureContextSync();
         if (!ctx) {
             this.emit({ audioState: 'blocked', listening: false, unlockError: error ?? 'Audio preview unavailable.' });
             return { ok: false, error };
         }
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-            if (ctx.state === 'suspended') {
-                await ctx.resume();
+            if (ctx.state !== 'running') {
+                // Some mobile browsers leave resume() pending until a completed tap.
+                await Promise.race([
+                    ctx.resume(),
+                    new Promise<void>(resolve => { timer = setTimeout(resolve, 1800); }),
+                ]);
             }
+            if (attempt !== this.unlockAttempt || this.ctx !== ctx) return { ok: false };
             if (ctx.state !== 'running') {
                 const msg = 'Audio output stayed suspended. Check browser sound permissions and select Retry audio.';
                 this.emit({ audioState: 'blocked', listening: false, unlockError: msg });
@@ -254,23 +262,21 @@ export class GardenAuditionEngine {
             this.emit({ audioState: 'running', unlockError: null });
             return { ok: true };
         } catch (err) {
+            if (attempt !== this.unlockAttempt || this.ctx !== ctx) return { ok: false };
             const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
             const msg = `Audio output could not unlock${detail}. Check your device and select Retry audio.`;
             this.emit({ audioState: 'blocked', listening: false, unlockError: msg });
             return { ok: false, error: msg };
+        } finally {
+            if (timer !== undefined) clearTimeout(timer);
         }
     }
 
     async retryUnlock(): Promise<AuditionResult> {
         this.stopAll(true);
         this.filterWheel.clearVoices();
-        if (this.ctx && this.ctx.state !== 'closed') {
-            try {
-                await this.ctx.close();
-            } catch {
-                // Ignore close failures on broken contexts.
-            }
-        }
+        // Create/resume the replacement inside the click, while user activation is available.
+        if (this.ctx && this.ctx.state !== 'closed') void this.ctx.close().catch(() => {});
         this.ctx = null;
         this.masterGain = null;
         this.compressor = null;
@@ -520,8 +526,10 @@ export class GardenAuditionEngine {
 
         const unlockResult = await this.unlock();
         if (!unlockResult.ok) {
-            this.holdIntent = false;
-            this.pendingHold = null;
+            if (token === this.sessionToken) {
+                this.holdIntent = false;
+                this.pendingHold = null;
+            }
             return unlockResult;
         }
         // Gesture ended or was canceled before audio finished unlocking.

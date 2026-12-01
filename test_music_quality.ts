@@ -555,6 +555,8 @@ assert.match(repairedRecordedRock.tracks.melody || '', /aether_rock_guitar/, 're
 assert.equal(routeMusicIntent('make rock at 135 bpm', buildMusicContext()).kind, 'create_full_style');
 
 const electronicDemo = buildLocalMusicAgentPipeline({ prompt: 'make a dark electronic beat', enableOpenRouter: false });
+const homeSweep = "s('pink').lpf(sine.range(600, 7500).slow(4)).gain(sine.range(0.03, 0.16).slow(4)).room(0.32)";
+assert.equal(validateStrudelDraft(homeSweep).ok, true, 'Home FX with slow filter and gain modulation must stage in the live rack');
 assert.equal(electronicDemo.validation.valid, true, JSON.stringify(electronicDemo.validation.issues));
 assert.match(electronicDemo.tracks.drums || '', /\.penv\(/, 'electronic kick should have a pitch transient');
 assert.match(electronicDemo.tracks.drums || '', /<[^>]+>/, 'electronic drums should vary across a 4-bar phrase');

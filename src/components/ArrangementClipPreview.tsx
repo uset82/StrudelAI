@@ -4,6 +4,7 @@ import { memo, useMemo } from 'react';
 import * as core from '@strudel/core';
 import { m } from '@strudel/mini';
 import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
+import { applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import type { Lane } from '@/types/sonic';
 
 type PatternEvent = {
@@ -23,6 +24,7 @@ const previewRuntime: StudioDraftRuntime<PreviewPattern> = {
     index: value => core.n(mini(value)),
     stack: patterns => core.stack(...patterns),
     slowcat: patterns => core.slowcat(...patterns),
+    sineRange: applyStudioSineRange,
     method(pattern, name, value) {
         const method = (pattern as unknown as Record<string, PatternMethod>)[name];
         return method.call(pattern, name === 's' || name === 'n' ? mini(value) : value);

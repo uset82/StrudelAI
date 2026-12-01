@@ -23,8 +23,12 @@ const METHODS = Object.freeze({
 } as const);
 
 type NumberMethod = keyof typeof METHODS;
+type SignalMethod = "gain" | "lpf" | "hpf";
+export type StudioSineRange = { from: number; to: number; slow: number };
 export type StudioDraftMethod = NumberMethod | "s" | "n" | "vowel";
-type Modifier = { name: StudioDraftMethod; value: number | string };
+type Modifier =
+    | { name: StudioDraftMethod; value: number | string }
+    | { name: SignalMethod; signal: StudioSineRange };
 type Leaf = {
     name: "s" | "note" | "n";
     value: string | number;
@@ -44,6 +48,7 @@ export interface StudioDraftRuntime<T> {
     stack: (patterns: T[]) => T;
     slowcat: (patterns: T[]) => T;
     method: (pattern: T, name: StudioDraftMethod, value: string | number) => T;
+    sineRange: (pattern: T, name: SignalMethod, signal: StudioSineRange) => T;
 }
 
 const BUILT_IN_SOUNDS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
@@ -223,6 +228,26 @@ class DraftParser {
         return { value: this.number(0, kind === "n" ? 31 : 127, true), events: 1 };
     }
 
+    /** A fixed control signal samples the host track's events without adding any. */
+    private sineRange(min: number, max: number): StudioSineRange {
+        this.tick();
+        this.expect(".");
+        this.expect("range");
+        this.tick();
+        this.expect("(");
+        const from = this.number(min, max);
+        this.expect(",");
+        const to = this.number(min, max);
+        this.expect(")");
+        this.expect(".");
+        this.expect("slow");
+        this.tick();
+        this.expect("(");
+        const slow = this.number(...METHODS.slow);
+        this.expect(")");
+        return { from, to, slow };
+    }
+
     private pattern(depth: number): { pattern: StudioDraftPattern; events: number } {
         if (depth > STUDIO_DRAFT_LIMITS.depth) this.fail("Track groups are nested too deeply.");
         this.tick();
@@ -278,11 +303,15 @@ class DraftParser {
                 const numeric = method as NumberMethod;
                 this.expect("(");
                 const [min, max] = METHODS[numeric];
-                const value = this.number(min, max);
+                if ((numeric === "gain" || numeric === "lpf" || numeric === "hpf") && this.take("sine")) {
+                    modifiers.push({ name: numeric, signal: this.sineRange(min, max) });
+                } else {
+                    const value = this.number(min, max);
+                    if (numeric === "fast") events *= Math.ceil(Math.max(1, value));
+                    if (numeric === "slow") events *= Math.ceil(Math.max(1, 1 / value));
+                    modifiers.push({ name: numeric, value });
+                }
                 this.expect(")");
-                if (numeric === "fast") events *= Math.ceil(Math.max(1, value));
-                if (numeric === "slow") events *= Math.ceil(Math.max(1, 1 / value));
-                modifiers.push({ name: numeric, value });
             } else {
                 this.fail("This method isn’t available in Studio drafts.", methodAt);
             }
@@ -309,7 +338,13 @@ function serialize(pattern: StudioDraftPattern): string {
         : pattern.name === "note" && typeof pattern.value === "string"
             ? `m(${JSON.stringify(pattern.value)})`
             : JSON.stringify(pattern.value);
-    return `${pattern.name}(${arg})${pattern.modifiers.map(({ name, value }) => `.${name}(${JSON.stringify(value)})`).join("")}`;
+    const modifiers = pattern.modifiers.map(modifier => {
+        const argument = "signal" in modifier
+            ? `sine.range(${modifier.signal.from}, ${modifier.signal.to}).slow(${modifier.signal.slow})`
+            : JSON.stringify(modifier.value);
+        return `.${modifier.name}(${argument})`;
+    });
+    return `${pattern.name}(${arg})${modifiers.join("")}`;
 }
 
 export function validateStrudelDraft(source: string): StudioDraftValidation {
@@ -344,7 +379,12 @@ export function interpretStrudelDraft<T>(source: string, runtime: StudioDraftRun
         } else {
             value = runtime.index(ast.value);
         }
-        return ast.modifiers.reduce((pattern, { name, value }) => runtime.method(pattern, name, value), value);
+        for (const modifier of ast.modifiers) {
+            value = "signal" in modifier
+                ? runtime.sineRange(value, modifier.name, modifier.signal)
+                : runtime.method(value, modifier.name, modifier.value);
+        }
+        return value;
     }
     return build(result.pattern);
 }

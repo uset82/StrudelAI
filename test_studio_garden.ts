@@ -41,6 +41,7 @@ import {
 } from './src/lib/synplant/growVariations';
 import { gardenTimbreSchema } from './src/lib/studio/gardenComparison';
 import { GardenFilterWheel } from './src/lib/synplant/gardenFilterWheel';
+import { applyStudioSineRange } from './src/lib/studio/strudelDraftSignal';
 
 type MusicValue = { s: string; note?: string; gain: number; vowel?: string };
 type GardenMusicPattern = {
@@ -53,6 +54,7 @@ const runtime: StudioDraftRuntime<GardenMusicPattern> = {
     index: (value) => core.n(miniValue(value)),
     stack: (patterns) => core.stack(...patterns),
     slowcat: (patterns) => core.slowcat(...patterns),
+    sineRange: applyStudioSineRange,
     method: (pattern, name, value) => {
         assert.equal(typeof pattern[name], 'function', `Missing Strudel method: ${name}`);
         return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);

@@ -1,0 +1,337 @@
+{
+  "origin": "http://127.0.0.1:3197",
+  "baseline": false,
+  "device": "Chromium emulated touch 390x844",
+  "evidence": "Native output analyser; strict autoplay uses fresh profile and passive CDP queries.",
+  "scenarios": {
+    "strictFirst": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "firstHold": {
+        "rms": 0.21986099518888885,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": false,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "firstDrag": {
+        "rms": 0.172754981316518,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": false,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 49
+      },
+      "firstRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      }
+    },
+    "permissiveFirst": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "firstHold": {
+        "rms": 0.21868242026972004,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": false,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "firstDrag": {
+        "rms": 0.17227012889882548,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": false,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 49
+      },
+      "firstRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      }
+    },
+    "enableFirst": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "enabled": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "enabledHold": {
+        "rms": 0.22142468867762277,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "enabledDrag": {
+        "rms": 0.14125747495890423,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 49
+      },
+      "enabledRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      }
+    },
+    "blockedThenRetry": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "error": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "enabled": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 2,
+        "states": [
+          "running"
+        ],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "enabledHold": {
+        "rms": 0.22142468867762277,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 2,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 25
+      },
+      "enabledDrag": {
+        "rms": 0.14046009712402854,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 2,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "enableVisible": false,
+        "growth": 49
+      },
+      "enabledRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 2,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25
+      }
+    },
+    "releaseBeforeResume": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "pendingHold": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "suspended"
+        ],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "enableVisible": true,
+        "growth": 25
+      },
+      "afterLateResume": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "enableVisible": false,
+        "growth": 25,
+        "resumesSettled": 2
+      }
+    }
+  }
+}

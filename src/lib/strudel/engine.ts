@@ -8,6 +8,7 @@ import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter'
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
+import { applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
@@ -1569,6 +1570,7 @@ export async function updateStrudel(
                 index: (value) => core.n(miniValue(value)),
                 stack: (patterns) => core.stack(...patterns),
                 slowcat: (patterns) => core.slowcat(...patterns),
+                sineRange: applyStudioSineRange,
                 method: (pattern, name, value) => {
                     if (typeof pattern[name] !== 'function') throw new Error(`The audio engine does not support ${name} on this track.`);
                     return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);
