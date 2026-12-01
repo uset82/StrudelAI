@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { studioViewFragment, studioViewSchema } from './viewLink';
 import { listStudioScenarios, runStudioScenario, studioScenarioIdSchema } from './scenarios';
 import { validateStrudelDraft } from './strudelDraft';
-import { planStudioDjTransition, studioDjTransitionInput } from './transitionPlan';
+import { planStudioDjTransition } from './transitionPlan';
 import { arrangementPlanInputSchema, type StudioArrangementPlan } from './arrangementPlan';
 import { buildStudioGardenPatch, gardenPatchInputSchema } from './gardenPlan';
 import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnPresetInputSchema } from './ssnnPlan';
@@ -10,6 +10,7 @@ import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema 
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
 import { buildDjDeckEditPlan, djDeckEditInputSchema } from './djDeckEditPlan';
 import { buildDjSourceLoopPlan, djSourceLoopInputSchema } from './djSourceLoopPlan';
+import { djMixerEqFxInputSchema, djSmartTransitionInputSchema, transitionPreview, type DjMixerEqFx, type DjSmartTransition } from './djSmartMixPlan';
 import { mixerPlanInputSchema, type StudioMixerPlan } from './mixerPlan';
 import { describeDjDownloadCatalog } from '../dj/downloadCatalog';
 import { buildStudioCapabilities } from './capabilities';
@@ -81,10 +82,13 @@ export function reconcileStudioTracks(project: StudioProject, tracks: StudioProj
 const writeInput = { baseRevision: revision, requestId: id.optional() };
 const multiPatchInput = z.strictObject({ edits: editsInput, ...writeInput });
 const rangeInput = z.strictObject({ trackId: track, ...rangeFields, ...writeInput });
+// Paired stdio clients already advertise mixer_plan_edit and dj_plan_transition.
+// Both also accept DJ proposals without acquiring perform or draft permission.
+const pairedMixerPlanInput = z.union([mixerPlanInputSchema, z.strictObject({ dj: djMixerEqFxInputSchema })]);
 const definitions = [
     ['studio_status', 'Read the local project status', 'hub', false, z.strictObject({})],
     ['studio_view_link', 'Get a fragment to open a workspace on the current Studio page. Does not control any browser or playback.', 'hub', false, z.strictObject({ view: studioViewSchema })],
-    ['mixer_plan_edit', 'Plan bounded tempo, scale, channel, and effect edits; never changes transport or the current mixer', 'hub', false, mixerPlanInputSchema],
+    ['mixer_plan_edit', 'Plan studio tempo, scale and channel edits, or pass a dj object with deck EQ and FX for local review.', 'hub', false, pairedMixerPlanInput],
     ['code_read', 'Read a single Strudel track document', 'code', false, z.strictObject({ trackId: track })],
     ['code_check', 'Validate a track draft without changing project or playback', 'code', false, checkInput],
     ['code_patch', 'Stage replacement text as a track draft', 'code', true, checkInput.extend(writeInput)],
@@ -107,7 +111,9 @@ const definitions = [
     ['dj_plan_set', 'Plan a two-track set with bundled recordings for browser review; cannot load, schedule, or play', 'dj', false, djSetInputSchema],
     ['dj_plan_deck_edits', 'Propose grid and hotcue edits for local browser review; cannot change a deck or start audio', 'dj', false, djDeckEditInputSchema],
     ['dj_plan_source_loop', 'Propose a recording source or loop for local review. Cannot fetch, load or play audio; catalog media requires a permitted local import.', 'dj', false, djSourceLoopInputSchema],
-    ['dj_plan_transition', 'Plan a DJ crossfade for browser review; cannot schedule or perform it', 'dj', false, studioDjTransitionInput],
+    ['dj_plan_transition', 'Plan a DJ crossfade for browser review. Supply a style to include a Listen First command.', 'dj', false, djSmartTransitionInputSchema.partial({ style: true })],
+    ['dj_plan_smart_transition', 'Plan a styled transition and a local Listen First check using the loaded decks. Returns review commands for the DJ chat.', 'dj', false, djSmartTransitionInputSchema],
+    ['dj_plan_eq_fx', 'Plan bounded EQ, fader, filter and FX edits for one deck. Returns a local DJ chat review command.', 'dj', false, djMixerEqFxInputSchema],
 ] as const;
 
 export const STUDIO_TOOLS = definitions.map(([id, title, surface, mutates, schema]) => ({
@@ -126,6 +132,18 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
     const parsed = definition[4].safeParse(raw);
     if (!parsed.success) return fail('invalid_input', parsed.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`).join('; '));
     const input = parsed.data;
+    if ((toolId === 'dj_plan_smart_transition' || toolId === 'dj_plan_transition') && 'style' in input && input.style && 'from' in input) {
+        const plan: DjSmartTransition = { type: 'dj_smart_transition', ...djSmartTransitionInputSchema.parse(input) };
+        const preview = transitionPreview(plan);
+        return { project, ok: true, result: { plan, preview, browserApprovalRequired: true, playback: 'not_performed',
+            previewCommand: '/dj review ' + JSON.stringify(preview), reviewCommand: '/dj review ' + JSON.stringify(plan) } };
+    }
+    const eqEdit = toolId === 'dj_plan_eq_fx' && 'deck' in input ? input
+        : toolId === 'mixer_plan_edit' && 'dj' in input ? input.dj : undefined;
+    if (eqEdit) {
+        const plan: DjMixerEqFx = { type: 'dj_mixer_eq_fx', ...djMixerEqFxInputSchema.parse(eqEdit) };
+        return { project, ok: true, result: { plan, browserApprovalRequired: true, playback: 'not_performed', reviewCommand: '/dj review ' + JSON.stringify(plan) } };
+    }
     if (toolId === 'mixer_plan_edit' && 'operations' in input && 'baseRevision' in input) {
         const plan = { version: 1, baseRevision: input.baseRevision, operations: input.operations } satisfies StudioMixerPlan;
         return { project, ok: true, result: { plan, browserApprovalRequired: true } };

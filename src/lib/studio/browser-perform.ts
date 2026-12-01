@@ -1,6 +1,8 @@
 export type BrowserPerformAction = 'start' | 'stop';
 export type BrowserDjCommand = { type: 'dj'; action: 'play'; deck: 'A' | 'B' } |
     { type: 'dj'; action: 'perform_transition'; planRequestId: string } | { type: 'dj'; action: 'stop' };
+/** Local-only lifetime check for an asynchronous hardware scheduler. */
+export type ApprovedBrowserDjCommand = BrowserDjCommand & { canSchedule?: () => boolean };
 export type DjDenial = 'not_shared' | 'user_action_required' | 'plan_not_ready' | 'deck_not_playing';
 type RelayRejection = DjDenial | 'late';
 
@@ -37,9 +39,10 @@ function readDelivery(value: unknown): Parsed | undefined {
     const ttlMs = delivery?.ttlMs;
     if (typeof requestId !== 'string' || requestId.length < 1 || requestId.length > 80 || /[^A-Za-z0-9_-]/.test(requestId)
         || typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || !command) return;
-    if (command.type === 'transport' && (command.action === 'start' || command.action === 'stop')) return { requestId, ttlMs, action: command.action };
-    if (command.type !== 'dj') return;
+    // A plan, preview, or inline set of FX must never piggyback on a transport command.
     const keys = Object.keys(command).length;
+    if (command.type === 'transport' && keys === 2 && (command.action === 'start' || command.action === 'stop')) return { requestId, ttlMs, action: command.action };
+    if (command.type !== 'dj') return;
     if (keys === 2 && command.action === 'stop') return { requestId, ttlMs, action: 'dj_stop', dj: { type: 'dj', action: 'stop' } };
     if (keys === 3 && command.action === 'play' && (command.deck === 'A' || command.deck === 'B')) return {
         requestId, ttlMs, action: 'dj_play', dj: { type: 'dj', action: 'play', deck: command.deck },
@@ -54,7 +57,7 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
     allowed: boolean;
     isAudioUnlocked: () => boolean;
     execute: (action: BrowserPerformAction, expiresAtMonotonic: number) => boolean;
-    dj?: { check(command: BrowserDjCommand): DjDenial | undefined; execute(command: BrowserDjCommand, requestId: string, expiresAt: number): boolean };
+    dj?: { check(command: BrowserDjCommand): DjDenial | undefined; execute(command: ApprovedBrowserDjCommand, requestId: string, expiresAt: number): boolean | Promise<boolean> };
     onAction?: (event: BrowserPerformActivity) => void;
     now?: () => number;
 }) {
@@ -135,13 +138,18 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
             else {
                 const reason = denied(delivery);
                 if (reason) { reject(delivery, reason); return; }
-                let executed = false;
+                let executed: boolean | Promise<boolean> = false;
                 try {
-                    executed = delivery.dj ? !!dj?.execute(delivery.dj, delivery.requestId, delivery.expiresAt)
+                    executed = delivery.dj ? dj?.execute({ ...delivery.dj, canSchedule: () => !closed && now() < delivery.expiresAt }, delivery.requestId, delivery.expiresAt) ?? false
                         : execute(delivery.action, delivery.expiresAt);
                 } catch { /* Keep a rejected outcome. */ }
-                if (executed) onAction?.({ requestId: delivery.requestId, action: delivery.action, status: 'executed' });
-                else reject(delivery, 'execution_failed');
+                const report = (scheduled: boolean) => {
+                    if (closed) return;
+                    if (scheduled) onAction?.({ requestId: delivery.requestId, action: delivery.action, status: 'executed' });
+                    else reject(delivery, 'execution_failed');
+                };
+                if (typeof executed === 'boolean') report(executed);
+                else void executed.then(report, () => report(false));
             }
         } else if (reply.commandAckResult != null) {
             // There is no local ack that could authorize the extra field in this response.

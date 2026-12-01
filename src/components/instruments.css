@@ -28,20 +28,20 @@
   border: 1px solid var(--instrument-edge);
   border-radius: 3px;
 }
-.instrument :is(button, label, div, section, nav, header)[class*="rounded-lg"],
-.instrument :is(button, label, div, section)[class*="rounded-xl"] { border-radius: 4px; }
-.instrument [class*="shadow-"], .instrument [class~="shadow"], .instrument [class~="shadow-md"] { box-shadow: none; }
-.instrument [class*="bg-[#"] { background-color: var(--instrument-face); }
-.instrument [class*="bg-black/"] { background-color: var(--instrument-well); }
-.instrument :is([class*="text-slate-4"], [class*="text-slate-5"], [class*="text-slate-6"]) { color: var(--instrument-muted); }
-.instrument :is([class*="text-cyan-"], [class*="text-fuchsia-"], [class*="text-violet-"]) { color: var(--instrument-text); }
-.instrument :is([class*="text-[8px]"], [class*="text-[9px]"], [class*="text-[10px]"]) { font-size: 11px; letter-spacing: .015em; }
-.instrument :is(button, label)[class*="bg-cyan-"],
-.instrument :is(button, label)[class*="bg-violet-"],
-.instrument :is(button, label)[class*="bg-fuchsia-"] { background-color: #505e53; color: #f2f3e6; border-color: #86947a; }
-.instrument :is(button, label)[class*="bg-rose-"] { background-color: #734f4b; color: #ffeadf; border-color: #b08176; }
-.instrument [class*="text-amber-"] { color: #e3c89c; }
-.instrument button[aria-pressed="true"] { border-color: #a3b688; }
+.instrument:not(.dj-console-pro) :is(button, label, div, section, nav, header)[class*="rounded-lg"],
+.instrument:not(.dj-console-pro) :is(button, label, div, section)[class*="rounded-xl"] { border-radius: 4px; }
+.instrument:not(.dj-console-pro) [class*="shadow-"], .instrument:not(.dj-console-pro) [class~="shadow"], .instrument:not(.dj-console-pro) [class~="shadow-md"] { box-shadow: none; }
+.instrument:not(.dj-console-pro) [class*="bg-[#"] { background-color: var(--instrument-face); }
+.instrument:not(.dj-console-pro) [class*="bg-black/"] { background-color: var(--instrument-well); }
+.instrument:not(.dj-console-pro) :is([class*="text-slate-4"], [class*="text-slate-5"], [class*="text-slate-6"]) { color: var(--instrument-muted); }
+.instrument:not(.dj-console-pro) :is([class*="text-cyan-"], [class*="text-fuchsia-"], [class*="text-violet-"]) { color: var(--instrument-text); }
+.instrument:not(.dj-console-pro) :is([class*="text-[8px]"], [class*="text-[9px]"], [class*="text-[10px]"]) { font-size: 11px; letter-spacing: .015em; }
+.instrument:not(.dj-console-pro) :is(button, label)[class*="bg-cyan-"],
+.instrument:not(.dj-console-pro) :is(button, label)[class*="bg-violet-"],
+.instrument:not(.dj-console-pro) :is(button, label)[class*="bg-fuchsia-"] { background-color: #505e53; color: #f2f3e6; border-color: #86947a; }
+.instrument:not(.dj-console-pro) :is(button, label)[class*="bg-rose-"] { background-color: #734f4b; color: #ffeadf; border-color: #b08176; }
+.instrument:not(.dj-console-pro) [class*="text-amber-"] { color: #e3c89c; }
+.instrument:not(.dj-console-pro) button[aria-pressed="true"] { border-color: #a3b688; }
 .instrument-heading, .dj-standalone-bar {
   display: flex; align-items: center; gap: 9px;
   min-height: 40px; padding: 6px 12px;

@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { renderDjPhaseFixtures, renderDjTransitionFixture } from './dj-phase-browser-fixture.mjs';
+import { observeViewActivity } from './test-studio-view-browser.mjs';
 
 const input = process.argv[2] ?? 'http://localhost:3000';
 assert.ok(input === input.trim() && /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{0,4})?\/?$/.test(input), 'DJ QA requires an exact HTTP loopback origin');
@@ -121,7 +122,16 @@ try {
                     tracking.target = event.target instanceof Element ? event.target.closest('button,summary,input')?.tagName ?? event.target.tagName : null;
                 }, { capture: true, signal: controller.signal });
                 return target;
-            })()`));
+            })()`)).catch(async error => {
+                const geometry = await run(`(() => {
+                    const el = ${element};
+                    if (!el) return { missing: true };
+                    const r = el.getBoundingClientRect();
+                    return { x:r.x, y:r.y, width:r.width, height:r.height, disabled:el.disabled,
+                        topElement:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.tagName };
+                })()`).catch(() => null);
+                throw new Error(description + ': ' + JSON.stringify(geometry), { cause: error });
+            });
             if (point.keyboard) {
                 await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
                 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -147,6 +157,7 @@ try {
 
         await send('Page.enable');
         await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
+        await send('Page.addScriptToEvaluateOnNewDocument', { source: '(' + observeViewActivity.toString() + ')()' });
         // Emulate the browser's device picker, not the audio graph. The actual
         // cue MediaStream is read as PCM below; no hardware is used by this test.
         await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
@@ -167,11 +178,133 @@ try {
                 return play.call(this);
             };
         })()` });
+        const idle = { contexts: 0, resumes: 0, bufferStarts: 0, mediaPlay: 0, mic: 0, workers: 0, neuralWorkers: 0 };
+        const verifiedChatLayouts = [];
+        const visible = selector => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible')`;
+        const composer = visible('[aria-label="Chat command input"]');
+        const conversation = visible('[aria-label="Studio conversation"]');
+        const openChat = visible('button[aria-label="Studio assistant"],button[aria-label="Toggle assistant"]');
+        const closeChat = visible('button[aria-label="Close assistant"]');
+        const setViewport = async (width, height, touch) => {
+            await send('Emulation.setTouchEmulationEnabled', { enabled: touch });
+            await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
+            await waitFor(width + 'x' + height + ' viewport', () => run(`innerWidth === ${width} && innerHeight === ${height}`));
+        };
+        const checkTouchTarget = async (selector, name) => {
+            let geometry;
+            const measure = () => run(`(async () => {
+                const el = ${selector};
+                if (!el) return null;
+                el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const r = el.getBoundingClientRect();
+                const hit = document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+                return { x:r.x, y:r.y, width:r.width, height:r.height, hit:el.contains(hit), topElement:hit?.tagName };
+            })()`);
+            await waitFor(name + ' 44×44 touch target', async () => {
+                geometry = await measure();
+                return geometry?.width >= 44 && geometry?.height >= 44 && geometry.hit;
+            }, 2500).catch(() => assert.fail(name + ' needs a reachable 44×44 touch target: ' + JSON.stringify(geometry)));
+        };
+        const sendCommand = async (text, label) => {
+            await click(composer, label + ' focus composer');
+            await send('Input.insertText', { text });
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        };
+        const checkChat = async (touch, label) => {
+            if (!await run(`Boolean(${conversation})`)) {
+                if (touch) await checkTouchTarget(openChat, label + ' Chat');
+                await click(openChat, label + ' open Chat');
+            }
+            await waitFor(label + ' visible transcript', () => run(`Boolean(${conversation})`));
+            const replyCount = () => run(`((${conversation}).innerText.match(/Mark a verified first beat/gi) || []).length`);
+            const before = await replyCount();
+            await sendCommand('/dj grids', label);
+            await waitFor(label + ' real DJ controller reply', async () => (await replyCount()) === before + 1);
+            assert.ok(await run(`(${conversation}).innerText.includes('/dj grids')`), label + ' retains the user command');
+            if (!touch) {
+                const preview = visible('section[aria-label="Listen First"]');
+                const crossfader = 'document.querySelector(\'.dj-mixer [aria-label="crossfader"]\').getAttribute("aria-valuenow")';
+                const position = await run(crossfader);
+                await sendCommand('crossfade to B over 4 bars', label);
+                await waitFor(label + ' reviewed transition with an explicit Perform action', () => run(`(/perform mix/i).test((${preview})?.innerText ?? '')`));
+                assert.equal(await run(crossfader), position, 'staging a crossfade leaves the master mix unchanged');
+                assert.deepEqual(await run('window.qaViewActivity'), idle, 'staging a crossfade is silent');
+                const discard = `[...(${preview}).querySelectorAll('button')].find(el => /discard/i.test(el.textContent))`;
+                await click(discard, label + ' discard staged mix');
+                await waitFor(label + ' discarded transition', () => run(`!Boolean(${preview})`));
+            }
+            if (touch) await checkTouchTarget(closeChat, label + ' Close chat');
+            await click(closeChat, label + ' close Chat');
+            await waitFor(label + ' closed Chat', () => run(`!Boolean(${conversation})`));
+            assert.deepEqual(await run('window.qaViewActivity'), idle, label + ' inspecting beat grids must stay silent');
+            verifiedChatLayouts.push(label);
+        };
+        const renderedPreviews = {};
+        const verifyLoadedDeckChat = async path => {
+            await setViewport(1440, 900, false);
+            if (!await run(`Boolean(${conversation})`)) await click(openChat, path + ' open chat for the loaded set');
+            await click(byText('Load demo decks'), path + ' load recordings');
+            await status('Extended on Deck A, Drama on Deck B');
+            const slider = visible('.dj-mixer [aria-label="crossfader"]');
+            const crossfaderBefore = await run(`(${slider}).getAttribute('aria-valuenow')`);
+            await sendCommand('listen first to an 8 bar bass swap from A to B', path);
+            const monitor = visible('section[aria-label="Listen First"]');
+            const audio = `(${monitor})?.querySelector('audio')`;
+            await waitFor(path + ' offline WAV loaded', () => run(`Boolean((${audio})?.readyState >= 1)`), 30000);
+            const measurement = await run(`(async () => {
+                const element = ${audio};
+                const bytes = await (await fetch(element.currentSrc)).arrayBuffer();
+                const wav = new DataView(bytes);
+                let peak = 0;
+                for (let i = 44; i + 1 < bytes.byteLength; i += 2) peak = Math.max(peak, Math.abs(wav.getInt16(i, true)) / 32768);
+                return { peak, paused: element.paused, seconds: element.duration, channels: wav.getUint16(22, true),
+                    format: new TextDecoder().decode(bytes.slice(0, 4)) };
+            })()`);
+            assert.equal(measurement.format, 'RIFF');
+            assert.equal(measurement.channels, 2);
+            assert.equal(measurement.paused, true);
+            assert.ok(measurement.peak > 0.005 && measurement.seconds > 6, path + ' must render audible music from the two recordings');
+            assert.equal(await run(`(${slider}).getAttribute('aria-valuenow')`), crossfaderBefore);
+            assert.equal(await peak(), 'Silent', path + ' monitor must leave the master silent');
+            renderedPreviews[path] = measurement;
+            await click(`[...(${monitor}).querySelectorAll('button')].find(el=>/discard/i.test(el.textContent))`, path + ' discard monitor');
+
+            const kill = visible('[aria-label="Channel B Low kill"]');
+            await sendCommand('sync deck B and cut low EQ', path);
+            await waitFor(path + ' EQ change reaches Deck B', () => run(`(${kill}).getAttribute('aria-pressed') === 'true'`));
+            await sendCommand('restore low EQ on deck B', path);
+            await waitFor(path + ' restore Deck B EQ', () => run(`(${kill}).getAttribute('aria-pressed') === 'false'`));
+            const deckA = visible('.dj-deck[data-deck="A"] .dj-record');
+            await sendCommand('play deck A', path);
+            await waitFor(path + ' chat starts the recorded deck', () => run(`getComputedStyle(${deckA}).animationPlayState === 'running'`));
+            await sendCommand('pause deck A', path);
+            await waitFor(path + ' chat pauses the recorded deck', () => run(`getComputedStyle(${deckA}).animationPlayState === 'paused'`));
+            await sendCommand('crossfade to B over 4 bars', path);
+            const perform = `[...(${monitor})?.querySelectorAll('button') ?? []].find(el => el.textContent.trim().toLowerCase() === 'perform mix')`;
+            await click(perform, path + ' confirm the four-bar mix');
+            await waitFor(path + ' approved mix changes crossfader and produces master signal', async () => {
+                const pos = Number(await run(`(${slider}).getAttribute('aria-valuenow')`));
+                return pos > Number(crossfaderBefore) + 0.03 && parseFloat(await peak()) > -65;
+            });
+            await sendCommand('/dj stop', path);
+            await waitFor(path + ' stopping decks silences the master', async () => (await peak()) === 'Silent');
+        };
         for (const path of ['/#studio=dj', '/dj']) {
+            // Fresh preferences on both entry points in this disposable browser profile.
+            await send('Storage.clearDataForOrigin', { origin: base.origin, storageTypes: 'local_storage' });
+            await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
             await send('Page.navigate', { url: new URL(path, base).href });
             await waitFor('visible DJ workspace ' + path, () => run("!!document.querySelector('.dj-decks')?.getClientRects().length"), 60000);
+            // The local Next.js development launcher covers the bottom-left Chat button on phones.
+            // Exclude this development-only overlay from production control hit testing.
+            await run(`document.head.appendChild(document.createElement('style')).textContent = 'nextjs-portal{display:none!important}'`);
+            await waitFor('desktop chat opens on first visit to ' + path, () => run(`Boolean(${conversation})`));
+            assert.deepEqual(await run('window.qaViewActivity'), idle, path + ' cold entry must not start audio, mic or workers');
+            await checkChat(false, path + ' 1440×900');
             for (const [width, height] of [[1440,900], [1280,720]]) {
-                await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+                await setViewport(width, height, false);
                 await waitFor('two symmetric decks and centered mix at ' + width, () => run(`(() => {
                     const [a, mix, b] = [...document.querySelector('.dj-decks').children].map(el => el.getBoundingClientRect());
                     return a.width > 200 && Math.abs(a.width-b.width) <= 1 && a.right <= mix.left && mix.right <= b.left
@@ -195,19 +328,34 @@ try {
                 })()`);
                 assert.ok(crossfaderReachable, 'Crossfader can be used without scrolling at ' + width);
             }
-            await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-            for (const name of ['Master mix', 'Deck B', 'Deck A']) {
-                const trigger = `[...document.querySelectorAll('.dj-surface-switch button')].find(b=>b.textContent.trim()===${JSON.stringify(name)})`;
-                await click(trigger, 'select mobile ' + name);
-                await waitFor('visible phone panel '+name, () => run(`(() => {
-                    const button = ${trigger}, rect = button.getBoundingClientRect();
-                    const visible = [...document.querySelector('.dj-decks').children].filter(el => el.getClientRects().length);
-                    return rect.width >= 44 && rect.height >= 44 && visible.length === 1
-                        && document.getElementById(button.getAttribute('aria-controls')) === visible[0];
-                })()`));
+            for (const [width, height] of [[768, 1024], [390, 844], [844, 390]]) {
+                await setViewport(width, height, true);
+                const label = path + ' ' + width + '×' + height;
+                await checkChat(true, label);
+                for (const [name, target] of [
+                    ['Master mix', '.dj-mixer [aria-label="crossfader"]'],
+                    ['Deck B', '.dj-deck[data-deck="B"] .dj-platter'],
+                    ['Deck A', '.dj-deck[data-deck="A"] .dj-platter'],
+                ]) {
+                    const trigger = `[...document.querySelectorAll('.dj-surface-switch button')].find(b=>b.textContent.trim()===${JSON.stringify(name)} && b.getClientRects().length)`;
+                    if (await run(`Boolean(${trigger})`)) {
+                        await checkTouchTarget(trigger, label + ' ' + name + ' switch');
+                        await click(trigger, label + ' select ' + name);
+                        await waitFor(label + ' selected ' + name, () => run(`(() => {
+                            const button = ${trigger};
+                            const panels = [...document.querySelector('.dj-decks').children].filter(el => el.getClientRects().length);
+                            return panels.length === 1 && document.getElementById(button.getAttribute('aria-controls')) === panels[0];
+                        })()`));
+                    }
+                    await checkTouchTarget(visible(target), label + ' ' + name);
+                }
             }
+            await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+            await verifyLoadedDeckChat(path);
             await send('Emulation.clearDeviceMetricsOverride');
         }
+        console.log('Chromium DJ chat and touch targets verified:', verifiedChatLayouts.join(', '));
+        console.log('Listen First and real deck controls verified:', JSON.stringify(renderedPreviews));
         const navigation = await send('Page.navigate', { url: new URL('/dj', base).href });
         assert.equal(navigation.errorText, undefined, 'Chromium navigation failed');
         await waitFor('DJ sources', async () => {
@@ -234,7 +382,10 @@ try {
         await click(byText('Choose headphones'), 'open separate output using emulated device picker');
         await waitFor('cue stream routed', () => run('!!window.qaCueStream'));
         const cueScope = 'document.querySelector(\'[aria-label="DJ headphone cue"]\')';
-        await waitFor('cue output enabled', () => run(`!!${byText('Test cue')}`));
+        await waitFor('cue output enabled', () => run(`!!${byText('Test cue')}`)).catch(async error => {
+            const notices = await run(`[...(${cueScope}).querySelectorAll('[role=status], button')].map(el=>el.textContent.trim()).join(' | ')`);
+            throw new Error('Cue output state: ' + notices, { cause: error });
+        });
         assert.equal(await run(`${byText('Cue B')}.disabled`), true, 'real deck cue is disabled until listening verification');
         await click(byText('Start recording'), 'record file master');
         await waitFor('recorder ready', () => run(`!!${byText('Stop recording')}`));
@@ -721,6 +872,7 @@ try {
         ]) actual.forEach((value, i) => tolerance(value, expected[i]));
         assert.equal(providerAttempts, 0, 'The DJ audio scenario must not request model routes.');
         const report = {
+            verifiedChatLayouts,
             ok: true, route: '/dj', waveformCount: 2, measuredDeckAPeakDbfs: signal, measuredDeckBPeakDbfs: signalB,
             thirdPartyRequestsBlocked: true, capturedFrames: cueSheet.frames, measuredPhase,
             recordedPhrase: {

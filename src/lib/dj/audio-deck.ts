@@ -1,3 +1,9 @@
+import type { DjScratchControllerHandle } from './turntableScratchEngine';
+
+const MAX_JOG_BEND = 0.08;
+const MAX_FALLBACK_VELOCITY = 4.0;
+const SCRATCH_FACTORY_KEY = '__aetherCreateDjScratchController';
+
 export type DeckLoop = {
     enabled: boolean;
     startSec: number;
@@ -8,16 +14,70 @@ function clamp(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
 }
 
+function createFallbackScratchHandle(): DjScratchControllerHandle {
+    let buffer: AudioBuffer | null = null;
+    let scratching = false;
+    let positionSec = 0;
+    let velocity = 0;
+    return {
+        setDestination() {},
+        setBuffer(next) {
+            buffer = next;
+            positionSec = 0;
+            velocity = 0;
+        },
+        isScratching() {
+            return scratching;
+        },
+        getPositionSec() {
+            return buffer ? clamp(positionSec, 0, buffer.duration) : 0;
+        },
+        beginScratch(initialPositionSec) {
+            scratching = true;
+            velocity = 0;
+            positionSec = buffer ? clamp(initialPositionSec, 0, buffer.duration) : 0;
+        },
+        scrubByDeltaSeconds(deltaSec, dtSec) {
+            if (!scratching) return positionSec;
+            const duration = buffer?.duration ?? 0;
+            velocity = clamp(deltaSec / Math.max(0.004, dtSec), -MAX_FALLBACK_VELOCITY, MAX_FALLBACK_VELOCITY);
+            positionSec = clamp(positionSec + deltaSec, 0, duration);
+            return positionSec;
+        },
+        endScratch() {
+            scratching = false;
+            const finalPos = clamp(positionSec + velocity * 0.004, 0, buffer?.duration ?? 0);
+            positionSec = finalPos;
+            velocity = 0;
+            return finalPos;
+        },
+        triggerSpinback(startPosSec, onComplete) {
+            const duration = buffer?.duration ?? 0;
+            positionSec = clamp(startPosSec - 1.1, 0, duration);
+            scratching = false;
+            velocity = 0;
+            onComplete(positionSec);
+        },
+        cancelSpinback() {},
+        dispose() {
+            scratching = false;
+        },
+    };
+}
+
 export class AudioDeck {
     private readonly ctx: AudioContext;
     private destination: AudioNode;
     private buffer: AudioBuffer | null = null;
     private source: AudioBufferSourceNode | null = null;
     private pendingSeek: { source: AudioBufferSourceNode; when: number; offset: number } | null = null;
+    private scratchController: DjScratchControllerHandle | null = null;
+    private resumeAfterScratch = false;
 
     private startTimeSec = 0;
     private offsetSec = 0;
     private rate = 1;
+    private jogBend = 0;
     private detuneCents = 0;
     private loop: DeckLoop = { enabled: false, startSec: 0, endSec: 0 };
 
@@ -26,14 +86,36 @@ export class AudioDeck {
         this.destination = destination;
     }
 
+    attachScratchController(controller: DjScratchControllerHandle) {
+        this.scratchController?.dispose();
+        this.scratchController = controller;
+        if (this.buffer) controller.setBuffer(this.buffer);
+    }
+
+    private ensureScratchController(): DjScratchControllerHandle {
+        if (!this.scratchController) {
+            const factory = (globalThis as Record<string, unknown>)[SCRATCH_FACTORY_KEY] as
+                | ((ctx: AudioContext, destination: AudioNode) => DjScratchControllerHandle)
+                | undefined;
+            this.scratchController = factory
+                ? factory(this.ctx, this.destination)
+                : createFallbackScratchHandle();
+            if (this.buffer) this.scratchController.setBuffer(this.buffer);
+        }
+        return this.scratchController;
+    }
+
     setDestination(destination: AudioNode) {
         this.destination = destination;
+        this.scratchController?.setDestination(destination);
     }
 
     load(buffer: AudioBuffer | null) {
         this.stop();
         this.buffer = buffer;
         this.offsetSec = 0;
+        this.jogBend = 0;
+        this.scratchController?.setBuffer(buffer);
         this.loop = {
             enabled: false,
             startSec: 0,
@@ -47,15 +129,31 @@ export class AudioDeck {
 
     isPlaying() {
         this.promoteScheduledSeek();
-        return Boolean(this.source || this.pendingSeek);
+        return Boolean(this.source || this.pendingSeek || (this.scratchController?.isScratching() && this.resumeAfterScratch));
+    }
+
+    isScratching() {
+        return Boolean(this.scratchController?.isScratching());
+    }
+
+    getBuffer() {
+        return this.buffer;
     }
 
     getDurationSec() {
         return this.buffer?.duration ?? 0;
     }
 
+    private getSourceRate() {
+        return clamp(this.rate * (1 + this.jogBend), 0.25, 4);
+    }
+
+    getJogBend() {
+        return this.jogBend;
+    }
+
     getEffectivePlaybackRate() {
-        return this.rate * 2 ** (this.detuneCents / 1200);
+        return this.getSourceRate() * 2 ** (this.detuneCents / 1200);
     }
 
     getRateMultiplierFromPitch() {
@@ -79,6 +177,10 @@ export class AudioDeck {
     private positionAt(now: number) {
         const buf = this.buffer;
         if (!buf) return 0;
+
+        if (this.scratchController?.isScratching()) {
+            return this.scratchController.getPositionSec();
+        }
 
         if (!this.source) {
             return clamp(this.offsetSec, 0, buf.duration);
@@ -147,10 +249,77 @@ export class AudioDeck {
             const pos = this.positionAt(now);
             this.offsetSec = pos;
             this.startTimeSec = now;
-            this.source.playbackRate.setValueAtTime(next, now);
+            this.source.playbackRate.setValueAtTime(clamp(next * (1 + this.jogBend), 0.25, 4), now);
         }
 
         this.rate = next;
+    }
+
+    /** Temporary CDJ outer-rim pitch bend (-0.08 .. +0.08) without stopping playback. */
+    setJogBend(bendRatio: number) {
+        const next = clamp(bendRatio, -MAX_JOG_BEND, MAX_JOG_BEND);
+        if (Math.abs(next - this.jogBend) < 0.0001) return;
+        this.cancelScheduledSeek();
+
+        if (this.source) {
+            const now = this.ctx.currentTime;
+            this.offsetSec = this.positionAt(now);
+            this.startTimeSec = now;
+            this.source.playbackRate.setValueAtTime(clamp(this.rate * (1 + next), 0.25, 4), now);
+        }
+        this.jogBend = next;
+    }
+
+    /** Touching the vinyl platter face holds playback and switches to bidirectional scratch. */
+    beginScratch() {
+        if (!this.buffer || this.scratchController?.isScratching()) return;
+        this.cancelScheduledSeek();
+        const pos = this.getCurrentTimeSec();
+        const wasPlaying = Boolean(this.source);
+        this.stopSource();
+        this.offsetSec = pos;
+        this.resumeAfterScratch = wasPlaying;
+        this.ensureScratchController().beginScratch(pos);
+    }
+
+    /** Scrub vinyl forward (+) or backward (-) by deltaSec over dtSec. */
+    scrubScratch(deltaSec: number, dtSec: number) {
+        if (!this.buffer) return 0;
+        if (!this.scratchController?.isScratching()) {
+            this.beginScratch();
+        }
+        const nextPos = this.ensureScratchController().scrubByDeltaSeconds(deltaSec, dtSec);
+        this.offsetSec = nextPos;
+        return nextPos;
+    }
+
+    /** Release the vinyl platter and smoothly resume forward motor playback if previously playing. */
+    endScratch() {
+        if (!this.scratchController?.isScratching()) return this.getCurrentTimeSec();
+        const landed = this.scratchController.endScratch();
+        this.offsetSec = landed;
+        const shouldResume = this.resumeAfterScratch;
+        this.resumeAfterScratch = false;
+        if (shouldResume && this.buffer && landed < this.buffer.duration - 0.005) {
+            this.play();
+        }
+        return landed;
+    }
+
+    /** Rapid counter-clockwise backspin gesture with smooth friction decay. */
+    spinback(onLanded?: (positionSec: number) => void) {
+        if (!this.buffer) return;
+        const startPos = this.getCurrentTimeSec();
+        const wasPlaying = Boolean(this.source);
+        this.stopSource();
+        this.resumeAfterScratch = false;
+        this.ensureScratchController().triggerSpinback(startPos, (landed) => {
+            this.offsetSec = landed;
+            if (wasPlaying && landed < (this.buffer?.duration ?? 0) - 0.01) {
+                this.play();
+            }
+            onLanded?.(landed);
+        });
     }
 
     setDetuneCents(cents: number) {
@@ -221,7 +390,7 @@ export class AudioDeck {
 
         const source = this.ctx.createBufferSource();
         source.buffer = buf;
-        source.playbackRate.value = this.rate;
+        source.playbackRate.value = this.getSourceRate();
         source.detune.value = this.detuneCents;
         source.loop = this.loop.enabled;
         if (this.loop.enabled) {
@@ -247,14 +416,31 @@ export class AudioDeck {
     }
 
     pause() {
+        if (this.scratchController?.isScratching()) {
+            this.resumeAfterScratch = false;
+            this.offsetSec = this.scratchController.endScratch();
+            return;
+        }
         if (!this.isPlaying()) return;
         this.offsetSec = this.getCurrentTimeSec();
         this.stopSource();
     }
 
     stop() {
+        if (this.scratchController?.isScratching()) {
+            this.resumeAfterScratch = false;
+            this.scratchController.endScratch();
+        }
+        this.scratchController?.cancelSpinback();
         this.stopSource();
         this.offsetSec = 0;
+        this.jogBend = 0;
+    }
+
+    dispose() {
+        this.stop();
+        this.scratchController?.dispose();
+        this.scratchController = null;
     }
 
     private releaseSource(node: AudioBufferSourceNode) {

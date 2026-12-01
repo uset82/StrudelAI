@@ -16,6 +16,12 @@ export function observeViewActivity() {
         },
     });
     const NativeAudio = window.AudioContext;
+    window.qaStudioToneStarts = 0;
+    const toneStart = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+        if (this.context instanceof NativeAudio) window.qaStudioToneStarts++;
+        return toneStart.apply(this, args);
+    };
     window.AudioContext = observeConstructor(NativeAudio, () => {
         calls.contexts++;
         window.qaFirstContext ??= location.hash;
@@ -59,7 +65,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         await waitFor(() => evaluate(`(${selected}) === ${JSON.stringify(labels[view])} && location.hash === ${JSON.stringify(hash)}`), 'selected ' + view + ' at ' + hash);
         assert.equal(await evaluate('location.origin + location.pathname + location.search'), app.origin + app.pathname + app.search);
     };
-    const chat = `Array.from(document.querySelectorAll('input[aria-label="Chat command input"]')).find(el => el.getClientRects().length)`;
+    const chat = `Array.from(document.querySelectorAll('[aria-label="Chat command input"]')).find(el => el.getClientRects().length)`;
     const enter = async text => {
         await click(chat);
         await send('Input.insertText', { text });
@@ -89,6 +95,83 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const button = name => `Array.from(document.querySelectorAll('button')).find(el => el.getAttribute('aria-label') === ${JSON.stringify(name)} && el.getClientRects().length)`;
     const hint = () => evaluate('document.querySelector(".wb-hint")?.textContent.trim()');
     const idle = { contexts:0, resumes:0, bufferStarts:0, mediaPlay:0, mic:0, workers:0, neuralWorkers:0 };
+    const intro = 'document.querySelector(\'[data-testid="studio-presentation"]\')';
+    const readyAt = async (url, condition, description) => {
+        await send('Page.navigate', { url });
+        await waitFor(() => evaluate(`location.href === ${JSON.stringify(url)} && (${condition})`), description, 60000);
+    };
+    const checkFirstVisit = async () => {
+        const root = new URL('/', app).href;
+        const firstPattern = 'document.querySelector(\'textarea[aria-label="First pattern"]\')';
+        const action = name => `[...document.querySelectorAll('button')].find(el => {
+            if (!el.getClientRects().length) return false;
+            const copy = el.cloneNode(true);
+            copy.querySelectorAll('[aria-hidden=true]').forEach(child => child.remove());
+            return (el.getAttribute('aria-label') || copy.textContent.trim()) === ${JSON.stringify(name)};
+        })`;
+        const active = view => `(${selected}) === ${JSON.stringify(labels[view])} && !${intro}`;
+        const write = async (locator, source) => {
+            await evaluate(`(${locator}).focus(); (${locator}).select()`);
+            await send('Input.insertText', { text: source });
+            await waitFor(() => evaluate(`(${locator}).value === ${JSON.stringify(source)}`), 'editable source received keyboard input');
+        };
+        const navigate = view => click(`${buttons}.find(el => el.textContent.trim() === ${JSON.stringify(labels[view])})`);
+        // Preserve intentional indentation, blank lines, and the final newline when switching and restoring drafts.
+        const workspace = 'note("e2*4")\n    .s("triangle")\n\n    .gain(0.12)\n';
+        const demo = 'note("a3*4").s("sine").gain(0.15)';
+        const edit = 'note("c4 e4 g4")\n  .s("sine").gain(0.16)\n';
+        await viewport(1440, 900);
+        for (const param of ['room', 'roomId']) {
+            // Each deep-link case and the bare-root case must represent an actual first visit.
+            await send('Storage.clearDataForOrigin', { origin: app.origin, storageTypes: 'local_storage' });
+            const url = new URL(root);
+            url.searchParams.set(param, 'qa-direct-' + param);
+            await readyAt(url.href, active('arrange'), 'first-visit ' + param + ' link opens the studio directly');
+            assert.deepEqual(await evaluate('window.qaViewActivity'), idle);
+        }
+        await send('Storage.clearDataForOrigin', { origin: app.origin, storageTypes: 'local_storage' });
+        await readyAt(root, `Boolean(${intro} && ${firstPattern}?.value.trim())`, 'first bare visit presents an editable pattern');
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'the introduction opens silently');
+        await click(action('Open Studio'));
+        await waitFor(() => evaluate(active('arrange')), 'Open Studio opens the Playlist');
+        await navigate('code');
+        await expectCodeEditor();
+        await write(editor, workspace);
+        await navigate('hub');
+        await click(action('About StrudelAI'));
+        await waitFor(() => evaluate(`Boolean(${intro} && ${firstPattern})`), 'Hub can reopen the presentation');
+        await write(firstPattern, demo);
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'editing a demo leaves Web Audio idle');
+        await click(action('Play pattern'));
+        await waitFor(() => evaluate('window.qaViewActivity.contexts > 0 && window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > 0'),
+            'an explicit Play gesture starts demo audio', 30000).catch(async error => {
+            const state = await evaluate(`({ activity:window.qaViewActivity, tones:window.qaStudioToneStarts,
+                status:document.querySelector('.wb-demo-controls')?.textContent, error:document.querySelector('.wb-demo [role=alert]')?.textContent })`);
+            throw new Error(error.message + ' ' + JSON.stringify(state), { cause:error });
+        });
+        await write(firstPattern, edit);
+        await click(action('Run changes'));
+        await click(action('Stop pattern'));
+        await click(action('Open in Code'));
+        await waitFor(() => evaluate(active('code')), 'demo opens in the Code workspace');
+        const readDrafts = async () => {
+            for (const [label, source] of [['Workspace draft', workspace], ['Demo draft', edit]]) {
+                await click(action(label));
+                await waitFor(() => evaluate(`(${editor}).value === ${JSON.stringify(source)}`), label + ' preserves the musician’s exact source');
+            }
+        };
+        await readDrafts();
+        await readyAt(root, active('arrange'), 'return visit opens Arrangement');
+        await navigate('code');
+        await readDrafts();
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'reopening saved drafts never starts audio');
+        await readyAt(root + '?room=qa-other-drafts#studio=code', active('code'), 'a different room opens in Code');
+        await expectCodeEditor();
+        assert.ok(await evaluate(`![${JSON.stringify(workspace)}, ${JSON.stringify(edit)}].includes((${editor}).value)`),
+            'private drafts do not enter a different room');
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle);
+        console.log('Chromium presentation: cold room links, first visit, editable demo playback, two persistent drafts and silent return.');
+    };
     const assertEditorOwnsKeys = async locator => {
         const swallowed = await evaluate(`(() => {
             const target = (${locator});
@@ -128,7 +211,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await changeFragment('');
     await expectView('arrange', '');
     assert.equal(await evaluate(`Array.from(document.querySelectorAll('[data-clip-id]')).some(clip => clip.getClientRects().length)`), true,
-        'The bare Studio URL opens a populated Playlist.');
+        'A direct studio room link without a workspace opens a populated Playlist.');
 
     const checkDesktopHeader = async (width, height) => {
         await viewport(width, height);
@@ -202,6 +285,22 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const divider = 'document.querySelector(".wb-chat-divider")';
     const composerInChat = 'document.querySelector(".wb-assistant")?.contains(' + chat + ')';
     assert.equal(await evaluate(composerInChat), true, 'Code opens with its composer inside the transcript panel');
+    // Exercise the real keyboard binding without requesting a physical microphone.
+    await evaluate(`window.qaDictation = { starts:0, stops:0, original:Object.getOwnPropertyDescriptor(window,'SpeechRecognition') };
+        Object.defineProperty(window, 'SpeechRecognition', { configurable:true, value:class {
+            start() { window.qaDictation.starts++; this.onresult?.({results:[[{ transcript:'play a walking bass' }]]}); }
+            stop() { window.qaDictation.stops++; this.onend?.(); }
+            abort() { this.onend?.(); }
+        }}); void 0`);
+    await evaluate(button('Start voice input') + '.focus()');
+    await key(' ','Space',32);
+    assert.deepEqual(await evaluate('[window.qaDictation.starts,window.qaDictation.stops]'), [1,1], 'Space press and release controls dictation');
+    assert.equal(await evaluate(chat + '.value'), 'play a walking bass', 'The dictated prompt remains editable');
+    assert.equal(await evaluate('document.querySelector("header[data-studio-transport-armed]").dataset.studioTransportArmed'), 'false', 'Dictation never starts transport');
+    assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'Keyboard dictation does not unlock audio');
+    await evaluate('if(window.qaDictation.original) Object.defineProperty(window,"SpeechRecognition",window.qaDictation.original); else delete window.SpeechRecognition; void 0;');
+    await evaluate(chat + '.focus();' + chat + '.select()');
+    await key('Backspace','Backspace',8);
     const originalWidth = await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width');
     await evaluate(divider + '.focus()');
     await key('ArrowLeft','ArrowLeft',37);
@@ -266,8 +365,10 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             assert.equal(await evaluate(chat + '.value'), 'l ', 'Opening chat retains unsent text');
             assert.ok(await evaluate(`(${dialog}).contains(${chat}) && (${dialog}).querySelector('[aria-label="Start voice input"]').getClientRects().length`));
         }
-        const within = await evaluate(`(() => {const b = ${dialog}.getBoundingClientRect(); return b.left >= -1 && b.right <= 391 && b.top >= -1 && b.bottom <= 845;})()`);
-        assert.ok(within, dialogName + ' fits the phone');
+        await waitFor(() => evaluate(`(() => {
+            const b = ${dialog}.getBoundingClientRect();
+            return b.left >= -1 && b.right <= 391 && b.top >= -1 && b.bottom <= 845;
+        })()`), dialogName + ' fits the phone after opening');
         const undersized = await evaluate(`(() => {
             const drawer = ${dialog};
             for (const detail of drawer.querySelectorAll('details')) detail.open = true;
@@ -324,6 +425,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await click(rain);
     await waitFor(() => evaluate('window.qaViewActivity.bufferStarts > 0'), 'owner gesture starts real-time Voice ambience');
     await click(rain);
+    await checkFirstVisit();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

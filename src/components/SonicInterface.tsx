@@ -28,14 +28,14 @@ import { listStudioSsnnPresets } from '@/lib/studio/ssnnPlan';
 import { VoiceSynthesizer } from './VoiceSynthesizer';
 import { VoicePresetDraftPanel } from './VoicePresetDraftPanel';
 import { listStudioVoicePresets } from '@/lib/studio/voicePlan';
-import { StrudelLogo } from './StrudelLogo';
+import { GROOVE_ICON, GrooveMark, StudioChatDock, toStudioChatMessage, useStudioDjChat } from './StudioChatDock';
 import { ProjectBrowser, StudioHub } from './MainFrontUI';
 import { FlHintBar } from '@/components/fl-primitives/FlHintBar';
 import { StudioChannelRack, StudioLiveMixer } from './StudioChannelRack';
 import { createArrangementFromSession, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
 import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
 import './workstation.css';
-import { evalStrudelCode, buildArrangementCode, buildStrudelCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
+import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
 import { ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
 
@@ -89,47 +89,6 @@ const VIEW_MODE_META: Record<ViewMode, {
     },
 };
 
-type ChatMessage = {
-    role: 'user' | 'assistant' | 'system' | 'error';
-    label: string;
-    body: string;
-};
-
-function toChatMessage(raw: string): ChatMessage | null {
-    const text = raw.trim();
-    if (!text) return null;
-
-    if (text.startsWith('You:')) {
-        return { role: 'user', label: 'You', body: text.replace(/^You:\s*/, '') };
-    }
-
-    if (text.startsWith('AI Thought:')) {
-        return { role: 'assistant', label: 'StrudelAI', body: text.replace(/^AI Thought:\s*/, '') };
-    }
-
-    if (text.startsWith('AI:') || text.startsWith('Aether:')) {
-        return { role: 'assistant', label: 'StrudelAI', body: text.replace(/^(AI|Aether):\s*/, '') };
-    }
-
-    if (/^(Error:|Syntax error:|Error persists:)/.test(text)) {
-        return { role: 'error', label: 'Error', body: text.replace(/^(Error:|Syntax error:|Error persists:)\s*/, '') };
-    }
-
-    if (text.startsWith('Fixed code:')) {
-        return { role: 'assistant', label: 'Correction', body: text.replace(/^Fixed code:\s*/, '') };
-    }
-
-    if (text.startsWith('System:')) {
-        const body = text.replace(/^System:\s*/, '');
-        if (/^(Reconnecting|Connected|Disconnected|WebSocket unavailable|Engine applied)/.test(body)) {
-            return null;
-        }
-        return { role: 'system', label: 'Status', body };
-    }
-
-    return { role: 'system', label: 'Status', body: text };
-}
-
 type BrowserRecognitionEvent = {
     results: Array<Array<{ transcript: string }>>;
 };
@@ -167,6 +126,79 @@ type UndoEntry =
 type TransportMode = 'PAT' | 'SONG';
 type CodeTab = 'source' | 'rack' | 'spectrum';
 
+function readLocal(key: string) {
+    try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeLocal(key: string, value: string | null) {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }
+    catch { /* Drafts are still held in memory when browser storage is unavailable. */ }
+}
+
+function StudioPresentation({ initialSource, onEnter, unlock }: {
+    initialSource: string; onEnter: (source?: string) => void; unlock: () => Promise<boolean>;
+}) {
+    const [source, setSource] = useState(initialSource);
+    const [status, setStatus] = useState<'idle' | 'starting' | 'playing'>('idle');
+    const [error, setError] = useState('');
+    const generation = useRef(0);
+    const hasLayer = useRef(false);
+    const release = useCallback(() => {
+        generation.current++;
+        if (!hasLayer.current) return;
+        hasLayer.current = false;
+        void updateAudioLayer('presentation', 'silence').catch(() => {});
+    }, []);
+    useEffect(() => release, [release]);
+    const play = async () => {
+        const id = ++generation.current;
+        setStatus('starting');
+        setError('');
+        try {
+            if (!await unlock()) throw new Error('Audio could not start. Check your output device and press Play again.');
+            if (id !== generation.current) return;
+            hasLayer.current = true;
+            await updateAudioLayer('presentation', source);
+            if (id === generation.current) setStatus('playing');
+        } catch (problem) {
+            if (id !== generation.current) return;
+            release();
+            setStatus('idle');
+            setError(problem instanceof Error ? problem.message : 'Check the pattern and try again.');
+        }
+    };
+    return <main className="wb-intro" data-testid="studio-presentation">
+        <link rel="icon" href={GROOVE_ICON}/>
+        <header><span className="wb-intro-brand"><GrooveMark size={29}/> StrudelAI</span>
+            <button type="button" onClick={() => onEnter()}>Open Studio <span aria-hidden="true">↗</span></button></header>
+        <div className="wb-intro-stage">
+            <div className="wb-intro-copy">
+                <h1>Strudel<span>AI</span></h1>
+                <p>Make music with code.</p>
+                <section className="wb-demo" aria-label="Pattern workspace">
+                    <label htmlFor="first-pattern"><Code size={16}/> First pattern</label>
+                    <textarea id="first-pattern" aria-label="First pattern" aria-describedby="first-pattern-tip" value={source} onChange={e => setSource(e.target.value)}
+                        autoCapitalize="off" autoCorrect="off" spellCheck={false} onKeyDown={e => {
+                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && source.trim()) { e.preventDefault(); void play(); }
+                        }}/>
+                    <small id="first-pattern-tip">Try <code>bd*4</code> for four kicks, then run the pattern.</small>
+                    <div className="wb-demo-controls">
+                        <button className="wb-demo-play" type="button" disabled={status === 'starting' || !source.trim()}
+                            aria-label={status === 'playing' ? 'Run changes' : 'Play pattern'} onClick={() => void play()}>
+                            <Play size={15} fill="currentColor"/>{status === 'playing' ? 'Run changes' : status === 'starting' ? 'Starting…' : 'Play pattern'}
+                        </button>
+                        <button type="button" aria-label="Stop pattern" disabled={status === 'idle'} onClick={() => { release(); setStatus('idle'); }}><Square size={13}/> Stop</button>
+                        <button type="button" className="wb-demo-code" onClick={() => onEnter(source)}>Open in Code <span aria-hidden="true">↗</span></button>
+                    </div>
+                    {error && <p role="alert">{error}</p>}
+                </section>
+            </div>
+            <div className="wb-record-sleeve" aria-hidden="true"><div className="wb-record" data-playing={status === 'playing'}>
+                <div className="wb-record-label"><GrooveMark size={76}/><i/></div>
+            </div></div>
+        </div>
+    </main>;
+}
+
 const STARTER_SOURCE = `stack(
   // 1. Drums
   stack(
@@ -180,6 +212,45 @@ const STARTER_SOURCE = `stack(
     .lpf(750)
     .gain(0.35)
 )`;
+
+// The full-mix editor formats generated stacks on mount. A saved take retains the
+// author's spacing until they explicitly choose Format source.
+function DraftCodeView(props: React.ComponentProps<typeof StrudelCodeView> & { saved: boolean; code: string }) {
+    const { code, saved, onRun, onCodeChange } = props;
+    const [literal, setLiteral] = useState(() => saved && formatStrudelDisplayCode(code) !== code);
+    const [error, setError] = useState('');
+    const [live, setLive] = useState(false);
+    const pendingRun = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const cancelRun = () => { if (pendingRun.current) clearTimeout(pendingRun.current); };
+    useEffect(() => () => { if (pendingRun.current) clearTimeout(pendingRun.current); }, []);
+    const run = async (source = code) => {
+        cancelRun();
+        try { await onRun?.(source); setError(''); }
+        catch (problem) { setError(problem instanceof Error ? problem.message : 'Unable to run this pattern.'); }
+    };
+    const change = (source: string) => {
+        onCodeChange?.(source);
+        cancelRun();
+        if (live) pendingRun.current = setTimeout(() => void run(source), 800);
+    };
+    if (!literal) return <StrudelCodeView {...props}/>;
+    return <div className="wb-literal-source">
+        <div><strong>Full mix</strong><label><input type="checkbox" checked={live} onChange={e => { cancelRun(); setLive(e.target.checked); }}/> Live typing</label>
+            <button type="button" onClick={() => void run()}>Run mix</button>
+            <button type="button" onClick={() => { cancelRun(); onCodeChange?.(formatStrudelDisplayCode(code)); setLiteral(false); }}>Format source</button>
+            <button type="button" onClick={async () => {
+                try { change(await navigator.clipboard.readText()); } catch { setError('Use Paste inside the editor.'); }
+            }}>Paste</button>
+            <button type="button" aria-label="Copy code" onClick={() => { void navigator.clipboard.writeText(code).catch(() => setError('Select the source and use Copy.')); }}>Copy</button></div>
+        {error && <p role="alert">{error}</p>}
+        <div className="studio-scrollbar"><div className="wb-literal-buffer">
+            <pre aria-hidden="true">{code.split(/(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b\w+(?=\())/g).map((token, i) =>
+                i % 2 ? <span key={i} data-token={token.startsWith('//') ? 'comment' : /^["']/.test(token) ? 'string' : /^\d/.test(token) ? 'number' : 'function'}>{token}</span> : token)}{'\n'}</pre>
+            <textarea id="strudel-code-editor" aria-label="Strudel code editor" value={code} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
+                onChange={e => change(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void run(); } }}/>
+        </div></div>
+    </div>;
+}
 
 function TempoField({ value, playlist, onCommit }: { value: number; playlist: boolean; onCommit: (value: number) => void }) {
     const [entry, setEntry] = useState<string | null>(null);
@@ -196,9 +267,25 @@ function TempoField({ value, playlist, onCommit }: { value: number; playlist: bo
 }
 
 export default function SonicInterface() {
+    const [presentation, setPresentation] = useState(() => {
+        const url = new URL(location.href);
+        return url.pathname === '/' && !url.hash && !url.searchParams.has('room') && !url.searchParams.has('roomId') && !readLocal('strudelai:visited');
+    });
+    const [draftKey] = useState(() => {
+        const params = new URLSearchParams(location.search);
+        const room = (params.get('room') || params.get('roomId') || readLocal('sonic_room') || 'default').trim();
+        return 'strudelai:source:v1:' + encodeURIComponent(room || 'default') + ':';
+    });
+    const [drafts, setDrafts] = useState(() => ({ workspace: readLocal(draftKey + 'workspace'), demo: readLocal(draftKey + 'demo') }));
+    const [activeDraft, setActiveDraft] = useState<'workspace' | 'demo'>(() => readLocal(draftKey + 'active') === 'demo' && drafts.demo !== null ? 'demo' : 'workspace');
+    const editorDraft = drafts[activeDraft];
+    const setEditorDraft = (source: string | null) => {
+        setDrafts(prev => ({ ...prev, [activeDraft]: source }));
+        writeLocal(draftKey + activeDraft, source);
+    };
+    useEffect(() => { writeLocal('strudelai:visited', '1'); }, []);
     const [viewMode, displayView] = useState<ViewMode>(() => studioViewMode(viewFromFragment(window.location.hash) ?? 'arrange'));
     const [codeTab, setCodeTab] = useState<CodeTab>('source');
-    const [editorDraft, setEditorDraft] = useState<string | null>(null);
     const [sourceRevision, setSourceRevision] = useState(0);
     const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
     const editorRequest = useRef(0);
@@ -253,19 +340,20 @@ export default function SonicInterface() {
     const mixerDock = mixerPreference ?? (viewMode !== 'simple' || codeTab !== 'source');
     const [instrumentMixer, setInstrumentMixer] = useState(false);
     const [narrow, setNarrow] = useState(() => window.innerWidth < 1100);
+    const [wide, setWide] = useState(() => window.innerWidth >= 1200);
     const [mobile, setMobile] = useState(() => window.innerWidth < 768);
     const [assistantDock, setAssistantDock] = useState<boolean | null>(() => {
-        const stored = window.localStorage.getItem('aether:rightPanelCollapsed');
+        const stored = readLocal('aether:rightPanelCollapsed');
         return stored === null ? null : stored === '0';
     });
     const [chatWidth, setChatWidth] = useState(() => {
-        const stored = Number(window.localStorage.getItem('aether:rightPanelWidth'));
-        return stored >= 320 ? Math.min(900, stored) : 420;
+        const stored = Number(readLocal('aether:rightPanelWidth'));
+        return stored > 0 ? Math.max(340, Math.min(640, stored)) : 368;
     });
     const resizeChat = (width: number) => {
-        const next = Math.round(Math.max(320, Math.min(900, window.innerWidth - 580, width)));
+        const next = Math.round(Math.max(340, Math.min(640, window.innerWidth - 580, width)));
         setChatWidth(next);
-        window.localStorage.setItem('aether:rightPanelWidth', String(next));
+        writeLocal('aether:rightPanelWidth', String(next));
     };
     const resizeOrigin = useRef<{ x: number; width: number } | null>(null);
     const [promptDraft, setPromptDraft] = useState('');
@@ -283,14 +371,17 @@ export default function SonicInterface() {
     useEffect(() => {
         const update = () => {
             setNarrow(window.innerWidth < 1100);
+            setWide(window.innerWidth >= 1200);
             setMobile(window.innerWidth < 768);
             setDrawer(null);
         };
         const tablet = window.matchMedia('(max-width: 1099px)');
         const phone = window.matchMedia('(max-width: 767px)');
+        const desktop = window.matchMedia('(min-width: 1200px)');
+        desktop.addEventListener('change', update);
         tablet.addEventListener('change', update);
         phone.addEventListener('change', update);
-        return () => { tablet.removeEventListener('change', update); phone.removeEventListener('change', update); };
+        return () => { desktop.removeEventListener('change', update); tablet.removeEventListener('change', update); phone.removeEventListener('change', update); };
     }, []);
     const closeDrawer = useCallback(() => {
         setDrawer(null);
@@ -363,7 +454,13 @@ export default function SonicInterface() {
         setTrackPattern,
     } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: songMode && arrangement.isPlaying, restoreRoom });
 
+    useEffect(() => {
+        if (viewMode === 'simple' && editorDraft !== null) setCurrentCode(editorDraft);
+    }, [viewMode, editorDraft, setCurrentCode]);
+
     const liveStateRef = useRef(state);
+    const variationStartedTransport = useRef(false);
+    const variationRequest = useRef(0);
     useEffect(() => { liveStateRef.current = state; }, [state]);
     const latestTrackUndo = studioProject.undo.at(-1);
     const trackUndoSeen = useRef<readonly object[]>([]);
@@ -380,7 +477,6 @@ export default function SonicInterface() {
     const [speechError, setSpeechError] = useState<string | null>(null);
     const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
     const isRecordingRef = useRef(false);
-    const logRef = useRef<HTMLDivElement | null>(null);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
     const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'source') => {
@@ -395,6 +491,7 @@ export default function SonicInterface() {
             const hash = window.location.hash;
             const view = hash === '' ? 'arrange' : viewFromFragment(hash);
             if (view) {
+                setPresentation(false);
                 if (view !== 'code') setCodeTab('source');
                 displayView(studioViewMode(view));
                 setDrawer(null);
@@ -407,6 +504,7 @@ export default function SonicInterface() {
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
     const djActions = useRef<DjLocalActions>(null);
     const djEvents = useRef<ReturnType<typeof createDjBrowserSession> | null>(null);
+    const { handleSmartCommand, preview: djPreview } = useStudioDjChat(djActions, logLocalExchange, viewMode === 'djmixer' && !presentation, djEvents);
     const endDj = useCallback((reason: Parameters<NonNullable<typeof djEvents.current>['end']>[0]) => djEvents.current?.end(reason), []);
     const reviewDj = useCallback((review: DjReview) => {
         if (review.signal.aborted) return;
@@ -425,6 +523,7 @@ export default function SonicInterface() {
     };
     const sendCommand = useCallback((text: string) => {
         const prompt = text.trim();
+        if (viewMode === 'djmixer' && handleSmartCommand(prompt)) return;
         if (/^\/view(?:\s|$)/i.test(prompt)) {
             const view = studioViewSchema.safeParse(prompt.slice(5).trim().toLowerCase());
             if (view.success) {
@@ -461,8 +560,9 @@ export default function SonicInterface() {
             logLocalExchange(prompt, `Try ${names}. Open DJ → Find downloadable music for the download and license links. Download on the artist’s site, then import the saved file into a deck.`);
             return;
         }
-        if (/^\/dj(?:\s|$)/i.test(prompt)) {
-            const json = prompt.slice('/dj'.length).trim();
+        const demoSet = /^load the bundled demo dj set into decks a and b\.?$/i.test(prompt);
+        if (demoSet || /^\/dj(?:\s|$)/i.test(prompt)) {
+            const json = demoSet ? 'load demo' : prompt.slice('/dj'.length).trim();
             const action = parseDjLocalAction(json);
             let reply: string;
             if (/^list$/i.test(json)) {
@@ -480,6 +580,7 @@ export default function SonicInterface() {
                     const validated = buildStudioDjSetPlan(plan);
                     if (validated.ok) {
                         setDjSetProposal({ id: crypto.randomUUID(), plan: validated.plan });
+                        if (viewMode !== 'djmixer') setViewMode('djmixer');
                         reply = `Prepared ${validated.tracks.A.title} on A and ${validated.tracks.B.title} on B in DJ → DJ set drafts. Nothing has been loaded or played.`;
                     } else reply = validated.message;
                 } catch {
@@ -552,7 +653,7 @@ export default function SonicInterface() {
             return;
         }
         return sendMusicCommand(text);
-    }, [logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
+    }, [handleSmartCommand, logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     // Compatibility with the natural-language voice endpoint. Treat its payload
     // as a proposal, never as permission to play ambience, speak, or use a file.
@@ -742,19 +843,7 @@ export default function SonicInterface() {
         };
     }, [sendCommand]);
 
-    const chatMessages = useMemo(
-        () => messages.map(toChatMessage).filter((message): message is ChatMessage => Boolean(message)).slice(-40),
-        [messages]
-    );
-
-    // Always keep chat scrolled to the latest message
-    useEffect(() => {
-        queueMicrotask(() => {
-            const el = logRef.current;
-            if (!el) return;
-            el.scrollTop = el.scrollHeight;
-        });
-    }, [chatMessages.length, isThinking]);
+    const chatMessages = useMemo(() => messages.map(toStudioChatMessage).filter(message => message !== null).slice(-80), [messages]);
 
     useEffect(() => {
         const recognition = recognitionRef.current;
@@ -817,8 +906,15 @@ export default function SonicInterface() {
     const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
     const incomingSource = currentCode.trim() && currentCode !== '// Audio Paused' && currentCode !== 'silence' ? currentCode : null;
     const editorSource = editorDraft ?? incomingSource ?? sessionSource ?? STARTER_SOURCE;
+    const switchDraft = (kind: 'workspace' | 'demo') => {
+        const source = drafts[kind];
+        if (source !== null) setCurrentCode(source);
+        setActiveDraft(kind);
+        writeLocal(draftKey + 'active', kind);
+        setSourceRevision(revision => revision + 1);
+    };
     const browserVisible = narrow ? drawer === 'browser' : browserDock;
-    const assistantVisible = narrow ? drawer === 'assistant' : (assistantDock ?? (viewMode !== 'arrangement' && viewMode !== 'djmixer'));
+    const assistantVisible = narrow ? drawer === 'assistant' : (assistantDock ?? wide);
     const trackMixerView = isPlaylist || viewMode === 'simple';
     const mixerVisible = mobile ? drawer === 'mixer' : trackMixerView ? mixerDock : instrumentMixer;
     const [draftTools, setDraftTools] = useState(false);
@@ -826,7 +922,7 @@ export default function SonicInterface() {
     const sourceDirty = Boolean(studioProject.draft || studioProject.multiDraft || arrangementDraftControls.draft || mixer.controls.draft);
     const setAssistant = (open: boolean) => {
         if (narrow) { if (open) setDrawer('assistant'); else closeDrawer(); }
-        else { setAssistantDock(open); window.localStorage.setItem('aether:rightPanelCollapsed', open ? '0' : '1'); }
+        else { setAssistantDock(open); writeLocal('aether:rightPanelCollapsed', open ? '0' : '1'); }
     };
     const rememberTrigger = () => { lastTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
     const toggleBrowser = () => {
@@ -905,9 +1001,11 @@ export default function SonicInterface() {
     };
     useEffect(() => {
         const handleKey = (event: KeyboardEvent) => {
+            if (presentation) return;
             if (event.defaultPrevented || event.repeat || event.isComposing) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
             if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
+            if (event.code === 'Space' && target?.closest('[data-studio-chat-dock] :is(button, a, summary, audio), .wb-prompt button')) return;
             const key = event.key.toLowerCase();
             if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
                 if (!event.altKey && !event.shiftKey && (event.ctrlKey !== event.metaKey) && key === 'z' && !drawer) {
@@ -948,6 +1046,7 @@ export default function SonicInterface() {
     const submit = (text: string) => {
         const prompt = text.trim();
         if (!prompt || isThinking) return false;
+        variationRequest.current++;
         if (!/^\/view\s+(hub|code|arrange|garden|dj|ssnn|voice)$/i.test(prompt)) {
             rememberTrigger();
             setAssistant(true);
@@ -986,21 +1085,36 @@ export default function SonicInterface() {
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
     const browser = <ProjectBrowser projectName={projectName} arrangement={arrangement} onChoose={submit} onClose={toggleBrowser}
         onTrack={track => { setSelectedTrack(track); setViewMode('simple', 'rack'); }}/>;
-    const assistant = <>
-        <div className="wb-dock-title"><span><MessageSquare/>Strudel chat</span><button aria-label="Close assistant" onClick={() => setAssistant(false)}><X/></button></div>
-        <div className="wb-chat-log" ref={logRef} role="log" aria-label="Studio conversation">
-            {!chatMessages.length && !isThinking && <div className="wb-chat-welcome">
-                <strong>What are we making?</strong>
-                <p>Describe a sound, paste Strudel code, or ask for a change to your tracks.</p>
-                <div className="wb-chat-examples">{['A dusty Rhodes beat at 86 BPM', 'Give the bass a syncopated rhythm'].map(example =>
-                    <button type="button" key={example} onClick={() => { setPromptDraft(example); inputRef.current?.focus(); }}>{example}</button>)}</div>
-            </div>}
-            {chatMessages.map((message, i) => <article key={i} data-role={message.role}><strong>{message.label}</strong><p>{message.body}</p></article>)}
-            {isThinking && <p role="status">Generating music…</p>}
-            {isRefining && <p role="status">Preparing a variation…</p>}
-            {variation === 'ready' && <button onClick={auditionVariation}>Audition variation</button>}
-            {variation === 'auditioning' && <div><button onClick={keepVariation}>Keep</button><button onClick={revertVariation}>Revert</button></div>}
-        </div>
+    const finishVariation = (apply = false) => {
+        variationRequest.current++;
+        if (variation === 'auditioning') {
+            if (apply) keepVariation(); else revertVariation();
+        }
+        if (variationStartedTransport.current) setLocalTransport('stop');
+        variationStartedTransport.current = false;
+    };
+    const listenVariation = async () => {
+        const request = ++variationRequest.current;
+        if (!isTransportAudioUnlocked() && !await startSession()) return;
+        if (request !== variationRequest.current) return;
+        const playlist = playlistRef.current;
+        if (playlist.isPlaying) updatePlaylist({ ...playlist, isPlaying: false, currentBar: beatPosition });
+        stopEditor();
+        setTransportMode('PAT');
+        auditionVariation();
+        variationStartedTransport.current = !liveStateRef.current?.isPlaying;
+        if (variationStartedTransport.current) setLocalTransport('start');
+    };
+    const chatContents = <StudioChatDock mode={viewMode === 'djmixer' ? 'dj' : 'strudel'} messages={chatMessages}
+        bpm={tempo} scale={songMode ? arrangement.scale : state?.scale} djActions={djActions}
+        draft={promptDraft} onDraftChange={setPromptDraft} onSend={submit} onClose={() => setAssistant(false)}
+        busy={isThinking || isRefining} inputRef={inputRef} inputId={narrow ? 'mobile-command-input' : 'command-input'} error={speechError}
+        preview={(viewMode === 'djmixer' ? djPreview : null) ?? (variation === 'ready' || variation === 'auditioning' ? {
+            label: 'Strudel variation', listening: variation === 'auditioning',
+            onListen: variation === 'ready' ? listenVariation : () => finishVariation(),
+            onApply: variation === 'auditioning' ? () => finishVariation(true) : undefined, applyLabel: 'Apply variation',
+            onDiscard: () => { finishVariation(); discardVariation(); },
+        } : null)}>
         {hasSession && <div className="wb-preview-controls"><span>Session preview</span><button type="button" aria-label={livePlaying ? 'Stop session preview' : 'Play session preview'} onClick={() => setLocalTransport(livePlaying ? 'stop' : 'start')}>{livePlaying ? <Square/> : <Play/>}{livePlaying ? 'Stop' : 'Play'}</button></div>}
         {hasSession && <button className="wb-sync" onClick={syncSession}><Layers/>Sync session to Playlist</button>}
         {viewMode !== 'hub' && <details className="wb-reviews" open={draftTools || sourceDirty} onToggle={e => setDraftTools(e.currentTarget.open)}>
@@ -1025,7 +1139,7 @@ export default function SonicInterface() {
             <p>Use the microphone to dictate, edit the transcript, then send it. Type a genre, BPM, or a change such as “thin out the hi-hats”.</p>
             <p><code>/view code</code> opens the rack. <code>/voice list</code> lists vocal effects. <code>/mix</code> prepares a mixer draft.</p>
         </details>
-    </>;
+    </StudioChatDock>;
     const promptBar = (inChat = false) => <form className="wb-prompt" onSubmit={e => {
         e.preventDefault();
         if (submit(promptDraft)) setPromptDraft('');
@@ -1038,16 +1152,25 @@ export default function SonicInterface() {
         <button type="button" className="wb-voice-input" onClick={() => void toggleRecording()} aria-label={isRecording ? 'Stop listening' : 'Start voice input'} aria-pressed={isRecording}>{isRecording ? <MicOff/> : <Mic/>}</button>
         <button className="wb-generate" type="submit" disabled={isThinking} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
     </form>;
-    const chatContents = <>{assistant}
-        {speechError && <p role="alert" className="wb-error">{speechError}</p>}
-        {promptBar(true)}
-    </>;
     const navOrder: ViewMode[] = ['arrangement', 'simple', 'garden', 'djmixer', 'ssnn', 'voice', 'hub'];
     const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
+    if (presentation) return <StudioPresentation initialSource={drafts.demo ?? 's("bd sd")'} unlock={startSession} onEnter={source => {
+        setPresentation(false);
+        if (source === undefined) { setViewMode('arrangement'); return; }
+        const workspace = drafts.workspace ?? (activeDraft === 'workspace' ? editorSource : sessionSource ?? STARTER_SOURCE);
+        writeLocal(draftKey + 'workspace', workspace);
+        writeLocal(draftKey + 'demo', source);
+        setDrafts({ workspace, demo: source });
+        switchDraft('demo');
+        setCurrentCode(source);
+        setTransportMode('PAT');
+        setViewMode('simple');
+    }}/>;
     return <div className="wb-studio" onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
         onBlur={e => displayHint(e.relatedTarget)} onMouseLeave={() => displayHint(document.activeElement)}>
+        <link rel="icon" href={GROOVE_ICON}/>
         <header className="wb-transport" data-transport-mode={transportMode} data-studio-main-transport={editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing'} data-studio-transport-armed={state?.isPlaying === true || editorPlayback !== 'idle'}>
-            <div className="wb-brand"><StrudelLogo size={30}/><strong>Strudel<span>AI</span></strong></div>
+            <div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong></div>
             <div className="wb-project-caption"><FileMusicIcon/><div><small>Project</small><strong>{projectName}</strong></div></div>
             <div className="wb-hint" data-studio-hint><FlHintBar mode={transportMode} onModeChange={changeTransportMode}
                 hintText={hint.text || (songMode ? 'Playlist transport' : 'Channel pattern transport')} shortcutHint={hint.shortcut}/></div>
@@ -1081,7 +1204,7 @@ export default function SonicInterface() {
             {browserVisible && !narrow && <aside className="wb-browser" aria-label="Project browser">{browser}</aside>}
             <main className="wb-work">
                 <div className="wb-editor-panels">
-                    <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
+                    <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}><button type="button" onClick={() => { if (playing || patternArmed) stop(); setPresentation(true); }}>About StrudelAI</button>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
                     <div hidden={!isPlaylist} className="wb-pane">
                         <ArrangementView arrangement={arrangement} onUpdate={updatePlaylist} onBuildCode={buildArrangementCode} active={isPlaylist} trackTransportWhileHidden={songMode}
                             sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile}
@@ -1099,12 +1222,16 @@ export default function SonicInterface() {
                         </div>
                         <div className="wb-code-surface" hidden={codeTab !== 'rack'}><StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/></div>
                         <div className="wb-code-surface wb-source" hidden={codeTab !== 'source'}>
-                            <StrudelCodeView key={sourceRevision} code={editorSource} tracks={state?.tracks} isConnected={isConnected}
+                            {drafts.demo !== null && <div role="group" aria-label="Saved code drafts" className="wb-draft-tabs">
+                                {(['workspace','demo'] as const).map(kind => <button type="button" key={kind} aria-pressed={activeDraft === kind}
+                                    onClick={() => { if (kind !== activeDraft) switchDraft(kind); }}>{kind === 'demo' ? 'Demo draft' : 'Workspace draft'}</button>)}
+                            </div>}
+                            <DraftCodeView key={sourceRevision} code={editorSource} saved={editorDraft !== null} tracks={state?.tracks} isConnected={isConnected}
                                 onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }} onRun={handleRunCode}/>
                             <div className="wb-source-status">
                                 <span>{editorDraft !== null ? 'Edited source' : sessionSource || incomingSource ? 'Session source' : 'Starter pattern'}</span>
                                 {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" onClick={() => {
-                                    setEditorDraft(null); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
+                                    setEditorDraft(sessionSource); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
                                 }}>Load session code</button>}
                                 <span>Ctrl / ⌘ + Enter to run</span>
                             </div>
@@ -1133,7 +1260,7 @@ export default function SonicInterface() {
             {!narrow && assistantVisible && <aside className="wb-assistant" aria-label="Studio assistant" id="studio-chat"
                 style={{width: `min(${chatWidth}px, calc(100vw - 580px))`}}>
                 <div className="wb-chat-divider" role="separator" aria-label="Resize Strudel chat" aria-orientation="vertical"
-                    aria-controls="studio-chat" aria-valuemin={320} aria-valuemax={Math.min(900, window.innerWidth - 580)}
+                    aria-controls="studio-chat" aria-valuemin={340} aria-valuemax={Math.min(640, window.innerWidth - 580)}
                     aria-valuenow={Math.min(chatWidth, window.innerWidth - 580)} tabIndex={0}
                     onPointerDown={e => {
                         if (e.button !== 0) return;
@@ -1145,12 +1272,12 @@ export default function SonicInterface() {
                         if (start && e.currentTarget.hasPointerCapture(e.pointerId)) resizeChat(start.width + start.x - e.clientX);
                     }}
                     onLostPointerCapture={() => { resizeOrigin.current = null; }}
-                    onDoubleClick={() => resizeChat(420)}
+                    onDoubleClick={() => resizeChat(368)}
                     onKeyDown={e => {
                         if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
                         e.preventDefault();
                         const width = e.currentTarget.parentElement!.getBoundingClientRect().width;
-                        resizeChat(e.key === 'Home' ? 320 : e.key === 'End' ? 900 : width + (e.key === 'ArrowLeft' ? 24 : -24));
+                        resizeChat(e.key === 'Home' ? 340 : e.key === 'End' ? 640 : width + (e.key === 'ArrowLeft' ? 24 : -24));
                     }}><GripVertical size={12}/></div>
                 {chatContents}
             </aside>}

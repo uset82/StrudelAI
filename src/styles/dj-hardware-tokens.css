@@ -1,0 +1,25 @@
+:root,
+.dj-console-pro {
+  --dj-surface-0: #080a0d;
+  --dj-surface-1: #0e1218;
+  --dj-surface-2: #151922;
+  --dj-surface-3: #1e2430;
+  --dj-border-subtle: rgba(255, 255, 255, 0.09);
+  --dj-border-strong: rgba(255, 255, 255, 0.16);
+  --dj-deck-a: #38bdf8;
+  --dj-deck-b: #f59e0b;
+  --dj-signal-live: #10b981;
+  --dj-signal-kill: #f43f5e;
+  --dj-shadow-platter: 0 18px 38px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --dj-shadow-control: 0 6px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.dj-touch-lock {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dj-tabular {
+  font-variant-numeric: tabular-nums;
+}

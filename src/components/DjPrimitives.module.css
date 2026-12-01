@@ -1,0 +1,465 @@
+/* FL Studio Vectorial Slate — DJ deck primitives
+   Dual waveform bar, EQ kill / FX cluster, pre-listen badge and the mobile
+   crossfader dock. Class names stay camelCase for `styles.someClass` access. */
+
+/* ── Shared deck chrome ─────────────────────────────────────────────── */
+
+.dualWaveform {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px;
+  background: #273239;
+  border: 1px solid #2c373d;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.deckLane {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 6px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+}
+
+.deckLane[data-playing='true'] {
+  box-shadow: inset 0 0 0 1px rgba(174, 224, 120, 0.22);
+}
+
+.deckHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #cad1d1;
+  font-size: 11px;
+}
+
+.deckTag {
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.deckLane[data-deck='A'] .deckTag {
+  color: #f6b765;
+}
+
+.deckLane[data-deck='B'] .deckTag {
+  color: #aee078;
+}
+
+.deckTrack {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #edf0ed;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.deckBpm {
+  flex: none;
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.waveformButton {
+  appearance: none;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.waveformButton:hover {
+  border-color: #727c81;
+}
+
+.waveformButton:focus-visible {
+  outline: 2px solid #f6b765;
+  outline-offset: 1px;
+}
+
+.waveformPeaks {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  padding: 3px 2px;
+  pointer-events: none;
+}
+
+.waveformPeak {
+  flex: 1 1 0;
+  min-width: 1px;
+  min-height: 1px;
+  background: #727c81;
+  border-radius: 1px 1px 0 0;
+}
+
+.waveformProgress {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: rgba(174, 224, 120, 0.16);
+  pointer-events: none;
+}
+
+.waveformPlayhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: #f6b765;
+  box-shadow: 0 0 4px rgba(246, 183, 101, 0.7);
+  pointer-events: none;
+}
+
+.deckFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+}
+
+.deckState {
+  color: #727c81;
+}
+
+.deckLane[data-playing='true'] .deckState {
+  color: #aee078;
+}
+
+.phaseBadge {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  align-self: center;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #cad1d1;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.phaseBadge strong {
+  color: #f6b765;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ── EQ kill / FX cluster ───────────────────────────────────────────── */
+
+.eqCluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eqDeckTag {
+  flex: none;
+  color: #f6b765;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.eqKillRow,
+.eqFxRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.eqKillButton,
+.eqFxButton {
+  appearance: none;
+  min-width: 34px;
+  padding: 3px 6px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #cad1d1;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.eqKillButton:hover,
+.eqFxButton:hover {
+  border-color: #727c81;
+  color: #edf0ed;
+}
+
+.eqKillButton:focus-visible,
+.eqFxButton:focus-visible {
+  outline: 2px solid #f6b765;
+  outline-offset: 1px;
+}
+
+.eqKillButton[data-killed='true'] {
+  background: #b84a4a;
+  border-color: #8f3434;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35);
+  color: #fff5f5;
+}
+
+.eqFxButton[data-active='true'] {
+  background: #f6b765;
+  border-color: #c8934a;
+  color: #241c10;
+}
+
+/* ── Pre-listen badge ───────────────────────────────────────────────── */
+
+.preListenBadge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  background: #404c54;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #cad1d1;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preListenTag {
+  color: #f6b765;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.preListenDuration,
+.preListenPeak,
+.preListenLufs {
+  color: #cad1d1;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  white-space: nowrap;
+}
+
+.preListenDuration {
+  color: #edf0ed;
+}
+
+.preListenSplitCue {
+  padding: 1px 5px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  color: #aee078;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.preListenToggle {
+  appearance: none;
+  padding: 3px 8px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  color: #edf0ed;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.preListenToggle[data-playing='true'] {
+  background: #aee078;
+  border-color: #8bbd5c;
+  color: #1d2b1a;
+}
+
+.preListenToggle:focus-visible,
+.preListenApply:focus-visible {
+  outline: 2px solid #f6b765;
+  outline-offset: 1px;
+}
+
+.preListenApply {
+  appearance: none;
+  padding: 3px 8px;
+  background: #f6b765;
+  border: 1px solid #c8934a;
+  border-radius: 2px;
+  color: #241c10;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ── Mobile crossfader dock ─────────────────────────────────────────── */
+
+.mobileDock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  background: #273239;
+  border: 1px solid #2c373d;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dockDeck {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.dockPlay {
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 50%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: #edf0ed;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dockPlay[data-playing='true'] {
+  background: #aee078;
+  border-color: #8bbd5c;
+  color: #1d2b1a;
+}
+
+.dockCue {
+  appearance: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 8px;
+  background: #263138;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #cad1d1;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.dockCue[data-cue-active='true'] {
+  background: #f6b765;
+  border-color: #c8934a;
+  color: #241c10;
+}
+
+.dockPlay:focus-visible,
+.dockCue:focus-visible,
+.dockChat:focus-visible,
+.dockCrossfaderInput:focus-visible {
+  outline: 2px solid #f6b765;
+  outline-offset: 1px;
+}
+
+.dockMix {
+  display: flex;
+  flex: 1 1 140px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+}
+
+.dockCrossfaderInput {
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  accent-color: #f6b765;
+  cursor: pointer;
+}
+
+.dockCrossfaderReadout {
+  color: #f6b765;
+  font-family: var(--font-geist-mono), Consolas, monospace;
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.dockCrossfaderReadout[data-centered='true'] {
+  color: #727c81;
+}
+
+.dockChat {
+  appearance: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  background: #4e585e;
+  border: 1px solid #2c373d;
+  border-radius: 3px;
+  color: #edf0ed;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dockChat[data-chat-open='true'] {
+  background: #aee078;
+  border-color: #8bbd5c;
+  color: #1d2b1a;
+}
