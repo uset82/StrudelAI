@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Sprout } from 'lucide-react';
 import {
     GARDEN_BRANCH_LABELS, GARDEN_INNER_RATIO, GARDEN_TRAVEL_RATIO, branchAngle, branchFromPoint,
     clamp01, gestureTransition, radiusFromPoint,
@@ -8,8 +9,14 @@ import {
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
 
+/* Same 200-unit frame as the Studio Garden map: centre 100, root 16, ring 27, travel 40, end 84. */
 const VIEW = 200;
 const CENTER = VIEW / 2;
+const ROOT = 16;
+const END = 84;
+const RING = GARDEN_INNER_RATIO * VIEW;
+const TRAVEL = GARDEN_TRAVEL_RATIO * VIEW;
+
 export interface GardenRadialControlProps {
     /** Controlled selected branch, 0–11. */
     branch?: number;
@@ -18,13 +25,11 @@ export interface GardenRadialControlProps {
     /** Optional per-branch growth for the other spokes. */
     radii?: readonly number[];
     branchLabels?: readonly string[];
-    /** Controlled fine mode. Omit to let the component manage Shift and its Fine button. */
+    /** Controlled fine mode. Omit to let the component manage Shift and its Fine chip. */
     fine?: boolean;
     /** Mirrors the engine's audition state. This component never creates audio. */
     listening?: boolean;
     disabled?: boolean;
-    /** Outer diameter in CSS pixels. The layout shrinks on narrow screens. */
-    size?: number;
     onGesture: (gesture: GardenGesture) => void;
     onSelect?: (branch: number) => void;
     onFineChange?: (fine: boolean) => void;
@@ -38,12 +43,18 @@ function pointerKind(value: string): GardenPointerType {
 }
 
 /**
- * Visual Garden control. Emits start / move / end / cancel with branch 0–11 and
- * radius 0–1. Antigravity mounts it and maps those values to the engine and audio.
+ * Garden map for the Grow view. It renders the Studio's own Garden classes
+ * (`garden-map`, `garden-spokes`, `garden-guide`, `garden-axis`, `garden-growth`,
+ * `garden-tip`, `garden-note`, `garden-map-seed`) from `instruments.css`, so it
+ * looks exactly like the rest of the instrument instead of shipping a second
+ * palette. Only the Fine chip and the listening accent live in this module.
+ *
+ * It emits start / move / end / cancel with branch 0–11 and radius 0–1.
+ * Antigravity mounts it and maps those values to the engine and audio.
  */
 export function GardenRadialControl({
     branch = 0, radius = 0, radii, branchLabels = GARDEN_BRANCH_LABELS, fine, listening,
-    disabled, size = 264, onGesture, onSelect, onFineChange, onSeed, id, className,
+    disabled, onGesture, onSelect, onFineChange, onSeed, id, className,
 }: GardenRadialControlProps) {
     const [fineToggle, setFineToggle] = useState(false);
     const [shiftHeld, setShiftHeld] = useState(false);
@@ -69,17 +80,25 @@ export function GardenRadialControl({
         if (next.emit) onGesture(gesture);
     };
 
-    const growthAt = (dx: number, dy: number, targetBranch: number) =>
-        radiusFromPoint(dx, dy, targetBranch, VIEW, count);
-
-    /** Screen point to viewBox coordinates, using whatever node owns the gesture. */
+    const growthOf = (index: number) => clamp01(radii?.[index] ?? (index === branch ? radius : 0));
+    const point = (index: number, distance: number) => {
+        const angle = branchAngle(index, count);
+        return { x: CENTER + Math.cos(angle) * distance, y: CENTER + Math.sin(angle) * distance };
+    };
     const localFrom = (node: Element, clientX: number, clientY: number) => {
         const rect = node.getBoundingClientRect();
         const scale = VIEW / Math.max(1, rect.width);
         return { dx: (clientX - rect.left) * scale - CENTER, dy: (clientY - rect.top) * scale - CENTER };
     };
+    const growthAt = (dx: number, dy: number, targetBranch: number) =>
+        radiusFromPoint(dx, dy, targetBranch, VIEW, count);
 
-    // Keep the drag on its original pointer until release, cancellation or workspace exit.
+    /**
+     * The whole gesture is tracked on `window`. Pointer capture is deliberately
+     * not used: Chromium releases it immediately after granting it, which used
+     * to close the drag on press. `pointerup` closes with end, `pointercancel`
+     * and lost capture cancel the audition. Only the initiating pointer may finish it.
+     */
     const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
         if (disabled || drag.current || !event.isPrimary || event.button !== 0) return;
         const surface = event.currentTarget;
@@ -156,62 +175,49 @@ export function GardenRadialControl({
         event.preventDefault();
     };
 
-    const guideRadii = [GARDEN_INNER_RATIO, GARDEN_INNER_RATIO + GARDEN_TRAVEL_RATIO / 2, GARDEN_INNER_RATIO + GARDEN_TRAVEL_RATIO, 0.42];
-    const growthOf = (index: number) => clamp01(radii?.[index] ?? (index === branch ? radius : 0));
-
-    return <div id={id} className={`${styles.control}${className ? ` ${className}` : ''}`}
-        style={{ '--radial-size': `${size}px` } as CSSProperties}
-        role="group" aria-label={`Garden seed and ${count} branches`}
+    return <div id={id} className={`garden-map ${styles.control}${className ? ` ${className}` : ''}`}
+        role="group" aria-label={`Seed and ${count} branches`}
         aria-disabled={disabled || undefined} data-listening={listening || undefined}
-        tabIndex={disabled ? -1 : 0} onKeyDown={onKeyDown} onKeyUp={event => { if (event.key === 'Shift') setShiftHeld(false); }}
+        tabIndex={disabled ? -1 : 0}
+        onKeyDown={onKeyDown} onKeyUp={event => { if (event.key === 'Shift') setShiftHeld(false); }}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setShiftHeld(false); }}>
-        <div className={styles.stage}>
-            <svg className={styles.spokes} viewBox={`0 0 ${VIEW} ${VIEW}`} aria-hidden="true"
-                onPointerDown={onPointerDown}>
-                {guideRadii.map(value => <circle key={value} className={styles.guide} cx={CENTER} cy={CENTER} r={value * VIEW}/>)}
-                {Array.from({ length: count }, (_, index) => {
-                    const angle = branchAngle(index, count);
-                    const point = (distance: number) => ({ x: CENTER + Math.cos(angle) * distance, y: CENTER + Math.sin(angle) * distance });
-                    const root = point(16);
-                    const end = point(84);
-                    const current = point(VIEW * (GARDEN_INNER_RATIO + GARDEN_TRAVEL_RATIO * growthOf(index)));
-                    return <g key={index} data-selected={index === branch || undefined}>
-                        <line className={styles.axis} x1={root.x} y1={root.y} x2={end.x} y2={end.y}/>
-                        <line className={styles.growth} x1={root.x} y1={root.y} x2={current.x} y2={current.y}/>
-                        <circle className={styles.tip} cx={current.x} cy={current.y} r={index === branch ? 3.4 : 2.4}/>
-                    </g>;
-                })}
-                <circle className={styles.seedRing} cx={CENTER} cy={CENTER} r={VIEW * GARDEN_INNER_RATIO}/>
-            </svg>
-
-            <button type="button" className={`${styles.node} ${styles.seed}`} onClick={onSeed}
-                aria-label="Parent seed" disabled={disabled || !onSeed}>
-                <span aria-hidden="true">S</span>
-            </button>
-            {branchLabels.slice(0, count).map((label, index) => {
-                const angle = branchAngle(index, count);
-                return <button key={`${index}-${label}`} type="button" className={`${styles.node} ${styles.branch}`}
-                    style={{ left: `${50 + Math.cos(angle) * 46}%`, top: `${50 + Math.sin(angle) * 46}%` }}
-                    aria-label={`Branch ${index + 1}, ${label}`} aria-pressed={index === branch}
-                    disabled={disabled}
-                    onClick={() => keyboardGesture(index, growthOf(index))}>
-                    {label}
-                </button>;
+        <svg viewBox={`0 0 ${VIEW} ${VIEW}`} className="garden-spokes" aria-hidden="true"
+            onPointerDown={onPointerDown}>
+            {[RING, RING + TRAVEL / 2, RING + TRAVEL, END].map(value =>
+                <circle className="garden-guide" key={value} cx={CENTER} cy={CENTER} r={value}/>)}
+            {Array.from({ length: count }, (_, index) => {
+                const root = point(index, ROOT);
+                const end = point(index, END);
+                const tip = point(index, RING + TRAVEL * growthOf(index));
+                return <g key={index} data-selected={index === branch}>
+                    <line className="garden-axis" x1={root.x} y1={root.y} x2={end.x} y2={end.y}/>
+                    <line className="garden-growth" x1={root.x} y1={root.y} x2={tip.x} y2={tip.y}/>
+                    <circle className="garden-tip" cx={tip.x} cy={tip.y} r={index === branch ? 2.7 : 2}/>
+                    <title>{`${branchLabels[index] ?? index} branch`}</title>
+                </g>;
             })}
-        </div>
+        </svg>
 
-        <div className={styles.footer}>
-            <p className={styles.readout} role="status" aria-live="polite">
-                <span>Branch {String(branch + 1).padStart(2, '0')} · {branchLabels[branch] ?? '—'}</span>
-                <span>{Math.round(clamp01(radius) * 100)}% growth</span>
-                {effectiveFine && <span className={styles.fineBadge}>Fine</span>}
-                {listening && <span className={styles.liveBadge}>Auditioning</span>}
-            </p>
-            {fine === undefined && <button type="button" className={styles.fineToggle} aria-pressed={fineToggle}
-                onClick={() => { const next = !fineToggle; setFineToggle(next); onFineChange?.(next); }}>
-                Fine
-            </button>}
-        </div>
-        <p className={styles.hint}>Drag a spoke or focus a branch: arrows select, +/− grow, Shift or Fine for small steps, Escape cancels.</p>
+        <button type="button" className="garden-map-seed" onClick={onSeed}
+            aria-label="Edit parent seed DNA" title="Edit parent seed DNA" disabled={disabled || !onSeed}>
+            <Sprout/><span>Seed</span>
+        </button>
+
+        {branchLabels.slice(0, count).map((label, index) => {
+            const { x, y } = point(index, END);
+            return <button key={`${index}-${label}`} type="button" className="garden-note" data-branch={index}
+                style={{ left: `${x / 2}%`, top: `${y / 2}%` }}
+                aria-label={`${label} branch`} aria-pressed={index === branch} title={`${label} branch`}
+                disabled={disabled}
+                onClick={() => keyboardGesture(index, growthOf(index))}>
+                {label}
+            </button>;
+        })}
+
+        {fine === undefined && <button type="button" className={styles.fineChip} aria-pressed={fineToggle}
+            aria-label="Fine growth steps" title="Fine growth steps (or hold Shift)"
+            onClick={() => { const next = !fineToggle; setFineToggle(next); onFineChange?.(next); }}>
+            Fine
+        </button>}
     </div>;
 }

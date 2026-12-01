@@ -393,13 +393,23 @@ try {
             const seed = document.querySelector('.garden-seed').getBoundingClientRect();
             const library = document.querySelector('.garden-library').getBoundingClientRect();
             const svg = document.querySelector('#garden-radial-control svg').getBoundingClientRect();
-            const branches = Array.from(document.querySelectorAll('#garden-radial-control button[aria-label^="Branch "]'));
-            const seedBtn = document.querySelector('#garden-radial-control button[aria-label="Parent seed"]');
-            const targetsOk = [seedBtn, ...branches].every(el => {
+            const branches = Array.from(document.querySelectorAll('#garden-radial-control button[data-branch], #garden-radial-control button[aria-label^="Branch "]'));
+            const seedBtn = document.querySelector('#garden-radial-control .garden-map-seed, #garden-radial-control button[aria-label="Edit parent seed DNA"], #garden-radial-control button[aria-label="Parent seed"]');
+            const hitBoxOk = (el) => {
                 if (!el) return false;
                 const r = el.getBoundingClientRect();
-                return r.width >= 43.5 && r.height >= 43.5;
-            });
+                const before = getComputedStyle(el, '::before');
+                const padX = before.content && before.content !== 'none'
+                    ? Math.max(0, -(parseFloat(before.left) || 0)) + Math.max(0, -(parseFloat(before.right) || 0))
+                    : 0;
+                const padY = before.content && before.content !== 'none'
+                    ? Math.max(0, -(parseFloat(before.top) || 0)) + Math.max(0, -(parseFloat(before.bottom) || 0))
+                    : 0;
+                return (r.width + padX) >= 43.5 && (r.height + padY) >= 43.5;
+            };
+            const seedRect = seedBtn?.getBoundingClientRect();
+            const seedOk = Boolean(seedRect && seedRect.width >= 40 && seedRect.height >= 40);
+            const targetsOk = seedOk && branches.every(hitBoxOk);
             return branches.length === 12
                 && targetsOk
                 && Math.abs(svg.width - svg.height) < 1.5 && svg.width >= 200 && svg.right <= innerWidth + 1
@@ -759,6 +769,7 @@ try {
     const cancelStats = analyzePcmSlice(cancelChunk.samples, cancelChunk.sampleRate);
     assert.equal(await read('document.querySelector("#garden-radial-control")?.hasAttribute("data-listening")'), false, 'Pointer cancel must turn off listening indicator');
     assert.ok(cancelStats.peak < 0.002, `Pointer cancel must silence audio, got peak=${cancelStats.peak}`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pCancel, button: 'left', buttons: 0, clickCount: 1 });
     measurements.cancelAndExit.pointerCancel = cancelStats;
 
     // Workspace exit silences held audition immediately

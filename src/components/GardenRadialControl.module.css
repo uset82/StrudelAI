@@ -1,91 +1,80 @@
+/*
+ * The Garden map itself is styled by the Studio's own `instruments.css`
+ * (`garden-map`, `garden-spokes`, `garden-guide`, `garden-axis`, `garden-growth`,
+ * `garden-tip`, `garden-note`, `garden-map-seed`). This module deliberately
+ * holds no palette of its own: only the two things the Studio does not already
+ * have, the Fine chip and the listening accent, plus a larger touch hit area.
+ */
+
+/* The chip sits in the empty corner of the square, so it never moves the map. */
 .control {
-    --radial-ground: #12171d;
-    --radial-panel: #1b2129;
-    --radial-edge: #39414a;
-    --radial-text: #edf0ed;
-    --radial-muted: #b3bbc3;
-    --radial-amber: #f6b765;
-    --radial-green: #aee078;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 8px;
-    max-width: 100%;
-    color: var(--radial-text);
-    font: 400 13px/1.4 var(--font-sans, "Segoe UI", sans-serif);
-    color-scheme: dark;
-}
-.control *, .control *::before, .control *::after { box-sizing: border-box; }
-.control button { cursor: pointer; font: inherit; }
-.control button:disabled { cursor: default; opacity: .45; }
-.control :is(button, [role="group"]):focus-visible { outline: 2px solid var(--radial-amber); outline-offset: 2px; }
-
-.stage {
     position: relative;
-    width: min(var(--radial-size, 264px), 100%);
-    aspect-ratio: 1;
-    flex: none;
-    border: 1px solid var(--radial-edge);
-    border-radius: 50%;
-    background: radial-gradient(circle at 50% 45%, #202832 0, var(--radial-ground) 72%);
-    touch-action: none;
+    /* `garden-map` sizes itself with `100cqh`, which cannot resolve inside the
+       inline-size container the Grow view uses; without a cap the map fills the
+       whole panel. 460px is the size the Grow view shows today. */
+    max-width: min(100%, 460px);
 }
-.spokes { display: block; width: 100%; height: 100%; overflow: visible; touch-action: none; }
-.guide { fill: none; stroke: #3a444d; stroke-width: .6; stroke-dasharray: 2 3; }
-.axis { stroke: #45505a; stroke-width: 1.1; }
-.growth { stroke: #6f7d84; stroke-width: 2.6; stroke-linecap: round; }
-.tip { fill: #8d9aa1; }
-.spokes g[data-selected] .growth { stroke: var(--radial-amber); stroke-width: 3.4; }
-.spokes g[data-selected] .tip { fill: var(--radial-amber); }
-.seedRing { fill: none; stroke: #66737c; stroke-width: 1; }
 
-.node {
+.fineChip {
     position: absolute;
+    right: 2px;
+    bottom: 2px;
     display: grid;
     place-items: center;
-    width: 44px;
-    height: 44px;
     min-width: 44px;
     min-height: 44px;
-    padding: 0;
-    transform: translate(-50%, -50%);
-    border: 1px solid #48535c;
+    padding: 0 8px;
+    border: 1px solid #303b40;
+    border-radius: 3px;
+    background: #4e585e;
+    color: #d9e4dd;
+    font: 600 11px/1 var(--font-ui, sans-serif);
+    letter-spacing: .02em;
+    opacity: .55;
+    cursor: pointer;
+    box-shadow: inset 0 1px #84909355;
+    transition: opacity .12s ease;
+}
+.fineChip:hover,
+.fineChip:focus-visible { opacity: 1; }
+.fineChip[aria-pressed="true"] {
+    border-color: #a69672;
+    background: #625c4c;
+    color: #f5e8ca;
+    opacity: 1;
+}
+
+/* Audition is shown on the sounding branch, in the same amber the Studio uses. */
+.control[data-listening] :global(.garden-spokes) :global(g[data-selected="true"]) :global(.garden-tip) {
+    filter: drop-shadow(0 0 3px #f3cb92cc);
+}
+.control[data-listening] :global(.garden-map-seed) {
+    border-color: #a69672;
+    color: #f2d9a8;
+}
+
+/* Keep the Studio's 29px circle but give fingers a 44px target around it. */
+.control :global(.garden-note)::before {
+    content: '';
+    position: absolute;
+    inset: -8px;
     border-radius: 50%;
-    background: #262f38;
-    color: var(--radial-muted);
-    font-size: 12px;
-    font-weight: 650;
-    font-variant-numeric: tabular-nums;
-}
-.node:hover:not(:disabled) { background: #36414b; color: #fff; }
-.seed { left: 50%; top: 50%; border-color: #9a7a49; background: #3a3022; color: var(--radial-amber); font-size: 15px; }
-.branch[aria-pressed="true"] { border-color: var(--radial-amber); background: #5a4326; color: #fff2da; box-shadow: 0 0 0 2px #f6b76533; }
-
-.footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; width: 100%; }
-.readout {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0;
-    color: var(--radial-muted);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-}
-.fineBadge, .liveBadge { padding: 2px 7px; border: 1px solid #4a412f; border-radius: 3px; color: var(--radial-amber); font-size: 11px; }
-.liveBadge { border-color: #3f5535; background: #1d2a1b; color: var(--radial-green); }
-.control[data-listening] .seed { border-color: var(--radial-green); color: var(--radial-green); }
-.fineToggle { min-height: 44px; min-width: 56px; padding: 0 12px; border: 1px solid #4a412f; border-radius: 4px; background: #2b2a22; color: var(--radial-amber); font-weight: 600; }
-.fineToggle[aria-pressed="true"] { background: #5a4326; color: #fff2da; }
-.hint { max-width: 46ch; margin: 0; color: #8f9aa3; font-size: 11px; text-align: center; }
-
-@media (max-width: 420px) {
-    .node { width: 44px; height: 44px; }
-    .hint { font-size: 10px; }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .control[data-listening] .seed { animation: breathe 1.4s ease-in-out infinite; }
-    @keyframes breathe { 50% { box-shadow: 0 0 0 7px #aee07822; } }
+@media (prefers-reduced-motion: reduce) {
+    .fineChip { transition: none; }
+}
+
+/*
+ * On a mouse, fine steps are already reachable with Shift, so the chip stays
+ * out of the way and the map looks exactly like the rest of the Grow view.
+ * It appears on hover or keyboard focus. Touch has no Shift, so it is always
+ * visible there.
+ */
+@media (hover: hover) and (pointer: fine) {
+    .fineChip { opacity: 0; }
+    .control:hover .fineChip,
+    .control:focus-within .fineChip,
+    .fineChip:focus-visible { opacity: .9; }
+    .fineChip[aria-pressed="true"] { opacity: 1; }
 }

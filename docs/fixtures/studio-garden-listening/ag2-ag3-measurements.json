@@ -11,10 +11,10 @@
   "desktopMouse": {
     "mode": "mouse",
     "inputMethod": "Desktop mouse (Chromium CDP 1440x900 Input.dispatchMouseEvent)",
-    "totalSamples": 271360,
+    "totalSamples": 263168,
     "sampleRate": 48000,
-    "wavFile": "docs/fixtures/studio-garden-listening/ag2-grow-drag-mouse.wav",
-    "mp4File": "docs/fixtures/studio-garden-listening/ag2-grow-drag-mouse.mp4",
+    "wavFile": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\fixtures\\studio-garden-listening\\ag2-grow-drag-mouse.wav",
+    "mp4File": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\fixtures\\studio-garden-listening\\ag2-grow-drag-mouse.mp4",
     "segments": [
       {
         "label": "r0.00_start",
@@ -28,12 +28,12 @@
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
-          "count": 14336,
-          "peak": 0.51339,
-          "rms": 0.29935,
-          "peakDbfs": -5.79,
-          "rmsDbfs": -10.48,
-          "centroidHz": 450.1,
+          "count": 18432,
+          "peak": 0.51408,
+          "rms": 0.30318,
+          "peakDbfs": -5.78,
+          "rmsDbfs": -10.37,
+          "centroidHz": 458,
           "attackMs": 71.1
         }
       },
@@ -43,19 +43,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.24,
-          "caption": "Selected branch · D#2 · LPF 1692 Hz",
+          "slider": 0.25,
+          "caption": "Selected branch · D#2 · LPF 1729 Hz",
           "title": "D# / groove square",
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
           "count": 17408,
-          "peak": 0.63791,
-          "rms": 0.29293,
-          "peakDbfs": -3.9,
-          "rmsDbfs": -10.66,
-          "centroidHz": 725.4,
-          "attackMs": 4.52
+          "peak": 0.64022,
+          "rms": 0.28796,
+          "peakDbfs": -3.87,
+          "rmsDbfs": -10.81,
+          "centroidHz": 751.2,
+          "attackMs": 4.81
         }
       },
       {
@@ -64,19 +64,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.51,
-          "caption": "Selected branch · D#2 · LPF 2907 Hz",
+          "slider": 0.5,
+          "caption": "Selected branch · D#2 · LPF 2855 Hz",
           "title": "D# / fierce square",
           "notes": "c1*4 bb2 bb2 bb1 c1"
         },
         "audio": {
-          "count": 18432,
-          "peak": 0.65625,
-          "rms": 0.19256,
-          "peakDbfs": -3.66,
-          "rmsDbfs": -14.31,
-          "centroidHz": 1342.8,
-          "attackMs": 1.04
+          "count": 17408,
+          "peak": 0.63717,
+          "rms": 0.18671,
+          "peakDbfs": -3.91,
+          "rmsDbfs": -14.58,
+          "centroidHz": 1336.4,
+          "attackMs": 5.19
         }
       },
       {
@@ -91,13 +91,13 @@
           "notes": "c1*2 ~ <eb1 bb1> g2 bb2 eb2 eb2 bb2"
         },
         "audio": {
-          "count": 20480,
-          "peak": 0.4352,
-          "rms": 0.23643,
-          "peakDbfs": -7.23,
-          "rmsDbfs": -12.53,
-          "centroidHz": 600.1,
-          "attackMs": 59.15
+          "count": 21504,
+          "peak": 0.44204,
+          "rms": 0.23362,
+          "peakDbfs": -7.09,
+          "rmsDbfs": -12.63,
+          "centroidHz": 554.1,
+          "attackMs": 82.4
         }
       },
       {
@@ -112,13 +112,13 @@
           "notes": "c1*2 ~ <eb1 bb1> g2 bb2 eb2 eb2 bb2"
         },
         "audio": {
-          "count": 16384,
-          "peak": 0.43121,
-          "rms": 0.18911,
-          "peakDbfs": -7.31,
-          "rmsDbfs": -14.47,
-          "centroidHz": 746.7,
-          "attackMs": 255.5
+          "count": 14336,
+          "peak": 0.37792,
+          "rms": 0.15215,
+          "peakDbfs": -8.45,
+          "rmsDbfs": -16.35,
+          "centroidHz": 835.5,
+          "attackMs": 264.92
         }
       },
       {
@@ -127,19 +127,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.51,
-          "caption": "Selected branch · D#2 · LPF 2907 Hz",
+          "slider": 0.5,
+          "caption": "Selected branch · D#2 · LPF 2855 Hz",
           "title": "D# / fierce square",
           "notes": "c1*4 bb2 bb2 bb1 c1"
         },
         "audio": {
           "count": 16384,
-          "peak": 0.67266,
-          "rms": 0.22971,
-          "peakDbfs": -3.44,
-          "rmsDbfs": -12.78,
-          "centroidHz": 1227.6,
-          "attackMs": 0.27
+          "peak": 0.6708,
+          "rms": 0.28486,
+          "peakDbfs": -3.47,
+          "rmsDbfs": -10.91,
+          "centroidHz": 1133.9,
+          "attackMs": 8.27
         }
       },
       {
@@ -154,13 +154,13 @@
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
-          "count": 19456,
-          "peak": 0.4087,
-          "rms": 0.18367,
-          "peakDbfs": -7.77,
-          "rmsDbfs": -14.72,
-          "centroidHz": 586,
-          "attackMs": 4.65
+          "count": 16384,
+          "peak": 0.5382,
+          "rms": 0.20564,
+          "peakDbfs": -5.38,
+          "rmsDbfs": -13.74,
+          "centroidHz": 555.1,
+          "attackMs": 2.19
         }
       },
       {
@@ -189,10 +189,10 @@
   "mobileTouchEmulated": {
     "mode": "touch",
     "inputMethod": "Emulated touch (Chromium CDP 390x844 Input.dispatchTouchEvent)",
-    "totalSamples": 277504,
+    "totalSamples": 234496,
     "sampleRate": 48000,
-    "wavFile": "docs/fixtures/studio-garden-listening/ag2-grow-drag-touch-emulated.wav",
-    "mp4File": "docs/fixtures/studio-garden-listening/ag2-grow-drag-touch-emulated.mp4",
+    "wavFile": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\fixtures\\studio-garden-listening\\ag2-grow-drag-touch-emulated.wav",
+    "mp4File": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\fixtures\\studio-garden-listening\\ag2-grow-drag-touch-emulated.mp4",
     "segments": [
       {
         "label": "r0.00_start",
@@ -200,19 +200,19 @@
         "action": "start",
         "ui": {
           "listening": true,
-          "slider": 0,
-          "caption": "Selected branch · D#2 · LPF 988 Hz",
+          "slider": 0.01,
+          "caption": "Selected branch · D#2 · LPF 1017 Hz",
           "title": "D# / groove square",
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
-          "count": 15360,
-          "peak": 0.51408,
-          "rms": 0.31746,
-          "peakDbfs": -5.78,
-          "rmsDbfs": -9.97,
-          "centroidHz": 461.9,
-          "attackMs": 3.52
+          "count": 16384,
+          "peak": 0.52402,
+          "rms": 0.31614,
+          "peakDbfs": -5.61,
+          "rmsDbfs": -10,
+          "centroidHz": 463,
+          "attackMs": 3.08
         }
       },
       {
@@ -221,19 +221,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.24,
-          "caption": "Selected branch · D#2 · LPF 1692 Hz",
+          "slider": 0.25,
+          "caption": "Selected branch · D#2 · LPF 1729 Hz",
           "title": "D# / groove square",
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
-          "count": 16384,
-          "peak": 0.63767,
-          "rms": 0.29109,
-          "peakDbfs": -3.91,
-          "rmsDbfs": -10.72,
-          "centroidHz": 728.1,
-          "attackMs": 3.08
+          "count": 13312,
+          "peak": 0.63967,
+          "rms": 0.29061,
+          "peakDbfs": -3.88,
+          "rmsDbfs": -10.73,
+          "centroidHz": 762.6,
+          "attackMs": 5.65
         }
       },
       {
@@ -242,19 +242,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.51,
-          "caption": "Selected branch · D#2 · LPF 2907 Hz",
+          "slider": 0.5,
+          "caption": "Selected branch · D#2 · LPF 2855 Hz",
           "title": "D# / fierce square",
           "notes": "c1*4 bb2 bb2 bb1 c1"
         },
         "audio": {
-          "count": 41984,
-          "peak": 0.6647,
-          "rms": 0.21392,
-          "peakDbfs": -3.55,
-          "rmsDbfs": -13.39,
-          "centroidHz": 1356.4,
-          "attackMs": 0.6
+          "count": 16384,
+          "peak": 0.66214,
+          "rms": 0.19793,
+          "peakDbfs": -3.58,
+          "rmsDbfs": -14.07,
+          "centroidHz": 1334.1,
+          "attackMs": 3.04
         }
       },
       {
@@ -269,13 +269,13 @@
           "notes": "c1*2 ~ <eb1 bb1> g2 bb2 eb2 eb2 bb2"
         },
         "audio": {
-          "count": 18432,
-          "peak": 0.42449,
-          "rms": 0.20199,
-          "peakDbfs": -7.44,
-          "rmsDbfs": -13.89,
-          "centroidHz": 601.8,
-          "attackMs": 0
+          "count": 17408,
+          "peak": 0.43902,
+          "rms": 0.2239,
+          "peakDbfs": -7.15,
+          "rmsDbfs": -13,
+          "centroidHz": 665.2,
+          "attackMs": 177.44
         }
       },
       {
@@ -291,12 +291,12 @@
         },
         "audio": {
           "count": 13312,
-          "peak": 0.43717,
-          "rms": 0.212,
-          "peakDbfs": -7.19,
-          "rmsDbfs": -13.47,
-          "centroidHz": 695.8,
-          "attackMs": 184.9
+          "peak": 0.27261,
+          "rms": 0.10519,
+          "peakDbfs": -11.29,
+          "rmsDbfs": -19.56,
+          "centroidHz": 886.5,
+          "attackMs": 4.31
         }
       },
       {
@@ -305,19 +305,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0.51,
-          "caption": "Selected branch · D#2 · LPF 2907 Hz",
+          "slider": 0.5,
+          "caption": "Selected branch · D#2 · LPF 2855 Hz",
           "title": "D# / fierce square",
           "notes": "c1*4 bb2 bb2 bb1 c1"
         },
         "audio": {
           "count": 15360,
-          "peak": 0.67401,
-          "rms": 0.23107,
-          "peakDbfs": -3.43,
-          "rmsDbfs": -12.73,
-          "centroidHz": 1255.8,
-          "attackMs": 4.56
+          "peak": 0.60436,
+          "rms": 0.31204,
+          "peakDbfs": -4.37,
+          "rmsDbfs": -10.12,
+          "centroidHz": 1138.4,
+          "attackMs": 144.67
         }
       },
       {
@@ -326,19 +326,19 @@
         "action": "move",
         "ui": {
           "listening": true,
-          "slider": 0,
-          "caption": "Selected branch · D#2 · LPF 988 Hz",
+          "slider": 0.01,
+          "caption": "Selected branch · D#2 · LPF 1017 Hz",
           "title": "D# / groove square",
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
         "audio": {
-          "count": 16384,
-          "peak": 0.4413,
-          "rms": 0.17709,
-          "peakDbfs": -7.11,
-          "rmsDbfs": -15.04,
-          "centroidHz": 578.6,
-          "attackMs": 3.08
+          "count": 14336,
+          "peak": 0.56698,
+          "rms": 0.29801,
+          "peakDbfs": -4.93,
+          "rmsDbfs": -10.52,
+          "centroidHz": 485.7,
+          "attackMs": 5.92
         }
       },
       {
@@ -347,8 +347,8 @@
         "action": "end",
         "ui": {
           "listening": false,
-          "slider": 0,
-          "caption": "Selected branch · D#2 · LPF 988 Hz",
+          "slider": 0.01,
+          "caption": "Selected branch · D#2 · LPF 1017 Hz",
           "title": "D# / groove square",
           "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1"
         },
@@ -384,7 +384,7 @@
       "attackMs": 0
     },
     "workspaceExit": {
-      "count": 11264,
+      "count": 10240,
       "peak": 0,
       "rms": 0,
       "peakDbfs": -120,
@@ -394,80 +394,80 @@
     }
   },
   "genopatch": {
-    "fixtureWav": "docs/fixtures/studio-garden-listening/plucked-bass-fixture.wav",
+    "fixtureWav": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\fixtures\\studio-garden-listening\\plucked-bass-fixture.wav",
     "testNote": "C2",
     "original": {
-      "count": 36864,
-      "peak": 0.70081,
-      "rms": 0.19331,
-      "peakDbfs": -3.09,
-      "rmsDbfs": -14.27,
-      "centroidHz": 2780.7,
+      "count": 39936,
+      "peak": 0.73561,
+      "rms": 0.18588,
+      "peakDbfs": -2.67,
+      "rmsDbfs": -14.62,
+      "centroidHz": 2418.9,
       "attackMs": 2.31
     },
     "strands": [
       {
         "label": "Strand A",
         "stats": {
-          "count": 33792,
-          "peak": 0.57783,
-          "rms": 0.15815,
-          "peakDbfs": -4.76,
-          "rmsDbfs": -16.02,
-          "centroidHz": 1272.9,
-          "attackMs": 7
+          "count": 35840,
+          "peak": 0.56131,
+          "rms": 0.13862,
+          "peakDbfs": -5.02,
+          "rmsDbfs": -17.16,
+          "centroidHz": 1278.5,
+          "attackMs": 2.69
         }
       },
       {
         "label": "Strand B",
         "stats": {
           "count": 34816,
-          "peak": 0.51136,
-          "rms": 0.1085,
-          "peakDbfs": -5.83,
-          "rmsDbfs": -19.29,
-          "centroidHz": 145,
-          "attackMs": 7.79
+          "peak": 0.54856,
+          "rms": 0.09496,
+          "peakDbfs": -5.22,
+          "rmsDbfs": -20.45,
+          "centroidHz": 2121,
+          "attackMs": 2.44
         }
       },
       {
         "label": "Strand C",
         "stats": {
           "count": 34816,
-          "peak": 0.71142,
-          "rms": 0.10124,
-          "peakDbfs": -2.96,
-          "rmsDbfs": -19.89,
-          "centroidHz": 2080.9,
-          "attackMs": 4.56
+          "peak": 0.67149,
+          "rms": 0.09141,
+          "peakDbfs": -3.46,
+          "rmsDbfs": -20.78,
+          "centroidHz": 2232.9,
+          "attackMs": 4.73
         }
       },
       {
         "label": "Strand D",
         "stats": {
-          "count": 34816,
-          "peak": 0.56256,
-          "rms": 0.16377,
-          "peakDbfs": -5,
-          "rmsDbfs": -15.72,
-          "centroidHz": 1943.3,
-          "attackMs": 2.75
+          "count": 35840,
+          "peak": 0.55782,
+          "rms": 0.14584,
+          "peakDbfs": -5.07,
+          "rmsDbfs": -16.72,
+          "centroidHz": 1955.1,
+          "attackMs": 2.73
         }
       }
     ],
-    "rmsSpreadDb": 4.17,
-    "centroidSpreadHz": 1935.9
+    "rmsSpreadDb": 4.06,
+    "centroidSpreadHz": 954.4
   },
   "audioRetry": {
     "recovered": true,
     "stats": {
       "count": 23552,
       "peak": 0.54077,
-      "rms": 0.25353,
+      "rms": 0.25103,
       "peakDbfs": -5.34,
-      "rmsDbfs": -11.92,
-      "centroidHz": 422.6,
-      "attackMs": 27.42
+      "rmsDbfs": -12.01,
+      "centroidHz": 424.6,
+      "attackMs": 48.35
     }
   }
 }
