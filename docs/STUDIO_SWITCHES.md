@@ -4,6 +4,7 @@ Estado:
 
 - `codex/browser-audio-pipeline`: `009aeb3`
 - `codex/antigravity-hosted-pairing`: `4ffa414`
+- `codex/claude-integration`: `6d0a77f` (incluye `7384ab4`, que introduce `AETHER_BIND_HOST`)
 
 Documento creado en `codex/zocde-hosted-clients`. Las citas de «Dónde se lee» son líneas tal como las imprime `git grep`; los grupos A y E se citan contra `codex/antigravity-hosted-pairing` (la rama más nueva para esos nombres) y el resto contra `codex/browser-audio-pipeline`. Solo se documentan nombres de variables: aquí no hay claves, tokens ni URLs de base de datos.
 
@@ -18,6 +19,31 @@ Documento creado en `codex/zocde-hosted-clients`. Las citas de «Dónde se lee»
 | `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` | Secreto de servidor (mínimo 16 caracteres) para derivar por HMAC-SHA256 la clave del limitador por cliente. | En producción/serverless, ausente o con menos de 16 caracteres devuelve `503 storage_unavailable`; en local, si falta se genera un secreto efímero por proceso (un valor no vacío de menos de 16 también da `503`). | `codex/antigravity-hosted-pairing:src/lib/studio/hosted/nextRoute.ts:26` |
 | `AETHER_HOSTED_PAIRING_TRUST_PROXY_PROTO` | Con `1`, confía en `X-Forwarded-Proto` cuando hay un proxy que termina TLS (también se fuerza con almacén durable o Neon). | No se lee `X-Forwarded-Proto`; con orígenes https y un proxy TLS por delante la petición se rechaza con `403 insecure_transport` (no verificado en un despliegue real). | `codex/antigravity-hosted-pairing:src/lib/studio/hosted/nextRoute.ts:28` |
 | `AETHER_HOSTED_PAIRING_STORE_PATH` | Ruta del fichero del almacén local de desarrollo (solo sin base de datos y fuera de producción/serverless). | Se usa `scratch/hosted-pairing-dev.json` bajo el directorio de trabajo. | `codex/antigravity-hosted-pairing:src/lib/studio/hosted/nextRoute.ts:27` |
+
+## A2. Servidor local y red
+
+`server.ts` sirve Next.js y Socket.IO en el mismo proceso y puerto. Hasta `7384ab4` llamaba a `server.listen(port)` sin host: el `'localhost'` que recibe `next()` solo nombra URLs, no limita el socket, así que un `npm run dev` quedaba accesible desde la red local. El commit `7384ab4` («Bind the dev Studio to loopback unless AETHER_BIND_HOST says otherwise») fija el host de escucha:
+
+| Nombre | Para qué sirve | Qué pasa si no está puesta | Dónde se lee |
+| --- | --- | --- | --- |
+| `AETHER_BIND_HOST` | Host o interfaz donde `server.listen({port, host})` abre Next.js y Socket.IO. Sirve para abrir el Studio a la red a propósito (`0.0.0.0`) o para limitarlo a una interfaz concreta. Se aplica igual en desarrollo y en producción. | En desarrollo se usa `127.0.0.1` (solo loopback). En producción se deja `undefined`, es decir, el comportamiento por defecto de Node: escucha en todas las interfaces; no se abre a la red por una decisión explícita, sino por compatibilidad con el arranque anterior. | `codex/claude-integration:server.ts:17` en `7384ab4` |
+
+Evidencia de comportamiento (no es una suite de tests del repositorio):
+
+```powershell
+# Sin AETHER_BIND_HOST, en desarrollo:
+$env:PORT='3112'; npm run dev
+Get-NetTCPConnection -State Listen -LocalPort 3112
+# 127.0.0.1  3112
+# http://127.0.0.1:3112/ responde 200
+
+# Con AETHER_BIND_HOST=0.0.0.0, abierto a propósito:
+$env:PORT='3113'; $env:AETHER_BIND_HOST='0.0.0.0'; npm run dev
+Get-NetTCPConnection -State Listen -LocalPort 3113
+# 0.0.0.0    3113
+```
+
+El commit `7384ab4` registra la misma comprobación con el puerto `3111` («it listened on `127.0.0.1:3111` only and answered 200»). Abrir `0.0.0.0` expone el Studio, su sesión de Socket.IO y las rutas de pairing habilitadas a la red local; úsalo solo de forma deliberada (por ejemplo, para probar desde un teléfono) y vuelve a quitarlo al terminar. El CORS de Socket.IO sigue siendo `origin: '*'`; `AETHER_BIND_HOST` limita la interfaz de red, no autentica clientes.
 
 ## B. Generación de música y proveedores
 
@@ -86,7 +112,13 @@ Evidencia:
 - En `git show codex/browser-audio-pipeline:docs/STUDIO_BETA_LISTENING_AND_HANDOFF.md`, el párrafo que empieza «Con `AETHER_HOSTED_PAIRING=0`» cuenta que las capacidades respondieron `disabled`, el inicio de pairing devolvió `404 not_found` y no se creó el almacén de pruebas, mientras el broker local con `AETHER_QA_PAIRING=1` siguió verificando revisión, Apply, Undo y revocación.
 - El párrafo que menciona `npm run test:studio-hosted-production` del mismo documento: esa prueba levanta dos instancias temporales de Next con las variables de base de datos vacías y verifica `404 not_found` con el flag apagado, `503 storage_unavailable` con el flag encendido y que no aparezca PGlite, sin ejecutar migraciones ni conectar con Neon o Netlify.
 
-### 2. Estudio sin proveedor de IA
+### 2. Cerrar el Studio a la red
+
+Quitar `AETHER_BIND_HOST` y reiniciar. En desarrollo vuelve a escuchar solo en `127.0.0.1`. En producción, quitarlo devuelve el comportamiento por defecto de Node (todas las interfaces), así que si el despliegue estaba limitado con `AETHER_BIND_HOST`, hay que mantenerlo o sustituirlo por un host más restrictivo; quitarlo no es una vuelta atrás segura en producción.
+
+Evidencia: `codex/claude-integration:server.ts:17` en `7384ab4` calcula `bindHost = AETHER_BIND_HOST?.trim() || (dev ? '127.0.0.1' : undefined)`. Comprobado en esta rama en los puertos 3112 (loopback) y 3113 (`0.0.0.0`) con `Get-NetTCPConnection`; ver A2.
+
+### 3. Estudio sin proveedor de IA
 
 Quitar `OPENROUTER_API_KEY` y `OPENROUTER_KEY` (y `GOOGLE_API_KEY` si se usa la voz) sin tocar el resto de interruptores: `/api/agent` sigue respondiendo con la generación local determinista, sin llamar a un modelo en vivo.
 
