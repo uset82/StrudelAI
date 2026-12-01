@@ -1,6 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useGardenComparison } from './GardenComparisonContext';
+import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
+import type { StudioPairedGardenVariation } from '@/lib/studio/gardenPaired';
 import { STUDIO_TRACKS, type StudioProject } from '@/lib/studio/commands';
 import { arrangementPlanSchema, type StudioArrangementSnapshot } from '@/lib/studio/arrangementPlan';
 import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnnPlan';
@@ -20,7 +23,7 @@ const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
 type SyncReply = { pending: unknown; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
@@ -37,6 +40,13 @@ const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejecte
 };
 
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
+
+function isGardenRequest(value: unknown): value is StudioPairedGardenVariation {
+    if (!value || typeof value !== 'object' || !('kind' in value) || value.kind !== 'garden') return false;
+    const pending = value as StudioPairedGardenVariation;
+    return Number.isFinite(pending.expiresAt) && gardenVariationRequestSchema.safeParse(pending.request).success
+        && pending.request.requestId === pending.requestId;
+}
 
 function isDraft(value: unknown): value is StudioPairingDraft {
     if (!value || typeof value !== 'object' || 'kind' in value) return false;
@@ -95,8 +105,9 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter }: {
+export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange }: {
     project: StudioProject;
+    onGardenExchange: (request: string, reply: string) => void;
     stageDraft: (draft: StudioPairedTrackProposal) => StudioPairingAck;
     arrangement?: StudioArrangementSnapshot;
     stagePairedArrangement: (draft: StudioPairedArrangementDraft) => StudioPairingAck;
@@ -121,6 +132,8 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     const [shareVoice, setShareVoice] = useState(false);
     const [shareMixer, setShareMixer] = useState(false);
     const [shareDj, setShareDj] = useState(false);
+    const [shareGarden, setShareGarden] = useState(false);
+    const garden = useGardenComparison();
     const [session, setSession] = useState<OwnerSession | null>(null);
     const [busy, setBusy] = useState(false);
     const [paired, setPaired] = useState(false);
@@ -196,9 +209,10 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 const commandUpdate = session.dj.update();
                 const djAck = session.dj.receipt();
                 const outgoing = ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
+                const plant = session.shareGarden ? garden?.inspect() : null;
                 attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
-                    snapshot: { ...browserSharedSnapshot(currentProps.current.project, session, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}) },
+                    snapshot: { ...browserSharedSnapshot(currentProps.current.project, session, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
                     ...(outgoing ? { ack: browserWireAck(outgoing, Boolean(session.relay.prefix)) } : {}),
                     ...(commandUpdate ? { commandUpdate } : {}),
                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
@@ -214,7 +228,25 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;
-                if (isPairedDjDraft(result.pending)) {
+                if (isGardenRequest(result.pending)) {
+                    const pending = result.pending;
+                    if (lastAck?.requestId === pending.requestId) ack = lastAck;
+                    else {
+                        if (!result.paired || !session.allowDraft || !session.shareGarden || !garden || pending.expiresAt <= Date.now()) {
+                            ack = {requestId:pending.requestId, status:'rejected', reason:'Grow request expired or permission is unavailable.'};
+                        } else {
+                            const receipt = garden.requestVariations(pending.request);
+                            const ready = receipt.status === 'ready';
+                            const message = ready ? 'Three variations ready. Compare Original, A, B and C in Grow.'
+                                : receipt.reason === 'stale' ? 'Track changed. Grow again.' : 'Grow request declined (' + receipt.reason + ').';
+                            ack = {requestId:pending.requestId, status:ready ? 'staged' : 'rejected', garden:receipt, ...(ready ? {} : {reason:message})};
+                            setNotice(message);
+                            onGardenExchange(pending.request.intent, message);
+                        }
+                        lastAck = ack;
+                    }
+                    retryDelay = 100;
+                } else if (isPairedDjDraft(result.pending)) {
                     ack = session.dj.receive(result.pending, session.allowDraft);
                     setNotice(ack ? (ack.status === 'staged' ? 'DJ plan approved and both recordings loaded.' : 'DJ plan rejected.') : 'Open DJ to review the proposed decks. No audio was started.');
                 } else if (isArrangementDraft(result.pending) || isSsnnDraft(result.pending) || isVoiceDraft(result.pending) || isMixerDraft(result.pending) || isMultiTrackDraft(result.pending) || (session.relay.prefix && isHostedBrowserRangeDraft(result.pending)) || isDraft(result.pending)) {
@@ -273,7 +305,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             if (performSession.current === perform) performSession.current = null;
             window.clearTimeout(timer);
         };
-    }, [session, djEvents]);
+    }, [session, djEvents, garden, onGardenExchange]);
 
     const start = async () => {
         if (startup.current || currentSession.current || hostedPairing === null) return;
@@ -287,11 +319,13 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         try {
             const scopes = browserPairingScopes(relayConfig, canDraft, canPerform);
             const sharingDj = Boolean(relayConfig.prefix) && shareDj;
+            const sharingGarden = !relayConfig.prefix && shareGarden;
+            const plant = sharingGarden ? garden?.inspect() : null;
             const dj = createDjBrowserSession(sharingDj, () => djPort.current, reviewDj);
             const djSnapshot = dj.snapshot();
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes,
-                snapshot: { ...browserSharedSnapshot(currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer }, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}) },
+                snapshot: { ...browserSharedSnapshot(currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer }, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
@@ -300,7 +334,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             }
             const active = {
                 ...result, relay: relayConfig, allowDraft: canDraft, allowPerform: scopes.includes('perform'),
-                shareArrangement, shareSsnn, shareVoice, shareMixer, shareDj: sharingDj, dj,
+                shareArrangement, shareSsnn, shareVoice, shareMixer, shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
             currentSession.current = active;
             djEvents.current = dj;
@@ -359,6 +393,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareSsnn} disabled={busy} onChange={(event) => setShareSsnn(event.currentTarget.checked)} /> Share SSNN preset settings (no run or listening status)</label>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareVoice} disabled={busy} onChange={(event) => setShareVoice(event.currentTarget.checked)} /> Share voice effect settings (no clips or text)</label>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareMixer} disabled={busy} onChange={(event) => setShareMixer(event.currentTarget.checked)} /> Share mixer settings (no playback access)</label>
+                        {!relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareGarden} disabled={busy} onChange={event => setShareGarden(event.currentTarget.checked)}/> Share current Grow plant and variations</label>}
                         {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareDj} disabled={busy} onChange={event => setShareDj(event.currentTarget.checked)} /> Share DJ with the IDE (bundled track IDs only)</label>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
                     {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input data-studio-pairing-perform type="checkbox" checked={canPerform} disabled={busy} onChange={(event) => setCanPerform(event.currentTarget.checked)} /> Allow playback control</label>}
@@ -373,6 +408,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     {session.shareMixer && <span className="text-slate-400">{mixer ? 'Mixer settings shared' : 'Mixer settings unavailable to share'}</span>}
                     {session.allowPerform && <span className="text-slate-400">Playback control allowed</span>}
                     {session.shareDj && <span className="text-slate-400">DJ shared</span>}
+                    {session.shareGarden && <span className="text-slate-400">Grow shared</span>}
                     {!paired && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
                 </div>

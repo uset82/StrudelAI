@@ -1,0 +1,8 @@
+Command: node --import tsx tools/test-studio-grow-paired-browser.mjs http://127.0.0.1:3144
+Exit code: 0
+
+Playlist fixture contains a manually duplicated clip.
+Disposable local room and IDE paired.
+Hand-written bass reviewed and applied in Code.
+Browser acknowledged the three requested variations.
+PASS: production Chromium + stdio MCP returned the same three IDs, rejected wrong-room and stale requests, auditioned B without a microphone, applied only bass timbre, and kept the manual Playlist clip through Apply and Undo. Explicit sync updated the Playlist.

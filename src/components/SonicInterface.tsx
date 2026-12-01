@@ -23,6 +23,8 @@ import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixe
 import { STUDIO_VIEWS, isStudioHome, studioHomeUrl, studioViewFragment, studioViewMode, studioViewSchema, viewForMode, viewFromFragment, type ViewMode } from '@/lib/studio/viewLink';
 import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
+import { GardenComparisonContext } from './GardenComparisonContext';
+import { buildGardenVariationRequest, gardenChangeKind } from '@/lib/studio/gardenPaired';
 import { GardenPatchPanel } from './GardenPatchPanel';
 import { SSNNSynthesizer } from './SSNNSynthesizer';
 import { SsnnPresetDraftPanel } from './SsnnPresetDraftPanel';
@@ -436,6 +438,9 @@ export default function SonicInterface() {
         sendCommand: sendMusicCommand,
         logLocalExchange,
         stageGardenPatch,
+        gardenComparison,
+        gardenSoundReview,
+        closeGardenSoundReview,
         startSession,
         setLocalTransport,
         isTransportAudioUnlocked,
@@ -655,6 +660,22 @@ export default function SonicInterface() {
             logLocalExchange(prompt.slice(0, 4105), stageFromChat(prompt.slice('/arrange'.length).trim()));
             return;
         }
+        const gardenText = /^\/grow\s+(.+)$/i.exec(prompt)?.[1]
+            ?? (viewMode === 'garden' && !prompt.startsWith('/') && /\b(this|my)\b/i.test(prompt) && gardenChangeKind(prompt) !== 'custom' ? prompt : '');
+        if (gardenText) {
+            const snapshot = gardenComparison.inspect();
+            let reply = 'Open Grow and choose a track first.';
+            if (snapshot) {
+                const built = buildGardenVariationRequest({prompt:gardenText, snapshot});
+                if (built.ok) {
+                    const receipt = gardenComparison.requestVariations(built.request);
+                    reply = receipt.status === 'ready' ? 'Three variations ready. Compare Original, A, B and C in Grow.'
+                        : 'Grow could not use the current plant. Select the track and try again.';
+                } else reply = built.message;
+            }
+            logLocalExchange(prompt, reply);
+            return;
+        }
         if (/^\/garden(?:\s|$)/i.test(prompt)) {
             const json = prompt.slice('/garden'.length).trim();
             let reply: string;
@@ -671,7 +692,7 @@ export default function SonicInterface() {
             return;
         }
         return sendMusicCommand(text);
-    }, [handleSmartCommand, logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
+    }, [handleSmartCommand, logLocalExchange, sendMusicCommand, stageFromChat, stageGardenPatch, gardenComparison, previewSsnn, stopSsnn, stageVoice, stageMixer, viewMode, setViewMode]);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     // Compatibility with the natural-language voice endpoint. Treat its payload
     // as a proposal, never as permission to play ambience, speak, or use a file.
@@ -1215,7 +1236,7 @@ export default function SonicInterface() {
         setTransportMode('PAT');
         setViewMode('simple');
     }}/>;
-    return <div className="wb-studio" onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
+    return <GardenComparisonContext.Provider value={gardenComparison}><div className="wb-studio" onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
         onBlur={e => displayHint(e.relatedTarget)} onMouseLeave={() => displayHint(document.activeElement)}>
         <link rel="icon" href={GROOVE_ICON}/>
         <header className="wb-transport" data-transport-mode={transportMode} data-studio-main-transport={editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing'} data-studio-transport-armed={state?.isPlaying === true || editorPlayback !== 'idle'}>
@@ -1291,7 +1312,7 @@ export default function SonicInterface() {
                         </div>
                         <div className="wb-code-surface" hidden={codeTab !== 'spectrum'}>{viewMode === 'simple' && codeTab === 'spectrum' && <SpectrumAnalyzer analyser={analyser}/>}</div>
                         <details className="wb-tools"><summary>Mixer drafts</summary><MixerDraftPanel {...mixer.controls}/></details>
-                        <StudioPairingPanel project={studioProject} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                        <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                             stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                             stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                             isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport}/>
@@ -1344,5 +1365,15 @@ export default function SonicInterface() {
                 </>}
             </div>
         </div>}
-    </div>;
+        {gardenSoundReview && <dialog ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
+            className="wb-garden-sound-review" aria-labelledby="garden-sound-review-title" onClose={closeGardenSoundReview}>
+            <form method="dialog" className="wb-dock-title">
+                <h2 id="garden-sound-review-title">Review Garden sound</h2>
+                <button aria-label="Close sound review"><X/></button>
+            </form>
+            <p>Use the reference patch to adapt the sound in your Strudel code.</p>
+            <label>Current track source<textarea rows={5} readOnly value={gardenSoundReview.originalSource}/></label>
+            <label>Reference patch<textarea rows={4} defaultValue={gardenSoundReview.referenceSource}/></label>
+        </dialog>}
+    </div></GardenComparisonContext.Provider>;
 }

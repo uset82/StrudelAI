@@ -1,0 +1,61 @@
+{
+  "sourceCommit": "1a76510eefff64a90a22c56a78ff2f04bef784f7",
+  "room": "grow-baseline-1a76510",
+  "project": "project-handwritten.json",
+  "starter": "Studio starter",
+  "handwrittenBass": "note(\"c2 ~ eb2 g1\").s(\"sine\").gain(0.47)",
+  "playlistCommands": [
+    {
+      "type": "move_clip",
+      "clipId": "clip-bass-1",
+      "laneId": "lane-bass",
+      "startBar": 6
+    }
+  ],
+  "clipBefore": "Sub, Bass, bars 9–16",
+  "clipAfter": "Sub, Bass, bars 7–14",
+  "clipsAfterManualEdit": [
+    {
+      "id": "clip-vocals-1",
+      "lane": "lane-vocals",
+      "label": "Verse, Vocals, bars 1–8"
+    },
+    {
+      "id": "clip-drums-1",
+      "lane": "lane-drums",
+      "label": "Beat, Drums, bars 1–16"
+    },
+    {
+      "id": "clip-bass-1",
+      "lane": "lane-bass",
+      "label": "Sub, Bass, bars 7–14"
+    },
+    {
+      "id": "clip-melody-1",
+      "lane": "lane-melody",
+      "label": "Keys, Guitar, bars 5–12"
+    }
+  ],
+  "legacyRecipe": {
+    "version": 1,
+    "trackId": "bass",
+    "seed": "baseline-bass",
+    "depth": "wild",
+    "branch": 8
+  },
+  "legacyVariantIndices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "beforeLegacyRevision": 1,
+  "afterLegacyRevision": 1,
+  "legacyDraft": "project-legacy-staged.json",
+  "tracksAndTimelineUnchangedByRecipe": true
+}

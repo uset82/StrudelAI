@@ -1,0 +1,1373 @@
+{
+  "room": "grow-codex-design-review",
+  "desktopSlotCenter": {
+    "box": {
+      "x": 532.65625,
+      "y": 702.90625,
+      "width": 118.671875,
+      "height": 41.125,
+      "top": 702.90625,
+      "right": 651.328125,
+      "bottom": 744.03125,
+      "left": 532.65625
+    },
+    "hit": "GardenRadialControl-module__tefWOW__dragSurface",
+    "same": false
+  },
+  "afterTwoRightArrows": {
+    "pressed": "B",
+    "focused": "B",
+    "outline": "rgb(246, 183, 101) solid 2px",
+    "offset": "-2px"
+  },
+  "focusBOnly": {
+    "pressed": "Original",
+    "focused": "B",
+    "outline": "rgb(246, 183, 101) solid 2px",
+    "offset": "-2px"
+  },
+  "coldSelection": {
+    "contexts": 0,
+    "mic": 0,
+    "rms": 0,
+    "centroidHz": 0,
+    "seconds": 0,
+    "listening": false,
+    "radius": 0.13,
+    "armed": "false",
+    "branch": "C, play at 13% growth"
+  },
+  "growth": {
+    "1440-0": {
+      "plant": {
+        "x": 223,
+        "y": 272.53125,
+        "width": 556,
+        "height": 556,
+        "top": 272.53125,
+        "right": 779,
+        "bottom": 828.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 0% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 0% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 1.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "0%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0,
+        "listening": false,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D#, play at 0% growth"
+      },
+      "viewport": [
+        1440,
+        900
+      ],
+      "reducedMotion": true,
+      "width": 1440
+    },
+    "1440-50": {
+      "plant": {
+        "x": 223,
+        "y": 272.53125,
+        "width": 556,
+        "height": 556,
+        "top": 272.53125,
+        "right": 779,
+        "bottom": 828.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 107,
+            "y": 96.9000015258789,
+            "width": 28.5,
+            "height": 6.7615203857421875
+          },
+          "d": "M 107 103.1 Q 121.25 104.9 135.5 100.93 L 135.5 99.07 Q 121.25 101.49 107 96.9 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 122.31999969482422,
+            "y": 97.98999786376953,
+            "width": 5.120002746582031,
+            "height": 4.8000030517578125
+          },
+          "d": "M 124.74 102.79 Q 125.46 100.06 127.44 98.89 L 126.72 97.99 Q 124.14 98.42 122.32 99.8 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 128.3000030517578,
+            "y": 99.2300033569336,
+            "width": 5.0200042724609375,
+            "height": 4.279998779296875
+          },
+          "d": "M 128.3 102.6 Q 130.89 102.41 132.77 103.51 L 133.32 102.5 Q 131.91 100.55 130.16 99.23 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 50% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 50% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 3.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "50%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0.10133333333333333,
+        "listening": false,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D#, play at 50% growth"
+      },
+      "viewport": [
+        1440,
+        900
+      ],
+      "reducedMotion": true,
+      "width": 1440
+    },
+    "1440-100": {
+      "plant": {
+        "x": 223,
+        "y": 272.53125,
+        "width": 556,
+        "height": 556,
+        "top": 272.53125,
+        "right": 779,
+        "bottom": 828.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 105.66000366210938,
+            "y": 97.5,
+            "width": 46.03999328613281,
+            "height": 6.655548095703125
+          },
+          "d": "M 105.66 102.5 Q 128.68 106.53 151.7 100.75 L 151.7 99.25 Q 128.68 103.78 105.66 97.5 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 131.38999938964844,
+            "y": 85.56999969482422,
+            "width": 21.330001831054688,
+            "height": 17.730003356933594
+          },
+          "d": "M 133.34 103.3 Q 140.08 91.14 152.72 86.29 L 152.13 85.57 Q 139.01 89.81 131.39 100.88 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 141.27000427246094,
+            "y": 81.44000244140625,
+            "width": 3.019989013671875,
+            "height": 10.470001220703125
+          },
+          "d": "M 143.17 91.91 Q 143.86 86.75 144.29 81.54 L 143.72 81.44 Q 142.82 86.57 141.27 91.58 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 140.8800048828125,
+            "y": 100.08999633789062,
+            "width": 21.69000244140625,
+            "height": 12.19000244140625
+          },
+          "d": "M 140.88 102.86 Q 149.21 112.19 162.16 112.28 L 162.57 111.44 Q 149.97 110.66 142.27 100.09 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 151.89999389648438,
+            "y": 107.37999725341797,
+            "width": 10.8800048828125,
+            "height": 3.002593994140625
+          },
+          "d": "M 152.16 110.1 Q 157.77 111.21 162.78 107.96 L 162.7 107.38 Q 157.62 110.16 151.9 108.2 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 157.3699951171875,
+            "y": 110.87000274658203,
+            "width": 4.05999755859375,
+            "height": 8.079994201660156
+          },
+          "d": "M 157.37 111.56 Q 158.01 115.68 160.89 118.95 L 161.43 118.75 Q 159 115.3 159.17 110.87 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 100% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 100% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Btriangle · 7.3 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "100%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0.2906666666666667,
+        "listening": false,
+        "radius": 1,
+        "armed": "false",
+        "branch": "D#, play at 100% growth"
+      },
+      "viewport": [
+        1440,
+        900
+      ],
+      "reducedMotion": true,
+      "width": 1440
+    },
+    "1280-0": {
+      "plant": {
+        "x": 223,
+        "y": 128.53125,
+        "width": 664,
+        "height": 664,
+        "top": 128.53125,
+        "right": 887,
+        "bottom": 792.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 0% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 0% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 1.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "0%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0.5413333333333333,
+        "listening": false,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D#, play at 0% growth"
+      },
+      "viewport": [
+        1280,
+        720
+      ],
+      "reducedMotion": true,
+      "width": 1280
+    },
+    "1280-50": {
+      "plant": {
+        "x": 223,
+        "y": 128.53125,
+        "width": 664,
+        "height": 664,
+        "top": 128.53125,
+        "right": 887,
+        "bottom": 792.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 107,
+            "y": 96.9000015258789,
+            "width": 28.5,
+            "height": 6.7615203857421875
+          },
+          "d": "M 107 103.1 Q 121.25 104.9 135.5 100.93 L 135.5 99.07 Q 121.25 101.49 107 96.9 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 122.31999969482422,
+            "y": 97.98999786376953,
+            "width": 5.120002746582031,
+            "height": 4.8000030517578125
+          },
+          "d": "M 124.74 102.79 Q 125.46 100.06 127.44 98.89 L 126.72 97.99 Q 124.14 98.42 122.32 99.8 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 128.3000030517578,
+            "y": 99.2300033569336,
+            "width": 5.0200042724609375,
+            "height": 4.279998779296875
+          },
+          "d": "M 128.3 102.6 Q 130.89 102.41 132.77 103.51 L 133.32 102.5 Q 131.91 100.55 130.16 99.23 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 50% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 50% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 3.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "50%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0.752,
+        "listening": false,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D#, play at 50% growth"
+      },
+      "viewport": [
+        1280,
+        720
+      ],
+      "reducedMotion": true,
+      "width": 1280
+    },
+    "1280-100": {
+      "plant": {
+        "x": 223,
+        "y": 128.53125,
+        "width": 664,
+        "height": 664,
+        "top": 128.53125,
+        "right": 887,
+        "bottom": 792.53125,
+        "left": 223
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 105.66000366210938,
+            "y": 97.5,
+            "width": 46.03999328613281,
+            "height": 6.655548095703125
+          },
+          "d": "M 105.66 102.5 Q 128.68 106.53 151.7 100.75 L 151.7 99.25 Q 128.68 103.78 105.66 97.5 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 131.38999938964844,
+            "y": 85.56999969482422,
+            "width": 21.330001831054688,
+            "height": 17.730003356933594
+          },
+          "d": "M 133.34 103.3 Q 140.08 91.14 152.72 86.29 L 152.13 85.57 Q 139.01 89.81 131.39 100.88 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 141.27000427246094,
+            "y": 81.44000244140625,
+            "width": 3.019989013671875,
+            "height": 10.470001220703125
+          },
+          "d": "M 143.17 91.91 Q 143.86 86.75 144.29 81.54 L 143.72 81.44 Q 142.82 86.57 141.27 91.58 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 140.8800048828125,
+            "y": 100.08999633789062,
+            "width": 21.69000244140625,
+            "height": 12.19000244140625
+          },
+          "d": "M 140.88 102.86 Q 149.21 112.19 162.16 112.28 L 162.57 111.44 Q 149.97 110.66 142.27 100.09 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 151.89999389648438,
+            "y": 107.37999725341797,
+            "width": 10.8800048828125,
+            "height": 3.002593994140625
+          },
+          "d": "M 152.16 110.1 Q 157.77 111.21 162.78 107.96 L 162.7 107.38 Q 157.62 110.16 151.9 108.2 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 157.3699951171875,
+            "y": 110.87000274658203,
+            "width": 4.05999755859375,
+            "height": 8.079994201660156
+          },
+          "d": "M 157.37 111.56 Q 158.01 115.68 160.89 118.95 L 161.43 118.75 Q 159 115.3 159.17 110.87 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 100% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 100% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Btriangle · 7.3 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "100%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 0.952,
+        "listening": false,
+        "radius": 1,
+        "armed": "false",
+        "branch": "D#, play at 100% growth"
+      },
+      "viewport": [
+        1280,
+        720
+      ],
+      "reducedMotion": true,
+      "width": 1280
+    },
+    "390-0": {
+      "plant": {
+        "x": 15,
+        "y": 390.53125,
+        "width": 350,
+        "height": 350,
+        "top": 390.53125,
+        "right": 365,
+        "bottom": 740.53125,
+        "left": 15
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 0% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 0% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 1.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "0%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 1.4213333333333333,
+        "listening": false,
+        "radius": 0,
+        "armed": "false",
+        "branch": "D#, play at 0% growth"
+      },
+      "viewport": [
+        390,
+        844
+      ],
+      "reducedMotion": true,
+      "width": 390
+    },
+    "390-50": {
+      "plant": {
+        "x": 15,
+        "y": 390.53125,
+        "width": 350,
+        "height": 350,
+        "top": 390.53125,
+        "right": 365,
+        "bottom": 740.53125,
+        "left": 15
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 107,
+            "y": 96.9000015258789,
+            "width": 28.5,
+            "height": 6.7615203857421875
+          },
+          "d": "M 107 103.1 Q 121.25 104.9 135.5 100.93 L 135.5 99.07 Q 121.25 101.49 107 96.9 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 122.31999969482422,
+            "y": 97.98999786376953,
+            "width": 5.120002746582031,
+            "height": 4.8000030517578125
+          },
+          "d": "M 124.74 102.79 Q 125.46 100.06 127.44 98.89 L 126.72 97.99 Q 124.14 98.42 122.32 99.8 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 128.3000030517578,
+            "y": 99.2300033569336,
+            "width": 5.0200042724609375,
+            "height": 4.279998779296875
+          },
+          "d": "M 128.3 102.6 Q 130.89 102.41 132.77 103.51 L 133.32 102.5 Q 131.91 100.55 130.16 99.23 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 50% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 50% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Bsquare · 3.7 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "50%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 1.5706666666666667,
+        "listening": false,
+        "radius": 0.5,
+        "armed": "false",
+        "branch": "D#, play at 50% growth"
+      },
+      "viewport": [
+        390,
+        844
+      ],
+      "reducedMotion": true,
+      "width": 390
+    },
+    "390-100": {
+      "plant": {
+        "x": 15,
+        "y": 390.53125,
+        "width": 350,
+        "height": 350,
+        "top": 390.53125,
+        "right": 365,
+        "bottom": 740.53125,
+        "left": 15
+      },
+      "seed": {
+        "cx": 100,
+        "cy": 100,
+        "r": 11,
+        "creases": 2
+      },
+      "seedTone": [
+        "rgb(201, 154, 107)",
+        "rgb(154, 109, 72)",
+        "rgb(99, 68, 47)"
+      ],
+      "paths": [
+        {
+          "depth": "0",
+          "box": {
+            "x": 105.66000366210938,
+            "y": 97.5,
+            "width": 46.03999328613281,
+            "height": 6.655548095703125
+          },
+          "d": "M 105.66 102.5 Q 128.68 106.53 151.7 100.75 L 151.7 99.25 Q 128.68 103.78 105.66 97.5 Z",
+          "color": "color(srgb 0.687765 0.627059 0.403843)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 131.38999938964844,
+            "y": 85.56999969482422,
+            "width": 21.330001831054688,
+            "height": 17.730003356933594
+          },
+          "d": "M 133.34 103.3 Q 140.08 91.14 152.72 86.29 L 152.13 85.57 Q 139.01 89.81 131.39 100.88 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 141.27000427246094,
+            "y": 81.44000244140625,
+            "width": 3.019989013671875,
+            "height": 10.470001220703125
+          },
+          "d": "M 143.17 91.91 Q 143.86 86.75 144.29 81.54 L 143.72 81.44 Q 142.82 86.57 141.27 91.58 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "1",
+          "box": {
+            "x": 140.8800048828125,
+            "y": 100.08999633789062,
+            "width": 21.69000244140625,
+            "height": 12.19000244140625
+          },
+          "d": "M 140.88 102.86 Q 149.21 112.19 162.16 112.28 L 162.57 111.44 Q 149.97 110.66 142.27 100.09 Z",
+          "color": "color(srgb 0.63098 0.604471 0.410588)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 151.89999389648438,
+            "y": 107.37999725341797,
+            "width": 10.8800048828125,
+            "height": 3.002593994140625
+          },
+          "d": "M 152.16 110.1 Q 157.77 111.21 162.78 107.96 L 162.7 107.38 Q 157.62 110.16 151.9 108.2 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        },
+        {
+          "depth": "2",
+          "box": {
+            "x": 157.3699951171875,
+            "y": 110.87000274658203,
+            "width": 4.05999755859375,
+            "height": 8.079994201660156
+          },
+          "d": "M 157.37 111.56 Q 158.01 115.68 160.89 118.95 L 161.43 118.75 Q 159 115.3 159.17 110.87 Z",
+          "color": "color(srgb 0.556314 0.553647 0.376784)"
+        }
+      ],
+      "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+      "pitches": [
+        "C, play at 13% growth",
+        "C#, play at 8% growth",
+        "D, play at 8% growth",
+        "D#, play at 100% growth",
+        "E, play at 16% growth",
+        "F, play at 16% growth",
+        "F#, play at 8% growth",
+        "G, play at 8% growth",
+        "G#, play at 8% growth",
+        "A, play at 13% growth",
+        "A#, play at 18% growth",
+        "B, play at 12% growth"
+      ],
+      "pitch": "D#, play at 100% growth",
+      "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+      "selected": "B",
+      "slotText": "Btriangle · 7.3 kHz",
+      "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+      "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+      "slotBorder": "rgb(163, 182, 136)",
+      "audibleListening": false,
+      "radius": "100%",
+      "signal": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "seconds": 1.712,
+        "listening": false,
+        "radius": 1,
+        "armed": "false",
+        "branch": "D#, play at 100% growth"
+      },
+      "viewport": [
+        390,
+        844
+      ],
+      "reducedMotion": true,
+      "width": 390
+    }
+  },
+  "phoneHitTest": {
+    "box": {
+      "x": 15,
+      "y": 390.53125,
+      "width": 350,
+      "height": 350,
+      "top": 390.53125,
+      "right": 365,
+      "bottom": 740.53125,
+      "left": 15
+    },
+    "pixelCenters": [
+      {
+        "side": 49,
+        "x": 165,
+        "y": 398
+      },
+      {
+        "side": 38,
+        "x": 230,
+        "y": 415
+      },
+      {
+        "side": 38,
+        "x": 296,
+        "y": 476
+      },
+      {
+        "side": 49,
+        "x": 308,
+        "y": 538
+      },
+      {
+        "side": 38,
+        "x": 301,
+        "y": 605
+      },
+      {
+        "side": 39,
+        "x": 231,
+        "y": 676
+      },
+      {
+        "side": 49,
+        "x": 165,
+        "y": 684
+      },
+      {
+        "side": 39,
+        "x": 110,
+        "y": 676
+      },
+      {
+        "side": 38,
+        "x": 41,
+        "y": 605
+      },
+      {
+        "side": 49,
+        "x": 23,
+        "y": 538
+      },
+      {
+        "side": 38,
+        "x": 46,
+        "y": 476
+      },
+      {
+        "side": 38,
+        "x": 112,
+        "y": 415
+      }
+    ],
+    "probes": [
+      {
+        "index": 0,
+        "x": 190,
+        "y": 422.03125,
+        "label": "C, play at 13% growth",
+        "centerHit": 0,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 1,
+        "x": 261.75,
+        "y": 441.2566045569331,
+        "label": "C#, play at 8% growth",
+        "centerHit": 1,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 2,
+        "x": 314.27464544306696,
+        "y": 493.78125,
+        "label": "D, play at 8% growth",
+        "centerHit": 2,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 3,
+        "x": 333.5,
+        "y": 565.53125,
+        "label": "D#, play at 100% growth",
+        "centerHit": 3,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 4,
+        "x": 314.27464544306696,
+        "y": 637.28125,
+        "label": "E, play at 16% growth",
+        "centerHit": 4,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 5,
+        "x": 261.75,
+        "y": 689.8058954430669,
+        "label": "F, play at 16% growth",
+        "centerHit": 5,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 6,
+        "x": 190,
+        "y": 709.03125,
+        "label": "F#, play at 8% growth",
+        "centerHit": 6,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 7,
+        "x": 118.25000000000004,
+        "y": 689.8058954430669,
+        "label": "G, play at 8% growth",
+        "centerHit": 7,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 8,
+        "x": 65.72535455693306,
+        "y": 637.28125,
+        "label": "G#, play at 8% growth",
+        "centerHit": 8,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 9,
+        "x": 46.5,
+        "y": 565.53125,
+        "label": "A, play at 13% growth",
+        "centerHit": 9,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 10,
+        "x": 65.72535455693307,
+        "y": 493.78125,
+        "label": "A#, play at 18% growth",
+        "centerHit": 10,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      },
+      {
+        "index": 11,
+        "x": 118.24999999999994,
+        "y": 441.2566045569331,
+        "label": "B, play at 12% growth",
+        "centerHit": 11,
+        "innerHit": -1,
+        "innerSurface": "GardenRadialControl-module__tefWOW__dragSurface"
+      }
+    ],
+    "slots": [
+      {
+        "slot": "Original",
+        "box": {
+          "x": 18,
+          "y": 777.09375,
+          "width": 103.03125,
+          "height": 44,
+          "top": 777.09375,
+          "right": 121.03125,
+          "bottom": 821.09375,
+          "left": 18
+        }
+      },
+      {
+        "slot": "A",
+        "box": {
+          "x": 125.03125,
+          "y": 777.09375,
+          "width": 76.3125,
+          "height": 44,
+          "top": 777.09375,
+          "right": 201.34375,
+          "bottom": 821.09375,
+          "left": 125.03125
+        }
+      },
+      {
+        "slot": "B",
+        "box": {
+          "x": 205.34375,
+          "y": 777.09375,
+          "width": 76.328125,
+          "height": 44,
+          "top": 777.09375,
+          "right": 281.671875,
+          "bottom": 821.09375,
+          "left": 205.34375
+        }
+      },
+      {
+        "slot": "C",
+        "box": {
+          "x": 285.671875,
+          "y": 777.09375,
+          "width": 76.328125,
+          "height": 44,
+          "top": 777.09375,
+          "right": 362,
+          "bottom": 821.09375,
+          "left": 285.671875
+        }
+      }
+    ]
+  },
+  "touchNeighborOrder": [
+    2,
+    3,
+    4,
+    3
+  ],
+  "DsharpGrowthAfterSectorTaps": "0.5",
+  "sounded": {
+    "plant": {
+      "x": 223,
+      "y": 272.53125,
+      "width": 556,
+      "height": 556,
+      "top": 272.53125,
+      "right": 779,
+      "bottom": 828.53125,
+      "left": 223
+    },
+    "seed": {
+      "cx": 100,
+      "cy": 100,
+      "r": 11,
+      "creases": 2
+    },
+    "seedTone": [
+      "rgb(201, 154, 107)",
+      "rgb(154, 109, 72)",
+      "rgb(99, 68, 47)"
+    ],
+    "paths": [
+      {
+        "depth": "0",
+        "box": {
+          "x": 107,
+          "y": 96.9000015258789,
+          "width": 28.5,
+          "height": 6.7615203857421875
+        },
+        "d": "M 107 103.1 Q 121.25 104.9 135.5 100.93 L 135.5 99.07 Q 121.25 101.49 107 96.9 Z",
+        "color": "rgb(174, 224, 120)"
+      },
+      {
+        "depth": "1",
+        "box": {
+          "x": 122.31999969482422,
+          "y": 97.98999786376953,
+          "width": 5.120002746582031,
+          "height": 4.8000030517578125
+        },
+        "d": "M 124.74 102.79 Q 125.46 100.06 127.44 98.89 L 126.72 97.99 Q 124.14 98.42 122.32 99.8 Z",
+        "color": "rgb(174, 224, 120)"
+      },
+      {
+        "depth": "1",
+        "box": {
+          "x": 128.3000030517578,
+          "y": 99.2300033569336,
+          "width": 5.0200042724609375,
+          "height": 4.279998779296875
+        },
+        "d": "M 128.3 102.6 Q 130.89 102.41 132.77 103.51 L 133.32 102.5 Q 131.91 100.55 130.16 99.23 Z",
+        "color": "rgb(174, 224, 120)"
+      }
+    ],
+    "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+    "pitches": [
+      "C, play at 13% growth",
+      "C#, play at 8% growth",
+      "D, play at 8% growth",
+      "D#, play at 50% growth",
+      "E, play at 16% growth",
+      "F, play at 16% growth",
+      "F#, play at 8% growth",
+      "G, play at 8% growth",
+      "G#, play at 8% growth",
+      "A, play at 13% growth",
+      "A#, play at 18% growth",
+      "B, play at 12% growth"
+    ],
+    "pitch": "D#, play at 50% growth",
+    "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+    "selected": "B",
+    "slotText": "Bsquare · 3.7 kHz",
+    "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+    "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+    "slotBorder": "rgb(163, 182, 136)",
+    "audibleListening": true,
+    "radius": "50%",
+    "signal": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0.041591484475448484,
+      "centroidHz": 186,
+      "seconds": 4.981333333333334,
+      "listening": true,
+      "radius": 0.5,
+      "armed": "false",
+      "branch": "D#, play at 50% growth"
+    },
+    "viewport": [
+      1440,
+      900
+    ],
+    "reducedMotion": true,
+    "width": 1440
+  },
+  "released": {
+    "plant": {
+      "x": 223,
+      "y": 272.53125,
+      "width": 556,
+      "height": 556,
+      "top": 272.53125,
+      "right": 779,
+      "bottom": 828.53125,
+      "left": 223
+    },
+    "seed": {
+      "cx": 100,
+      "cy": 100,
+      "r": 11,
+      "creases": 2
+    },
+    "seedTone": [
+      "rgb(201, 154, 107)",
+      "rgb(154, 109, 72)",
+      "rgb(99, 68, 47)"
+    ],
+    "paths": [
+      {
+        "depth": "0",
+        "box": {
+          "x": 107,
+          "y": 96.9000015258789,
+          "width": 28.5,
+          "height": 6.7615203857421875
+        },
+        "d": "M 107 103.1 Q 121.25 104.9 135.5 100.93 L 135.5 99.07 Q 121.25 101.49 107 96.9 Z",
+        "color": "color(srgb 0.687765 0.627059 0.403843)"
+      },
+      {
+        "depth": "1",
+        "box": {
+          "x": 122.31999969482422,
+          "y": 97.98999786376953,
+          "width": 5.120002746582031,
+          "height": 4.8000030517578125
+        },
+        "d": "M 124.74 102.79 Q 125.46 100.06 127.44 98.89 L 126.72 97.99 Q 124.14 98.42 122.32 99.8 Z",
+        "color": "color(srgb 0.63098 0.604471 0.410588)"
+      },
+      {
+        "depth": "1",
+        "box": {
+          "x": 128.3000030517578,
+          "y": 99.2300033569336,
+          "width": 5.0200042724609375,
+          "height": 4.279998779296875
+        },
+        "d": "M 128.3 102.6 Q 130.89 102.41 132.77 103.51 L 133.32 102.5 Q 131.91 100.55 130.16 99.23 Z",
+        "color": "color(srgb 0.63098 0.604471 0.410588)"
+      }
+    ],
+    "seedName": "Parent seed · B\nBass / subsoil-b-fa3vpp · brutal square\nPlant seed\nNew Seed",
+    "pitches": [
+      "C, play at 13% growth",
+      "C#, play at 8% growth",
+      "D, play at 8% growth",
+      "D#, play at 50% growth",
+      "E, play at 16% growth",
+      "F, play at 16% growth",
+      "F#, play at 8% growth",
+      "G, play at 8% growth",
+      "G#, play at 8% growth",
+      "A, play at 13% growth",
+      "A#, play at 18% growth",
+      "B, play at 12% growth"
+    ],
+    "pitch": "D#, play at 50% growth",
+    "sectorFace": "color(srgb 0.468471 0.424549 0.355451)",
+    "selected": "B",
+    "slotText": "Bsquare · 3.7 kHz",
+    "slotBackground": "color(srgb 0.428235 0.400784 0.352157)",
+    "slotInset": "rgb(246, 183, 101) 0px -3px 0px 0px inset",
+    "slotBorder": "rgb(163, 182, 136)",
+    "audibleListening": false,
+    "radius": "50%",
+    "signal": {
+      "contexts": 1,
+      "mic": 0,
+      "rms": 0,
+      "centroidHz": 0,
+      "seconds": 5.381333333333333,
+      "listening": false,
+      "radius": 0.5,
+      "armed": "false",
+      "branch": "D#, play at 50% growth"
+    },
+    "viewport": [
+      1440,
+      900
+    ],
+    "reducedMotion": true,
+    "width": 1440
+  }
+}

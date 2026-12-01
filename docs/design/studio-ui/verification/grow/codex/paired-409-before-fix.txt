@@ -1,0 +1,16 @@
+Playlist fixture contains a manually duplicated clip.
+Disposable local room and IDE paired.
+Hand-written bass reviewed and applied in Code.
+Browser acknowledged the three requested variations.
+Browser pairing snapshot sync returned HTTP 409
+file:///D:/Proyectos/StrudelAI-main/StrudelAI-main/tools/test-studio-grow-paired-browser.mjs:49
+    throw new Error('Timed out waiting for ' + label, { cause });
+          ^
+
+Error: Timed out waiting for B sound applied
+    at until (file:///D:/Proyectos/StrudelAI-main/StrudelAI-main/tools/test-studio-grow-paired-browser.mjs:49:11)
+    at async file:///D:/Proyectos/StrudelAI-main/StrudelAI-main/tools/test-studio-grow-paired-browser.mjs:209:21 {
+  [cause]: undefined
+}
+
+Node.js v22.22.0

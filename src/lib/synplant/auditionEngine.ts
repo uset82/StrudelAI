@@ -1,5 +1,17 @@
 import { InstrumentType } from '@/types/sonic';
 import { TrackGenome, genomeCutoffHz, resolveTimbreGenes } from './genome';
+import {
+    ComparisonPhrase,
+    ComparisonPhraseEvent,
+    DrumKitVoice,
+    GrowSlotId,
+    computeMatchedAuditionGain,
+    computePhraseEventFingerprint,
+    gardenTimbreForGenome,
+} from './growVariations';
+import { loadGardenSample, resolveGardenSample } from './gardenSamples';
+import { scheduleGardenPhraseVoice } from './gardenPreviewVoice';
+import { GardenFilterWheel } from './gardenFilterWheel';
 
 const NOTE_SEMITONES: Record<string, number> = {
     C: 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, F: 5,
@@ -54,11 +66,20 @@ function clamp(v: number, min: number, max: number) {
 export interface GardenAuditionStatus {
     audioState: 'idle' | 'running' | 'blocked';
     listening: boolean;
+    phrasePlaying: boolean;
+    soundingSlot: GrowSlotId | null;
+    phraseBeat: number;
+    phraseFingerprint: string | null;
     sourceLabel: string | null;
     unlockError: string | null;
     activeBranch: number | null;
     activeRadius: number | null;
     activeNote: string | null;
+}
+
+interface ActivePhraseVoice {
+    stopImmediate: (now: number) => void;
+    morphToGenome?: (genome: TrackGenome, now: number) => void;
 }
 
 export interface AuditionResult {
@@ -67,6 +88,7 @@ export interface AuditionResult {
 }
 
 interface ActiveHoldGraph {
+    releaseWheel: () => void;
     carrier: OscillatorNode;
     subOsc: OscillatorNode;
     fmOsc: OscillatorNode;
@@ -91,6 +113,7 @@ interface ActiveHoldGraph {
  * - Supports click-free real-time morphing during branch drags and immediate silence on release/cancel/exit.
  */
 export class GardenAuditionEngine {
+    private readonly filterWheel = new GardenFilterWheel();
     private ctx: AudioContext | null = null;
     private masterGain: GainNode | null = null;
     private compressor: DynamicsCompressorNode | null = null;
@@ -99,14 +122,29 @@ export class GardenAuditionEngine {
     private holdGraph: ActiveHoldGraph | null = null;
     private holdIntent = false;
     private sessionToken = 0;
-    private pendingHold: { genome: TrackGenome; branch: number; radius: number; noteName: string } | null = null;
+    private pendingHold: { genome: TrackGenome; branch: number; radius: number; noteName: string; slot?: GrowSlotId } | null = null;
 
     private oneShotCleanup: (() => void) | null = null;
     private oneShotTimer: ReturnType<typeof setTimeout> | null = null;
 
+    private phraseRunning = false;
+    private phrase: ComparisonPhrase | null = null;
+    private phraseSlot: GrowSlotId = 'original';
+    private phraseGenome: TrackGenome | null = null;
+    private phraseOriginTime = 0;
+    private phraseScheduledTo = 0;
+    private phraseTimer: ReturnType<typeof setInterval> | null = null;
+    private phraseVoices = new Set<ActivePhraseVoice>();
+    private phraseSampleLoads: AbortController | null = null;
+    private phraseSamples = new Map<ComparisonPhraseEvent, NonNullable<Awaited<ReturnType<typeof loadGardenSample>>>>();
+
     private status: GardenAuditionStatus = {
         audioState: 'idle',
         listening: false,
+        phrasePlaying: false,
+        soundingSlot: null,
+        phraseBeat: 0,
+        phraseFingerprint: null,
         sourceLabel: null,
         unlockError: null,
         activeBranch: null,
@@ -118,6 +156,10 @@ export class GardenAuditionEngine {
 
     getStatus(): GardenAuditionStatus {
         return { ...this.status };
+    }
+
+    setFilterWheel(position: number) {
+        this.filterWheel.set(position);
     }
 
     subscribe(listener: (status: GardenAuditionStatus) => void): () => void {
@@ -221,6 +263,7 @@ export class GardenAuditionEngine {
 
     async retryUnlock(): Promise<AuditionResult> {
         this.stopAll(true);
+        this.filterWheel.clearVoices();
         if (this.ctx && this.ctx.state !== 'closed') {
             try {
                 await this.ctx.close();
@@ -269,7 +312,7 @@ export class GardenAuditionEngine {
         const formantFreq = genome.trackId === 'voice' || genome.trackId === 'fx' ? f2 : f1;
         const formantGainDb = genome.trackId === 'voice' || genome.trackId === 'fx' ? 8.5 : 2.5 + genome.spice * 3.5;
 
-        const targetLevel = clamp(0.26 + genome.gain * 0.16, 0.24, 0.44);
+        const targetLevel = computeMatchedAuditionGain(genome);
         const wetLevel = clamp((genome.delay * 0.28 + genome.room * 0.16), 0.02, 0.32);
 
         if (immediate) {
@@ -304,7 +347,7 @@ export class GardenAuditionEngine {
         }
     }
 
-    private mountHoldGraph(genome: TrackGenome, branch: number, radius: number, noteName: string) {
+    private mountHoldGraph(genome: TrackGenome, branch: number, radius: number, noteName: string, slot?: GrowSlotId) {
         if (!this.ctx || !this.masterGain) return;
         this.teardownHoldGraph(true);
 
@@ -359,6 +402,7 @@ export class GardenAuditionEngine {
         voiceEnv.connect(this.masterGain);
 
         const graph: ActiveHoldGraph = {
+            releaseWheel: this.filterWheel.attach(filter),
             carrier,
             subOsc,
             fmOsc,
@@ -387,6 +431,7 @@ export class GardenAuditionEngine {
         this.emit({
             audioState: 'running',
             listening: true,
+            soundingSlot: slot ?? this.status.soundingSlot,
             sourceLabel: `Branch ${branch + 1} (${noteName})`,
             unlockError: null,
             activeBranch: branch,
@@ -399,6 +444,7 @@ export class GardenAuditionEngine {
         const graph = this.holdGraph;
         this.holdGraph = null;
         if (!graph || !this.ctx) return;
+        graph.releaseWheel();
         const ctx = this.ctx;
         const now = ctx.currentTime;
         const releaseSec = immediate ? 0.008 : 0.045;
@@ -449,25 +495,26 @@ export class GardenAuditionEngine {
     /** Begin continuous branch audition on pointer/touch down. */
     async startHold(
         genome: TrackGenome,
-        options: { branch: number; radius: number; noteName?: string }
+        options: { branch: number; radius: number; noteName?: string; slot?: GrowSlotId }
     ): Promise<AuditionResult> {
+        this.stopPhraseLoop(true);
         this.stopOneShot();
         const token = ++this.sessionToken;
         const noteName = options.noteName ?? branchNoteName(options.branch, genome.trackId);
         this.holdIntent = true;
-        this.pendingHold = { genome, branch: options.branch, radius: options.radius, noteName };
+        this.pendingHold = { genome, branch: options.branch, radius: options.radius, noteName, slot: options.slot };
 
         const { ctx, error } = this.ensureContextSync();
         if (!ctx) {
             this.holdIntent = false;
             this.pendingHold = null;
-            this.emit({ audioState: 'blocked', listening: false, unlockError: error ?? 'Audio preview unavailable.' });
+            this.emit({ audioState: 'blocked', listening: false, soundingSlot: null, unlockError: error ?? 'Audio preview unavailable.' });
             return { ok: false, error };
         }
 
         // Fast synchronous path when already unlocked so dragging starts with ~0ms latency.
         if (ctx.state === 'running') {
-            this.mountHoldGraph(genome, options.branch, options.radius, noteName);
+            this.mountHoldGraph(genome, options.branch, options.radius, noteName, options.slot);
             return { ok: true };
         }
 
@@ -482,18 +529,19 @@ export class GardenAuditionEngine {
             return { ok: true };
         }
         const latest = this.pendingHold;
-        this.mountHoldGraph(latest.genome, latest.branch, latest.radius, latest.noteName);
+        this.mountHoldGraph(latest.genome, latest.branch, latest.radius, latest.noteName, latest.slot);
         return { ok: true };
     }
 
     /** Smoothly morph the held voice while the user drags a branch. */
-    updateHold(genome: TrackGenome, options: { branch: number; radius: number; noteName?: string }) {
+    updateHold(genome: TrackGenome, options: { branch: number; radius: number; noteName?: string; slot?: GrowSlotId }) {
         const noteName = options.noteName ?? branchNoteName(options.branch, genome.trackId);
-        this.pendingHold = { genome, branch: options.branch, radius: options.radius, noteName };
+        this.pendingHold = { genome, branch: options.branch, radius: options.radius, noteName, slot: options.slot };
         if (!this.holdGraph || !this.holdIntent) return;
         this.applyGenomeToHold(this.holdGraph, genome, noteName, false);
         this.emit({
             listening: true,
+            soundingSlot: options.slot ?? this.status.soundingSlot,
             sourceLabel: `Branch ${options.branch + 1} (${noteName})`,
             activeBranch: options.branch,
             activeRadius: options.radius,
@@ -507,9 +555,10 @@ export class GardenAuditionEngine {
         this.holdIntent = false;
         this.pendingHold = null;
         this.teardownHoldGraph(immediate);
-        if (!this.oneShotCleanup) {
+        if (!this.oneShotCleanup && !this.phraseRunning) {
             this.emit({
                 listening: false,
+                soundingSlot: null,
                 sourceLabel: null,
                 activeBranch: null,
                 activeRadius: null,
@@ -530,8 +579,10 @@ export class GardenAuditionEngine {
             plucked?: boolean;
             sourceLabel?: string;
             targetGain?: number;
+            slot?: GrowSlotId;
         } = {}
     ): Promise<AuditionResult> {
+        this.stopPhraseLoop(true);
         this.stopHold(true);
         this.stopOneShot();
         const token = ++this.sessionToken;
@@ -586,6 +637,7 @@ export class GardenAuditionEngine {
 
         const cutoff = clamp(genomeCutoffHz(genome), 200, 11000);
         filter.type = 'lowpass';
+        const releaseWheel = this.filterWheel.attach(filter);
         filter.Q.setValueAtTime(clamp(timbre.resonance, 0.8, 12), now);
         if (plucked) {
             // Classic plucked string/bass filter snap: opens bright on attack, decays smoothly to body cutoff.
@@ -602,7 +654,7 @@ export class GardenAuditionEngine {
         formant.Q.value = 3.0;
         formant.gain.value = genome.trackId === 'voice' || genome.trackId === 'fx' ? 8 : 2.5;
 
-        const peakGain = clamp(options.targetGain ?? 0.42, 0.15, 0.65);
+        const peakGain = clamp(options.targetGain ?? computeMatchedAuditionGain(genome), 0.15, 0.65);
         const attackSec = plucked ? clamp(timbre.attack, 0.002, 0.012) : clamp(timbre.attack, 0.008, 0.08);
         const releaseSec = 0.05;
         const holdEnd = Math.max(now + attackSec + 0.04, now + durationSec - releaseSec);
@@ -643,6 +695,7 @@ export class GardenAuditionEngine {
         const cleanup = () => {
             if (cleaned) return;
             cleaned = true;
+            releaseWheel();
             const t = ctx.currentTime;
             try {
                 env.gain.cancelScheduledValues(t);
@@ -677,6 +730,7 @@ export class GardenAuditionEngine {
         this.emit({
             audioState: 'running',
             listening: true,
+            soundingSlot: options.slot ?? null,
             sourceLabel: options.sourceLabel ?? `${genome.synth} (${noteName})`,
             unlockError: null,
             activeNote: noteName,
@@ -684,10 +738,11 @@ export class GardenAuditionEngine {
 
         this.oneShotTimer = setTimeout(() => {
             if (this.oneShotCleanup === cleanup) {
+                releaseWheel();
                 this.oneShotCleanup = null;
                 this.oneShotTimer = null;
-                if (!this.holdGraph) {
-                    this.emit({ listening: false, sourceLabel: null, activeNote: null });
+                if (!this.holdGraph && !this.phraseRunning) {
+                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeNote: null });
                 }
             }
         }, Math.ceil((durationSec + 0.04) * 1000));
@@ -770,13 +825,568 @@ export class GardenAuditionEngine {
         return { ok: true };
     }
 
+    private scheduleMelodicPhraseNote(
+        ctx: AudioContext,
+        startTime: number,
+        durationSec: number,
+        noteName: string,
+        velocity: number,
+        genome: TrackGenome,
+    ) {
+        if (!this.masterGain) return;
+        const timbre = resolveTimbreGenes(genome);
+        const baseHz = noteNameToHz(noteName);
+        const dur = clamp(durationSec, 0.08, 4.0);
+
+        const carrier = ctx.createOscillator();
+        const subOsc = ctx.createOscillator();
+        const fmOsc = ctx.createOscillator();
+        const fmGain = ctx.createGain();
+        const subGain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const formant = ctx.createBiquadFilter();
+        const env = ctx.createGain();
+
+        carrier.type = synthToOscType(genome.synth);
+        carrier.frequency.setValueAtTime(baseHz, startTime);
+
+        subOsc.type = genome.trackId === 'bass' ? 'sine' : 'triangle';
+        subOsc.frequency.setValueAtTime(genome.trackId === 'bass' ? baseHz : baseHz * 2, startTime);
+        subOsc.detune.setValueAtTime(timbre.detune, startTime);
+        subGain.gain.setValueAtTime(genome.trackId === 'bass' ? 0.45 : 0.22, startTime);
+
+        fmOsc.type = 'sine';
+        fmOsc.frequency.setValueAtTime(clamp(baseHz * timbre.fmRatio, 20, 8000), startTime);
+        fmGain.gain.setValueAtTime(baseHz * (0.08 + timbre.fmDepth * 2.2), startTime);
+
+        const cutoff = clamp(genomeCutoffHz(genome), 180, 11500);
+        filter.type = 'lowpass';
+        const releaseWheel = this.filterWheel.attach(filter);
+        filter.Q.setValueAtTime(clamp(timbre.resonance, 0.8, 13), startTime);
+        const snapHz = clamp(cutoff * (1.8 + timbre.fmDepth * 1.4), cutoff + 160, 12000);
+        filter.frequency.setValueAtTime(snapHz, startTime);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(160, cutoff), startTime + Math.min(dur * 0.65, Math.max(0.05, timbre.decay * 0.6)));
+
+        const [f1, f2] = VOWEL_FORMANTS[genome.vowel] ?? VOWEL_FORMANTS.a;
+        formant.type = 'peaking';
+        formant.frequency.setValueAtTime(genome.trackId === 'voice' || genome.trackId === 'fx' ? f2 : f1, startTime);
+        formant.Q.value = 3.0;
+        formant.gain.value = genome.trackId === 'voice' || genome.trackId === 'fx' ? 7.5 : 2.5 + genome.spice * 3;
+
+        const matchedPeak = clamp(computeMatchedAuditionGain(genome) * clamp(velocity, 0.25, 1.15), 0.08, 0.70);
+        const att = clamp(timbre.attack, 0.003, Math.min(0.06, dur * 0.35));
+        const rel = Math.min(0.035, dur * 0.25);
+
+        env.gain.setValueAtTime(0.0001, startTime);
+        env.gain.linearRampToValueAtTime(matchedPeak, startTime + att);
+        env.gain.setValueAtTime(matchedPeak * 0.72, Math.max(startTime + att + 0.01, startTime + dur - rel));
+        env.gain.linearRampToValueAtTime(0, startTime + dur);
+
+        fmOsc.connect(fmGain);
+        fmGain.connect(carrier.frequency);
+        carrier.connect(filter);
+        subOsc.connect(subGain);
+        subGain.connect(filter);
+        filter.connect(formant);
+        formant.connect(env);
+        env.connect(this.masterGain);
+
+        const stopAt = startTime + dur + 0.02;
+        carrier.start(startTime);
+        subOsc.start(startTime);
+        fmOsc.start(startTime);
+        carrier.stop(stopAt);
+        subOsc.stop(stopAt);
+        fmOsc.stop(stopAt);
+
+        let disposed = false;
+        const voiceHandle: ActivePhraseVoice = {
+            morphToGenome: (nextGenome, now) => {
+                if (disposed || now >= startTime + dur - 0.02) return;
+                const nextTimbre = resolveTimbreGenes(nextGenome);
+                carrier.type = synthToOscType(nextGenome.synth);
+                filter.frequency.cancelScheduledValues(now);
+                filter.frequency.setTargetAtTime(clamp(genomeCutoffHz(nextGenome), 180, 11500), now, 0.015);
+                filter.Q.setTargetAtTime(clamp(nextTimbre.resonance, 0.8, 13), now, 0.015);
+                fmOsc.frequency.setTargetAtTime(clamp(baseHz * nextTimbre.fmRatio, 20, 8000), now, 0.015);
+                fmGain.gain.setTargetAtTime(baseHz * (0.08 + nextTimbre.fmDepth * 2.2), now, 0.015);
+            },
+            stopImmediate: (now) => {
+                if (disposed) return;
+                disposed = true;
+                releaseWheel();
+                try {
+                    env.gain.cancelScheduledValues(now);
+                    env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), now);
+                    env.gain.linearRampToValueAtTime(0, now + 0.012);
+                    const killAt = Math.max(startTime + 0.005, now + 0.018);
+                    carrier.stop(killAt);
+                    subOsc.stop(killAt);
+                    fmOsc.stop(killAt);
+                } catch {
+                    // Already stopped.
+                }
+                setTimeout(() => {
+                    try {
+                        carrier.disconnect();
+                        subOsc.disconnect();
+                        fmOsc.disconnect();
+                        fmGain.disconnect();
+                        subGain.disconnect();
+                        filter.disconnect();
+                        formant.disconnect();
+                        env.disconnect();
+                    } catch {
+                        // Already disconnected.
+                    }
+                }, 40);
+            },
+        };
+
+        this.phraseVoices.add(voiceHandle);
+        setTimeout(() => {
+            this.phraseVoices.delete(voiceHandle);
+            if (!disposed) {
+                disposed = true;
+                releaseWheel();
+                try {
+                    carrier.disconnect();
+                    subOsc.disconnect();
+                    fmOsc.disconnect();
+                    fmGain.disconnect();
+                    subGain.disconnect();
+                    filter.disconnect();
+                    formant.disconnect();
+                    env.disconnect();
+                } catch {}
+            }
+        }, Math.max(60, Math.ceil((stopAt - ctx.currentTime + 0.05) * 1000)));
+    }
+
+    private scheduleDrumPhraseHit(
+        ctx: AudioContext,
+        startTime: number,
+        drumVoice: DrumKitVoice,
+        velocity: number,
+        targetDrumVoice: DrumKitVoice | undefined,
+        sampleToken: string | undefined,
+        targetSampleToken: string | undefined,
+        genome: TrackGenome,
+    ) {
+        if (!this.masterGain) return;
+        const cleanSample = sampleToken?.split(':')[0];
+        const isTarget = targetSampleToken
+            ? cleanSample === targetSampleToken
+            : (!targetDrumVoice || drumVoice === targetDrumVoice);
+        const vel = clamp(velocity, 0.2, 1.15);
+
+        const osc = ctx.createOscillator();
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.ensureNoiseBuffer(ctx);
+        noise.loop = true;
+
+        const oscGain = ctx.createGain();
+        const noiseFilter = ctx.createBiquadFilter();
+        const noiseGain = ctx.createGain();
+        const masterHitEnv = ctx.createGain();
+        const releaseWheel = isTarget ? this.filterWheel.attach(noiseFilter) : undefined;
+
+        let hitDur = 0.22;
+
+        if (!isTarget) {
+            // Invariant reference kit voices so untouched kick/hat stay 100% identical during a snare-only comparison!
+            if (drumVoice === 'kick') {
+                hitDur = 0.24;
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(138, startTime);
+                osc.frequency.exponentialRampToValueAtTime(46, startTime + 0.085);
+                oscGain.gain.setValueAtTime(0.56 * vel, startTime);
+                oscGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.22);
+                noiseFilter.type = 'lowpass';
+                noiseFilter.frequency.setValueAtTime(900, startTime);
+                noiseGain.gain.setValueAtTime(0.06 * vel, startTime);
+                noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.018);
+            } else if (drumVoice === 'hat') {
+                hitDur = 0.085;
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(420, startTime);
+                oscGain.gain.setValueAtTime(0.0001, startTime);
+                noiseFilter.type = 'highpass';
+                noiseFilter.frequency.setValueAtTime(7600, startTime);
+                noiseGain.gain.setValueAtTime(0.22 * vel, startTime);
+                noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.065);
+            } else {
+                hitDur = 0.20;
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(195, startTime);
+                osc.frequency.exponentialRampToValueAtTime(118, startTime + 0.06);
+                oscGain.gain.setValueAtTime(0.28 * vel, startTime);
+                oscGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.12);
+                noiseFilter.type = 'bandpass';
+                noiseFilter.frequency.setValueAtTime(2400, startTime);
+                noiseGain.gain.setValueAtTime(0.28 * vel, startTime);
+                noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.16);
+            }
+            masterHitEnv.gain.setValueAtTime(0.75, startTime);
+        } else {
+            // Candidate genome applied to the targeted drum voice at matched perceptual loudness
+            const timbre = resolveTimbreGenes(genome);
+            const cutoff = clamp(genomeCutoffHz(genome), 350, 11000);
+            const matched = computeMatchedAuditionGain(genome);
+            hitDur = clamp(timbre.decay * 0.95, 0.09, 0.42);
+
+            osc.type = genome.synth === 'pink' ? 'triangle' : synthToOscType(genome.synth);
+            const startPitch = drumVoice === 'kick'
+                ? 135 + genome.spice * 45
+                : drumVoice === 'hat'
+                    ? 620 + timbre.fmDepth * 480
+                    : 175 + (cutoff / 45) + timbre.fmDepth * 110;
+            const endPitch = drumVoice === 'kick' ? 45 : Math.max(85, startPitch * 0.54);
+            osc.frequency.setValueAtTime(startPitch, startTime);
+            osc.frequency.exponentialRampToValueAtTime(endPitch, startTime + Math.min(0.09, hitDur * 0.55));
+
+            const bodyAmt = drumVoice === 'hat' ? 0.08 : 0.42;
+            oscGain.gain.setValueAtTime(bodyAmt * vel, startTime);
+            oscGain.gain.exponentialRampToValueAtTime(0.0001, startTime + hitDur * 0.72);
+
+            noiseFilter.type = drumVoice === 'kick' ? 'lowpass' : 'bandpass';
+            noiseFilter.frequency.setValueAtTime(cutoff, startTime);
+            noiseFilter.Q.setValueAtTime(clamp(timbre.resonance * 0.45, 0.7, 6.5), startTime);
+            const snapAmt = drumVoice === 'kick' ? 0.14 + genome.spice * 0.18 : 0.46 + genome.spice * 0.22;
+            noiseGain.gain.setValueAtTime(snapAmt * vel, startTime);
+            noiseGain.gain.exponentialRampToValueAtTime(0.0001, startTime + hitDur);
+
+            masterHitEnv.gain.setValueAtTime(clamp(matched * 1.45, 0.26, 0.82), startTime);
+        }
+
+        masterHitEnv.gain.setValueAtTime(masterHitEnv.gain.value, startTime + Math.max(0.01, hitDur - 0.015));
+        masterHitEnv.gain.linearRampToValueAtTime(0, startTime + hitDur);
+
+        osc.connect(oscGain);
+        oscGain.connect(masterHitEnv);
+        noise.connect(noiseFilter);
+        noiseFilter.connect(noiseGain);
+        noiseGain.connect(masterHitEnv);
+        masterHitEnv.connect(this.masterGain);
+
+        const stopAt = startTime + hitDur + 0.02;
+        osc.start(startTime);
+        noise.start(startTime);
+        osc.stop(stopAt);
+        noise.stop(stopAt);
+
+        let disposed = false;
+        const voiceHandle: ActivePhraseVoice = {
+            stopImmediate: (now) => {
+                if (disposed) return;
+                disposed = true;
+                try {
+                    releaseWheel?.();
+                    masterHitEnv.gain.cancelScheduledValues(now);
+                    masterHitEnv.gain.setValueAtTime(Math.max(0.0001, masterHitEnv.gain.value), now);
+                    masterHitEnv.gain.linearRampToValueAtTime(0, now + 0.01);
+                    const killAt = Math.max(startTime + 0.005, now + 0.015);
+                    osc.stop(killAt);
+                    noise.stop(killAt);
+                } catch {}
+                setTimeout(() => {
+                    try {
+                        osc.disconnect();
+                        oscGain.disconnect();
+                        noise.disconnect();
+                        noiseFilter.disconnect();
+                        noiseGain.disconnect();
+                        masterHitEnv.disconnect();
+                    } catch {}
+                }, 35);
+            },
+        };
+
+        this.phraseVoices.add(voiceHandle);
+        setTimeout(() => {
+            this.phraseVoices.delete(voiceHandle);
+            if (!disposed) {
+                disposed = true;
+                releaseWheel?.();
+                try {
+                    osc.disconnect();
+                    oscGain.disconnect();
+                    noise.disconnect();
+                    noiseFilter.disconnect();
+                    noiseGain.disconnect();
+                    masterHitEnv.disconnect();
+                } catch {}
+            }
+        }, Math.max(60, Math.ceil((stopAt - ctx.currentTime + 0.05) * 1000)));
+    }
+
+    private pumpPhraseScheduler() {
+        if (!this.phraseRunning || !this.ctx || !this.masterGain || !this.phrase || !this.phraseGenome) return;
+        const ctx = this.ctx;
+        const phrase = this.phrase;
+        const genome = this.phraseGenome;
+        const now = ctx.currentTime;
+        const beatSec = 60 / Math.max(40, phrase.bpm);
+        const loopSec = Math.max(0.25, phrase.lengthBeats * beatSec);
+        const horizon = now + 0.085;
+
+        const startScan = Math.max(this.phraseOriginTime, this.phraseScheduledTo, now);
+        const patch = this.phraseSlot === 'original' ? undefined : gardenTimbreForGenome(genome);
+        if (horizon > startScan && phrase.events.length > 0) {
+            const firstCycle = Math.max(0, Math.floor((startScan - this.phraseOriginTime) / loopSec));
+            const lastCycle = Math.max(firstCycle, Math.ceil((horizon - this.phraseOriginTime) / loopSec));
+
+            for (let cycle = firstCycle; cycle <= lastCycle; cycle++) {
+                const cycleStart = this.phraseOriginTime + cycle * loopSec;
+                for (const ev of phrase.events) {
+                    const evTime = cycleStart + ev.onsetBeats * beatSec;
+                    if (evTime >= startScan && evTime < horizon) {
+                        if (ev.gain !== undefined) {
+                            const frequency = noteNameToHz(ev.note ?? defaultTestNoteForTrack(phrase.trackId));
+                            const lifetime: ActivePhraseVoice = {stopImmediate: () => {}};
+                            const stop = scheduleGardenPhraseVoice(ctx, this.masterGain, evTime, ev.durationBeats * beatSec, ev,
+                                phrase, patch, this.phraseSamples.get(ev), frequency, this.ensureNoiseBuffer(ctx),
+                                () => this.phraseVoices.delete(lifetime), this.filterWheel);
+                            if (stop) {
+                                lifetime.stopImmediate = stop;
+                                this.phraseVoices.add(lifetime);
+                            }
+                        } else if (phrase.trackId === 'drums' || ev.drumVoice) {
+                            this.scheduleDrumPhraseHit(
+                                ctx,
+                                evTime,
+                                ev.drumVoice ?? 'snare',
+                                ev.velocity,
+                                phrase.targetDrumVoice,
+                                ev.sampleToken,
+                                phrase.targetSampleToken,
+                                genome,
+                            );
+                        } else {
+                            this.scheduleMelodicPhraseNote(
+                                ctx,
+                                evTime,
+                                ev.durationBeats * beatSec,
+                                ev.note ?? defaultTestNoteForTrack(phrase.trackId),
+                                ev.velocity,
+                                genome,
+                            );
+                        }
+                    }
+                }
+            }
+            this.phraseScheduledTo = horizon;
+        }
+
+        const elapsedSec = Math.max(0, now - this.phraseOriginTime);
+        const currentBeat = Number(((elapsedSec / beatSec) % phrase.lengthBeats).toFixed(3));
+        this.emit({
+            phrasePlaying: true,
+            listening: true,
+            soundingSlot: this.phraseSlot,
+            phraseBeat: currentBeat,
+        });
+    }
+
+    private async loadPhraseSamples(phrase: ComparisonPhrase) {
+        const ctx = this.ctx;
+        if (!ctx) return null;
+        this.phraseSampleLoads?.abort();
+        const loading = new AbortController();
+        this.phraseSampleLoads = loading;
+        const samples = new Map(this.phraseSamples);
+        const results = await Promise.all(phrase.events.map(async event => {
+            if (!event.sampleToken || samples.has(event)) return true;
+            const recorded = resolveGardenSample(event.sampleToken, event.sampleIndex, event.note);
+            const sample = await loadGardenSample(ctx, event.sampleToken, event.sampleIndex, event.note, loading.signal);
+            if (sample) samples.set(event, sample);
+            return Boolean(sample) || !recorded;
+        }));
+        if (loading.signal.aborted) return null;
+        this.phraseSampleLoads = null;
+        if (!results.every(Boolean)) {
+            const error = 'A recorded sound could not load. Press Play to retry.';
+            this.emit({unlockError:error});
+            return null;
+        }
+        return samples;
+    }
+
+    /**
+     * Task 08: Starts looping a frozen comparison phrase at matched perceptual loudness.
+     * Switching slots via `switchPhraseSlot` preserves exact beat position without restarting the loop.
+     */
+    async startPhraseLoop(
+        phrase: ComparisonPhrase,
+        slot: GrowSlotId,
+        genome: TrackGenome,
+    ): Promise<AuditionResult> {
+        this.stopHold(true);
+        this.stopOneShot();
+        this.stopPhraseLoop(true);
+        const token = ++this.sessionToken;
+
+        const unlockResult = await this.unlock();
+        if (!unlockResult.ok || !this.ctx || !this.masterGain) return unlockResult;
+        if (token !== this.sessionToken) return { ok: true };
+        const samples = await this.loadPhraseSamples(phrase);
+        if (!samples || token !== this.sessionToken) return {ok:false};
+        this.phraseSamples = samples;
+
+        const fingerprint = computePhraseEventFingerprint(phrase);
+        this.phrase = phrase;
+        this.phraseSlot = slot;
+        this.phraseGenome = genome;
+        this.phraseRunning = true;
+        this.phraseOriginTime = this.ctx.currentTime + 0.02;
+        this.phraseScheduledTo = this.phraseOriginTime;
+
+        this.emit({
+            audioState: 'running',
+            listening: true,
+            phrasePlaying: true,
+            soundingSlot: slot,
+            phraseBeat: 0,
+            phraseFingerprint: fingerprint,
+            sourceLabel: `Phrase · ${slot === 'original' ? 'Original' : slot}`,
+            unlockError: null,
+        });
+
+        this.pumpPhraseScheduler();
+        this.phraseTimer = setInterval(() => this.pumpPhraseScheduler(), 25);
+        return { ok: true };
+    }
+
+    /**
+     * Switches the active comparison slot (`Original / A / B / C`) or updates its phrase/genome.
+     * - When idle (`!phraseRunning`), stays 100% silent and creates zero AudioContexts!
+     * - When playing (`phraseRunning`), morphs sustained notes in place and keeps exact loop beat phase!
+     */
+    switchPhraseSlot(slot: GrowSlotId, genome: TrackGenome, updatedPhrase?: ComparisonPhrase) {
+        this.phraseSlot = slot;
+        this.phraseGenome = genome;
+        if (updatedPhrase && this.phraseRunning) {
+            void this.loadPhraseSamples(updatedPhrase).then(samples => {
+                if (!samples || !this.phraseRunning) return;
+                this.phraseSamples = samples;
+                this.phrase = updatedPhrase;
+                this.emit({phraseFingerprint:computePhraseEventFingerprint(updatedPhrase)});
+            });
+        }
+        if (!this.phraseRunning || !this.ctx) {
+            return;
+        }
+        const now = this.ctx.currentTime;
+        for (const voice of this.phraseVoices) {
+            voice.morphToGenome?.(genome, now);
+        }
+        const phrase = this.phrase;
+        const beatSec = phrase ? 60 / Math.max(40, phrase.bpm) : 0.625;
+        const currentBeat = phrase
+            ? Number(((Math.max(0, now - this.phraseOriginTime) / beatSec) % phrase.lengthBeats).toFixed(3))
+            : 0;
+        this.emit({
+            listening: true,
+            phrasePlaying: true,
+            soundingSlot: slot,
+            phraseBeat: currentBeat,
+            phraseFingerprint: phrase ? computePhraseEventFingerprint(phrase) : this.status.phraseFingerprint,
+            sourceLabel: `Phrase · ${slot === 'original' ? 'Original' : slot}`,
+        });
+    }
+
+    /** Disposes all scheduled and sounding phrase preview voices cleanly to digital silence. */
+    stopPhraseLoop(immediate = false) {
+        this.phraseSampleLoads?.abort();
+        this.phraseSampleLoads = null;
+        this.phraseSamples.clear();
+        if (this.phraseTimer !== null) {
+            clearInterval(this.phraseTimer);
+            this.phraseTimer = null;
+        }
+        const wasRunning = this.phraseRunning;
+        this.phraseRunning = false;
+        if (this.ctx) {
+            const now = this.ctx.currentTime;
+            for (const voice of this.phraseVoices) {
+                voice.stopImmediate(now);
+            }
+        }
+        this.phraseVoices.clear();
+        if (wasRunning && !this.holdGraph && !this.oneShotCleanup) {
+            this.emit({
+                listening: false,
+                phrasePlaying: false,
+                soundingSlot: null,
+                phraseBeat: immediate ? 0 : this.status.phraseBeat,
+                sourceLabel: null,
+            });
+        } else if (wasRunning) {
+            this.emit({ phrasePlaying: false });
+        }
+    }
+
+    /** Plays a bounded single reference note or drum hit on request when a track has no phrase events. */
+    async auditionReferenceHit(
+        trackId: InstrumentType,
+        genome: TrackGenome,
+        slot: GrowSlotId,
+        drumVoice: DrumKitVoice = 'snare',
+        targetSampleToken?: string,
+    ): Promise<AuditionResult> {
+        if (trackId === 'drums') {
+            this.stopPhraseLoop(true);
+            this.stopHold(true);
+            this.stopOneShot();
+            const token = ++this.sessionToken;
+            const unlockResult = await this.unlock();
+            if (!unlockResult.ok || !this.ctx) return unlockResult;
+            if (token !== this.sessionToken || !this.masterGain) return {ok:false};
+            const ctx = this.ctx;
+            const sound = targetSampleToken ?? ({kick:'bd', snare:'sd', hat:'hh', clap:'cp', perc:'perc'} as const)[drumVoice];
+            const event: ComparisonPhraseEvent = {onsetBeats:0, durationBeats:0.7, sampleToken:sound, drumVoice, gain:0.8, velocity:0.92};
+            const phrase: ComparisonPhrase = {id:'reference-drum', label:sound, sourceKind:'reference',trackId:'drums',
+                targetSampleToken:sound, bpm:120, lengthBeats:1, events:[event]};
+            const samples = await this.loadPhraseSamples(phrase);
+            if (!samples || token !== this.sessionToken || !this.masterGain) return {ok:false};
+            const now = this.ctx.currentTime + 0.01;
+            const stop = scheduleGardenPhraseVoice(ctx, this.masterGain, now, 0.35, event, phrase,
+                slot === 'original' ? undefined : gardenTimbreForGenome(genome), samples.get(event), 110,
+                this.ensureNoiseBuffer(ctx), () => {}, this.filterWheel);
+            if (!stop) return {ok:false};
+            this.oneShotCleanup = () => stop(ctx.currentTime);
+            this.emit({
+                audioState: 'running',
+                listening: true,
+                soundingSlot: slot,
+                sourceLabel: `Reference ${targetSampleToken ?? drumVoice} · ${slot === 'original' ? 'Original' : slot}`,
+            });
+            this.oneShotTimer = setTimeout(() => {
+                this.oneShotTimer = null;
+                this.oneShotCleanup = null;
+                if (!this.holdGraph && !this.phraseRunning) {
+                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null });
+                }
+            }, 390);
+            return { ok: true };
+        }
+        return this.auditionOnce(genome, {
+            noteName: defaultTestNoteForTrack(trackId),
+            durationMs: 480,
+            slot,
+            sourceLabel: `Reference ${defaultTestNoteForTrack(trackId)} · ${slot === 'original' ? 'Original' : slot}`,
+        });
+    }
+
     stopAll(immediate = false) {
+        this.stopPhraseLoop(immediate);
         this.stopOneShot();
         this.stopHold(immediate);
     }
 
     dispose() {
         this.stopAll(true);
+        this.filterWheel.clearVoices();
         if (this.ctx && this.ctx.state !== 'closed') {
             void this.ctx.close().catch(() => {});
         }

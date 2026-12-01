@@ -1,0 +1,203 @@
+{
+  "url": "http://127.0.0.1:3100/",
+  "testedAt": "2026-12-01T17:19:10.442Z",
+  "viewports": {
+    "1440x900": {
+      "file": "v3-1440x900.png",
+      "playControl": "Play the phrase",
+      "chipBox": [
+        64,
+        44
+      ],
+      "sectorMin": 80,
+      "slotMin": 41,
+      "horizontalScroll": 0,
+      "hitMisses": []
+    },
+    "1280x720": {
+      "file": "v3-1280x720.png",
+      "playControl": "Play the phrase",
+      "chipBox": [
+        64,
+        44
+      ],
+      "sectorMin": 56,
+      "slotMin": 41,
+      "horizontalScroll": 0,
+      "hitMisses": []
+    },
+    "390x844": {
+      "file": "v3-390x844.png",
+      "playControl": "Play the phrase",
+      "chipBox": [
+        64,
+        44
+      ],
+      "sectorMin": 67,
+      "slotMin": 44,
+      "horizontalScroll": 0,
+      "hitMisses": [],
+      "seamBetweenDsharpAndE": 3
+    }
+  },
+  "v1": {
+    "branch": "D# (3)",
+    "bulbWidthPx": 480,
+    "distinctSilhouettes": 3,
+    "frames": [
+      {
+        "growth": 0,
+        "file": "v1-branch3-growth-000.png",
+        "registration": {
+          "bulb": [
+            249,
+            291.53,
+            480,
+            480
+          ],
+          "sector0": [
+            428.14,
+            291.53,
+            121.73,
+            86.78
+          ],
+          "width": 480
+        }
+      },
+      {
+        "growth": 0.5,
+        "file": "v1-branch3-growth-050.png",
+        "registration": {
+          "bulb": [
+            249,
+            291.53,
+            480,
+            480
+          ],
+          "sector0": [
+            428.14,
+            291.53,
+            121.73,
+            86.78
+          ],
+          "width": 480
+        }
+      },
+      {
+        "growth": 1,
+        "file": "v1-branch3-growth-100.png",
+        "registration": {
+          "bulb": [
+            249,
+            291.53,
+            480,
+            480
+          ],
+          "sector0": [
+            428.14,
+            291.53,
+            121.73,
+            86.78
+          ],
+          "width": 480
+        }
+      }
+    ],
+    "growthAfterRingTap": 1
+  },
+  "v2": {
+    "cue": {
+      "activeIsB": true,
+      "originalPressed": true,
+      "bPressed": false,
+      "focusOutline": "solid 2px 2px",
+      "selectedUnderline": "rgb(246, 183, 101) 0px -3px 0px 0px inset"
+    },
+    "cueRects": {
+      "b": [
+        519,
+        876,
+        113,
+        41
+      ],
+      "original": [
+        228,
+        876,
+        170,
+        41
+      ],
+      "bulb": [
+        249,
+        292,
+        480,
+        480
+      ]
+    },
+    "selectedRects": {
+      "b": [
+        519,
+        649,
+        113,
+        41
+      ],
+      "original": [
+        228,
+        649,
+        170,
+        41
+      ],
+      "bulb": [
+        249,
+        65,
+        480,
+        480
+      ]
+    },
+    "bulbBefore": [
+      249,
+      292,
+      480,
+      480
+    ],
+    "bulbAfter": [
+      249,
+      292,
+      480,
+      480
+    ],
+    "note": "Original stayed selected while B held focus; grayscale frame keeps both cues.",
+    "files": [
+      "v2-original-selected-focus-b.png",
+      "v2-focus-b-original-selected.png",
+      "v2-grayscale-focus-and-selection.png",
+      "v2-b-selected.png",
+      "v2-original-restored.png"
+    ],
+    "silhouetteReturned": false
+  },
+  "v3": {},
+  "v4": {
+    "ready": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\grow\\workbuddy\\v4-acknowledged-ready.png",
+    "stale": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\grow\\workbuddy\\v4-stale-after-track-edit.png",
+    "readyText": "Three variations readyAll four use the same phrase. Applying one changes only the tone.",
+    "staleText": "Track changed. Grow again.The bass changed while this request was open, so these candidates no longer match it.",
+    "caption": "Btriangle · 5.0 kHz",
+    "note": "Pending and disconnected need the paired port (Codex/DeepSeek); their copy and receipt mapping are asserted in test_workbuddy_home_garden.ts."
+  },
+  "v8": {
+    "before": {
+      "playing": true,
+      "beat": 0
+    },
+    "afterA": {
+      "playing": true,
+      "beat": 0.53
+    },
+    "afterOriginal": {
+      "playing": true,
+      "beat": 1.09
+    },
+    "file": "v8-switch-while-looping.png",
+    "note": "slot switches preserve the running loop and its position"
+  }
+}

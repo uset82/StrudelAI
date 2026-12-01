@@ -1,0 +1,200 @@
+{
+  "timestamp": "2026-12-01T16:52:12.812Z",
+  "source": {
+    "bass": "slowcat(note(\"d2 ~ [f2 a2] ~\").s(\"triangle\").gain(0.54),note(\"~ c3 ~ a1\").s(\"triangle\").gain(0.42))",
+    "drums": "stack(s(\"aether_rock_kick:1 ~ ~ ~\").gain(0.62),s(\"~ aether_rock_snare:2 ~ aether_rock_snare:3\").gain(0.42),s(\"~ ~ [aether_rock_hat:1 aether_rock_hat:3] ~\").gain(0.2))"
+  },
+  "captures": {
+    "Bass": 5,
+    "Drums": 10
+  },
+  "renders": [
+    {
+      "track": "Bass",
+      "slot": "Original",
+      "file": "bass-original.flac",
+      "fingerprint": "fp_5ev_8b_1ae2239f",
+      "sampleRate": 48000,
+      "nativeLufs": -29.3,
+      "nativeTruePeakDbfs": -19.3,
+      "trimDb": 2.3
+    },
+    {
+      "track": "Bass",
+      "slot": "A",
+      "file": "bass-a.flac",
+      "fingerprint": "fp_5ev_8b_1ae2239f",
+      "sampleRate": 48000,
+      "nativeLufs": -28.8,
+      "nativeTruePeakDbfs": -8.2,
+      "trimDb": 1.8
+    },
+    {
+      "track": "Bass",
+      "slot": "B",
+      "file": "bass-b.flac",
+      "fingerprint": "fp_5ev_8b_1ae2239f",
+      "sampleRate": 48000,
+      "nativeLufs": -29.1,
+      "nativeTruePeakDbfs": -12.7,
+      "trimDb": 2.1
+    },
+    {
+      "track": "Bass",
+      "slot": "C",
+      "file": "bass-c.flac",
+      "fingerprint": "fp_5ev_8b_1ae2239f",
+      "sampleRate": 48000,
+      "nativeLufs": -28.5,
+      "nativeTruePeakDbfs": -7.4,
+      "trimDb": 1.5
+    },
+    {
+      "track": "Drums",
+      "slot": "Original",
+      "file": "drums-original.flac",
+      "fingerprint": "fp_10ev_8b_ef5eaa38",
+      "sampleRate": 48000,
+      "nativeLufs": -42.4,
+      "nativeTruePeakDbfs": -20.7,
+      "trimDb": 15.4,
+      "scheduledAssetHashes": {
+        "kick-soft-2": "60f1be9cea9141606a7b6a369ce20eac95d20712d772ffd98cb82fff5f411a20",
+        "snare-accent-1": "639d66e668cecd1e4a301aa45dc3047f32c4f9e2b9c1d2e283a5c3906f4d5454",
+        "snare-accent-2": "4e568c1cb9261407f5691cb7b0cc770871561e8be50b3d6c43c63c9c9117aa1f",
+        "hat-soft-2": "2a3ab88dcc75a36b268a380a9feee268baa54c352e2139f03abd90be626b2023",
+        "hat-accent-2": "b31f72bb1746b10ed3bff16fe6c88aa0aa780ac1af6475a24f4da4ada626203e"
+      }
+    },
+    {
+      "track": "Drums",
+      "slot": "B",
+      "file": "drums-b.flac",
+      "fingerprint": "fp_10ev_8b_ef5eaa38",
+      "sampleRate": 48000,
+      "nativeLufs": -42.5,
+      "nativeTruePeakDbfs": -19.8,
+      "trimDb": 15.5,
+      "scheduledAssetHashes": {
+        "kick-soft-2": "60f1be9cea9141606a7b6a369ce20eac95d20712d772ffd98cb82fff5f411a20",
+        "snare-accent-1": "639d66e668cecd1e4a301aa45dc3047f32c4f9e2b9c1d2e283a5c3906f4d5454",
+        "snare-accent-2": "4e568c1cb9261407f5691cb7b0cc770871561e8be50b3d6c43c63c9c9117aa1f",
+        "hat-soft-2": "2a3ab88dcc75a36b268a380a9feee268baa54c352e2139f03abd90be626b2023",
+        "hat-accent-2": "b31f72bb1746b10ed3bff16fe6c88aa0aa780ac1af6475a24f4da4ada626203e"
+      }
+    }
+  ],
+  "cold": {
+    "contexts": 0,
+    "microphone": 0,
+    "armed": "false"
+  },
+  "emptyTake": "Empty take · reference preview remains ready",
+  "referencePeak": 0.029079841449856758,
+  "emptyLiveTrack": "Voice captured zero of the audible Bass and Drums events",
+  "continuousSwitch": [
+    {
+      "slot": "Original",
+      "beat": 0.49,
+      "fingerprint": "fp_5ev_8b_1ae2239f"
+    },
+    {
+      "slot": "A",
+      "beat": 1.03,
+      "fingerprint": "fp_5ev_8b_1ae2239f"
+    },
+    {
+      "slot": "B",
+      "beat": 1.56,
+      "fingerprint": "fp_5ev_8b_1ae2239f"
+    },
+    {
+      "slot": "C",
+      "beat": 2.09,
+      "fingerprint": "fp_5ev_8b_1ae2239f"
+    },
+    {
+      "slot": "Original",
+      "beat": 2.63,
+      "fingerprint": "fp_5ev_8b_1ae2239f"
+    }
+  ],
+  "stopPeak": 0,
+  "drumVoices": {
+    "kick-soft-2": {
+      "original": {
+        "onset": 0,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      },
+      "candidate": {
+        "onset": 0,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      }
+    },
+    "snare-accent-1": {
+      "original": {
+        "onset": 0.4688,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      },
+      "candidate": {
+        "onset": 0.4688,
+        "rate": 1,
+        "cutoff": 2492,
+        "resonance": 5.190000057220459
+      }
+    },
+    "snare-accent-2": {
+      "original": {
+        "onset": 1.4063,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      },
+      "candidate": {
+        "onset": 1.4063,
+        "rate": 1,
+        "cutoff": 2492,
+        "resonance": 5.190000057220459
+      }
+    },
+    "hat-soft-2": {
+      "original": {
+        "onset": 0.9375,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      },
+      "candidate": {
+        "onset": 0.9375,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      }
+    },
+    "hat-accent-2": {
+      "original": {
+        "onset": 1.1719,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      },
+      "candidate": {
+        "onset": 1.1719,
+        "rate": 1,
+        "cutoff": 24000,
+        "resonance": 0
+      }
+    }
+  },
+  "end": {
+    "contexts": 2,
+    "microphone": 0,
+    "armed": "false"
+  }
+}

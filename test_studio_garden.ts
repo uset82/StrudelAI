@@ -23,6 +23,24 @@ import {
     generateGenopatchCandidatesFromFeatures,
     synthesizePluckedBassSamples,
 } from './src/lib/synplant/genopatch';
+import {
+    COMMON_BASS_PHRASE,
+    COMMON_DRUM_PHRASE,
+    applyTimbreToTrackPattern,
+    buildApplySoundRequest,
+    buildBassDSharpSpecimens,
+    computeMatchedAuditionGain,
+    computePhraseEventFingerprint,
+    derivePlantTopology,
+    extractPhraseFromTrackPattern,
+    fromStudioGardenPhrase,
+    getSlotBranchGenome,
+    growCandidateFamily,
+    toStudioGardenCandidate,
+    updateFamilyBranchGrowth,
+} from './src/lib/synplant/growVariations';
+import { gardenTimbreSchema } from './src/lib/studio/gardenComparison';
+import { GardenFilterWheel } from './src/lib/synplant/gardenFilterWheel';
 
 type MusicValue = { s: string; note?: string; gain: number; vowel?: string };
 type GardenMusicPattern = {
@@ -263,6 +281,39 @@ test('AG-2 fine control scales drag travel by 0.25x without jump and audition en
     engine.dispose();
 });
 
+test('Filter + opens active voice filters smoothly and carries its value into later voices', () => {
+    const wheel = new GardenFilterWheel();
+    function voice() {
+        const initial: number[] = [];
+        const ramps: number[][] = [];
+        const detach = wheel.attach({
+            context: { currentTime: 2 },
+            detune: {
+                setValueAtTime: (value: number) => initial.push(value),
+                setTargetAtTime: (...args: number[]) => ramps.push(args),
+            },
+        } as unknown as BiquadFilterNode);
+        return { initial, ramps, detach };
+    }
+    const original = voice();
+    assert.deepEqual(original.initial, [0]);
+    wheel.set(0.5);
+    assert.deepEqual(original.ramps, [[1800, 2, 0.018]]);
+    const variation = voice();
+    assert.deepEqual(variation.initial, [1800]);
+    original.detach();
+    wheel.set(1);
+    wheel.set(NaN);
+    wheel.set(0);
+    assert.equal(original.ramps.length, 1);
+    assert.deepEqual(variation.ramps, [[3600, 2, 0.018], [0, 2, 0.018]]);
+    const engine = createGardenAuditionEngine();
+    const idle = engine.getStatus();
+    engine.setFilterWheel(0.8);
+    assert.deepEqual(engine.getStatus(), idle);
+    engine.dispose();
+});
+
 test('AG-3 Genopatch analyzes a short plucked bass sample and derives 4 distinct, deterministic plucked candidates', () => {
     const samples = synthesizePluckedBassSamples(48000, 0.72, 65.41);
     const features = extractAudioFeaturesFromSamples(samples, 48000);
@@ -287,3 +338,183 @@ test('AG-3 Genopatch analyzes a short plucked bass sample and derives 4 distinct
         assert.ok(pattern.startsWith('expr:') && !/\bNaN\b|\bundefined\b/.test(pattern));
     }
 });
+
+test('Task 03: request-biased A/B/C family preserves Original, produces stable distinct IDs, biases toward bite/warmth, and holds 11 branches steady', () => {
+    const baseSeed = seededGenome('bass', 'subsoil', 'wild');
+    const baseSnapshot = structuredClone(baseSeed);
+
+    const bite1 = growCandidateFamily(baseSeed, {
+        prompt: 'Give this bass more bite',
+        trackId: 'bass',
+        requestId: 'r1',
+        plantRevision: 7,
+    });
+    const bite2 = growCandidateFamily(baseSeed, {
+        prompt: 'Give this bass more bite',
+        trackId: 'bass',
+        requestId: 'r1',
+        plantRevision: 7,
+    });
+
+    // Original stays untouched and re-running with the same seed + request reproduces A/B/C verbatim
+    assert.deepEqual(baseSeed, baseSnapshot);
+    assert.deepEqual(bite1.slots.original.seedGenome, baseSnapshot);
+    assert.deepEqual(bite1, bite2);
+
+    const ids = [bite1.slots.A.candidateId, bite1.slots.B.candidateId, bite1.slots.C.candidateId];
+    assert.equal(new Set(ids).size, 3, 'A, B, C must have distinct stable candidate IDs');
+
+    // "more bite" biases A/B/C toward brighter cutoff, stronger resonance, and higher FM depth than Original
+    const origCutoff = genomeCutoffHz(bite1.slots.original.seedGenome);
+    for (const slot of ['A', 'B', 'C'] as const) {
+        const g = bite1.slots[slot].seedGenome;
+        assert.equal(g.notes, baseSnapshot.notes, 'Variation seeds preserve parent notes');
+        assert.ok(genomeCutoffHz(g) > origCutoff, `Expected ${slot} cutoff > Original (${origCutoff} Hz) on bite request`);
+        assert.ok((g.resonance ?? 0) > (baseSnapshot.resonance ?? 0), `Expected ${slot} resonance > Original on bite request`);
+        assert.ok((g.fmDepth ?? 0) > (baseSnapshot.fmDepth ?? 0), `Expected ${slot} fmDepth > Original on bite request`);
+
+        const strictCandidate = toStudioGardenCandidate(bite1.slots[slot], 3);
+        assert.equal(gardenTimbreSchema.safeParse(strictCandidate.timbre).success, true);
+    }
+
+    // Conversely, a "warmer darker sub" request biases cutoffs lower than the bite family
+    const warm = growCandidateFamily(baseSeed, {
+        prompt: 'Make it a warmer darker sub bass',
+        trackId: 'bass',
+        requestId: 'r2',
+        plantRevision: 7,
+    });
+    assert.ok(genomeCutoffHz(warm.slots.B.seedGenome) < genomeCutoffHz(bite1.slots.B.seedGenome));
+
+    // Specimen check: Bass / D# (branch 3) at 0%, 50%, 100% holds seed and the other 11 branches steady
+    const { specimens } = buildBassDSharpSpecimens('subsoil', 'Give this bass more bite');
+    const [b0, b50, b100] = specimens.B;
+    assert.deepEqual(b0.genome, bite1.slots.B.seedGenome, 'Zero growth on B returns exact B seed');
+    const bReturn50 = evolveBranchGenome(bite1.slots.B.seedGenome, 3, 0.5);
+    assert.deepEqual(bReturn50, b50.genome, 'Reversing growth from 100% back to 50% restores identical B parameters');
+    for (let idx = 0; idx < 12; idx++) {
+        if (idx === 3) continue;
+        assert.deepEqual(b0.topology.branches[idx], b50.topology.branches[idx], `Branch ${idx} must stay steady while D# grows`);
+        assert.deepEqual(b50.topology.branches[idx], b100.topology.branches[idx], `Branch ${idx} must stay steady at 100% D# growth`);
+    }
+    assert.ok(b100.topology.branches[3].forks.length > b0.topology.branches[3].forks.length, 'Full growth sprouts finer forks');
+
+    // Original -> B -> Original restores the exact Original silhouette
+    const topoOrig1 = derivePlantTopology(bite1.slots.original.seedGenome, bite1.slots.original.radii, 3, 'original');
+    const topoB = derivePlantTopology(bite1.slots.B.seedGenome, bite1.slots.B.radii, 3, 'B');
+    const topoOrig2 = derivePlantTopology(bite1.slots.original.seedGenome, bite1.slots.original.radii, 3, 'original');
+    assert.notDeepEqual(topoOrig1.branches, topoB.branches);
+    assert.deepEqual(topoOrig1, topoOrig2);
+
+    // Matched-level compensation trims bright square relative to dark sine so louder waves cannot win by default
+    const brightSquare = { ...bite1.slots.C.seedGenome, synth: 'square', lpf: 0.08, resonance: 9 };
+    const darkSine = { ...baseSeed, synth: 'sine', lpf: 0.82, resonance: 1.2 };
+    assert.ok(computeMatchedAuditionGain(brightSquare) < computeMatchedAuditionGain(darkSine));
+});
+
+test('Task 05 & 08: idle slot selection stays silent (0 AudioContexts) and frozen phrase fingerprints match across Original/A/B/C', () => {
+    const engine = createGardenAuditionEngine();
+    const baseSeed = seededGenome('bass', 'subsoil', 'wild');
+    const family = growCandidateFamily(baseSeed, { prompt: 'Give this bass more bite', trackId: 'bass' });
+
+    // Selecting B while idle must NOT unlock audio or start playback (selected-silent B vs sounding B)
+    engine.switchPhraseSlot('B', getSlotBranchGenome(family, 'B', 3));
+    const idleStatus = engine.getStatus();
+    assert.equal(idleStatus.audioState, 'idle');
+    assert.equal(idleStatus.listening, false);
+    assert.equal(idleStatus.phrasePlaying, false);
+    assert.equal(idleStatus.soundingSlot, null);
+    engine.dispose();
+
+    // Phrase fingerprints match across Original, A, B, C while preserving rests, sustain, and accents
+    const bassFp = computePhraseEventFingerprint(COMMON_BASS_PHRASE);
+    const drumFp = computePhraseEventFingerprint(COMMON_DRUM_PHRASE);
+    assert.ok(bassFp.startsWith('fp_6ev_8b_'));
+    assert.ok(drumFp.startsWith('fp_13ev_4b_'));
+    assert.equal(computePhraseEventFingerprint({ ...COMMON_BASS_PHRASE }), bassFp);
+
+    // Chance-driven pattern freezes deterministically once per takeSeed
+    const chanceSource = 'note("c2 | eb2 ~ g1? bb1!").s("triangle").lpf(480)';
+    const takeA1 = extractPhraseFromTrackPattern(chanceSource, 'bass', 96, { takeSeed: 'take-fixed-1' });
+    const takeA2 = extractPhraseFromTrackPattern(chanceSource, 'bass', 96, { takeSeed: 'take-fixed-1' });
+    assert.ok(takeA1 && takeA2);
+    assert.deepEqual(takeA1, takeA2, 'Frozen chance take must replay identically across all 4 slots');
+
+    // Studio cycle-based GardenPhrase converts losslessly to beat-indexed ComparisonPhrase
+    const converted = fromStudioGardenPhrase({
+        source: 'capture',
+        trackId: 'drums',
+        bpm: 96,
+        cycles: 1,
+        events: [
+            { onset: 0, duration: 0.1, sound: 'bd', gain: 0.8, velocity: 0.9 },
+            { onset: 0.25001, duration: 0.1, sound: 'sd', sampleIndex: 2, gain: 0.65, velocity: 0.93, controls: { pan: 0.4 } },
+            { onset: 0.5, duration: 0.05, sound: 'hh', gain: 0.3, velocity: 0.5 },
+        ],
+    }, 'sd');
+    assert.equal(converted.lengthBeats, 4);
+    assert.equal(converted.targetSampleToken, 'sd');
+    assert.equal(converted.events[1].onsetBeats, 0.25001 * 4);
+    assert.equal(converted.events[1].drumVoice, 'snare');
+    assert.equal(converted.events[1].sampleIndex, 2);
+    assert.equal(converted.events[1].gain, 0.65);
+    assert.equal(converted.events[1].velocity, 0.93);
+    assert.deepEqual(converted.events[1].controls, {pan:0.4});
+});
+
+test('Task 09 & 11: timbre-only Apply preserves hand-written notes, chance code, and untouched drum voices while rejecting stale/unsafe edits and keeping Genopatch independent', () => {
+    const baseSeed = seededGenome('bass', 'subsoil', 'wild');
+    const family = growCandidateFamily(baseSeed, {
+        prompt: 'Give this bass more bite',
+        trackId: 'bass',
+        requestId: 'r1',
+        plantRevision: 7,
+    });
+    const grownB = updateFamilyBranchGrowth(family, 'B', 3, 0.5);
+
+    // 1. Hand-written + chance bass line preserves exact notes, rests, holds, accents, sometimes(), and gain()
+    const handwrittenBass = 'note("c2 ~ eb2 g1@2 c2|bb1").sometimes(x => x.fast(2)).s("triangle").lpf(420).gain(0.55)';
+    const bassReq = buildApplySoundRequest(grownB, 'B', 3, handwrittenBass);
+    const appliedBass = applyTimbreToTrackPattern(handwrittenBass, bassReq);
+    assert.equal(appliedBass.status, 'applied');
+    assert.ok(appliedBass.nextPattern.includes('note("c2 ~ eb2 g1@2 c2|bb1").sometimes(x => x.fast(2))'), 'Hand-written notes and chance expression must stay verbatim');
+    assert.ok(appliedBass.nextPattern.includes('.gain(0.55)'), 'Track gain must stay verbatim');
+    assert.ok(appliedBass.nextPattern.includes(`.s("${bassReq.timbre.synth}")`), 'Applied pattern must adopt chosen synth');
+    assert.ok(appliedBass.nextPattern.includes(`.lpf(${bassReq.timbre.cutoffHz})`), 'Applied pattern must adopt chosen cutoff');
+
+    // 2. Multi-voice drum stack with snare-only target preserves kick and hat layers character-for-character
+    const drumFamily = growCandidateFamily(seededGenome('drums', 'subsoil', 'wild'), {
+        prompt: 'Make the snare crisper',
+        trackId: 'drums',
+        drumVoice: 'snare',
+        plantRevision: 3,
+    });
+    const drumPattern = 'stack(s("bd ~ ~ ~ bd ~ ~ ~").gain(0.8), s("~ ~ sd ~ ~ ~ sd:2 ~").gain(0.6), s("hh*8").gain(0.2))';
+    const snareReq = buildApplySoundRequest(drumFamily, 'B', 3, drumPattern);
+    const appliedSnare = applyTimbreToTrackPattern(drumPattern, snareReq);
+    assert.equal(appliedSnare.status, 'applied');
+    assert.ok(appliedSnare.nextPattern.includes('s("bd ~ ~ ~ bd ~ ~ ~").gain(0.8)'), 'Kick layer must remain untouched');
+    assert.ok(appliedSnare.nextPattern.includes('s("hh*8").gain(0.2)'), 'Hi-hat layer must remain untouched');
+    assert.ok(appliedSnare.nextPattern.includes('s("~ ~ sd ~ ~ ~ sd:2 ~").gain(0.6)'), 'Snare hits and accents must remain untouched');
+
+    // 3. Stale track state refuses overwrite and keeps track safe
+    const staleRes = applyTimbreToTrackPattern('note("f1 ~ c2 ~").s("sine")', bassReq);
+    assert.equal(staleRes.status, 'stale');
+
+    // 4. Unsafe / empty source refuses overwrite and returns separate reviewable draft
+    const unsafeRes = applyTimbreToTrackPattern('silence', { ...bassReq, expectedTrackPattern: 'silence' });
+    assert.equal(unsafeRes.status, 'unsafe_source');
+    assert.ok(unsafeRes.reviewDraft.startsWith('expr:'));
+
+    // 5. Task 11: 4 Genopatch strands and 9-branch v1 recipes stay completely independent of chat's 3 A/B/C slots
+    const genoSamples = synthesizePluckedBassSamples(48000, 0.65, 65.41);
+    const genoStrands = generateGenopatchCandidatesFromFeatures('bass', extractAudioFeaturesFromSamples(genoSamples, 48000), 'bass.wav');
+    assert.equal(genoStrands.length, 4);
+    assert.ok(genoStrands.every(s => !idsIncludes(s.genome.id, [grownB.slots.A.candidateId, grownB.slots.B.candidateId, grownB.slots.C.candidateId])));
+    const legacyV1 = buildStudioGardenPatch({ version: 1, trackId: 'bass', seed: 'subsoil', depth: 'wild', branch: 8 });
+    assert.equal(legacyV1.ok, true);
+});
+
+function idsIncludes(id: string, list: string[]): boolean {
+    return list.includes(id);
+}

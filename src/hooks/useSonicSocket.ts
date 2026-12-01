@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useMixerDraft } from './useMixerDraft';
 import { listStudioScenarios, studioScenarioIdSchema } from '@/lib/studio/scenarios';
 import { io, Socket } from 'socket.io-client';
@@ -6,6 +6,11 @@ import { ClientToServerEvents, ServerToClientEvents, SonicSessionState, Instrume
 import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
+import { createGardenComparisonPort } from '@/lib/studio/gardenComparisonPort';
+import { applyGardenCandidate } from '@/lib/studio/gardenApply';
+import type { GardenApplyResult } from '@/lib/studio/gardenComparison';
+import { readGardenTrackPhrase } from '@/lib/studio/gardenPhraseCapture';
+import { captureGardenPhrase } from '@/lib/strudel/engine';
 import type { TrackMap } from '@/lib/music/genreTemplates';
 import { BUILT_IN_GENERATOR_NOTICE } from '@/lib/music-agent/providerFallback';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
@@ -628,6 +633,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     }, [variation]);
 
     const [studioFeedback, setStudioFeedback] = useState('');
+    const [gardenSoundReview, setGardenSoundReview] = useState<Extract<GardenApplyResult, {status:'review'}>['draft']>(undefined);
     const setStudioDraftSource = useCallback((source: string) => {
         const project = studioProjectRef.current;
         if (!project.draft || project.draft.range) return;
@@ -641,19 +647,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         setStudioAudition(null);
         setStudioFeedback('');
     }, []);
-    const runStudioCommand = useCallback((id: string, input: unknown) => {
+    const publishProject = useCallback((updated: typeof studioProject) => {
         const project = studioProjectRef.current;
-        const reply = dispatchStudioCommand(project, id, input);
-        if (!reply.ok) {
-            setStudioFeedback(reply.error.message);
-            return reply;
-        }
-        if (reply.project !== project) {
-            studioProjectRef.current = reply.project;
-            setStudioProject(reply.project);
-        }
-        if (id === 'code_patch' || id === 'code_patch_multi' || id === 'code_patch_range' || id === 'code_discard') setStudioAudition(null);
-        if (reply.project.revision !== project.revision) {
+        if (updated === project) return;
+        studioProjectRef.current = updated;
+        setStudioProject(updated);
+        if (updated.revision !== project.revision) {
             activeRequestRef.current?.abort();
             setIsThinking(false);
             discardVariation();
@@ -661,7 +660,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             const base = createBaseState(stateRef.current);
             const next = { ...base, tracks: { ...base.tracks }, isPlaying: stateRef.current?.isPlaying ?? false };
             for (const trackId of STUDIO_TRACKS) {
-                const value = reply.project.tracks[trackId];
+                const value = updated.tracks[trackId];
                 if (value === project.tracks[trackId]) continue;
                 next.tracks[trackId] = { ...base.tracks[trackId], pattern: value };
                 if (value && validateStrudelDraft(value).ok) studioTracksRef.current[trackId] = value;
@@ -671,8 +670,28 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             stateRef.current = next;
             setState(next);
         }
-        return reply;
     }, [discardVariation, createBaseState]);
+
+    const runStudioCommand = useCallback((id: string, input: unknown) => {
+        const reply = dispatchStudioCommand(studioProjectRef.current, id, input);
+        if (reply.ok) {
+            publishProject(reply.project);
+            if (id === 'code_patch' || id === 'code_patch_multi' || id === 'code_patch_range' || id === 'code_discard') setStudioAudition(null);
+        } else setStudioFeedback(reply.error.message);
+        return reply;
+    }, [publishProject]);
+
+    const gardenComparison = useMemo(() => createGardenComparisonPort({
+        room:resolveRoomId, project:() => studioProjectRef.current, tempo:() => stateRef.current?.bpm ?? 120,
+        read: readGardenTrackPhrase, record: captureGardenPhrase,
+        write(target, candidate) {
+            const {project, result} = applyGardenCandidate(studioProjectRef.current, target, candidate);
+            publishProject(project);
+            if (result.status === 'review') setGardenSoundReview(result.draft);
+            setStudioFeedback(result.status === 'applied' ? 'Garden sound applied. Undo restores the previous sound.' : result.reason);
+            return result;
+        },
+    }), [publishProject]);
 
     const openStudioDraft = useCallback((trackId: StudioTrack, source?: string) => {
         const project = studioProjectRef.current;
@@ -1323,6 +1342,9 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         studioProject,
         logLocalExchange,
         stageGardenPatch,
+        gardenComparison,
+        gardenSoundReview,
+        closeGardenSoundReview: () => setGardenSoundReview(undefined),
         transitionProposal,
         studioFeedback,
         studioAuditioning: Boolean(studioAudition && studioAudition.state === state),

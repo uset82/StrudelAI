@@ -320,3 +320,21 @@
   .wb-record-sleeve { width:min(100%,63vh); justify-self:center; }
   .wb-drawer.wb-drawer-assistant { height:95dvh; }
 }
+.wb-garden-sound-review {
+  width:min(640px, calc(100vw - 24px)); max-height:85dvh; margin:auto;
+  border:1px solid var(--studio-border); border-radius:4px; padding:0 16px 16px;
+  background:var(--studio-canvas, #273239); color:var(--studio-text);
+}
+.wb-garden-sound-review::backdrop { background:#10191fb3; }
+.wb-garden-sound-review .wb-dock-title { margin:0 -16px 12px; padding:0 8px 0 16px; }
+.wb-garden-sound-review h2 { margin:0; font-size:14px; font-weight:650; }
+.wb-garden-sound-review p { color:var(--studio-muted); font-size:13px; }
+.wb-garden-sound-review label { display:grid; gap:4px; margin-top:12px; font-size:13px; }
+.wb-garden-sound-review textarea {
+  width:100%; min-width:0; border:1px solid var(--studio-border); border-radius:3px;
+  padding:8px; background:var(--studio-well); color:var(--studio-text);
+  font-family:var(--font-mono, monospace); font-size:13px;
+}
+@media (max-width:767px) {
+  .wb-garden-sound-review .wb-dock-title button { min-width:44px; min-height:44px; }
+}

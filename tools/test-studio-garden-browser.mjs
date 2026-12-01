@@ -8,6 +8,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { require as tsRequire } from 'tsx/cjs/api';
+import Meyda from 'meyda';
+
+const { getGardenPlantSkeleton, hitGardenPlantBranch, visibleTwigPoints, projectGardenPoint } =
+    tsRequire('../src/lib/synplant/plantGeometry.ts', import.meta.url);
+const { GARDEN_TRAVEL_RATIO, GARDEN_VIEW, branchAngle } = tsRequire('../src/components/homeGardenContracts.ts', import.meta.url);
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3000');
 assert.ok(base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'Garden browser QA is loopback HTTP only.');
@@ -64,25 +70,19 @@ function analyzePcmSlice(samples, sampleRate = 48000) {
     const peakDbfs = peak > 1e-9 ? 20 * Math.log10(peak) : -Infinity;
     const rmsDbfs = rms > 1e-9 ? 20 * Math.log10(rms) : -Infinity;
 
-    // Spectral centroid on a 1024-sample Hann window from the steady/body portion
-    const N = Math.min(1024, samples.length);
-    const start = samples.length > N ? Math.min(samples.length - N, Math.max(0, Math.floor(samples.length * 0.35))) : 0;
+    // Average across the measured segment so the phase of a single note or noise
+    // burst at a frame boundary does not determine the result.
+    const N = 1024;
+    Meyda.bufferSize = N;
+    Meyda.windowingFunction = 'hanning';
     let magSum = 0;
     let weightedSum = 0;
-    for (let k = 1; k < N / 2; k++) {
-        let re = 0;
-        let im = 0;
-        for (let n = 0; n < N; n++) {
-            const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / Math.max(1, N - 1));
-            const x = samples[start + n] * w;
-            const phase = (2 * Math.PI * k * n) / N;
-            re += x * Math.cos(phase);
-            im -= x * Math.sin(phase);
+    for (let start = 0; start + N <= samples.length; start += N / 2) {
+        const magnitudes = Meyda.extract('amplitudeSpectrum', samples.subarray(start, start + N));
+        for (let k = 1; k < magnitudes.length; k++) {
+            magSum += magnitudes[k];
+            weightedSum += k * sampleRate / N * magnitudes[k];
         }
-        const mag = Math.sqrt(re * re + im * im);
-        const freq = (k * sampleRate) / N;
-        magSum += mag;
-        weightedSum += freq * mag;
     }
     const centroidHz = magSum > 1e-9 ? weightedSum / magSum : 0;
 
@@ -392,24 +392,20 @@ try {
         await waitFor(description, () => read(`(() => {
             const seed = document.querySelector('.garden-seed').getBoundingClientRect();
             const library = document.querySelector('.garden-library').getBoundingClientRect();
-            const svg = document.querySelector('#garden-radial-control svg').getBoundingClientRect();
-            const branches = Array.from(document.querySelectorAll('#garden-radial-control button[data-branch], #garden-radial-control button[aria-label^="Branch "]'));
-            const seedBtn = document.querySelector('#garden-radial-control .garden-map-seed, #garden-radial-control button[aria-label="Edit parent seed DNA"], #garden-radial-control button[aria-label="Parent seed"]');
-            const hitBoxOk = (el) => {
-                if (!el) return false;
+            const svg = document.querySelector('#garden-radial-control').getBoundingClientRect();
+            const branches = Array.from(document.querySelectorAll('#garden-radial-control [role="button"][data-branch]'));
+            const seedBtn = document.querySelector('[data-grow-controls] button[aria-label="Edit parent seed DNA"]');
+            const hitBoxOk = el => {
                 const r = el.getBoundingClientRect();
-                const before = getComputedStyle(el, '::before');
-                const padX = before.content && before.content !== 'none'
-                    ? Math.max(0, -(parseFloat(before.left) || 0)) + Math.max(0, -(parseFloat(before.right) || 0))
-                    : 0;
-                const padY = before.content && before.content !== 'none'
-                    ? Math.max(0, -(parseFloat(before.top) || 0)) + Math.max(0, -(parseFloat(before.bottom) || 0))
-                    : 0;
-                return (r.width + padX) >= 43.5 && (r.height + padY) >= 43.5;
+                return r.width >= 44 && r.height >= 44 && Boolean(el.getAttribute('aria-label'));
             };
             const seedRect = seedBtn?.getBoundingClientRect();
             const seedOk = Boolean(seedRect && seedRect.width >= 40 && seedRect.height >= 40);
-            const targetsOk = seedOk && branches.every(hitBoxOk);
+            const slots = [...document.querySelectorAll('#garden-comparison-bar [data-slot]')];
+            const slotRow = slots[0]?.parentElement.getBoundingClientRect();
+            const targetsOk = seedOk && branches.every(hitBoxOk) && slots.length === 4
+                && slotRow.top >= svg.bottom - 1 && slots.every(slot => slot.getBoundingClientRect().width >= 44
+                    && (innerWidth >= 768 || slot.getBoundingClientRect().height >= 44));
             return branches.length === 12
                 && targetsOk
                 && Math.abs(svg.width - svg.height) < 1.5 && svg.width >= 200 && svg.right <= innerWidth + 1
@@ -532,6 +528,29 @@ try {
         audioRetry: null,
     };
 
+    async function branchDragPoints(branch = 3) {
+        const { box, seed, radii } = await read(`(() => {
+            const bulb = document.querySelector('#garden-radial-control');
+            const svg = bulb.querySelector('[data-grow-surface]').ownerSVGElement;
+            svg.scrollIntoView({block:'center', inline:'center'});
+            return {box:svg.getBoundingClientRect().toJSON(), seed:bulb.dataset.plantSeed, radii:JSON.parse(bulb.dataset.radii)};
+        })()`);
+        const skeleton = getGardenPlantSkeleton(seed);
+        const pixelScale = box.width / GARDEN_VIEW;
+        const viewPoints = skeleton[branch].flatMap(twig => visibleTwigPoints(twig, radii[branch]).map(projectGardenPoint));
+        viewPoints.sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
+        const point = viewPoints.find(p => hitGardenPlantBranch(skeleton, radii, p.x, p.y, 5 / pixelScale) === branch);
+        assert.ok(point, `Missing playable branch ${branch} in plant ${seed} at ${radii[branch]} growth`);
+        const angle = branchAngle(branch);
+        return radius => {
+            const travel = (radius - radii[branch]) * GARDEN_TRAVEL_RATIO * box.width;
+            return {
+                x: box.left + box.width / 2 + point.x * pixelScale + Math.cos(angle) * travel,
+                y: box.top + box.height / 2 + point.y * pixelScale + Math.sin(angle) * travel,
+            };
+        };
+    }
+
     async function runHeldDragAudition(mode) {
         const isTouch = mode === 'touch';
         await send('Emulation.setTouchEmulationEnabled', { enabled: false });
@@ -549,18 +568,7 @@ try {
         await click(button('Plant seed'), 'Plant seed before drag');
         await delay(120);
 
-        const svgBox = await waitFor('Radial SVG rect', () => read(`(() => {
-            const svg = document.querySelector('#garden-radial-control svg');
-            if (!svg) return null;
-            svg.scrollIntoView({ block: 'center', inline: 'center' });
-            return svg.getBoundingClientRect().toJSON();
-        })()`));
-
-        // Branch 3 is at 3 o'clock (angle 0). Inner ratio = 27/200 = 0.135, travel = 40/200 = 0.20.
-        const ptAt = (r) => ({
-            x: Math.round(svgBox.left + svgBox.width * (0.5 + 0.135 + 0.20 * r)),
-            y: Math.round(svgBox.top + svgBox.height * 0.5),
-        });
+        const ptAt = await branchDragPoints();
 
         const frameDir = evidenceDir ? join(profile, `ag2-frames-${mode}`) : null;
         if (frameDir) await mkdir(frameDir, { recursive: true });
@@ -639,6 +647,8 @@ try {
         const at0Return = segments.find(s => s.label === 'r0.00_return');
         const afterRelease = segments.find(s => s.label === 'released_silence');
 
+        assert.ok(at0.ui.caption.includes('D#2') && at1.ui.slider >= 0.98,
+            `${mode}: drag should grow D# from seed to full length: ${JSON.stringify(segments.map(s => [s.ui.slider, s.ui.caption, s.audio.centroidHz]))}`);
         assert.ok(at1Pause.audio.peak > 0.015, `${mode}: note must stay audible during mid-drag pause`);
         assert.ok(Math.abs(at1.audio.centroidHz - at0.audio.centroidHz) >= 90,
             `${mode}: expected audible spectral timbre change between r=0 (${at0.audio.centroidHz} Hz) and r=1 (${at1.audio.centroidHz} Hz)`);
@@ -691,19 +701,10 @@ try {
     await waitFor('Restore desktop 1440 viewport', () => read('innerWidth === 1440'));
 
     // Fine control test: same pixel drag span (0.20 -> 0.60) normal vs Fine mode
-    const getPtFine = async (r) => {
-        const box = await read(`(() => {
-            const svg = document.querySelector('#garden-radial-control svg');
-            svg.scrollIntoView({ block: 'center', inline: 'center' });
-            return svg.getBoundingClientRect().toJSON();
-        })()`);
-        return {
-            x: Math.round(box.left + box.width * (0.5 + 0.135 + 0.20 * r)),
-            y: Math.round(box.top + box.height * 0.5),
-        };
-    };
-    const pNormStart = await getPtFine(0.20);
-    const pNormEnd = await getPtFine(0.60);
+    await choose('Branch growth', '0.2');
+    const normalPoints = await branchDragPoints();
+    const pNormStart = normalPoints(0.20);
+    const pNormEnd = normalPoints(0.60);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pNormStart, button: 'left', buttons: 1, clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pNormEnd, button: 'left', buttons: 1, clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pNormEnd, button: 'left', buttons: 0, clickCount: 1 });
@@ -711,17 +712,17 @@ try {
     const normalDelta = Number((normalEnd - 0.20).toFixed(3));
 
     // Reset branch to 0.20 then enable Fine toggle and drag exact same span 0.20 -> 0.60
-    const pReset = await getPtFine(0.20);
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pReset, button: 'left', buttons: 1, clickCount: 1 });
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pReset, button: 'left', buttons: 0, clickCount: 1 });
+    await choose('Branch growth', '0.2');
     await delay(80);
     const resetVal = Number(await read('document.querySelector(\'input[aria-label="Branch growth"]\').value'));
     assert.ok(Math.abs(resetVal - 0.20) <= 0.03, `Expected branch reset near 0.20 before fine test, got ${resetVal}`);
 
-    await click(button('Fine', 'document.querySelector("#garden-radial-control")'), 'Enable Fine mode');
-    await waitFor('Fine button pressed', () => read(`(${button('Fine', 'document.querySelector("#garden-radial-control")')})?.getAttribute('aria-pressed') === 'true'`));
-    const pFineStart = await getPtFine(0.20);
-    const pFineEnd = await getPtFine(0.60);
+    const fineControl = button('Fine', 'document.querySelector("[data-grow-controls]")');
+    await click(fineControl, 'Enable Fine mode');
+    await waitFor('Fine button pressed', () => read(`(${fineControl})?.getAttribute('aria-pressed') === 'true'`));
+    const finePoints = await branchDragPoints();
+    const pFineStart = finePoints(0.20);
+    const pFineEnd = finePoints(0.60);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pFineStart, button: 'left', buttons: 1, clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pFineEnd, button: 'left', buttons: 1, clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pFineEnd, button: 'left', buttons: 0, clickCount: 1 });
@@ -729,11 +730,11 @@ try {
     const fineDelta = Number((fineEnd - resetVal).toFixed(3));
     assert.ok(normalDelta >= 0.35 && fineDelta > 0.04 && fineDelta < normalDelta * 0.45,
         `Fine mode must change growth less than normal over equal drag: normalDelta=${normalDelta}, fineDelta=${fineDelta} (resetVal=${resetVal}, fineEnd=${fineEnd})`);
-    await click(button('Fine', 'document.querySelector("#garden-radial-control")'), 'Disable Fine mode');
+    await click(fineControl, 'Disable Fine mode');
     measurements.fineControl = { normalDelta, fineDelta };
 
     // Keyboard equivalent test (+, Shift++, Home, End, ArrowRight)
-    await read('document.querySelector("#garden-radial-control").focus(); true');
+    await read('document.querySelector(\'#garden-radial-control [role="button"][aria-pressed="true"]\').focus(); true');
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 });
     await delay(80);
@@ -754,13 +755,13 @@ try {
     measurements.keyboard = { kbHome, kbNormalStep, kbFineStep };
 
     // Pointer cancel / lost pointer capture silences audition immediately
-    const pCancel = await getPtFine(0.55);
+    const pCancel = (await branchDragPoints())(kbFineStep);
+    await read(`document.querySelector('[data-grow-surface]').addEventListener('pointerdown', e => window.__gardenQaOwner = e.pointerId, {once:true}); true`);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pCancel, button: 'left', buttons: 1, clickCount: 1 });
     await waitFor('listening active before cancel', () => read('document.querySelector("#garden-radial-control")?.hasAttribute("data-listening")'));
     await read(`(() => {
-        const svg = document.querySelector('#garden-radial-control svg');
-        svg.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1, isPrimary: true }));
-        svg.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true, pointerId: 1, isPrimary: true }));
+        const surface = document.querySelector('[data-grow-surface]');
+        surface.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: window.__gardenQaOwner, pointerType: 'mouse', isPrimary: true }));
     })()`);
     await delay(140);
     const cancelSilenceStart = await read('window.__gardenQaAudio.total()');
@@ -773,7 +774,7 @@ try {
     measurements.cancelAndExit.pointerCancel = cancelStats;
 
     // Workspace exit silences held audition immediately
-    const pExit = await getPtFine(0.75);
+    const pExit = (await branchDragPoints())(kbFineStep);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pExit, button: 'left', buttons: 1, clickCount: 1 });
     await waitFor('listening active before workspace exit', () => read('document.querySelector("#garden-radial-control")?.hasAttribute("data-listening")'));
     await click(button('Code'), 'Leave Garden workspace while holding audition');

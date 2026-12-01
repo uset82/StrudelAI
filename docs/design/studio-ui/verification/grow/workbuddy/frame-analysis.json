@@ -1,0 +1,42 @@
+{
+  "v1": {
+    "centre": [
+      489,
+      520
+    ],
+    "discRadius": 155,
+    "changes": [
+      {
+        "from": 0,
+        "to": 0.5,
+        "changed": 615,
+        "outsideDisc": 0,
+        "ringBand": 0,
+        "furthest": 92
+      },
+      {
+        "from": 0.5,
+        "to": 1,
+        "changed": 1254,
+        "outsideDisc": 0,
+        "ringBand": 0,
+        "furthest": 148
+      }
+    ],
+    "verdict": "growth confined to the disc; seed disc and ring band pixel-identical across steps"
+  },
+  "v2": {
+    "bOutsideAmber": {
+      "focus": 287,
+      "selected": 287
+    },
+    "bUnderlineAmber": {
+      "focus": 0,
+      "selected": 327
+    },
+    "originalUnderlineWhileBFocused": 498,
+    "verdict": "focus paints outside B; only selection paints the inset underline, and Original keeps it while B holds focus",
+    "returnedPlantDiffPixels": 0,
+    "grayscaleChannelSpread": 0
+  }
+}

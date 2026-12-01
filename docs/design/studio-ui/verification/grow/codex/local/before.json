@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "revision": 1,
+  "tracks": {
+    "drums": "",
+    "bass": "expr:note(m(\"c2 ~ eb2 g1\")).s(\"sine\").gain(0.47)",
+    "melody": "",
+    "voice": "",
+    "fx": ""
+  },
+  "draft": null,
+  "undo": [],
+  "redo": [],
+  "receipts": []
+}

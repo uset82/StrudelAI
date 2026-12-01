@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "revision": 1,
+  "tracks": {
+    "drums": "",
+    "bass": "expr:note(m(\"c2 ~ eb2 g1\")).s(\"sine\").gain(0.47)",
+    "melody": "",
+    "voice": "",
+    "fx": ""
+  },
+  "draft": {
+    "id": "d19ba7fc-1a6f-46cf-be93-1f2d8925b7a5",
+    "trackId": "bass",
+    "baseRevision": 1,
+    "source": "note(\"c2 g1 ~ c2 ~ g1 ~ bb1\").s(\"triangle\").att(0.012).decay(0.18).sustain(0.22).rel(0.07).lpf(563).gain(0.368)",
+    "diagnostics": []
+  },
+  "undo": [],
+  "redo": [],
+  "receipts": []
+}

@@ -1,34 +1,27 @@
 'use client';
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Sprout } from 'lucide-react';
+import { getGardenPlantSkeleton, hitGardenPlantBranch } from '@/lib/synplant/plantGeometry';
+import { GardenPlantScene } from './GardenPlantScene';
 import {
-    GARDEN_BRANCH_LABELS, GARDEN_INNER_RATIO, GARDEN_TRAVEL_RATIO, branchAngle, branchFromPoint,
-    clamp01, gestureTransition, radiusFromPoint,
-    type GardenGesture, type GardenGestureType, type GardenPointerType,
+    GARDEN_BRANCH_LABELS, GARDEN_CENTER, GARDEN_PLANT_LIMIT, GARDEN_RING_HIT_INNER_RATIO,
+    GARDEN_RING_HIT_RATIO, GARDEN_TRAVEL_RATIO, GARDEN_VIEW, branchAngle, clamp01, growthPercent,
+    sectorLabelPosition, sectorPath, type GardenGesture, type GardenPointerType,
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
 
-/* Same 200-unit frame as the Studio Garden map: centre 100, root 16, ring 27, travel 40, end 84. */
-const VIEW = 200;
-const CENTER = VIEW / 2;
-const ROOT = 16;
-const END = 84;
-const RING = GARDEN_INNER_RATIO * VIEW;
-const TRAVEL = GARDEN_TRAVEL_RATIO * VIEW;
-
 export interface GardenRadialControlProps {
-    /** Controlled selected branch, 0–11. */
     branch?: number;
-    /** Controlled growth for the selected branch, 0–1. */
     radius?: number;
-    /** Optional per-branch growth for the other spokes. */
     radii?: readonly number[];
     branchLabels?: readonly string[];
-    /** Controlled fine mode. Omit to let the component manage Shift and its Fine chip. */
     fine?: boolean;
-    /** Mirrors the engine's audition state. This component never creates audio. */
     listening?: boolean;
+    plantSeed?: string;
+    modWheel?: number;
+    onModWheelChange?: (value: number) => void;
+    onPlayNote?: (branch: number) => void;
     disabled?: boolean;
     onGesture: (gesture: GardenGesture) => void;
     onSelect?: (branch: number) => void;
@@ -38,186 +31,250 @@ export interface GardenRadialControlProps {
     className?: string;
 }
 
-function pointerKind(value: string): GardenPointerType {
-    return value === 'touch' || value === 'pen' || value === 'mouse' ? value : 'mouse';
+function pointInBulb(svg: SVGSVGElement, event: { clientX: number; clientY: number }) {
+    const rect = svg.getBoundingClientRect();
+    const scale = GARDEN_VIEW / rect.width;
+    return {
+        x: (event.clientX - rect.left) * scale - GARDEN_CENTER,
+        y: (event.clientY - rect.top) * scale - GARDEN_CENTER,
+        scale,
+    };
 }
 
-/**
- * Garden map for the Grow view. It renders the Studio's own Garden classes
- * (`garden-map`, `garden-spokes`, `garden-guide`, `garden-axis`, `garden-growth`,
- * `garden-tip`, `garden-note`, `garden-map-seed`) from `instruments.css`, so it
- * looks exactly like the rest of the instrument instead of shipping a second
- * palette. Only the Fine chip and the listening accent live in this module.
- *
- * It emits start / move / end / cancel with branch 0–11 and radius 0–1.
- * Antigravity mounts it and maps those values to the engine and audio.
- */
+const WHEEL_MIN = 36;
+const WHEEL_TRAVEL = 23;
+function wheelPoint(radius: number, degrees: number) {
+    const radians = degrees * Math.PI / 180;
+    return { x: 100 + radius * Math.cos(radians), y: 100 + radius * Math.sin(radians) };
+}
+
 export function GardenRadialControl({
     branch = 0, radius = 0, radii, branchLabels = GARDEN_BRANCH_LABELS, fine, listening,
-    disabled, onGesture, onSelect, onFineChange, onSeed, id, className,
+    plantSeed = 'Garden', modWheel, onModWheelChange, onPlayNote, disabled, onGesture,
+    onSelect, onFineChange, onSeed, id, className,
 }: GardenRadialControlProps) {
     const [fineToggle, setFineToggle] = useState(false);
-    const [shiftHeld, setShiftHeld] = useState(false);
-    const effectiveFine = fine ?? (fineToggle || shiftHeld);
-    const count = Math.max(1, branchLabels.length);
-    const drag = useRef<{ cancel: () => void; listeners: AbortController } | null>(null);
-    const lastGrowth = useRef(0);
-    const active = useRef(false);
-    useEffect(() => () => { drag.current?.listeners.abort(); }, []);
+    const [hoverBranch, setHoverBranch] = useState<number | null>(null);
+    const [localWheel, setLocalWheel] = useState(0);
+    const [wheelActive, setWheelActive] = useState(false);
+    const [dragging, setDragging] = useState(false);
+    const drag = useRef<(() => void) | null>(null);
+    const wheelDrag = useRef<(() => void) | null>(null);
+    const ringRef = useRef<SVGSVGElement>(null);
+    const wheelInput = useRef<HTMLInputElement>(null);
+    const scaleId = useId();
+    const count = Math.min(12, branchLabels.length);
+    const effectiveFine = fine ?? fineToggle;
+    const value = clamp01(modWheel ?? localWheel);
+    const skeleton = useMemo(() => getGardenPlantSkeleton(plantSeed), [plantSeed]);
+    const lengths = useMemo(() => Array.from({ length: count }, (_, i) =>
+        clamp01(radii?.[i] ?? (i === branch ? radius : 0))), [branch, count, radii, radius]);
+    const sectors = useMemo(() => Array.from({ length: count }, (_, i) => ({
+        face: sectorPath(i, count),
+        hit: sectorPath(i, count, GARDEN_RING_HIT_INNER_RATIO * GARDEN_VIEW, GARDEN_RING_HIT_RATIO * GARDEN_VIEW),
+        label: sectorLabelPosition(i, count, 84),
+    })), [count]);
+    useEffect(() => () => {
+        drag.current?.();
+        wheelDrag.current?.();
+    }, [plantSeed, disabled]);
 
-    const send = (type: GardenGestureType, targetBranch: number, targetRadius: number, pointer: GardenPointerType) => {
-        const growth = clamp01(targetRadius);
-        lastGrowth.current = growth;
-        const gesture: GardenGesture = {
-            type,
-            branch: targetBranch,
-            radius: growth,
-            fine: effectiveFine,
-            pointer,
-        };
-        const next = gestureTransition(active.current, gesture);
-        active.current = next.active;
-        if (next.emit) onGesture(gesture);
+    const setWheel = (next: number) => {
+        const position = Math.round(clamp01(next) * 100) / 100;
+        if (modWheel === undefined) setLocalWheel(position);
+        onModWheelChange?.(position);
     };
-
-    const growthOf = (index: number) => clamp01(radii?.[index] ?? (index === branch ? radius : 0));
-    const point = (index: number, distance: number) => {
-        const angle = branchAngle(index, count);
-        return { x: CENTER + Math.cos(angle) * distance, y: CENTER + Math.sin(angle) * distance };
+    const hitBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
+        const svg = event.currentTarget.ownerSVGElement!;
+        const { x, y, scale } = pointInBulb(svg, event);
+        return hitGardenPlantBranch(skeleton, lengths, x, y, (event.pointerType === 'touch' ? 10 : 5) * scale);
     };
-    const localFrom = (node: Element, clientX: number, clientY: number) => {
-        const rect = node.getBoundingClientRect();
-        const scale = VIEW / Math.max(1, rect.width);
-        return { dx: (clientX - rect.left) * scale - CENTER, dy: (clientY - rect.top) * scale - CENTER };
-    };
-    const growthAt = (dx: number, dy: number, targetBranch: number) =>
-        radiusFromPoint(dx, dy, targetBranch, VIEW, count);
-
-    /**
-     * The whole gesture is tracked on `window`. Pointer capture is deliberately
-     * not used: Chromium releases it immediately after granting it, which used
-     * to close the drag on press. `pointerup` closes with end, `pointercancel`
-     * and lost capture cancel the audition. Only the initiating pointer may finish it.
-     */
-    const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
+    const startBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || !event.isPrimary || event.button !== 0) return;
-        const surface = event.currentTarget;
-        const pointerId = event.pointerId;
-        const pointer = pointerKind(event.pointerType);
-        const { dx, dy } = localFrom(surface, event.clientX, event.clientY);
-        const nextBranch = branchFromPoint(dx, dy, count);
+        const index = hitBranch(event);
+        if (index === null) return;
+        const target = event.currentTarget;
+        const svg = target.ownerSVGElement!;
+        const owner = event.pointerId;
+        const pointer: GardenPointerType = event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
+        const start = pointInBulb(svg, event);
+        const angle = branchAngle(index, count);
+        const startGrowth = lengths[index];
+        let moved = false;
+        let current = startGrowth;
+        const emit = (type: GardenGesture['type'], shift = false) =>
+            onGesture({ type, pointer, branch: index, radius: current, fine: effectiveFine || shift });
         const listeners = new AbortController();
         const options = { capture: true, signal: listeners.signal };
-        const finish = (type: 'end' | 'cancel', growth: number) => {
-            drag.current = null;
+        const finish = (type: 'end' | 'cancel', shift = false) => {
             listeners.abort();
-            send(type, nextBranch, growth, pointer);
+            drag.current = null;
+            setDragging(false);
+            setHoverBranch(null);
+            emit(type, shift);
         };
-        const cancel = () => finish('cancel', lastGrowth.current);
-        drag.current = { cancel, listeners };
-        onSelect?.(nextBranch);
-        send('start', nextBranch, growthAt(dx, dy, nextBranch), pointer);
-
-        const onMove = (move: globalThis.PointerEvent) => {
-            if (move.pointerId !== pointerId) return;
-            if (!surface.getClientRects().length) { cancel(); return; }
-            const local = localFrom(surface, move.clientX, move.clientY);
-            send('move', nextBranch, growthAt(local.dx, local.dy, nextBranch), pointer);
+        const cancel = () => finish('cancel');
+        const move = (e: globalThis.PointerEvent) => {
+            if (e.pointerId !== owner) return;
+            if ((pointer !== 'touch' && !(e.buttons & 1)) || !svg.getClientRects().length) { cancel(); return; }
+            const local = pointInBulb(svg, e);
+            const dx = local.x - start.x;
+            const dy = local.y - start.y;
+            if (!moved && Math.hypot(dx, dy) / start.scale < (pointer === 'touch' ? 8 : 4)) return;
+            moved = true;
+            const projected = dx * Math.cos(angle) + dy * Math.sin(angle);
+            const next = Math.round(clamp01(startGrowth + projected / (GARDEN_TRAVEL_RATIO * GARDEN_VIEW)) * 1000) / 1000;
+            if (next === current) return;
+            current = next;
+            emit('move', e.shiftKey);
         };
-        const onUp = (up: globalThis.PointerEvent) => {
-            if (up.pointerId !== pointerId) return;
-            if (!surface.getClientRects().length) { cancel(); return; }
-            const local = localFrom(surface, up.clientX, up.clientY);
-            finish('end', growthAt(local.dx, local.dy, nextBranch));
-        };
-        const onCancel = (event: globalThis.PointerEvent) => {
-            if (event.pointerId === pointerId) cancel();
-        };
-        window.addEventListener('pointermove', onMove, options);
-        window.addEventListener('pointerup', onUp, options);
-        window.addEventListener('pointercancel', onCancel, options);
-        window.addEventListener('lostpointercapture', onCancel, options);
+        window.addEventListener('pointermove', move, options);
+        window.addEventListener('pointerup', e => { if (e.pointerId === owner) finish('end', e.shiftKey); }, options);
+        window.addEventListener('pointercancel', e => { if (e.pointerId === owner) cancel(); }, options);
+        window.addEventListener('lostpointercapture', e => { if (e.target === target && e.pointerId === owner) cancel(); }, options);
         window.addEventListener('blur', cancel, { signal: listeners.signal });
         window.addEventListener('hashchange', cancel, options);
+        window.addEventListener('keydown', e => {
+            if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+        }, options);
         document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); }, options);
+        drag.current = cancel;
+        setHoverBranch(index);
+        setDragging(true);
+        try { target.setPointerCapture(owner); } catch { /* Window listeners also handle uncaptured pointers. */ }
+        onSelect?.(index);
+        emit('start', event.shiftKey);
     };
 
-    /** Keyboard auditions are deliberate: one start, one move and one end per key. */
-    const keyboardGesture = (nextBranch: number, nextRadius: number) => {
-        if (drag.current) return;
-        const safeBranch = ((nextBranch % count) + count) % count;
-        const safeRadius = clamp01(nextRadius);
-        onSelect?.(safeBranch);
-        send('start', safeBranch, safeRadius, 'keyboard');
-        send('move', safeBranch, safeRadius, 'keyboard');
-        send('end', safeBranch, safeRadius, 'keyboard');
+    const startWheel = (event: ReactPointerEvent<SVGGElement>) => {
+        if (disabled || wheelDrag.current || event.button !== 0) return;
+        const target = event.currentTarget;
+        const svg = target.ownerSVGElement!;
+        const start = pointInBulb(svg, event);
+        const initialDistance = Math.hypot(start.x, start.y);
+        const owner = event.pointerId;
+        const listeners = new AbortController();
+        const options = { capture: true, signal: listeners.signal };
+        const finish = () => { listeners.abort(); wheelDrag.current = null; setWheelActive(false); };
+        window.addEventListener('pointermove', e => {
+            if (e.pointerId !== owner) return;
+            const { x, y } = pointInBulb(svg, e);
+            setWheel(value + (Math.hypot(x, y) - initialDistance) / WHEEL_TRAVEL);
+        }, options);
+        const end = (e: globalThis.PointerEvent) => { if (e.pointerId === owner) finish(); };
+        window.addEventListener('pointerup', end, options);
+        window.addEventListener('pointercancel', end, options);
+        window.addEventListener('lostpointercapture', e => { if (e.target === target) end(e); }, options);
+        window.addEventListener('blur', finish, { signal: listeners.signal });
+        window.addEventListener('keydown', e => { if (e.key === 'Escape') finish(); }, options);
+        wheelDrag.current = finish;
+        setWheelActive(true);
+        setHoverBranch(null);
+        wheelInput.current?.focus({ preventScroll: true });
+        try { target.setPointerCapture(owner); } catch { /* Fall back to window tracking. */ }
     };
-    const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.key === 'Shift') { setShiftHeld(true); return; }
-        if (disabled) return;
-        const step = effectiveFine ? 0.01 : 0.05;
+
+    const playSector = (index: number) => {
+        if (disabled || drag.current) return;
+        onSelect?.(index);
+        if (onPlayNote) onPlayNote(index);
+        else for (const type of ['start', 'end'] as const) {
+            onGesture({ type, branch: index, radius: lengths[index], fine: effectiveFine, pointer: 'keyboard' });
+        }
+    };
+    const onSectorKeyDown = (event: KeyboardEvent<SVGGElement>, index: number) => {
+        if (disabled || drag.current || event.altKey || event.ctrlKey || event.metaKey) return;
+        const smallStep = effectiveFine || event.shiftKey;
+        let next = lengths[index];
         switch (event.key) {
-            case 'ArrowRight': case 'ArrowDown': keyboardGesture(branch + 1, radius); break;
-            case 'ArrowLeft': case 'ArrowUp': keyboardGesture(branch - 1, radius); break;
-            case '+': case '=': keyboardGesture(branch, radius + step); break;
-            case '-': case '_': keyboardGesture(branch, radius - step); break;
-            case 'PageUp': keyboardGesture(branch, radius + 0.2 * (effectiveFine ? 0.25 : 1)); break;
-            case 'PageDown': keyboardGesture(branch, radius - 0.2 * (effectiveFine ? 0.25 : 1)); break;
-            case 'Home': keyboardGesture(branch, 0); break;
-            case 'End': keyboardGesture(branch, 1); break;
-            case 'Escape':
-                if (drag.current) {
-                    drag.current.cancel();
-                } else return;
+            case 'ArrowRight': case 'ArrowDown': case 'ArrowLeft': case 'ArrowUp': {
+                const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+                const other = (index + count + step) % count;
+                onSelect?.(other);
+                ringRef.current?.querySelector<SVGGElement>(`[data-branch="${other}"]`)?.focus({ preventScroll: true });
                 break;
+            }
+            case 'Enter': case ' ': if (!event.repeat) playSector(index); break;
+            case '+': case '=': next += smallStep ? 0.01 : 0.05; break;
+            case '-': case '_': next -= smallStep ? 0.01 : 0.05; break;
+            case 'PageUp': next += smallStep ? 0.05 : 0.2; break;
+            case 'PageDown': next -= smallStep ? 0.05 : 0.2; break;
+            case 'Home': next = 0; break;
+            case 'End': next = 1; break;
             default: return;
         }
+        if (next !== lengths[index]) {
+            for (const type of ['start', 'move', 'end'] as const) {
+                onGesture({ type, branch: index, radius: clamp01(next), fine: smallStep, pointer: 'keyboard' });
+            }
+        }
         event.preventDefault();
+        event.stopPropagation();
     };
 
-    return <div id={id} className={`garden-map ${styles.control}${className ? ` ${className}` : ''}`}
-        role="group" aria-label={`Seed and ${count} branches`}
-        aria-disabled={disabled || undefined} data-listening={listening || undefined}
-        tabIndex={disabled ? -1 : 0}
-        onKeyDown={onKeyDown} onKeyUp={event => { if (event.key === 'Shift') setShiftHeld(false); }}
-        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setShiftHeld(false); }}>
-        <svg viewBox={`0 0 ${VIEW} ${VIEW}`} className="garden-spokes" aria-hidden="true"
-            onPointerDown={onPointerDown}>
-            {[RING, RING + TRAVEL / 2, RING + TRAVEL, END].map(value =>
-                <circle className="garden-guide" key={value} cx={CENTER} cy={CENTER} r={value}/>)}
-            {Array.from({ length: count }, (_, index) => {
-                const root = point(index, ROOT);
-                const end = point(index, END);
-                const tip = point(index, RING + TRAVEL * growthOf(index));
-                return <g key={index} data-selected={index === branch}>
-                    <line className="garden-axis" x1={root.x} y1={root.y} x2={end.x} y2={end.y}/>
-                    <line className="garden-growth" x1={root.x} y1={root.y} x2={tip.x} y2={tip.y}/>
-                    <circle className="garden-tip" cx={tip.x} cy={tip.y} r={index === branch ? 2.7 : 2}/>
-                    <title>{`${branchLabels[index] ?? index} branch`}</title>
-                </g>;
-            })}
-        </svg>
-
-        <button type="button" className="garden-map-seed" onClick={onSeed}
-            aria-label="Edit parent seed DNA" title="Edit parent seed DNA" disabled={disabled || !onSeed}>
-            <Sprout/><span>Seed</span>
-        </button>
-
-        {branchLabels.slice(0, count).map((label, index) => {
-            const { x, y } = point(index, END);
-            return <button key={`${index}-${label}`} type="button" className="garden-note" data-branch={index}
-                style={{ left: `${x / 2}%`, top: `${y / 2}%` }}
-                aria-label={`${label} branch`} aria-pressed={index === branch} title={`${label} branch`}
-                disabled={disabled}
-                onClick={() => keyboardGesture(index, growthOf(index))}>
-                {label}
-            </button>;
-        })}
-
-        {fine === undefined && <button type="button" className={styles.fineChip} aria-pressed={fineToggle}
-            aria-label="Fine growth steps" title="Fine growth steps (or hold Shift)"
-            onClick={() => { const next = !fineToggle; setFineToggle(next); onFineChange?.(next); }}>
-            Fine
-        </button>}
-    </div>;
+    const wheelRadius = WHEEL_MIN + WHEEL_TRAVEL * value;
+    const arcStart = wheelPoint(wheelRadius, 35);
+    const arcEnd = wheelPoint(wheelRadius, 74);
+    const handle = wheelPoint(wheelRadius, 55);
+    const arc = `M${arcStart.x} ${arcStart.y} A${wheelRadius} ${wheelRadius} 0 0 1 ${arcEnd.x} ${arcEnd.y}`;
+    return <>
+        <div id={id} className={`garden-map ${styles.bulb} ${className ?? ''}`} role="group"
+            aria-label={`Grow: seed and ${count} pitch branches`} aria-disabled={disabled || undefined}
+            data-growth={growthPercent(lengths[branch])} data-listening={listening || undefined}
+            data-selected-branch={branch} data-hover-branch={hoverBranch ?? undefined}
+            data-plant-seed={plantSeed} data-radii={JSON.stringify(lengths)} data-dragging={dragging || undefined}>
+            <GardenPlantScene key={plantSeed} seedKey={plantSeed} radii={lengths} selectedBranch={branch} hoverBranch={hoverBranch} sounding={!!listening}/>
+            <svg viewBox="0 0 200 200" className={styles.surface} aria-hidden="true">
+                <circle data-grow-surface="" className={styles.dragSurface} cx="100" cy="100" r={GARDEN_PLANT_LIMIT + 4}
+                    onPointerDown={startBranch} onPointerMove={e => {
+                        if (!disabled && !drag.current && !e.buttons && e.pointerType !== 'touch') setHoverBranch(hitBranch(e));
+                    }} onPointerLeave={() => { if (!drag.current) setHoverBranch(null); }}/>
+                <g data-filter-wheel-handle="" className={styles.wheelArc} onPointerDown={startWheel}
+                    onPointerEnter={() => { if (!drag.current) setHoverBranch(null); }}>
+                    {wheelActive && <circle className={styles.wheelGuide} cx="100" cy="100" r={wheelRadius}/>}
+                    <path className={styles.arcHit} d={arc}/>
+                    <path className={styles.arcLine} d={arc}/>
+                    <circle className={styles.arcKnob} cx={handle.x} cy={handle.y} r="2.1"/>
+                </g>
+            </svg>
+            <svg ref={ringRef} viewBox="0 0 200 200" className={styles.ring}>
+                <defs>
+                    <linearGradient id={scaleId} x2="0.7" y2="1">
+                        <stop stopColor="#66736f"/><stop offset=".42" stopColor="#424c4a"/><stop offset="1" stopColor="#303b3c"/>
+                    </linearGradient>
+                </defs>
+                <circle cx="100" cy="100" r="98" className={styles.rim}/>
+                {sectors.map((sector, i) => {
+                    const x = sector.label.left * 2;
+                    const y = sector.label.top * 2;
+                    return <g key={i} className={styles.sector} role="button" tabIndex={disabled ? -1 : (i === branch ? 0 : -1)}
+                        aria-label={`${branchLabels[i]}, play at ${growthPercent(lengths[i])} growth`} aria-pressed={i === branch}
+                        data-branch={i} onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)}>
+                        <path className={styles.sectorHit} d={sector.hit}/>
+                        <rect className={styles.sectorHit} x={x - 14.5} y={y - 14.5} width="29" height="29"/>
+                        <path className={styles.sectorFace} d={sector.face} fill={`url(#${scaleId})`}/>
+                        <path className={styles.sectorSeam} d={sector.face}/>
+                        <path className={styles.tick} d="M100 32v-3.5" transform={`rotate(${i * 360 / count} 100 100)`}/>
+                        <text x={x} y={y} className={styles.noteLabel}>{branchLabels[i]}</text>
+                    </g>;
+                })}
+            </svg>
+        </div>
+        <div className={styles.controls} data-grow-controls="">
+            {onSeed && <button type="button" className={styles.chip} onClick={onSeed} disabled={disabled}
+                aria-label="Edit parent seed DNA"><Sprout size={14}/>Seed</button>}
+            <label className={styles.wheelControl}>
+                <span>Mod wheel <b>· Filter +</b></span>
+                <input ref={wheelInput} type="range" min="0" max="100" step="1" disabled={disabled}
+                    aria-label="Mod wheel · Filter +" value={Math.round(value * 100)}
+                    onChange={e => setWheel(Number(e.currentTarget.value) / 100)}/>
+                <output>{Math.round(value * 100)}%</output>
+            </label>
+            {fine === undefined && <button type="button" className={styles.chip} aria-pressed={fineToggle}
+                aria-label="Fine growth steps" disabled={disabled} onClick={() => {
+                    setFineToggle(!fineToggle);
+                    onFineChange?.(!fineToggle);
+                }}>Fine</button>}
+        </div>
+    </>;
 }

@@ -29,6 +29,6 @@ This skill provides professional guidelines for building high-end creative web a
 
 ## 3. High-End Micro-Animations
 
-- Smooth animated border beams on active states (`BorderBeam`).
-- State-aware thinking orbs (`ThinkingOrb`) communicating audio engine and neural processing status.
+- GPU-composited `scaleY` peak meters for level animation; see `fl-studio-daw-ui` for the locked tokens.
+- Crisp 1px focus and selection states; see `fl-studio-daw-ui` for the locked tokens.
 - Spring-damped panel resizes and tab transitions.

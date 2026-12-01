@@ -32,7 +32,32 @@ import {
     defaultTestNoteForTrack,
 } from '@/lib/synplant/auditionEngine';
 import { GardenRadialControl } from './GardenRadialControl';
-import { GARDEN_BRANCH_LABELS, type GardenGesture, type GardenPointerType } from './homeGardenContracts';
+import { GardenComparisonBar } from './GardenComparisonBar';
+import { useGardenComparison } from './GardenComparisonContext';
+import {
+    GARDEN_BRANCH_LABELS,
+    comparisonViewFromReceipt,
+    type GardenComparisonView,
+    type GardenGesture,
+    type GardenPointerType,
+} from './homeGardenContracts';
+import type {
+    GardenCandidates,
+    GardenSlot,
+    GardenTarget,
+    GardenVariationRequest,
+} from '@/lib/studio/gardenComparison';
+import {
+    ComparisonPhrase,
+    GrowSlotId,
+    applyTimbreToTrackPattern,
+    buildApplySoundRequest,
+    classifyDrumSampleToken,
+    extractPhraseFromTrackPattern,
+    fromStudioGardenPhrase,
+    growCandidateFamily,
+    toStudioGardenCandidate,
+} from '@/lib/synplant/growVariations';
 import {
     startTransitionSweep,
     cancelTransitionSweep,
@@ -128,6 +153,20 @@ interface ActiveDragState {
     effectiveRadius: number;
     pointer: GardenPointerType;
     unlockOnRelease: boolean;
+}
+
+const slotToGrowId = (slot: GardenSlot): GrowSlotId => (slot === 'Original' ? 'original' : slot);
+const growIdToSlot = (id: GrowSlotId): GardenSlot => (id === 'original' ? 'Original' : id);
+
+function extractDrumTokensFromPattern(pattern?: string | null): string[] {
+    const raw = (pattern ?? '').replace(/^expr:/, '');
+    const tokens = new Set<string>();
+    for (const match of raw.matchAll(/\bs\(\s*(?:m\(\s*)?(['"])([^'"]+)\1/g)) {
+        for (const id of match[2].match(/[a-zA-Z_][a-zA-Z0-9_-]*/g) ?? []) {
+            tokens.add(id);
+        }
+    }
+    return tokens.size > 0 ? Array.from(tokens) : ['bd', 'sd', 'hh'];
 }
 
 const DEPTH_META: Record<MutationDepth, { label: string; icon: React.ReactNode; accent: string; description: string }> = {
@@ -245,9 +284,11 @@ function miniPattern(g: TrackGenome) {
 }
 
 export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGardenProps) {
+    const comparisonPort = useGardenComparison();
+
     const initialGarden = useMemo(() => {
         const seedName = 'subsoil';
-        const seeded = seededGenome('voice', seedName, 'wild');
+        const seeded = seededGenome('bass', seedName, 'wild');
         const initialGrowth = NOTE_RING.map(() => 0.25);
         return {
             seedName,
@@ -259,7 +300,8 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     }, []);
 
     const [page, setPage] = useState<GardenPage>('grow');
-    const [activeTrack, setActiveTrack] = useState<InstrumentType>('voice');
+    const [activeTrack, setActiveTrack] = useState<InstrumentType>('bass');
+    const [targetDrumSample, setTargetDrumSample] = useState<string>('sd');
     const [seedInput, setSeedInput] = useState(initialGarden.seedName);
     const [depth, setDepth] = useState<MutationDepth>('wild');
     const [parent, setParent] = useState<TrackGenome>(initialGarden.seeded);
@@ -268,6 +310,14 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const [bulbBranches, setBulbBranches] = useState<TrackGenome[]>(initialGarden.bulbBranches);
     const [bulbGrowth, setBulbGrowth] = useState<number[]>(initialGarden.bulbGrowth);
     const [selectedBranch, setSelectedBranch] = useState(0);
+    const [selectedSlot, setSelectedSlot] = useState<GardenSlot>('Original');
+    const [modWheel, setModWheel] = useState(0);
+    const [comparisonView, setComparisonView] = useState<GardenComparisonView>('empty');
+    const [candidatesState, setCandidatesState] = useState<GardenCandidates | null>(null);
+    const [growPrompt, setGrowPrompt] = useState('Give this bass more bite');
+    const [capturedPhrase, setCapturedPhrase] = useState<ComparisonPhrase | null>(null);
+    const [isCapturingPhrase, setIsCapturingPhrase] = useState(false);
+    const [reviewFallbackDraft, setReviewFallbackDraft] = useState<string | null>(null);
     const [favorites, setFavorites] = useState<TrackGenome[]>(() => loadFavorites());
     const [library, setLibrary] = useState<'variants' | 'favorites'>('variants');
     const [breedPick, setBreedPick] = useState<TrackGenome | null>(null);
@@ -287,6 +337,10 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const [auditionStatus, setAuditionStatus] = useState<GardenAuditionStatus>({
         audioState: 'idle',
         listening: false,
+        phrasePlaying: false,
+        soundingSlot: null,
+        phraseBeat: 0,
+        phraseFingerprint: null,
         sourceLabel: null,
         unlockError: null,
         activeBranch: null,
@@ -299,17 +353,58 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const engineRef = useRef<GardenAuditionEngine | null>(null);
     const genopatchBufferRef = useRef<AudioBuffer | null>(null);
     const dragRef = useRef<ActiveDragState | null>(null);
+    const captureAbortRef = useRef<AbortController | null>(null);
     const shiftHeldRef = useRef(false);
     const fineToggleRef = useRef(false);
     const seedCounterRef = useRef(1);
+    const growReqSeqRef = useRef(1);
+
+    // Synchronous instrument snapshot for Codex's `GardenInstrumentPort.inspect()` and `grow()`.
+    const liveSnapshotRef = useRef<{
+        seed: string;
+        depth: MutationDepth;
+        plantRevision: number;
+        target: GardenTarget;
+        selectedBranch: number;
+        selectedSlot: GardenSlot;
+        candidates: GardenCandidates | null;
+        slotSeeds: Record<GardenSlot, TrackGenome>;
+        slotRadii: Record<GardenSlot, number[]>;
+        grownTrackPattern: string | null;
+    }>({
+        seed: initialGarden.seedName,
+        depth: 'wild',
+        plantRevision: 1,
+        target: { trackId: 'bass' },
+        selectedBranch: 0,
+        selectedSlot: 'Original',
+        candidates: null,
+        slotSeeds: {
+            Original: initialGarden.seeded,
+            A: initialGarden.seeded,
+            B: initialGarden.seeded,
+            C: initialGarden.seeded,
+        },
+        slotRadii: {
+            Original: initialGarden.bulbGrowth.slice(),
+            A: initialGarden.bulbGrowth.slice(),
+            B: initialGarden.bulbGrowth.slice(),
+            C: initialGarden.bulbGrowth.slice(),
+        },
+        grownTrackPattern: null,
+    });
 
     // Keep latest refs so pointer/gesture callbacks never read stale closures.
     const parentRef = useRef(parent);
     const bulbGrowthRef = useRef(bulbGrowth);
     const activeTrackRef = useRef(activeTrack);
+    const selectedSlotRef = useRef<GardenSlot>(selectedSlot);
+    const stateRef = useRef(state);
     parentRef.current = parent;
     bulbGrowthRef.current = bulbGrowth;
     activeTrackRef.current = activeTrack;
+    selectedSlotRef.current = selectedSlot;
+    stateRef.current = state;
 
     const getEngine = useCallback((): GardenAuditionEngine => {
         if (!engineRef.current) {
@@ -324,6 +419,16 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         dragRef.current = null;
         engineRef.current?.stopAll(immediate);
     }, []);
+
+    const changeModWheel = useCallback((position: number) => {
+        setModWheel(position);
+        // The engine stores an idle position without creating or unlocking an AudioContext.
+        getEngine().setFilterWheel(position);
+    }, [getEngine]);
+
+    useEffect(() => {
+        engineRef.current?.setFilterWheel(page === 'grow' ? modWheel : 0);
+    }, [page, modWheel]);
 
     // Track Shift globally for pointer fine-control even when the SVG spoke was pressed directly.
     useEffect(() => {
@@ -373,12 +478,89 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         return () => observer.disconnect();
     }, [stopAuditionNow]);
 
-    // Dispose preview AudioContext cleanly on unmount.
+    // Dispose preview AudioContext and any in-flight phrase capture cleanly on unmount.
     useEffect(() => () => {
+        captureAbortRef.current?.abort();
+        captureAbortRef.current = null;
         engineRef.current?.dispose();
         engineRef.current = null;
         genopatchBufferRef.current = null;
     }, []);
+
+    // Register synchronous `GardenInstrumentPort` with Codex's `GardenComparisonContext` when present.
+    useEffect(() => {
+        if (!comparisonPort) return;
+        return comparisonPort.registerInstrument({
+            inspect: () => {
+                const snap = liveSnapshotRef.current;
+                return {
+                    seed: snap.seed,
+                    depth: snap.depth,
+                    sounding: engineRef.current?.getStatus().listening ?? false,
+                    plantRevision: snap.plantRevision,
+                    target: snap.target,
+                    selectedBranch: snap.selectedBranch,
+                    growth: snap.slotRadii.Original.slice(),
+                    selectedSlot: snap.selectedSlot,
+                    candidates: snap.candidates,
+                };
+            },
+            grow: (request: GardenVariationRequest): GardenCandidates => {
+                const snap = liveSnapshotRef.current;
+                const origSeed = snap.slotSeeds.Original;
+                const family = growCandidateFamily(
+                    origSeed,
+                    {
+                        prompt: request.intent,
+                        trackId: request.target.trackId,
+                        drumVoice: classifyDrumSampleToken(request.target.drumVoice),
+                        requestId: request.requestId,
+                        plantRevision: request.plantRevision,
+                    },
+                    snap.slotRadii.Original,
+                );
+                const nextCandidates: GardenCandidates = {
+                    A: toStudioGardenCandidate(family.slots.A, snap.selectedBranch),
+                    B: toStudioGardenCandidate(family.slots.B, snap.selectedBranch),
+                    C: toStudioGardenCandidate(family.slots.C, snap.selectedBranch),
+                };
+                const trackPat = stateRef.current?.tracks?.[request.target.trackId]?.pattern ?? '';
+                liveSnapshotRef.current = {
+                    ...snap,
+                    candidates: nextCandidates,
+                    slotSeeds: {
+                        Original: origSeed,
+                        A: family.slots.A.seedGenome,
+                        B: family.slots.B.seedGenome,
+                        C: family.slots.C.seedGenome,
+                    },
+                    slotRadii: {
+                        Original: snap.slotRadii.Original.slice(),
+                        A: family.slots.A.radii.slice(),
+                        B: family.slots.B.radii.slice(),
+                        C: family.slots.C.radii.slice(),
+                    },
+                    grownTrackPattern: trackPat,
+                };
+                setCandidatesState(nextCandidates);
+                setComparisonView('ready');
+                setReviewFallbackDraft(null);
+                setGrowPrompt(request.intent);
+                setActionStatus(`Three variations grown for "${request.intent}"`);
+                return nextCandidates;
+            },
+        });
+    }, [comparisonPort]);
+
+    // Detect external track edits after variations were grown so the comparison bar shows honest stale state.
+    useEffect(() => {
+        const snap = liveSnapshotRef.current;
+        if (!snap.candidates || snap.grownTrackPattern === null) return;
+        const latestPattern = state?.tracks?.[activeTrack]?.pattern ?? '';
+        if (latestPattern !== snap.grownTrackPattern && comparisonView === 'ready') {
+            setComparisonView('stale');
+        }
+    }, [activeTrack, comparisonView, state]);
 
     useEffect(() => {
         const id = setInterval(() => {
@@ -407,12 +589,54 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         onApplyPattern(trackId, genomeToPattern({ ...g, trackId }));
     }, [onApplyPattern, stopAuditionNow]);
 
-    const rebuildBranchesFromParent = useCallback((base: TrackGenome, nextGrowth: number[], selectedIdx = 0) => {
-        const clamped = NOTE_RING.map((_, idx) => clamp(nextGrowth[idx] ?? 0, 0, 1));
+    const resetPlantSnapshotForNewSeed = useCallback((
+        nextGenome: TrackGenome,
+        nextTrack: InstrumentType,
+        nextDepth: MutationDepth,
+        initialGrowth: number[],
+        nextDrumSample?: string,
+    ) => {
+        const clamped = NOTE_RING.map((_, idx) => clamp(initialGrowth[idx] ?? 0, 0, 1));
+        const seedKey = normalizeSeedKey(nextGenome.seedKey ?? nextGenome.id, 'subsoil');
+        const drumSample = nextTrack === 'drums'
+            ? (nextDrumSample ?? targetDrumSample)
+            : undefined;
+        const nextTarget: GardenTarget = nextTrack === 'drums' && drumSample
+            ? { trackId: 'drums', drumVoice: drumSample }
+            : { trackId: nextTrack };
+        liveSnapshotRef.current = {
+            seed: seedKey,
+            depth: nextDepth,
+            plantRevision: liveSnapshotRef.current.plantRevision + 1,
+            target: nextTarget,
+            selectedBranch: 0,
+            selectedSlot: 'Original',
+            candidates: null,
+            slotSeeds: {
+                Original: nextGenome,
+                A: nextGenome,
+                B: nextGenome,
+                C: nextGenome,
+            },
+            slotRadii: {
+                Original: clamped.slice(),
+                A: clamped.slice(),
+                B: clamped.slice(),
+                C: clamped.slice(),
+            },
+            grownTrackPattern: null,
+        };
+        selectedSlotRef.current = 'Original';
+        setSelectedSlot('Original');
+        setCandidatesState(null);
+        setComparisonView('empty');
+        setCapturedPhrase(null);
+        setReviewFallbackDraft(null);
         setBulbGrowth(clamped);
-        setBulbBranches(makeBulbBranches(base, clamped));
-        setSelectedBranch(selectedIdx);
-    }, []);
+        bulbGrowthRef.current = clamped;
+        setBulbBranches(makeBulbBranches(nextGenome, clamped));
+        setSelectedBranch(0);
+    }, [targetDrumSample]);
 
     const plantSeedGenome = useCallback((g: TrackGenome, trackOverride: InstrumentType = g.trackId ?? activeTrack, initialRadius = 0) => {
         stopAuditionNow(true);
@@ -421,34 +645,50 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
             trackId: trackOverride,
             seedKey: g.seedKey ?? normalizeSeedKey(g.id),
         };
+        const tokens = trackOverride === 'drums'
+            ? extractDrumTokensFromPattern(stateRef.current?.tracks?.drums?.pattern)
+            : [];
+        const drumTok = trackOverride === 'drums'
+            ? (tokens.includes(targetDrumSample) ? targetDrumSample : (tokens.find(t => /sd|snare/i.test(t)) ?? tokens[0] ?? 'sd'))
+            : undefined;
         if (trackOverride !== activeTrack) {
             setActiveTrack(trackOverride);
             setGenopatchTestNote(defaultTestNoteForTrack(trackOverride));
+            if (drumTok) setTargetDrumSample(drumTok);
         }
         setParent(nextGenome);
+        parentRef.current = nextGenome;
         if (nextGenome.seedKey) setSeedInput(nextGenome.seedKey);
         const nextForest = makeForest(nextGenome, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
-        rebuildBranchesFromParent(nextGenome, NOTE_RING.map(() => initialRadius), 0);
+        resetPlantSnapshotForNewSeed(nextGenome, trackOverride, depth, NOTE_RING.map(() => initialRadius), drumTok);
         setBreedPick(null);
         showStatus(`${TRACK_LABELS[trackOverride]} seed planted in Grow (not applied to track)`);
-    }, [activeTrack, depth, rebuildBranchesFromParent, showStatus, stopAuditionNow]);
+    }, [activeTrack, depth, resetPlantSnapshotForNewSeed, showStatus, stopAuditionNow, targetDrumSample]);
 
     const switchTrack = useCallback((t: InstrumentType) => {
         stopAuditionNow(true);
         const seedKey = normalizeSeedKey(seedInput, 'subsoil');
         const seeded = seededGenome(t, seedKey, depth);
+        const tokens = t === 'drums' ? extractDrumTokensFromPattern(stateRef.current?.tracks?.drums?.pattern) : [];
+        const drumTok = t === 'drums'
+            ? (tokens.includes(targetDrumSample) ? targetDrumSample : (tokens.find(tok => /sd|snare/i.test(tok)) ?? tokens[0] ?? 'sd'))
+            : undefined;
         setActiveTrack(t);
+        activeTrackRef.current = t;
+        if (drumTok) setTargetDrumSample(drumTok);
         setGenopatchTestNote(defaultTestNoteForTrack(t));
+        setGrowPrompt(t === 'drums' ? `Make the ${drumTok ?? 'snare'} crisper with more snap` : `Give this ${t} more bite`);
         setParent(seeded);
+        parentRef.current = seeded;
         const nextForest = makeForest(seeded, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
-        rebuildBranchesFromParent(seeded, NOTE_RING.map(() => 0.25), 0);
+        resetPlantSnapshotForNewSeed(seeded, t, depth, NOTE_RING.map(() => 0.25), drumTok);
         setBreedPick(null);
         showStatus(`${TRACK_LABELS[t]} seed "${seedKey}" ready`);
-    }, [depth, rebuildBranchesFromParent, seedInput, showStatus, stopAuditionNow]);
+    }, [depth, resetPlantSnapshotForNewSeed, seedInput, showStatus, stopAuditionNow, targetDrumSample]);
 
     const plantNamedSeed = useCallback((rawName: string) => {
         const normalized = normalizeSeedKey(rawName, 'subsoil');
@@ -468,6 +708,18 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
     const changeDepth = useCallback((d: MutationDepth) => {
         setDepth(d);
+        liveSnapshotRef.current = {
+            ...liveSnapshotRef.current,
+            depth: d,
+            plantRevision: liveSnapshotRef.current.plantRevision + 1,
+            candidates: null,
+            selectedSlot: 'Original',
+            grownTrackPattern: null,
+        };
+        selectedSlotRef.current = 'Original';
+        setSelectedSlot('Original');
+        setCandidatesState(null);
+        setComparisonView('empty');
         growForestAction(parent, d);
         setBreedPick(null);
     }, [growForestAction, parent]);
@@ -510,39 +762,87 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const selectBranch = useCallback((idx: number) => {
         const safeIdx = ((idx % 12) + 12) % 12;
         setSelectedBranch(safeIdx);
+        const snap = liveSnapshotRef.current;
+        let nextCandidates = snap.candidates;
+        if (nextCandidates) {
+            nextCandidates = {
+                A: toStudioGardenCandidate({ slot: 'A', candidateId: nextCandidates.A.id, label: 'A', character: '', seedGenome: snap.slotSeeds.A, radii: snap.slotRadii.A }, safeIdx),
+                B: toStudioGardenCandidate({ slot: 'B', candidateId: nextCandidates.B.id, label: 'B', character: '', seedGenome: snap.slotSeeds.B, radii: snap.slotRadii.B }, safeIdx),
+                C: toStudioGardenCandidate({ slot: 'C', candidateId: nextCandidates.C.id, label: 'C', character: '', seedGenome: snap.slotSeeds.C, radii: snap.slotRadii.C }, safeIdx),
+            };
+            setCandidatesState(nextCandidates);
+        }
+        liveSnapshotRef.current = { ...snap, selectedBranch: safeIdx, candidates: nextCandidates };
         showStatus(`${NOTE_RING[safeIdx]} branch selected (${branchNoteName(safeIdx, activeTrackRef.current)})`);
     }, [showStatus]);
 
     const applyBranchRadiusState = useCallback((idx: number, radius: number): TrackGenome => {
         const safeIdx = ((idx % 12) + 12) % 12;
         const g = Math.round(clamp(radius, 0, 1) * 1000) / 1000;
-        const evolved = evolveBranchGenome(parentRef.current, safeIdx, g);
+        const snap = liveSnapshotRef.current;
+        const slot = selectedSlotRef.current;
+        const slotSeed = snap.slotSeeds[slot] ?? parentRef.current;
+        const evolved = evolveBranchGenome(slotSeed, safeIdx, g);
+
+        const nextRadii = (snap.slotRadii[slot] ?? bulbGrowthRef.current).slice();
+        nextRadii[safeIdx] = g;
+        const updatedSlotRadii = { ...snap.slotRadii, [slot]: nextRadii };
+
+        let nextCandidates = snap.candidates;
+        if (nextCandidates && slot !== 'Original') {
+            nextCandidates = {
+                ...nextCandidates,
+                [slot]: toStudioGardenCandidate(
+                    { slot, candidateId: nextCandidates[slot].id, label: slot, character: '', seedGenome: slotSeed, radii: nextRadii },
+                    safeIdx,
+                ),
+            };
+            setCandidatesState(nextCandidates);
+        }
+
+        liveSnapshotRef.current = {
+            ...snap,
+            selectedBranch: safeIdx,
+            plantRevision: snap.plantRevision + (slot === 'Original' && g !== snap.slotRadii.Original[safeIdx] ? 1 : 0),
+            slotRadii: updatedSlotRadii,
+            candidates: nextCandidates,
+        };
+
         setSelectedBranch(safeIdx);
-        setBulbGrowth(prev => {
-            const next = prev.slice();
-            next[safeIdx] = g;
-            bulbGrowthRef.current = next;
-            return next;
-        });
-        setBulbBranches(prev => {
-            const next = prev.slice();
-            next[safeIdx] = evolved;
-            return next;
-        });
+        bulbGrowthRef.current = nextRadii;
+        setBulbGrowth(nextRadii);
+        setBulbBranches(makeBulbBranches(slotSeed, nextRadii));
+
+        if (engineRef.current?.getStatus().phrasePlaying) {
+            engineRef.current.switchPhraseSlot(slotToGrowId(slot), evolved);
+        }
         return evolved;
     }, []);
 
-    /**
-     * Core AG-2 event handler connecting WorkBuddy's GardenRadialControl
-     * (`start`, `move`, `end`, `cancel`) to deterministic branch evolution and real-time Web Audio.
-     */
+    const playRingNote = useCallback((branch: number) => {
+        const snap = liveSnapshotRef.current;
+        const slot = selectedSlotRef.current;
+        const growth = snap.slotRadii[slot][branch];
+        const genome = evolveBranchGenome(snap.slotSeeds[slot], branch, growth);
+        const noteName = branchNoteName(branch, activeTrackRef.current);
+        void getEngine().auditionOnce(genome, {
+            noteName,
+            durationMs: 360,
+            slot: slotToGrowId(slot),
+            sourceLabel: `${NOTE_RING[branch]} sector (${noteName})`,
+        });
+        showStatus(`Playing ${noteName} at ${Math.round(growth * 100)}% growth`);
+    }, [getEngine, showStatus]);
+
+    /** Branch growth is independent of pitch-ring auditions and wheel modulation. */
     const handleRadialGesture = useCallback((gesture: GardenGesture) => {
         const safeBranch = ((Math.round(gesture.branch) % 12) + 12) % 12;
         const isFine = Boolean(gesture.fine || fineToggleRef.current || shiftHeldRef.current);
         const noteName = branchNoteName(safeBranch, activeTrackRef.current);
+        const activeGrowSlot = slotToGrowId(selectedSlotRef.current);
         const engine = getEngine();
 
-        // Keyboard and branch-ring clicks emit start -> move -> end synchronously; play a crisp bounded audition.
+        // Keyboard gestures emit start -> move -> end synchronously; play a crisp bounded audition.
         if (gesture.pointer === 'keyboard') {
             if (gesture.type === 'cancel') {
                 stopAuditionNow(true);
@@ -554,6 +854,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                 void engine.auditionOnce(evolved, {
                     noteName,
                     durationMs: 280,
+                    slot: activeGrowSlot,
                     sourceLabel: `${NOTE_RING[safeBranch]} (${noteName})`,
                 });
                 showStatus(`${NOTE_RING[safeBranch]} · ${noteName} · growth ${gesture.radius.toFixed(2)}${isFine ? ' (fine)' : ''}`);
@@ -561,7 +862,6 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
             return;
         }
 
-        // Continuous pointer / touch / pen drag: hold note live across start -> move -> pause, silence on end / cancel.
         if (gesture.type === 'start') {
             const currentStored = bulbGrowthRef.current[safeBranch] ?? 0;
             const effective = isFine ? currentStored : gesture.radius;
@@ -579,7 +879,12 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
             if (unlockOnRelease) {
                 showStatus('Tap once to unlock mobile audio, then drag any branch to hear growth');
             } else {
-                void engine.startHold(evolved, { branch: safeBranch, radius: effective, noteName });
+                void engine.startHold(evolved, {
+                    branch: safeBranch,
+                    radius: effective,
+                    noteName,
+                    slot: activeGrowSlot,
+                });
                 showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${effective.toFixed(2)}${isFine ? ' · fine' : ''}`);
             }
             return;
@@ -601,13 +906,23 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         if (gesture.type === 'move') {
             dragRef.current = { ...active, lastRawRadius: gesture.radius, effectiveRadius: radius };
             if (!active.unlockOnRelease) {
-                engine.updateHold(evolved, { branch: safeBranch, radius, noteName });
+                engine.updateHold(evolved, {
+                    branch: safeBranch,
+                    radius,
+                    noteName,
+                    slot: activeGrowSlot,
+                });
                 showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${radius.toFixed(2)}${isFine ? ' · fine' : ''}`);
             }
         } else if (gesture.type === 'end') {
             dragRef.current = null;
+            if (active.unlockOnRelease) {
+                engine.stopHold(false);
+                void engine.unlock();
+                showStatus(`${NOTE_RING[safeBranch]} unlocked · drag any branch to hear growth`);
+                return;
+            }
             engine.stopHold(false);
-            if (active.unlockOnRelease) void engine.unlock();
             showStatus(`${NOTE_RING[safeBranch]} branch set to ${radius.toFixed(2)} (audition stopped)`);
         }
     }, [applyBranchRadiusState, getEngine, showStatus, stopAuditionNow]);
@@ -636,12 +951,330 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const updateParent = useCallback((patch: Partial<TrackGenome>) => {
         const next: TrackGenome = { ...parent, ...patch };
         setParent(next);
+        parentRef.current = next;
         const nextForest = makeForest(next, depth);
         setForest(nextForest);
         setSelectedForestId(nextForest[0]?.id ?? null);
-        rebuildBranchesFromParent(next, bulbGrowthRef.current, selectedBranch);
+        resetPlantSnapshotForNewSeed(next, activeTrack, depth, bulbGrowthRef.current);
         showStatus('Seed DNA updated in Garden. Apply DNA to change the track.');
-    }, [depth, parent, rebuildBranchesFromParent, selectedBranch, showStatus]);
+    }, [activeTrack, depth, parent, resetPlantSnapshotForNewSeed, showStatus]);
+
+    const handleSelectVariationSlot = useCallback((nextSlot: GardenSlot) => {
+        const snap = liveSnapshotRef.current;
+        if (nextSlot !== 'Original' && !snap.candidates?.[nextSlot]) return;
+        const nextSeed = snap.slotSeeds[nextSlot] ?? parentRef.current;
+        const nextRadii = (snap.slotRadii[nextSlot] ?? bulbGrowthRef.current).slice();
+        liveSnapshotRef.current = {
+            ...snap,
+            selectedSlot: nextSlot,
+        };
+        selectedSlotRef.current = nextSlot;
+        setSelectedSlot(nextSlot);
+        bulbGrowthRef.current = nextRadii;
+        setBulbGrowth(nextRadii);
+        setBulbBranches(makeBulbBranches(nextSeed, nextRadii));
+
+        // Only morph an ALREADY-running phrase loop; selecting while idle stays 100% silent (0 AudioContexts)!
+        if (engineRef.current?.getStatus().phrasePlaying) {
+            const activeGenome = evolveBranchGenome(nextSeed, snap.selectedBranch, nextRadii[snap.selectedBranch] ?? 0);
+            engineRef.current.switchPhraseSlot(slotToGrowId(nextSlot), activeGenome);
+            showStatus(`Comparing ${nextSlot} (loop position preserved)`);
+        } else {
+            showStatus(`${nextSlot} selected (silent until Play)`);
+        }
+    }, [showStatus]);
+
+    const handleChangeDrumSample = useCallback((sampleToken: string) => {
+        stopAuditionNow(true);
+        setTargetDrumSample(sampleToken);
+        const snap = liveSnapshotRef.current;
+        liveSnapshotRef.current = {
+            ...snap,
+            plantRevision: snap.plantRevision + 1,
+            target: { trackId: 'drums', drumVoice: sampleToken },
+            selectedSlot: 'Original',
+            candidates: null,
+            grownTrackPattern: null,
+        };
+        selectedSlotRef.current = 'Original';
+        setSelectedSlot('Original');
+        setCandidatesState(null);
+        setComparisonView('empty');
+        setCapturedPhrase(null);
+        setGrowPrompt(`Make the ${sampleToken} crisper with more snap`);
+        showStatus(`Drum target set to "${sampleToken}"`);
+    }, [showStatus, stopAuditionNow]);
+
+    const handleGrowThreeVariations = useCallback((rawIntent?: string) => {
+        const intent = (rawIntent ?? growPrompt).trim() || `Give this ${activeTrack} more bite`;
+        setReviewFallbackDraft(null);
+        if (comparisonPort) {
+            const inspected = comparisonPort.inspect();
+            if (inspected) {
+                const receipt = comparisonPort.requestVariations({
+                    version: 1,
+                    roomId: inspected.roomId,
+                    requestId: `grow_${inspected.plantRevision}_${growReqSeqRef.current++}`,
+                    projectRevision: inspected.projectRevision,
+                    plantRevision: inspected.plantRevision,
+                    target: inspected.target,
+                    intent,
+                });
+                const view = comparisonViewFromReceipt(receipt);
+                setComparisonView(view);
+                if (receipt.status === 'rejected') {
+                    showStatus(`Could not grow variations (${receipt.reason}).`);
+                }
+                return;
+            }
+        }
+        // Standalone local fallback when no GardenComparisonContext provider wraps SynplantGarden
+        const snap = liveSnapshotRef.current;
+        const origSeed = snap.slotSeeds.Original;
+        const family = growCandidateFamily(
+            origSeed,
+            {
+                prompt: intent,
+                trackId: activeTrack,
+                drumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined,
+                requestId: `local_${growReqSeqRef.current++}`,
+                plantRevision: snap.plantRevision,
+            },
+            snap.slotRadii.Original,
+        );
+        const nextCandidates: GardenCandidates = {
+            A: toStudioGardenCandidate(family.slots.A, snap.selectedBranch),
+            B: toStudioGardenCandidate(family.slots.B, snap.selectedBranch),
+            C: toStudioGardenCandidate(family.slots.C, snap.selectedBranch),
+        };
+        liveSnapshotRef.current = {
+            ...snap,
+            candidates: nextCandidates,
+            slotSeeds: {
+                Original: origSeed,
+                A: family.slots.A.seedGenome,
+                B: family.slots.B.seedGenome,
+                C: family.slots.C.seedGenome,
+            },
+            slotRadii: {
+                Original: snap.slotRadii.Original.slice(),
+                A: family.slots.A.radii.slice(),
+                B: family.slots.B.radii.slice(),
+                C: family.slots.C.radii.slice(),
+            },
+            grownTrackPattern: stateRef.current?.tracks?.[activeTrack]?.pattern ?? '',
+        };
+        setCandidatesState(nextCandidates);
+        setComparisonView('ready');
+        showStatus(`Three variations grown for "${intent}"`);
+    }, [activeTrack, comparisonPort, growPrompt, showStatus, targetDrumSample]);
+
+    const resolvedPhraseSource = useMemo(() => {
+        const currentTarget: GardenTarget = activeTrack === 'drums'
+            ? { trackId: 'drums', drumVoice: targetDrumSample }
+            : { trackId: activeTrack };
+
+        if (capturedPhrase && capturedPhrase.trackId === activeTrack) {
+            return {
+                phrase: {
+                    ...capturedPhrase,
+                    targetSampleToken: activeTrack === 'drums' ? targetDrumSample : undefined,
+                    targetDrumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined,
+                },
+                referenceLabel: activeTrack === 'drums' ? `Reference ${targetDrumSample}` : `Reference ${defaultTestNoteForTrack(activeTrack)}`,
+            };
+        }
+
+        if (comparisonPort) {
+            const source = comparisonPort.auditionSource(currentTarget);
+            if (source.kind === 'phrase') {
+                return {
+                    phrase: fromStudioGardenPhrase(source.phrase, currentTarget.drumVoice),
+                    referenceLabel: activeTrack === 'drums' ? `Reference ${targetDrumSample}` : `Reference ${defaultTestNoteForTrack(activeTrack)}`,
+                };
+            }
+            const refLabel = 'note' in source
+                ? `Reference ${source.note.toUpperCase()}`
+                : `Reference ${source.hit}`;
+            return { phrase: null, referenceLabel: refLabel };
+        }
+
+        const localPhrase = extractPhraseFromTrackPattern(
+            state?.tracks?.[activeTrack]?.pattern,
+            activeTrack,
+            state?.bpm ?? 120,
+            { targetDrumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined },
+        );
+        return {
+            phrase: localPhrase
+                ? { ...localPhrase, targetSampleToken: activeTrack === 'drums' ? targetDrumSample : undefined }
+                : null,
+            referenceLabel: activeTrack === 'drums' ? `Reference ${targetDrumSample}` : `Reference ${defaultTestNoteForTrack(activeTrack)}`,
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeTrack, capturedPhrase, comparisonPort, state, targetDrumSample, candidatesState, selectedSlot]);
+
+    const handlePlayComparisonPhrase = useCallback(() => {
+        const phrase = resolvedPhraseSource.phrase;
+        if (!phrase) return;
+        const snap = liveSnapshotRef.current;
+        const slot = snap.selectedSlot;
+        const slotSeed = snap.slotSeeds[slot] ?? parentRef.current;
+        const growth = snap.slotRadii[slot]?.[snap.selectedBranch] ?? 0;
+        const activeGenome = evolveBranchGenome(slotSeed, snap.selectedBranch, growth);
+        const engine = getEngine();
+        void engine.startPhraseLoop(phrase, slotToGrowId(slot), activeGenome).then(result => {
+            if (result.ok && engine.getStatus().phrasePlaying) showStatus(`Looping ${phrase.label}`);
+        });
+    }, [getEngine, resolvedPhraseSource.phrase, showStatus]);
+
+    const handleStopComparisonPhrase = useCallback(() => {
+        engineRef.current?.stopPhraseLoop(false);
+        showStatus('Phrase comparison stopped');
+    }, [showStatus]);
+
+    const handlePlayReferenceSound = useCallback(() => {
+        const snap = liveSnapshotRef.current;
+        const slot = snap.selectedSlot;
+        const slotSeed = snap.slotSeeds[slot] ?? parentRef.current;
+        const growth = snap.slotRadii[slot]?.[snap.selectedBranch] ?? 0;
+        const activeGenome = evolveBranchGenome(slotSeed, snap.selectedBranch, growth);
+        const engine = getEngine();
+        const drumVoice = classifyDrumSampleToken(targetDrumSample) ?? 'snare';
+        void engine.auditionReferenceHit(activeTrack, activeGenome, slotToGrowId(slot), drumVoice, targetDrumSample).then(result => {
+            if (result.ok && engine.getStatus().listening) showStatus(`Playing ${resolvedPhraseSource.referenceLabel} on ${slot}`);
+        });
+    }, [activeTrack, getEngine, resolvedPhraseSource.referenceLabel, showStatus, targetDrumSample]);
+
+    const handleCaptureTrackPhrase = useCallback(async () => {
+        if (isCapturingPhrase) return;
+        const currentTarget: GardenTarget = activeTrack === 'drums'
+            ? { trackId: 'drums', drumVoice: targetDrumSample }
+            : { trackId: activeTrack };
+        captureAbortRef.current?.abort();
+        const ctrl = new AbortController();
+        captureAbortRef.current = ctrl;
+        setIsCapturingPhrase(true);
+        try {
+            if (comparisonPort) {
+                const taken = await comparisonPort.capture(currentTarget, ctrl.signal);
+                if (ctrl.signal.aborted) return;
+                if (taken && taken.events.length > 0) {
+                    const converted = fromStudioGardenPhrase(taken, currentTarget.drumVoice);
+                    setCapturedPhrase(converted);
+                    if (engineRef.current?.getStatus().phrasePlaying) {
+                        const snap = liveSnapshotRef.current;
+                        const slot = snap.selectedSlot;
+                        const activeGenome = evolveBranchGenome(
+                            snap.slotSeeds[slot] ?? parentRef.current,
+                            snap.selectedBranch,
+                            snap.slotRadii[slot]?.[snap.selectedBranch] ?? 0,
+                        );
+                        engineRef.current.switchPhraseSlot(slotToGrowId(slot), activeGenome, converted);
+                    }
+                    showStatus(`Captured ${converted.events.length} events for comparison`);
+                } else {
+                    showStatus('Empty take · reference preview remains ready');
+                }
+                return;
+            }
+            const fallbackTake = extractPhraseFromTrackPattern(
+                stateRef.current?.tracks?.[activeTrack]?.pattern,
+                activeTrack,
+                stateRef.current?.bpm ?? 120,
+                {
+                    takeSeed: `take_${Date.now()}`,
+                    targetDrumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined,
+                },
+            );
+            if (fallbackTake) {
+                setCapturedPhrase({
+                    ...fallbackTake,
+                    sourceKind: 'captured',
+                    targetSampleToken: activeTrack === 'drums' ? targetDrumSample : undefined,
+                });
+                showStatus(`Captured ${fallbackTake.events.length} events for comparison`);
+            } else {
+                showStatus('Empty take · reference preview remains ready');
+            }
+        } finally {
+            if (captureAbortRef.current === ctrl) {
+                captureAbortRef.current = null;
+            }
+            setIsCapturingPhrase(false);
+        }
+    }, [activeTrack, comparisonPort, isCapturingPhrase, showStatus, targetDrumSample]);
+
+    const handleApplySelectedSound = useCallback(() => {
+        const snap = liveSnapshotRef.current;
+        const slot = snap.selectedSlot;
+        if (slot === 'Original' || !snap.candidates?.[slot]) return;
+        const chosen = snap.candidates[slot];
+        stopAuditionNow(false);
+
+        if (comparisonPort) {
+            const inspected = comparisonPort.inspect();
+            if (!inspected) {
+                showStatus('Open Grow to apply the selected sound.');
+                return;
+            }
+            const res = comparisonPort.apply({
+                roomId: inspected.roomId,
+                projectRevision: inspected.projectRevision,
+                plantRevision: inspected.plantRevision,
+                target: inspected.target,
+                slot,
+                candidateId: chosen.id,
+            });
+            if (res.status === 'applied') {
+                setReviewFallbackDraft(null);
+                const updatedTrackPat = stateRef.current?.tracks?.[activeTrack]?.pattern ?? snap.grownTrackPattern;
+                liveSnapshotRef.current = { ...liveSnapshotRef.current, grownTrackPattern: updatedTrackPat };
+                showStatus(`Applied ${slot} sound to ${TRACK_LABELS[activeTrack]} (notes preserved)`);
+            } else if (res.status === 'stale' || res.status === 'unavailable') {
+                setComparisonView('stale');
+                showStatus(res.reason);
+            } else if (res.status === 'review') {
+                setReviewFallbackDraft(res.draft?.referenceSource ?? null);
+                showStatus(res.reason);
+            }
+            return;
+        }
+
+        // Standalone timbre-only fallback when no GardenComparisonContext wraps SynplantGarden
+        const currentPattern = stateRef.current?.tracks?.[activeTrack]?.pattern ?? '';
+        const slotSeed = snap.slotSeeds[slot] ?? parentRef.current;
+        const familyStub = growCandidateFamily(
+            snap.slotSeeds.Original,
+            {
+                prompt: growPrompt,
+                trackId: activeTrack,
+                drumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined,
+                plantRevision: snap.plantRevision,
+            },
+            snap.slotRadii.Original,
+        );
+        familyStub.slots[slot] = {
+            ...familyStub.slots[slot],
+            candidateId: chosen.id,
+            seedGenome: slotSeed,
+            radii: snap.slotRadii[slot].slice(),
+        };
+        const req = buildApplySoundRequest(familyStub, slot, snap.selectedBranch, snap.grownTrackPattern ?? undefined);
+        const edited = applyTimbreToTrackPattern(currentPattern, req);
+        if (edited.status === 'applied') {
+            setReviewFallbackDraft(null);
+            onApplyPattern(activeTrack, edited.nextPattern);
+            liveSnapshotRef.current = { ...liveSnapshotRef.current, grownTrackPattern: edited.nextPattern };
+            showStatus(edited.message);
+        } else if (edited.status === 'stale') {
+            setComparisonView('stale');
+            showStatus(edited.message);
+        } else {
+            setReviewFallbackDraft(edited.reviewDraft);
+            showStatus(edited.message);
+        }
+    }, [activeTrack, comparisonPort, growPrompt, onApplyPattern, showStatus, stopAuditionNow, targetDrumSample]);
 
     const selectForestVariant = useCallback((g: TrackGenome) => {
         setSelectedForestId(g.id);
@@ -773,13 +1406,21 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         }
     }, [activeTrack, aiGenerating]);
 
-    const parentSummary = useMemo(() => summarizeGenome(parent), [parent]);
-    const selectedGenome = bulbBranches[selectedBranch] ?? parent;
+    const activeSlotSeed = liveSnapshotRef.current.slotSeeds[selectedSlot] ?? parent;
+    const parentSummary = useMemo(() => summarizeGenome(activeSlotSeed), [activeSlotSeed]);
+    const selectedGenome = bulbBranches[selectedBranch] ?? activeSlotSeed;
     const selectedSummary = useMemo(() => summarizeGenome(selectedGenome), [selectedGenome]);
     const selectedGrowth = bulbGrowth[selectedBranch] ?? 0;
     const selectedNoteName = branchNoteName(selectedBranch, activeTrack);
     const currentTrackPattern = state?.tracks?.[activeTrack]?.pattern || 'silence';
     const activePatternPreview = currentTrackPattern.replace(/^expr:/, '');
+    const drumSampleOptions = useMemo(
+        () => extractDrumTokensFromPattern(state?.tracks?.drums?.pattern),
+        [state?.tracks?.drums?.pattern],
+    );
+    const activeSoundingSlot = auditionStatus.listening && auditionStatus.soundingSlot
+        ? growIdToSlot(auditionStatus.soundingSlot)
+        : '';
     const activeFx = useMemo(() => parent.fx ?? defaultFx(parent.trackId), [parent.fx, parent.trackId]);
     const meters = useMemo(() => featureMeters(genopatchFeatures), [genopatchFeatures]);
     const libraryGenomes = library === 'variants' ? forest : favorites;
@@ -793,11 +1434,71 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     }, [activeFx, updateParent]);
 
     return (
-        <div ref={rootRef} className="instrument garden-instrument h-full min-h-0 w-full overflow-hidden" data-garden-listening={auditionStatus.listening ? 'true' : 'false'}>
+        <div ref={rootRef} className="instrument garden-instrument h-full min-h-0 w-full overflow-hidden" data-garden-page={page} data-garden-listening={auditionStatus.listening ? 'true' : 'false'}>
+            <style jsx global>{`
+                .garden-mobile-track { display: none; }
+                .garden-grow > .garden-seed { align-self: start; }
+                .garden-grow .garden-map-well {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr);
+                    flex: none;
+                    height: auto;
+                    min-height: 0;
+                    padding: 4px;
+                    container-type: normal;
+                }
+                .garden-bulb-frame {
+                    width: min(100%, clamp(310px, calc(100dvh - 460px), 480px));
+                    justify-self: center;
+                }
+                .garden-bulb-frame > #garden-radial-control {
+                    width: 100%;
+                    max-width: none;
+                    height: auto;
+                    aspect-ratio: 1;
+                }
+                .garden-seed-tools {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 8px;
+                    align-items: center;
+                    padding: 8px;
+                    border-block: 1px solid var(--instrument-edge);
+                }
+                .garden-seed-tools .garden-seed-controls { padding: 0; gap: 4px; }
+                .garden-seed-tools > form { flex: 1 1 220px; padding: 0; }
+                @media (max-width: 767px) {
+                    [data-garden-page="grow"] .garden-workflow-header { position: relative; padding: 4px 8px; }
+                    [data-garden-page="grow"] .garden-name p,
+                    [data-garden-page="grow"] .garden-track-buttons { display: none; }
+                    [data-garden-page="grow"] .garden-name > div:first-child { width: 32px; height: 32px; }
+                    [data-garden-page="grow"] .garden-mobile-track {
+                        display: block; width: 96px; min-height: 44px; padding: 0 8px; color: var(--instrument-text);
+                    }
+                    [data-garden-page="grow"] .garden-workflow-row { margin-top: 2px; gap: 2px; }
+                    [data-garden-page="grow"] .garden-workflow-row nav { width: 100%; padding: 0; gap: 0; }
+                    [data-garden-page="grow"] .garden-workflow-row nav button {
+                        flex: 1 0 auto; justify-content: center; min-height: 44px; padding-inline: 4px;
+                    }
+                    [data-garden-page="grow"] .garden-workflow-row nav svg { display: none; }
+                    [data-garden-page="grow"] .garden-workflow-row [role="status"] {
+                        flex: 1 1 0%; width: auto; padding: 2px 4px; border: 0;
+                    }
+                    [data-garden-page="grow"] .garden-workflow-row button:disabled { display: none; }
+                    [data-garden-page="grow"] .garden-workflow-row button[aria-label="Stop Garden audition"] {
+                        position: absolute; top: 4px; right: 108px; height: 44px; width: 44px;
+                        justify-content: center; padding: 0; gap: 0; font-size: 0;
+                    }
+                    [data-garden-page="grow"] main { padding: 4px; }
+                    [data-garden-page="grow"] .garden-seed > .garden-section-header { padding: 3px 8px; }
+                    [data-garden-page="grow"] .garden-seed > .garden-section-header small { display: none; }
+                    .garden-bulb-frame { width: min(100%, 400px); }
+                }
+            `}</style>
             <div className="flex h-full min-h-0 flex-col">
-                <header className="shrink-0 border-b border-white/10 bg-[#10151c] px-4 py-3 max-sm:px-3">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
+                <header className="garden-workflow-header shrink-0 border-b border-white/10 bg-[#10151c] px-4 py-3 max-sm:px-3">
+                    <div className="garden-heading flex flex-wrap items-center justify-between gap-3">
+                        <div className="garden-name flex min-w-0 items-center gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-cyan-300/25 bg-cyan-300/10 text-cyan-200">
                                 <Sprout className="h-5 w-5" />
                             </div>
@@ -811,7 +1512,11 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                             </div>
                         </div>
 
-                        {page !== 'patches' && <div className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar">
+                        {page === 'grow' && <select className="garden-mobile-track" aria-label="Garden target track"
+                            value={activeTrack} onChange={event => switchTrack(event.currentTarget.value as InstrumentType)}>
+                            {TRACKS.map(track => <option key={track} value={track}>{TRACK_LABELS[track]}</option>)}
+                        </select>}
+                        {page !== 'patches' && <div className="garden-track-buttons flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar">
                             {TRACKS.map(t => {
                                 const active = activeTrack === t;
                                 return (
@@ -832,7 +1537,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                         </div>}
                     </div>
 
-                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <div className="garden-workflow-row mt-3 flex flex-wrap items-center gap-3">
                         <nav className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar" aria-label="Garden workflow">
                             {PAGE_TABS.map(tab => {
                                 const active = page === tab.id;
@@ -896,13 +1601,80 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
                     {page === 'grow' && (
                         <div className="garden-grow studio-scrollbar">
-                            <section className="garden-seed" aria-label="Branch editor">
+                            <section
+                                className="garden-seed"
+                                aria-label="Branch editor"
+                                data-selected-slot={selectedSlot}
+                                data-sounding-slot={activeSoundingSlot}
+                                data-phrase-playing={auditionStatus.phrasePlaying ? 'true' : 'false'}
+                                data-phrase-beat={auditionStatus.phraseBeat.toFixed(2)}
+                                data-phrase-fingerprint={auditionStatus.phraseFingerprint ?? ''}
+                            >
                                 <header className="garden-section-header flex-wrap">
                                     <div>
-                                        <small>Parent seed</small>
-                                        <h4>{TRACK_LABELS[activeTrack]} / {parent.seedKey ?? 'seed'} · {parentSummary.vibe} {parentSummary.synth}</h4>
+                                        <small>Parent seed · {selectedSlot}</small>
+                                        <h4>{TRACK_LABELS[activeTrack]} / {activeSlotSeed.seedKey ?? 'seed'} · {parentSummary.vibe} {parentSummary.synth}</h4>
                                     </div>
-                                    <div className="flex flex-wrap items-center gap-1.5">
+                                </header>
+
+                                <div className="garden-map-well">
+                                    <div className="garden-bulb-frame">
+                                        <GardenRadialControl
+                                            id="garden-radial-control"
+                                            plantSeed={selectedSlot === 'Original'
+                                                ? `${activeTrack}:${activeSlotSeed.seedKey ?? activeSlotSeed.id}`
+                                                : candidatesState?.[selectedSlot]?.id ?? activeSlotSeed.id}
+                                            modWheel={modWheel}
+                                            onModWheelChange={changeModWheel}
+                                            onPlayNote={playRingNote}
+                                            branch={selectedBranch}
+                                            radius={selectedGrowth}
+                                            radii={bulbGrowth}
+                                            branchLabels={NOTE_RING}
+                                            listening={auditionStatus.listening}
+                                            onGesture={handleRadialGesture}
+                                            onSelect={selectBranch}
+                                            onFineChange={(next) => { fineToggleRef.current = next; }}
+                                            onSeed={() => switchPage('dna')}
+                                        />
+                                    </div>
+                                </div>
+
+                                <GardenComparisonBar
+                                    id="garden-comparison-bar"
+                                    view={comparisonView}
+                                    selected={selectedSlot}
+                                    onSelect={handleSelectVariationSlot}
+                                    candidates={candidatesState}
+                                    playing={auditionStatus.phrasePlaying}
+                                    onPlay={handlePlayComparisonPhrase}
+                                    onStop={handleStopComparisonPhrase}
+                                    phrase={resolvedPhraseSource.phrase?.label ?? null}
+                                    onCapturePhrase={() => void handleCaptureTrackPhrase()}
+                                    capturing={isCapturingPhrase}
+                                    referenceLabel={resolvedPhraseSource.referenceLabel}
+                                    onReference={handlePlayReferenceSound}
+                                    onApply={handleApplySelectedSound}
+                                    applyDisabled={comparisonView === 'stale' || comparisonView === 'pending'}
+                                />
+
+                                <div className="garden-seed-tools">
+                                    <div className="garden-section-header garden-seed-controls flex flex-wrap items-center gap-1.5">
+                                        {activeTrack === 'drums' && (
+                                            <label className="flex items-center gap-1 text-xs text-slate-300">
+                                                <span className="sr-only">Target drum sound</span>
+                                                <select
+                                                    aria-label="Target drum sound"
+                                                    value={targetDrumSample}
+                                                    onChange={(e) => handleChangeDrumSample(e.currentTarget.value)}
+                                                    className="h-8 rounded border border-white/15 bg-black/35 px-2 font-mono text-xs text-white"
+                                                >
+                                                    {drumSampleOptions.map(tok => (
+                                                        <option key={tok} value={tok}>{tok}</option>
+                                                    ))}
+                                                </select>
+                                            </label>
+                                        )}
                                         <form
                                             className="flex items-center gap-1"
                                             onSubmit={(event) => {
@@ -916,32 +1688,44 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                 onChange={(event) => setSeedInput(event.currentTarget.value)}
                                                 aria-label="Garden seed name"
                                                 maxLength={40}
-                                                className="h-8 w-28 rounded border border-white/15 bg-black/35 px-2 font-mono text-xs text-white"
+                                                className="h-8 w-24 rounded border border-white/15 bg-black/35 px-2 font-mono text-xs text-white"
                                                 placeholder="seed name"
                                             />
                                             <button type="submit">Plant seed</button>
                                         </form>
                                         <button type="button" onClick={newSeed}><Shuffle size={14} />New Seed</button>
                                     </div>
-                                </header>
-
-                                <div
-                                    className="garden-map-well"
-                                    style={{ containerType: 'inline-size', overflow: 'visible', minHeight: 372, padding: '16px 10px' }}
-                                >
-                                    <GardenRadialControl
-                                        id="garden-radial-control"
-                                        branch={selectedBranch}
-                                        radius={selectedGrowth}
-                                        radii={bulbGrowth}
-                                        branchLabels={NOTE_RING}
-                                        listening={auditionStatus.listening}
-                                        onGesture={handleRadialGesture}
-                                        onSelect={selectBranch}
-                                        onFineChange={(next) => { fineToggleRef.current = next; }}
-                                        onSeed={() => switchPage('dna')}
-                                    />
+                                    <form
+                                        className="flex flex-wrap items-center gap-1.5 px-1"
+                                        onSubmit={(event) => {
+                                            event.preventDefault();
+                                            handleGrowThreeVariations();
+                                        }}
+                                    >
+                                        <input
+                                            type="text"
+                                            value={growPrompt}
+                                            onChange={(event) => setGrowPrompt(event.currentTarget.value)}
+                                            aria-label="Grow variation prompt"
+                                            maxLength={200}
+                                            className="h-9 min-w-[180px] flex-1 rounded border border-[#2c373d] bg-[#263138] px-2.5 text-xs text-[#edf0ed]"
+                                            placeholder={`e.g. Give this ${activeTrack} more bite`}
+                                        />
+                                        <button
+                                            type="submit"
+                                            className="h-9 shrink-0 rounded border border-[#727c81] bg-[#4e585e] px-3 text-xs font-semibold text-[#edf0ed]"
+                                        >
+                                            Grow 3
+                                        </button>
+                                    </form>
                                 </div>
+
+                                {reviewFallbackDraft && (
+                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#f6b765]/50 bg-[#263138] px-3 py-2 text-xs text-[#edf0ed]">
+                                        <span>Live code could not be edited in place; your track was kept intact.</span>
+                                        <code className="max-w-full truncate font-mono text-[11px] text-[#cad1d1]">{reviewFallbackDraft.replace(/^expr:/, '')}</code>
+                                    </div>
+                                )}
 
                                 <div className="garden-selected flex-wrap">
                                     <div>

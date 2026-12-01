@@ -1,0 +1,2440 @@
+{
+  "family": {
+    "requestId": "r1",
+    "plantRevision": 7,
+    "trackId": "bass",
+    "prompt": "Give this bass more bite",
+    "bias": {
+      "bite": 0.8,
+      "brightness": 0.45,
+      "warmth": -0.15,
+      "punch": 0.35,
+      "space": 0,
+      "movement": 0
+    },
+    "slots": {
+      "original": {
+        "slot": "original",
+        "candidateId": "orig_bass_subsoil_rev7",
+        "label": "Original",
+        "character": "Active parent seed",
+        "seedGenome": {
+          "id": "seed_bass_subsoil_wild",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "square",
+          "vowel": "a",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.223,
+          "delay": 0.234,
+          "lpf": 0.605,
+          "density": 4,
+          "spice": 0.48,
+          "attack": 0.013,
+          "decay": 0.209,
+          "resonance": 1.345,
+          "detune": 1.74,
+          "fmDepth": 0.061,
+          "fmRatio": 1.5
+        },
+        "radii": [
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25,
+          0.25
+        ]
+      },
+      "A": {
+        "slot": "A",
+        "candidateId": "cand_bass_subsoil_fa3vpp_A",
+        "label": "A",
+        "character": "Focused bite",
+        "seedGenome": {
+          "id": "cand_bass_subsoil_fa3vpp_A",
+          "seedKey": "subsoil-a-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "sawtooth",
+          "vowel": "e",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.239,
+          "delay": 0.214,
+          "lpf": 0.546,
+          "density": 4,
+          "spice": 0.674,
+          "attack": 0.0107,
+          "decay": 0.183,
+          "resonance": 3.593,
+          "detune": 2.33,
+          "fmDepth": 0.285,
+          "fmRatio": 1
+        },
+        "radii": [
+          0.376,
+          0.346,
+          0.259,
+          0.218,
+          0.272,
+          0.356,
+          0.372,
+          0.3,
+          0.226,
+          0.237,
+          0.32,
+          0.377
+        ]
+      },
+      "B": {
+        "slot": "B",
+        "candidateId": "cand_bass_subsoil_fa3vpp_B",
+        "label": "B",
+        "character": "Harmonic growl",
+        "seedGenome": {
+          "id": "cand_bass_subsoil_fa3vpp_B",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "square",
+          "vowel": "i",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.252,
+          "delay": 0.249,
+          "lpf": 0.455,
+          "density": 4,
+          "spice": 0.826,
+          "attack": 0.0101,
+          "decay": 0.224,
+          "resonance": 6.386,
+          "detune": 4.45,
+          "fmDepth": 0.457,
+          "fmRatio": 2
+        },
+        "radii": [
+          0.38,
+          0.294,
+          0.269,
+          0.335,
+          0.414,
+          0.412,
+          0.332,
+          0.268,
+          0.297,
+          0.383,
+          0.426,
+          0.374
+        ]
+      },
+      "C": {
+        "slot": "C",
+        "candidateId": "cand_bass_subsoil_fa3vpp_C",
+        "label": "C",
+        "character": "Aggressive edge",
+        "seedGenome": {
+          "id": "cand_bass_subsoil_fa3vpp_C",
+          "seedKey": "subsoil-c-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "sawtooth",
+          "vowel": "a",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.249,
+          "delay": 0.246,
+          "lpf": 0.312,
+          "density": 4,
+          "spice": 0.96,
+          "attack": 0.0098,
+          "decay": 0.253,
+          "resonance": 8.484,
+          "detune": 7.72,
+          "fmDepth": 0.674,
+          "fmRatio": 2.5
+        },
+        "radii": [
+          0.331,
+          0.323,
+          0.399,
+          0.469,
+          0.45,
+          0.365,
+          0.314,
+          0.358,
+          0.445,
+          0.471,
+          0.407,
+          0.327
+        ]
+      }
+    }
+  },
+  "specimens": {
+    "original": [
+      {
+        "growth": 0,
+        "genome": {
+          "id": "seed_bass_subsoil_wild",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "square",
+          "vowel": "a",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.223,
+          "delay": 0.234,
+          "lpf": 0.605,
+          "density": 4,
+          "spice": 0.48,
+          "attack": 0.013,
+          "decay": 0.209,
+          "resonance": 1.345,
+          "detune": 1.74,
+          "fmDepth": 0.061,
+          "fmRatio": 1.5
+        },
+        "topology": {
+          "slot": "original",
+          "candidateId": "orig_bass_subsoil_rev7",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0427,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.609,
+                  "angleOffsetRad": 0.3123,
+                  "lengthRatio": 0.0194,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.628,
+                  "angleOffsetRad": -0.2873,
+                  "lengthRatio": 0.0164,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": 0.0238,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1662,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.621,
+                  "angleOffsetRad": 0.3228,
+                  "lengthRatio": 0.0237,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.649,
+                  "angleOffsetRad": -0.297,
+                  "lengthRatio": 0.0204,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.0603,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1536,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3291,
+                  "lengthRatio": 0.025,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.668,
+                  "angleOffsetRad": -0.3028,
+                  "lengthRatio": 0.02,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 0,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": -0.0324,
+              "reachRatio": 0.18,
+              "rootWidth": 2.6,
+              "tipWidth": 1.7,
+              "cutoffHz": 988,
+              "forks": []
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0235,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1644,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.563,
+                  "angleOffsetRad": 0.32,
+                  "lengthRatio": 0.0193,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.626,
+                  "angleOffsetRad": -0.2944,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0446,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1520,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3108,
+                  "lengthRatio": 0.0262,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.689,
+                  "angleOffsetRad": -0.2859,
+                  "lengthRatio": 0.0219,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.026,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.537,
+                  "angleOffsetRad": 0.3209,
+                  "lengthRatio": 0.0261,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.717,
+                  "angleOffsetRad": -0.2952,
+                  "lengthRatio": 0.018,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": 0.0296,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.549,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0223,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.605,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0157,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": 0.055,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.555,
+                  "angleOffsetRad": 0.3175,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.604,
+                  "angleOffsetRad": -0.2921,
+                  "lengthRatio": 0.0172,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": 0.0207,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1525,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.569,
+                  "angleOffsetRad": 0.3126,
+                  "lengthRatio": 0.0169,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.63,
+                  "angleOffsetRad": -0.2876,
+                  "lengthRatio": 0.0218,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0117,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1530,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.52,
+                  "angleOffsetRad": 0.3149,
+                  "lengthRatio": 0.0214,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.617,
+                  "angleOffsetRad": -0.2897,
+                  "lengthRatio": 0.0224,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0367,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1760,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.532,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.681,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "growth": 0.5,
+        "genome": {
+          "id": "seed_bass_subsoil_wild:b3:g500",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "notes": "c1*4 bb2 bb2 bb1 c1",
+          "synth": "square",
+          "vowel": "o",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 2.058,
+          "gain": 0.692,
+          "room": 0.188,
+          "delay": 0.288,
+          "lpf": 0.309,
+          "density": 4,
+          "spice": 0.705,
+          "attack": 0.0152,
+          "decay": 0.16,
+          "resonance": 7.399,
+          "detune": 12.19,
+          "fmDepth": 0.346,
+          "fmRatio": 5
+        },
+        "topology": {
+          "slot": "original",
+          "candidateId": "orig_bass_subsoil_rev7",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0427,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.609,
+                  "angleOffsetRad": 0.3123,
+                  "lengthRatio": 0.0194,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.628,
+                  "angleOffsetRad": -0.2873,
+                  "lengthRatio": 0.0164,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": 0.0238,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1662,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.621,
+                  "angleOffsetRad": 0.3228,
+                  "lengthRatio": 0.0237,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.649,
+                  "angleOffsetRad": -0.297,
+                  "lengthRatio": 0.0204,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.0603,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1536,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3291,
+                  "lengthRatio": 0.025,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.668,
+                  "angleOffsetRad": -0.3028,
+                  "lengthRatio": 0.02,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 0.5,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": -0.0809,
+              "reachRatio": 0.52,
+              "rootWidth": 2.95,
+              "tipWidth": 1.42,
+              "cutoffHz": 2855,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.563,
+                  "angleOffsetRad": 0.3571,
+                  "lengthRatio": 0.0755,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.716,
+                  "angleOffsetRad": -0.3285,
+                  "lengthRatio": 0.0666,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0235,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1644,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.563,
+                  "angleOffsetRad": 0.32,
+                  "lengthRatio": 0.0193,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.626,
+                  "angleOffsetRad": -0.2944,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0446,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1520,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3108,
+                  "lengthRatio": 0.0262,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.689,
+                  "angleOffsetRad": -0.2859,
+                  "lengthRatio": 0.0219,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.026,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.537,
+                  "angleOffsetRad": 0.3209,
+                  "lengthRatio": 0.0261,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.717,
+                  "angleOffsetRad": -0.2952,
+                  "lengthRatio": 0.018,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": 0.0296,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.549,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0223,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.605,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0157,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": 0.055,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.555,
+                  "angleOffsetRad": 0.3175,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.604,
+                  "angleOffsetRad": -0.2921,
+                  "lengthRatio": 0.0172,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": 0.0207,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1525,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.569,
+                  "angleOffsetRad": 0.3126,
+                  "lengthRatio": 0.0169,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.63,
+                  "angleOffsetRad": -0.2876,
+                  "lengthRatio": 0.0218,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0117,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1530,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.52,
+                  "angleOffsetRad": 0.3149,
+                  "lengthRatio": 0.0214,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.617,
+                  "angleOffsetRad": -0.2897,
+                  "lengthRatio": 0.0224,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0367,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1760,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.532,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.681,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "growth": 1,
+        "genome": {
+          "id": "seed_bass_subsoil_wild:b3:g1000",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "notes": "c1*2 ~ <eb1 bb1> g2 bb2 eb2 eb2 bb2",
+          "synth": "triangle",
+          "vowel": "o",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 3.062,
+          "gain": 0.735,
+          "room": 0.157,
+          "delay": 0.336,
+          "lpf": 0.046,
+          "density": 2,
+          "spice": 0.906,
+          "attack": 0.0172,
+          "decay": 0.116,
+          "resonance": 12.801,
+          "detune": 21.51,
+          "fmDepth": 0.6,
+          "fmRatio": 5
+        },
+        "topology": {
+          "slot": "original",
+          "candidateId": "orig_bass_subsoil_rev7",
+          "seedKey": "subsoil",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0427,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.609,
+                  "angleOffsetRad": 0.3123,
+                  "lengthRatio": 0.0194,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.628,
+                  "angleOffsetRad": -0.2873,
+                  "lengthRatio": 0.0164,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": 0.0238,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1662,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.621,
+                  "angleOffsetRad": 0.3228,
+                  "lengthRatio": 0.0237,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.649,
+                  "angleOffsetRad": -0.297,
+                  "lengthRatio": 0.0204,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.0603,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1536,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3291,
+                  "lengthRatio": 0.025,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.668,
+                  "angleOffsetRad": -0.3028,
+                  "lengthRatio": 0.02,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 1,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": -0.1294,
+              "reachRatio": 0.86,
+              "rootWidth": 3.3,
+              "tipWidth": 1.15,
+              "cutoffHz": 7327,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.563,
+                  "angleOffsetRad": 0.4133,
+                  "lengthRatio": 0.2014,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.716,
+                  "angleOffsetRad": -0.3803,
+                  "lengthRatio": 0.1775,
+                  "strokeWidth": 1.45
+                },
+                {
+                  "depth": 2,
+                  "attachAt": 0.78,
+                  "angleOffsetRad": 0.516,
+                  "lengthRatio": 0.11,
+                  "strokeWidth": 1.05
+                },
+                {
+                  "depth": 2,
+                  "attachAt": 0.84,
+                  "angleOffsetRad": -0.4541,
+                  "lengthRatio": 0.1,
+                  "strokeWidth": 1
+                }
+              ]
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0235,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1644,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.563,
+                  "angleOffsetRad": 0.32,
+                  "lengthRatio": 0.0193,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.626,
+                  "angleOffsetRad": -0.2944,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0446,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1520,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.571,
+                  "angleOffsetRad": 0.3108,
+                  "lengthRatio": 0.0262,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.689,
+                  "angleOffsetRad": -0.2859,
+                  "lengthRatio": 0.0219,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.026,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.537,
+                  "angleOffsetRad": 0.3209,
+                  "lengthRatio": 0.0261,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.717,
+                  "angleOffsetRad": -0.2952,
+                  "lengthRatio": 0.018,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": 0.0296,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1741,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.549,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0223,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.605,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0157,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": 0.055,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1656,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.555,
+                  "angleOffsetRad": 0.3175,
+                  "lengthRatio": 0.0246,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.604,
+                  "angleOffsetRad": -0.2921,
+                  "lengthRatio": 0.0172,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": 0.0207,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1525,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.569,
+                  "angleOffsetRad": 0.3126,
+                  "lengthRatio": 0.0169,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.63,
+                  "angleOffsetRad": -0.2876,
+                  "lengthRatio": 0.0218,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0117,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1530,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.52,
+                  "angleOffsetRad": 0.3149,
+                  "lengthRatio": 0.0214,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.617,
+                  "angleOffsetRad": -0.2897,
+                  "lengthRatio": 0.0224,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.25,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0367,
+              "reachRatio": 0.35,
+              "rootWidth": 2.78,
+              "tipWidth": 1.56,
+              "cutoffHz": 1760,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.532,
+                  "angleOffsetRad": 0.3269,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.681,
+                  "angleOffsetRad": -0.3007,
+                  "lengthRatio": 0.0181,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "B": [
+      {
+        "growth": 0,
+        "genome": {
+          "id": "cand_bass_subsoil_fa3vpp_B",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 eb1 bb1 bb2 ~ bb2 eb2 g1",
+          "synth": "square",
+          "vowel": "i",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 0.933,
+          "gain": 0.643,
+          "room": 0.252,
+          "delay": 0.249,
+          "lpf": 0.455,
+          "density": 4,
+          "spice": 0.826,
+          "attack": 0.0101,
+          "decay": 0.224,
+          "resonance": 6.386,
+          "detune": 4.45,
+          "fmDepth": 0.457,
+          "fmRatio": 2
+        },
+        "topology": {
+          "slot": "B",
+          "candidateId": "cand_bass_subsoil_fa3vpp_B",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.38,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0535,
+              "reachRatio": 0.4384,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.36,
+                  "lengthRatio": 0.0444,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.691,
+                  "angleOffsetRad": -0.3312,
+                  "lengthRatio": 0.0299,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.294,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": -0.0605,
+              "reachRatio": 0.3799,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2794,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.587,
+                  "angleOffsetRad": 0.3531,
+                  "lengthRatio": 0.0186,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.687,
+                  "angleOffsetRad": -0.3248,
+                  "lengthRatio": 0.0174,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.269,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.046,
+              "reachRatio": 0.3629,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2582,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3549,
+                  "lengthRatio": 0.0234,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.637,
+                  "angleOffsetRad": -0.3265,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 0,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": 0.0358,
+              "reachRatio": 0.18,
+              "rootWidth": 2.6,
+              "tipWidth": 1.7,
+              "cutoffHz": 1692,
+              "forks": []
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.414,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0198,
+              "reachRatio": 0.4615,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3715,
+                  "lengthRatio": 0.0568,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.7,
+                  "angleOffsetRad": -0.3418,
+                  "lengthRatio": 0.044,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.412,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0276,
+              "reachRatio": 0.4602,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.377,
+                  "lengthRatio": 0.0542,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.67,
+                  "angleOffsetRad": -0.3469,
+                  "lengthRatio": 0.0472,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.332,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.0256,
+              "reachRatio": 0.4058,
+              "rootWidth": 2.83,
+              "tipWidth": 1.52,
+              "cutoffHz": 2896,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.524,
+                  "angleOffsetRad": 0.3732,
+                  "lengthRatio": 0.0263,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.693,
+                  "angleOffsetRad": -0.3433,
+                  "lengthRatio": 0.0241,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.268,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": -0.0011,
+              "reachRatio": 0.3622,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2592,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.525,
+                  "angleOffsetRad": 0.3437,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.697,
+                  "angleOffsetRad": -0.3162,
+                  "lengthRatio": 0.0198,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.297,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": -0.0291,
+              "reachRatio": 0.382,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2784,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3558,
+                  "lengthRatio": 0.0225,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.657,
+                  "angleOffsetRad": -0.3273,
+                  "lengthRatio": 0.0179,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.383,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": -0.0065,
+              "reachRatio": 0.4404,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.529,
+                  "angleOffsetRad": 0.3734,
+                  "lengthRatio": 0.0484,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.685,
+                  "angleOffsetRad": -0.3435,
+                  "lengthRatio": 0.0426,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.426,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0426,
+              "reachRatio": 0.4697,
+              "rootWidth": 2.9,
+              "tipWidth": 1.47,
+              "cutoffHz": 3213,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3477,
+                  "lengthRatio": 0.0494,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.633,
+                  "angleOffsetRad": -0.3199,
+                  "lengthRatio": 0.0577,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.374,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0118,
+              "reachRatio": 0.4343,
+              "rootWidth": 2.86,
+              "tipWidth": 1.49,
+              "cutoffHz": 2991,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.594,
+                  "angleOffsetRad": 0.3554,
+                  "lengthRatio": 0.0475,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.688,
+                  "angleOffsetRad": -0.327,
+                  "lengthRatio": 0.0443,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "growth": 0.5,
+        "genome": {
+          "id": "cand_bass_subsoil_fa3vpp_B:b3:g500",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 <bb1 g2> ~ g1 g2 g2 ~",
+          "synth": "square",
+          "vowel": "a",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 2.164,
+          "gain": 0.605,
+          "room": 0.287,
+          "delay": 0.343,
+          "lpf": 0.239,
+          "density": 4,
+          "spice": 0.432,
+          "attack": 0.0182,
+          "decay": 0.275,
+          "resonance": 9.99,
+          "detune": 14.25,
+          "fmDepth": 0.508,
+          "fmRatio": 1
+        },
+        "topology": {
+          "slot": "B",
+          "candidateId": "cand_bass_subsoil_fa3vpp_B",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.38,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0535,
+              "reachRatio": 0.4384,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.36,
+                  "lengthRatio": 0.0444,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.691,
+                  "angleOffsetRad": -0.3312,
+                  "lengthRatio": 0.0299,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.294,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": -0.0605,
+              "reachRatio": 0.3799,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2794,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.587,
+                  "angleOffsetRad": 0.3531,
+                  "lengthRatio": 0.0186,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.687,
+                  "angleOffsetRad": -0.3248,
+                  "lengthRatio": 0.0174,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.269,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.046,
+              "reachRatio": 0.3629,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2582,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3549,
+                  "lengthRatio": 0.0234,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.637,
+                  "angleOffsetRad": -0.3265,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 0.5,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": 0.0895,
+              "reachRatio": 0.52,
+              "rootWidth": 2.95,
+              "tipWidth": 1.42,
+              "cutoffHz": 3669,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.524,
+                  "angleOffsetRad": 0.3841,
+                  "lengthRatio": 0.0701,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.634,
+                  "angleOffsetRad": -0.3533,
+                  "lengthRatio": 0.063,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.414,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0198,
+              "reachRatio": 0.4615,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3715,
+                  "lengthRatio": 0.0568,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.7,
+                  "angleOffsetRad": -0.3418,
+                  "lengthRatio": 0.044,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.412,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0276,
+              "reachRatio": 0.4602,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.377,
+                  "lengthRatio": 0.0542,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.67,
+                  "angleOffsetRad": -0.3469,
+                  "lengthRatio": 0.0472,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.332,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.0256,
+              "reachRatio": 0.4058,
+              "rootWidth": 2.83,
+              "tipWidth": 1.52,
+              "cutoffHz": 2896,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.524,
+                  "angleOffsetRad": 0.3732,
+                  "lengthRatio": 0.0263,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.693,
+                  "angleOffsetRad": -0.3433,
+                  "lengthRatio": 0.0241,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.268,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": -0.0011,
+              "reachRatio": 0.3622,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2592,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.525,
+                  "angleOffsetRad": 0.3437,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.697,
+                  "angleOffsetRad": -0.3162,
+                  "lengthRatio": 0.0198,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.297,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": -0.0291,
+              "reachRatio": 0.382,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2784,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3558,
+                  "lengthRatio": 0.0225,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.657,
+                  "angleOffsetRad": -0.3273,
+                  "lengthRatio": 0.0179,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.383,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": -0.0065,
+              "reachRatio": 0.4404,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.529,
+                  "angleOffsetRad": 0.3734,
+                  "lengthRatio": 0.0484,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.685,
+                  "angleOffsetRad": -0.3435,
+                  "lengthRatio": 0.0426,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.426,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0426,
+              "reachRatio": 0.4697,
+              "rootWidth": 2.9,
+              "tipWidth": 1.47,
+              "cutoffHz": 3213,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3477,
+                  "lengthRatio": 0.0494,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.633,
+                  "angleOffsetRad": -0.3199,
+                  "lengthRatio": 0.0577,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.374,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0118,
+              "reachRatio": 0.4343,
+              "rootWidth": 2.86,
+              "tipWidth": 1.49,
+              "cutoffHz": 2991,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.594,
+                  "angleOffsetRad": 0.3554,
+                  "lengthRatio": 0.0475,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.688,
+                  "angleOffsetRad": -0.327,
+                  "lengthRatio": 0.0443,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "growth": 1,
+        "genome": {
+          "id": "cand_bass_subsoil_fa3vpp_B:b3:g1000",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "notes": "c1*4 ~ c1 bb1 bb1 c2 c2 ~",
+          "synth": "triangle",
+          "vowel": "a",
+          "fx": [
+            "filter",
+            "reverb"
+          ],
+          "slow": 3.263,
+          "gain": 0.571,
+          "room": 0.319,
+          "delay": 0.428,
+          "lpf": 0.046,
+          "density": 4,
+          "spice": 0.081,
+          "attack": 0.0255,
+          "decay": 0.321,
+          "resonance": 13.204,
+          "detune": 23,
+          "fmDepth": 0.554,
+          "fmRatio": 1
+        },
+        "topology": {
+          "slot": "B",
+          "candidateId": "cand_bass_subsoil_fa3vpp_B",
+          "seedKey": "subsoil-b-fa3vpp",
+          "trackId": "bass",
+          "selectedBranch": 3,
+          "branches": [
+            {
+              "branch": 0,
+              "label": "C",
+              "growth": 0.38,
+              "active": false,
+              "angleRad": -1.5708,
+              "bendRad": -0.0535,
+              "reachRatio": 0.4384,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.36,
+                  "lengthRatio": 0.0444,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.691,
+                  "angleOffsetRad": -0.3312,
+                  "lengthRatio": 0.0299,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 1,
+              "label": "C#",
+              "growth": 0.294,
+              "active": false,
+              "angleRad": -1.0472,
+              "bendRad": -0.0605,
+              "reachRatio": 0.3799,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2794,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.587,
+                  "angleOffsetRad": 0.3531,
+                  "lengthRatio": 0.0186,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.687,
+                  "angleOffsetRad": -0.3248,
+                  "lengthRatio": 0.0174,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 2,
+              "label": "D",
+              "growth": 0.269,
+              "active": false,
+              "angleRad": -0.5236,
+              "bendRad": 0.046,
+              "reachRatio": 0.3629,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2582,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3549,
+                  "lengthRatio": 0.0234,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.637,
+                  "angleOffsetRad": -0.3265,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 3,
+              "label": "D#",
+              "growth": 1,
+              "active": true,
+              "angleRad": 0,
+              "bendRad": 0.1432,
+              "reachRatio": 0.86,
+              "rootWidth": 3.3,
+              "tipWidth": 1.15,
+              "cutoffHz": 7327,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.524,
+                  "angleOffsetRad": 0.4175,
+                  "lengthRatio": 0.1868,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.634,
+                  "angleOffsetRad": -0.3841,
+                  "lengthRatio": 0.1679,
+                  "strokeWidth": 1.45
+                },
+                {
+                  "depth": 2,
+                  "attachAt": 0.78,
+                  "angleOffsetRad": 0.504,
+                  "lengthRatio": 0.11,
+                  "strokeWidth": 1.05
+                },
+                {
+                  "depth": 2,
+                  "attachAt": 0.84,
+                  "angleOffsetRad": -0.4436,
+                  "lengthRatio": 0.1,
+                  "strokeWidth": 1
+                }
+              ]
+            },
+            {
+              "branch": 4,
+              "label": "E",
+              "growth": 0.414,
+              "active": false,
+              "angleRad": 0.5236,
+              "bendRad": 0.0198,
+              "reachRatio": 0.4615,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.523,
+                  "angleOffsetRad": 0.3715,
+                  "lengthRatio": 0.0568,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.7,
+                  "angleOffsetRad": -0.3418,
+                  "lengthRatio": 0.044,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 5,
+              "label": "F",
+              "growth": 0.412,
+              "active": false,
+              "angleRad": 1.0472,
+              "bendRad": 0.0276,
+              "reachRatio": 0.4602,
+              "rootWidth": 2.89,
+              "tipWidth": 1.47,
+              "cutoffHz": 3156,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.377,
+                  "lengthRatio": 0.0542,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.67,
+                  "angleOffsetRad": -0.3469,
+                  "lengthRatio": 0.0472,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 6,
+              "label": "F#",
+              "growth": 0.332,
+              "active": false,
+              "angleRad": 1.5708,
+              "bendRad": -0.0256,
+              "reachRatio": 0.4058,
+              "rootWidth": 2.83,
+              "tipWidth": 1.52,
+              "cutoffHz": 2896,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.524,
+                  "angleOffsetRad": 0.3732,
+                  "lengthRatio": 0.0263,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.693,
+                  "angleOffsetRad": -0.3433,
+                  "lengthRatio": 0.0241,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 7,
+              "label": "G",
+              "growth": 0.268,
+              "active": false,
+              "angleRad": 2.0944,
+              "bendRad": -0.0011,
+              "reachRatio": 0.3622,
+              "rootWidth": 2.79,
+              "tipWidth": 1.55,
+              "cutoffHz": 2592,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.525,
+                  "angleOffsetRad": 0.3437,
+                  "lengthRatio": 0.0178,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.697,
+                  "angleOffsetRad": -0.3162,
+                  "lengthRatio": 0.0198,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 8,
+              "label": "G#",
+              "growth": 0.297,
+              "active": false,
+              "angleRad": 2.61799,
+              "bendRad": -0.0291,
+              "reachRatio": 0.382,
+              "rootWidth": 2.81,
+              "tipWidth": 1.54,
+              "cutoffHz": 2784,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3558,
+                  "lengthRatio": 0.0225,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.657,
+                  "angleOffsetRad": -0.3273,
+                  "lengthRatio": 0.0179,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 9,
+              "label": "A",
+              "growth": 0.383,
+              "active": false,
+              "angleRad": 3.14159,
+              "bendRad": -0.0065,
+              "reachRatio": 0.4404,
+              "rootWidth": 2.87,
+              "tipWidth": 1.49,
+              "cutoffHz": 3134,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.529,
+                  "angleOffsetRad": 0.3734,
+                  "lengthRatio": 0.0484,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.685,
+                  "angleOffsetRad": -0.3435,
+                  "lengthRatio": 0.0426,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 10,
+              "label": "A#",
+              "growth": 0.426,
+              "active": false,
+              "angleRad": 3.66519,
+              "bendRad": -0.0426,
+              "reachRatio": 0.4697,
+              "rootWidth": 2.9,
+              "tipWidth": 1.47,
+              "cutoffHz": 3213,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.522,
+                  "angleOffsetRad": 0.3477,
+                  "lengthRatio": 0.0494,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.633,
+                  "angleOffsetRad": -0.3199,
+                  "lengthRatio": 0.0577,
+                  "strokeWidth": 1.45
+                }
+              ]
+            },
+            {
+              "branch": 11,
+              "label": "B",
+              "growth": 0.374,
+              "active": false,
+              "angleRad": 4.18879,
+              "bendRad": -0.0118,
+              "reachRatio": 0.4343,
+              "rootWidth": 2.86,
+              "tipWidth": 1.49,
+              "cutoffHz": 2991,
+              "forks": [
+                {
+                  "depth": 1,
+                  "attachAt": 0.594,
+                  "angleOffsetRad": 0.3554,
+                  "lengthRatio": 0.0475,
+                  "strokeWidth": 1.55
+                },
+                {
+                  "depth": 1,
+                  "attachAt": 0.688,
+                  "angleOffsetRad": -0.327,
+                  "lengthRatio": 0.0443,
+                  "strokeWidth": 1.45
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

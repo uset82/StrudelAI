@@ -1,4 +1,4 @@
-import { initAudio as initStrudelAudio, webaudioRepl } from '@strudel/webaudio';
+import { initAudio as initStrudelAudio, webaudioOutput, webaudioRepl } from '@strudel/webaudio';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
 import * as superdough from 'superdough';
@@ -10,6 +10,7 @@ import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSa
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
+import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 
 export { prepareStudioSamples };
 
@@ -1190,11 +1191,18 @@ export async function initAudio() {
         const { scheduler, evaluate: replEvaluate } = webaudioRepl({
             getTime: () => ctx.currentTime,
             editPattern: switchAtStudioBar,
+            defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
+                if (gardenCapture && isGardenRackOutput(hap, gardenCapture.orbit)) {
+                    gardenCapture.onEvent(hap);
+                }
+                return webaudioOutput(hap, deadline, duration, cps, time);
+            },
         });
         // These bindings contain compiled musical patterns, not draft JavaScript.
         // Only engine-generated fixed slot numbers enter the legacy layer expression.
         await core.evalScope({
             studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
+            studioGardenPAT: (rack: Parameters<typeof markGardenRack>[0]) => markGardenRack(rack, () => gardenCapture !== null),
         });
 
         // @ts-expect-error - attaching to window
@@ -1231,6 +1239,30 @@ export async function initAudio() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const audioLayers = new Map<string, string>();
+let gardenCapture: { orbit: number; onEvent: (hap: GardenHap) => void; cancel: () => void } | null = null;
+let mainLayerIsPAT = false;
+
+export async function captureGardenPhrase(trackId: InstrumentType, bpm: number, signal: AbortSignal) {
+    gardenCapture?.cancel();
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (signal.aborted) return null;
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+        return await recordGardenPhrase(trackId, bpm, controller.signal, () => {
+            const scheduler = getScheduler();
+            return mainLayerIsPAT && scheduler?.started && Math.abs(scheduler.cps - bpmToCps(bpm)) < 0.00001
+                ? scheduler.lastEnd : null;
+        }, onEvent => {
+            const capture = { orbit: STUDIO_ORBITS[trackId], onEvent, cancel };
+            gardenCapture = capture;
+            return () => { if (gardenCapture === capture) gardenCapture = null; };
+        });
+    } finally {
+        signal.removeEventListener('abort', cancel);
+    }
+}
+
 const pendingAudioLayers = new Map<string, symbol>();
 let activeDraftSlots: ReadonlyMap<number, PatternQuery> = new Map();
 let layerUpdateQueue: Promise<unknown> = Promise.resolve();
@@ -1240,9 +1272,9 @@ let studioUpdateGeneration = 0;
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
  */
-export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots, transportStart }: {
+export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots, transportStart, isPAT = false }: {
     atBarBoundary?: boolean; draftSlots?: ReadonlyMap<number, PatternQuery>;
-    transportStart?: StudioTransportStartGate;
+    transportStart?: StudioTransportStartGate; isPAT?: boolean;
 } = {}) {
     if (typeof window === 'undefined') return;
     if (transportStart && !transportStart.canStart()) return;
@@ -1262,7 +1294,12 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
 
             const previous = audioLayers.get(layerId);
             const previousDraftSlots = activeDraftSlots;
-            if (layerId === 'main') activeDraftSlots = draftSlots ?? new Map();
+            const previousIsPAT = mainLayerIsPAT;
+            if (layerId === 'main') {
+                activeDraftSlots = draftSlots ?? new Map();
+                mainLayerIsPAT = isPAT && Boolean(code.trim()) && code !== 'silence';
+                if (!mainLayerIsPAT) gardenCapture?.cancel();
+            }
             if (!code.trim() || code === 'silence') audioLayers.delete(layerId);
             else audioLayers.set(layerId, code);
 
@@ -1274,7 +1311,10 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 if (pendingAudioLayers.has(layerId)) {
                     if (previous === undefined) audioLayers.delete(layerId);
                     else audioLayers.set(layerId, previous);
-                    if (layerId === 'main') activeDraftSlots = previousDraftSlots;
+                    if (layerId === 'main') {
+                        activeDraftSlots = previousDraftSlots;
+                        mainLayerIsPAT = previousIsPAT;
+                    }
                 }
                 throw error;
             } finally {
@@ -1315,7 +1355,7 @@ async function evaluateLayers() {
                     return `(${code}).hpf(${Math.round(hpf)})`;
                 }
             }
-            return code;
+            return id === 'main' && mainLayerIsPAT ? `studioGardenPAT(${code})` : code;
         });
 
         if (processedLayers.length === 1) {
@@ -1337,6 +1377,8 @@ async function evaluateLayers() {
  */
 export function stopAudio() {
     studioUpdateGeneration++;
+    mainLayerIsPAT = false;
+    gardenCapture?.cancel();
     pendingAudioLayers.clear();
     audioLayers.clear();
     activeDraftSlots = new Map();
@@ -1543,7 +1585,7 @@ export async function updateStrudel(
     if (code !== 'silence' && context.state !== 'running') {
         throw new Error('Audio is suspended. Select Start audio to hear the current take.');
     }
-    await updateAudioLayer('main', code, { atBarBoundary, draftSlots, transportStart });
+    await updateAudioLayer('main', code, { atBarBoundary, draftSlots, transportStart, isPAT: !state.useArrangement });
     onCodeUpdate?.(state.isPlaying ? buildStrudelCode(state) : '// Audio Paused');
     return code !== 'silence' && Boolean(getScheduler()?.started);
 }

@@ -1,0 +1,200 @@
+{
+  "timestamp": "2026-12-01T17:04:33.108Z",
+  "origin": "http://127.0.0.1:3144",
+  "slotHitTests": {
+    "1440x900": {
+      "Original": {
+        "width": 178,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "A": {
+        "width": 119,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "B": {
+        "width": 119,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "C": {
+        "width": 119,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      }
+    },
+    "1280x720": {
+      "Original": {
+        "width": 186,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "A": {
+        "width": 124,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "B": {
+        "width": 124,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "C": {
+        "width": 124,
+        "height": 41,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      }
+    },
+    "390x844": {
+      "Original": {
+        "width": 109,
+        "height": 44,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "A": {
+        "width": 80,
+        "height": 44,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "B": {
+        "width": 80,
+        "height": 44,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      },
+      "C": {
+        "width": 80,
+        "height": 44,
+        "centerHittable": true,
+        "hitTag": "SPAN"
+      }
+    }
+  },
+  "heldCandidates": [
+    {
+      "slot": "Original",
+      "caption": "Original Your current sound",
+      "file": "held-bass-original.flac",
+      "durationSec": 1.25,
+      "sampleRate": 48000,
+      "nativeLufs": -16.3,
+      "nativeTruePeakDbfs": -7,
+      "trimDb": -10.7,
+      "rms": 0.18637,
+      "estZeroCrossHz": 77.6
+    },
+    {
+      "slot": "A",
+      "caption": "A sawtooth · 1.9 kHz",
+      "file": "held-bass-a.flac",
+      "durationSec": 1.25,
+      "sampleRate": 48000,
+      "nativeLufs": -20,
+      "nativeTruePeakDbfs": -6.9,
+      "trimDb": -7,
+      "rms": 0.11888,
+      "estZeroCrossHz": 152.4
+    },
+    {
+      "slot": "B",
+      "caption": "B square · 2.5 kHz",
+      "file": "held-bass-b.flac",
+      "durationSec": 1.25,
+      "sampleRate": 48000,
+      "nativeLufs": -18.7,
+      "nativeTruePeakDbfs": -8.2,
+      "trimDb": -8.3,
+      "rms": 0.13811,
+      "estZeroCrossHz": 78
+    },
+    {
+      "slot": "C",
+      "caption": "C sawtooth · 1.9 kHz",
+      "file": "held-bass-c.flac",
+      "durationSec": 1.25,
+      "sampleRate": 48000,
+      "nativeLufs": -20.6,
+      "nativeTruePeakDbfs": -6.9,
+      "trimDb": -6.4,
+      "rms": 0.11126,
+      "estZeroCrossHz": 147.6
+    }
+  ],
+  "heldGrowthSweep": {
+    "lpfStart0": "Selected branch · D#2 · LPF 1692 Hz",
+    "lpf50": "Selected branch · D#2 · LPF 3669 Hz",
+    "lpf100": "Selected branch · D#2 · LPF 7327 Hz",
+    "lpfReturn0": "Selected branch · D#2 · LPF 1692 Hz",
+    "file": "held-bass-b-growth-0-50-100-0.flac",
+    "durationSec": 2,
+    "sampleRate": 48000,
+    "nativeLufs": -18.9,
+    "nativeTruePeakDbfs": -7.3,
+    "trimDb": -8.1
+  },
+  "applyParity": {
+    "Bass": {
+      "beforeSource": "slowcat(note(\"d2 ~ [f2 a2] ~\").s(\"triangle\").gain(0.54),note(\"~ c3 ~ a1\").s(\"triangle\").gain(0.42))",
+      "afterSource": "expr:slowcat(note(m(\"d2 ~ [f2 a2] ~\")).s(\"triangle\").gain(0.54), note(m(\"~ c3 ~ a1\")).s(\"triangle\").gain(0.42)).s('square').lpf(3156).resonance(7.68).attack(0.01).decay(0.288)",
+      "preview": {
+        "file": "apply-parity-bass-preview-b.flac",
+        "durationSec": 4,
+        "sampleRate": 48000,
+        "nativeLufs": -28.9,
+        "nativeTruePeakDbfs": -12.8,
+        "trimDb": 1.9,
+        "contextIndex": 0,
+        "rms": 0.03611,
+        "estZeroCrossHz": 52.3
+      },
+      "committed": {
+        "file": "apply-parity-bass-committed-b.flac",
+        "durationSec": 4,
+        "sampleRate": 48000,
+        "nativeLufs": -26.4,
+        "nativeTruePeakDbfs": -11.2,
+        "trimDb": -0.6,
+        "contextIndex": 1,
+        "rms": 0.04683,
+        "estZeroCrossHz": 63.5
+      }
+    },
+    "Drums": {
+      "beforeSource": "stack(s(\"aether_rock_kick:1 ~ ~ ~\").gain(0.62),s(\"~ aether_rock_snare:2 ~ aether_rock_snare:3\").gain(0.42),s(\"~ ~ [aether_rock_hat:1 aether_rock_hat:3] ~\").gain(0.2))",
+      "afterSource": "expr:stack(s(\"aether_rock_kick:1 ~ ~ ~\").gain(0.62), s(\"~ aether_rock_snare:2 ~ aether_rock_snare:3\").gain(0.42), s(\"~ ~ [aether_rock_hat:1 aether_rock_hat:3] ~\").gain(0.2)).withValue(hit => hit.s === 'aether_rock_snare' ? { ...hit, cutoff: 2353, resonance: 6.52, attack: 0.0023, decay: 0.108 } : hit)",
+      "preview": {
+        "file": "apply-parity-drums-preview-b.flac",
+        "durationSec": 4,
+        "sampleRate": 48000,
+        "nativeLufs": -42.4,
+        "nativeTruePeakDbfs": -20,
+        "trimDb": 15.4,
+        "contextIndex": 0,
+        "rms": 0.0103,
+        "estZeroCrossHz": 2466.6
+      },
+      "committed": {
+        "file": "apply-parity-drums-committed-b.flac",
+        "durationSec": 4,
+        "sampleRate": 48000,
+        "nativeLufs": -37.3,
+        "nativeTruePeakDbfs": -15.2,
+        "trimDb": 10.3,
+        "contextIndex": 1,
+        "rms": 0.01688,
+        "estZeroCrossHz": 3217.4
+      }
+    }
+  }
+}

@@ -38,7 +38,7 @@ This skill provides production-grade motion tokens, easing functions, and intera
 }
 
 .tactile-interactive:hover {
-  transform: translateY(-1px);
+  transform: none;
 }
 
 .tactile-interactive:active {

@@ -1,0 +1,84 @@
+{
+  "timestamp": "2026-12-01T14:42:09.552Z",
+  "source": {
+    "bass": "slowcat(note(\"d2 ~ [f2 a2] ~\").s(\"triangle\").gain(0.54),note(\"~ c3 ~ a1\").s(\"triangle\").gain(0.42))",
+    "drums": "stack(s(\"bd ~ ~ ~\").gain(0.62),s(\"~ sd ~ sd\").gain(0.42),s(\"hh*8\").gain(0.2))"
+  },
+  "captures": {
+    "Bass": 5,
+    "Drums": 22
+  },
+  "renders": [
+    {
+      "track": "Bass",
+      "slot": "Original",
+      "file": "bass-original.wav",
+      "fingerprint": "fp_5ev_8b_cd3cc9d4",
+      "sampleRate": 48000,
+      "nativeLufs": -18.6,
+      "nativeTruePeakDbfs": -8,
+      "trimDb": -8.4
+    },
+    {
+      "track": "Bass",
+      "slot": "A",
+      "file": "bass-a.wav",
+      "fingerprint": "fp_5ev_8b_cd3cc9d4",
+      "sampleRate": 48000,
+      "nativeLufs": -22.4,
+      "nativeTruePeakDbfs": -7.7,
+      "trimDb": -4.6
+    },
+    {
+      "track": "Bass",
+      "slot": "B",
+      "file": "bass-b.wav",
+      "fingerprint": "fp_5ev_8b_cd3cc9d4",
+      "sampleRate": 48000,
+      "nativeLufs": -20.5,
+      "nativeTruePeakDbfs": -9.4,
+      "trimDb": -6.5
+    },
+    {
+      "track": "Bass",
+      "slot": "C",
+      "file": "bass-c.wav",
+      "fingerprint": "fp_5ev_8b_cd3cc9d4",
+      "sampleRate": 48000,
+      "nativeLufs": -23.6,
+      "nativeTruePeakDbfs": -8.3,
+      "trimDb": -3.4
+    },
+    {
+      "track": "Drums",
+      "slot": "Original",
+      "file": "drums-original.wav",
+      "fingerprint": "fp_22ev_8b_20cade6b",
+      "sampleRate": 48000,
+      "nativeLufs": -18.5,
+      "nativeTruePeakDbfs": -3.5,
+      "trimDb": -8.5
+    },
+    {
+      "track": "Drums",
+      "slot": "B",
+      "file": "drums-b.wav",
+      "fingerprint": "fp_22ev_8b_20cade6b",
+      "sampleRate": 48000,
+      "nativeLufs": -31.5,
+      "nativeTruePeakDbfs": -8.4,
+      "trimDb": 4.5
+    }
+  ],
+  "cold": {
+    "contexts": 0,
+    "microphone": 0,
+    "armed": "false"
+  },
+  "emptyTake": "Empty take · reference preview remains ready",
+  "end": {
+    "contexts": 2,
+    "microphone": 0,
+    "armed": "false"
+  }
+}
