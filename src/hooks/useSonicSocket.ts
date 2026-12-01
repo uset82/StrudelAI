@@ -7,6 +7,7 @@ import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import type { TrackMap } from '@/lib/music/genreTemplates';
+import { BUILT_IN_GENERATOR_NOTICE } from '@/lib/music-agent/providerFallback';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
 import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement';
 import { isPureChatGreeting } from '@/lib/music/musicIntent';
@@ -23,6 +24,14 @@ import type { StudioPairedTrackProposal, StudioPairingAck } from '@/lib/studio/b
 import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
+export type HomeMusicResult = {
+    source: string;
+    bpm: number;
+    state?: SonicSessionState;
+    thought?: string;
+    notice?: string;
+    prepareAudio?: () => Promise<void>;
+};
 type Variation = { preview: SonicSessionState; candidate: Take; auditioning: boolean };
 type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'locked' | 'error';
 // A pending remote start is runtime-only (symbol keys are omitted from exported JSON).
@@ -675,6 +684,18 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         return reply.ok;
     }, [runStudioCommand]);
 
+    const reviewHomeTracks = useCallback((take: SonicSessionState) => {
+        const project = studioProjectRef.current;
+        const edits = STUDIO_TRACKS.flatMap(trackId => {
+            const pattern = take.tracks[trackId].pattern || '';
+            if (pattern === project.tracks[trackId]) return [];
+            return [{ trackId, source: pattern || 'silence' }];
+        });
+        if (!edits.length) { setStudioFeedback('The rack already contains these tracks.'); return; }
+        const reply = runStudioCommand('code_patch_multi', { baseRevision: project.revision, edits });
+        if (reply.ok) setStudioFeedback('Review the incoming tracks, then apply or discard the changes.');
+    }, [runStudioCommand]);
+
     const stageGardenPatch = useCallback((input: unknown) => {
         const patch = buildStudioGardenPatch(input);
         if (!patch.ok) return patch;
@@ -780,6 +801,86 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             }
         }
     }, [runStudioCommand, isAudioReady, studioAudition]);
+
+    const postMusicRequest = useCallback((
+        prompt: string, currentCode: string, currentState: SonicSessionState | null,
+        signal: AbortSignal, generationMode?: 'preview',
+    ) => fetch(resolveApiUrl('/api/agent'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+            prompt,
+            currentCode,
+            currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
+            frequencyData: frequencyDataRef.current,
+            generationMode,
+        }),
+    }), [readSsnn]);
+
+    const sendHomeRequest = useCallback(async (prompt: string, previous?: HomeMusicResult): Promise<HomeMusicResult | null> => {
+        if (!prompt.trim() || activeRequestRef.current) return null;
+        const controller = new AbortController();
+        activeRequestRef.current = controller;
+        discardVariation();
+        setIsThinking(true);
+        setMessages(messages => [...messages, `You: ${prompt.trim()}`]);
+        const reply = (message: string) => setMessages(messages => [...messages, `AI: ${message}`]);
+        try {
+            const context = previous?.state ?? stateRef.current;
+            const bpm = previous?.bpm ?? context?.bpm ?? 120;
+            // Preserve pasted Strudel verbatim, including trailing spaces and blank lines.
+            if (isRawStrudelRequest(prompt)) {
+                reply('Your pattern is ready to play or open in Code.');
+                return { source: prompt, bpm };
+            }
+            const response = await postMusicRequest(prompt, previous?.source ?? currentCodeRef.current, context, controller.signal);
+            const data = await response.json();
+            if (controller.signal.aborted) return null;
+            if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'The music request failed. Please retry.');
+
+            if (data.type === 'update_tracks' && data.tracks && typeof data.tracks === 'object') {
+                const next = applyAgentStatePatch(applyAgentTrackUpdate(hydrateSonicState(context, false), data), data.statePatch);
+                const resultState = { ...next, isPlaying: false, useArrangement: false };
+                const thought = typeof data.thought === 'string' ? data.thought : '';
+                const notice = thought.includes(BUILT_IN_GENERATOR_NOTICE) ? BUILT_IN_GENERATOR_NOTICE : undefined;
+                reply(thought || 'Your tracks are ready.');
+                return { source: buildStrudelCode(resultState), bpm: resultState.bpm, state: resultState, thought, notice };
+            }
+            if (data.type === 'code' && typeof data.code === 'string' && data.code.trim()) {
+                reply(data.thought || 'Your pattern is ready.');
+                return { source: data.code, bpm };
+            }
+            if (data.type === 'musicgen' && typeof data.audio_base64 === 'string' && data.audio_base64) {
+                const { registerSampleSource } = await import('superdough');
+                if (controller.signal.aborted) return null;
+                const name = 'musicgen_' + crypto.randomUUID().replaceAll('-', '');
+                // Registration stores the sample URL. Decoding and playback begin on a note trigger.
+                registerSampleSource(name, ['data:audio/wav;base64,' + data.audio_base64], { tag: 'MusicGen' });
+                reply(data.message || 'Your generated sample is ready.');
+                return { source: `s("${name}")`, bpm };
+            }
+            if (data.type === 'voice_command') {
+                window.dispatchEvent(new CustomEvent('aether:voice_command', { detail: data.command }));
+                reply('Review the proposed settings in Voice Lab.');
+                return null;
+            }
+            if (data.type === 'chat' && typeof data.message === 'string') {
+                reply(data.message);
+                return null;
+            }
+            throw new Error('The assistant returned an unreadable result. Please retry.');
+        } catch (error) {
+            if (controller.signal.aborted) return null;
+            setMessages(messages => [...messages, `Error: ${error instanceof Error ? error.message : 'Please retry the request.'}`]);
+            throw error;
+        } finally {
+            if (activeRequestRef.current === controller) {
+                activeRequestRef.current = null;
+                setIsThinking(false);
+            }
+        }
+    }, [applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, postMusicRequest]);
 
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
@@ -947,18 +1048,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         activeRequestRef.current = controller;
         setIsThinking(true);
         try {
-            const response = await fetch(resolveApiUrl('/api/agent'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                signal: controller.signal,
-                body: JSON.stringify({
-                    prompt: trimmed,
-                    currentCode: currentCodeRef.current,
-                    currentState: stateRef.current ? { ...stateRef.current, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
-                    generationMode: 'preview',
-                    frequencyData: frequencyDataRef.current  // Send frequency analysis to AI
-                }),
-            });
+            const response = await postMusicRequest(trimmed, currentCodeRef.current, stateRef.current, controller.signal, 'preview');
 
             const data = await response.json();
             if (controller.signal.aborted) return;
@@ -1022,7 +1112,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 console.log('[useSonicSocket] Updated state from tracks:', nextState);
                 setState(nextState);
                 setCurrentCode(buildStrudelCode(nextState));
-                if (data.variationAvailable === true) {
+                const usedBuiltIn = typeof data.thought === 'string' && data.thought.includes(BUILT_IN_GENERATOR_NOTICE);
+                if (data.variationAvailable === true && !usedBuiltIn) {
                     void requestVariation(trimmed, { bpm: data.bpm, tracks: data.tracks, thought: data.thought }, nextState);
                 }
 
@@ -1113,7 +1204,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 setIsThinking(false);
             }
         }
-    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, readSsnn, receiveSsnn]);
+    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, postMusicRequest, receiveSsnn]);
 
     const startSession = useCallback(async () => {
         try {
@@ -1244,6 +1335,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         isConnected,
         messages,
         sendCommand,
+        sendHomeRequest,
+        reviewHomeTracks,
         startSession,
         setLocalTransport,
         isTransportAudioUnlocked,

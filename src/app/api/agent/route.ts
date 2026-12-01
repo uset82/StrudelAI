@@ -21,7 +21,10 @@ import {
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply } from '@/lib/music/musicIntent';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
-import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema } from '@/lib/music-agent';
+import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema, withBuiltInGeneratorNotice } from '@/lib/music-agent';
+import { explainStrudelPattern, isInvalidPatternRepairRequest, isPatternExplanationRequest, patternCodeFromPrompt } from '@/lib/music-agent/patternChat';
+import { buildBassOnlyEdit, isBassOnlyEditRequest } from '@/lib/music-agent/bassEdit';
+import { repairPatternSource } from '@/lib/music-agent/patternRepair';
 import { validateStrudelCode } from '@/agents/StrudelCodeAudioValidationAgent';
 import { tryRuleBasedUpdate } from '@/lib/agent/runtime';
 import { classifyAgentRequest, getMusicGenStem, STUDIO_MEDIA_IMPORT_GUIDANCE, TRACK_IDS } from '@/lib/agent/requestIntent';
@@ -266,6 +269,7 @@ import {
     extractBpmFromPrompt,
     sanitizeGeneratedCode,
     cleanStrudelCode,
+    parseStrudelCodeToTracks,
     toTrackMap,
 } from '@/lib/music/codeExtractor';
 
@@ -760,6 +764,59 @@ export async function POST(req: Request) {
         const request = classifyAgentRequest(prompt);
         if (request === 'media_link') return jsonWithCors({ type: 'chat', message: STUDIO_MEDIA_IMPORT_GUIDANCE });
         const context = buildMusicContext({ currentState, currentCode });
+
+        if (generationMode !== 'variation' && isPatternExplanationRequest(prompt)) {
+            const source = patternCodeFromPrompt(prompt, currentCode);
+            return jsonWithCors({ type: 'chat', message: explainStrudelPattern(source) });
+        }
+
+        if (generationMode !== 'variation' && isInvalidPatternRepairRequest(prompt)) {
+            const source = patternCodeFromPrompt(prompt, currentCode);
+            const repaired = source ? repairPatternSource(source) : '';
+            if (source && repaired && repaired !== source) {
+                const tracks = toTrackMap(parseStrudelCodeToTracks(repaired));
+                let approved = Object.values(tracks).some(Boolean);
+                for (const trackId of TRACK_IDS) {
+                    const code = tracks[trackId];
+                    if (!code || code === 'silence') continue;
+                    try {
+                        const result = await validateStrudelCode(code, { enableAudioValidation: false });
+                        if (!result.approved) approved = false;
+                    } catch {
+                        approved = false;
+                    }
+                }
+                if (approved) {
+                    return jsonWithCors({
+                        type: 'update_tracks',
+                        bpm: context.currentBpm,
+                        tracks,
+                        thought: 'Repaired the invalid pattern and left the rest of the session untouched.',
+                    });
+                }
+            }
+        }
+
+        if (generationMode !== 'variation' && isBassOnlyEditRequest(prompt)) {
+            const currentBass = context.tracks.bass;
+            const edited = currentBass ? buildBassOnlyEdit(currentBass, prompt) : null;
+            if (edited && edited !== currentBass) {
+                try {
+                    const result = await validateStrudelCode(edited, { userPrompt: prompt, enableAudioValidation: false });
+                    if (result.approved) {
+                        return jsonWithCors({
+                            type: 'update_tracks',
+                            bpm: context.currentBpm,
+                            tracks: { drums: null, bass: edited, melody: null, voice: null, fx: null },
+                            thought: 'Edited only the bass line; the other tracks are untouched.',
+                        });
+                    }
+                } catch {
+                    // Fall through to the regular contextual update.
+                }
+            }
+        }
+
         const intent = routeMusicIntent(prompt, context);
 
         if (generationMode === 'variation') {
@@ -867,11 +924,12 @@ export async function POST(req: Request) {
 
         if (!OPENROUTER_API_KEY) {
             console.warn('[API/Agent] OPENROUTER_API_KEY not found, generating locally through deterministic fallback');
-            return jsonWithCors(buildProviderFallback(
+            const fallback = buildProviderFallback(
                 intent,
                 context,
                 'OpenRouter is not configured - generating music locally based on your request.',
-            ));
+            );
+            return jsonWithCors({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) });
         }
 
         // Build audio analysis context for the AI
@@ -936,8 +994,13 @@ User Request: ${prompt}`
             } catch (err: unknown) {
                 lastError = err;
                 const status = (err as { status?: number })?.status;
-                wasRateLimited ||= status === 429;
                 console.warn(`[API/Agent] OpenRouter model failed (${model})`, err);
+                if (status === 429 || status === 402) {
+                    // Quota is terminal: do not rotate models or retry. The same
+                    // request goes to one built-in generation below.
+                    wasRateLimited = true;
+                    break;
+                }
                 if (!isRecoverableProviderError(err)) {
                     throw err;
                 }
@@ -949,7 +1012,8 @@ User Request: ${prompt}`
                 : 'OpenRouter was slow or unavailable - generating music locally based on your request.';
             console.warn(`[API/Agent] ${reason}`, lastError);
             console.warn(`[API/Agent] Attempted models: ${attemptedModels.join(', ')}`);
-            return jsonWithCors(buildProviderFallback(intent, context, reason));
+            const fallback = buildProviderFallback(intent, context, reason);
+            return jsonWithCors({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) });
         }
 
         const raw = completion.choices[0].message.content?.trim() || '';

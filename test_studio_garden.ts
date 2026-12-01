@@ -6,6 +6,23 @@ import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/com
 import { GARDEN_FAVORITES_KEY, GARDEN_FAVORITES_LIMIT, readGardenFavorites, updateGardenFavorites } from './src/lib/studio/gardenFavorites';
 import { buildStudioGardenPatch, gardenPatchInputSchema, gardenPatchPlanSchema, type StudioGardenPatchPlan } from './src/lib/studio/gardenPlan';
 import { interpretStrudelDraft, validateStrudelDraft, type StudioDraftRuntime } from './src/lib/studio/strudelDraft';
+import {
+    evolveBranchGenome,
+    genomeCutoffHz,
+    genomeToPattern,
+    seededGenome,
+    stepBranchRadius,
+} from './src/lib/synplant/genome';
+import {
+    branchNoteName,
+    createGardenAuditionEngine,
+    noteNameToHz,
+} from './src/lib/synplant/auditionEngine';
+import {
+    extractAudioFeaturesFromSamples,
+    generateGenopatchCandidatesFromFeatures,
+    synthesizePluckedBassSamples,
+} from './src/lib/synplant/genopatch';
 
 type MusicValue = { s: string; note?: string; gain: number; vowel?: string };
 type GardenMusicPattern = {
@@ -182,4 +199,91 @@ test('a full favorite library refuses overflow without eviction, but can still r
     assert.equal(after.length, GARDEN_FAVORITES_LIMIT);
     assert.ok(after.some(plan => plan.seed === fixture.seed));
     assert.ok(!after.some(plan => plan.seed === plans[0].seed));
+});
+
+test('AG-2 deterministic branch evolution restores exact seed at 0 and repeats parameters across 0 -> 0.25 -> 0.5 -> 1 -> 0.5 -> 0', () => {
+    const seed = seededGenome('bass', 'subsoil', 'wild');
+    const path = [0, 0.25, 0.5, 1, 0.5, 0];
+    const visited = path.map(radius => evolveBranchGenome(seed, 3, radius));
+
+    // Zero growth must return the exact parent seed verbatim
+    assert.deepEqual(visited[0], seed);
+    assert.deepEqual(visited[5], seed);
+    // Returning to 0.5 after reaching 1.0 must match the first visit to 0.5 identically
+    assert.deepEqual(visited[4], visited[2]);
+
+    // Timbre parameters must evolve measurably across 0 -> 0.25 -> 0.5 -> 1
+    const cutoffs = visited.slice(0, 4).map(genomeCutoffHz);
+    assert.ok(Math.abs(cutoffs[3] - cutoffs[0]) >= 600, `Expected strong cutoff sweep across growth, got ${cutoffs.join(', ')}`);
+    assert.notEqual(cutoffs[1], cutoffs[0]);
+    assert.notEqual(cutoffs[2], cutoffs[1]);
+    assert.notEqual(cutoffs[3], cutoffs[2]);
+    assert.ok((visited[3].fmDepth ?? 0) > (visited[0].fmDepth ?? 0) + 0.15, 'FM depth should increase toward outer chaos');
+
+    // All 12 branches from one seed produce distinct timbre/pattern evolutions
+    const branchSignatures = new Set(
+        Array.from({ length: 12 }, (_, branch) => {
+            const g = evolveBranchGenome(seed, branch, 0.75);
+            return `${g.synth}|${g.lpf}|${g.fmDepth}|${g.resonance}|${g.notes}`;
+        })
+    );
+    assert.ok(branchSignatures.size >= 10, `Expected distinct branch evolutions, got ${branchSignatures.size}`);
+
+    // Exported Strudel patterns stay valid and reflect parameter differences
+    for (const genome of visited.slice(0, 4)) {
+        const pattern = genomeToPattern(genome);
+        assert.ok(pattern.startsWith('expr:'));
+        assert.ok(!/\bNaN\b|\bundefined\b/.test(pattern));
+    }
+    assert.notEqual(genomeToPattern(visited[0]), genomeToPattern(visited[3]));
+});
+
+test('AG-2 fine control scales drag travel by 0.25x without jump and audition engine stays lazy on creation', () => {
+    const normal = stepBranchRadius({ previousRaw: 0.2, previousEffective: 0.2, nextRaw: 0.6, fine: false });
+    const fine = stepBranchRadius({ previousRaw: 0.2, previousEffective: 0.2, nextRaw: 0.6, fine: true });
+    assert.equal(normal, 0.6);
+    assert.equal(fine, 0.3);
+    assert.ok((fine - 0.2) < (normal - 0.2), 'Fine drag must change radius less than normal over equal distance');
+
+    // Switching into fine mode mid-drag preserves current effective radius with no jump
+    const midDragFine = stepBranchRadius({ previousRaw: 0.5, previousEffective: 0.5, nextRaw: 0.9, fine: true });
+    assert.equal(midDragFine, 0.6);
+
+    // Note mapping and lazy engine check
+    assert.equal(branchNoteName(3, 'bass'), 'D#2');
+    assert.equal(branchNoteName(3, 'melody'), 'D#4');
+    assert.ok(Math.abs(noteNameToHz('A4') - 440) < 0.01);
+    assert.ok(Math.abs(noteNameToHz('C2') - 65.41) < 0.05);
+
+    const engine = createGardenAuditionEngine();
+    const status = engine.getStatus();
+    assert.equal(status.audioState, 'idle');
+    assert.equal(status.listening, false);
+    assert.equal(status.unlockError, null);
+    engine.dispose();
+});
+
+test('AG-3 Genopatch analyzes a short plucked bass sample and derives 4 distinct, deterministic plucked candidates', () => {
+    const samples = synthesizePluckedBassSamples(48000, 0.72, 65.41);
+    const features = extractAudioFeaturesFromSamples(samples, 48000);
+    assert.ok(features.rms > 0.05, `Expected audible plucked sample RMS, got ${features.rms}`);
+    assert.ok((features.attackMs ?? 99) <= 15, `Expected fast plucked attack, got ${features.attackMs} ms`);
+    assert.ok((features.pluckiness ?? 0) >= 0.45, `Expected recognizable pluckiness, got ${features.pluckiness}`);
+    assert.ok((features.estimatedPitchHz ?? 0) >= 55 && (features.estimatedPitchHz ?? 0) <= 80, `Expected pitch near C2 (65.4 Hz), got ${features.estimatedPitchHz}`);
+
+    const first = generateGenopatchCandidatesFromFeatures('bass', features, 'plucked-bass-fixture.wav');
+    const second = generateGenopatchCandidatesFromFeatures('bass', features, 'plucked-bass-fixture.wav');
+    assert.equal(first.length, 4);
+    assert.deepEqual(first, second, 'Genopatch candidates should be deterministic for the same audio features');
+
+    // All 4 candidates keep a crisp plucked attack while differing in timbre (synth / cutoff / FM)
+    const cutoffs = new Set(first.map(c => genomeCutoffHz(c.genome)));
+    const synths = new Set(first.map(c => c.genome.synth));
+    assert.ok(cutoffs.size >= 3, `Expected distinct filter cutoffs across 4 candidates, got ${Array.from(cutoffs).join(', ')}`);
+    assert.ok(synths.size >= 3, `Expected distinct synth oscillators across 4 candidates, got ${Array.from(synths).join(', ')}`);
+    for (const candidate of first) {
+        assert.ok((candidate.genome.attack ?? 1) <= 0.016, `${candidate.label} must preserve plucked attack`);
+        const pattern = genomeToPattern(candidate.genome);
+        assert.ok(pattern.startsWith('expr:') && !/\bNaN\b|\bundefined\b/.test(pattern));
+    }
 });

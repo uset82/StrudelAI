@@ -32,6 +32,8 @@ type PipelineInput = {
     context?: MusicContext;
     intent?: MusicIntent;
     enableOpenRouter?: boolean;
+    /** Deterministic seed offset used by the built-in variation fallback. */
+    variationOffset?: number;
 };
 
 const NON_DRUM_TRACKS: InstrumentType[] = ['bass', 'melody', 'voice', 'fx'];
@@ -917,7 +919,10 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
 
     const context = input.context || buildMusicContext({ currentState: input.currentState, currentCode: input.currentCode });
     const intent = input.intent || routeMusicIntent(input.prompt, context);
-    const brief = buildMusicBrief(input.prompt, context, intent);
+    const baseBrief = buildMusicBrief(input.prompt, context, intent);
+    const brief: MusicBrief = input.variationOffset
+        ? { ...baseBrief, variationSeed: baseBrief.variationSeed + Math.abs(Math.trunc(input.variationOffset)) }
+        : baseBrief;
     const theory = buildTheoryPlan(brief);
     const sound = buildSoundPlan(brief, theory);
     const generated = generateTracksFromPlans(brief, theory, sound, context, intent);

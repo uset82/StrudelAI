@@ -42,9 +42,10 @@ async function main() {
     // Every provider call in this test is intercepted.
     process.env.OPENROUTER_API_KEY = 'test-key';
     process.env.OPENROUTER_MODEL = 'test-model';
-    process.env.OPENROUTER_FALLBACK_MODELS = 'test-model';
+    process.env.OPENROUTER_FALLBACK_MODELS = 'test-model-2,test-model-3';
     process.env.OPENROUTER_TIMEOUT_MS = '1500';
     let providerValue: unknown;
+    let providerStatus: number | null = null;
     let aborted = false;
     let calls = 0;
     const originalFetch = globalThis.fetch;
@@ -52,6 +53,9 @@ async function main() {
         const request = input instanceof Request ? input : new Request(input, init);
         assert.match(request.url, /^https:\/\/openrouter\.ai\/api\/v1\/responses$/);
         calls++;
+        if (providerStatus !== null) {
+            return Response.json({ error: { message: 'Rate limit exceeded', code: 429 } }, { status: providerStatus });
+        }
         if (providerValue) return providerStream(providerValue);
         return new Promise((_resolve, reject) => {
             const onAbort = () => {
@@ -88,13 +92,55 @@ async function main() {
         const noOp = await (await post({ generationMode: 'variation', preview })).json();
         assert.equal(noOp.type, 'chat');
 
+        // 429 is terminal: one built-in take, no model rotation, no retry.
+        providerValue = undefined;
+        providerStatus = 429;
+        const { setLocalPipelineOverride, buildLocalMusicAgentPipeline } = await import('./src/lib/music-agent/pipeline');
+        const { resetProviderQuotaCooldown } = await import('./src/lib/music-agent/providerFallback');
+        const { HOME_BUILTIN_NOTICE } = await import('./src/components/homeGardenContracts');
+        resetProviderQuotaCooldown();
+        let builtInGenerations = 0;
+        setLocalPipelineOverride(input => {
+            builtInGenerations++;
+            return buildLocalMusicAgentPipeline(input);
+        });
+        try {
+            const callsBeforeQuota = calls;
+            const fallback = await (await post({ generationMode: 'variation', preview })).json();
+            assert.equal(fallback.type, 'update_tracks', JSON.stringify(fallback));
+            assert.match(fallback.thought, /^Made with the built-in generator\./);
+            assert.equal(fallback.thought.slice(0, HOME_BUILTIN_NOTICE.length), HOME_BUILTIN_NOTICE, 'notice matches the WorkBuddy contract');
+            assert.equal(calls - callsBeforeQuota, 1, 'one provider request only');
+            assert.equal(builtInGenerations, 1, 'exactly one built-in generation');
+            assert.notDeepEqual(fallback.tracks, preview.tracks, 'the fallback is a usable alternate take');
+
+            const retried = await (await post({ generationMode: 'variation', preview })).json();
+            assert.equal(retried.type, 'update_tracks');
+            assert.equal(retried.thought, fallback.thought);
+            assert.deepEqual(retried.tracks, fallback.tracks, 'a retried refinement gets the cached built-in take');
+            assert.equal(calls - callsBeforeQuota, 1, 'retries must not call the provider again');
+            assert.equal(builtInGenerations, 1, 'retries must not generate again');
+
+            // A different server path for the same prompt (the regular provider
+            // path) must also respect the quota cooldown.
+            const sameRequest = await (await post({ currentState: null })).json();
+            assert.equal(sameRequest.type, 'update_tracks');
+            assert.match(sameRequest.thought, /^Made with the built-in generator\./);
+            assert.equal(calls - callsBeforeQuota, 1, 'no external call after the quota for the same prompt');
+        } finally {
+            setLocalPipelineOverride(null);
+            providerStatus = null;
+            resetProviderQuotaCooldown();
+        }
+
         providerValue = undefined;
         const started = performance.now();
         // Keep the process alive so Node can exercise the SDK's unref'd timeout.
         const keepAlive = setInterval(() => undefined, 1_000);
         try {
             const timeout = await (await post({ generationMode: 'variation', preview })).json();
-            assert.equal(timeout.type, 'chat');
+            assert.equal(timeout.type, 'update_tracks');
+            assert.match(timeout.thought, /^Made with the built-in generator\./);
             assert.ok(aborted, 'provider transport should be aborted at the deadline');
             assert.ok(performance.now() - started < 5_000);
         } finally {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
@@ -97,12 +98,16 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const idle = { contexts:0, resumes:0, bufferStarts:0, mediaPlay:0, mic:0, workers:0, neuralWorkers:0 };
     const intro = 'document.querySelector(\'[data-testid="studio-presentation"]\')';
     const readyAt = async (url, condition, description) => {
+        // Page.navigate changes only the fragment when returning to the same path.
+        // A second visit must hydrate a new document and reset the cold-audio counters.
+        await send('Page.navigate', { url:'about:blank' });
         await send('Page.navigate', { url });
         await waitFor(() => evaluate(`location.href === ${JSON.stringify(url)} && (${condition})`), description, 60000);
     };
-    const checkFirstVisit = async () => {
+    const checkHome = async () => {
         const root = new URL('/', app).href;
-        const firstPattern = 'document.querySelector(\'textarea[aria-label="First pattern"]\')';
+        const requestField = `${intro}?.querySelector('#home-music-request')`;
+        const homeReady = `Boolean(${requestField}?.getClientRects().length)`;
         const action = name => `[...document.querySelectorAll('button')].find(el => {
             if (!el.getClientRects().length) return false;
             const copy = el.cloneNode(true);
@@ -112,14 +117,58 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         const active = view => `(${selected}) === ${JSON.stringify(labels[view])} && !${intro}`;
         const write = async (locator, source) => {
             await evaluate(`(${locator}).focus(); (${locator}).select()`);
+            if (locator === editor) {
+                // Manual typing in the full editor legitimately schedules a completion.
+                // Stub only this exact fixture so the cold-navigation provider guard still
+                // observes every unsolicited request.
+                await evaluate(`(() => {
+                    const fetch = window.fetch.bind(window);
+                    window.fetch = async (input, init) => {
+                        const url = new URL(input instanceof Request ? input.url : input, location.href);
+                        if (url.pathname === '/api/complete' && init?.body && JSON.parse(init.body).code === ${JSON.stringify(source)})
+                            return Response.json({completion:''});
+                        return fetch(input, init);
+                    };
+                })()`);
+            }
             await send('Input.insertText', { text: source });
-            await waitFor(() => evaluate(`(${locator}).value === ${JSON.stringify(source)}`), 'editable source received keyboard input');
+            await waitFor(() => evaluate(`(${locator}).value === ${JSON.stringify(source)}`), 'field preserves keyboard input');
         };
-        const navigate = view => click(`${buttons}.find(el => el.textContent.trim() === ${JSON.stringify(labels[view])})`);
-        // Preserve intentional indentation, blank lines, and the final newline when switching and restoring drafts.
-        const workspace = 'note("e2*4")\n    .s("triangle")\n\n    .gain(0.12)\n';
-        const demo = 'note("a3*4").s("sine").gain(0.15)';
-        const edit = 'note("c4 e4 g4")\n  .s("sine").gain(0.16)\n';
+        const workspace = '// Workspace take  \nnote("e2*4")\n    .s("triangle")\n\n    .gain(0.12)\n';
+        const incoming = '// Incoming take  \nnote("a3*4")\n\n    .s("sine").gain(0.15)  \n';
+        const edit = '// Edited take  \nnote("c4 e4 g4")\n\n  .s("sine").gain(0.16)\n';
+        const readDraft = async (label, value) => {
+            await click(action(label));
+            await waitFor(() => evaluate(`(${editor}).value === ${JSON.stringify(value)}`), label + ' preserves exact source');
+        };
+        const evidenceDir = process.env.STRUDEL_QA_EVIDENCE_DIR;
+        const capture = async name => {
+            if (!evidenceDir) return;
+            await mkdir(evidenceDir, { recursive:true });
+            const { data } = await send('Page.captureScreenshot', { format:'png' });
+            await writeFile(join(evidenceDir, name + '.png'), Buffer.from(data,'base64'));
+        };
+        // The parent harness blocks every external model route. Simulate only the server's
+        // public responses here so this check exercises the real submit, playback and handoff.
+        const answer = async (prompt, reply) => {
+            await evaluate(`(() => {
+                const fetch = window.fetch.bind(window);
+                window.qaHomeRequests = [];
+                window.fetch = async (input, init) => {
+                    const url = new URL(input instanceof Request ? input.url : input, location.href);
+                    if (url.pathname !== '/api/agent') return fetch(input, init);
+                    const body = init?.body ? JSON.parse(init.body) : await input.clone().json();
+                    window.qaHomeRequests.push(body.prompt);
+                    return Response.json(${JSON.stringify(reply)});
+                };
+            })()`);
+            await write(requestField, prompt);
+            await click(action('Send'));
+            await waitFor(() => evaluate(`Boolean((${action('See code')}) && !(${action('See code')}).disabled)`),
+                'generated music has an enabled See code action');
+            assert.deepEqual(await evaluate('window.qaHomeRequests'), [prompt], 'one user submission sends one request');
+            assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'typing and generating leave audio idle');
+        };
         await viewport(1440, 900);
         for (const param of ['room', 'roomId']) {
             // Each deep-link case and the bare-root case must represent an actual first visit.
@@ -130,47 +179,106 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             assert.deepEqual(await evaluate('window.qaViewActivity'), idle);
         }
         await send('Storage.clearDataForOrigin', { origin: app.origin, storageTypes: 'local_storage' });
-        await readyAt(root, `Boolean(${intro} && ${firstPattern}?.value.trim())`, 'first bare visit presents an editable pattern');
-        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'the introduction opens silently');
+        await readyAt(root, homeReady, 'first bare visit opens the music request field');
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'Home opens silently');
+        await capture('home-desktop-empty');
         await click(action('Open Studio'));
         await waitFor(() => evaluate(active('arrange')), 'Open Studio opens the Playlist');
-        await navigate('code');
+        await evaluate('history.back()');
+        await waitFor(() => evaluate(homeReady), 'Back from Arrangement returns Home');
+        await evaluate('history.forward()');
+        await waitFor(() => evaluate(active('arrange')), 'Forward reopens Arrangement');
+        const firstClip = 'document.querySelector("[data-clip-id]:not(.is-muted)")';
+        const manualClip = await evaluate(firstClip + '.dataset.clipId');
+        await click(firstClip + '.querySelector(".playlist-clip-options")');
+        await click(action('Mute clip'));
+        const manualEdit = `document.querySelector('[data-clip-id="${manualClip}"]')?.classList.contains('is-muted')`;
+        await waitFor(() => evaluate(manualEdit), 'user muted a Playlist clip');
+        await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
         await expectCodeEditor();
         await write(editor, workspace);
-        await navigate('hub');
-        await click(action('About StrudelAI'));
-        await waitFor(() => evaluate(`Boolean(${intro} && ${firstPattern})`), 'Hub can reopen the presentation');
-        await write(firstPattern, demo);
-        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'editing a demo leaves Web Audio idle');
-        await click(action('Play pattern'));
-        await waitFor(() => evaluate('window.qaViewActivity.contexts > 0 && window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > 0'),
-            'an explicit Play gesture starts demo audio', 30000).catch(async error => {
-            const state = await evaluate(`({ activity:window.qaViewActivity, tones:window.qaStudioToneStarts,
-                status:document.querySelector('.wb-demo-controls')?.textContent, error:document.querySelector('.wb-demo [role=alert]')?.textContent })`);
-            throw new Error(error.message + ' ' + JSON.stringify(state), { cause:error });
-        });
-        await write(firstPattern, edit);
-        await click(action('Run changes'));
-        await click(action('Stop pattern'));
-        await click(action('Open in Code'));
-        await waitFor(() => evaluate(active('code')), 'demo opens in the Code workspace');
-        const readDrafts = async () => {
-            for (const [label, source] of [['Workspace draft', workspace], ['Demo draft', edit]]) {
-                await click(action(label));
-                await waitFor(() => evaluate(`(${editor}).value === ${JSON.stringify(source)}`), label + ' preserves the musician’s exact source');
-            }
-        };
-        await readDrafts();
-        await readyAt(root, active('arrange'), 'return visit opens Arrangement');
-        await navigate('code');
-        await readDrafts();
-        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'reopening saved drafts never starts audio');
+        await click(action('Home'));
+        await waitFor(() => evaluate(homeReady), 'visible Home action reopens the chat');
+        await answer('Write a quiet arpeggio for my track', {type:'code', thought:'A quiet arpeggio.', code:incoming});
+        assert.equal(await evaluate(`${intro}.querySelector('[aria-label="Music result"] pre')?.textContent`), incoming,
+            'music result exposes exact generated source');
+        await capture('home-desktop-result');
+        await click(action('See code'));
+        await waitFor(() => evaluate(`(${active('code')}) && location.hash === '#studio=code' && ${editor}?.value === ${JSON.stringify(incoming)}`),
+            'See code opens the exact incoming source in the full editor');
+        await readDraft('Workspace draft', workspace);
+        await readDraft('Incoming draft', incoming);
+        await click(`${buttons}.find(el => el.textContent.trim() === 'Arrange')`);
+        await waitFor(() => evaluate(`(${active('arrange')}) && ${manualEdit}`), 'manual clip edit survived Home generation and See code');
+        await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
+        await waitFor(() => evaluate(`${editor}?.value === ${JSON.stringify(incoming)}`), 'Code retained its selected incoming draft');
+        await write(editor, edit);
+        await capture('code-two-drafts');
+        await click(action('Run mix'));
+        await waitFor(() => evaluate('window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > 0'), 'running an edited mix produces audio', 30000);
+
+        await readyAt(root, homeReady, 'returning directly to the bare site reopens Home');
+        await viewport(390,844,true);
+        await waitFor(() => evaluate('innerWidth === 390 && innerHeight === 844'), 'phone Home viewport');
+        await capture('home-phone-empty');
+        const prompt = 'Make a quiet 96 BPM boom-bap beat';
+        await answer(prompt, {type:'update_tracks', thought:'Made with the built-in generator.', bpm:96, variationAvailable:false,
+            tracks:{drums:'s("bd sd").gain(0.2)', bass:'note("c2").s("sine").gain(0.2)', melody:'', voice:'', fx:''}});
+        await waitFor(() => evaluate(`${intro}.querySelector('[aria-label="Music result"]')?.innerText.includes("Made with the built-in generator.")`),
+            'fallback notice beside the playable result');
+        assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Home fits phone width');
+        await capture('home-phone-local-result');
+        await click(action('Play'));
+        await waitFor(() => evaluate('window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > 0'), 'Play starts Home result audio', 30000);
+        await click(action('Stop'));
+        await waitFor(() => evaluate(`(${action('Stop')})?.disabled || (${action('Play')})?.getAttribute('aria-pressed') === 'false'`), 'Home playback stops');
+        assert.deepEqual(await evaluate('window.qaHomeRequests'), [prompt], 'playback never requests another model generation');
+        await readyAt(root + '#studio=code', active('code'), 'explicit Code link reopens the drafts');
+        await readDraft('Workspace draft', workspace);
+        await readDraft('Incoming draft', edit);
+        const priorLoad = await evaluate('performance.timeOrigin');
+        await send('Page.reload');
+        await waitFor(() => evaluate(`performance.timeOrigin !== ${priorLoad} && (${active('code')}) && ${editor}?.value === ${JSON.stringify(edit)}`),
+            'refresh restores the chosen Code draft');
+        await readDraft('Workspace draft', workspace);
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'restoring both drafts never starts audio');
         await readyAt(root + '?room=qa-other-drafts#studio=code', active('code'), 'a different room opens in Code');
         await expectCodeEditor();
         assert.ok(await evaluate(`![${JSON.stringify(workspace)}, ${JSON.stringify(edit)}].includes((${editor}).value)`),
             'private drafts do not enter a different room');
+        assert.equal(await evaluate(`Boolean((${action('Incoming draft')}))`), false, 'other room has no incoming draft tab');
         assert.deepEqual(await evaluate('window.qaViewActivity'), idle);
-        console.log('Chromium presentation: cold room links, first visit, editable demo playback, two persistent drafts and silent return.');
+        await viewport(1440,900);
+        const rackRoom = new URL(root);
+        rackRoom.searchParams.set('room','qa-home-apply-' + process.pid);
+        rackRoom.hash = '#studio=arrange';
+        await readyAt(rackRoom.href, active('arrange'), 'new room opens its own Playlist');
+        const initialClips = await evaluate(`[...document.querySelectorAll('[data-clip-id]')].map(el => el.dataset.clipId)`);
+        await click(action('Add track'));
+        await click(`[...document.querySelectorAll('[aria-label="Track type"] button')].find(el => el.textContent.trim() === 'Synth')`);
+        await click(action('Add clip'));
+        const manualId = await waitFor(() => evaluate(`[...document.querySelectorAll('[data-clip-id]')].map(el=>el.dataset.clipId).find(id=>!${JSON.stringify(initialClips)}.includes(id))`), 'manual Playlist clip added');
+        await click(action('Home'));
+        await waitFor(() => evaluate(`(${homeReady}) && location.hash === '#home' && location.search === ${JSON.stringify(rackRoom.search)}`), 'Home retains room identity');
+        await answer('Make a round bass and kick at 96 BPM', {type:'update_tracks', bpm:96, thought:'Round bass and a kick.',
+            tracks:{drums:'s("bd*4").gain(0.2)', bass:'note("c2 f2").s("sine").gain(0.25)', melody:'', voice:'', fx:''}});
+        const resultSource = await evaluate(`${intro}.querySelector('[aria-label="Music result"] pre').textContent`);
+        await click(action('See code'));
+        await waitFor(() => evaluate(`(${active('code')}) && ${editor}?.value === ${JSON.stringify(resultSource)}`), 'the generated tracks open exactly in Code');
+        await click(action('Review tracks in rack'));
+        await waitFor(() => evaluate(`(${codeTool('Channel rack')})?.getAttribute('aria-pressed') === 'true' && Boolean((${action('Apply all tracks')}))`),
+            'generated source becomes a rack draft for review');
+        await capture('code-generated-rack-review');
+        await click(action('Apply all tracks'));
+        await waitFor(() => evaluate(`!(${action('Apply all tracks')})`), 'applying consumes the rack draft');
+        await click(`${buttons}.find(el => el.textContent.trim() === 'Arrange')`);
+        const manualRemains = `Boolean(document.querySelector('[data-clip-id="${manualId}"]'))`;
+        await waitFor(() => evaluate(`(${active('arrange')}) && ${manualRemains}`), 'manual clip still present after generation, review and application');
+        assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'preparing, reviewing and applying tracks stays silent');
+        await click(action('Sync session to Playlist'));
+        await waitFor(() => evaluate(`!${manualRemains} && Boolean(document.querySelector('[data-lane-row="lane-bass"] [data-clip-id]'))`), 'only explicit sync replaces manual clip with live tracks');
+        await capture('arrange-explicit-sync');
+        console.log('Chromium Home: fresh/return/history, silent generation, explicit playback, exact source and persistent room drafts, phone fallback UI, rack review/apply and explicit Playlist sync passed with fixture agent responses.');
     };
     const assertEditorOwnsKeys = async locator => {
         const swallowed = await evaluate(`(() => {
@@ -183,6 +291,8 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         })()`);
         assert.deepEqual(swallowed, [], 'The shell must leave DAW shortcuts to the focused editor');
     };
+    await checkHome();
+    await viewport(1440,900);
     for (const entry of [...Object.keys(labels), '/dj']) {
         const url = new URL(app.href);
         url.searchParams.set('cold-entry', entry);
@@ -347,7 +457,16 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     assert.equal(await mode(), codeMode, 'Typing L in the prompt must preserve transport mode.');
     // The draft belongs to the musician and follows the composer between the strip and chat.
     const clearChat = async () => {
-        await click(chat);
+        try {
+            await click(chat);
+        } catch (error) {
+            const field = await evaluate(`(() => {
+                const el = ${chat}, r = el?.getBoundingClientRect();
+                return r && { rect:r.toJSON(), hit:document.elementFromPoint(r.x+r.width/2, r.y+r.height/2)?.outerHTML.slice(0,120),
+                    parent:el.parentElement?.className, disabled:el.disabled };
+            })()`);
+            throw new Error('Chat composer is unreachable after closing the phone drawer: ' + JSON.stringify(field), {cause:error});
+        }
         await evaluate(chat + '.select()');
         await key('Backspace','Backspace',8);
     };
@@ -425,7 +544,6 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     await click(rain);
     await waitFor(() => evaluate('window.qaViewActivity.bufferStarts > 0'), 'owner gesture starts real-time Voice ambience');
     await click(rain);
-    await checkFirstVisit();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

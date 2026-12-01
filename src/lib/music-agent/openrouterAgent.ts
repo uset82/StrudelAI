@@ -24,6 +24,16 @@ import {
     toAgentUpdateResponse,
 } from './pipeline';
 import {
+    cacheBuiltInFallback,
+    cachedBuiltInFallback,
+    markProviderQuota,
+    providerFailureKind,
+    providerQuotaCoolingDown,
+    providerRequestKey,
+    withBuiltInGeneratorNotice,
+    type ProviderFailureKind,
+} from './providerFallback';
+import {
     extractCodeFromMarkdown,
     sanitizeGeneratedCode,
     cleanStrudelCode,
@@ -34,6 +44,7 @@ type MusicAgentResponseSource = MusicAgentPipelineResult['source'] | 'openrouter
 
 type MusicAgentDebugMetadata = {
     source: MusicAgentResponseSource;
+    providerFailure?: ProviderFailureKind | null;
     genre: string;
     requestedScope: string;
     targetTracks: string[];
@@ -197,11 +208,13 @@ function withDebugMetadata(
     response: AgentUpdateResponse,
     local: MusicAgentPipelineResult,
     source: MusicAgentResponseSource,
+    providerFailure: ProviderFailureKind | null = null,
 ): AgentUpdateResponseWithDebug {
     return {
         ...response,
         debug: {
             source,
+            providerFailure,
             genre: local.brief.genre,
             requestedScope: local.brief.requestedScope,
             targetTracks: local.brief.targetTracks,
@@ -226,9 +239,22 @@ export async function refineWithOpenRouterAgent(params: {
     local: MusicAgentPipelineResult;
     preview?: { bpm: number; tracks: TrackMap };
     signal?: AbortSignal;
+    /** Called once per failed provider attempt; quota is terminal for the request. */
+    onProviderFailure?: (kind: ProviderFailureKind) => void;
 }): Promise<AgentUpdateResponse | null> {
-    if (!OPENROUTER_API_KEY) return null;
+    if (!OPENROUTER_API_KEY) {
+        params.onProviderFailure?.('unavailable');
+        return null;
+    }
     if (params.intent.kind === 'tempo_change' || params.intent.kind === 'track_only') return null;
+    const requestKey = providerRequestKey(params.prompt, params.preview);
+    const promptKey = providerRequestKey(params.prompt);
+    if (providerQuotaCoolingDown(requestKey) || providerQuotaCoolingDown(promptKey)) {
+        // A previous request already hit the provider quota. Do not send the
+        // same musical request again, including client-triggered refinement.
+        params.onProviderFailure?.('quota');
+        return null;
+    }
     const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, OPENROUTER_TIMEOUT_MS)));
     const signal = params.signal ? AbortSignal.any([params.signal, deadline]) : deadline;
 
@@ -256,7 +282,10 @@ export async function refineWithOpenRouterAgent(params: {
 
     let lastError: unknown;
     for (const model of getOpenRouterModelCandidates()) {
-        if (signal.aborted) return null;
+        if (signal.aborted) {
+            if (!params.signal?.aborted) params.onProviderFailure?.('timeout');
+            return null;
+        }
         try {
             const result = callModel(agentClient, {
                 model,
@@ -268,7 +297,10 @@ export async function refineWithOpenRouterAgent(params: {
                 allowFinalResponse: 'Return the final validated JSON response now.',
             }, { signal, retries: { strategy: 'none' } });
             const text = await result.getText();
-            if (signal.aborted) return null;
+            if (signal.aborted) {
+                if (!params.signal?.aborted) params.onProviderFailure?.('timeout');
+                return null;
+            }
             let parsed: z.infer<typeof AgentResponseSchema> | null = null;
             let tracks: TrackMap | null = null;
             let bpm = params.intent.nextBpm || params.context.currentBpm || 120;
@@ -325,6 +357,9 @@ export async function refineWithOpenRouterAgent(params: {
 
             if (!tracks) {
                 console.warn('[MusicAgent] No JSON or raw code tracks could be parsed from model response.');
+                if (/^(1|true|yes)$/i.test(process.env.MUSIC_AGENT_DEBUG || '')) {
+                    console.warn('[MusicAgent] Unparsed provider text:', text.slice(0, 500));
+                }
                 continue;
             }
 
@@ -372,13 +407,31 @@ export async function refineWithOpenRouterAgent(params: {
                 bpm: params.preview?.bpm ?? bpm,
                 tracks,
             }, params.intent);
-            if (signal.aborted) return null;
+            if (signal.aborted) {
+                if (!params.signal?.aborted) params.onProviderFailure?.('timeout');
+                return null;
+            }
             if (params.preview && !isGenuineVariation(params.preview.tracks, refined.tracks)) continue;
             if (!preservesStudioInstruments(candidate.tracks, refined.tracks)
                 || !validateGeneratedTracks(refined.tracks, params.prompt, params.currentCode, params.intent).valid) continue;
             return refined;
         } catch (err) {
-            if (signal.aborted) return null;
+            if (params.signal?.aborted) return null;
+            if (signal.aborted) {
+                params.onProviderFailure?.('timeout');
+                return null;
+            }
+            const failure = providerFailureKind(err);
+            if (failure) params.onProviderFailure?.(failure);
+            if (failure === 'quota') {
+                // A quota response is terminal for this musical request: do not
+                // rotate to another model, retry, or launch later refinement.
+                markProviderQuota(requestKey);
+                markProviderQuota(promptKey);
+                console.warn(`[MusicAgent] Provider quota reached for model "${model}"; using the built-in fallback once.`);
+                return null;
+            }
+            if (failure === 'timeout') return null;
             lastError = err;
             console.warn(`[MusicAgent] OpenRouter agent failed (${model}).`);
         }
@@ -414,12 +467,30 @@ export async function runMusicAgentVariation(params: {
 }): Promise<AgentUpdateResponse | null> {
     if (!OPENROUTER_API_KEY || params.signal?.aborted || params.intent.kind !== 'create_full_style') return null;
     if (!validateGeneratedTracks(params.preview.tracks, params.prompt, params.currentCode ?? undefined, params.intent).valid) return null;
-    const local = buildLocalMusicAgentPipeline({ ...params, enableOpenRouter: false });
-    return refineWithOpenRouterAgent({
+
+    const requestKey = providerRequestKey(params.prompt, params.preview);
+    const cached = cachedBuiltInFallback<AgentUpdateResponse>(requestKey);
+    if (cached) return cached;
+
+    // Build exactly one deterministic alternate take up front. If the provider
+    // fails (quota, timeout or transport), this is the result returned to the
+    // musician; no second local generation and no further provider request.
+    const local = buildLocalMusicAgentPipeline({ ...params, enableOpenRouter: false, variationOffset: 7 });
+    let failure: ProviderFailureKind | null = null;
+    const refined = await refineWithOpenRouterAgent({
         ...params,
         currentCode: params.currentCode || undefined,
         local,
+        onProviderFailure: kind => { failure = kind === 'quota' || failure === null ? kind : failure; },
     });
+    if (refined) return refined;
+    if (!failure) return null;
+    if (!local.validation.valid) return null;
+    const fallback = toAgentUpdateResponse(local);
+    const response = { ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) };
+    if (failure === 'quota') cacheBuiltInFallback(requestKey, response);
+    console.warn(`[MusicAgent] Provider ${failure}; returning one built-in variation with the fallback notice.`);
+    return response;
 }
 
 export async function runMusicAgentPipeline(params: {
@@ -447,6 +518,8 @@ export async function runMusicAgentPipeline(params: {
 
     let finalResponse: AgentUpdateResponse;
     let finalSource: MusicAgentResponseSource = local.source;
+    let usedBuiltInFallback = false;
+    let providerFailure: ProviderFailureKind | null = null;
 
     if (params.enableOpenRouter === false) {
         finalResponse = applyIntentClears(localResponse, intent);
@@ -458,6 +531,7 @@ export async function runMusicAgentPipeline(params: {
             intent,
             local,
             signal: params.signal,
+            onProviderFailure: kind => { providerFailure = kind === 'quota' || providerFailure === null ? kind : providerFailure; },
         });
 
         if (refined) {
@@ -465,6 +539,10 @@ export async function runMusicAgentPipeline(params: {
             finalSource = 'openrouter_agent';
         } else {
             finalResponse = applyIntentClears(localResponse, intent);
+            // The requested provider path did not produce a usable take. The
+            // response is built-in, so it must carry the notice even when the
+            // failure was invalid JSON rather than a transport error.
+            usedBuiltInFallback = true;
         }
     }
 
@@ -502,7 +580,12 @@ export async function runMusicAgentPipeline(params: {
         console.warn('[MusicAgent] Final response rejected by legacy validation; returning local pipeline output:', finalValidation.issues);
         finalResponse = applyIntentClears(localResponse, intent);
         finalSource = local.source;
+        usedBuiltInFallback = true;
     }
 
-    return params.includeDebug ? withDebugMetadata(finalResponse, local, finalSource) : finalResponse;
+    if (usedBuiltInFallback) {
+        finalResponse = { ...finalResponse, thought: withBuiltInGeneratorNotice(finalResponse.thought) };
+    }
+
+    return params.includeDebug ? withDebugMetadata(finalResponse, local, finalSource, providerFailure) : finalResponse;
 }

@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useSonicSocket } from '@/hooks/useSonicSocket';
+import { useSonicSocket, type HomeMusicResult } from '@/hooks/useSonicSocket';
+import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
+import { editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
@@ -18,7 +20,7 @@ import { readStudioMixerLevels } from '@/lib/audio/studioMeter';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, parseDjLocalAction, type DjLocalActions } from '@/lib/studio/djChat';
 import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
-import { STUDIO_VIEWS, studioViewFragment, studioViewMode, studioViewSchema, viewForMode, viewFromFragment, type ViewMode } from '@/lib/studio/viewLink';
+import { STUDIO_VIEWS, isStudioHome, studioHomeUrl, studioViewFragment, studioViewMode, studioViewSchema, viewForMode, viewFromFragment, type ViewMode } from '@/lib/studio/viewLink';
 import { describeDjDownloadCatalog, isDjDownloadCatalogRequest } from '@/lib/dj/downloadCatalog';
 import { SynplantGarden } from './SynplantGarden';
 import { GardenPatchPanel } from './GardenPatchPanel';
@@ -134,65 +136,64 @@ function writeLocal(key: string, value: string | null) {
     catch { /* Drafts are still held in memory when browser storage is unavailable. */ }
 }
 
-function StudioPresentation({ initialSource, onEnter, unlock }: {
-    initialSource: string; onEnter: (source?: string) => void; unlock: () => Promise<boolean>;
-}) {
-    const [source, setSource] = useState(initialSource);
-    const [status, setStatus] = useState<'idle' | 'starting' | 'playing'>('idle');
-    const [error, setError] = useState('');
+type HomeTake = HomeMusicResult & { id: string; prompt: string; label: string };
+
+function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, ...panel }: {
+    result?: HomeTake;
+    results: HomeTake[];
+    onSelect: (index: number) => void;
+    onOpenStudio: () => void;
+    unlock: () => Promise<boolean>;
+} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSubmitRequest' | 'onSeeCode' | 'onRetry' | 'error' | 'busy'>) {
+    const [audition, setAudition] = useState<HomeTake | null>(null);
+    const [audioError, setAudioError] = useState('');
     const generation = useRef(0);
     const hasLayer = useRef(false);
     const release = useCallback(() => {
         generation.current++;
-        if (!hasLayer.current) return;
-        hasLayer.current = false;
-        void updateAudioLayer('presentation', 'silence').catch(() => {});
+        if (hasLayer.current) {
+            hasLayer.current = false;
+            void updateAudioLayer('presentation', 'silence').catch(() => {});
+        }
     }, []);
-    useEffect(() => release, [release]);
+    useEffect(() => release, [result, release]);
     const play = async () => {
+        if (!result) return;
         const id = ++generation.current;
-        setStatus('starting');
-        setError('');
+        setAudition(result);
+        setAudioError('');
         try {
-            if (!await unlock()) throw new Error('Audio could not start. Check your output device and press Play again.');
+            if (!await unlock()) throw new Error('Check your audio output and press Play again.');
             if (id !== generation.current) return;
+            await result.prepareAudio?.();
+            if (id !== generation.current) return;
+            setTempoBpm(result.bpm);
             hasLayer.current = true;
-            await updateAudioLayer('presentation', source);
-            if (id === generation.current) setStatus('playing');
+            await updateAudioLayer('presentation', result.source);
         } catch (problem) {
             if (id !== generation.current) return;
             release();
-            setStatus('idle');
-            setError(problem instanceof Error ? problem.message : 'Check the pattern and try again.');
+            setAudition(null);
+            setAudioError(problem instanceof Error ? problem.message : 'Check your audio output and press Play again.');
         }
     };
-    return <main className="wb-intro" data-testid="studio-presentation">
+    return <main className="wb-home" data-testid="studio-presentation">
         <link rel="icon" href={GROOVE_ICON}/>
-        <header><span className="wb-intro-brand"><GrooveMark size={29}/> StrudelAI</span>
-            <button type="button" onClick={() => onEnter()}>Open Studio <span aria-hidden="true">↗</span></button></header>
-        <div className="wb-intro-stage">
-            <div className="wb-intro-copy">
-                <h1>Strudel<span>AI</span></h1>
-                <p>Make music with code.</p>
-                <section className="wb-demo" aria-label="Pattern workspace">
-                    <label htmlFor="first-pattern"><Code size={16}/> First pattern</label>
-                    <textarea id="first-pattern" aria-label="First pattern" aria-describedby="first-pattern-tip" value={source} onChange={e => setSource(e.target.value)}
-                        autoCapitalize="off" autoCorrect="off" spellCheck={false} onKeyDown={e => {
-                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && source.trim()) { e.preventDefault(); void play(); }
-                        }}/>
-                    <small id="first-pattern-tip">Try <code>bd*4</code> for four kicks, then run the pattern.</small>
-                    <div className="wb-demo-controls">
-                        <button className="wb-demo-play" type="button" disabled={status === 'starting' || !source.trim()}
-                            aria-label={status === 'playing' ? 'Run changes' : 'Play pattern'} onClick={() => void play()}>
-                            <Play size={15} fill="currentColor"/>{status === 'playing' ? 'Run changes' : status === 'starting' ? 'Starting…' : 'Play pattern'}
-                        </button>
-                        <button type="button" aria-label="Stop pattern" disabled={status === 'idle'} onClick={() => { release(); setStatus('idle'); }}><Square size={13}/> Stop</button>
-                        <button type="button" className="wb-demo-code" onClick={() => onEnter(source)}>Open in Code <span aria-hidden="true">↗</span></button>
-                    </div>
-                    {error && <p role="alert">{error}</p>}
-                </section>
-            </div>
-            <div className="wb-record-sleeve" aria-hidden="true"><div className="wb-record" data-playing={status === 'playing'}>
+        <div className="wb-home-session">
+            <nav aria-label="Studio navigation">
+                {results.length > 1 && <label>Take <select value={result ? results.indexOf(result) : 0} onChange={e => {
+                    setAudioError(''); setAudition(null); onSelect(Number(e.target.value));
+                }}>{results.map((take, i) => <option key={take.id} value={i}>{i + 1}. {take.prompt}</option>)}</select></label>}
+                <button type="button" onClick={onOpenStudio}>Open Studio <span aria-hidden="true">↗</span></button>
+            </nav>
+            {audioError && <p role="alert">{audioError}</p>}
+            <HomeRequestPanel {...panel} result={result && {
+                id: result.id, label: result.label, source: result.source, bpm: result.bpm, notice: result.notice,
+            }} playing={!!result && audition === result}
+                onPlay={() => void play()} onStop={() => { release(); setAudition(null); }}/>
+        </div>
+        <div className="wb-home-art" aria-hidden="true">
+            <div className="wb-record-sleeve"><div className="wb-record" data-playing={!!result && audition === result}>
                 <div className="wb-record-label"><GrooveMark size={76}/><i/></div>
             </div></div>
         </div>
@@ -267,23 +268,27 @@ function TempoField({ value, playlist, onCommit }: { value: number; playlist: bo
 }
 
 export default function SonicInterface() {
-    const [presentation, setPresentation] = useState(() => {
-        const url = new URL(location.href);
-        return url.pathname === '/' && !url.hash && !url.searchParams.has('room') && !url.searchParams.has('roomId') && !readLocal('strudelai:visited');
-    });
+    const [presentation, setPresentation] = useState(() => isStudioHome(new URL(location.href)));
+    const stopOnHome = useRef<() => void>(() => {});
     const [draftKey] = useState(() => {
         const params = new URLSearchParams(location.search);
         const room = (params.get('room') || params.get('roomId') || readLocal('sonic_room') || 'default').trim();
         return 'strudelai:source:v1:' + encodeURIComponent(room || 'default') + ':';
     });
-    const [drafts, setDrafts] = useState(() => ({ workspace: readLocal(draftKey + 'workspace'), demo: readLocal(draftKey + 'demo') }));
-    const [activeDraft, setActiveDraft] = useState<'workspace' | 'demo'>(() => readLocal(draftKey + 'active') === 'demo' && drafts.demo !== null ? 'demo' : 'workspace');
-    const editorDraft = drafts[activeDraft];
-    const setEditorDraft = (source: string | null) => {
-        setDrafts(prev => ({ ...prev, [activeDraft]: source }));
-        writeLocal(draftKey + activeDraft, source);
+    const [drafts, setDrafts] = useState(() => readRoomDrafts(draftKey, readLocal));
+    const selectedDraft = drafts.items.find(d => d.id === drafts.active);
+    const editorDraft = selectedDraft?.source ?? null;
+    const draftTempo = selectedDraft?.bpm;
+    const saveDrafts = (next: typeof drafts) => {
+        setDrafts(next);
+        writeLocal(draftKey + 'drafts', JSON.stringify(next));
     };
-    useEffect(() => { writeLocal('strudelai:visited', '1'); }, []);
+    const setEditorDraft = (source: string) => saveDrafts(editRoomDraft(drafts, source));
+    const [homeTakes, setHomeTakes] = useState<HomeTake[]>([]);
+    const [selectedTake, setSelectedTake] = useState(0);
+    const [homeError, setHomeError] = useState('');
+    const pendingHome = useRef(false);
+    const lastHomeRequest = useRef('');
     const [viewMode, displayView] = useState<ViewMode>(() => studioViewMode(viewFromFragment(window.location.hash) ?? 'arrange'));
     const [codeTab, setCodeTab] = useState<CodeTab>('source');
     const [sourceRevision, setSourceRevision] = useState(0);
@@ -426,6 +431,8 @@ export default function SonicInterface() {
         mixer,
         isConnected,
         messages,
+        sendHomeRequest,
+        reviewHomeTracks,
         sendCommand: sendMusicCommand,
         logLocalExchange,
         stageGardenPatch,
@@ -480,6 +487,7 @@ export default function SonicInterface() {
     const inputRef = useRef<HTMLInputElement | null>(null);
 
     const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'source') => {
+        setPresentation(false);
         if (mode === 'simple') setCodeTab(tab);
         const fragment = studioViewFragment(viewForMode(mode));
         if (window.location.hash !== fragment) window.location.hash = fragment;
@@ -488,6 +496,12 @@ export default function SonicInterface() {
     }, []);
     useEffect(() => {
         const followLink = () => {
+            if (isStudioHome(new URL(location.href))) {
+                stopOnHome.current();
+                setPresentation(true);
+                setDrawer(null);
+                return;
+            }
             const hash = window.location.hash;
             const view = hash === '' ? 'arrange' : viewFromFragment(hash);
             if (view) {
@@ -498,7 +512,11 @@ export default function SonicInterface() {
             }
         };
         window.addEventListener('hashchange', followLink);
-        return () => window.removeEventListener('hashchange', followLink);
+        window.addEventListener('popstate', followLink);
+        return () => {
+            window.removeEventListener('hashchange', followLink);
+            window.removeEventListener('popstate', followLink);
+        };
     }, []);
     const stageMixer = mixer.stage;
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
@@ -737,6 +755,7 @@ export default function SonicInterface() {
             const unlocked = isTransportAudioUnlocked() || await startSession();
             if (ticket !== editorRequest.current) return;
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
+            if (typeof draftTempo === 'number' && draftTempo >= 40 && draftTempo <= 240) setTempoBpm(draftTempo);
             editorLayer.current = true;
             await updateAudioLayer('code-editor', source);
             if (ticket === editorRequest.current) setEditorPlayback('playing');
@@ -746,7 +765,7 @@ export default function SonicInterface() {
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
         }
-    }, [discardVariation, isTransportAudioUnlocked, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [discardVariation, draftTempo, isTransportAudioUnlocked, setLocalTransport, startSession, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -906,11 +925,12 @@ export default function SonicInterface() {
     const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
     const incomingSource = currentCode.trim() && currentCode !== '// Audio Paused' && currentCode !== 'silence' ? currentCode : null;
     const editorSource = editorDraft ?? incomingSource ?? sessionSource ?? STARTER_SOURCE;
-    const switchDraft = (kind: 'workspace' | 'demo') => {
-        const source = drafts[kind];
-        if (source !== null) setCurrentCode(source);
-        setActiveDraft(kind);
-        writeLocal(draftKey + 'active', kind);
+    const rackTake = homeTakes.findLast(take => take.state && take.source === editorDraft && take.bpm === draftTempo)?.state;
+    const switchDraft = (id: string) => {
+        const draft = drafts.items.find(d => d.id === id);
+        if (!draft) return;
+        saveDrafts({ ...drafts, active: id });
+        setCurrentCode(draft.source);
         setSourceRevision(revision => revision + 1);
     };
     const browserVisible = narrow ? drawer === 'browser' : browserDock;
@@ -969,6 +989,11 @@ export default function SonicInterface() {
         }
         else setLocalTransport('stop');
     };
+    useEffect(() => {
+        stopOnHome.current = () => {
+            if (playing || patternArmed || starting || editorPlayback !== 'idle') stop();
+        };
+    });
     const changeTransportMode = (mode: TransportMode) => {
         if (mode === transportMode) return;
         stopEditor();
@@ -1154,15 +1179,39 @@ export default function SonicInterface() {
     </form>;
     const navOrder: ViewMode[] = ['arrangement', 'simple', 'garden', 'djmixer', 'ssnn', 'voice', 'hub'];
     const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
-    if (presentation) return <StudioPresentation initialSource={drafts.demo ?? 's("bd sd")'} unlock={startSession} onEnter={source => {
-        setPresentation(false);
-        if (source === undefined) { setViewMode('arrangement'); return; }
-        const workspace = drafts.workspace ?? (activeDraft === 'workspace' ? editorSource : sessionSource ?? STARTER_SOURCE);
-        writeLocal(draftKey + 'workspace', workspace);
-        writeLocal(draftKey + 'demo', source);
-        setDrafts({ workspace, demo: source });
-        switchDraft('demo');
+    const openHome = () => {
+        stopOnHome.current();
+        const url = studioHomeUrl(new URL(location.href));
+        if (location.href !== url.href) history.pushState(null, '', url.href);
+        setDrawer(null);
+        setPresentation(true);
+    };
+    const submitHome = async (prompt: string) => {
+        if (!prompt.trim() || pendingHome.current || isThinking) return;
+        setHomeError('');
+        if (/^\/view(?:\s|$)/i.test(prompt.trim())) { void sendCommand(prompt); return; }
+        pendingHome.current = true;
+        lastHomeRequest.current = prompt;
+        try {
+            const result = await sendHomeRequest(prompt, homeTakes[selectedTake]);
+            if (result) {
+                const take = { ...result, id: crypto.randomUUID(), prompt, label: prompt };
+                setSelectedTake(homeTakes.length);
+                setHomeTakes(previous => [...previous, take]);
+            }
+        } catch (problem) {
+            setHomeError(problem instanceof Error ? problem.message : 'Unable to generate music. Try again.');
+        } finally {
+            pendingHome.current = false;
+        }
+    };
+    if (presentation) return <StudioPresentation unlock={startSession} messages={chatMessages}
+        draft={promptDraft} onDraftChange={setPromptDraft} onSubmitRequest={submitHome} onRetry={() => void submitHome(lastHomeRequest.current)}
+        busy={isThinking} error={homeError} results={homeTakes} result={homeTakes[selectedTake]} onSelect={setSelectedTake}
+        onOpenStudio={() => setViewMode('arrangement')} onSeeCode={(source, result) => {
+        saveDrafts(openHomeTake(drafts, editorSource, source, result.bpm));
         setCurrentCode(source);
+        setSourceRevision(value => value + 1);
         setTransportMode('PAT');
         setViewMode('simple');
     }}/>;
@@ -1196,7 +1245,7 @@ export default function SonicInterface() {
                 <button data-hint="Toggle studio assistant" onClick={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }} aria-pressed={assistantVisible} aria-label="Toggle assistant" title="Studio assistant"><MessageSquare/><span>Chat</span></button>
             </div>
         </header>
-        <nav className="wb-tabs" aria-label="Studio workspaces">{navOrder.map(mode => {
+        <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><GrooveMark size={14}/><span>Home</span></button>{navOrder.map(mode => {
             const { Icon, label } = VIEW_MODE_META[mode];
             return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
         })}</nav>
@@ -1204,7 +1253,7 @@ export default function SonicInterface() {
             {browserVisible && !narrow && <aside className="wb-browser" aria-label="Project browser">{browser}</aside>}
             <main className="wb-work">
                 <div className="wb-editor-panels">
-                    <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}><button type="button" onClick={() => { if (playing || patternArmed) stop(); setPresentation(true); }}>About StrudelAI</button>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
+                    <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}><button type="button" onClick={openHome}>Open Home</button>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
                     <div hidden={!isPlaylist} className="wb-pane">
                         <ArrangementView arrangement={arrangement} onUpdate={updatePlaylist} onBuildCode={buildArrangementCode} active={isPlaylist} trackTransportWhileHidden={songMode}
                             sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile}
@@ -1222,14 +1271,18 @@ export default function SonicInterface() {
                         </div>
                         <div className="wb-code-surface" hidden={codeTab !== 'rack'}><StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/></div>
                         <div className="wb-code-surface wb-source" hidden={codeTab !== 'source'}>
-                            {drafts.demo !== null && <div role="group" aria-label="Saved code drafts" className="wb-draft-tabs">
-                                {(['workspace','demo'] as const).map(kind => <button type="button" key={kind} aria-pressed={activeDraft === kind}
-                                    onClick={() => { if (kind !== activeDraft) switchDraft(kind); }}>{kind === 'demo' ? 'Demo draft' : 'Workspace draft'}</button>)}
+                            {drafts.items.length > 1 && <div role="group" aria-label="Saved code drafts" className="wb-draft-tabs">
+                                {drafts.items.map(draft => <button type="button" key={draft.id} aria-pressed={drafts.active === draft.id}
+                                    onClick={() => { if (drafts.active !== draft.id) switchDraft(draft.id); }}>{draft.label}</button>)}
                             </div>}
                             <DraftCodeView key={sourceRevision} code={editorSource} saved={editorDraft !== null} tracks={state?.tracks} isConnected={isConnected}
                                 onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }} onRun={handleRunCode}/>
                             <div className="wb-source-status">
                                 <span>{editorDraft !== null ? 'Edited source' : sessionSource || incomingSource ? 'Session source' : 'Starter pattern'}</span>
+                                {rackTake && <button type="button" onClick={() => {
+                                    reviewHomeTracks(rackTake);
+                                    setCodeTab('rack');
+                                }}>Review tracks in rack</button>}
                                 {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" onClick={() => {
                                     setEditorDraft(sessionSource); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
                                 }}>Load session code</button>}

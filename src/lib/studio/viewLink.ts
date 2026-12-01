@@ -12,3 +12,14 @@ export const viewForMode = (mode: ViewMode) => STUDIO_VIEWS.find(view => viewMod
 // It cannot carry an origin, a command, an audio permission or another URL.
 export const studioViewFragment = (view: StudioView) => '#studio=' + view;
 export const viewFromFragment = (fragment: string) => STUDIO_VIEWS.find(view => studioViewFragment(view) === fragment);
+
+export function isStudioHome(url: URL) {
+    return url.pathname === '/' && (url.hash === '#home' ||
+        (!url.hash && !url.searchParams.has('room') && !url.searchParams.has('roomId')));
+}
+
+export function studioHomeUrl(current: URL) {
+    const home = new URL(current);
+    home.hash = home.searchParams.has('room') || home.searchParams.has('roomId') ? 'home' : '';
+    return home;
+}
