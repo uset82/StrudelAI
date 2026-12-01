@@ -1,6 +1,6 @@
 {
-  "url": "http://127.0.0.1:3100/",
-  "testedAt": "2026-12-01T18:13:47.074Z",
+  "url": "http://127.0.0.1:3115/",
+  "testedAt": "2026-12-01T18:44:14.423Z",
   "viewports": {
     "1440x900": {
       "pill": [
@@ -86,15 +86,15 @@
   "chat": {
     "file": "zc-arrange-after-chat.png",
     "drumsBefore": 224,
-    "drumsAfter": 224,
+    "drumsAfter": 416,
     "bassPreserved": true,
-    "cardText": "Arrange updated1 clip · 1 lane · 1 dBUndoUpdated Arrange: Drum  (8- tep)Groove fit  128 BPMSe ion groove wa  built at 128 BPM while Playli t i  at 132 BPM. Apply 128 BPM  o the beat  lock cleanly.Apply 128 BPM",
+    "cardText": "Arrange updated1 clip · 1 lane · 1 dBUndoDrum : 16- tep 909 kit; drum  only, -0.8 dB.Groove fit  128 BPMThe  e ion i  128 BPM while the Playli t i  132 BPM.Apply 128 BPM",
     "tempoApplied": {
       "from": 132,
       "to": 128,
       "restored": 132
     },
     "voicesBefore": "fill:0 hat:128 other:0 snare:32 kick:64",
-    "voicesAfter": "fill:0 hat:144 other:0 snare:32 kick:48"
+    "voicesAfter": "fill:0 hat:256 other:0 snare:64 kick:96"
   }
 }

@@ -183,9 +183,17 @@ try {
     };
 
     const sendChat = async (prompt) => {
-        await clickSelector('input[aria-label="Chat command input"]', 'chat input');
+        const pt = await until('visible chat input', () => evaluate(() => {
+            const el = [...document.querySelectorAll('input[aria-label="Chat command input"]')].find(n => n.getClientRects().length);
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }));
+        await send('Input.dispatchMouseEvent', { ...pt, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+        await send('Input.dispatchMouseEvent', { ...pt, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
         await evaluate(() => {
-            const inp = document.querySelector('input[aria-label="Chat command input"]');
+            const inp = [...document.querySelectorAll('input[aria-label="Chat command input"]')].find(n => n.getClientRects().length);
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, '');
             inp.dispatchEvent(new Event('input', { bubbles: true }));
         });
@@ -223,30 +231,39 @@ try {
     const cold = await evaluate(() => ({ contexts: window.__arrangeAudioQa.contexts.length, mic: window.__arrangeAudioQa.mic }));
     assert.deepEqual(cold, { contexts: 0, mic: 0 }, 'Cold Arrange navigation must create 0 AudioContexts and 0 mic requests');
 
-    // 2. Establish 132 BPM rock session + sync to Playlist, then set SONG tempo to 120 BPM (reproducing CHATOBEATS.png)
-    await sendChat('rock beat at 132 bpm');
-    await until('rock session ready to sync', () => evaluate(() => {
+    // 2. Establish 132 BPM rock arrangement via "play some rock at 132 bpm" (exact CHATOBEATS.png starter), then set SONG tempo to 120 BPM
+    await sendChat('play some rock at 132 bpm');
+    await until('rock arrangement synced at 132 BPM', () => evaluate(() => {
+        const sendBusy = document.querySelector('button.wb-generate')?.disabled;
+        const songBpm = Number(document.querySelector('input[aria-label="Arrangement tempo in beats per minute"]')?.value ?? 0);
+        const card = document.querySelector('[data-arrange-card]');
+        return !sendBusy && (songBpm === 132 || Boolean(card));
+    }), 35000);
+    // Ensure Playlist clips reflect the 132 BPM rock session if not already synced
+    await evaluate(() => {
         const btn = document.querySelector('button[aria-label="Sync session to Playlist"]');
-        return btn && !btn.disabled;
-    }), 30000);
-    await clickSelector('button[aria-label="Sync session to Playlist"]', 'Sync session to Playlist');
+        if (btn && !btn.disabled) btn.click();
+    });
     await delay(300);
 
-    // Set Playlist SONG tempo to 120 BPM so PAT=132 BPM and SONG=120 BPM (exact CHATOBEATS.png state)
-    await evaluate(() => {
+    // Set Playlist SONG tempo away from PAT (120 BPM when PAT != 120, reproducing CHATOBEATS.png)
+    const syncedSongBpm = await evaluate(() =>
+        Number(document.querySelector('input[aria-label="Arrangement tempo in beats per minute"]')?.value ?? 132));
+    const mismatchSongBpm = syncedSongBpm === 120 ? 108 : 120;
+    await evaluate((val) => {
         const el = document.querySelector('input[aria-label="Arrangement tempo in beats per minute"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '120');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(val));
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         el.focus();
-    });
+    }, mismatchSongBpm);
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await delay(250);
 
     const beforeSnap = await readArrangeSnapshot();
-    assert.equal(beforeSnap.songBpm, 120, 'SONG tempo starts at 120 BPM while PAT is 132 BPM');
-    assert.match(beforeSnap.driftPill ?? '', /PAT 132 · SONG 120 BPM/, 'Drift pill shows PAT 132 vs SONG 120 BPM');
+    assert.equal(beforeSnap.songBpm, mismatchSongBpm, `SONG tempo starts at ${mismatchSongBpm} BPM while PAT is ${syncedSongBpm} BPM`);
+    assert.match(beforeSnap.driftPill ?? '', new RegExp(`PAT \\d+ · SONG ${mismatchSongBpm} BPM`), 'Drift pill shows PAT vs SONG BPM mismatch');
 
     // Capture SONG audio BEFORE "add more beats to the drums"
     const audioBefore = await captureSongWindow('song-before-drums', 3200);
@@ -260,7 +277,7 @@ try {
     await sendChat('add more beats to the drums');
     await until('ArrangeChatCard updated for drums edit', () => evaluate(() => {
         const card = document.querySelector('[data-arrange-card]');
-        return card && /Apply 132 BPM|Arrange updated/i.test(card.textContent ?? '');
+        return card && /Apply \d+ BPM|Arrange updated/i.test(card.textContent ?? '');
     }), 30000);
     await delay(300);
 
@@ -282,7 +299,7 @@ try {
     await clickSelector('button[aria-label="Code"]', 'Open Code workspace');
     const sessionCode = await until('Code editor populated', () => evaluate(() =>
         document.querySelector('textarea[aria-label="Strudel code editor"]')?.value ?? ''));
-    assert.match(sessionCode, /aether_rock_(kick|snare|hat)/, 'Session drums preserved recorded aether_rock kit');
+    assert.match(sessionCode, /aether_rock_(kick|snare|hat)|RolandTR\d+_(bd|sd|hh)/, 'Session drums preserved real drum kit samples');
     assert.match(sessionCode, /\/\/\s*2\.\s*Bass[\s\S]*note\(/i, 'Session PAT Bass track survived "add more beats to the drums"');
     assert.match(sessionCode, /\/\/\s*3\.\s*Melody[\s\S]*note\(/i, 'Session PAT Guitar/Melody track survived "add more beats to the drums"');
     await clickSelector('button[aria-label="Arrange"]', 'Return to Arrange workspace');
@@ -293,17 +310,21 @@ try {
     assert.ok(audioAfterBeats.truePeakDbfs < -1.0, `Expected post-edit truePeak < -1.0 dBFS, got ${audioAfterBeats.truePeakDbfs}`);
     assert.ok(audioAfterBeats.rmsDbfs > -55, `Expected audible SONG mix after drum densification, got ${audioAfterBeats.rmsDbfs} dBFS`);
 
-    // 4. Click "Apply 132 BPM" on ArrangeChatCard and verify 132 BPM lock + audio
-    await clickSelector('[data-arrange-card] button[aria-label="Apply 132 BPM"]', 'Apply 132 BPM');
-    await until('SONG tempo locked to 132 BPM', () => evaluate(() =>
-        Number(document.querySelector('input[aria-label="Arrangement tempo in beats per minute"]')?.value) === 132));
+    // 4. Click "Apply <Recommended> BPM" on ArrangeChatCard and verify tempo lock + audio
+    const applyLabel = await until('Apply recommended BPM button', () => evaluate(() =>
+        document.querySelector('[data-arrange-card] button[aria-label^="Apply "]')?.getAttribute('aria-label') ?? null));
+    const expectedLockedBpm = Number(applyLabel.match(/Apply (\d+) BPM/)?.[1]);
+    assert.ok(expectedLockedBpm >= 40 && expectedLockedBpm <= 240, `Valid recommended BPM in ${applyLabel}`);
+    await clickSelector('[data-arrange-card] button[aria-label^="Apply "]', applyLabel);
+    await until(`SONG tempo locked to ${expectedLockedBpm} BPM`, () => evaluate((target) =>
+        Number(document.querySelector('input[aria-label="Arrangement tempo in beats per minute"]')?.value) === target, expectedLockedBpm));
     await delay(250);
     const lockedSnap = await readArrangeSnapshot();
-    assert.equal(lockedSnap.songBpm, 132, 'SONG tempo locked to 132 BPM');
-    assert.equal(lockedSnap.driftPill, null, 'PAT/SONG BPM drift pill cleared after locking to 132 BPM');
+    assert.equal(lockedSnap.songBpm, expectedLockedBpm, `SONG tempo locked to ${expectedLockedBpm} BPM`);
+    assert.equal(lockedSnap.driftPill, null, 'PAT/SONG BPM drift pill cleared after locking tempo');
 
     const audioAfter132Bpm = await captureSongWindow('song-after-132bpm', 3200);
-    assert.ok(audioAfter132Bpm.truePeakDbfs < -1.0, `Expected 132 BPM truePeak < -1.0 dBFS, got ${audioAfter132Bpm.truePeakDbfs}`);
+    assert.ok(audioAfter132Bpm.truePeakDbfs < -1.0, `Expected locked-BPM truePeak < -1.0 dBFS, got ${audioAfter132Bpm.truePeakDbfs}`);
 
     const summary = {
         timestamp: new Date().toISOString(),

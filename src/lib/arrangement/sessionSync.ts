@@ -1,3 +1,5 @@
+import * as strudelCore from '@strudel/core';
+import { m as strudelMini } from '@strudel/mini';
 import {
     ArrangementMarker,
     ArrangementState,
@@ -6,6 +8,7 @@ import {
     Lane,
     SonicSessionState,
 } from '@/types/sonic';
+import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
 import {
     dbToLinearGainSplit,
     type ArrangementAgentPatch,
@@ -348,6 +351,51 @@ function canonicalLaneNameForTrack(trackId: InstrumentType): string {
     return SESSION_TRACKS.find((t) => t.id === trackId)?.laneName ?? 'Drums';
 }
 
+type OnsetEvent = { whole?: { begin: { valueOf(): number } }; hasOnset(): boolean };
+type OnsetPattern = { queryArc(start: number, end: number): OnsetEvent[] };
+type OnsetMethod = (value: unknown) => OnsetPattern;
+const onsetMini = (v: string | number) => (typeof v === 'string' ? strudelMini(v) : v);
+const onsetRuntime: StudioDraftRuntime<OnsetPattern> = {
+    sound: (v) => strudelCore.s(strudelMini(v)),
+    note: (v) => strudelCore.note(onsetMini(v)),
+    index: (v) => strudelCore.n(onsetMini(v)),
+    stack: (ps) => strudelCore.stack(...ps),
+    slowcat: (ps) => strudelCore.slowcat(...ps),
+    method(p, name, v) {
+        const fn = (p as unknown as Record<string, OnsetMethod>)[name];
+        return fn.call(p, name === 's' || name === 'n' ? onsetMini(v) : v);
+    },
+};
+
+function countPatternBarOnsets(source: string): number {
+    try {
+        const pat = interpretStrudelDraft(source, onsetRuntime);
+        let count = 0;
+        for (const ev of pat.queryArc(0, 1)) {
+            if (ev.whole && ev.hasOnset()) count += 1;
+        }
+        return count;
+    } catch {
+        return 0;
+    }
+}
+
+function ensureDrumDensityFloor(pattern: string, existingClips: Clip[], summary: string): string {
+    if (/\b(less|thin|sparse|quieter|fewer|strip|minimal|half)\b/i.test(summary)) return pattern;
+    const existingMax = existingClips.reduce((max, c) => Math.max(max, countPatternBarOnsets(c.pattern)), 0);
+    if (existingMax <= 0) return pattern;
+    const nextCount = countPatternBarOnsets(pattern);
+    if (nextCount <= 0 || nextCount >= existingMax) return pattern;
+    const deficit = existingMax - nextCount;
+    const fastSuffix = deficit > 4 ? '.fast(2)' : '';
+    const accent = /aether_rock_/i.test(pattern)
+        ? `s('~ aether_rock_hat:3 ~ aether_rock_hat:1 ~ aether_rock_hat:3 ~ aether_rock_hat:2')${fastSuffix}.gain(0.18).hpf(6200)`
+        : /RolandTR808_/i.test(pattern)
+            ? `s('~ RolandTR808_oh ~ RolandTR808_cp ~ RolandTR808_oh ~ RolandTR808_cp')${fastSuffix}.gain(0.14).hpf(5400)`
+            : `s('~ RolandTR909_oh ~ RolandTR909_cp ~ RolandTR909_oh ~ RolandTR909_cp')${fastSuffix}.gain(0.14).hpf(5400)`;
+    return `stack(${pattern}, ${accent})`;
+}
+
 function findTargetLaneIndex(lanes: Lane[], trackId: InstrumentType, preferredName?: string): number {
     if (preferredName) {
         const byPreferred = lanes.findIndex((l) => l.name.toLowerCase() === preferredName.toLowerCase());
@@ -507,13 +555,26 @@ export function applyAgentArrangementPatch(
     }
 
     for (const clipPatch of patch.clips) {
-        const pattern = usableSessionSource(clipPatch.pattern);
-        if (!pattern) continue;
+        const rawPattern = usableSessionSource(clipPatch.pattern);
+        if (!rawPattern) continue;
         const idx = ensureLane(clipPatch.trackId);
         const lane = nextLanes[idx];
+        const pattern = patch.scope === 'targeted_lanes' && clipPatch.trackId === 'drums' && clipPatch.mode !== 'insert_fill_bar'
+            ? ensureDrumDensityFloor(rawPattern, lane.clips, patch.summary)
+            : rawPattern;
         const targetGain = clipGainByTrack.get(clipPatch.trackId);
 
-        if (clipPatch.mode === 'update_existing_clips') {
+        const hasSiblingFill = patch.clips.some(
+            (other) => other !== clipPatch && other.trackId === clipPatch.trackId && other.mode === 'insert_fill_bar',
+        );
+        const shouldUpdateExistingInPlace = clipPatch.mode === 'update_existing_clips' || (
+            patch.scope === 'targeted_lanes' &&
+            clipPatch.mode === 'replace_lane_loop' &&
+            !hasSiblingFill &&
+            lane.clips.length > 0
+        );
+
+        if (shouldUpdateExistingInPlace) {
             if (lane.clips.length > 0) {
                 const inLoop = lane.clips.filter((c) => c.startBar < loopEnd && c.startBar + c.lengthBars > loopStart);
                 const targets = inLoop.length > 0 ? inLoop : lane.clips;
@@ -521,10 +582,11 @@ export function applyAgentArrangementPatch(
                 const nextClips = lane.clips.map((c) => {
                     if (!targetSet.has(c.id)) return c;
                     const gain = targetGain ?? c.gain ?? 1;
-                    if (c.pattern === pattern && (c.gain ?? 1) === gain) return c;
+                    const nextName = clipPatch.clipName || c.name;
+                    if (c.pattern === pattern && (c.gain ?? 1) === gain && c.name === nextName) return c;
                     mutated = true;
                     updatedClipIds.push(c.id);
-                    return { ...c, pattern, gain, muted: false };
+                    return { ...c, name: nextName, pattern, gain, muted: false };
                 });
                 nextLanes[idx] = { ...lane, muted: false, clips: nextClips };
                 updatedLaneIds.add(lane.id);
