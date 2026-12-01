@@ -3,7 +3,7 @@
 **Owner:** DeepSeek (paired IDE commands and chat intent)
 **Branch:** `codex/browser-audio-pipeline`
 **Base:** `1a76510`
-**Tested source SHA:** `1d6b193` (implementation `366aee3` plus the selected-silent/sounding-B fixture follow-up; this handoff is a later docs-only commit)
+**Tested source SHA:** `ad13b3b` (implementation `366aee3`, fixture follow-ups `1d6b193`, and the project-revision fingerprint fix; this handoff is a later docs-only commit)
 **Scope:** `src/lib/studio/gardenPaired.ts`, Garden portions of `pairing.ts`, `pairing-http.ts`, `browser-pairing-types.ts`, `capabilities.ts`, `tools/studio-live-client.ts`, `test_studio_grow_paired.ts`, `test_studio_commands.ts`.
 
 ## Status by task
@@ -11,8 +11,8 @@
 | ID | Status | Evidence |
 |---|---|---|
 | 02 dependency | **passed** | The paired request/receipt uses Codex's `GardenComparisonSnapshot`/`GardenVariationRequest`/`GardenVariationReceipt` from `src/lib/studio/gardenComparison.ts`, not a parallel shape. Fixture: `docs/design/studio-ui/verification/grow/deepseek/fixtures.json`. |
-| 06 | **passed** | `garden_inspect` (read) and `garden_request_variations` (draft) added to the live client; broker route `POST /v1/sessions/{id}/garden-variations`; pending, duplicate, stale, wrong-room, disconnected and silent-state tests pass. `garden_plan_patch` v1 and `garden_propose_patch` remain untouched and their existing tests still pass. |
-| 10 | **blocked** | The loopback HTTP bridge + live-client request/ack flow runs with a simulated browser owner. A real paired IDE GUI request with Codex's browser receiver has not been run. Blocker: Codex's `gardenComparison` port still needs to be connected to the pairing panel, and the IDE must be paired against that build. Dependency: Codex browser receiver + real VS Code/Cursor session. |
+| 06 | **passed** | `garden_inspect` (read) and `garden_request_variations` (draft) added to the live client; broker route `POST /v1/sessions/{id}/garden-variations`; pending, duplicate, stale, project-edit, wrong-room, disconnected and silent-state tests pass. Integrated Chromium + stdio MCP reached the ready receipt with the same three IDs, duplicate retry and wrong-room 409. `garden_plan_patch` v1 and `garden_propose_patch` remain untouched and their existing tests still pass. |
+| 10 | **partially passed / blocked at Apply** | The real local production browser + MCP stdio run (`node --import tsx tools/test-studio-grow-paired-browser.mjs http://127.0.0.1:3137`) pairs, applies a hand-written bass, requests three variants, gets the same A/B/C IDs in browser and IDE, rejects a wrong room, selects B and auditions it without microphone. It then times out waiting for the project revision to advance after **Apply this sound to the track**. That Apply path belongs to Codex/Antigravity, not this request/ack protocol; rerun after their Apply wiring. |
 
 ## Contract delivered
 
@@ -108,14 +108,14 @@ If the port rejects, forward the receipt's `reason` as the ack `reason` for plai
 
 ## Commands and results
 
-At `1d6b193`:
+At `ad13b3b`:
 
 ```powershell
 npx tsx --test test_studio_grow_paired.ts
-# 7 tests, 7 pass, 0 fail
+# 8 tests, 8 pass, 0 fail
 
 npx tsx --test test_studio_commands.ts test_studio_browser_pairing_relay.ts test_studio_grow_paired.ts
-# 19 tests, 19 pass, 0 fail
+# 20 tests, 20 pass, 0 fail
 
 npx tsx --test test_studio_pairing.ts
 # 23 tests, 23 pass, 0 fail
@@ -126,17 +126,21 @@ npx tsx --test test_studio_cli.ts
 npx eslint src/lib/studio/gardenPaired.ts src/lib/studio/pairing.ts src/lib/studio/pairing-http.ts src/lib/studio/browser-pairing-types.ts src/lib/studio/capabilities.ts tools/studio-live-client.ts test_studio_grow_paired.ts test_studio_commands.ts
 # clean (no warnings)
 
+npx tsc --noEmit
+# green in the integrated working tree after Codex's gardenPhraseCapture landed
+
 npm run lint
 # 0 errors, 3 warnings in parallel Garden UI files (GardenRadialControl.tsx x2, homeGardenContracts.ts x1), not this lane
 ```
+
+The integrated browser/MCP check above was run against the local production preview on `127.0.0.1:3137` with Codex's harness. It passed pairing, hand-written-bass Apply, request, ready receipts, duplicate IDs, wrong-room rejection, B selection and B audition; it failed later at the Apply-sound-to-track wait. Do not mark task 10 passed until that owner path is fixed and the whole harness exits green.
 
 `npx tsc --noEmit` was **not green** at handoff time because Codex's in-flight files referenced `@/lib/studio/gardenPhraseCapture` and `captureGardenPhrase`, which did not yet exist, and `SynplantGarden.tsx` had an in-progress audition-status type. None of those errors are in this lane. Re-run after Codex lands those files; do not report this lane as type-checked until then.
 
 ## What was not tested
 
-- Real paired VS Code/Cursor GUI request (task 10 blocker).
-- Codex's browser receiver and the mounted Garden surface.
-- Audio, audition, capture, Apply and Playlist sync; all are intentionally outside this protocol.
+- A real desktop VS Code/Cursor **GUI** pairing: the MCP stdio client is real, but the harness drives it, not a person typing in an IDE chat.
+- The final Apply, Undo and Playlist-sync pass: the integrated harness times out at the Apply-to-track step, which belongs to Codex/Antigravity.
 - The public hosted pairing path. The local loopback broker/client is exercised; if the public hosted path is expected to carry Grow, it still needs its own adapter/ack route and is not covered here.
 - No provider, external model, microphone or secret was used. The fixture is redacted and contains no tokens.
 
