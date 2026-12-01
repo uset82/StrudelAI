@@ -87,6 +87,7 @@ Response additions:
 ## Open items for the integrated build
 
 - ZCode wiring of `P7.41` UI and live code reveal.
+- The browser request sender must include `workstationContext` from `useWorkstationStore` in `postMusicRequest`; the API contract and normalization are ready, but that hook is owned by the peer integration lane.
 - Antigravity `P8.47` true-peak measurement and full Chromium 3D/OLED integration QA.
 - Full `INT` gate must be rerun on the integrated tree; no deployment/push is implied by this handoff.
 - No provider keys, `.env.local` values or secrets are included here.
