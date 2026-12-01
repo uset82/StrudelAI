@@ -1,7 +1,7 @@
 # DeepSeek — Arrange-aware chat beats, rhythm diagnostics and tempo handoff
 
 - **Owner:** DeepSeek (contextual drum routing, beat generation, rhythm/tempo diagnostics, `/api/agent`)
-- **Tested source SHA:** `ff2c354` on `codex/browser-audio-pipeline` (shared working tree also contains Antigravity's `arrangeChatPlan.ts`/Arrangement bridge and ZCode's UI changes)
+- **Tested source SHA:** `ac00f5b` on `codex/browser-audio-pipeline` (shared working tree also contains Antigravity's `arrangeChatPlan.ts`/Arrangement bridge and ZCode's UI changes)
 - **Baseline:** `9bd0f34`
 - **Contracts used:** `src/lib/studio/arrangeChatPlan.ts` (`arrangementContextSchema`, `arrangementAgentPatchSchema`, `rhythmReportSchema`) owned by Antigravity.
 
@@ -17,7 +17,7 @@
 
 ```powershell
 node --import tsx --test test_chat_arrange_beats_agent.ts
-# 17 tests, 17 pass, 0 fail
+# 18 tests, 18 pass, 0 fail
 
 npm run test:music-quality
 # passed
