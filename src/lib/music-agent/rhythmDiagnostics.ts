@@ -270,9 +270,13 @@ export function analyzeRhythm(input: RhythmAnalysisInput): RhythmReport {
     const repairs: string[] = [];
 
     if (drums) {
-        const body = primaryDrumBody(drums);
-        const count = countLayerSteps(body);
-        if (count > 0 && !allowedSteps(input.arrangement?.timeSignature).has(count)) {
+        const drumBodies = miniBodies(drums).filter((body) => layerForBody(body.body) !== 'other');
+        const offGridBody = drumBodies.find((body) => {
+            const count = countLayerSteps(body.body);
+            return count > 1 && !allowedSteps(input.arrangement?.timeSignature).has(count);
+        });
+        if (offGridBody) {
+            const count = countLayerSteps(offGridBody.body);
             issues.push('off_grid_subdivision');
             repairs.push(`aligned the drum cycle from ${count} to ${nearestGrid(count, allowedSteps(input.arrangement?.timeSignature))} steps`);
         }

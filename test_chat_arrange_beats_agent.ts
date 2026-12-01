@@ -121,6 +121,19 @@ test('five-step subdivisions are padded onto the 4/4 grid', () => {
     assert.doesNotMatch(repaired.tracks.drums ?? '', /RolandTR909_bd'\)/);
 });
 
+test('a stacked drum pattern with one off-grid voice is detected across layers', () => {
+    const arrangement = normalizeArrangementContext({ arrangementBpm: 120, sessionBpm: 120, timeSignature: '4/4', totalBars: 8 });
+    assert.ok(arrangement);
+    const stacked = {
+        ...rocks,
+        drums: "stack(s('RolandTR909_bd ~ RolandTR909_bd ~ RolandTR909_bd ~ RolandTR909_bd ~'), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~'), s('RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh'))",
+    };
+    const report = analyzeRhythm({ tracks: stacked, genre: 'rock', arrangement, clipLengthBars: 8 });
+    assert.ok(report.issues.includes('off_grid_subdivision'), 'the 7-step hat layer should be found');
+    const repaired = repairRhythm({ tracks: stacked, genre: 'rock', arrangement, clipLengthBars: 8 });
+    assert.match(repaired.tracks.drums ?? '', /RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~/);
+});
+
 test('cycle drift and kick/bass low-end clashes are repaired deterministically', () => {
     const arrangement = normalizeArrangementContext({ arrangementBpm: 120, sessionBpm: 120, timeSignature: '4/4', totalBars: 8 });
     assert.ok(arrangement);
