@@ -1,0 +1,36 @@
+{
+  "room": "release-check-84c043805087411bb13e0d0f9bad5339",
+  "origin": "https://strudelzeroai.canner.app",
+  "verifiedAt": "2026-12-01T19:53:56.515990+00:00",
+  "musicRequest": "Make a 120 BPM house pattern with kick, hats and bass.",
+  "bassRequest": "Change only the last bass bar.",
+  "agentResponses": [
+    200
+  ],
+  "scriptManifestSha256": "97aa645a6340b0f660b12ba1106de780601a25274e43cbe908fe49269cd07e12",
+  "sourceLength": 637,
+  "sourceSha256": "4a7cd831270a79df3282bb93238d0cb0610b18c6333a8857f02bc4592ff95791",
+  "builtIn": true,
+  "playbackRms": 0.0011739205057941567,
+  "generatedTrackRoles": [
+    "drums",
+    "bass",
+    "melody",
+    "fx"
+  ],
+  "baselineRevision": 1,
+  "manualClip": [
+    [
+      "clip-vocals-1",
+      "Verse, Vocals, bars 1\u20138"
+    ],
+    [
+      "clip-vocals-1",
+      "Verse, Vocals, bars 1\u20137"
+    ]
+  ],
+  "appliedRevision": 2,
+  "bassBeforeSha256": "a9239da3434126a4fa5f3598dd71d202a2699d7dac210dbadfe0c5e42682c062",
+  "bassAfterSha256": "4e0994b5c1f97d3515092bc5bf8f0f37a55ce40fccca4ca0642257e70e169766",
+  "status": "passed"
+}
