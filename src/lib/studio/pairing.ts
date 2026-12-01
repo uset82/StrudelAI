@@ -137,14 +137,16 @@ function snapshotFingerprints(snapshot: PairingSnapshot) {
         }
     }
     if (snapshot.garden) {
-        // Selection, audition, the candidate family and the unrelated project
-        // revision are transient for this lane. Revision conflicts use the plant
-        // structure; a project edit must still reach sync so a pending Grow
-        // request can be rejected as stale instead of failing the whole sync.
-        const { roomId, plantRevision, seed, depth, target, growth } = snapshot.garden;
+        // Selection, audition, the candidate family, per-slot growth arrays and
+        // the unrelated project revision are transient for this lane. Selecting B
+        // legitimately changes the displayed growth at the same plant revision.
+        // Revision conflicts use only the revisioned plant identity; a project
+        // edit must still reach sync so a pending Grow request can be rejected as
+        // stale instead of failing the whole sync.
+        const { roomId, plantRevision, seed, depth, target } = snapshot.garden;
         result.garden = {
             revision: plantRevision,
-            digest: hash(JSON.stringify({ roomId, plantRevision, seed, depth, target, growth })).toString('hex'),
+            digest: hash(JSON.stringify({ roomId, plantRevision, seed, depth, target })).toString('hex'),
         };
     }
     return result;

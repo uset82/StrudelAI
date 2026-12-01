@@ -183,6 +183,19 @@ test('a normal project edit on another track does not fail Grow sync, but makes 
     assert.equal(broker.inspect(owner.sessionId, client.token).garden?.plantRevision, 7);
 });
 
+test('selection and per-slot growth changes at the same plant revision reach sync', () => {
+    const broker = new StudioPairingBroker();
+    const owner = broker.consent({ scopes: ['read', 'draft'], snapshot: pairedSnapshot });
+    const client = broker.redeem({ code: owner.code });
+    assert.deepEqual(broker.sync(owner.sessionId, owner.ownerToken, {
+        snapshot: {
+            ...pairedSnapshot,
+            garden: { ...garden, selectedSlot: 'B', growth: growth.map((value) => Math.min(1, value + 0.1)) },
+        },
+    }), { paired: true, pending: null });
+    assert.equal(broker.inspect(owner.sessionId, client.token).garden?.selectedSlot, 'B');
+});
+
 test('another room cannot read or acknowledge the family; disconnect is recoverable at the client boundary', () => {
     const broker = new StudioPairingBroker();
     const owner = broker.consent({ scopes: ['read', 'draft'], snapshot: pairedSnapshot });
