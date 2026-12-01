@@ -50,6 +50,7 @@
     stroke-width: .9;
 }
 .sector[aria-pressed="true"] .noteLabel { fill: #ffe6ab; }
+.sector[data-tip-hover] .tick { stroke: #eff1c3; stroke-width: 1.6; }
 .sector:focus-visible .sectorSeam { stroke: #fff0c8; stroke-width: 2.4; }
 .wheelArc { pointer-events: none; }
 .arcHit, .arcKnob { pointer-events: all; cursor: ns-resize; touch-action: none; }

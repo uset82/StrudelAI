@@ -28,9 +28,8 @@ const tip: Color = [0.70, 0.81, 0.34];
 function twigColor(twig: GardenTwig, scene: Scene, fraction: number): Color {
     let color = mixed(mixed(wood, green, Math.min(1, 0.21 + twig.order * 0.22 + twig.hue * 0.36)),
         tip, (0.12 + 0.43 * twig.hue) * fraction);
-    if (twig.branch === scene.selectedBranch || twig.branch === scene.hoverBranch) {
-        color = mixed(color, [0.67, 0.65, 0.27], scene.sounding && twig.branch === scene.selectedBranch ? 0.16 : 0.24);
-    }
+    if (twig.branch === scene.selectedBranch) color = mixed(color, [0.67, 0.65, 0.27], 0.24);
+    if (twig.branch === scene.hoverBranch) color = mixed(color, [0.82, 0.83, 0.53], 0.39);
     if (scene.sounding && twig.branch === scene.selectedBranch) color = mixed(color, [0.66, 0.85, 0.33], 0.52);
     return color;
 }

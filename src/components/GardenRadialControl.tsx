@@ -249,7 +249,8 @@ export function GardenRadialControl({
                     const y = sector.label.top * 2;
                     return <g key={i} className={styles.sector} role="button" tabIndex={disabled ? -1 : (i === branch ? 0 : -1)}
                         aria-label={`${branchLabels[i]}, play at ${growthPercent(lengths[i])} growth`} aria-pressed={i === branch}
-                        data-branch={i} onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)}>
+                        data-branch={i} data-tip-hover={i === hoverBranch || undefined}
+                        onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)}>
                         <path className={styles.sectorHit} d={sector.hit}/>
                         <rect className={styles.sectorHit} x={x - 14.5} y={y - 14.5} width="29" height="29"/>
                         <path className={styles.sectorFace} d={sector.face} fill={`url(#${scaleId})`}/>

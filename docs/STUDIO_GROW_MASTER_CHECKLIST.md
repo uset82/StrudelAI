@@ -2,6 +2,15 @@
 
 A musician asks the paired IDE, “Give this bass more bite.” Three sounds grow from the current seed. One large plant displays **Original / A / B / C**. Each version plays the same phrase. Applying B changes the bass tone while preserving the musician’s performance and live Strudel code.
 
+## 3D Grow and Filter +
+
+- [x] **01. Study three moments in the instrument.** The official video shows a young shoot at 1:08, the mod-wheel ring at 1:42, and interwoven forks at 2:06. [Captured frames](design/studio-ui/verification/grow/instrument/synplant-video-reference.jpg)
+- [x] **02. Diagnose the old starter and drag.** The previous 25% starter opened below the first fork threshold. Pressing the inner disk treated the pointer’s initial distance as the branch length. [Earlier visual review](design/studio-ui/verification/grow/codex/visual/review.md)
+- [x] **03. Render a retraceable 3D plant.** Each seed has its own curved stems, tapered forks, lateral buds and shaded seed. The Canvas fallback projects the same geometry as WebGL. [Fresh Original](design/studio-ui/verification/grow/instrument/fresh-original-1440.png) · [Mature canopy](design/studio-ui/verification/grow/instrument/mature-canopy-detail.png) · [Geometry tests](../test_garden_plant_geometry.ts)
+- [x] **04. Separate hover, a held branch and pitch-ring notes.** Hover highlights a stem silently. A deliberate press sounds its stored length and radial dragging extends it. The mouse and touch thresholds are 4 px and 8 px. [Desktop and phone measurements](design/studio-ui/verification/grow/instrument/instrument-results.json)
+- [x] **05. Play Filter + over a variation.** The arc and keyboard-accessible slider open the sounding filter. Slot changes retain the wheel position and Apply uses the candidate’s designed cutoff. [Performance recording](design/studio-ui/verification/grow/instrument/grow-performance.mp4) · [Paired Apply and Undo check](../tools/test-studio-grow-paired-browser.mjs)
+- [x] **06. Exercise the complete mounted instrument.** Checked 0%, 25%, 50% and 100% on the same branch, the twelve note targets at 390 × 844, silence after release, and a paired IDE request through comparison, Apply and Undo. [Screenshots, measurements and reproduction](design/studio-ui/verification/grow/instrument/README.md)
+
 The planning checkout was `646d9d8`. Codex captured the baseline from `1a76510` and tested the first integrated preview from `aa44894` plus the parallel working changes. Checked rows link to evidence. [Decision brief](https://chatgpt.com/space/page_0daa422d9bc0819189f8da3bcd550b1f) · [Video frames and playing notes](https://chatgpt.com/space/page_f1688c1d67908191a17407c5e9c6a45e) · [Four agent prompts](STUDIO_GROW_AGENT_PROMPTS.md) · [Integration handoff](design/studio-ui/verification/grow/codex/handoff.md)
 
 ## Who changes what

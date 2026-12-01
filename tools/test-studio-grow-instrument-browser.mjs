@@ -399,6 +399,13 @@ try {
         assert.equal(await read(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').value), '100');
         assert.equal(await growth(), baseGrowth);
         assert.equal((await signal()).starts, released.starts, 'The arc only controls the filter');
+        if (width > 768) {
+            await drag('down', p);
+            await until('second held note', async () => (await signal()).listening);
+            await key('Escape', 27);
+            await until('Escape releases the note', async () => { const s = await signal(); return !s.listening && s.rms < .00001; });
+            await drag('up', p);
+        }
         report[width] = { viewport: [width, height], specimen, cold, hover, before: baseGrowth, extended, returned: await growth(), outward, released, targets };
         console.log('PASS ' + width + '×' + height + ': cold hover, four growth stages, 12 note targets, audible out/back drag, silent release');
     }

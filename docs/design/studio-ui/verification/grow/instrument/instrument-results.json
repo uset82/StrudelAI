@@ -43,9 +43,9 @@
     "extended": 100,
     "returned": 25,
     "outward": {
-      "rms": 0.09224017068466235,
-      "centroidHz": 290.12267026347234,
-      "highBandPower": 0.000019626209791958506,
+      "rms": 0.09956412686989903,
+      "centroidHz": 259.5627563619165,
+      "highBandPower": 0.000019339624708322838,
       "contexts": 1,
       "microphone": 0,
       "starts": 6,
@@ -64,7 +64,7 @@
       "starts": 6,
       "cutoffs": [
         2582,
-        2591
+        2604
       ],
       "listening": false
     },
@@ -187,9 +187,9 @@
     "extended": 100,
     "returned": 25,
     "outward": {
-      "rms": 0.0648161569194633,
-      "centroidHz": 541.6221802792327,
-      "highBandPower": 0.000019269566892606497,
+      "rms": 0.1027032529007638,
+      "centroidHz": 260.28042607060877,
+      "highBandPower": 0.000020048225459095385,
       "contexts": 1,
       "microphone": 0,
       "starts": 3,
@@ -287,9 +287,9 @@
   },
   "modWheel": [
     {
-      "rms": 0.10096971418551007,
-      "centroidHz": 369.0943462493056,
-      "highBandPower": 2.8006138547946684e-7,
+      "rms": 0.13965418371318994,
+      "centroidHz": 220.89447206496746,
+      "highBandPower": 2.814246355566896e-7,
       "contexts": 1,
       "microphone": 0,
       "starts": 3,
@@ -299,9 +299,9 @@
       "listening": true
     },
     {
-      "rms": 0.13901955789002063,
-      "centroidHz": 205.17770212924563,
-      "highBandPower": 0.000008397421169868537,
+      "rms": 0.1658998255261364,
+      "centroidHz": 165.61692731894482,
+      "highBandPower": 0.000008464158138093793,
       "contexts": 1,
       "microphone": 0,
       "starts": 3,
@@ -311,9 +311,9 @@
       "listening": true
     },
     {
-      "rms": 0.16750164324354028,
-      "centroidHz": 176.17453755273837,
-      "highBandPower": 2.8013193016243775e-7,
+      "rms": 0.10790004979524553,
+      "centroidHz": 323.63088115452945,
+      "highBandPower": 2.818126478530233e-7,
       "contexts": 1,
       "microphone": 0,
       "starts": 3,
