@@ -6,8 +6,11 @@ name: Studio CI
 on:
   push:
     branches: [codex/claude-integration]
+    # Pushes that only touch docs or Markdown skip CI; any code change still runs it.
+    paths-ignore: ['docs/**', '**/*.md']
   pull_request:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
 
 permissions:
