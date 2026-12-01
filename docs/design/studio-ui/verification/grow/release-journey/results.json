@@ -1,0 +1,15 @@
+{
+  "room": "release-check-e7425c335e694f32a0c31d08745d35fe",
+  "origin": "https://strudelzeroai.canner.app",
+  "musicRequest": "Make a 120 BPM house pattern with kick, hats and bass.",
+  "bassRequest": "Change only the last bass bar.",
+  "agentResponses": [
+    200
+  ],
+  "sourceLength": 637,
+  "sourceSha256": "4a7cd831270a79df3282bb93238d0cb0610b18c6333a8857f02bc4592ff95791",
+  "builtIn": true,
+  "playbackRms": 0.0010937338014503388,
+  "status": "failed",
+  "failure": "Locator.click: Timeout 18000ms exceeded.\n"
+}

@@ -41,6 +41,7 @@ import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } 
 import './workstation.css';
 import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
 import { ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
+import { ArrangeChatCard } from './ArrangeChatCard';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
 
 const VIEW_MODE_META: Record<ViewMode, {
@@ -464,11 +465,56 @@ export default function SonicInterface() {
         setTrackFx,
         setBpm,
         setTrackPattern,
+        registerArrangementBridge,
+        lastArrangementPatch,
+        lastRhythmReport,
+        applyRecommendedTempo,
+        dismissRhythmReport,
+        restoreSonicStateSnapshot,
     } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: songMode && arrangement.isPlaying, restoreRoom });
 
     useEffect(() => {
         if (viewMode === 'simple' && editorDraft !== null) setCurrentCode(editorDraft);
     }, [viewMode, editorDraft, setCurrentCode]);
+
+    /**
+     * Hand the socket a way to read the live playlist and to commit an
+     * already-validated chat patch into it. One commit is one Undo step and
+     * restores the exact arrangement plus session snapshot it replaced, so
+     * Ctrl+Z reverts the drum edit and the timeline edit together. While SONG
+     * is playing the arrangement keeps `isPlaying`, so the engine picks the
+     * new code up on the next bar instead of stopping.
+     */
+    useEffect(() => registerArrangementBridge({
+        readContext: () => ({ arrangement: playlistRef.current, activeView: viewMode, transportMode }),
+        commitAgentUpdate: ({ previousState, nextArrangement }) => {
+            const before = playlistRef.current;
+            if (previousState) {
+                rememberEdit({
+                    type: 'liveControl',
+                    restore: () => {
+                        omitTimelineHistory.current = true;
+                        updatePlaylist({ ...before, isPlaying: playlistRef.current.isPlaying });
+                        restoreSonicStateSnapshot(previousState);
+                    },
+                });
+            }
+            omitTimelineHistory.current = true;
+            updatePlaylist({ ...nextArrangement, isPlaying: nextArrangement.isPlaying || before.isPlaying });
+        },
+        commitRecommendedTempo: bpm => {
+            const before = playlistRef.current;
+            rememberEdit({
+                type: 'liveControl',
+                restore: () => {
+                    omitTimelineHistory.current = true;
+                    updatePlaylist({ ...before, isPlaying: playlistRef.current.isPlaying });
+                },
+            });
+            omitTimelineHistory.current = true;
+            updatePlaylist({ ...before, bpm });
+        },
+    }), [registerArrangementBridge, viewMode, transportMode, rememberEdit, updatePlaylist, restoreSonicStateSnapshot]);
 
     const liveStateRef = useRef(state);
     const variationStartedTransport = useRef(false);
@@ -1160,7 +1206,11 @@ export default function SonicInterface() {
             onListen: variation === 'ready' ? listenVariation : () => finishVariation(),
             onApply: variation === 'auditioning' ? () => finishVariation(true) : undefined, applyLabel: 'Apply variation',
             onDiscard: () => { finishVariation(); discardVariation(); },
-        } : null)}>
+        } : null)}
+        arrangeCard={lastArrangementPatch || lastRhythmReport
+            ? <ArrangeChatCard patch={lastArrangementPatch} report={lastRhythmReport}
+                onUndo={() => { undoLastStudioAction(); }} onApplyTempo={applyRecommendedTempo} onDismiss={dismissRhythmReport}/>
+            : null}>
         {hasSession && <div className="wb-preview-controls"><span>Session preview</span><button type="button" aria-label={livePlaying ? 'Stop session preview' : 'Play session preview'} onClick={() => setLocalTransport(livePlaying ? 'stop' : 'start')}>{livePlaying ? <Square/> : <Play/>}{livePlaying ? 'Stop' : 'Play'}</button></div>}
         {hasSession && <button className="wb-sync" onClick={syncSession}><Layers/>Sync session to Playlist</button>}
         {viewMode !== 'hub' && <details className="wb-reviews" open={draftTools || sourceDirty} onToggle={e => setDraftTools(e.currentTarget.open)}>

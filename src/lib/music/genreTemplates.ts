@@ -1039,7 +1039,18 @@ export function isMichaelJacksonPrompt(prompt: string) {
     return /\bmichael\s+jackson\b|\bmj\b/i.test(prompt);
 }
 
+export function isAdditiveDrumEditPrompt(prompt: string) {
+    const p = prompt.toLowerCase();
+    const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beats?)\b/.test(p);
+    if (explicitOnly) return false;
+    const drumReference = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|kicks|snare|snares|hi-?hat|hats?|groove|grooves)\b/.test(p);
+    const additiveVerb = /\b(?:add|more|extra|busier|densify|denser|fill|fills|change|fix|adjust|boost|tighten|punchier|louder|quieter|humanize|humanise|swing|lower|deeper|less)\b/.test(p);
+    const fullArrangementSignal = /\b(?:bassline|bass|guitar|riff|melody|chords?|song|full|complete)\b/.test(p);
+    return drumReference && additiveVerb && !fullArrangementSignal;
+}
+
 export function isDrumOnlyPrompt(prompt: string) {
+    if (isAdditiveDrumEditPrompt(prompt)) return false;
     const p = prompt.toLowerCase();
     const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beat|beats)\b/.test(p);
     const drumIntent = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|snare|hi-?hat|hats?)\b/.test(p);
@@ -1216,9 +1227,19 @@ export function buildIntentFallback(intent: MusicIntent, context: MusicContext, 
     }
 
     const template = GENRE_TEMPLATES[intent.templateId] || GENRE_TEMPLATES.generic;
+    const keepsCurrentContext = intent.kind === 'modify_current_track'
+        || intent.kind === 'repair_current_context'
+        || intent.kind === 'style_reference';
+    const baseTracks = keepsCurrentContext ? cloneTrackMap(context.tracks) : cloneTrackMap(template.tracks);
+    if (keepsCurrentContext) {
+        for (const trackId of intent.targetTracks) {
+            const next = template.tracks[trackId];
+            if (next !== undefined) baseTracks[trackId] = next;
+        }
+    }
     return {
         ...buildTemplateResponse(template, thought || template.thought, intent.nextBpm),
-        tracks: applyIntentClears(template.tracks, intent),
+        tracks: applyIntentClears(baseTracks, intent),
     };
 }
 

@@ -22,6 +22,8 @@ import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureC
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
 import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema, withBuiltInGeneratorNotice } from '@/lib/music-agent';
+import { applyArrangeChatResponse, normalizeArrangementContext, type FrequencySnapshot } from '@/lib/music-agent';
+import { arrangementContextSchema } from '@/lib/studio/arrangeChatPlan';
 import { explainStrudelPattern, isInvalidPatternRepairRequest, isPatternExplanationRequest, patternCodeFromPrompt } from '@/lib/music-agent/patternChat';
 import { buildBassOnlyEdit, isBassOnlyEditRequest } from '@/lib/music-agent/bassEdit';
 import { repairPatternSource } from '@/lib/music-agent/patternRepair';
@@ -326,6 +328,13 @@ const applyIntentTrackPolicy = (
 
     for (const trackId of intent.clearTracks) {
         next[trackId] = 'silence';
+    }
+    for (const trackId of intent.preserveTracks) {
+        if (intent.clearTracks.includes(trackId)) continue;
+        const existing = context.tracks[trackId];
+        if (typeof existing === 'string' && existing.trim() && existing !== 'silence') {
+            next[trackId] = existing;
+        }
     }
     if (isPlainRapVocalBedPrompt(prompt)) {
         next.melody = 'silence';
@@ -755,7 +764,7 @@ function getControlState(current: Partial<SonicSessionState> | null | undefined,
 
 export async function POST(req: Request) {
     try {
-        const { prompt, currentCode, currentState, frequencyData, generationMode, preview } = await req.json();
+        const { prompt, currentCode, currentState, frequencyData, generationMode, preview, arrangementContext } = await req.json();
 
         if (typeof prompt !== 'string' || !prompt.trim()) {
             return jsonWithCors({ error: 'Prompt is required' }, { status: 400 });
@@ -818,6 +827,24 @@ export async function POST(req: Request) {
         }
 
         const intent = routeMusicIntent(prompt, context);
+        const parsedArrangement = arrangementContextSchema.safeParse(arrangementContext);
+        const arrangement = normalizeArrangementContext(parsedArrangement.success
+            ? { ...parsedArrangement.data, sessionBpm: context.currentBpm }
+            : arrangementContext);
+        const frequency: FrequencySnapshot | null = frequencyData && typeof frequencyData === 'object'
+            ? {
+                ...(Number.isFinite(frequencyData.peakDbfs) ? { peakDbfs: Number(frequencyData.peakDbfs) } : {}),
+                ...(Number.isFinite(frequencyData.rmsDbfs) ? { rmsDbfs: Number(frequencyData.rmsDbfs) } : {}),
+                ...(Number.isFinite(frequencyData.lowEnergy) ? { lowEnergy: Number(frequencyData.lowEnergy) } : {}),
+                ...(Number.isFinite(frequencyData.midEnergy) ? { midEnergy: Number(frequencyData.midEnergy) } : {}),
+                ...(Number.isFinite(frequencyData.highEnergy) ? { highEnergy: Number(frequencyData.highEnergy) } : {}),
+            }
+            : null;
+        const withArrange = <T extends { type: string }>(response: T) =>
+            applyArrangeChatResponse({
+                response: response as unknown as Parameters<typeof applyArrangeChatResponse>[0]['response'],
+                prompt, intent, context, arrangement, frequency,
+            }) as unknown as T;
 
         if (generationMode === 'variation') {
             const parsed = VariationPreviewSchema.safeParse(preview);
@@ -855,7 +882,7 @@ export async function POST(req: Request) {
                 }
                 const ssnn = JSON.stringify(controlState.ssnn) === JSON.stringify(quick.newState.ssnn)
                     ? undefined : quick.newState.ssnn;
-                return jsonWithCors({
+                return jsonWithCors(withArrange({
                     type: 'update_tracks',
                     thought: quick.response,
                     bpm: quick.newState.bpm,
@@ -868,7 +895,7 @@ export async function POST(req: Request) {
                         tracks: trackPatch,
                         ssnn,
                     },
-                });
+                }));
             }
         }
 
@@ -913,13 +940,14 @@ export async function POST(req: Request) {
             });
             const offerVariation = generationMode === 'preview' && request === 'session'
                 && intent.kind === 'create_full_style' && !!OPENROUTER_API_KEY && musicAgentResponse.type === 'update_tracks';
-            return jsonWithCors(offerVariation ? { ...musicAgentResponse, variationAvailable: true } : musicAgentResponse);
+            const arranged = withArrange(musicAgentResponse);
+            return jsonWithCors(offerVariation ? { ...arranged, variationAvailable: true } : arranged);
         }
 
         const deterministicResponse = buildDeterministicMusicResponse(intent, context);
         if (deterministicResponse) {
             console.log(`[API/Agent] Deterministic music template selected for prompt: "${prompt}" (${intent.kind}/${intent.templateId})`);
-            return jsonWithCors(deterministicResponse);
+            return jsonWithCors(withArrange(deterministicResponse));
         }
 
         if (!OPENROUTER_API_KEY) {
@@ -929,7 +957,7 @@ export async function POST(req: Request) {
                 context,
                 'OpenRouter is not configured - generating music locally based on your request.',
             );
-            return jsonWithCors({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) });
+            return jsonWithCors(withArrange({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) }));
         }
 
         // Build audio analysis context for the AI
@@ -1013,7 +1041,7 @@ User Request: ${prompt}`
             console.warn(`[API/Agent] ${reason}`, lastError);
             console.warn(`[API/Agent] Attempted models: ${attemptedModels.join(', ')}`);
             const fallback = buildProviderFallback(intent, context, reason);
-            return jsonWithCors({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) });
+            return jsonWithCors(withArrange({ ...fallback, thought: withBuiltInGeneratorNotice(fallback.thought) }));
         }
 
         const raw = completion.choices[0].message.content?.trim() || '';
@@ -1099,7 +1127,7 @@ User Request: ${prompt}`
                 } else {
                     detectedTracks.melody = sanitizedCode;
                 }
-                return jsonWithCors(await buildValidatedTrackPayload({
+                return jsonWithCors(withArrange(await buildValidatedTrackPayload({
                     prompt,
                     currentCode,
                     intent,
@@ -1107,7 +1135,7 @@ User Request: ${prompt}`
                     raw,
                     tracks: detectedTracks,
                     thought: 'Extracted pattern from AI response',
-                }));
+                })));
             }
         }
 
@@ -1166,7 +1194,7 @@ User Request: ${prompt}`
                 console.log('[API/Agent] Final enforced tracks:', JSON.stringify(Object.fromEntries(
                     Object.entries(previewTracks).map(([k, v]) => [k, v ? v.substring(0, 60) + '...' : null])
                 )));
-                return jsonWithCors(await buildValidatedTrackPayload({
+                return jsonWithCors(withArrange(await buildValidatedTrackPayload({
                     prompt,
                     currentCode,
                     intent,
@@ -1175,7 +1203,7 @@ User Request: ${prompt}`
                     bpm,
                     tracks: sanitizedTracks,
                     thought: parsed.thought || '',
-                }));
+                })));
             }
 
             if (parsed.type === 'code' && parsed.content) {
@@ -1233,7 +1261,7 @@ User Request: ${prompt}`
                 detectedTracks.melody = sanitizedCode;
             }
 
-            return jsonWithCors(await buildValidatedTrackPayload({
+            return jsonWithCors(withArrange(await buildValidatedTrackPayload({
                 prompt,
                 currentCode,
                 intent,
@@ -1242,10 +1270,10 @@ User Request: ${prompt}`
                 bpm: extractBpmFromPrompt(prompt) ?? 128,
                 tracks: detectedTracks,
                 thought: 'Generated pattern from AI response',
-            }));
+            })));
         }
 
-        return jsonWithCors(buildIntentFallback(intent, context, 'Generated deterministic fallback music based on your request.'));
+        return jsonWithCors(withArrange(buildIntentFallback(intent, context, 'Generated deterministic fallback music based on your request.')));
 
     } catch (error: unknown) {
         console.error('[API/Agent] Error:', error);

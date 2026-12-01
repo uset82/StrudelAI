@@ -301,7 +301,9 @@ function validateIntentRequirements(tracks: TrackMap, prompt: string, intent: Mu
         return issues;
     }
 
+    const preservesTonalTracks = intent.preserveTracks.some((trackId) => trackId !== 'drums');
     const expectsDrumOnly = (
+        !preservesTonalTracks &&
         intent.targetTracks.length === 1 &&
         intent.targetTracks[0] === 'drums' &&
         (

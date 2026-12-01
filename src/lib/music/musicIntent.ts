@@ -2,6 +2,7 @@ import { InstrumentType, SonicSessionState } from '@/types/sonic';
 import {
     GenreKey,
     detectGenre,
+    isAdditiveDrumEditPrompt,
     isDoubleTapDrumPrompt,
     isDrumOnlyPrompt,
     isMichaelJacksonPrompt,
@@ -183,10 +184,11 @@ function parseRequestedBpm(prompt: string) {
 
 function buildIntent(params: Omit<MusicIntent, 'currentBpm' | 'isDrumOnly'>, context: MusicContext): MusicIntent {
     const targetsOnlyDrums = params.targetTracks.length === 1 && params.targetTracks[0] === 'drums';
+    const preservesTonalTracks = params.preserveTracks.some((trackId) => trackId !== 'drums');
     return {
         ...params,
         currentBpm: context.currentBpm,
-        isDrumOnly: targetsOnlyDrums && (
+        isDrumOnly: targetsOnlyDrums && !preservesTonalTracks && (
             params.kind === 'track_only' ||
             params.kind === 'modify_current_track' ||
             params.kind === 'style_reference' ||
@@ -301,6 +303,19 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
             referenceStyle: null,
             nextBpm: getTempoTarget(normalized, context.currentBpm),
             reason: 'Tempo edit: preserve the current musical context and only adjust BPM.',
+        }, context);
+    }
+
+    if (isAdditiveDrumEditPrompt(normalized)) {
+        return buildIntent({
+            kind: 'modify_current_track',
+            targetTracks: ['drums'],
+            preserveTracks: NON_DRUM_TRACKS,
+            clearTracks: [],
+            templateId: drumTemplateForPrompt(normalized),
+            referenceStyle: null,
+            nextBpm: context.currentBpm,
+            reason: 'Contextual drum edit: regenerate only the drum lane and preserve every active tonal track.',
         }, context);
     }
 

@@ -29,6 +29,8 @@
 .playlist-tools button:hover:not(:disabled), .playlist-local-transport button:hover { background: #57646a; }
 .playlist-tools button[aria-pressed="true"] { background: #354342; border-color: #657b65; color: #d0e9af; }
 .playlist-tool-end { display: flex; align-items: center; gap: 3px; margin-left: auto; }
+/* PAT and SONG clocks disagree: never hide it. */
+.playlist-bpm-drift { display: inline-flex; align-items: center; min-height: 22px; padding: 2px 5px; border: 1px solid #9a7a45; border-radius: 3px; color: #f3d9a7; background: #4b4132; font: 10px/1.2 monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .playlist-add-track { position: relative; }
 .playlist-small-menu, .playlist-clip-menu { z-index: 100; padding: 4px; border: 1px solid #647278; border-radius: 4px; box-shadow: 0 4px 14px #19212770; background: #39454b; color: #e4e9e7; }
 .playlist-small-menu { position: absolute; left: 0; top: 100%; min-width: 112px; }
@@ -109,6 +111,14 @@
 .playlist-clip-options { margin-left: auto; width: 19px; height: 18px; display: grid; place-content: center; opacity: 0; }
 .playlist-clip:hover .playlist-clip-options, .playlist-clip.is-selected .playlist-clip-options, .playlist-clip-options:focus-visible { opacity: 1; }
 .playlist-clip-events { position: absolute; left: 0; top: 23px; width: 100%; height: calc(100% - 29px); pointer-events: none; opacity: .88; }
+/* One faint line per drum role, so added kicks/snares/hats read as separate rows. */
+.playlist-clip-row-guide { fill: none; stroke: #ffffff2e; stroke-width: .6; stroke-dasharray: 2 3; }
+/* Chat rewrote this clip: a single short flash, dropped under reduced motion. */
+.playlist-clip-events[data-updated] { animation: playlist-clip-flash .7s ease-out; }
+@keyframes playlist-clip-flash {
+    from { opacity: .88; filter: brightness(1.9); }
+    to { opacity: .88; filter: none; }
+}
 .playlist-clip-source { display: block; overflow: hidden; padding: 5px 6px; white-space: nowrap; text-overflow: ellipsis; font: 10px/1.3 monospace; }
 .playlist-handle { position: absolute; right: 0; top: 18px; bottom: 0; width: 9px; cursor: ew-resize; touch-action: none; }
 .playlist-handle:hover { background: #deead526; }
@@ -124,6 +134,9 @@
 .playlist-strip input::-webkit-slider-thumb { appearance: none; width: 18px; height: 9px; background: linear-gradient(#c7d0cc 0 40%, #45555b 40% 55%, #a2aea9 55%); border: 1px solid #28353b; border-radius: 2px; }
 .playlist-strip input::-moz-range-thumb { width: 18px; height: 8px; background: #b4bfba; border: 1px solid #263139; }
 .playlist-strip output { color: #caD3d0; font: 10px/1.2 monospace; }
+/* Active lane filter, from the same tokens the mixer already uses. */
+.playlist-strip-filter { padding: 1px 3px; border: 1px solid #6d7a72; border-radius: 2px; color: #d5ddca; background: #2f3a3b; font: 9px/1.3 monospace; white-space: nowrap; }
+.playlist-strip-filter[data-filter="hpf"] { border-color: #8a7f5e; color: #ecd9a9; }
 @media (max-width: 900px) {
     .playlist-tools { gap: 2px; padding-inline: 6px; }
     .playlist-track-head { padding-inline: 5px; }
@@ -135,7 +148,9 @@
     .playlist-tools { padding: 0 3px; gap: 0; flex-wrap: wrap; }
     .playlist-tools button { padding-inline: 4px; }
     .playlist-tool-divider { display: none; }
-    .playlist-tools > button > span, .playlist-add-track > button > span, .playlist-tool-end span { display: none; }
+    .playlist-tools > button > span, .playlist-add-track > button > span, .playlist-tool-end button > span { display: none; }
+    /* The drift pill is a status, not a button label: keep it readable. */
+    .playlist-bpm-drift { font-size: 9px; padding-inline: 3px; }
     .playlist-tools > button, .playlist-add-track > button, .playlist-tool-end button { width: 44px; min-height: 44px; }
     .playlist-small-menu button, .playlist-clip-menu button { min-height: 44px; width: 100%; }
     .playlist-clip-menu { max-height: min(80dvh, 600px); overflow-y: auto; }
@@ -156,4 +171,4 @@
     .playlist-strip input { width: 44px; min-height: 64px; border: none; border-radius: 0; background: linear-gradient(90deg, transparent 0 calc(50% - 3px), #253137 calc(50% - 3px) calc(50% + 3px), transparent calc(50% + 3px)); }
 }
 @media (max-height: 680px) { .playlist-strip { min-height: 75px; } .playlist-strip input { height: 38px; } }
-
+@media (prefers-reduced-motion: reduce) { .playlist-clip-events[data-updated] { animation: none; } }

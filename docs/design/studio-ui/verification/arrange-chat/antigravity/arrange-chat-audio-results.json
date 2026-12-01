@@ -1,0 +1,94 @@
+{
+  "timestamp": "2026-12-01T18:44:14.082Z",
+  "cold": {
+    "contexts": 0,
+    "mic": 0
+  },
+  "drumsBefore": {
+    "events": 120,
+    "voices": "fill:0 hat:66 other:0 snare:18 kick:36"
+  },
+  "drumsAfter": {
+    "events": 208,
+    "voices": "fill:0 hat:128 other:0 snare:32 kick:48"
+  },
+  "arrangeBassPreserved": true,
+  "arrangeGuitarPreserved": true,
+  "sessionTonalTracksPreserved": true,
+  "sessionRockKitPreserved": true,
+  "driftBeforeApply": "PAT 124 · SONG 120 BPM",
+  "driftAfterApply": null,
+  "lockedBpm": 124,
+  "stripsAfter": [
+    {
+      "name": "Audio",
+      "db": "-0.9 dB",
+      "filter": null
+    },
+    {
+      "name": "Vocals",
+      "db": "0.0 dB",
+      "filter": null
+    },
+    {
+      "name": "Drums",
+      "db": "-0.8 dB",
+      "filter": "HPF 40 Hz"
+    },
+    {
+      "name": "Bass",
+      "db": "0.0 dB",
+      "filter": null
+    },
+    {
+      "name": "Guitar",
+      "db": "0.0 dB",
+      "filter": null
+    },
+    {
+      "name": "Piano",
+      "db": "-3.3 dB",
+      "filter": null
+    },
+    {
+      "name": "Other",
+      "db": "-3.7 dB",
+      "filter": null
+    },
+    {
+      "name": "Reverb",
+      "db": "0.0 dB",
+      "filter": null
+    }
+  ],
+  "cardText": "Arrange updated1 clip · 1 lane · 1 dB · 1 filterUndoDrums: 16-step recorded rock kit; drums only, -0.8 dB.Groove fits 124 BPMThe session is 124 BPM while the Playlist is 120 BPM.Apply 124 BPM",
+  "audio": {
+    "beforeMoreBeats": {
+      "wavFile": "listening/song-before-drums.wav",
+      "sampleRate": 48000,
+      "samples": 154624,
+      "rmsDbfs": -24.43,
+      "samplePeakDbfs": -8.45,
+      "integratedLufs": -26.6,
+      "truePeakDbfs": -8.4
+    },
+    "afterMoreBeats": {
+      "wavFile": "listening/song-after-more-beats.wav",
+      "sampleRate": 48000,
+      "samples": 153600,
+      "rmsDbfs": -23.73,
+      "samplePeakDbfs": -7.63,
+      "integratedLufs": -26.1,
+      "truePeakDbfs": -7.6
+    },
+    "afterApply132Bpm": {
+      "wavFile": "listening/song-after-132bpm.wav",
+      "sampleRate": 48000,
+      "samples": 153600,
+      "rmsDbfs": -24.12,
+      "samplePeakDbfs": -7.61,
+      "integratedLufs": -26.4,
+      "truePeakDbfs": -7.6
+    }
+  }
+}

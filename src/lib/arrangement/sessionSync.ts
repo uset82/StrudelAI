@@ -1,3 +1,5 @@
+import * as strudelCore from '@strudel/core';
+import { m as strudelMini } from '@strudel/mini';
 import {
     ArrangementMarker,
     ArrangementState,
@@ -6,6 +8,12 @@ import {
     Lane,
     SonicSessionState,
 } from '@/types/sonic';
+import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
+import {
+    dbToLinearGainSplit,
+    type ArrangementAgentPatch,
+    type RhythmReport,
+} from '@/lib/studio/arrangeChatPlan';
 
 /** Persist plain hex in project data. The workspace uses these defaults as role tokens. */
 export const ARRANGEMENT_TRACK_COLORS: Record<InstrumentType, string> = {
@@ -337,4 +345,364 @@ export function formatBarTime(bar: number, bpm: number, beatsPerBar = 4): string
     const secs = Math.floor(seconds % 60);
     const ms = Math.floor((seconds % 1) * 1000);
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function canonicalLaneNameForTrack(trackId: InstrumentType): string {
+    return SESSION_TRACKS.find((t) => t.id === trackId)?.laneName ?? 'Drums';
+}
+
+type OnsetEvent = { whole?: { begin: { valueOf(): number } }; hasOnset(): boolean };
+type OnsetPattern = { queryArc(start: number, end: number): OnsetEvent[] };
+type OnsetMethod = (value: unknown) => OnsetPattern;
+const onsetMini = (v: string | number) => (typeof v === 'string' ? strudelMini(v) : v);
+const onsetRuntime: StudioDraftRuntime<OnsetPattern> = {
+    sound: (v) => strudelCore.s(strudelMini(v)),
+    note: (v) => strudelCore.note(onsetMini(v)),
+    index: (v) => strudelCore.n(onsetMini(v)),
+    stack: (ps) => strudelCore.stack(...ps),
+    slowcat: (ps) => strudelCore.slowcat(...ps),
+    method(p, name, v) {
+        const fn = (p as unknown as Record<string, OnsetMethod>)[name];
+        return fn.call(p, name === 's' || name === 'n' ? onsetMini(v) : v);
+    },
+};
+
+function countPatternBarOnsets(source: string): number {
+    try {
+        const pat = interpretStrudelDraft(source, onsetRuntime);
+        let count = 0;
+        for (const ev of pat.queryArc(0, 1)) {
+            if (ev.whole && ev.hasOnset()) count += 1;
+        }
+        return count;
+    } catch {
+        return 0;
+    }
+}
+
+function ensureDrumDensityFloor(pattern: string, existingClips: Clip[], summary: string): string {
+    if (/\b(less|thin|sparse|quieter|fewer|strip|minimal|half)\b/i.test(summary)) return pattern;
+    const existingMax = existingClips.reduce((max, c) => Math.max(max, countPatternBarOnsets(c.pattern)), 0);
+    if (existingMax <= 0) return pattern;
+    const nextCount = countPatternBarOnsets(pattern);
+    if (nextCount <= 0 || nextCount >= existingMax) return pattern;
+    const deficit = existingMax - nextCount;
+    const fastSuffix = deficit > 4 ? '.fast(2)' : '';
+    const accent = /aether_rock_/i.test(pattern)
+        ? `s('~ aether_rock_hat:3 ~ aether_rock_hat:1 ~ aether_rock_hat:3 ~ aether_rock_hat:2')${fastSuffix}.gain(0.18).hpf(6200)`
+        : /RolandTR808_/i.test(pattern)
+            ? `s('~ RolandTR808_oh ~ RolandTR808_cp ~ RolandTR808_oh ~ RolandTR808_cp')${fastSuffix}.gain(0.14).hpf(5400)`
+            : `s('~ RolandTR909_oh ~ RolandTR909_cp ~ RolandTR909_oh ~ RolandTR909_cp')${fastSuffix}.gain(0.14).hpf(5400)`;
+    return `stack(${pattern}, ${accent})`;
+}
+
+function findTargetLaneIndex(lanes: Lane[], trackId: InstrumentType, preferredName?: string): number {
+    if (preferredName) {
+        const byPreferred = lanes.findIndex((l) => l.name.toLowerCase() === preferredName.toLowerCase());
+        if (byPreferred >= 0) return byPreferred;
+    }
+    const canonical = canonicalLaneNameForTrack(trackId).toLowerCase();
+    const byCanonical = lanes.findIndex((l) => l.name.toLowerCase() === canonical);
+    if (byCanonical >= 0) return byCanonical;
+    return lanes.findIndex((l) => l.type === trackId);
+}
+
+function carveClipsAroundWindow(clips: Clip[], winStart: number, winEnd: number): Clip[] {
+    const out: Clip[] = [];
+    for (const clip of clips) {
+        const clipEnd = clip.startBar + clip.lengthBars;
+        if (clipEnd <= winStart || clip.startBar >= winEnd) {
+            out.push(clip);
+            continue;
+        }
+        // Left remainder before [winStart, winEnd)
+        if (clip.startBar < winStart) {
+            out.push({
+                ...clip,
+                lengthBars: winStart - clip.startBar,
+            });
+        }
+        // Right remainder after [winStart, winEnd)
+        if (clipEnd > winEnd) {
+            out.push({
+                ...clip,
+                id: generateId('clip'),
+                name: `${clip.name.slice(0, 110)} cont.`,
+                startBar: winEnd,
+                lengthBars: clipEnd - winEnd,
+            });
+        }
+    }
+    return out.sort((a, b) => a.startBar - b.startBar);
+}
+
+/**
+ * Surgically apply an AI chat `ArrangementAgentPatch` + optional `RhythmReport` onto `ArrangementState`:
+ * - In `targeted_lanes` mode (e.g., "add more beats to the drums"), updates ONLY the targeted lane's
+ *   clips, `dB` fader, and filter `Hz` while preserving manual clip positions, lengths, and patterns
+ *   on every untouched lane (such as `Bass`, `Guitar`, `Vocals`, `Piano`, `Audio`).
+ * - In `full_arrangement` mode, updates active role lanes across `loopStart..loopEnd` and syncs BPM/scale.
+ * - Preserves `isPlaying` and `currentBar` so live `SONG` playback continues seamlessly.
+ */
+export function applyAgentArrangementPatch(
+    arrangement: ArrangementState,
+    sessionState: SonicSessionState | null,
+    patch: ArrangementAgentPatch,
+    rhythmReport?: RhythmReport | null,
+): { arrangement: ArrangementState; changed: boolean; updatedClipIds: string[]; updatedLaneIds: string[] } {
+    const baseGroup = arrangement.groups[0] ?? {
+        id: 'group-main',
+        name: 'Session',
+        collapsed: false,
+        color: '#63747b',
+        muted: false,
+        solo: false,
+        volume: 1,
+        lanes: [],
+    };
+    const nextLanes = baseGroup.lanes.map((lane) => ({
+        ...lane,
+        clips: lane.clips.map((c) => ({ ...c })),
+        ...(lane.fx ? { fx: { ...lane.fx, ...(lane.fx.filter ? { filter: { ...lane.fx.filter } } : {}) } } : {}),
+    }));
+
+    let totalBars = arrangement.totalBars;
+    const loopStart = patch.loopBars ? Math.max(0, patch.loopBars.startBar) : arrangement.loopStart;
+    const loopEnd = patch.loopBars ? Math.max(loopStart + 1, patch.loopBars.endBar) : arrangement.loopEnd;
+    if (loopEnd > totalBars) totalBars = loopEnd;
+    const loopSpan = Math.max(1, loopEnd - loopStart);
+
+    const updatedClipIds: string[] = [];
+    const updatedLaneIds = new Set<string>();
+    let mutated = totalBars !== arrangement.totalBars || loopStart !== arrangement.loopStart || loopEnd !== arrangement.loopEnd;
+
+    const ensureLane = (trackId: InstrumentType, preferredName?: string): number => {
+        const idx = findTargetLaneIndex(nextLanes, trackId, preferredName);
+        if (idx >= 0) return idx;
+        const canonicalName = preferredName ?? canonicalLaneNameForTrack(trackId);
+        const preset = DAW_TRACK_PRESETS.find((p) => p.name.toLowerCase() === canonicalName.toLowerCase())
+            ?? DAW_TRACK_PRESETS.find((p) => p.type === trackId)
+            ?? getArrangementLanePreset(trackId);
+        const created: Lane = {
+            ...preset,
+            id: `lane-${canonicalName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+            name: canonicalName,
+            clips: [],
+        };
+        nextLanes.push(created);
+        mutated = true;
+        return nextLanes.length - 1;
+    };
+
+    // In full_arrangement mode, clear clips on session role lanes whose session track was silenced
+    // while keeping Audio / custom non-session lanes intact.
+    if (patch.scope === 'full_arrangement' && sessionState) {
+        const patchedTracks = new Set(patch.clips.map((c) => c.trackId));
+        for (const role of SESSION_TRACKS) {
+            if (patchedTracks.has(role.id)) continue;
+            const pat = usableSessionSource(sessionState.tracks[role.id]?.pattern);
+            if (!pat) {
+                const idx = findTargetLaneIndex(nextLanes, role.id, role.laneName);
+                if (idx >= 0 && nextLanes[idx].clips.length > 0) {
+                    nextLanes[idx] = { ...nextLanes[idx], clips: [] };
+                    updatedLaneIds.add(nextLanes[idx].id);
+                    mutated = true;
+                }
+            }
+        }
+    }
+
+    // Track per-track clip gain boosts (> 0 dB) from laneMix
+    const clipGainByTrack = new Map<InstrumentType, number>();
+    for (const mix of patch.laneMix) {
+        const idx = ensureLane(mix.trackId, mix.laneName);
+        const lane = nextLanes[idx];
+        let laneChanged = false;
+        let nextVolume = lane.volume;
+        if (typeof mix.targetDb === 'number') {
+            const { laneVolume, clipGain } = dbToLinearGainSplit(mix.targetDb);
+            clipGainByTrack.set(mix.trackId, clipGain);
+            if (Math.abs(laneVolume - lane.volume) > 0.0005) {
+                nextVolume = laneVolume;
+                laneChanged = true;
+            }
+        }
+        let nextPan = lane.pan;
+        if (typeof mix.pan === 'number' && Math.abs(mix.pan - lane.pan) > 0.0005) {
+            nextPan = mix.pan;
+            laneChanged = true;
+        }
+        let nextFx = lane.fx;
+        if (mix.filter) {
+            const prevF = lane.fx?.filter;
+            if (!prevF || prevF.type !== mix.filter.type || prevF.cutoff !== mix.filter.cutoffHz || prevF.q !== mix.filter.q) {
+                nextFx = {
+                    ...lane.fx,
+                    filter: {
+                        type: mix.filter.type,
+                        cutoff: mix.filter.cutoffHz,
+                        ...(mix.filter.q !== undefined ? { q: mix.filter.q } : {}),
+                    },
+                };
+                laneChanged = true;
+            }
+        }
+        if (laneChanged) {
+            nextLanes[idx] = { ...lane, volume: nextVolume, pan: nextPan, fx: nextFx };
+            updatedLaneIds.add(lane.id);
+            mutated = true;
+        }
+    }
+
+    for (const clipPatch of patch.clips) {
+        const rawPattern = usableSessionSource(clipPatch.pattern);
+        if (!rawPattern) continue;
+        const idx = ensureLane(clipPatch.trackId);
+        const lane = nextLanes[idx];
+        const pattern = patch.scope === 'targeted_lanes' && clipPatch.trackId === 'drums' && clipPatch.mode !== 'insert_fill_bar'
+            ? ensureDrumDensityFloor(rawPattern, lane.clips, patch.summary)
+            : rawPattern;
+        const targetGain = clipGainByTrack.get(clipPatch.trackId);
+
+        const hasSiblingFill = patch.clips.some(
+            (other) => other !== clipPatch && other.trackId === clipPatch.trackId && other.mode === 'insert_fill_bar',
+        );
+        const shouldUpdateExistingInPlace = clipPatch.mode === 'update_existing_clips' || (
+            patch.scope === 'targeted_lanes' &&
+            clipPatch.mode === 'replace_lane_loop' &&
+            !hasSiblingFill &&
+            lane.clips.length > 0
+        );
+
+        if (shouldUpdateExistingInPlace) {
+            if (lane.clips.length > 0) {
+                const inLoop = lane.clips.filter((c) => c.startBar < loopEnd && c.startBar + c.lengthBars > loopStart);
+                const targets = inLoop.length > 0 ? inLoop : lane.clips;
+                const targetSet = new Set(targets.map((c) => c.id));
+                const nextClips = lane.clips.map((c) => {
+                    if (!targetSet.has(c.id)) return c;
+                    const gain = targetGain ?? c.gain ?? 1;
+                    const nextName = clipPatch.clipName || c.name;
+                    if (c.pattern === pattern && (c.gain ?? 1) === gain && c.name === nextName) return c;
+                    mutated = true;
+                    updatedClipIds.push(c.id);
+                    return { ...c, name: nextName, pattern, gain, muted: false };
+                });
+                nextLanes[idx] = { ...lane, muted: false, clips: nextClips };
+                updatedLaneIds.add(lane.id);
+            } else {
+                const start = Math.max(0, clipPatch.startBar ?? loopStart);
+                const len = Math.max(1, clipPatch.lengthBars ?? loopSpan);
+                if (start + len > totalBars) totalBars = start + len;
+                const created: Clip = {
+                    ...makeClip(clipPatch.clipName, pattern, start, len, ARRANGEMENT_TRACK_COLORS[clipPatch.trackId] ?? lane.color, false),
+                    gain: targetGain ?? 1,
+                };
+                nextLanes[idx] = { ...lane, muted: false, clips: [created] };
+                updatedClipIds.push(created.id);
+                updatedLaneIds.add(lane.id);
+                mutated = true;
+            }
+            continue;
+        }
+
+        if (clipPatch.mode === 'insert_fill_bar') {
+            const fillLen = Math.max(1, clipPatch.lengthBars ?? 1);
+            const fillStart = Math.max(0, clipPatch.startBar ?? Math.max(0, loopEnd - fillLen));
+            const fillEnd = fillStart + fillLen;
+            if (fillEnd > totalBars) totalBars = fillEnd;
+            const carved = carveClipsAroundWindow(lane.clips, fillStart, fillEnd);
+            const fillClip: Clip = {
+                ...makeClip(clipPatch.clipName, pattern, fillStart, fillLen, ARRANGEMENT_TRACK_COLORS[clipPatch.trackId] ?? lane.color, false),
+                gain: targetGain ?? 1,
+            };
+            nextLanes[idx] = {
+                ...lane,
+                muted: false,
+                clips: [...carved, fillClip].sort((a, b) => a.startBar - b.startBar),
+            };
+            updatedClipIds.push(fillClip.id);
+            updatedLaneIds.add(lane.id);
+            mutated = true;
+            continue;
+        }
+
+        if (clipPatch.mode === 'add_section_clip') {
+            const secLen = Math.max(1, clipPatch.lengthBars ?? loopSpan);
+            const lastEnd = lane.clips.reduce((max, c) => Math.max(max, c.startBar + c.lengthBars), 0);
+            const secStart = Math.max(0, clipPatch.startBar ?? lastEnd);
+            const secEnd = secStart + secLen;
+            if (secEnd > totalBars) totalBars = secEnd;
+            const carved = carveClipsAroundWindow(lane.clips, secStart, secEnd);
+            const secClip: Clip = {
+                ...makeClip(clipPatch.clipName, pattern, secStart, secLen, ARRANGEMENT_TRACK_COLORS[clipPatch.trackId] ?? lane.color, false),
+                gain: targetGain ?? 1,
+            };
+            nextLanes[idx] = {
+                ...lane,
+                muted: false,
+                clips: [...carved, secClip].sort((a, b) => a.startBar - b.startBar),
+            };
+            updatedClipIds.push(secClip.id);
+            updatedLaneIds.add(lane.id);
+            mutated = true;
+            continue;
+        }
+
+        // 'replace_lane_loop'
+        const repStart = Math.max(0, clipPatch.startBar ?? loopStart);
+        const repLen = Math.max(1, clipPatch.lengthBars ?? loopSpan);
+        const repEnd = repStart + repLen;
+        if (repEnd > totalBars) totalBars = repEnd;
+        const outside = carveClipsAroundWindow(lane.clips, repStart, repEnd);
+        const repClip: Clip = {
+            ...makeClip(clipPatch.clipName, pattern, repStart, repLen, ARRANGEMENT_TRACK_COLORS[clipPatch.trackId] ?? lane.color, false),
+            gain: targetGain ?? 1,
+        };
+        nextLanes[idx] = {
+            ...lane,
+            muted: false,
+            clips: [...outside, repClip].sort((a, b) => a.startBar - b.startBar),
+        };
+        updatedClipIds.push(repClip.id);
+        updatedLaneIds.add(lane.id);
+        mutated = true;
+    }
+
+    let nextBpm = arrangement.bpm;
+    if (rhythmReport?.autoApplyTempo && rhythmReport.recommendedBpm) {
+        if (rhythmReport.recommendedBpm !== arrangement.bpm) {
+            nextBpm = rhythmReport.recommendedBpm;
+            mutated = true;
+        }
+    } else if (patch.scope === 'full_arrangement' && sessionState?.bpm && sessionState.bpm !== arrangement.bpm) {
+        nextBpm = Math.max(40, Math.min(240, Math.round(sessionState.bpm)));
+        mutated = true;
+    }
+
+    const nextScale = sessionState?.scale && sessionState.scale !== 'N/A' ? sessionState.scale : arrangement.scale;
+    if (nextScale !== arrangement.scale) mutated = true;
+
+    if (!mutated) {
+        return { arrangement, changed: false, updatedClipIds: [], updatedLaneIds: [] };
+    }
+
+    const nextGroups = arrangement.groups.length > 0
+        ? arrangement.groups.map((g, i) => (i === 0 ? { ...g, lanes: nextLanes } : g))
+        : [{ ...baseGroup, lanes: nextLanes }];
+
+    return {
+        changed: true,
+        updatedClipIds,
+        updatedLaneIds: [...updatedLaneIds],
+        arrangement: {
+            ...arrangement,
+            bpm: nextBpm,
+            scale: nextScale,
+            totalBars,
+            loopStart,
+            loopEnd,
+            groups: nextGroups,
+        },
+    };
 }

@@ -1,9 +1,10 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as core from '@strudel/core';
 import { m } from '@strudel/mini';
 import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
+import { DRUM_VOICE_ROWS, drumTickPath, drumVoiceFor, type DrumVoice } from '@/lib/studio/arrangeClipRows';
 import { applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import type { Lane } from '@/types/sonic';
 
@@ -55,7 +56,7 @@ function clipEvents(source: string, start: number, bars: number) {
                 const begin = event.whole.begin.valueOf() - start;
                 const end = Math.min(bars, event.endClipped.valueOf() - start);
                 const { s, n, note } = event.value;
-                events.push({ begin, end, pitch: pitch(note), sound: `${s ?? ''}:${n ?? ''}:${note ?? ''}` });
+                events.push({ begin, end, pitch: pitch(note), sample: s, sound: `${s ?? ''}:${n ?? ''}:${note ?? ''}` });
                 if (events.length > 2048) return null;
             }
         }
@@ -70,9 +71,25 @@ export const ArrangementClipPreview = memo(function ArrangementClipPreview({
     pattern, startBar, bars, barWidth, laneType,
 }: { pattern: string; startBar: number; bars: number; barWidth: number; laneType: Lane['type'] }) {
     const events = useMemo(() => clipEvents(pattern, startBar, bars), [pattern, startBar, bars]);
+
+    // A short highlight when chat rewrites the clip, so the change is noticed.
+    // The CSS drops the animation under prefers-reduced-motion.
+    const previous = useRef(pattern);
+    const [updated, setUpdated] = useState(false);
+    useEffect(() => {
+        if (previous.current === pattern) return;
+        previous.current = pattern;
+        // The repo lints against synchronously setting state in an effect, so
+        // the flash starts on the next frame.
+        const frame = requestAnimationFrame(() => setUpdated(true));
+        const timer = setTimeout(() => setUpdated(false), 700);
+        return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+    }, [pattern]);
+
     if (!events) return <div className="playlist-clip-source"><span>{bars} {bars === 1 ? 'bar' : 'bars'}</span><code>{pattern.replace(/^expr:/, '')}</code></div>;
     if (!events.length) return null;
-    const ticks = laneType === 'drums' || laneType === 'fx' || events.some(event => event.pitch === undefined);
+    const drums = laneType === 'drums';
+    const ticks = drums || laneType === 'fx' || events.some(event => event.pitch === undefined);
     const sounds = new Map<string, number>();
     const rows = events.map(event => {
         if (!ticks && event.pitch !== undefined) return event.pitch;
@@ -80,17 +97,32 @@ export const ArrangementClipPreview = memo(function ArrangementClipPreview({
         return sounds.get(event.sound)!;
     });
     const low = Math.min(...rows), high = Math.max(...rows);
-    const path = events.map(({ begin, end }, index) => {
-        const y = high === low ? 12 : 4 + 16 * (high - rows[index]) / (high - low);
-        const x = begin * barWidth;
-        if (ticks) return `M${(x + 1).toFixed(2)} ${(y - 2.5).toFixed(2)}v5`;
-        const width = Math.max(0.5, (end - begin) * barWidth - 1);
-        return `M${x.toFixed(2)} ${y.toFixed(2)}h${width.toFixed(2)}`;
-    }).join(' ');
+    const path = drums
+        ? drumTickPath(events.map(({ begin, sample, sound, pitch }) => ({ begin, voice: drumVoiceFor(sample ?? sound, pitch) })), barWidth)
+        : events.map(({ begin, end }, index) => {
+            const y = high === low ? 12 : 4 + 16 * (high - rows[index]) / (high - low);
+            const x = begin * barWidth;
+            if (ticks) return `M${(x + 1).toFixed(2)} ${(y - 2.5).toFixed(2)}v5`;
+            const width = Math.max(0.5, (end - begin) * barWidth - 1);
+            return `M${x.toFixed(2)} ${y.toFixed(2)}h${width.toFixed(2)}`;
+        }).join(' ');
+    const voiceCounts = drums
+        ? events.reduce<Record<DrumVoice, number>>((counts, event) => {
+            counts[drumVoiceFor(event.sample ?? event.sound, event.pitch)] += 1;
+            return counts;
+        }, { fill: 0, hat: 0, other: 0, snare: 0, kick: 0 })
+        : null;
     return (
         <svg className="playlist-clip-events" data-events={ticks ? 'steps' : 'notes'} data-event-count={events.length}
-            width={bars * barWidth} viewBox={`0 0 ${bars * barWidth} 24`} preserveAspectRatio="none" aria-hidden="true">
-            <path d={path} fill="none" stroke="currentColor" strokeWidth={ticks ? 2 : 3} vectorEffect="non-scaling-stroke" />
+            data-voices={voiceCounts ? Object.entries(voiceCounts).map(([voice, count]) => `${voice}:${count}`).join(' ') : undefined}
+            data-updated={updated || undefined}
+            width={bars * barWidth} viewBox={`0 0 ${bars * barWidth} ${drums ? 28 : 24}`} preserveAspectRatio="none" aria-hidden="true">
+            {drums && <>
+                {/* Faint guide lines keep the five lanes readable between onsets. */}
+                {Object.values(DRUM_VOICE_ROWS).map(y =>
+                    <path key={y} className="playlist-clip-row-guide" d={`M0 ${y}h${bars * barWidth}`} vectorEffect="non-scaling-stroke" />)}
+            </>}
+            <path d={path} fill="none" stroke="currentColor" strokeWidth={drums ? 3 : ticks ? 2 : 3} vectorEffect="non-scaling-stroke" />
         </svg>
     );
 });

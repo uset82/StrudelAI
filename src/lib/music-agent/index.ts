@@ -6,3 +6,5 @@ export * from './providerFallback';
 export * from './patternChat';
 export * from './patternRepair';
 export * from './bassEdit';
+export * from './rhythmDiagnostics';
+export * from './drumArrangeEdit';

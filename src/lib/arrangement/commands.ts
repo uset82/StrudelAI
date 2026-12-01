@@ -31,9 +31,25 @@ const otherEdits = [
 // Paired proposals may add a built-in lane clip, never send arbitrary source.
 export const arrangementEditSchema = z.discriminatedUnion('type', [op('add_clip', addClipFields), ...otherEdits]);
 
+const laneFilterCommandSchema = z.strictObject({
+    type: z.enum(['lpf', 'hpf', 'bpf']),
+    cutoff: z.number().int().min(20).max(20000),
+    q: z.number().min(0.1).max(24).optional(),
+});
+
 const commandSchema = z.discriminatedUnion('type', [
     op('read', {}),
     op('add_clip', { ...addClipFields, source: z.string().max(4096).optional() }),
+    op('update_clip_source', {
+        clipId: id,
+        source: z.string().min(1).max(4096),
+        name: name.optional(),
+        gain: z.number().min(0).max(1.5).optional(),
+    }),
+    op('set_lane_filter', {
+        laneId: id,
+        filter: laneFilterCommandSchema.nullable(),
+    }),
     ...otherEdits,
 ]);
 
@@ -193,6 +209,25 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
         return succeed({ ...arrangement, groups }, { type: 'lane', laneId: lane.id });
     }
 
+    if (command.type === 'set_lane_filter') {
+        const lane = lookupLane(command.laneId);
+        if (!lane) return fail({ code: 'not_found', message: 'The lane no longer exists.' });
+        const prevFilter = lane.fx?.filter ?? null;
+        const nextFilter = command.filter;
+        const same = prevFilter === nextFilter || Boolean(
+            prevFilter && nextFilter &&
+            prevFilter.type === nextFilter.type &&
+            prevFilter.cutoff === nextFilter.cutoff &&
+            prevFilter.q === nextFilter.q
+        );
+        if (same) return succeed(arrangement, { type: 'lane', laneId: lane.id });
+        const nextFx = { ...lane.fx };
+        if (nextFilter) nextFx.filter = nextFilter;
+        else delete nextFx.filter;
+        const nextLane: Lane = { ...lane, fx: Object.keys(nextFx).length > 0 ? nextFx : undefined };
+        return succeed(updateLaneInArrangement(arrangement, lane.id, () => nextLane), { type: 'lane', laneId: lane.id });
+    }
+
     if (command.type === 'edit_lane') {
         const { laneId, name, volume, pan, muted, solo } = command;
         const lane = lookupLane(laneId);
@@ -225,6 +260,23 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     const lane = lookupSource(command.clipId);
     const source = lane?.clips.find(({ id }) => id === command.clipId);
     if (!lane || !source) return fail({ code: 'not_found', message: 'The clip no longer exists in this arrangement.' });
+    if (command.type === 'update_clip_source') {
+        const checked = validateStrudelDraft(command.source);
+        if (!checked.ok) {
+            return fail({
+                code: 'invalid_source',
+                message: 'Enter a supported Strudel pattern for the clip.',
+                diagnostics: checked.diagnostics,
+            });
+        }
+        const nextName = command.name ?? source.name;
+        const nextGain = command.gain ?? source.gain ?? 1;
+        if (checked.code === source.pattern && nextName === source.name && nextGain === (source.gain ?? 1)) {
+            return succeed(arrangement, { type: 'clip', laneId: lane.id, clip: { ...source } });
+        }
+        const clip: Clip = { ...source, pattern: checked.code, name: nextName, gain: nextGain };
+        return saveClip(new Map([[lane.id, lane.clips.map(c => c === source ? clip : c)]]), lane.id, clip);
+    }
     if (command.type === 'transform_clip_source') {
         const before = validateStrudelDraft(source.pattern);
         if (!before.ok) return fail({ code: 'invalid_source', message: 'This clip is outside the supported Studio pattern subset.', diagnostics: before.diagnostics });
