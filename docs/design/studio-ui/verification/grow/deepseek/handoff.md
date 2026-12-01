@@ -3,7 +3,7 @@
 **Owner:** DeepSeek (paired IDE commands and chat intent)
 **Branch:** `codex/browser-audio-pipeline`
 **Base:** `1a76510`
-**Tested source SHA:** `366aee3` (implementation + fixture commit; this handoff is a later docs-only commit)
+**Tested source SHA:** `1d6b193` (implementation `366aee3` plus the selected-silent/sounding-B fixture follow-up; this handoff is a later docs-only commit)
 **Scope:** `src/lib/studio/gardenPaired.ts`, Garden portions of `pairing.ts`, `pairing-http.ts`, `browser-pairing-types.ts`, `capabilities.ts`, `tools/studio-live-client.ts`, `test_studio_grow_paired.ts`, `test_studio_commands.ts`.
 
 ## Status by task
@@ -37,7 +37,7 @@ The browser's pairing snapshot may include:
 }
 ```
 
-This is `GardenComparisonSnapshot` from `src/lib/studio/gardenComparison.ts`. Selection (`selectedSlot`), audition (`sounding`), candidate family and capture state are browser-owned and never imply playback. The fixture also contains a ready snapshot with candidate timbres.
+This is `GardenComparisonSnapshot` from `src/lib/studio/gardenComparison.ts`. Selection (`selectedSlot`), audition (`sounding`), candidate family and capture state are browser-owned and never imply playback. The fixture contains `selectedSilentB` and `soundingB` to make that distinction testable, plus a ready snapshot with candidate timbres.
 
 ### Tools
 
@@ -108,7 +108,7 @@ If the port rejects, forward the receipt's `reason` as the ack `reason` for plai
 
 ## Commands and results
 
-At `366aee3`:
+At `1d6b193`:
 
 ```powershell
 npx tsx --test test_studio_grow_paired.ts
@@ -125,6 +125,9 @@ npx tsx --test test_studio_cli.ts
 
 npx eslint src/lib/studio/gardenPaired.ts src/lib/studio/pairing.ts src/lib/studio/pairing-http.ts src/lib/studio/browser-pairing-types.ts src/lib/studio/capabilities.ts tools/studio-live-client.ts test_studio_grow_paired.ts test_studio_commands.ts
 # clean (no warnings)
+
+npm run lint
+# 0 errors, 3 warnings in parallel Garden UI files (GardenRadialControl.tsx x2, homeGardenContracts.ts x1), not this lane
 ```
 
 `npx tsc --noEmit` was **not green** at handoff time because Codex's in-flight files referenced `@/lib/studio/gardenPhraseCapture` and `captureGardenPhrase`, which did not yet exist, and `SynplantGarden.tsx` had an in-progress audition-status type. None of those errors are in this lane. Re-run after Codex lands those files; do not report this lane as type-checked until then.
