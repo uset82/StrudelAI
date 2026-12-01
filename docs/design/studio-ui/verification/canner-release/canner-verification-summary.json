@@ -1,0 +1,171 @@
+{
+  "testedCommit": "646d9d85b7e6f43a9bb27d9cd58d0b10edf7b351",
+  "origin": "https://strudelzeroai.canner.app",
+  "rooms": {
+    "primary": "canner-646d9d8-a-1796130045807",
+    "isolatedCheck": "canner-646d9d8-b-1796130045807"
+  },
+  "checkedAt": "2026-12-01T13:00:45.807Z",
+  "journeys": {
+    "homeAndChat": {
+      "coldHome": {
+        "contexts": 0,
+        "mic": 0,
+        "workers": 0
+      },
+      "musicLatencyMs": 325,
+      "builtInFallbackNotice": true,
+      "phoneReachable": {
+        "overflowOk": true,
+        "targetsOk": true
+      },
+      "patternChatLatencyMs": 109
+    },
+    "code": {
+      "handoffOpenedCode": true,
+      "homeSourceChars": 438,
+      "codeEditorState": {
+        "hash": "#studio=code",
+        "editors": [
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": "Strudel code editor",
+            "length": 438
+          },
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": "Transition plan JSON",
+            "length": 0
+          },
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": "Speech preview text",
+            "length": 0
+          },
+          {
+            "label": null,
+            "length": 0
+          },
+          {
+            "label": null,
+            "length": 0
+          }
+        ]
+      },
+      "secondRoomIsolated": true
+    },
+    "garden": {
+      "radialStyle": {
+        "branchCount": 12,
+        "widthPx": 460,
+        "hasGridBackground": true,
+        "wellBackground": "rgb(64, 76, 84)",
+        "noteBackground": "rgb(85, 78, 61)",
+        "noteColor": "rgb(242, 217, 168)"
+      },
+      "heldSamples": [
+        {
+          "target": 0,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.3152973235197193,
+          "centroidHz": 141,
+          "listening": true,
+          "radius": 0,
+          "armed": "false"
+        },
+        {
+          "target": 0.25,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.2810341531104948,
+          "centroidHz": 189,
+          "listening": true,
+          "radius": 0.25,
+          "armed": "false"
+        },
+        {
+          "target": 0.5,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.18581652970348234,
+          "centroidHz": 454,
+          "listening": true,
+          "radius": 0.5,
+          "armed": "false"
+        },
+        {
+          "target": 1,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.23874326838885043,
+          "centroidHz": 88,
+          "listening": true,
+          "radius": 1,
+          "armed": "false"
+        },
+        {
+          "target": 0.5,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.2746543642694565,
+          "centroidHz": 231,
+          "listening": true,
+          "radius": 0.5,
+          "armed": "false"
+        },
+        {
+          "target": 0,
+          "contexts": 1,
+          "mic": 0,
+          "rms": 0.24696710043061226,
+          "centroidHz": 179,
+          "listening": true,
+          "radius": 0,
+          "armed": "false"
+        }
+      ],
+      "released": {
+        "contexts": 1,
+        "mic": 0,
+        "rms": 0,
+        "centroidHz": 0,
+        "listening": false,
+        "radius": 0,
+        "armed": "false"
+      },
+      "wavSaved": "docs/design/studio-ui/verification/canner-release/canner-garden-drag.wav"
+    },
+    "dj": {
+      "studioDj": {
+        "activeTab": "DJ",
+        "contexts": 0,
+        "mic": 0,
+        "rangeControls": 19
+      },
+      "standaloneDj": {
+        "contexts": 0,
+        "mic": 0,
+        "hasDeckA": true,
+        "hasDeckB": true
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "testedCommit": "646d9d85b7e6f43a9bb27d9cd58d0b10edf7b351",
+  "musicRequest": {
+    "prompt": "Make a dusty 96 BPM boom-bap beat with warm bass and crisp snare",
+    "status": 200,
+    "latencyMs": 325,
+    "bpm": 96,
+    "thought": "Made with the built-in generator. A balanced starting beat with drums, bass and a simple hook.",
+    "builtInFallbackNotice": true,
+    "tracks": {
+      "drums": "stack(s('RolandTR909_bd*4').gain(0.78), s('~ RolandTR909_sd ~ RolandTR909_sd').gain(0.58), s('RolandTR909_hh*8').gain(0.16).hpf(6500))",
+      "bass": "note(m('c2 ~ eb2 ~ g1 ~ eb2 ~')).s('triangle').att(0.01).decay(0.2).lpf(520).gain(0.58)",
+      "melody": "note(m('c4 eb4 g4 bb4')).s('sine').att(0.01).decay(0.2).room(0.25).gain(0.32).slow(2)",
+      "voice": null,
+      "fx": null
+    }
+  },
+  "patternExplanationCheck": {
+    "status": 200,
+    "latencyMs": 109,
+    "data": {
+      "type": "chat",
+      "message": "This pattern: It triggers bass drum and snare in sequence, one step per event."
+    }
+  }
+}
