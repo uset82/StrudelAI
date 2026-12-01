@@ -210,7 +210,7 @@ explanation). The test-only token travels exclusively via the
 ## Test commands
 
 ```sh
-# Simulator suite (91 tests; 4 live tests show as skipped without env):
+# Hosted suite (99 tests; 94 run and pass, 5 live tests show as skipped without env):
 npm run test:studio-hosted
 
 # Live suite against ANY real server (skipped without the URL):
@@ -264,7 +264,7 @@ routes yet.
 | v1.2 `hosted_dj_read`, snapshot DJ en `/project` y `dj_not_shared` | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
 | v1.2 `hosted_dj_perform`: play/transición/stop, `completed`/`cancelled` y motivos de rechazo | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
 | v1.2 `hosted_multi_draft_propose`: 2–5 pistas, `kind:multi_track` y diagnósticos por pista | ✅ | 🟡 cubierto por las pruebas del servidor v1.2; no en live suite | ⬜ |
-| v1.2 `hosted_range_draft_propose`: `range-drafts`, `range_conflict`/`invalid_draft` y `kind:range` | ✅ | 🟡 A4 en las pruebas del servidor; no en live suite | ⬜ |
+| v1.2 `hosted_range_draft_propose`: `range-drafts`, `range_conflict`/`invalid_draft` y `kind:range` | ✅ | 🟡 A4 en las pruebas del servidor y test live añadido; no ejecutado aquí sin URL | ⬜ |
 | Recetas `examples/vscode-mcp.json` y `examples/cursor-mcp.json` ejecutadas | ✅ (`tests/ide-examples.test.mjs`) | ⬜ mismo binario que el simulador | ⬜ |
 
 "IDE real" stays unchecked until a person runs the checklist below in VS Code and
@@ -315,8 +315,11 @@ Checklist to tick "IDE real" (same steps for both editors):
 - Perform commands against the real server: the simulator proves
   `pending → scheduled/rejected/expired` and the v1.2 DJ lifecycle; the live suite does
   not submit commands yet.
-- v1.2 lane/DJ/multi-track/range against the real server: this folder's suites
+- v1.2 lane/DJ/multi-track against the real server: this folder's suites
   exercise them on the simulator; the integrated server has its own v1.2 tests but the
-  live suite here does not drive those routes yet. The simulator validates the lane
-  and range request envelopes, `plan.baseRevision` and the shipped range example; it
-  does not run the real Strudel validator (same known approximation as v1 drafts).
+  live suite here does not drive those routes yet. Range additionally has a live test
+  (`live.test.mjs`) ported from the original D9 commit; it was **not executed here**
+  because no `STUDIO_HOSTED_LIVE_URL` was available, so it appears as skipped.
+- Simulator approximations: the standalone `mock-server.mjs` validates request
+  envelopes, revisions, and range bounds/slices, not full Strudel compilation or
+  lane-plan internals (full validation runs in the real integrated server).
