@@ -163,6 +163,26 @@ test('a Grow request delivered after the plant revision changes is rejected as s
     assert.deepEqual(broker.inspect(owner.sessionId, client.token).tracks, project.tracks);
 });
 
+test('a normal project edit on another track does not fail Grow sync, but makes the pending request stale', () => {
+    const broker = new StudioPairingBroker();
+    const owner = broker.consent({ scopes: ['read', 'draft'], snapshot: pairedSnapshot });
+    const client = broker.redeem({ code: owner.code });
+    broker.submitGardenVariation(owner.sessionId, client.token, request);
+    const editedProject = {
+        ...pairedSnapshot,
+        revision: project.revision + 1,
+        tracks: { ...project.tracks, bass: 'expr:note("e2 e2 g2 b2").s("triangle")' },
+        garden: { ...garden, projectRevision: project.revision + 1 },
+    };
+    // The plant fingerprint must not include the unrelated project revision.
+    assert.deepEqual(broker.sync(owner.sessionId, owner.ownerToken, { snapshot: editedProject }), { paired: true, pending: null });
+    const stale = broker.status(owner.sessionId, client.token, request.requestId);
+    assert.equal(stale.status, 'rejected');
+    assert.match(stale.reason ?? '', /project|changed/i);
+    assert.equal(stale.garden, undefined);
+    assert.equal(broker.inspect(owner.sessionId, client.token).garden?.plantRevision, 7);
+});
+
 test('another room cannot read or acknowledge the family; disconnect is recoverable at the client boundary', () => {
     const broker = new StudioPairingBroker();
     const owner = broker.consent({ scopes: ['read', 'draft'], snapshot: pairedSnapshot });
