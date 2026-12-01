@@ -213,7 +213,8 @@ function isComplaintPrompt(prompt: string) {
 
 function isTempoPrompt(prompt: string) {
     const bpm = parseRequestedBpm(prompt);
-    const namesArrangement = Boolean(detectGenre(prompt)) || /\b(?:beat|loop|song|drums?|bassline|track|riff|chords?)\b/i.test(prompt);
+    const namesArrangement = Boolean(detectGenre(prompt))
+        || /\b(?:beat|loop|song|drums?|bassline|track|riff|chords?|boom[- ]?bap|hip[- ]?hop|acid|house|techno|rock|jazz|funk|disco|trap|reggae|ambient|dnb|breakbeat)\b/i.test(prompt);
     const requestsTempoOnly = /^(?:set|change|adjust|raise|lower)\s+(?:the\s+)?(?:tempo|bpm)\b/i.test(prompt);
     return (
         (bpm !== null && (!namesArrangement || requestsTempoOnly)) ||
@@ -289,6 +290,25 @@ function contextLooksLikeItalo(context: MusicContext) {
     return /italo_80s|rolandtr808_hh\*8|c2 c3 c2 g1 bb1 g1|c5 eb5 g5 bb5/.test(joined);
 }
 
+function stemFromPrompt(prompt: string): InstrumentType | null {
+    const p = prompt.toLowerCase();
+    if (/\b(vocal|voice|choir|singing)\b/.test(p)) return 'voice';
+    if (/\b(guitar|riff|melody|lead|keys?|piano|rhodes|synth|chord|pad)\b/.test(p)) return 'melody';
+    if (/\b(bass|sub|low end|bassline)\b/.test(p)) return 'bass';
+    if (/\b(drums?|beat|kick|snare|hat|fill|groove)\b/.test(p)) return 'drums';
+    if (/\b(fx|effects?|reverb|delay|atmosphere|texture)\b/.test(p)) return 'fx';
+    return null;
+}
+
+function isStemRefinementPrompt(prompt: string) {
+    const p = prompt.toLowerCase();
+    if (!/\b(add|more|less|make|drop|lower|raise|higher|distort|delay|reverb|fill|octave|punchier|harder|softer|remove|mute|change|fix)\b/.test(p)) {
+        return false;
+    }
+    if (!/\b(the|this|that|a|an|my)\b/.test(p) && !/^(?:more|less|add|drop|make|change|fix)\b/.test(p)) return false;
+    return stemFromPrompt(p) !== null;
+}
+
 export function routeMusicIntent(prompt: string, context: MusicContext): MusicIntent {
     const normalized = normalizePrompt(prompt);
     const activeOrAllTracks = context.activeTracks.length > 0 ? context.activeTracks : TRACK_IDS;
@@ -306,16 +326,18 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
         }, context);
     }
 
-    if (isAdditiveDrumEditPrompt(normalized)) {
+    if (isAdditiveDrumEditPrompt(normalized) || (context.activeTracks.length > 0 && isStemRefinementPrompt(normalized) && !hasBlinkReference(normalized))) {
+        const additiveDrums = isAdditiveDrumEditPrompt(normalized);
+        const target = additiveDrums ? 'drums' : (stemFromPrompt(normalized) || 'drums');
         return buildIntent({
             kind: 'modify_current_track',
-            targetTracks: ['drums'],
-            preserveTracks: NON_DRUM_TRACKS,
+            targetTracks: [target],
+            preserveTracks: TRACK_IDS.filter((trackId) => trackId !== target),
             clearTracks: [],
-            templateId: drumTemplateForPrompt(normalized),
+            templateId: additiveDrums ? drumTemplateForPrompt(normalized) : null,
             referenceStyle: null,
             nextBpm: context.currentBpm,
-            reason: 'Contextual drum edit: regenerate only the drum lane and preserve every active tonal track.',
+            reason: `Contextual ${target} edit: change only the requested stem and preserve every other active track.`,
         }, context);
     }
 

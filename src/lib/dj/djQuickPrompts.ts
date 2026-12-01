@@ -8,6 +8,24 @@ export interface DjQuickPrompt {
 
 export const STUDIO_QUICK_PROMPTS: ReadonlyArray<DjQuickPrompt> = [
   {
+    id: 'workstation-boom-bap',
+    mode: 'strudel',
+    label: '90 BPM Boom-Bap',
+    prompt: '90 BPM Boom-Bap',
+  },
+  {
+    id: 'workstation-recorded-rock',
+    mode: 'strudel',
+    label: '132 BPM Recorded Rock',
+    prompt: 'Create a 132 BPM rock track with distorted guitars, realistic acoustic drums and a powerful bassline',
+  },
+  {
+    id: 'workstation-acid-303',
+    mode: 'strudel',
+    label: 'Acid 303 Groove',
+    prompt: 'Acid 303 Groove',
+  },
+  {
     id: 'strudel-rhodes-groove',
     mode: 'strudel',
     label: '86 BPM Rhodes Groove',

@@ -22,7 +22,11 @@ import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureC
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
 import { runMusicAgentPipeline, runMusicAgentVariation, TrackMapSchema, withBuiltInGeneratorNotice } from '@/lib/music-agent';
-import { applyArrangeChatResponse, normalizeArrangementContext, type FrequencySnapshot } from '@/lib/music-agent';
+import {
+    applyArrangeChatResponse, normalizeArrangementContext, normalizeWorkstationContext,
+    scrubUnsafeTracks, workstationResponseFields, type FrequencySnapshot,
+} from '@/lib/music-agent';
+import { isStrudelOverviewPrompt, strudelOverviewAnswer } from '@/lib/studio/strudelShowcase';
 import { arrangementContextSchema } from '@/lib/studio/arrangeChatPlan';
 import { explainStrudelPattern, isInvalidPatternRepairRequest, isPatternExplanationRequest, patternCodeFromPrompt } from '@/lib/music-agent/patternChat';
 import { buildBassOnlyEdit, isBassOnlyEditRequest } from '@/lib/music-agent/bassEdit';
@@ -397,7 +401,7 @@ const buildValidatedTrackPayload = async (params: {
     bpm?: number | null;
     thought?: string;
 }) => {
-    const finalTracks = applyIntentTrackPolicy(params.tracks, params.intent, params.context, params.prompt);
+    const finalTracks = scrubUnsafeTracks(applyIntentTrackPolicy(params.tracks, params.intent, params.context, params.prompt)).tracks;
     // 2.4: validation/agent passes keep distinctive traits (no forced generic); intent-aware policy only clears requested.
     const validation = validateGeneratedTracks(finalTracks, params.prompt, params.currentCode, params.intent);
     const bpm = coerceBpmValue(params.bpm) ?? params.intent.nextBpm ?? extractBpmFromPrompt(params.prompt) ?? params.context.currentBpm;
@@ -764,11 +768,17 @@ function getControlState(current: Partial<SonicSessionState> | null | undefined,
 
 export async function POST(req: Request) {
     try {
-        const { prompt, currentCode, currentState, frequencyData, generationMode, preview, arrangementContext } = await req.json();
+        const { prompt, currentCode, currentState, frequencyData, generationMode, preview, arrangementContext, workstationContext } = await req.json();
 
         if (typeof prompt !== 'string' || !prompt.trim()) {
             return jsonWithCors({ error: 'Prompt is required' }, { status: 400 });
         }
+
+        if (isStrudelOverviewPrompt(prompt)) {
+            return jsonWithCors({ type: 'chat', message: strudelOverviewAnswer() });
+        }
+
+        const workstation = normalizeWorkstationContext(workstationContext);
 
         const request = classifyAgentRequest(prompt);
         if (request === 'media_link') return jsonWithCors({ type: 'chat', message: STUDIO_MEDIA_IMPORT_GUIDANCE });
@@ -840,11 +850,19 @@ export async function POST(req: Request) {
                 ...(Number.isFinite(frequencyData.highEnergy) ? { highEnergy: Number(frequencyData.highEnergy) } : {}),
             }
             : null;
-        const withArrange = <T extends { type: string }>(response: T) =>
-            applyArrangeChatResponse({
+        const withArrange = <T extends { type: string }>(response: T) => {
+            const arranged = applyArrangeChatResponse({
                 response: response as unknown as Parameters<typeof applyArrangeChatResponse>[0]['response'],
                 prompt, intent, context, arrangement, frequency,
-            }) as unknown as T;
+            });
+            if (arranged.type !== 'update_tracks') return arranged as unknown as T;
+            const safeTracks = scrubUnsafeTracks(arranged.tracks).tracks;
+            return {
+                ...arranged,
+                tracks: safeTracks,
+                ...workstationResponseFields(safeTracks, arranged.bpm, workstation, workstation?.musicalKey),
+            } as unknown as T;
+        };
 
         if (generationMode === 'variation') {
             const parsed = VariationPreviewSchema.safeParse(preview);
@@ -859,8 +877,9 @@ export async function POST(req: Request) {
                 intent,
                 preview: parsed.data,
                 signal: req.signal,
+                workstationContext: workstation ?? undefined,
             });
-            return jsonWithCors(variation ?? {
+            return jsonWithCors(variation ? withArrange(variation) : {
                 type: 'chat',
                 message: 'No AI variation is available. Your local preview is still playing.',
             });
@@ -937,6 +956,7 @@ export async function POST(req: Request) {
                 enableOpenRouter: generationMode !== 'preview' && request !== 'musicgen',
                 includeDebug: MUSIC_AGENT_DEBUG,
                 signal: req.signal,
+                workstationContext: workstation ?? undefined,
             });
             const offerVariation = generationMode === 'preview' && request === 'session'
                 && intent.kind === 'create_full_style' && !!OPENROUTER_API_KEY && musicAgentResponse.type === 'update_tracks';

@@ -1010,6 +1010,9 @@ export function detectGenre(prompt: string): GenreKey | null {
     const artistOrConcept = detectArtistOrConcept(prompt);
     if (artistOrConcept) return artistOrConcept;
 
+    if (/\bboom\s*[- ]?\s*bap\b|\bhip\s*[- ]?\s*hop\b/i.test(prompt)) return 'hiphop';
+    if (/\bacid(?:\s*303|\s*house|\s*groove)?\b/i.test(prompt)) return 'acid';
+
     for (const [genre, pattern] of GENRE_PATTERNS) {
         if (pattern.test(prompt)) return genre;
     }

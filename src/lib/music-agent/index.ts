@@ -8,3 +8,4 @@ export * from './patternRepair';
 export * from './bassEdit';
 export * from './rhythmDiagnostics';
 export * from './drumArrangeEdit';
+export * from './soundDesign';

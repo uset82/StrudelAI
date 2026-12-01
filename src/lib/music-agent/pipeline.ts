@@ -24,6 +24,31 @@ import {
     TRACK_IDS,
     ValidationReport,
 } from './types';
+import {
+    applyStemRefinement,
+    applyWorkstationKnobs,
+    keySemitoneShift,
+    scrubUnsafeTracks,
+    stageHeadroom,
+    transposeChordName,
+    transposeNote,
+    transposeTracksToKey,
+    workstationResponseFields,
+    type WorkstationContext,
+} from './soundDesign';
+
+type BriefWithWorkstation = MusicBrief & {
+    sourceKey?: string;
+    workstationBars?: number;
+    targetKey?: string;
+    workstationKnobs?: Record<string, number>;
+};
+
+type PipelineResultWithWorkstation = MusicAgentPipelineResult & {
+    displayCode?: string;
+    musicalKey?: string;
+    bars?: number;
+};
 
 type PipelineInput = {
     prompt: string;
@@ -34,6 +59,8 @@ type PipelineInput = {
     enableOpenRouter?: boolean;
     /** Deterministic seed offset used by the built-in variation fallback. */
     variationOffset?: number;
+    /** OLED key, bar count and macro state supplied by the 3D workstation. */
+    workstationContext?: WorkstationContext;
 };
 
 const NON_DRUM_TRACKS: InstrumentType[] = ['bass', 'melody', 'voice', 'fx'];
@@ -192,7 +219,12 @@ function buildQualityTarget(params: {
     };
 }
 
-export function buildMusicBrief(prompt: string, context: MusicContext, intent: MusicIntent): MusicBrief {
+export function buildMusicBrief(
+    prompt: string,
+    context: MusicContext,
+    intent: MusicIntent,
+    workstationInput?: WorkstationContext | null,
+): MusicBrief {
     const recordedRock = intent.kind === 'repair_current_context'
         && studioSoundIdsInCode(context.tracks.melody ?? '').includes('aether_rock_guitar')
         && studioSoundIdsInCode(context.tracks.bass ?? '').includes('aether_rock_bass')
@@ -201,11 +233,13 @@ export function buildMusicBrief(prompt: string, context: MusicContext, intent: M
     const template = GENRE_TEMPLATES[templateId] || GENRE_TEMPLATES.generic;
     const traits = GENRE_STYLE_TRAITS[templateId];
     const fallbackTraits = traits || GENRE_STYLE_TRAITS.generic;
+    const workstation = workstationInput || null;
     const explicitBpm = parseBpm(prompt);
     const explicitKey = parseKey(prompt);
+    const sourceKey = traits?.key || template.key || fallbackTraits.key;
+    const key = workstation?.musicalKey || explicitKey || sourceKey;
     const bpm = clampBpm(intent.nextBpm ?? explicitBpm ?? traits?.defaultBpm ?? template.bpm ?? context.currentBpm);
-    const key = explicitKey || traits?.key || template.key;
-    const seed = hashString(`${prompt}|${context.currentCode}|${context.activeTracks.join(',')}|${intent.templateId || ''}`);
+    const seed = hashString(`${prompt}|${context.currentCode}|${context.activeTracks.join(',')}|${intent.templateId || ''}|${workstation?.musicalKey || ''}|${workstation?.bars || ''}`);
     const references = (() => {
         let r = parseReferences(prompt);
         // 2.2: explicitly merge intent.referenceStyle (populated by musicIntent artist/concept detection)
@@ -225,7 +259,7 @@ export function buildMusicBrief(prompt: string, context: MusicContext, intent: M
         mood: parseMood(prompt),
         bpm,
         key,
-        scale: explicitKey || traits?.scale || template.scale || fallbackTraits.scale,
+        scale: key,
         instruments: inferInstruments(prompt, intent),
         targetTracks: intent.targetTracks,
         preserveTracks: intent.preserveTracks,
@@ -233,12 +267,20 @@ export function buildMusicBrief(prompt: string, context: MusicContext, intent: M
         requestedScope: scopeFromIntent(intent),
         sectionIntent: parseSectionIntent(prompt),
         references,
-        constraints: buildConstraints(prompt, intent),
+        constraints: [
+            ...buildConstraints(prompt, intent),
+            ...(workstation?.bars ? [`Workstation length: ${workstation.bars} bars.`] : []),
+            ...(workstation?.musicalKey ? [`Workstation key: ${workstation.musicalKey}.`] : []),
+        ],
         qualityTarget: buildQualityTarget({ genre: templateId, references, traits: fallbackTraits }),
         currentBpm: context.currentBpm,
         contextSummary: summarizeContext(context),
         variationSeed: seed,
-    };
+        ...(sourceKey ? { sourceKey } : {}),
+        ...(key !== sourceKey ? { targetKey: key } : {}),
+        ...(workstation?.bars ? { workstationBars: workstation.bars } : {}),
+        ...(workstation?.knobs ? { workstationKnobs: workstation.knobs } : {}),
+    } as BriefWithWorkstation;
 }
 
 function inferSubgenre(prompt: string, genre: GenreKey) {
@@ -344,6 +386,12 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
         chordProgression = ['C', 'G', 'Am', 'Em'];  // sustained, less driving than generic
         bassRoots = ['c2', 'g1', 'a1', 'e2'];
     }
+    const sourceKey = (brief as BriefWithWorkstation).sourceKey || brief.key;
+    const shift = keySemitoneShift(sourceKey, brief.key);
+    if (shift !== 0) {
+        chordProgression = chordProgression.map((chord) => transposeChordName(chord, shift));
+        bassRoots = bassRoots.map((root) => transposeNote(root, shift));
+    }
     return {
         bpm: brief.bpm,
         key: brief.key,
@@ -351,7 +399,9 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
         chordProgression,
         bassRoots,
         rhythmicFeel: traits.drumFeel,
-        arrangement: traits.arrangement,
+        arrangement: (brief as BriefWithWorkstation).workstationBars
+            ? `${(brief as BriefWithWorkstation).workstationBars}-bar loop. ${traits.arrangement}`
+            : traits.arrangement,
         density: traits.density,
         variationSeed: brief.variationSeed,
     };
@@ -371,6 +421,10 @@ export function buildSoundPlan(brief: MusicBrief, theory: TheoryPlan): SoundPlan
     if (/ufo|cosmic|ambient/.test(refStr) || brief.genre === 'ambient') {
         effectiveMelodyPalette = ['sine pad', 'ethereal texture', 'filtered long tones'];
     }
+    if (brief.genre === 'hiphop') {
+        effectiveMelodyPalette = ['warm Rhodes chord stabs', 'sparse vinyl-like keys'];
+    }
+    const workstation = brief as BriefWithWorkstation;
     return {
         instrumentIds: brief.genre === 'rock' || brief.genre === 'clean_rock' || brief.genre === 'humanized_rock'
             ? { kick: 'aether_rock_kick', snare: 'aether_rock_snare', hat: 'aether_rock_hat', bass: 'aether_rock_bass', guitar: 'aether_rock_guitar' }
@@ -386,6 +440,10 @@ export function buildSoundPlan(brief: MusicBrief, theory: TheoryPlan): SoundPlan
             'Avoid more than four active layers unless the genre requires density.',
             `Density target: ${theory.density}.`,
             'Use controlled variation instead of random note runs.',
+            ...(workstation.workstationBars ? [`Workstation length: ${workstation.workstationBars} bars.`] : []),
+            ...(workstation.workstationKnobs?.reverb !== undefined ? [`Reverb macro: ${workstation.workstationKnobs.reverb.toFixed(2)}.`] : []),
+            ...(workstation.workstationKnobs?.delay !== undefined ? [`Delay macro: ${workstation.workstationKnobs.delay.toFixed(2)}.`] : []),
+            ...(workstation.workstationKnobs?.filter !== undefined ? [`Filter macro: ${workstation.workstationKnobs.filter.toFixed(2)}.`] : []),
         ],
         realismNotes: [
             traits.drumFeel,
@@ -430,9 +488,9 @@ function studioTracks(brief: MusicBrief, sound: SoundPlan): TrackMap | null {
         const bassline = vary ? 'e1 ~ e1 g1 a1 ~ d2 ~' : 'e1 e1 ~ g1 a1 ~ g1 ~';
         return {
             ...emptyTracks(),
-            drums: `stack(s('${kick}:2 ~ ${kick}:0 ~ ~ ${kick}:3 <~ ${kick}:1 ~ ${kick}:0> ${kick}:1').gain(0.7), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').gain(0.68), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 <${hat}:0 ${hat}:0 ${hat}:0 [${hat}:3 ${hat}:1]>').gain(0.38))`,
-            bass: `note(m('${bassline}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.11).lpf(1200).gain(0.52)`,
-            melody: `stack(note(m('${rootRiff}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.24).hpf(120).room(0.14).gain(0.56), note(m('${fifthRiff}')).s('${guitar}').n('0 1 0 1').att(0.002).rel(0.22).hpf(180).room(0.14).gain(0.42))`,
+            drums: `stack(s('${kick}:2 ~ ${kick}:0 ~ ~ ${kick}:3 <~ ${kick}:1 ~ ${kick}:0> ${kick}:1').gain(0.7).lpf(240), s('~ ${snare}:2 ~ <${snare}:3 ${snare}:3 ${snare}:3 [${snare}:3 ${snare}:1]>').gain(0.68).hpf(480), s('${hat}:2 ${hat}:0 ${hat}:1 ${hat}:0 ${hat}:3 ${hat}:0 ${hat}:1 <${hat}:0 ${hat}:0 ${hat}:0 [${hat}:3 ${hat}:1]>').gain(0.38).hpf(6500), s('~ ~ ~ ~ ${snare}:1 ~ ~ ~').gain(0.16).hpf(520))`,
+            bass: `note(m('${bassline}')).s('${bass}').n('1 0 0 1').att(0.003).rel(0.11).lpf(680).gain(0.52)`,
+            melody: `stack(note(m('${rootRiff}')).s('${guitar}').n('1 0 1 0').att(0.002).rel(0.24).hpf(220).lpf(3800).distort(0.16).gain(0.56), note(m('${fifthRiff}')).s('${guitar}').n('0 1 0 1').att(0.002).rel(0.22).hpf(220).lpf(3800).distort(0.14).gain(0.42))`,
         };
     }
     return {
@@ -609,13 +667,45 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     let tracks: TrackMap = contextual ? { ...context.tracks } : emptyTracks();
     if (contextual) {
         for (const trackId of intent.targetTracks) {
-            const next = baseTracks[trackId];
-            if (next !== undefined) tracks[trackId] = next;
+            const keepCurrent = intent.kind === 'modify_current_track'
+                && !intent.templateId
+                && Boolean(context.tracks[trackId]);
+            if (!keepCurrent) {
+                const next = baseTracks[trackId];
+                if (next !== undefined) tracks[trackId] = next;
+            }
         }
     } else {
         tracks = { ...baseTracks };
     }
     tracks = silenceClears(tracks, intent.clearTracks);
+    if (intent.kind === 'modify_current_track') {
+        tracks = applyStemRefinement(tracks, brief.prompt);
+    }
+    const workstationBrief = brief as BriefWithWorkstation;
+    if (workstationBrief.workstationBars || workstationBrief.workstationKnobs
+        || (workstationBrief.targetKey && workstationBrief.targetKey !== workstationBrief.sourceKey)) {
+        if (!tracks.melody || tracks.melody === 'silence') {
+            if (brief.genre === 'hiphop') {
+                tracks.melody = "note(m('<f3 ab3 c4> ~ <eb3 g3 bb3> ~')).s('piano').decay(0.22).room(0.28).lpf(3800).gain(0.24)";
+            } else if (brief.genre === 'acid') {
+                tracks.melody = "note(m('a4 ~ c5 ~ e5 ~ d5 ~')).s('square').att(0.003).decay(0.09).hpf(420).lpf(3200).delay(0.2).gain(0.2)";
+            }
+        }
+        if ((!tracks.fx || tracks.fx === 'silence') && (brief.genre === 'rock' || brief.genre === 'clean_rock' || brief.genre === 'hiphop' || brief.genre === 'acid')) {
+            tracks.fx = "s('pink').hpf(5200).lpf(11000).gain(0.025).room(0.2).slow(8)";
+        }
+    }
+    const workstationActive = Boolean(workstationBrief.workstationBars || workstationBrief.workstationKnobs
+        || (workstationBrief.targetKey && workstationBrief.targetKey !== workstationBrief.sourceKey));
+    if (workstationActive) {
+        tracks = applyWorkstationKnobs(tracks, workstationBrief.workstationKnobs);
+        tracks = stageHeadroom(tracks);
+    }
+    if (workstationBrief.targetKey && workstationBrief.sourceKey
+        && workstationBrief.targetKey !== workstationBrief.sourceKey) {
+        tracks = transposeTracksToKey(tracks, workstationBrief.sourceKey, workstationBrief.targetKey);
+    }
     if (brief.requestedScope === 'repair' && sound.instrumentIds?.guitar) {
         for (const id of ['voice', 'fx'] as const) {
             if (!intent.clearTracks.includes(id)) tracks[id] = context.tracks[id];
@@ -931,7 +1021,7 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
 
     const context = input.context || buildMusicContext({ currentState: input.currentState, currentCode: input.currentCode });
     const intent = input.intent || routeMusicIntent(input.prompt, context);
-    const baseBrief = buildMusicBrief(input.prompt, context, intent);
+    const baseBrief = buildMusicBrief(input.prompt, context, intent, input.workstationContext);
     const brief: MusicBrief = input.variationOffset
         ? { ...baseBrief, variationSeed: baseBrief.variationSeed + Math.abs(Math.trunc(input.variationOffset)) }
         : baseBrief;
@@ -941,11 +1031,22 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
     const validation = toValidationReport(validateGeneratedTracks(generated.tracks, input.prompt, input.currentCode || undefined, intent));
     const review = reviewMusicQuality(brief, generated, validation);
     const refined = refineGeneratedTracks(generated, brief, context, intent, validation, review);
-    const finalValidation = toValidationReport(validateGeneratedTracks(refined.tracks, input.prompt, input.currentCode || undefined, intent));
-    const finalReview = reviewMusicQuality(brief, refined, finalValidation);
+    let finalTracks = scrubUnsafeTracks(refined.tracks).tracks;
+    if (input.workstationContext) {
+        const briefWithWorkstation = brief as BriefWithWorkstation;
+        const sourceKey = briefWithWorkstation.sourceKey || brief.key;
+        const targetKey = briefWithWorkstation.targetKey || brief.key;
+        if (sourceKey !== targetKey) finalTracks = transposeTracksToKey(finalTracks, sourceKey, targetKey);
+        finalTracks = applyWorkstationKnobs(finalTracks, input.workstationContext.knobs);
+        finalTracks = stageHeadroom(finalTracks);
+    }
+    const finalValidation = toValidationReport(validateGeneratedTracks(finalTracks, input.prompt, input.currentCode || undefined, intent));
+    const finalReview = reviewMusicQuality(brief, { ...refined, tracks: finalTracks }, finalValidation);
+    const workstationFields = workstationResponseFields(finalTracks, refined.bpm, input.workstationContext, brief.key);
 
     return {
         ...refined,
+        tracks: finalTracks,
         brief,
         theory,
         sound,
@@ -953,7 +1054,8 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
         review: finalReview,
         traces: tracesFor(brief, theory, sound, finalValidation, finalReview),
         source: finalValidation.valid ? 'local_pipeline' : 'fallback',
-    };
+        ...workstationFields,
+    } as PipelineResultWithWorkstation;
 }
 
 export function toAgentUpdateResponse(result: Pick<GeneratedTrackSet, 'bpm' | 'tracks' | 'thought'>): AgentUpdateResponse {

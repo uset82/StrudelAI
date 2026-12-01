@@ -34,6 +34,13 @@ import {
     type ProviderFailureKind,
 } from './providerFallback';
 import {
+    sanitizeStrudelTrack,
+    scrubUnsafeTracks,
+    transposeTracksToKey,
+    workstationResponseFields,
+    type WorkstationContext,
+} from './soundDesign';
+import {
     extractCodeFromMarkdown,
     sanitizeGeneratedCode,
     cleanStrudelCode,
@@ -59,6 +66,9 @@ function getFriendlyChatReply(prompt: string): string {
 
 type AgentUpdateResponseWithDebug = AgentUpdateResponse & {
     debug?: MusicAgentDebugMetadata;
+    displayCode?: string;
+    musicalKey?: string;
+    bars?: number;
 };
 
 const agentClient = new OpenRouter({
@@ -111,7 +121,7 @@ function sanitizeTrack(value: string | null) {
         stripped = stripped.slice(1, -1).trim();
     }
     stripped = cleanStrudelCode(stripped);
-    return isSilentPlaceholder(stripped) ? null : stripped;
+    return isSilentPlaceholder(stripped) ? null : sanitizeStrudelTrack(stripped);
 }
 
 
@@ -239,6 +249,7 @@ export async function refineWithOpenRouterAgent(params: {
     local: MusicAgentPipelineResult;
     preview?: { bpm: number; tracks: TrackMap };
     signal?: AbortSignal;
+    workstationContext?: WorkstationContext;
     /** Called once per failed provider attempt; quota is terminal for the request. */
     onProviderFailure?: (kind: ProviderFailureKind) => void;
 }): Promise<AgentUpdateResponse | null> {
@@ -272,6 +283,9 @@ export async function refineWithOpenRouterAgent(params: {
         'For rock and hard rock, harder means tighter rhythm, stronger backbeat, and E-minor root/fifth pairs such as E/B, G/D, and A/E; do not raise guitar distortion above 0.18.',
         'Do not add silent placeholder tracks such as s("~").gain(0) or note(m("c4")).gain(0); use null instead.',
         'Before final JSON, use validate_tracks when you change any track.',
+        params.workstationContext
+            ? `Workstation context: key=${params.workstationContext.musicalKey || 'auto'}, bars=${params.workstationContext.bars || 'auto'}, macros=${JSON.stringify(params.workstationContext.knobs || {})}. Keep note material in the selected key and phrase to the requested bar length.`
+            : '',
         'MULTILINGUAL AWARENESS: If the user prompt is in Spanish or another language, understand the musical requests and write the "thought" explanation in that same language.',
         'CRITICAL FOR ARTIST/GENRE/CONCEPT: Respect explicit artist references (e.g. tiesto) or abstract concepts (e.g. UFO communication) from the user request and grounding. Produce DISTINCT output matching the requested style (trance arps for tiesto, ethereal pads/FX for ufo) rather than falling back to generic C-minor balanced beat unless user literally asked for generic.',
         grounding,
@@ -363,6 +377,7 @@ export async function refineWithOpenRouterAgent(params: {
                 continue;
             }
 
+            tracks = scrubUnsafeTracks(tracks).tracks;
             for (const id of params.intent.preserveTracks) tracks[id] = params.context.tracks[id];
             if (!preservesStudioInstruments(candidate.tracks, tracks)) continue;
             const validation = validateGeneratedTracks(tracks, params.prompt, params.currentCode, params.intent);
@@ -464,6 +479,7 @@ export async function runMusicAgentVariation(params: {
     intent: MusicIntent;
     preview: { bpm: number; tracks: TrackMap };
     signal?: AbortSignal;
+    workstationContext?: WorkstationContext;
 }): Promise<AgentUpdateResponse | null> {
     if (!OPENROUTER_API_KEY || params.signal?.aborted || params.intent.kind !== 'create_full_style') return null;
     if (!validateGeneratedTracks(params.preview.tracks, params.prompt, params.currentCode ?? undefined, params.intent).valid) return null;
@@ -502,6 +518,7 @@ export async function runMusicAgentPipeline(params: {
     enableOpenRouter?: boolean;
     includeDebug?: boolean;
     signal?: AbortSignal;
+    workstationContext?: WorkstationContext;
 }): Promise<AgentUpdateResponseWithDebug> {
     const context = params.context || buildMusicContext({ currentState: params.currentState, currentCode: params.currentCode });
     const intent = params.intent || routeMusicIntent(params.prompt, context);
@@ -531,6 +548,7 @@ export async function runMusicAgentPipeline(params: {
             intent,
             local,
             signal: params.signal,
+            workstationContext: params.workstationContext,
             onProviderFailure: kind => { providerFailure = kind === 'quota' || providerFailure === null ? kind : providerFailure; },
         });
 
@@ -581,6 +599,27 @@ export async function runMusicAgentPipeline(params: {
         finalResponse = applyIntentClears(localResponse, intent);
         finalSource = local.source;
         usedBuiltInFallback = true;
+    }
+
+    const scrubbed = scrubUnsafeTracks(finalResponse.tracks);
+    if (scrubbed.removed.length > 0) {
+        console.warn('[MusicAgent] Rejected unsafe JS in generated tracks:', scrubbed.removed);
+        finalResponse = applyIntentClears(localResponse, intent);
+        finalSource = local.source;
+        usedBuiltInFallback = true;
+    } else {
+        finalResponse = { ...finalResponse, tracks: scrubbed.tracks };
+    }
+
+    if (params.workstationContext && finalResponse.type === 'update_tracks') {
+        const localBrief = local.brief as typeof local.brief & { sourceKey?: string; targetKey?: string };
+        const sourceKey = localBrief.sourceKey || localBrief.key;
+        const targetKey = localBrief.targetKey || params.workstationContext.musicalKey || localBrief.key;
+        finalResponse = {
+            ...finalResponse,
+            tracks: transposeTracksToKey(finalResponse.tracks, sourceKey, targetKey),
+            ...workstationResponseFields(finalResponse.tracks, finalResponse.bpm, params.workstationContext, targetKey),
+        };
     }
 
     if (usedBuiltInFallback) {
