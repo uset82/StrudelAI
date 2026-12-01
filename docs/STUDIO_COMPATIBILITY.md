@@ -40,6 +40,12 @@ alcanzable en el entorno actual. Fuentes citadas:
 | Firefox | **no probado** | sin ejecución citada en handoff, hosted README o esta rama |
 | WebKit | **no probado** | sin ejecución citada en handoff, hosted README o esta rama |
 
+## Integración continua
+
+| Entorno | Estado | Evidencia |
+| --- | --- | --- |
+| CI en Linux (Ubuntu, Node 22) | **probado** | `.github/workflows/studio-ci.yml` introducido en `6d0a77f`: `runs-on: ubuntu-latest`, `actions/setup-node` con `node-version: '22'`, `npm ci` desde el lockfile, permisos `contents: read` y sin secretos. La ejecución [46649245218](https://github.com/uset82/StrudelAI/actions/runs/46649245218) terminó `completed`/`success` sobre `head_sha 6d0a77f` y ejecutó lint, `npx tsc --noEmit`, `test:music-quality`, `test:audio-measurement`, routing/validator, `test:studio`, `test:studio-cli`, `test:studio-joined`, `test:studio-hosted`, `test:studio-hosted-pairing`, `build` y `test:studio-hosted-production`. Chromium, IDE de escritorio y escucha física **no** forman parte de este CI; siguen siendo puertas manuales. |
+
 ## Transporte
 
 | Transporte | Estado | Evidencia |
