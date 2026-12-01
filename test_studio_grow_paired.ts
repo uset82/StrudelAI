@@ -56,6 +56,12 @@ test('the shared paired fixture validates against the same contract and keeps br
     assert.deepEqual(fixture.garden.candidates, null);
     assert.deepEqual(fixture.readyGarden.selectedSlot, 'Original');
     assert.deepEqual(fixture.readyGarden.candidates.A.id, fixture.readyReceipt.candidateIds.A);
+    assert.equal(gardenComparisonSnapshotSchema.safeParse(fixture.selectedSilentB).success, true);
+    assert.equal(gardenComparisonSnapshotSchema.safeParse(fixture.soundingB).success, true);
+    assert.equal(fixture.selectedSilentB.selectedSlot, 'B');
+    assert.equal(fixture.selectedSilentB.sounding, false);
+    assert.equal(fixture.soundingB.selectedSlot, 'B');
+    assert.equal(fixture.soundingB.sounding, true, 'selection is distinct from the browser-owned signal');
     assert.equal(fixture.garden.sounding, false);
     for (const state of ['pending', 'ready', 'duplicate', 'stale', 'disconnected', 'idle'] as const) {
         assert.deepEqual(fixture.copy[state], GARDEN_PAIRING_COPY[state]);

@@ -83,6 +83,60 @@
       }
     }
   },
+  "selectedSilentB": {
+    "version": 1,
+    "roomId": "bass-room-7",
+    "projectRevision": 0,
+    "plantRevision": 7,
+    "seed": "bass-subsoil",
+    "depth": "wild",
+    "sounding": false,
+    "target": { "trackId": "bass" },
+    "selectedBranch": 3,
+    "growth": [0.05, 0.13, 0.2, 0.28, 0.35, 0.43, 0.5, 0.58, 0.65, 0.73, 0.8, 0.88],
+    "selectedSlot": "B",
+    "candidates": {
+      "A": {
+        "id": "cand_bass_subsoil_r7_A",
+        "timbre": { "synth": "triangle", "cutoffHz": 820, "resonance": 3.5, "attack": 0.004, "decay": 0.16 }
+      },
+      "B": {
+        "id": "cand_bass_subsoil_r7_B",
+        "timbre": { "synth": "sawtooth", "cutoffHz": 1450, "resonance": 7.2, "attack": 0.002, "decay": 0.12 }
+      },
+      "C": {
+        "id": "cand_bass_subsoil_r7_C",
+        "timbre": { "synth": "square", "cutoffHz": 2300, "resonance": 11.4, "attack": 0.002, "decay": 0.09 }
+      }
+    }
+  },
+  "soundingB": {
+    "version": 1,
+    "roomId": "bass-room-7",
+    "projectRevision": 0,
+    "plantRevision": 7,
+    "seed": "bass-subsoil",
+    "depth": "wild",
+    "sounding": true,
+    "target": { "trackId": "bass" },
+    "selectedBranch": 3,
+    "growth": [0.05, 0.13, 0.2, 0.28, 0.35, 0.43, 0.5, 0.58, 0.65, 0.73, 0.8, 0.88],
+    "selectedSlot": "B",
+    "candidates": {
+      "A": {
+        "id": "cand_bass_subsoil_r7_A",
+        "timbre": { "synth": "triangle", "cutoffHz": 820, "resonance": 3.5, "attack": 0.004, "decay": 0.16 }
+      },
+      "B": {
+        "id": "cand_bass_subsoil_r7_B",
+        "timbre": { "synth": "sawtooth", "cutoffHz": 1450, "resonance": 7.2, "attack": 0.002, "decay": 0.12 }
+      },
+      "C": {
+        "id": "cand_bass_subsoil_r7_C",
+        "timbre": { "synth": "square", "cutoffHz": 2300, "resonance": 11.4, "attack": 0.002, "decay": 0.09 }
+      }
+    }
+  },
   "stale": {
     "nextGarden": {
       "version": 1,
