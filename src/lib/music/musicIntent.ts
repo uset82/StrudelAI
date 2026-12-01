@@ -307,11 +307,10 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
     }
 
     if (isAdditiveDrumEditPrompt(normalized)) {
-        const preserveTracks = context.activeTracks.length > 0 ? context.activeTracks : [];
         return buildIntent({
             kind: 'modify_current_track',
             targetTracks: ['drums'],
-            preserveTracks,
+            preserveTracks: NON_DRUM_TRACKS,
             clearTracks: [],
             templateId: drumTemplateForPrompt(normalized),
             referenceStyle: null,

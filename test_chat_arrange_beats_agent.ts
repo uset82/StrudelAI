@@ -56,6 +56,7 @@ test('additive drum prompts are not drum-only and preserve active tonal tracks',
         assert.equal(intent.kind, 'modify_current_track', `${prompt} should modify the current track set`);
         assert.deepEqual(intent.targetTracks, ['drums'], `${prompt} should target drums only`);
         assert.deepEqual(intent.clearTracks, [], `${prompt} must not clear tonal tracks`);
+        assert.deepEqual(intent.preserveTracks, ['bass', 'melody', 'voice', 'fx'], `${prompt} should preserve all tonal tracks`);
         assert.ok(intent.preserveTracks.includes('bass'), `${prompt} should preserve bass`);
         assert.ok(intent.preserveTracks.includes('melody'), `${prompt} should preserve melody`);
         assert.equal(intent.isDrumOnly, false, `${prompt} must not be marked drum-only`);
