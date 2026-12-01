@@ -11,6 +11,10 @@ const dev = process.env.NODE_ENV !== 'production';
 const hostname = 'localhost';
 // Keep Next.js, socket.io, and the client on the same port to avoid mismatched origins
 const port = parseInt(process.env.PORT || '3000', 10);
+// Development listens on loopback only, so a dev Studio is never reachable from the network.
+// Set AETHER_BIND_HOST (for example 0.0.0.0) to open it on purpose. Production keeps listening
+// on every interface unless AETHER_BIND_HOST narrows it.
+const bindHost = process.env.AETHER_BIND_HOST?.trim() || (dev ? '127.0.0.1' : undefined);
 
 // Initialize Next.js
 const app = next({ dev, hostname, port });
@@ -38,7 +42,7 @@ app.prepare().then(() => {
     // Setup Socket Logic
     setupSocket(io);
 
-    server.listen(port, () => {
-        console.log(`> Ready on http://${hostname}:${port}`);
+    server.listen({ port, host: bindHost }, () => {
+        console.log(`> Ready on http://${bindHost ?? hostname}:${port}${bindHost ? '' : ' (all interfaces)'}`);
     });
 });
