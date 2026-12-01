@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from '../src/lib/studio/commands';
+import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS, STUDIO_TRACKS } from '../src/lib/studio/commands';
 import { arrangementPlanSchema, arrangementSnapshotSchema } from '../src/lib/studio/arrangementPlan';
 import { buildStudioGardenPatch, gardenPatchPlanSchema } from '../src/lib/studio/gardenPlan';
+import {
+    buildGardenVariationRequest, gardenComparisonSnapshotSchema,
+} from '../src/lib/studio/gardenPaired';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from '../src/lib/studio/ssnnPlan';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from '../src/lib/studio/voicePlan';
 import { mixerPlanSchema, mixerSnapshotSchema } from '../src/lib/studio/mixerPlan';
@@ -22,6 +25,14 @@ const gardenProposeInput = z.strictObject({
     baseRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     requestId: requestId.optional(),
 });
+const gardenVariationInput = z.strictObject({
+    prompt: z.string().trim().min(1).max(300),
+    requestId: requestId.optional(),
+    projectRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    plantRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    trackId: z.enum(STUDIO_TRACKS).optional(),
+    drumVoice: z.string().trim().min(1).max(96).regex(/^[A-Za-z0-9_-]+$/).optional(),
+});
 const liveStatusTool = {
     id: 'paired_draft_status', title: 'Read a paired draft acknowledgement', description: 'Read the browser acknowledgment of a proposal. Staged never means applied.',
     surface: 'code', mutates: false, inputSchema: z.toJSONSchema(statusInput, { target: 'draft-7' }),
@@ -38,6 +49,16 @@ const gardenProposeTool = {
     id: 'garden_propose_patch', title: 'Propose a Garden patch for browser review',
     description: 'Use the versioned plan from garden_plan_patch and the current track revision. Regenerates the source and stages a draft; it cannot apply or play.',
     surface: 'garden', mutates: true, inputSchema: z.toJSONSchema(gardenProposeInput, { target: 'draft-7' }),
+};
+const gardenInspectTool = {
+    id: 'garden_inspect', title: 'Read the paired Grow plant',
+    description: 'Read the live twelve-branch Grow state: target, seed, growth, selected version, candidate IDs and actual audition state. Does not select, audition, apply or play.',
+    surface: 'garden', mutates: false, inputSchema: z.toJSONSchema(emptyInput, { target: 'draft-7' }),
+};
+const gardenVariationTool = {
+    id: 'garden_request_variations', title: 'Request three Grow variations for review',
+    description: 'Ask the paired browser to grow exactly three reviewable variations for one track or drum voice, from the active seed at the current project and plant revisions. Returns pending until the browser acknowledges; the acknowledgement carries the stable A/B/C candidate IDs. Cannot select, apply, play or sync.',
+    surface: 'garden', mutates: true, inputSchema: z.toJSONSchema(gardenVariationInput, { target: 'draft-7' }),
 };
 const ssnnInspectTool = {
     id: 'ssnn_inspect', title: 'Read the paired SSNN preset settings',
@@ -72,11 +93,11 @@ const mixerProposeTool = {
 
 type Reply = { ok: true; result: Record<string, unknown> } | { ok: false; error: { code: string; message: string } };
 
-export function createStudioLiveClient(session: string, auth: string | undefined, allowDraft: boolean, request = fetch) {
+export function createStudioLiveClient(session: string, auth: string | undefined, allowDraft: boolean, request = fetch, baseUrl = LOOPBACK) {
     if (!z.uuid().safeParse(session).success || !auth || !PAIR_TOKEN.test(auth)) {
         throw new StudioLocalError('invalid_pairing', 'Supply a paired session UUID and the STUDIO_PAIRING_TOKEN environment variable.');
     }
-    const base = `${LOOPBACK}/v1/sessions/${session}`;
+    const base = `${baseUrl.replace(/\/+$/, '')}/v1/sessions/${session}`;
     const invoke = async (path: string, body?: Record<string, unknown>): Promise<Reply> => {
         try {
             const res = await request(`${base}/${path}`, {
@@ -101,8 +122,8 @@ export function createStudioLiveClient(session: string, auth: string | undefined
     const ids = [...readToolIds, ...pureToolIds, ...(allowDraft ? ['code_patch'] : [])];
     const tools = [...STUDIO_TOOLS.filter((tool) => ids.includes(tool.id)).map((tool) => tool.id === 'code_patch' ? {
         ...tool, description: 'Propose a draft for browser review. Returns pending until the browser acknowledges it. Cannot apply or play.',
-    } : tool), arrangeInspectTool, ssnnInspectTool, voiceInspectTool, mixerInspectTool,
-    ...(allowDraft ? [liveStatusTool, arrangeProposeTool, gardenProposeTool, ssnnProposeTool, voiceProposeTool, mixerProposeTool] : [])];
+    } : tool), arrangeInspectTool, gardenInspectTool, ssnnInspectTool, voiceInspectTool, mixerInspectTool,
+    ...(allowDraft ? [liveStatusTool, arrangeProposeTool, gardenProposeTool, gardenVariationTool, ssnnProposeTool, voiceProposeTool, mixerProposeTool] : [])];
 
     return {
         tools,
@@ -111,6 +132,52 @@ export function createStudioLiveClient(session: string, auth: string | undefined
                 const checked = statusInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply the original request ID.' } };
                 return invoke(`requests/${checked.data.requestId}`);
+            }
+            if (id === 'garden_inspect') {
+                if (!emptyInput.safeParse(args).success) return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
+                const snapshot = await invoke('project');
+                if (!snapshot.ok) return snapshot;
+                if (snapshot.result.garden == null) {
+                    return { ok: false, error: { code: 'garden_unavailable', message: 'This browser has not published a readable Grow plant.' } };
+                }
+                const garden = gardenComparisonSnapshotSchema.safeParse(snapshot.result.garden);
+                if (!garden.success) return { ok: false, error: { code: 'invalid_bridge_reply', message: 'The browser Grow snapshot is not supported.' } };
+                return { ok: true, result: { garden: garden.data } };
+            }
+            if (id === 'garden_request_variations' && allowDraft) {
+                const checked = gardenVariationInput.safeParse(args);
+                if (!checked.success) {
+                    return { ok: false, error: { code: 'invalid_input', message: 'Supply the musical request text and optionally the project and plant revisions or target.' } };
+                }
+                const snapshot = await invoke('project');
+                if (!snapshot.ok) return snapshot;
+                if (snapshot.result.garden == null) {
+                    return { ok: false, error: { code: 'garden_unavailable', message: 'This browser has not published a readable Grow plant.' } };
+                }
+                const garden = gardenComparisonSnapshotSchema.safeParse(snapshot.result.garden);
+                if (!garden.success) return { ok: false, error: { code: 'invalid_bridge_reply', message: 'The browser Grow snapshot is not supported.' } };
+                const built = buildGardenVariationRequest({
+                    prompt: checked.data.prompt,
+                    snapshot: garden.data,
+                    requestId: checked.data.requestId,
+                    projectRevision: checked.data.projectRevision,
+                    plantRevision: checked.data.plantRevision,
+                    trackId: checked.data.trackId,
+                    drumVoice: checked.data.drumVoice,
+                });
+                if (!built.ok) return { ok: false, error: { code: built.code, message: built.message } };
+                const pending = await invoke('garden-variations', built.request);
+                if (!pending.ok) return pending;
+                return {
+                    ok: true,
+                    result: {
+                        ...pending.result,
+                        request: built.request,
+                        browserApprovalRequired: true,
+                        applied: false,
+                        playback: 'not_started',
+                    },
+                };
             }
             if (id === 'code_patch' && allowDraft) {
                 // Authorization, current revision, and validation are checked again by the broker and browser.

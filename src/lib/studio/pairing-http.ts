@@ -4,7 +4,7 @@ import { StudioPairingBroker, StudioPairingError } from './pairing';
 const BODY_LIMIT = 1_100_000; // 5 x 32768 UTF-16 code units, including JSON escaping.
 const UUID = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
 const OWNER_PATH = new RegExp(`^/v1/owner/(${UUID})/(sync|revoke)$`);
-const AGENT_PATH = new RegExp(`^/v1/sessions/(${UUID})/(project|drafts|arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|requests/([A-Za-z0-9_-]{1,80}))$`);
+const AGENT_PATH = new RegExp(`^/v1/sessions/(${UUID})/(project|drafts|arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|garden-variations|requests/([A-Za-z0-9_-]{1,80}))$`);
 
 function isLoopbackOrigin(origin: string) {
     try {
@@ -110,6 +110,7 @@ export function createStudioPairingHttpServer(origin: string, broker = new Studi
                 else if (method === 'POST' && agent?.[2] === 'ssnn-drafts') result = broker.submitSsnnDraft(agent[1], token, await readJson(request));
                 else if (method === 'POST' && agent?.[2] === 'voice-drafts') result = broker.submitVoiceDraft(agent[1], token, await readJson(request));
                 else if (method === 'POST' && agent?.[2] === 'mixer-drafts') result = broker.submitMixerDraft(agent[1], token, await readJson(request));
+                else if (method === 'POST' && agent?.[2] === 'garden-variations') result = broker.submitGardenVariation(agent[1], token, await readJson(request));
                 else if (method === 'GET' && agent?.[3]) result = broker.status(agent[1], token, agent[3]);
                 else throw new StudioPairingError('not_found', 'This studio pairing endpoint is unavailable.', 404);
             }

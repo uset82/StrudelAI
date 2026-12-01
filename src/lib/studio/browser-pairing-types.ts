@@ -5,6 +5,7 @@ import type { StudioVoicePresetPlan } from './voicePlan';
 import type { HostedDiagnostic, HostedPendingMultiTrackDraft, HostedPendingRangeDraft } from './hostedLanes';
 import type { z } from 'zod';
 import type { mixerPlanSchema } from './mixerPlan';
+import type { GardenVariationReceipt, GardenVariationRequest } from './gardenPaired';
 
 export type StudioPairingDraft = {
     requestId: string;
@@ -45,6 +46,13 @@ export type StudioPairedMixerEdit = {
     expiresAt: number;
 };
 
-export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit;
+export type StudioPairedGardenVariation = {
+    kind: 'garden';
+    requestId: string;
+    request: GardenVariationRequest;
+    expiresAt: number;
+};
 
-export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: HostedDiagnostic[] };
+export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit | StudioPairedGardenVariation;
+
+export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: HostedDiagnostic[]; garden?: GardenVariationReceipt };

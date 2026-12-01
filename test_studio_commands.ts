@@ -91,7 +91,7 @@ test('all seven Studio surfaces classify their musical controls and reference re
         hub: [['status', 'mixer', 'transport', 'metering', 'hosted_mixer', 'view_link'], ['audio_unlock', 'mixer_apply'], ['external_view']],
         code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch', 'hosted_diagnostics'], ['browser_review', 'audition', 'provider_explanation'], []],
         arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer', 'structure', 'hosted'], ['apply', 'audition'], []],
-        garden: [['branch'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
+        garden: [['branch', 'inspect', 'variations'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
         ssnn: [['factory', 'settings', 'engine_settings', 'hosted'], ['review', 'lifecycle', 'listening'], ['custom_presets']],
         voice: [['presets', 'effects', 'more_effects', 'hosted'], ['review', 'microphone', 'assets', 'tts', 'register', 'export'], ['shared_asset_reference']],
         dj: [['catalog', 'plans', 'deck_edits', 'source_loop_edits', 'deck_snapshot', 'performance'], ['import', 'review', 'cue', 'record_export', 'private_library'], []],

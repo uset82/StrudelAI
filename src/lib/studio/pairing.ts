@@ -6,6 +6,7 @@ import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementP
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
+import { gardenComparisonSnapshotSchema, gardenVariationReceiptSchema, gardenVariationRequestSchema, type GardenVariationReceipt } from './gardenPaired';
 import type { StudioPairingPending } from './browser-pairing-types';
 
 const pairCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{24}$/);
@@ -24,6 +25,7 @@ const snapshotSchema = z.strictObject({
     ssnn: ssnnSnapshotSchema.optional(),
     voice: voiceSnapshotSchema.optional(),
     mixer: mixerSnapshotSchema.optional(),
+    garden: gardenComparisonSnapshotSchema.optional(),
 });
 const consentSchema = z.strictObject({
     scopes: z.array(scopeSchema).min(1).max(2).refine((scopes) => new Set(scopes).size === scopes.length),
@@ -55,6 +57,7 @@ const ackSchema = z.strictObject({
     requestId: requestIdSchema,
     status: z.enum(['staged', 'rejected']),
     reason: z.string().max(120).optional(),
+    garden: gardenVariationReceiptSchema.optional(),
 });
 const syncSchema = z.strictObject({ snapshot: snapshotSchema, ack: ackSchema.optional() });
 
@@ -66,14 +69,16 @@ type DraftRequestState = {
     delivered: boolean;
     status: 'pending' | 'staged' | 'rejected' | 'expired';
     reason?: string;
+    garden?: GardenVariationReceipt;
 };
-const SNAPSHOT_LANES = ['arrangement', 'ssnn', 'voice', 'mixer'] as const;
+const SNAPSHOT_LANES = ['arrangement', 'ssnn', 'voice', 'mixer', 'garden'] as const;
 type SnapshotLane = typeof SNAPSHOT_LANES[number];
+type PlanLane = Exclude<SnapshotLane, 'garden'>;
 type Fingerprint = { revision: number; digest: string };
 type SessionPlanInput = {
-    [Lane in SnapshotLane]: Omit<Extract<StudioPairingPending, { kind: Lane }>, 'expiresAt'>
-}[SnapshotLane];
-const SNAPSHOT_LABELS: Record<SnapshotLane, string> = { arrangement: 'arrangement', ssnn: 'SSNN', voice: 'Voice Lab', mixer: 'mixer' };
+    [Lane in PlanLane]: Omit<Extract<StudioPairingPending, { kind: Lane }>, 'expiresAt'>
+}[PlanLane];
+const SNAPSHOT_LABELS: Record<SnapshotLane, string> = { arrangement: 'arrangement', ssnn: 'SSNN', voice: 'Voice Lab', mixer: 'mixer', garden: 'Grow' };
 type PairingSession = {
     owner: Buffer;
     client?: Buffer;
@@ -116,18 +121,29 @@ function copySnapshot(snapshot: PairingSnapshot): PairingSnapshot {
         ...(snapshot.ssnn ? { ssnn: structuredClone(snapshot.ssnn) } : {}),
         ...(snapshot.voice ? { voice: structuredClone(snapshot.voice) } : {}),
         ...(snapshot.mixer ? { mixer: structuredClone(snapshot.mixer) } : {}),
+        ...(snapshot.garden ? { garden: structuredClone(snapshot.garden) } : {}),
     };
 }
 
 function snapshotFingerprints(snapshot: PairingSnapshot) {
     const result: PairingSession['seenSnapshots'] = {};
     for (const lane of SNAPSHOT_LANES) {
+        if (lane === 'garden') continue;
         const value = snapshot[lane];
         if (value) {
             // PCM moves while controls are unchanged; only control state is revisioned.
             const controls = lane === 'mixer' ? { ...value, levels: undefined } : value;
-            result[lane] = { revision: value.revision, digest: hash(JSON.stringify(controls)).toString('hex') };
+            result[lane] = { revision: (value as { revision: number }).revision, digest: hash(JSON.stringify(controls)).toString('hex') };
         }
+    }
+    if (snapshot.garden) {
+        // Selection, audition and the current candidate family are transient local
+        // state. Revision conflicts use the plant structure, not those live changes.
+        const { roomId, projectRevision, plantRevision, seed, depth, target, growth } = snapshot.garden;
+        result.garden = {
+            revision: plantRevision,
+            digest: hash(JSON.stringify({ roomId, projectRevision, plantRevision, seed, depth, target, growth })).toString('hex'),
+        };
     }
     return result;
 }
@@ -267,6 +283,34 @@ export class StudioPairingBroker {
         return this.submitPlan(session, { ...input, kind: 'mixer' });
     }
 
+    submitGardenVariation(sessionId: string, token: unknown, raw: unknown) {
+        const session = this.authorize(sessionId, token, false, 'draft');
+        const request = checkInput(gardenVariationRequestSchema, raw);
+        const previous = session.requests.get(request.requestId);
+        if (previous) {
+            if (!('kind' in previous.draft) || previous.draft.kind !== 'garden'
+                || JSON.stringify(previous.draft.request) !== JSON.stringify(request)) {
+                throw new StudioPairingError('request_conflict', 'The request ID was already used for a different Grow request.', 409);
+            }
+            return this.projectStatus(previous);
+        }
+        const shared = session.snapshot.garden;
+        if (!shared) throw new StudioPairingError('garden_unavailable', 'This browser is not sharing the Grow plant.', 409);
+        if (request.roomId !== shared.roomId) {
+            throw new StudioPairingError('wrong_room', 'This Grow request belongs to a different room.', 409);
+        }
+        if (request.projectRevision !== session.snapshot.revision || request.projectRevision !== shared.projectRevision
+            || request.plantRevision !== shared.plantRevision) {
+            throw new StudioPairingError('revision_conflict', 'The Studio project or Grow plant changed; read it again before requesting variations.', 409);
+        }
+        if (JSON.stringify(request.target) !== JSON.stringify(shared.target)) {
+            throw new StudioPairingError('wrong_target', 'The Grow request targets a track or drum voice that is not currently selected.', 409);
+        }
+        return this.enqueue(session, {
+            kind: 'garden', requestId: request.requestId, request: structuredClone(request), expiresAt: this.requestExpiry(session),
+        });
+    }
+
     private submitPlan(session: PairingSession, input: SessionPlanInput) {
         const previous = session.requests.get(input.requestId);
         if (previous) {
@@ -315,6 +359,7 @@ export class StudioPairingBroker {
         return {
             requestId: request.draft.requestId, status: request.status, expiresAt: request.draft.expiresAt,
             ...(request.reason ? { reason: request.reason } : {}),
+            ...(request.garden ? { garden: request.garden } : {}),
         };
     }
 
@@ -340,6 +385,28 @@ export class StudioPairingBroker {
                 throw new StudioPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409);
             }
             if (request.status === 'pending') {
+                const gardenRequest = 'kind' in request.draft && request.draft.kind === 'garden' ? request.draft : null;
+                if (gardenRequest) {
+                    if (ack.status === 'staged') {
+                        const shared = snapshot.garden;
+                        const receipt = ack.garden;
+                        if (!receipt || receipt.status !== 'ready' || receipt.requestId !== ack.requestId
+                            || receipt.roomId !== gardenRequest.request.roomId
+                            || receipt.projectRevision !== gardenRequest.request.projectRevision
+                            || receipt.plantRevision !== gardenRequest.request.plantRevision
+                            || !shared || shared.projectRevision !== receipt.projectRevision || shared.plantRevision !== receipt.plantRevision) {
+                            throw new StudioPairingError('invalid_ack', 'A staged Grow request must carry the three stable candidate IDs for its project and plant revision.', 409);
+                        }
+                        request.garden = receipt;
+                    } else if (ack.garden) {
+                        if (ack.garden.status !== 'rejected' || ack.garden.requestId !== ack.requestId) {
+                            throw new StudioPairingError('invalid_ack', 'A rejected Grow request cannot carry candidate IDs.', 409);
+                        }
+                        request.garden = ack.garden;
+                    }
+                } else if (ack.garden) {
+                    throw new StudioPairingError('invalid_ack', 'Only a Grow request can carry a Grow receipt.', 409);
+                }
                 // An owner acknowledges past staging, not a new write. A local Apply
                 // or other edit can advance the revision before this ack is sent.
                 request.status = ack.status;
@@ -352,7 +419,16 @@ export class StudioPairingBroker {
         const pending = [...session.requests.values()].find((request) => request.status === 'pending');
         const paired = session.client !== undefined;
         if (!pending) return { paired, pending: null };
-        if ('kind' in pending.draft ? pending.draft.plan.baseRevision !== snapshot[pending.draft.kind]?.revision
+        if ('kind' in pending.draft && pending.draft.kind === 'garden') {
+            const request = pending.draft.request;
+            if (!snapshot.garden || snapshot.garden.roomId !== request.roomId
+                || snapshot.revision !== request.projectRevision || snapshot.garden.projectRevision !== request.projectRevision
+                || snapshot.garden.plantRevision !== request.plantRevision) {
+                pending.status = 'rejected';
+                pending.reason = 'The Grow plant or Studio project changed before the request was acknowledged.';
+                return { paired, pending: null };
+            }
+        } else if ('kind' in pending.draft ? pending.draft.plan.baseRevision !== snapshot[pending.draft.kind]?.revision
             : pending.draft.baseRevision !== snapshot.revision) {
             pending.status = 'rejected';
             pending.reason = 'kind' in pending.draft

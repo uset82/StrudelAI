@@ -83,6 +83,11 @@ const inventory = {
         entry: 'SynplantGarden',
         controls: [
             covered('garden.branch', 'plan and stage a deterministic role, seed, mutation depth and branch patch', 'portable_tool', 'local_pairing'),
+            covered('garden.inspect', 'read the live twelve-branch plant, seed, selection and audition state', 'local_pairing', 'hosted_pairing'),
+            {
+                id: 'garden.variations', label: 'request exactly three reviewable variations from the active seed', status: 'covered' as const,
+                channels: ['local_pairing', 'hosted_pairing'] as const, requiredScope: 'draft' as const,
+            },
             exception('garden.review', 'review, audition or apply a Garden patch in browser', 'user_gesture', 'Preview and application depend on a local review and do not follow automatically from a proposal.'),
             exception('garden.sample_input', 'choose an audio file for Genopatch', 'user_gesture', 'The file picker and the musician’s permission must precede local sample analysis.'),
             exception('garden.provider_audio', 'generate instrument audio with MusicGen', 'provider', 'MusicGen requires its configured provider and is not a paired audio operation.'),
