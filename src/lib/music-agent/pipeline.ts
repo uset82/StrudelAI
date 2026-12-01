@@ -603,7 +603,19 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
 
     const drumTemplate = composeDrumTemplateTracks(brief);
     const baseTracks = drumTemplate || studioTracks(brief, sound) || genreTracks(brief);
-    let tracks = silenceClears({ ...emptyTracks(), ...baseTracks }, intent.clearTracks);
+    const contextual = intent.kind === 'modify_current_track'
+        || intent.kind === 'repair_current_context'
+        || intent.kind === 'style_reference';
+    let tracks: TrackMap = contextual ? { ...context.tracks } : emptyTracks();
+    if (contextual) {
+        for (const trackId of intent.targetTracks) {
+            const next = baseTracks[trackId];
+            if (next !== undefined) tracks[trackId] = next;
+        }
+    } else {
+        tracks = { ...baseTracks };
+    }
+    tracks = silenceClears(tracks, intent.clearTracks);
     if (brief.requestedScope === 'repair' && sound.instrumentIds?.guitar) {
         for (const id of ['voice', 'fx'] as const) {
             if (!intent.clearTracks.includes(id)) tracks[id] = context.tracks[id];
