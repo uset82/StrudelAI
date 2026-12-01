@@ -175,10 +175,56 @@ test('range draft: a spliced track over 4096 characters is invalid_draft', async
     });
 });
 
-test('range draft: local validation rejects bad offsets before the network', async () => {
+test('range draft: local validation rejects bad tracks and boundaries before the network', async () => {
     const client = new StudioHostedHttpClient({ baseUrl: 'http://127.0.0.1:1', session: 'x', token: 'y', timeoutMs: 1_000 });
+    await assert.rejects(client.proposeRangeDraft({ ...RANGE, trackId: 'guitar' }), expectCode('invalid_track'));
+    await assert.rejects(client.proposeRangeDraft({ ...RANGE, start: -1 }), expectCode('invalid_range'));
     await assert.rejects(client.proposeRangeDraft({ ...RANGE, end: 32_769 }), expectCode('invalid_range'));
     await assert.rejects(client.proposeRangeDraft({ ...RANGE, start: 1.5 }), expectCode('invalid_range'));
+    await assert.rejects(client.proposeRangeDraft({ ...RANGE, replacement: 'x'.repeat(4097) }), expectCode('invalid_range'));
+});
+
+test('range draft: applied is false -> true -> false across Apply and Undo', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: RANGE_FIXTURE });
+        const { client } = await pairIde(mock, browser);
+        const project = await client.getProject();
+        await client.proposeRangeDraft({ ...RANGE, requestId: 'range-lifecycle' });
+        await browser.sync();
+        await browser.sync({ ack: { requestId: 'range-lifecycle', status: 'staged' } });
+
+        let view = await client.isApplied('range-lifecycle');
+        assert.equal(view.status, 'staged');
+        assert.equal(view.kind, 'range');
+        assert.equal(view.applied, false);
+
+        const splicedBass = `${project.tracks.bass.slice(0, RANGE.start)}${RANGE.replacement}${project.tracks.bass.slice(RANGE.end)}`;
+        await browser.publish({ bass: splicedBass }, project.revision + 1);
+        view = await client.isApplied('range-lifecycle');
+        assert.equal(view.applied, true);
+        assert.equal(view.revision, project.revision + 1);
+
+        await browser.publish({ bass: project.tracks.bass }, project.revision + 2);
+        view = await client.isApplied('range-lifecycle');
+        assert.equal(view.applied, false);
+        assert.equal(view.revision, project.revision + 2);
+    });
+});
+
+test('range draft without a prior project read reports applied:null instead of guessing', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: RANGE_FIXTURE });
+        const { client } = await pairIde(mock, browser);
+        // Deliberately do not read the project before proposing: the client cannot
+        // reconstruct the expected splice from an unknown base.
+        await client.proposeRangeDraft({ ...RANGE, requestId: 'range-blind' });
+        await browser.sync();
+        await browser.sync({ ack: { requestId: 'range-blind', status: 'staged' } });
+        const view = await client.isApplied('range-blind');
+        assert.equal(view.status, 'staged');
+        assert.equal(view.kind, 'range');
+        assert.equal(view.applied, null);
+    });
 });
 
 test('proposeRangeDraft captures the base splice before awaiting the POST (injected fetch)', async () => {
