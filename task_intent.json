@@ -1,0 +1,39 @@
+{
+  "version": "1.0",
+  "taskId": "task-847156",
+  "title": "StrudelAI Pro Dual-Turntable DJ Console",
+  "prompt": "Build a professional hardware-grade Dual-Turntable DJ Console and Pre-Listen Monitor for StrudelAI in dark obsidian/slate (#080a0d, #0e1218, #151922, #1e2430) with Deck A cobalt-cyan (#38bdf8) and Deck B warm tube amber (#f59e0b), machined multi-touch vinyl platters with scratch and outer strobe pitch-bend rim, stacked parallel scrolling beatgrid waveforms, 3-band EQ kill switches, WebAudio FX rack, and mobile/tablet pinned crossfader ergonomics. Zero dashboard card mosaics, concise utility copy, tabular-nums readouts, 44px touch targets.",
+  "requestedStages": [
+    "plan",
+    "design",
+    "build",
+    "security",
+    "review",
+    "deploy"
+  ],
+  "constraints": {
+    "experienceType": "cross-platform-mobile",
+    "requiresSEO": false,
+    "requiresVision": false,
+    "requiresImageGeneration": false,
+    "requiresAnimatedUI": true,
+    "requiresGSAPAnimation": false,
+    "requires3DScrollCanvas": false,
+    "requiresVideoToSite": false,
+    "requiresThreeUI": false,
+    "requiresImageToThreeJS": false,
+    "requiresFrictionVector": false,
+    "requiresSmoothShadow": true,
+    "requiresToolcraft": true,
+    "requiresUISkills": true,
+    "requiresStitch": false,
+    "latencyPreference": "balanced",
+    "budgetPreference": "balanced",
+    "designProvider": "stitch"
+  },
+  "context": {
+    "host": "antigravity",
+    "sourceDocs": [],
+    "currentArtifactIds": []
+  }
+}

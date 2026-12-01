@@ -1,0 +1,20 @@
+{
+  "version": "1.0",
+  "selectionId": "sel-task-847156",
+  "experienceType": "cross-platform-mobile",
+  "frontendRuntime": "flutter",
+  "backendRuntime": "node-express",
+  "dataLayer": "none",
+  "deploymentTarget": "mobile-store",
+  "designProvider": "stitch",
+  "integrations": [],
+  "rationale": [
+    "Matched recommended stack for cross-platform-mobile",
+    "Selected flutter for frontend and node-express for backend.",
+    "Configured deployment to mobile-store.",
+    "Animated UI requested, but Animate UI is incompatible with flutter; use a framework-native motion solution.",
+    "Smooth shadow plugin requested, but shadow-plugin is incompatible with flutter; use a React web frontend.",
+    "Toolcraft requested, but toolcraft is incompatible with flutter; use a React web frontend.",
+    "UI Skills requested, but ui-skills is incompatible with flutter; use a React web frontend."
+  ]
+}

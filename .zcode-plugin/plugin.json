@@ -1,0 +1,6 @@
+{
+  "name": "strudel-ai-studio",
+  "version": "2.0.0",
+  "skillsDir": ".agents/skills",
+  "mcpConfig": ".mcp.json"
+}

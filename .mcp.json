@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "strudel-studio": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["tsx", "tools/studio-mcp.ts"]
+    }
+  }
+}

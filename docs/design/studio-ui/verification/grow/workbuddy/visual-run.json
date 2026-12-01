@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:3100/",
-  "testedAt": "2026-12-01T17:19:10.442Z",
+  "testedAt": "2026-12-01T17:36:22.484Z",
   "viewports": {
     "1440x900": {
       "file": "v3-1440x900.png",
@@ -191,11 +191,11 @@
     },
     "afterA": {
       "playing": true,
-      "beat": 0.53
+      "beat": 0.47
     },
     "afterOriginal": {
       "playing": true,
-      "beat": 1.09
+      "beat": 1.03
     },
     "file": "v8-switch-while-looping.png",
     "note": "slot switches preserve the running loop and its position"

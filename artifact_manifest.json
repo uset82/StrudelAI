@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "manifestId": "manifest-task-847156",
+  "taskId": "task-847156",
+  "host": "antigravity",
+  "latestStage": "plan",
+  "stackSelectionId": "sel-task-847156",
+  "artifacts": [
+    {
+      "artifactId": "art-intent-task-847156",
+      "stage": "plan",
+      "artifactType": "task-intent",
+      "producer": {
+        "providerId": "system",
+        "modelKey": "system",
+        "skillId": "framework-selector"
+      },
+      "summary": "Normalized user request and constraints."
+    },
+    {
+      "artifactId": "art-selection-task-847156",
+      "stage": "plan",
+      "artifactType": "stack-selection",
+      "producer": {
+        "providerId": "system",
+        "modelKey": "system",
+        "skillId": "framework-selector"
+      },
+      "summary": "Selected stack: cross-platform-mobile with flutter."
+    }
+  ],
+  "handoffNotes": [
+    "Project initialized. Ready for design stage."
+  ]
+}
