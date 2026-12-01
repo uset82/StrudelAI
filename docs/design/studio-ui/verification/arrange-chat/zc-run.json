@@ -1,0 +1,100 @@
+{
+  "url": "http://127.0.0.1:3100/",
+  "testedAt": "2026-12-01T18:13:47.074Z",
+  "viewports": {
+    "1440x900": {
+      "pill": [
+        133,
+        22
+      ],
+      "clip": [
+        736,
+        34
+      ],
+      "guides": 5,
+      "horizontalScroll": 0,
+      "file": "zc-arrange-1440x900.png"
+    },
+    "1280x720": {
+      "pill": [
+        133,
+        22
+      ],
+      "clip": [
+        736,
+        21
+      ],
+      "guides": 5,
+      "horizontalScroll": 0,
+      "file": "zc-arrange-1280x720.png"
+    },
+    "390x844": {
+      "pill": [
+        117,
+        22
+      ],
+      "clip": [
+        736,
+        30
+      ],
+      "guides": 5,
+      "horizontalScroll": 0,
+      "file": "zc-arrange-390x844.png"
+    }
+  },
+  "voices": {
+    "counts": {
+      "fill": 0,
+      "hat": 128,
+      "other": 0,
+      "snare": 32,
+      "kick": 64
+    },
+    "eventCount": 224,
+    "stroked": 1,
+    "guides": 5
+  },
+  "mixer": [
+    {
+      "name": "Vocals",
+      "db": "-2.5 dB"
+    },
+    {
+      "name": "Drums",
+      "db": "-0.9 dB"
+    },
+    {
+      "name": "Bass",
+      "db": "-1.4 dB"
+    },
+    {
+      "name": "Guitar",
+      "db": "-3.7 dB"
+    },
+    {
+      "name": "Reverb",
+      "db": "-8.0 dB"
+    }
+  ],
+  "drift": {
+    "sessionBpm": 120,
+    "pill": {
+      "text": "PAT 128 · SONG 132 BPM",
+      "role": "status"
+    }
+  },
+  "chat": {
+    "file": "zc-arrange-after-chat.png",
+    "drumsBefore": 224,
+    "drumsAfter": 224,
+    "bassPreserved": true,
+    "cardText": "Arrange updated1 clip · 1 lane · 1 dBUndoUpdated Arrange: Drum  (8- tep)Groove fit  128 BPMSe ion groove wa  built at 128 BPM while Playli t i  at 132 BPM. Apply 128 BPM  o the beat  lock cleanly.Apply 128 BPM",
+    "tempoApplied": {
+      "from": 132,
+      "to": 128,
+      "restored": 132
+    },
+    "voicesBefore": "fill:0 hat:128 other:0 snare:32 kick:64",
+    "voicesAfter": "fill:0 hat:144 other:0 snare:32 kick:48"
+  }
+}

@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { getArrangementSnapshot, previewArrangementPlan, type StudioArrangementPlan } from '@/lib/studio/arrangementPlan';
+import type { ArrangementAgentPatch, RhythmReport } from '@/lib/studio/arrangeChatPlan';
+import { applyAgentArrangementPatch } from '@/lib/arrangement/sessionSync';
 import type { StudioPairedArrangementDraft, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
-import type { ArrangementState } from '@/types/sonic';
+import type { ArrangementState, SonicSessionState } from '@/types/sonic';
 
 type Timeline = { arrangement: ArrangementState; revision: number };
 type Draft = { plan: StudioArrangementPlan; summary: string; sourceChange?: { before: string; after: string } };
@@ -113,9 +115,28 @@ export function useArrangementDraft(createArrangement: () => ArrangementState) {
         setFeedback('Arrangement edit undone. Playback is unchanged.');
     }, [updateArrangement]);
 
+    const applyAgentPatch = useCallback((
+        sessionState: SonicSessionState | null,
+        patch: ArrangementAgentPatch,
+        rhythmReport?: RhythmReport | null,
+    ) => {
+        const before = current.current.arrangement;
+        const applied = applyAgentArrangementPatch(before, sessionState, patch, rhythmReport);
+        if (applied.changed) {
+            updateArrangement(applied.arrangement);
+        }
+        return {
+            changed: applied.changed,
+            before,
+            after: applied.arrangement,
+            updatedClipIds: applied.updatedClipIds,
+            updatedLaneIds: applied.updatedLaneIds,
+        };
+    }, [updateArrangement]);
+
     const snapshot = useMemo(() => getArrangementSnapshot(timeline.arrangement, timeline.revision), [timeline]);
     return {
-        arrangement: timeline.arrangement, updateArrangement, stagePairedArrangement, stageFromChat, snapshot,
+        arrangement: timeline.arrangement, updateArrangement, applyAgentPatch, stagePairedArrangement, stageFromChat, snapshot,
         controls: { revision: timeline.revision, isPlaying: timeline.arrangement.isPlaying, draft, feedback, canUndo: undo !== null,
             previewJson, apply, discard, undoLastEdit },
     };

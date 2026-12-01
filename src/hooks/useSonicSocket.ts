@@ -2,7 +2,17 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useMixerDraft } from './useMixerDraft';
 import { listStudioScenarios, studioScenarioIdSchema } from '@/lib/studio/scenarios';
 import { io, Socket } from 'socket.io-client';
-import { ClientToServerEvents, ServerToClientEvents, SonicSessionState, InstrumentType } from '@/types/sonic';
+import { ArrangementState, ClientToServerEvents, ServerToClientEvents, SonicSessionState, InstrumentType } from '@/types/sonic';
+import {
+    arrangementAgentPatchSchema,
+    buildArrangementContextSnapshot,
+    deriveFallbackArrangeExecution,
+    rhythmReportSchema,
+    shouldSyncChatToArrangement,
+    type ArrangementAgentPatch,
+    type RhythmReport,
+} from '@/lib/studio/arrangeChatPlan';
+import { applyAgentArrangementPatch, createDefaultArrangement } from '@/lib/arrangement/sessionSync';
 import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
@@ -29,6 +39,24 @@ import type { StudioPairedTrackProposal, StudioPairingAck } from '@/lib/studio/b
 import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
+export interface StudioArrangementBridge {
+    readContext: () => {
+        arrangement: ArrangementState;
+        activeView: string;
+        transportMode: 'PAT' | 'SONG';
+    };
+    commitAgentUpdate: (payload: {
+        prompt: string;
+        previousState: SonicSessionState | null;
+        nextState: SonicSessionState;
+        nextArrangement: ArrangementState;
+        patch: ArrangementAgentPatch;
+        rhythmReport: RhythmReport;
+        updatedClipIds: string[];
+        updatedLaneIds: string[];
+    }) => void;
+    commitRecommendedTempo?: (bpm: number) => void;
+}
 export type HomeMusicResult = {
     source: string;
     bpm: number;
@@ -192,6 +220,19 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     const stateRef = useRef<SonicSessionState | null>(null);
     const localTransportSequence = useRef(0);
     const socketErrorNotifiedRef = useRef(false);
+    const arrangementBridgeRef = useRef<StudioArrangementBridge | null>(null);
+    const [lastArrangementPatch, setLastArrangementPatch] = useState<ArrangementAgentPatch | null>(null);
+    const [lastRhythmReport, setLastRhythmReport] = useState<RhythmReport | null>(null);
+    const [lastUpdatedClipIds, setLastUpdatedClipIds] = useState<string[]>([]);
+
+    const registerArrangementBridge = useCallback((bridge: StudioArrangementBridge | null) => {
+        arrangementBridgeRef.current = bridge;
+        return () => {
+            if (arrangementBridgeRef.current === bridge) {
+                arrangementBridgeRef.current = null;
+            }
+        };
+    }, []);
 
     // Frequency analysis state for AI context
     const frequencyDataRef = useRef<{
@@ -824,18 +865,25 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     const postMusicRequest = useCallback((
         prompt: string, currentCode: string, currentState: SonicSessionState | null,
         signal: AbortSignal, generationMode?: 'preview',
-    ) => fetch(resolveApiUrl('/api/agent'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal,
-        body: JSON.stringify({
-            prompt,
-            currentCode,
-            currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
-            frequencyData: frequencyDataRef.current,
-            generationMode,
-        }),
-    }), [readSsnn]);
+    ) => {
+        const liveArrange = arrangementBridgeRef.current?.readContext();
+        const arrangementContext = liveArrange
+            ? buildArrangementContextSnapshot(liveArrange.arrangement, liveArrange.activeView, liveArrange.transportMode)
+            : undefined;
+        return fetch(resolveApiUrl('/api/agent'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal,
+            body: JSON.stringify({
+                prompt,
+                currentCode,
+                currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
+                frequencyData: frequencyDataRef.current,
+                generationMode,
+                ...(arrangementContext ? { arrangementContext } : {}),
+            }),
+        });
+    }, [readSsnn]);
 
     const sendHomeRequest = useCallback(async (prompt: string, previous?: HomeMusicResult): Promise<HomeMusicResult | null> => {
         if (!prompt.trim() || activeRequestRef.current) return null;
@@ -1127,13 +1175,66 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 }
 
                 if (ssnnConfig) receiveSsnn(ssnnConfig);
-                const nextState = applyAgentStatePatch(applyAgentTrackUpdate(createBaseState(stateRef.current), data), data.statePatch);
+                const previousState = stateRef.current;
+                const rawNextState = applyAgentStatePatch(applyAgentTrackUpdate(createBaseState(previousState), data), data.statePatch);
+                const bridge = arrangementBridgeRef.current;
+                const liveArrangeCtx = bridge?.readContext();
+                const baseArrangement = liveArrangeCtx?.arrangement ?? createDefaultArrangement();
+
+                const parsedPatch = arrangementAgentPatchSchema.safeParse(data.arrangementPatch);
+                const parsedRhythm = rhythmReportSchema.safeParse(data.rhythmReport);
+                const fallback = deriveFallbackArrangeExecution({
+                    prompt: trimmed,
+                    previousState,
+                    nextState: rawNextState,
+                    rawTracks: data.tracks,
+                    arrangement: baseArrangement,
+                    frequencyData: frequencyDataRef.current,
+                });
+
+                const nextState = parsedPatch.success ? rawNextState : fallback.guardedState;
+                const resolvedPatch = parsedPatch.success ? parsedPatch.data : fallback.arrangementPatch;
+                const resolvedRhythm = parsedRhythm.success ? parsedRhythm.data : fallback.rhythmReport;
+
                 console.log('[useSonicSocket] Updated state from tracks:', nextState);
                 setState(nextState);
                 setCurrentCode(buildStrudelCode(nextState));
+                setLastArrangementPatch(resolvedPatch);
+                setLastRhythmReport(resolvedRhythm);
+
+                if (bridge && liveArrangeCtx && shouldSyncChatToArrangement({
+                    prompt: trimmed,
+                    activeView: liveArrangeCtx.activeView,
+                    transportMode: liveArrangeCtx.transportMode,
+                })) {
+                    const applied = applyAgentArrangementPatch(baseArrangement, nextState, resolvedPatch, resolvedRhythm);
+                    setLastUpdatedClipIds(applied.updatedClipIds);
+                    if (applied.changed) {
+                        bridge.commitAgentUpdate({
+                            prompt: trimmed,
+                            previousState,
+                            nextState,
+                            nextArrangement: applied.arrangement,
+                            patch: resolvedPatch,
+                            rhythmReport: resolvedRhythm,
+                            updatedClipIds: applied.updatedClipIds,
+                            updatedLaneIds: applied.updatedLaneIds,
+                        });
+                    }
+                } else {
+                    setLastUpdatedClipIds([]);
+                }
+
                 const usedBuiltIn = typeof data.thought === 'string' && data.thought.includes(BUILT_IN_GENERATOR_NOTICE);
                 if (data.variationAvailable === true && !usedBuiltIn) {
                     void requestVariation(trimmed, { bpm: data.bpm, tracks: data.tracks, thought: data.thought }, nextState);
+                }
+
+                if (resolvedRhythm.repairedSummary) {
+                    setMessages(prev => [...prev, `System: Rhythm aligned — ${resolvedRhythm.repairedSummary}`]);
+                }
+                if (resolvedRhythm.tempoReason && resolvedRhythm.recommendedBpm && !resolvedRhythm.autoApplyTempo) {
+                    setMessages(prev => [...prev, `Aether: ${resolvedRhythm.tempoReason}`]);
                 }
 
                 setMessages(prev => [...prev, data.statePatch ? 'System: Controls updated successfully' : 'System: Tracks updated successfully']);
@@ -1306,6 +1407,26 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         editMixer({ type: 'set_tempo', bpm });
     }, [editMixer]);
 
+    const applyRecommendedTempo = useCallback((rawBpm: number) => {
+        const bpm = Math.max(40, Math.min(240, Math.round(rawBpm)));
+        editMixer({ type: 'set_tempo', bpm });
+        arrangementBridgeRef.current?.commitRecommendedTempo?.(bpm);
+        setLastRhythmReport((prev) => prev
+            ? { ...prev, status: 'locked', currentBpm: bpm, recommendedBpm: null, tempoReason: null }
+            : null);
+        setMessages((prev) => [...prev, `System: Tempo locked to ${bpm} BPM across Session and Playlist`]);
+    }, [editMixer]);
+
+    const dismissRhythmReport = useCallback(() => {
+        setLastRhythmReport(null);
+    }, []);
+
+    const restoreSonicStateSnapshot = useCallback((snapshot: SonicSessionState) => {
+        discardVariation();
+        setState(snapshot);
+        setCurrentCode(buildStrudelCode(snapshot));
+    }, [discardVariation]);
+
     const setTrackPattern = useCallback((trackId: InstrumentType, pattern: string, play = false) => {
         discardVariation();
         // Only the explicitly triggered Garden performance buttons unlock audio.
@@ -1382,5 +1503,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         setTrackFx,
         setBpm,
         setTrackPattern,
+        registerArrangementBridge,
+        lastArrangementPatch,
+        lastRhythmReport,
+        lastUpdatedClipIds,
+        applyRecommendedTempo,
+        dismissRhythmReport,
+        restoreSonicStateSnapshot,
     };
 }

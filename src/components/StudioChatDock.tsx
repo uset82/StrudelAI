@@ -229,6 +229,8 @@ type DockProps = {
     busy?: boolean;
     error?: string | null;
     preview?: StudioChatPreview | null;
+    /** Arrange/rhythm result card, owned by SonicInterface. */
+    arrangeCard?: ReactNode;
     children?: ReactNode;
 };
 
@@ -281,7 +283,7 @@ function Telemetry({ mode, bpm, scale, djActions }: Pick<DockProps, 'mode' | 'bp
 }
 
 export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, onDraftChange, onSend, onClose, inputRef,
-    inputId = 'command-input', busy, error, preview, children }: DockProps) {
+    inputId = 'command-input', busy, error, preview, arrangeCard, children }: DockProps) {
     const fallbackRef = useRef<HTMLInputElement>(null);
     const field = inputRef ?? fallbackRef;
     const scroll = useRef<HTMLDivElement>(null);
@@ -338,6 +340,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
                 {busy && <p role="status" className={styles.busy}>Generating music…</p>}
             </div>
             {preview && <Monitor preview={preview}/>}
+            {arrangeCard && <div className={styles.arrangeCard} data-arrange-card="">{arrangeCard}</div>}
             {children && <div className={styles.tools}>{children}</div>}
         </div>
         <div className={styles.composeArea}>

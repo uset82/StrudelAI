@@ -1,0 +1,37 @@
+{
+  "room": "release-check-8b856e03f8244821a15ad21e6746a601",
+  "origin": "http://127.0.0.1:3197",
+  "verifiedAt": "2026-12-01T18:13:17.289324+00:00",
+  "musicRequest": "Make a 120 BPM house pattern with kick, hats and bass.",
+  "bassRequest": "Change only the last bass bar.",
+  "agentResponses": [
+    200
+  ],
+  "nextBuildId": "i_TthFL1fvT6x8wrhUfaQ",
+  "scriptManifestSha256": "9065475800a445aeebbf5d346ce6c8349d1a0e4ce6743c45d216aed78e12efa0",
+  "sourceLength": 637,
+  "sourceSha256": "4a7cd831270a79df3282bb93238d0cb0610b18c6333a8857f02bc4592ff95791",
+  "builtIn": true,
+  "playbackRms": 0.001209180316069776,
+  "generatedTrackRoles": [
+    "drums",
+    "bass",
+    "melody",
+    "fx"
+  ],
+  "baselineRevision": 1,
+  "manualClip": [
+    [
+      "clip-vocals-1",
+      "Verse, Vocals, bars 1\u20138"
+    ],
+    [
+      "clip-vocals-1",
+      "Verse, Vocals, bars 1\u20137"
+    ]
+  ],
+  "appliedRevision": 2,
+  "bassBeforeSha256": "a9239da3434126a4fa5f3598dd71d202a2699d7dac210dbadfe0c5e42682c062",
+  "bassAfterSha256": "4e0994b5c1f97d3515092bc5bf8f0f37a55ce40fccca4ca0642257e70e169766",
+  "status": "passed"
+}

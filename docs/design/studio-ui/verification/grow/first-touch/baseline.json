@@ -1,0 +1,196 @@
+{
+  "origin": "https://strudelzeroai.canner.app",
+  "baseline": true,
+  "device": "Chromium emulated touch 390x844",
+  "evidence": "Native output analyser; strict autoplay uses fresh profile and passive CDP queries.",
+  "scenarios": {
+    "strictFirst": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 25
+      },
+      "firstHold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 25
+      },
+      "firstDrag": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 49
+      },
+      "firstRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "growth": 25
+      },
+      "repeatHold": {
+        "rms": 0.22247838514434573,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "growth": 25
+      },
+      "repeatDrag": {
+        "rms": 0.13297905255507292,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "growth": 49
+      },
+      "repeatRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "growth": 25
+      }
+    },
+    "permissiveFirst": {
+      "cold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 25
+      },
+      "firstHold": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 25
+      },
+      "firstDrag": {
+        "rms": 0,
+        "contexts": 0,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 0,
+        "states": [],
+        "starts": 0,
+        "activated": false,
+        "listening": false,
+        "growth": 49
+      },
+      "firstRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 0,
+        "activated": true,
+        "listening": false,
+        "growth": 25
+      },
+      "repeatHold": {
+        "rms": 0.22720184333826876,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "growth": 25
+      },
+      "repeatDrag": {
+        "rms": 0.1423800788693181,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": true,
+        "growth": 49
+      },
+      "repeatRelease": {
+        "rms": 0,
+        "contexts": 1,
+        "mic": 0,
+        "neuralWorkers": 0,
+        "attempts": 1,
+        "states": [
+          "running"
+        ],
+        "starts": 3,
+        "activated": true,
+        "listening": false,
+        "growth": 25
+      }
+    }
+  }
+}

@@ -106,3 +106,6 @@
     .scroll { padding-top: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
+
+/* Arrange card slot: the card owns its own surface; this only holds it in place. */
+.arrangeCard { flex: none; padding: 6px 10px 0; }

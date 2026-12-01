@@ -136,6 +136,10 @@ export function ArrangementLaneMixer({ arrangement, onUpdate }: Pick<Arrangement
                 <input type="range" aria-label={`${lane.name} volume`} min={0} max={100} step={1} value={Math.round(lane.volume * 100)}
                     onChange={e => changeVolume(lane.id, Number(e.target.value) / 100)} />
                 <output>{lane.volume > 0 ? `${(20 * Math.log10(lane.volume)).toFixed(1)} dB` : '−∞ dB'}</output>
+                {lane.fx?.filter && <span className="playlist-strip-filter" data-filter={lane.fx.filter.type}
+                    title={`${lane.fx.filter.type === 'lpf' ? 'Low-pass' : lane.fx.filter.type === 'hpf' ? 'High-pass' : 'Band-pass'} ${Math.round(lane.fx.filter.cutoff)} Hz`}>
+                    {lane.fx.filter.type.toUpperCase()} {Math.round(lane.fx.filter.cutoff)} Hz
+                </span>}
             </div>)}</div>
         </section>
     );
@@ -341,6 +345,12 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
                 </div>
                 <button type="button" aria-label="Add marker at playhead" title="Add marker at playhead" onClick={addMarker}><Flag /><span>Marker</span></button>
                 <div className="playlist-tool-end">
+                    {sessionState && sessionState.bpm !== arrangement.bpm &&
+                        <span className="playlist-bpm-drift" role="status"
+                            aria-label={`Session plays at ${sessionState.bpm} BPM, playlist at ${arrangement.bpm} BPM`}
+                            title="The session clock and the playlist clock differ. Sync the session or match the tempo.">
+                            PAT {sessionState.bpm} · SONG {arrangement.bpm} BPM
+                        </span>}
                     <button type="button" disabled={!hasSessionPatterns(sessionState)} aria-label="Sync session to Playlist" title="Sync session to Playlist"
                         onClick={() => {
                             const next = createArrangementFromSession(sessionState ?? null, arrangement, 'explicit-sync');
