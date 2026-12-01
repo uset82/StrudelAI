@@ -5,8 +5,11 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { gestureCases, measureOwnership, verifyOwnership } from './garden-pointer-regression.mjs';
 
 const origin = new URL(process.argv[2] ?? 'http://127.0.0.1:3119');
+const ownership = process.argv[3] === '--pointer-ownership';
+assert.ok(process.argv.length <= 3 || (ownership && process.argv.length === 4), 'Optional flag: --pointer-ownership');
 assert.ok(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname));
 const executable = process.env.AETHER_QA_BROWSER ?? [
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -124,10 +127,13 @@ try {
     };
     await cdp('Page.enable');
     await cdp('Page.addScriptToEvaluateOnNewDocument',{source:'('+installCapture+')()'});
-    for(const [device,width,height] of [['mouse',1440,900],['touch',390,844]]) {
+    const runs = ownership
+        ? gestureCases.map(name => name === 'foreign-release' ? ['mouse',1440,900,name] : ['touch',390,844,name])
+        : [['mouse',1440,900],['touch',390,844]];
+    for(const [device,width,height,caseName] of runs) {
         await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:device==='touch'});
         await cdp('Emulation.setTouchEmulationEnabled',{enabled:device==='touch'});
-        const url = new URL('/?room=garden-held-'+device+'-'+process.pid+'#studio=garden',origin);
+        const url = new URL('/?room=garden-held-'+(caseName ?? device)+'-'+process.pid+'#studio=garden',origin);
         await cdp('Page.navigate',{url:url.href});
         const selector='#garden-radial-control svg';
         const box = await until('Garden radial',()=>read("(()=>{const n=document.querySelector('"+selector+"');if(!n?.getClientRects().length)return null;n.scrollIntoView({block:'center',inline:'center'});return n.getBoundingClientRect().toJSON()})()"));
@@ -142,6 +148,10 @@ try {
             }
         }
         const signal=()=>read('('+inspectSignal+')()');
+        if (ownership) {
+            measurements[caseName] = await measureOwnership(caseName, { cdp, read, signal, gesture, until });
+            continue;
+        }
         const key = async (name,code) => {
             for (const type of ['rawKeyDown','keyUp']) await cdp('Input.dispatchKeyEvent',{type,code:name,key:name,windowsVirtualKeyCode:code});
         };
@@ -180,19 +190,25 @@ try {
         if(device==='touch') await gesture('cancel',.4);
         else await gesture('end',.4);
     }
-    await writeFile(new URL('garden-held.json',import.meta.url),JSON.stringify(measurements,null,2)+'\n');
-    for (const result of Object.values(measurements)) {
-        assert.equal(result.cold.contexts,0);
-        for(const sample of result.held) {
-            assert.ok(sample.listening && sample.rms>.002 && sample.mic===0 && sample.armed==='false','audible, isolated preview');
-            assert.ok(Math.abs(sample.radius-sample.target)<.03,'radius follows gesture');
+    if (ownership) {
+        console.log(JSON.stringify(measurements));
+        verifyOwnership(measurements);
+        console.log('Pointer ownership, cold cancellation, cold exit and deliberate touch unlock passed.');
+    } else {
+        await writeFile(new URL('garden-held.json',import.meta.url),JSON.stringify(measurements,null,2)+'\n');
+        for (const result of Object.values(measurements)) {
+            assert.equal(result.cold.contexts,0);
+            for(const sample of result.held) {
+                assert.ok(sample.listening && sample.rms>.002 && sample.mic===0 && sample.armed==='false','audible, isolated preview');
+                assert.ok(Math.abs(sample.radius-sample.target)<.03,'radius follows gesture');
+            }
+            assert.ok(Math.abs(result.held[0].centroidHz-result.held[3].centroidHz)>10,'spectral shape changes with growth');
+            assert.ok(result.beforeCancel.rms>.002 && result.beforeExit.rms>.002);
+            assert.equal(result.exitHash,'#studio=code');
+            for(const ended of [result.released,result.cancelled,result.afterExit]) assert.ok(ended.rms<.0001 && !ended.listening,'audition stopped');
         }
-        assert.ok(Math.abs(result.held[0].centroidHz-result.held[3].centroidHz)>10,'spectral shape changes with growth');
-        assert.ok(result.beforeCancel.rms>.002 && result.beforeExit.rms>.002);
-        assert.equal(result.exitHash,'#studio=code');
-        for(const ended of [result.released,result.cancelled,result.afterExit]) assert.ok(ended.rms<.0001 && !ended.listening,'audition stopped');
+        console.log('Mouse and emulated touch: audible during drag, spectral change at fixed branch, silence after release, cancel and workspace exit.');
     }
-    console.log('Mouse and emulated touch: audible during drag, spectral change at fixed branch, silence after release, cancel and workspace exit.');
 } finally {
     if (ws?.readyState===1) { ws.send(JSON.stringify({id:++sequence,method:'Browser.close'})); await delay(400); ws.close(); }
     browser.kill();

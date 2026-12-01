@@ -127,6 +127,7 @@ interface ActiveDragState {
     lastRawRadius: number;
     effectiveRadius: number;
     pointer: GardenPointerType;
+    unlockOnRelease: boolean;
 }
 
 const DEPTH_META: Record<MutationDepth, { label: string; icon: React.ReactNode; accent: string; description: string }> = {
@@ -564,22 +565,18 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         if (gesture.type === 'start') {
             const currentStored = bulbGrowthRef.current[safeBranch] ?? 0;
             const effective = isFine ? currentStored : gesture.radius;
+            const unlockOnRelease = gesture.pointer === 'touch' &&
+                typeof navigator !== 'undefined' && 'userActivation' in navigator &&
+                !navigator.userActivation.hasBeenActive;
             dragRef.current = {
                 branch: safeBranch,
                 lastRawRadius: gesture.radius,
                 effectiveRadius: effective,
                 pointer: gesture.pointer,
+                unlockOnRelease,
             };
             const evolved = applyBranchRadiusState(safeBranch, effective);
-            const needsMobileTapUnlock =
-                gesture.pointer === 'touch' &&
-                typeof navigator !== 'undefined' &&
-                'userActivation' in navigator &&
-                !navigator.userActivation.hasBeenActive;
-            if (needsMobileTapUnlock) {
-                const unlockOnRelease = () => { void engine.unlock(); };
-                window.addEventListener('touchend', unlockOnRelease, { once: true });
-                window.addEventListener('pointerup', unlockOnRelease, { once: true });
+            if (unlockOnRelease) {
                 showStatus('Tap once to unlock mobile audio, then drag any branch to hear growth');
             } else {
                 void engine.startHold(evolved, { branch: safeBranch, radius: effective, noteName });
@@ -588,49 +585,30 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
             return;
         }
 
-        if (gesture.type === 'move') {
-            const active = dragRef.current;
-            const nextEffective = active
-                ? stepBranchRadius({
-                    previousRaw: active.lastRawRadius,
-                    previousEffective: active.effectiveRadius,
-                    nextRaw: gesture.radius,
-                    fine: isFine,
-                })
-                : gesture.radius;
-            dragRef.current = {
-                branch: safeBranch,
-                lastRawRadius: gesture.radius,
-                effectiveRadius: nextEffective,
-                pointer: gesture.pointer,
-            };
-            const evolved = applyBranchRadiusState(safeBranch, nextEffective);
-            engine.updateHold(evolved, { branch: safeBranch, radius: nextEffective, noteName });
-            showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${nextEffective.toFixed(2)}${isFine ? ' · fine' : ''}`);
-            return;
-        }
-
-        if (gesture.type === 'end') {
-            const active = dragRef.current;
-            const finalRadius = active
-                ? stepBranchRadius({
-                    previousRaw: active.lastRawRadius,
-                    previousEffective: active.effectiveRadius,
-                    nextRaw: gesture.radius,
-                    fine: isFine,
-                })
-                : gesture.radius;
-            dragRef.current = null;
-            applyBranchRadiusState(safeBranch, finalRadius);
-            engine.stopHold(false);
-            showStatus(`${NOTE_RING[safeBranch]} branch set to ${finalRadius.toFixed(2)} (audition stopped)`);
-            return;
-        }
-
+        const active = dragRef.current;
+        if (!active || active.branch !== safeBranch || active.pointer !== gesture.pointer) return;
         if (gesture.type === 'cancel') {
             dragRef.current = null;
             engine.stopHold(true);
             showStatus(`${NOTE_RING[safeBranch]} audition canceled`);
+            return;
+        }
+        const radius = stepBranchRadius({
+            previousRaw: active.lastRawRadius, previousEffective: active.effectiveRadius,
+            nextRaw: gesture.radius, fine: isFine,
+        });
+        const evolved = applyBranchRadiusState(safeBranch, radius);
+        if (gesture.type === 'move') {
+            dragRef.current = { ...active, lastRawRadius: gesture.radius, effectiveRadius: radius };
+            if (!active.unlockOnRelease) {
+                engine.updateHold(evolved, { branch: safeBranch, radius, noteName });
+                showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${radius.toFixed(2)}${isFine ? ' · fine' : ''}`);
+            }
+        } else if (gesture.type === 'end') {
+            dragRef.current = null;
+            engine.stopHold(false);
+            if (active.unlockOnRelease) void engine.unlock();
+            showStatus(`${NOTE_RING[safeBranch]} branch set to ${radius.toFixed(2)} (audition stopped)`);
         }
     }, [applyBranchRadiusState, getEngine, showStatus, stopAuditionNow]);
 

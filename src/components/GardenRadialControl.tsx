@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import {
     GARDEN_BRANCH_LABELS, GARDEN_INNER_RATIO, GARDEN_TRAVEL_RATIO, branchAngle, branchFromPoint,
     clamp01, gestureTransition, radiusFromPoint,
@@ -10,14 +10,6 @@ import styles from './GardenRadialControl.module.css';
 
 const VIEW = 200;
 const CENTER = VIEW / 2;
-/**
- * Every branch, the seed and the SVG surface sit on one base, so capture is
- * never load-bearing: the window listeners in `onPointerDown` track the pointer
- * wherever it goes. Skipping capture also removes `lostpointercapture` from the
- * gesture's life, which automation and embedded webviews can fire spuriously.
- */
-const CAPTURES_POINTER = false;
-
 export interface GardenRadialControlProps {
     /** Controlled selected branch, 0–11. */
     branch?: number;
@@ -57,13 +49,14 @@ export function GardenRadialControl({
     const [shiftHeld, setShiftHeld] = useState(false);
     const effectiveFine = fine ?? (fineToggle || shiftHeld);
     const count = Math.max(1, branchLabels.length);
-    const drag = useRef<{ id: number; branch: number } | null>(null);
-
+    const drag = useRef<{ cancel: () => void; listeners: AbortController } | null>(null);
     const lastGrowth = useRef(0);
     const active = useRef(false);
+    useEffect(() => () => { drag.current?.listeners.abort(); }, []);
+
     const send = (type: GardenGestureType, targetBranch: number, targetRadius: number, pointer: GardenPointerType) => {
         const growth = clamp01(targetRadius);
-        if (type === 'move' || type === 'end') lastGrowth.current = growth;
+        lastGrowth.current = growth;
         const gesture: GardenGesture = {
             type,
             branch: targetBranch,
@@ -76,14 +69,6 @@ export function GardenRadialControl({
         if (next.emit) onGesture(gesture);
     };
 
-    const toLocal = (event: PointerEvent<SVGSVGElement>) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        const scale = VIEW / Math.max(1, rect.width);
-        return {
-            dx: (event.clientX - rect.left) * scale - CENTER,
-            dy: (event.clientY - rect.top) * scale - CENTER,
-        };
-    };
     const growthAt = (dx: number, dy: number, targetBranch: number) =>
         radiusFromPoint(dx, dy, targetBranch, VIEW, count);
 
@@ -94,71 +79,53 @@ export function GardenRadialControl({
         return { dx: (clientX - rect.left) * scale - CENTER, dy: (clientY - rect.top) * scale - CENTER };
     };
 
-    /**
-     * The surface tracks the whole gesture on `window`, not only on the SVG.
-     * Browsers drop pointer capture at unpredictable moments, and dragging past
-     * an edge or across the branch buttons is normal, so the pointer must keep
-     * sounding until the musician really lets go. `pointerup` closes with end,
-     * `pointercancel` closes with cancel, and a lost capture closes with end so
-     * the engine never keeps a note alive. Release is idempotent: exactly one
-     * terminal event per start.
-     */
+    // Keep the drag on its original pointer until release, cancellation or workspace exit.
     const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-        if (disabled || !event.isPrimary || event.button !== 0) return;
+        if (disabled || drag.current || !event.isPrimary || event.button !== 0) return;
         const surface = event.currentTarget;
         const pointerId = event.pointerId;
         const pointer = pointerKind(event.pointerType);
-        const { dx, dy } = toLocal(event);
+        const { dx, dy } = localFrom(surface, event.clientX, event.clientY);
         const nextBranch = branchFromPoint(dx, dy, count);
-        /* Capture is opt-in and off by default: the window listeners already track the pointer,
-           and Chromium releases a capture immediately after it is granted. */
-        if (CAPTURES_POINTER) { try { surface.setPointerCapture(pointerId); } catch { /* window listeners still work */ } }
-        drag.current = { id: pointerId, branch: nextBranch };
+        const listeners = new AbortController();
+        const options = { capture: true, signal: listeners.signal };
+        const finish = (type: 'end' | 'cancel', growth: number) => {
+            drag.current = null;
+            listeners.abort();
+            send(type, nextBranch, growth, pointer);
+        };
+        const cancel = () => finish('cancel', lastGrowth.current);
+        drag.current = { cancel, listeners };
         onSelect?.(nextBranch);
         send('start', nextBranch, growthAt(dx, dy, nextBranch), pointer);
 
         const onMove = (move: globalThis.PointerEvent) => {
-            const current = drag.current;
-            if (!current || current.id !== move.pointerId) return;
+            if (move.pointerId !== pointerId) return;
+            if (!surface.getClientRects().length) { cancel(); return; }
             const local = localFrom(surface, move.clientX, move.clientY);
-            send('move', current.branch, growthAt(local.dx, local.dy, current.branch), pointer);
+            send('move', nextBranch, growthAt(local.dx, local.dy, nextBranch), pointer);
         };
         const onUp = (up: globalThis.PointerEvent) => {
-            const current = drag.current;
-            if (!current || current.id !== up.pointerId) { stop(); return; }
+            if (up.pointerId !== pointerId) return;
+            if (!surface.getClientRects().length) { cancel(); return; }
             const local = localFrom(surface, up.clientX, up.clientY);
-            drag.current = null;
-            stop();
-            send('end', current.branch, growthAt(local.dx, local.dy, current.branch), pointer);
+            finish('end', growthAt(local.dx, local.dy, nextBranch));
         };
-        const onCancel = (cancel: globalThis.PointerEvent) => {
-            const current = drag.current;
-            if (!current || current.id !== cancel.pointerId) { stop(); return; }
-            drag.current = null;
-            stop();
-            send('cancel', current.branch, lastGrowth.current, pointer);
+        const onCancel = (event: globalThis.PointerEvent) => {
+            if (event.pointerId === pointerId) cancel();
         };
-        const onLost = (lost: globalThis.PointerEvent) => {
-            const current = drag.current;
-            if (!current || current.id !== lost.pointerId) { stop(); return; }
-            drag.current = null;
-            stop();
-            send('end', current.branch, lastGrowth.current, pointer);
-        };
-        function stop() {
-            window.removeEventListener('pointermove', onMove, true);
-            window.removeEventListener('pointerup', onUp, true);
-            window.removeEventListener('pointercancel', onCancel, true);
-            window.removeEventListener('lostpointercapture', onLost, true);
-        }
-        window.addEventListener('pointermove', onMove, true);
-        window.addEventListener('pointerup', onUp, true);
-        window.addEventListener('pointercancel', onCancel, true);
-        window.addEventListener('lostpointercapture', onLost, true);
+        window.addEventListener('pointermove', onMove, options);
+        window.addEventListener('pointerup', onUp, options);
+        window.addEventListener('pointercancel', onCancel, options);
+        window.addEventListener('lostpointercapture', onCancel, options);
+        window.addEventListener('blur', cancel, { signal: listeners.signal });
+        window.addEventListener('hashchange', cancel, options);
+        document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); }, options);
     };
 
     /** Keyboard auditions are deliberate: one start, one move and one end per key. */
     const keyboardGesture = (nextBranch: number, nextRadius: number) => {
+        if (drag.current) return;
         const safeBranch = ((nextBranch % count) + count) % count;
         const safeRadius = clamp01(nextRadius);
         onSelect?.(safeBranch);
@@ -181,8 +148,7 @@ export function GardenRadialControl({
             case 'End': keyboardGesture(branch, 1); break;
             case 'Escape':
                 if (drag.current) {
-                    send('cancel', drag.current.branch, radius, 'keyboard');
-                    drag.current = null;
+                    drag.current.cancel();
                 } else return;
                 break;
             default: return;
