@@ -5,7 +5,7 @@ import * as core from '@strudel/core';
 import { m } from '@strudel/mini';
 import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
 import { DRUM_VOICE_ROWS, drumTickPath, drumVoiceFor, type DrumVoice } from '@/lib/studio/arrangeClipRows';
-import { applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
+import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import type { Lane } from '@/types/sonic';
 
 type PatternEvent = {
@@ -26,6 +26,7 @@ const previewRuntime: StudioDraftRuntime<PreviewPattern> = {
     stack: patterns => core.stack(...patterns),
     slowcat: patterns => core.slowcat(...patterns),
     sineRange: applyStudioSineRange,
+    gardenEvent: applyStudioGardenEvent,
     method(pattern, name, value) {
         const method = (pattern as unknown as Record<string, PatternMethod>)[name];
         return method.call(pattern, name === 's' || name === 'n' ? mini(value) : value);

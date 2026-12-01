@@ -1,0 +1,19 @@
+{
+  "origin": "http://127.0.0.1:3201",
+  "originalControlsApplied": true,
+  "onlyBassChanged": true,
+  "compared": [
+    "A",
+    "C",
+    "Original",
+    "B"
+  ],
+  "settings": {
+    "tuningCents": 145,
+    "atonality": 0.32,
+    "effect": 0.35,
+    "releaseSeconds": 0.6,
+    "volumeDb": -6
+  },
+  "undoRestoredSource": true
+}

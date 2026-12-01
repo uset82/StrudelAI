@@ -17,7 +17,7 @@ import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import { createGardenComparisonPort } from '@/lib/studio/gardenComparisonPort';
-import { applyGardenCandidate } from '@/lib/studio/gardenApply';
+import { applyGardenCandidate, applyGardenOriginalControls } from '@/lib/studio/gardenApply';
 import type { GardenApplyResult } from '@/lib/studio/gardenComparison';
 import { readGardenTrackPhrase } from '@/lib/studio/gardenPhraseCapture';
 import { captureGardenPhrase } from '@/lib/strudel/engine';
@@ -722,17 +722,20 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         return reply;
     }, [publishProject]);
 
-    const gardenComparison = useMemo(() => createGardenComparisonPort({
-        room:resolveRoomId, project:() => studioProjectRef.current, tempo:() => stateRef.current?.bpm ?? 120,
-        read: readGardenTrackPhrase, record: captureGardenPhrase,
-        write(target, candidate) {
-            const {project, result} = applyGardenCandidate(studioProjectRef.current, target, candidate);
+    const gardenComparison = useMemo(() => {
+        function publishSound({project, result}: ReturnType<typeof applyGardenCandidate>) {
             publishProject(project);
             if (result.status === 'review') setGardenSoundReview(result.draft);
             setStudioFeedback(result.status === 'applied' ? 'Garden sound applied. Undo restores the previous sound.' : result.reason);
             return result;
-        },
-    }), [publishProject]);
+        }
+        return createGardenComparisonPort({
+            room:resolveRoomId, project:() => studioProjectRef.current, tempo:() => stateRef.current?.bpm ?? 120,
+            read: readGardenTrackPhrase, record: captureGardenPhrase,
+            write: (target, candidate) => publishSound(applyGardenCandidate(studioProjectRef.current, target, candidate)),
+            writeOriginal: request => publishSound(applyGardenOriginalControls(studioProjectRef.current, request)),
+        });
+    }, [publishProject]);
 
     const openStudioDraft = useCallback((trackId: StudioTrack, source?: string) => {
         const project = studioProjectRef.current;

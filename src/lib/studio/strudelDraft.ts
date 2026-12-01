@@ -1,4 +1,5 @@
 import { isStudioSoundId, STUDIO_SOUNDS } from "../audio/studioSoundCatalog";
+import { parseGardenEventPatch, serializeGardenEventPatch, type GardenEventPatch } from "./gardenEventPatch";
 
 /** Deliberately small track-only grammar for untrusted Studio drafts. */
 export const STUDIO_DRAFT_LIMITS = Object.freeze({
@@ -27,6 +28,7 @@ type SignalMethod = "gain" | "lpf" | "hpf";
 export type StudioSineRange = { from: number; to: number; slow: number };
 export type StudioDraftMethod = NumberMethod | "s" | "n" | "vowel";
 type Modifier =
+    | { name: "withValue"; garden: GardenEventPatch }
     | { name: StudioDraftMethod; value: number | string }
     | { name: SignalMethod; signal: StudioSineRange };
 type Leaf = {
@@ -49,6 +51,7 @@ export interface StudioDraftRuntime<T> {
     slowcat: (patterns: T[]) => T;
     method: (pattern: T, name: StudioDraftMethod, value: string | number) => T;
     sineRange: (pattern: T, name: SignalMethod, signal: StudioSineRange) => T;
+    gardenEvent?: (pattern: T, patch: GardenEventPatch) => T;
 }
 
 const BUILT_IN_SOUNDS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
@@ -286,6 +289,13 @@ class DraftParser {
             this.tick();
             this.skip();
             const methodAt = this.offset;
+            if (this.source.startsWith("withValue(", methodAt)) {
+                const generated = parseGardenEventPatch("." + this.source.slice(methodAt));
+                if (!generated) this.fail("Use a recognized Garden sound edit.", methodAt);
+                this.offset += generated.length - 1;
+                modifiers.push({ name: "withValue", garden: generated.patch });
+                continue;
+            }
             const method = this.identifier();
             if (method === "s" || method === "n") {
                 this.expect("(");
@@ -339,6 +349,7 @@ function serialize(pattern: StudioDraftPattern): string {
             ? `m(${JSON.stringify(pattern.value)})`
             : JSON.stringify(pattern.value);
     const modifiers = pattern.modifiers.map(modifier => {
+        if ("garden" in modifier) return serializeGardenEventPatch(modifier.garden);
         const argument = "signal" in modifier
             ? `sine.range(${modifier.signal.from}, ${modifier.signal.to}).slow(${modifier.signal.slow})`
             : JSON.stringify(modifier.value);
@@ -380,6 +391,11 @@ export function interpretStrudelDraft<T>(source: string, runtime: StudioDraftRun
             value = runtime.index(ast.value);
         }
         for (const modifier of ast.modifiers) {
+            if ("garden" in modifier) {
+                if (!runtime.gardenEvent) throw new Error("Garden event controls are unavailable in this runtime.");
+                value = runtime.gardenEvent(value, modifier.garden);
+                continue;
+            }
             value = "signal" in modifier
                 ? runtime.sineRange(value, modifier.name, modifier.signal)
                 : runtime.method(value, modifier.name, modifier.value);

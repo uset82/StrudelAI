@@ -21,6 +21,15 @@
     overflow: visible;
 }
 .dragSurface { fill: transparent; pointer-events: all; touch-action: none; }
+.proximityArc {
+    fill: none;
+    stroke: #dceabe;
+    stroke-width: .65;
+    stroke-linecap: round;
+    pointer-events: none;
+    visibility: hidden;
+}
+.bulb[data-hover-branch]:not([data-dragging]) .proximityArc { visibility: visible; opacity: .7; }
 .bulb[data-hover-branch] .dragSurface { cursor: grab; }
 .bulb[data-dragging] .dragSurface { cursor: grabbing; }
 .rim {

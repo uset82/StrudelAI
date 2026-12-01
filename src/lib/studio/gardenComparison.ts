@@ -12,12 +12,29 @@ export type GardenTarget = z.infer<typeof gardenTargetSchema>;
 
 const revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const identity = z.string().min(1).max(128);
+export const gardenPatchControlsSchema = z.strictObject({
+    tuningCents: z.number().min(-600).max(600).optional(),
+    atonality: z.number().min(0).max(1).optional(),
+    effect: z.number().min(0).max(1).optional(),
+    releaseSeconds: z.number().min(0.02).max(4).optional(),
+    volumeDb: z.number().min(-60).max(6).optional(),
+});
+export const gardenControlPointSchema = z.strictObject({
+    seed: identity, branch: z.number().int().min(0).max(11), growth: z.number().min(0).max(1),
+});
+export const gardenOriginalControlsSchema = z.strictObject({
+    roomId: identity, projectRevision: revision, plantRevision: revision, target: gardenTargetSchema,
+    controls: gardenPatchControlsSchema, controlPoint: gardenControlPointSchema,
+});
+export type GardenOriginalControlsRequest = z.infer<typeof gardenOriginalControlsSchema>;
 export const gardenTimbreSchema = z.strictObject({
     synth: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
     cutoffHz: z.number().min(20).max(20000),
     resonance: z.number().min(0).max(32),
     attack: z.number().min(0).max(10),
     decay: z.number().min(0).max(10),
+    controls: gardenPatchControlsSchema.optional(),
+    controlPoint: gardenControlPointSchema.optional(),
 });
 export type GardenTimbre = z.infer<typeof gardenTimbreSchema>;
 
@@ -96,4 +113,5 @@ export interface GardenComparisonPort {
     auditionSource(target: GardenTarget): GardenAuditionSource;
     capture(target: GardenTarget, signal: AbortSignal): Promise<GardenPhrase | null>;
     apply(request: GardenApplyRequest): GardenApplyResult;
+    applyOriginalControls?(request: GardenOriginalControlsRequest): GardenApplyResult;
 }

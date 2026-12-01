@@ -4,7 +4,7 @@ import type { InstrumentType } from '@/types/sonic';
 import type { GardenPhrase, GardenPhraseEvent } from './gardenComparison';
 import { captureGardenControls } from './gardenSoundEdit';
 import { interpretStrudelDraft, STUDIO_DRAFT_LIMITS, type StudioDraftRuntime } from './strudelDraft';
-import { applyStudioSineRange } from './strudelDraftSignal';
+import { applyStudioGardenEvent, applyStudioSineRange } from './strudelDraftSignal';
 
 const PHRASE_CYCLES = 2;
 const EVENT_LIMIT = PHRASE_CYCLES * STUDIO_DRAFT_LIMITS.cycleEvents;
@@ -60,7 +60,8 @@ export function createGardenTake(trackId: InstrumentType, bpm: number, start: nu
             const sampleIndex = value.n;
             // Frequency-only and nonstandard outputs cannot be faithfully represented by this phrase.
             if ((!finite(note) && typeof note !== 'string' && typeof sound !== 'string' && !finite(sampleIndex)) ||
-                value.freq !== undefined || (sampleIndex !== undefined && !finite(sampleIndex)) ||
+                (value.freq !== undefined && (!finite(value.freq) || (typeof note !== 'string' && !finite(note)))) ||
+                (sampleIndex !== undefined && !finite(sampleIndex)) ||
                 !finite(duration) || events.length >= EVENT_LIMIT) {
                 unusable = true;
                 return;
@@ -100,6 +101,7 @@ const phraseRuntime: StudioDraftRuntime<QueryPattern> = {
     stack: patterns => core.stack(...patterns),
     slowcat: patterns => core.slowcat(...patterns),
     sineRange: applyStudioSineRange,
+    gardenEvent: applyStudioGardenEvent,
     method(pattern, name, value) {
         const methods = pattern as unknown as Record<string, (input: unknown) => QueryPattern>;
         return methods[name].call(pattern, name === 's' || name === 'n' ? miniValue(value) : value);

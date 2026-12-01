@@ -1,5 +1,7 @@
 import { InstrumentType } from '@/types/sonic';
 import type { GardenCandidate, GardenPhrase } from '@/lib/studio/gardenComparison';
+import type { GardenPatchControls } from './gardenPatchControls';
+import { buildGardenSoundReview, editGardenSound } from '@/lib/studio/gardenSoundEdit';
 import {
     TrackGenome,
     createSeededRng,
@@ -130,6 +132,7 @@ export interface ComparisonPhrase {
 }
 
 export interface GardenTimbreDescriptor {
+    controls?: GardenPatchControls;
     candidateId: string;
     slot: GrowSlotId;
     seedKey: string;
@@ -151,6 +154,7 @@ export interface GardenTimbreDescriptor {
 }
 
 export interface GardenApplySoundRequest {
+    targetSampleToken?: string;
     trackId: InstrumentType;
     drumVoice?: DrumKitVoice;
     expectedTrackPattern?: string;
@@ -250,8 +254,16 @@ function canonicalBiasKey(bias: GrowBiasVector): string {
 function cloneGenomeVerbatim(genome: TrackGenome): TrackGenome {
     return {
         ...genome,
+        ...(genome.controls ? { controls: { ...genome.controls } } : {}),
         fx: genome.fx ? [...genome.fx] : undefined,
     };
+}
+
+export function gardenGenomeFavoriteKey(genome: TrackGenome): string {
+    const controls = genome.controls;
+    if (!controls || !Object.values(controls).some(value => value !== undefined)) return genome.id;
+    const settings = [controls.tuningCents, controls.atonality, controls.effect, controls.releaseSeconds, controls.volumeDb];
+    return genome.id + ':' + JSON.stringify(settings);
 }
 
 function pickBiasedSynth(
@@ -909,6 +921,7 @@ export function extractTimbreDescriptor(
     const timbre = resolveTimbreGenes(genome);
     return {
         candidateId: candidateId ?? genome.id,
+        ...(genome.controls ? { controls: { ...genome.controls } } : {}),
         slot,
         seedKey: genome.seedKey ?? genome.id,
         branch: ((Math.round(branch) % 12) + 12) % 12,
@@ -1003,6 +1016,17 @@ export function applyTimbreToTrackPattern(
     }
 
     const { timbre } = request;
+    if (timbre.controls) {
+        const target = {trackId: request.trackId, drumVoice: request.targetSampleToken};
+        const sound = {synth:timbre.synth, cutoffHz:timbre.cutoffHz, resonance:timbre.resonance, attack:timbre.attack,
+            decay:timbre.decay, controls:timbre.controls, controlPoint:{seed:timbre.seedKey, branch:timbre.branch, growth:timbre.growth}};
+        const edited = editGardenSound(currentPattern, target, sound);
+        if (edited.status === 'edited') return {status:'applied', nextPattern:edited.source,
+            message:`Applied ${timbre.slot} sound to ${target.drumVoice ?? target.trackId}.`};
+        const review = buildGardenSoundReview(target, sound);
+        return {status:'unsafe_source', reviewDraft:review.status === 'edited' ? review.source : request.reviewableFallbackDraft,
+            message:edited.reason};
+    }
     const cutoff = Math.round(clamp(timbre.cutoffHz, 160, 12000));
     const q = clamp(timbre.resonance, 0.7, 12).toFixed(1);
     const att = clamp(timbre.attack, 0.002, 0.25).toFixed(3);
@@ -1108,19 +1132,21 @@ export function midiNumberToNoteName(midi: number): string {
 export function toStudioGardenCandidate(
     slotData: GrowCandidateSlot,
     branch = 0,
+    controls = slotData.seedGenome.controls,
 ): GardenCandidate {
     const safeBranch = ((Math.round(branch) % 12) + 12) % 12;
     const growth = slotData.radii[safeBranch] ?? 0;
     const active = evolveBranchGenome(slotData.seedGenome, safeBranch, growth);
-    return {id: slotData.candidateId, timbre: gardenTimbreForGenome(active)};
+    return {id: slotData.candidateId, timbre: gardenTimbreForGenome(active, controls, safeBranch, growth)};
 }
 
-export function gardenTimbreForGenome(active: TrackGenome): GardenCandidate['timbre'] {
+export function gardenTimbreForGenome(active: TrackGenome, controls = active.controls, branch = 0, growth = 0): GardenCandidate['timbre'] {
     const timbre = resolveTimbreGenes(active);
     const validSynths = new Set(['sine', 'triangle', 'sawtooth', 'square', 'supersaw', 'pink', 'white', 'brown']);
     const synth = validSynths.has(active.synth) ? active.synth : 'sawtooth';
     return {
         synth,
+        ...(controls ? { controls: { ...controls }, controlPoint: { seed: active.seedKey ?? active.id, branch, growth } } : {}),
         cutoffHz: clamp(genomeCutoffHz(active), 20, 20000),
         resonance: roundTo(clamp(timbre.resonance, 0, 32), 2),
         attack: roundTo(clamp(timbre.attack, 0, 10), 4),

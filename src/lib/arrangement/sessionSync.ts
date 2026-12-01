@@ -9,7 +9,7 @@ import {
     SonicSessionState,
 } from '@/types/sonic';
 import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
-import { applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
+import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import {
     dbToLinearGainSplit,
     type ArrangementAgentPatch,
@@ -358,6 +358,7 @@ type OnsetMethod = (value: unknown) => OnsetPattern;
 const onsetMini = (v: string | number) => (typeof v === 'string' ? strudelMini(v) : v);
 const onsetRuntime: StudioDraftRuntime<OnsetPattern> = {
     sineRange: applyStudioSineRange,
+    gardenEvent: applyStudioGardenEvent,
     sound: (v) => strudelCore.s(strudelMini(v)),
     note: (v) => strudelCore.note(onsetMini(v)),
     index: (v) => strudelCore.n(onsetMini(v)),

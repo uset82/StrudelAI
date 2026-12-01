@@ -15,7 +15,7 @@ type SceneProps = {
 };
 
 type Color = [number, number, number];
-type Scene = SceneProps & { skeleton: GardenPlantSkeleton };
+type Scene = SceneProps & { skeleton: GardenPlantSkeleton; flex: number };
 type Mesh = { vertices: number[]; triangles: number[] };
 type Renderer = { paint: (scene: Scene, pixels: number) => void; dispose: () => void };
 
@@ -24,6 +24,51 @@ const mixed = (a: Color, b: Color, t: number): Color => [a[0] + (b[0] - a[0]) * 
 const wood: Color = [0.29, 0.38, 0.16];
 const green: Color = [0.46, 0.74, 0.26];
 const tip: Color = [0.70, 0.81, 0.34];
+
+// The rear wall and front dielectric surface are lit separately, with the plant between
+// them. Fixed camera/light means both hemispheres can be rasterized once per pixel size.
+// Sampling in sphere-normal space curves the reflected studio lights around the bulb.
+let chamberCache: { size: number; rear: ImageData; front: ImageData } | null = null;
+function paintChamber(rear: HTMLCanvasElement, front: HTMLCanvasElement, size: number) {
+    if (rear.width === size && rear.dataset.painted) return;
+    const back = rear.getContext('2d'), glass = front.getContext('2d');
+    if (!back || !glass) return;
+    rear.width = front.width = rear.height = front.height = size;
+    if (!chamberCache || chamberCache.size !== size) {
+        const ground = back.createImageData(size, size), reflections = glass.createImageData(size, size);
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            const nx = (2 * x + 1) / size - 1, ny = (2 * y + 1) / size - 1;
+            const rr = nx * nx + ny * ny;
+            if (rr >= 1) continue;
+            const nz = Math.sqrt(1 - rr);
+            const r = Math.sqrt(rr), i = (y * size + x) * 4;
+            // Light scattered through a smoke-tinted rear bowl, with a contact shadow at the seed.
+            const rearLight = Math.max(0, nx * .38 + ny * .64 + nz * .64);
+            const contact = Math.exp(-((nx - .024) ** 2 * 70 + (ny - .055) ** 2 * 180));
+            const light = 7 + 15 * rearLight * nz + 4 * ny - 8 * contact;
+            ground.data[i] = light * .86;
+            ground.data[i + 1] = light * 1.22 + 2;
+            ground.data[i + 2] = light * 1.13 + 1;
+            ground.data[i + 3] = 255;
+            const fresnel = (1 - nz) ** 2.15;
+            const glint = Math.exp(-(((r - .969) / .009) ** 2));
+            const rimLight = Math.max(0, -.72 * nx - .69 * ny);
+            // Upper left softbox and an opposing narrow reflected strip. Let the center transmit.
+            const u = .78 * nx - .62 * ny, v = .62 * nx + .78 * ny;
+            const upper = Math.exp(-(((v + .74 + u*u*.45) / .133) ** 2 + ((u + .15) / .38) ** 4));
+            const lower = Math.exp(-(((v - .81 + u*u*.30) / .026) ** 2 + ((u - .13) / .36) ** 4));
+            const transmission = .014 + .18 * fresnel + .19 * upper + .09 * lower + glint * (.055 + .27 * rimLight);
+            reflections.data[i] = 182 + 25 * rimLight;
+            reflections.data[i + 1] = 200 + 16 * rimLight;
+            reflections.data[i + 2] = 190 + 20 * rimLight;
+            reflections.data[i + 3] = Math.round(255 * transmission);
+        }
+        chamberCache = { size, rear: ground, front: reflections };
+    }
+    back.putImageData(chamberCache.rear, 0, 0);
+    glass.putImageData(chamberCache.front, 0, 0);
+    rear.dataset.painted = 'true';
+}
 
 function twigColor(twig: GardenTwig, scene: Scene, fraction: number): Color {
     let color = mixed(mixed(wood, green, Math.min(1, 0.21 + twig.order * 0.22 + twig.hue * 0.36)),
@@ -108,12 +153,14 @@ attribute vec3 aPosition;
 attribute vec3 aNormal;
 attribute vec3 aTint;
 uniform float uShadow;
+uniform float uFlex;
 varying vec3 vNormal;
 varying vec3 vTint;
 void main() {
     vec2 projected = vec2(aPosition.x, aPosition.y - aPosition.z * 0.27);
+    vec2 offset = vec2(-projected.y, projected.x) * uFlex * smoothstep(5., 32., length(projected)) * 0.038;
     vec2 shadow = aPosition.xy + vec2(0.13, 0.04) * aPosition.z;
-    vec2 pixel = mix(projected, shadow, uShadow);
+    vec2 pixel = mix(projected, shadow, uShadow) + offset;
     gl_Position = vec4(pixel.x * 0.01, -pixel.y * 0.01, -aPosition.z * 0.022, 1.);
     vNormal = aNormal;
     vTint = aTint;
@@ -164,6 +211,7 @@ function webGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
     }
     if (buffers.some(item => !item.vertices || !item.triangles)) { release(); return null; }
     const shadow = gl.getUniformLocation(program, 'uShadow');
+    const flex = gl.getUniformLocation(program, 'uFlex');
     gl.enable(gl.DEPTH_TEST);
     return {
         paint(scene, pixels) {
@@ -192,7 +240,9 @@ function webGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
             for (const pass of [1, 0]) {
                 if (!pass) gl.clear(gl.DEPTH_BUFFER_BIT);
                 gl.uniform1f(shadow, pass);
-                for (const item of buffers) {
+                for (let b = 0; b < buffers.length; b++) {
+                    const item = buffers[b];
+                    gl.uniform1f(flex, b === scene.hoverBranch ? scene.flex : 0);
                     gl.bindBuffer(gl.ARRAY_BUFFER, item.vertices);
                     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, item.triangles);
                     attributes.forEach((location, i) => gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 36, i * 12));
@@ -205,6 +255,14 @@ function webGlRenderer(canvas: HTMLCanvasElement): Renderer | null {
 }
 
 type FlatSegment = { a: GardenPoint3; b: GardenPoint3; width: number; tint: Color };
+
+function flexPoint(p: GardenPoint3, amount: number): GardenPoint3 {
+    if (!amount) return p;
+    const q = projectGardenPoint(p);
+    const t = Math.max(0, Math.min(1, (Math.hypot(q.x, q.y) - 5) / 27));
+    const bend = amount * t * t * (3 - 2 * t) * .038;
+    return { x: p.x - q.y * bend, y: p.y + q.x * bend, z: p.z };
+}
 
 /** Draw the same projected 3D limbs when WebGL is unavailable or its context is lost. */
 function canvasRenderer(canvas: HTMLCanvasElement): Renderer | null {
@@ -222,7 +280,9 @@ function canvasRenderer(canvas: HTMLCanvasElement): Renderer | null {
                 const end = twigProgress(twig, growth) * (twig.points.length - 1);
                 for (let i = 1; i < points.length; i++) {
                     const t = Math.min(1, (i - 0.5) / end);
-                    segments.push({ a: points[i - 1], b: points[i], width: tubeRadius(twig, t) * 2, tint: twigColor(twig, scene, t) });
+                    const amount = twig.branch === scene.hoverBranch ? scene.flex : 0;
+                    segments.push({ a: flexPoint(points[i - 1], amount), b: flexPoint(points[i], amount),
+                        width: tubeRadius(twig, t) * 2, tint: twigColor(twig, scene, t) });
                 }
             }
             segments.sort((a, b) => (a.a.z + a.b.z) - (b.a.z + b.b.z));
@@ -252,21 +312,27 @@ function canvasRenderer(canvas: HTMLCanvasElement): Renderer | null {
 }
 
 const surfaceStyle = { position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' } as const;
+const lensStyle = { position: 'absolute', inset: '16%', width: '68%', height: '68%', borderRadius: '50%', pointerEvents: 'none' } as const;
 
 export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hoverBranch }: SceneProps) {
     const host = useRef<HTMLDivElement>(null);
     const primary = useRef<HTMLCanvasElement>(null), fallback = useRef<HTMLCanvasElement>(null);
+    const rearLayer = useRef<HTMLCanvasElement>(null), frontLayer = useRef<HTMLCanvasElement>(null);
     const schedule = useRef<(() => void) | null>(null);
     const skeleton = useMemo(() => getGardenPlantSkeleton(seedKey), [seedKey]);
-    const scene = useRef<Scene>({ seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton });
+    const scene = useRef<Scene>({ seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton, flex: 0 });
+    const motionStart = useRef(0);
     useEffect(() => {
-        scene.current = { seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton };
+        if (scene.current.hoverBranch !== hoverBranch) motionStart.current = performance.now();
+        scene.current = { seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton, flex: 0 };
         schedule.current?.();
     }, [seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton]);
 
     useEffect(() => {
         const element = host.current, gpu = primary.current, cpu = fallback.current;
-        if (!element || !gpu || !cpu) return;
+        const rear = rearLayer.current, front = frontLayer.current;
+        if (!element || !gpu || !cpu || !rear || !front) return;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
         let renderer: Renderer | null = null;
         let pending = 0;
         const draw = () => {
@@ -275,7 +341,15 @@ export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hov
             if (cssSize > 0) {
                 // Subpixel twigs benefit from modest supersampling on a 1× display.
                 const density = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1));
-                renderer?.paint(scene.current, Math.max(1, Math.round(cssSize * density)));
+                const pixels = Math.max(1, Math.round(cssSize * density));
+                paintChamber(rear, front, Math.min(420, Math.round(pixels * .68)));
+                const current = scene.current;
+                const age = (performance.now() - motionStart.current) / 1000;
+                const moving = current.hoverBranch != null && !reduced.matches && !document.hidden && (age < .65 || current.sounding);
+                const envelope = Math.exp(-5 * age) + (current.sounding ? .17 : 0);
+                current.flex = moving ? Math.sin(age * 24) * envelope : 0;
+                renderer?.paint(current, pixels);
+                if (moving) queue();
             }
         };
         const queue = () => { if (!pending) pending = window.requestAnimationFrame(draw); };
@@ -295,19 +369,22 @@ export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hov
         schedule.current = queue;
         const resize = new ResizeObserver(queue);
         resize.observe(element);
+        reduced.addEventListener('change', queue);
+        document.addEventListener('visibilitychange', queue);
         choose(true);
         return () => {
             resize.disconnect(); schedule.current = null;
+            reduced.removeEventListener('change', queue);
+            document.removeEventListener('visibilitychange', queue);
             gpu.removeEventListener('webglcontextlost', lost); gpu.removeEventListener('webglcontextrestored', restored);
             window.cancelAnimationFrame(pending); renderer?.dispose();
         };
     }, []);
 
     return <div ref={host} data-garden-plant-scene="" aria-hidden="true" style={{ ...surfaceStyle, clipPath: 'circle(34% at 50% 50%)' }}>
-        <div style={{ position: 'absolute', inset: '16%', borderRadius: '50%', background:
-            'radial-gradient(ellipse 18% 8% at 28% 14%, #82908934, transparent 100%), radial-gradient(ellipse 35% 18% at 72% 83%, #45514520, transparent), radial-gradient(circle at 44% 41%, #232b25 0%, #18201c 50%, #101715 81%, #080d0d 96%, #39423b 100%)',
-            boxShadow: 'inset 0 1px 4px #040a08, inset 0 -2px 3px #4b55483b' }}/>
+        <canvas ref={rearLayer} data-chamber-wall="" style={lensStyle}/>
         <canvas ref={primary} style={surfaceStyle}/>
         <canvas ref={fallback} hidden style={surfaceStyle}/>
+        <canvas ref={frontLayer} data-chamber-glass="" style={lensStyle}/>
     </div>;
 }

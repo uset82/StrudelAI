@@ -205,6 +205,14 @@ try {
         return [surface.dataset.plantSeed, surface.dataset.radii];
     });
     const expectedB = await plant();
+    const patchControls = { tuningCents: 145, atonality: .32, effect: .35, releaseSeconds: .60, volumeDb: -6 };
+    for (const [key, value] of Object.entries(patchControls)) {
+        await evaluate((key, value) => {
+            const slider = document.querySelector('[data-tone-control="' + key + '"] input');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, String(value));
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+        }, key, value);
+    }
     await evaluate(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').focus());
     for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
         type, key: 'End', code: 'End', windowsVirtualKeyCode: 35,
@@ -213,17 +221,38 @@ try {
         await click('button[data-slot="' + slot + '"]');
         await until(slot + ' selected', () => evaluate(s => document.querySelector('.garden-seed').dataset.selectedSlot === s, slot));
         assert.equal(await evaluate(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').value), '100');
+        assert.equal(await evaluate(() => Number(document.querySelector('[data-tone-control="tuningCents"] input').value)),
+            slot === 'B' ? patchControls.tuningCents : 0, 'patch controls belong to one slot');
     }
     assert.deepEqual(await plant(), expectedB, 'Returning to B restores its geometry and all branch lengths');
     assert.deepEqual(await browserGuards(), { contexts: 0, microphone: 0 });
     assert.deepEqual((await project()).tracks, baseline.tracks);
     await click('button[aria-label="Play the phrase"]');
     await until('B sounding', () => evaluate(() => Boolean(document.querySelector('.garden-seed[data-sounding-slot="B"][data-phrase-playing="true"]'))));
+    const phase = () => evaluate(() => {
+        const { phrasePlaying, phraseFingerprint, phraseBeat } = document.querySelector('.garden-seed').dataset;
+        return { phrasePlaying, phraseFingerprint, phraseBeat: Number(phraseBeat) };
+    });
+    const beforeSweep = await phase();
+    await evaluate(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').focus());
+    for (const key of ['Home', 'End']) {
+        const windowsVirtualKeyCode = key === 'Home' ? 36 : 35;
+        for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+    }
+    const afterSweep = await until('phrase advances during a filter sweep', async () => {
+        const sample = await phase();
+        return sample.phraseBeat !== beforeSweep.phraseBeat && sample;
+    });
+    assert.equal(afterSweep.phrasePlaying, 'true');
+    assert.equal(afterSweep.phraseFingerprint, beforeSweep.phraseFingerprint);
     await click('button[aria-label="Stop the phrase"]');
     await click('button[aria-label="Apply this sound to the track"]');
     const applied = await until('B sound applied', async () => { const p = await project(); return p.revision > baseline.revision && p; });
     assert.ok(applied.tracks.bass.includes('.lpf(' + family.candidates.B.timbre.cutoffHz + ')'),
         'Apply preserves the designed cutoff with the performance wheel fully open');
+    for (const field of ['freq:', 'postgain:', 'room: 0.35', 'pan:', 'release: 0.6']) {
+        assert.ok(applied.tracks.bass.includes(field), 'The applied sound carries ' + field);
+    }
     assert.ok(applied.tracks.bass.includes(baseline.tracks.bass), 'Hand-written bass source remains intact');
     assert.notEqual(applied.tracks.bass, baseline.tracks.bass);
     assert.deepEqual({ ...applied.tracks, bass: baseline.tracks.bass }, baseline.tracks);

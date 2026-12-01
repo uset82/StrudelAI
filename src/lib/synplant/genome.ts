@@ -1,9 +1,11 @@
 import { InstrumentType } from '@/types/sonic';
+import type { GardenPatchControls } from './gardenPatchControls';
 
 export interface TrackGenome {
     id: string;
     /** Stable seed identifier used to derive deterministic branch evolution. */
     seedKey?: string;
+    controls?: GardenPatchControls;
     trackId: InstrumentType;
     notes: string;   // mini-notation body (no expr: prefix)
     synth: string;   // Strudel synth or noise type

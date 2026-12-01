@@ -1,0 +1,21 @@
+{
+  "browser": "158.0.4370.45",
+  "sample_rate_hz": 48000,
+  "dry_pitch_hz": 222.22222222222223,
+  "held_pitch_after_600_cents_hz": 311.11111111111114,
+  "relative_gain_at_minus_12_db": 0.2511889933582443,
+  "muted_rms": 0,
+  "effect_left_rms": 0.21844123733444465,
+  "effect_right_rms": 0.035953627954912276,
+  "room_tail_rms": 0.032382579058553754,
+  "release_tail_at_600_ms_rms": 0.08024577132465763,
+  "atonality_resolved_cents": -580.471672,
+  "atonality_measured_hz": 155.55555555555557,
+  "dry_sample_wheel_high_band_change_db": 35.298650805563454,
+  "replayed_source_frequency_hz": 333.33333333333337,
+  "replayed_source_room_tail_rms": 0.02256969773896297,
+  "unselected_drum_pcm_hash_before_and_after": [
+    2120600285,
+    2120600285
+  ]
+}

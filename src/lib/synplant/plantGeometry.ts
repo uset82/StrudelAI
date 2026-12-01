@@ -154,23 +154,38 @@ export function visibleTwigPoints(twig: GardenTwig, growth: number): GardenPoint
     return points;
 }
 
-/** dx/dy and tolerance use center-relative, 200-view units. Empty glass and seed return null. */
+export interface GardenTwigHit { branch: number; x: number; y: number; distance: number }
+
+/** Nearest point on visible wood in the projected 200-unit space. The center seed and pitch ring belong to other controls. */
+export function nearestGardenTwig(skeleton: GardenPlantSkeleton, radii: readonly number[],
+    dx: number, dy: number, enter: number, latched: number | null = null, exit = enter): GardenTwigHit | null {
+    if (Math.hypot(dx, dy) <= GARDEN_SEED_SIZE || Math.hypot(dx, dy) >= 65) return null;
+    let nearest: GardenTwigHit | null = null;
+    let prior: GardenTwigHit | null = null;
+    for (const branch of skeleton) {
+        let best: GardenTwigHit | null = null;
+        for (const twig of branch) {
+            const points = visibleTwigPoints(twig, radii[twig.branch] ?? 0);
+            for (let i = 1; i < points.length; i++) {
+                const a = projectGardenPoint(points[i - 1]), b = projectGardenPoint(points[i]);
+                const x = b.x - a.x, y = b.y - a.y;
+                const t = clamp(((dx - a.x) * x + (dy - a.y) * y) / (x * x + y * y || 1));
+                const px = a.x + t * x, py = a.y + t * y;
+                const distance = Math.max(0, Math.hypot(dx - px, dy - py) - twig.width * 0.45);
+                if (distance <= exit && (!best || distance < best.distance)) best = { branch: twig.branch, x: px, y: py, distance };
+            }
+        }
+        if (!best) continue;
+        if (best.branch === latched) prior = best;
+        if (best.distance <= enter && (!nearest || best.distance < nearest.distance)) nearest = best;
+    }
+    // Hold the nearest branch across adjacent fork tips without preventing a
+    // deliberate move onto a different branch. All lengths are screen-scaled.
+    if (prior && (!nearest || nearest.distance + enter * 0.18 >= prior.distance)) return prior;
+    return nearest;
+}
+
 export function hitGardenPlantBranch(skeleton: GardenPlantSkeleton, radii: readonly number[],
     dx: number, dy: number, tolerance = 3): number | null {
-    if (Math.hypot(dx, dy) <= GARDEN_SEED_SIZE || Math.hypot(dx, dy) >= 65) return null;
-    let nearest = tolerance;
-    let hit: number | null = null;
-    for (const branch of skeleton) for (const twig of branch) {
-        const points = visibleTwigPoints(twig, radii[twig.branch] ?? 0);
-        for (let i = 1; i < points.length; i++) {
-            const a = projectGardenPoint(points[i - 1]);
-            const b = projectGardenPoint(points[i]);
-            const x = b.x - a.x;
-            const y = b.y - a.y;
-            const t = clamp(((dx - a.x) * x + (dy - a.y) * y) / (x * x + y * y || 1));
-            const distance = Math.hypot(dx - a.x - t * x, dy - a.y - t * y) - twig.width * 0.45;
-            if (distance < nearest) { nearest = distance; hit = twig.branch; }
-        }
-    }
-    return hit;
+    return nearestGardenTwig(skeleton, radii, dx, dy, tolerance)?.branch ?? null;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-    getGardenPlantSkeleton, hitGardenPlantBranch, pointOnTwig, projectGardenPoint, twigProgress, visibleTwigPoints,
+    getGardenPlantSkeleton, hitGardenPlantBranch, nearestGardenTwig, pointOnTwig, projectGardenPoint, twigProgress, visibleTwigPoints,
 } from './src/lib/synplant/plantGeometry';
 
 const seed = 'subsoil/Original';
@@ -44,4 +44,27 @@ test('branch picking follows the projected wood and rejects seed, empty glass an
     assert.equal(hitGardenPlantBranch(skeleton, radii, 0, 0), null);
     assert.equal(hitGardenPlantBranch(skeleton, radii, -47, 1), null);
     assert.equal(hitGardenPlantBranch(skeleton, radii, 68, -2), null);
+});
+
+test('approach, hysteresis and exit are measured from visible wood rather than pitch sectors', () => {
+    const radii = Array(12).fill(.25);
+    const lengths = [...radii];
+    const captured = { x: 0, y: 0 };
+    // Find a point near but clearly outside a stem's direct hit corridor.
+    let branch: number | null = null;
+    for (let y = -53; y <= 53 && branch === null; y++) {
+        for (let x = -53; x <= 53; x++) {
+            const hit = nearestGardenTwig(skeleton, radii, x, y, 15);
+            if (hit && hit.distance > 12 && hit.distance < 15) {
+                branch = hit.branch; captured.x = x; captured.y = y; break;
+            }
+        }
+    }
+    assert.notEqual(branch, null);
+    assert.equal(nearestGardenTwig(skeleton, radii, captured.x, captured.y, 12), null);
+    assert.equal(nearestGardenTwig(skeleton, radii, captured.x, captured.y, 12, branch, 17)?.branch, branch);
+    for (const [x,y] of [[0,0],[68,1],[-71,0]]) {
+        assert.equal(nearestGardenTwig(skeleton, radii, x,y,12,branch,17), null);
+    }
+    assert.deepEqual(radii, lengths, 'proximity queries cannot mutate the patch');
 });

@@ -10,7 +10,8 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:3163');
-assert.ok(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname));
+assert.ok((origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)) ||
+    origin.href === 'https://strudelzeroai.canner.app/');
 const output = process.argv[3] === '--save-evidence' ? resolve(process.argv[4]) : null;
 if (output) await mkdir(output, { recursive: true });
 const profile = await mkdtemp(join(tmpdir(), 'grow-instrument-'));
@@ -198,14 +199,20 @@ function hitTargets() {
     });
 }
 
-async function findBranch(c, branch = 0) {
-    // Query the instrument with native mouse moves so our press lands on a visible twig.
+async function findBranch(c, branch = 0, near = false) {
+    // Use native moves to locate either solid wood (touch/drag) or its nearby hover field.
     const axis = branch * Math.PI / 6 - Math.PI / 2;
-    for (const distance of [.17, .14, .12, .1, .08, .20, .23, .26]) {
+    for (const distance of (near ? [.26, .23, .20, .18, .15, .12] : [.17, .14, .12, .1, .08, .20, .23, .26])) {
         for (const offset of [0, -.05, .05, -.1, .1, -.18, .18, -.26, .26]) {
             const p = { x: c.x + c.size * distance * Math.cos(axis + offset), y: c.y + c.size * distance * Math.sin(axis + offset) };
             await mouse('mouseMoved', p);
-            if (await read(n => document.querySelector('#garden-radial-control')?.dataset.hoverBranch === String(n), branch)) return p;
+            if (await read((n, near) => {
+                const el = document.querySelector('#garden-radial-control');
+                const arc = el?.querySelector('[data-proximity-arc]');
+                if (!el || !arc || el.dataset.hoverBranch !== String(n)) return false;
+                const distance = arc.getAttribute('d') ? arc.getTotalLength() * el.getBoundingClientRect().width / 200 : 0;
+                return near ? distance >= 8 && distance <= 24 : distance <= 3;
+            }, branch, near)) return p;
         }
     }
     throw new Error('Cannot find a hoverable twig for branch ' + branch);
@@ -217,6 +224,7 @@ async function openGrow(width, height) {
     await cdp('Page.navigate', { url: origin.origin + '/?room=' + room + '#studio=garden' });
     await until('new ' + width + ' px Garden', () => read(id => location.search.includes(id)
         && window.innerWidth === Number(id.split('-')[1]) && document.querySelector('#garden-radial-control [data-grow-surface]') !== null, room), 90000);
+    if (output) await read(() => document.querySelector('nextjs-portal')?.style.setProperty('display', 'none'));
     // These are silent setup actions; live gestures below use trusted pointer input.
     await read(() => {
         const panel = document.querySelector('.garden-instrument');
@@ -369,11 +377,25 @@ try {
         await drag('up', p);
         await until('release silence', async () => { const s = await signal(); return !s.listening && s.rms < .00001; });
         const beforeHover = await signal();
-        await mouse('mouseMoved', { x: c.x, y: c.y });
-        await mouse('mouseMoved', p);
-        await delay(180);
+        if (width > 768) {
+            const untouched = await read(() => document.querySelector('#garden-radial-control').dataset.radii);
+            await mouse('mouseMoved', { x: c.x + c.size * .42, y: c.y });
+            const near = await findBranch(c, specimen.branch, true);
+            await until('enabled proximity sounds without pressing', async () => { const s = await signal(); return s.listening && s.rms > .001; });
+            const proximity = await signal();
+            assert.ok(proximity.starts > beforeHover.starts);
+            report.proximity = { offStem: near, hold: proximity, registeredBranch: specimen.branch, initialStarts: beforeHover.starts };
+            await screenshot('grow-proximity');
+            await delay(180);
+            assert.equal((await signal()).starts, proximity.starts, 'a stationary pointer sustains the same note');
+            assert.equal(await read(() => document.querySelector('#garden-radial-control').dataset.radii), untouched);
+            await drag('down', near);
+            assert.equal((await signal()).starts, proximity.starts, 'pressing the sounding branch promotes the same held note');
+            await drag('up', near);
+            await mouse('mouseMoved', { x: c.x + c.size * .42, y: c.y });
+        }
+        await until('proximity exit settles', async () => !(await signal()).listening && (await signal()).rms < .00001);
         const released = await signal();
-        assert.equal(released.starts, beforeHover.starts); assert.ok(!released.listening && released.rms < .00001);
         assert.equal(released.microphone, 0);
         if (output && width > 768) {
             const lastTime = await read(() => Date.now() / 1000);
@@ -394,11 +416,27 @@ try {
             y: initial.y + (initial.y - c.y) * progress * c.size / dist,
         });
         await drag('down', initial);
+        await until('an idle wheel gesture auditions a held sound', async () => {
+            const reading = await signal();
+            return reading.listening && reading.rms > .001;
+        });
+        const wheelClosed = await signal();
         await drag('move', knobAt(.14));
-        await drag('up', knobAt(.14));
-        assert.equal(await read(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').value), '100');
+        await delay(280);
+        const wheelOpen = await signal();
+        assert.equal(wheelOpen.starts, wheelClosed.starts, 'the physical filter gesture sustains the same note');
+        assert.ok(wheelOpen.cutoffs.some((cutoff, i) => cutoff > (wheelClosed.cutoffs[i] || Infinity) * 1.2),
+            'physical wheel move must open a filter on the sounding voice');
+        await drag('move', initial);
+        await delay(250);
+        const wheelReturned = await signal();
+        assert.equal(wheelReturned.starts, wheelClosed.starts);
+        await drag('up', initial);
+        assert.equal(await read(() => document.querySelector('input[aria-label="Mod wheel · Filter +"]').value), '0');
         assert.equal(await growth(), baseGrowth);
-        assert.equal((await signal()).starts, released.starts, 'The arc only controls the filter');
+        assert.ok(wheelClosed.starts > released.starts);
+        await until('released wheel audition settles', async () => !(await signal()).listening && (await signal()).rms < .00001);
+        report[`physicalWheel${width}`] = { closed: wheelClosed, open: wheelOpen, returned: wheelReturned };
         if (width > 768) {
             await drag('down', p);
             await until('second held note', async () => (await signal()).listening);
