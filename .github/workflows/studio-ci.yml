@@ -1,0 +1,74 @@
+# Studio CI: the same checks the lead reruns before every review_decision.
+# Chromium harnesses, desktop IDEs, Neon/Netlify previews and listening stay manual gates
+# (see docs/STUDIO_BETA_LISTENING_AND_HANDOFF.md). No secrets are used or needed.
+name: Studio CI
+
+on:
+  push:
+    branches: [codex/claude-integration]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio:
+    name: Lint, tests, build and production smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install from the lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Music quality
+        run: npm run test:music-quality
+
+      - name: Audio measurement
+        run: npm run test:audio-measurement
+
+      - name: Agent routing and validator
+        run: |
+          npx tsx test_agent_routing.ts
+          npx tsx test_agent_validator.ts
+
+      - name: Studio
+        run: npm run test:studio
+
+      - name: Studio CLI and local MCP
+        run: npm run test:studio-cli
+
+      - name: Joined IDE and browser adapters
+        run: npm run test:studio-joined
+
+      - name: Hosted IDE clients
+        run: npm run test:studio-hosted
+
+      - name: Hosted pairing server and contract
+        run: npm run test:studio-hosted-pairing
+
+      - name: Production build
+        run: npm run build
+
+      - name: Hosted pairing production smoke
+        run: npm run test:studio-hosted-production
