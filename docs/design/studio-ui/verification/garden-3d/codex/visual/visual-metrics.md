@@ -71,9 +71,9 @@ Composites show the reference on the left. Heatmaps show absolute RGB difference
 | 1280x720 | instrument width share (%) | 46.28 | 37.80 ± 2 | fail |
 | 1280x720 | library width share (%) | 52.97 | 18.20 ± 2 | fail |
 | 1280x720 | chat width share (%) | 28.75 | 25.20 ± 2 | fail |
-| 1280x720 | ring diameter (%) | 24.69 | 25.00 ± 3 | pass |
+| 1280x720 | ring diameter (%) | 23.44 | 25.00 ± 3 | pass |
 | 1280x720 | ring center x (%) | 40.09 | 36.30 ± 3 | fail |
-| 1280x720 | ring center y (%) | 72.85 | 49.10 ± 3 | fail |
+| 1280x720 | ring center y (%) | 62.71 | 49.10 ± 3 | fail |
 | 1280x720 | tuningCents center x (%) | 40.09 | 36.96 ± 1.5 | fail |
 | 1280x720 | tuningCents center y (% of width) | 26.31 | 13.51 ± 1.5 | fail |
 | 1280x720 | atonality center x (%) | 22.08 | 21.53 ± 1.5 | pass |

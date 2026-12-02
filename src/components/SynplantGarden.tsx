@@ -1621,6 +1621,31 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                     .garden-map-well .garden-bulb-frame { padding: 0; }
                     .garden-map-well .garden-bulb-frame > #garden-radial-control { width: min(100%, 360px); }
                 }
+                @media (min-width: 768px) and (max-height: 760px) {
+                    .garden-grow .garden-map-well { place-items: start center; }
+                    .garden-grow .garden-bulb-frame {
+                        padding-top: 8px;
+                        --grow-bulb-diameter: min(calc(100% - 152px), clamp(300px, calc(100dvh - 420px), 440px));
+                    }
+                }
+                @media (min-width: 768px) and (max-width: 1340px) {
+                    .garden-grow .garden-library-open, .garden-grow .garden-library-close {
+                        display: inline-flex !important; align-items: center; justify-content: center;
+                        min-width: 44px; min-height: 44px;
+                    }
+                    .garden-grow .garden-library[data-open="false"] { display: none; }
+                    .garden-grow .garden-library[data-open="true"] {
+                        position: fixed; z-index: 81; top: 0; right: 0; bottom: 0;
+                        width: min(360px, calc(100% - 24px)); border-radius: 0;
+                        height: 100dvh; min-height: 0; overflow: hidden;
+                        box-shadow: -12px 0 40px #0008;
+                    }
+                    .garden-library .garden-library-list { min-height: 0; overflow-y: auto; }
+                    .garden-grow .garden-library-scrim {
+                        display: block !important; position: fixed; inset: 0; background: #0008;
+                        width: 100%; height: 100%; z-index: 80; border: 0; border-radius: 0;
+                    }
+                }
                 .garden-seed-tools {
                     display: flex;
                     flex-wrap: wrap;

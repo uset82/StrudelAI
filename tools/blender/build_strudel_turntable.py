@@ -12,6 +12,7 @@ Key industrial & playable features:
     across each pad face, plus `Tex_Spun_Gold` and `Tex_Anodized_Olive` packed directly into `StrudelAI.glb`.
 """
 
+import argparse
 import json
 import math
 import os
@@ -25,6 +26,21 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 SPEC_PATH = os.path.join(REPO_ROOT, "docs", "design", "turntable-3d", "orthographic-spec.json")
 OUTPUT_GLB = os.path.join(REPO_ROOT, "public", "models", "StrudelAI.glb")
+
+
+def parse_build_args():
+    """Read options after Blender's `--` separator without consuming Blender flags."""
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser(description="Build and validate the StrudelAI turntable workstation asset.")
+    parser.add_argument("--output-glb", default=OUTPUT_GLB, help="Destination for the self-contained GLB.")
+    parser.add_argument("--render-preview", help="Render a full-size PNG before export (e.g. 1920x1080 Cycles).")
+    parser.add_argument("--draft-preview", help="Optional EEVEE blockout PNG rendered before the final preview.")
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1080)
+    parser.add_argument("--samples", type=int, default=48)
+    parser.add_argument("--engine", choices=("CYCLES", "BLENDER_EEVEE_NEXT"), default="CYCLES")
+    parser.add_argument("--render-only", action="store_true", help="Build and render the scene without exporting a GLB.")
+    return parser.parse_args(argv)
 
 
 def hex_to_linear_rgba(hex_str: str, alpha: float = 1.0):
@@ -221,9 +237,9 @@ def create_materials():
         ),
         "champagne_rim": make_pbr_material(
             "Mat_Champagne_Rim",
-            "#ebb966",
-            metallic=0.88,
-            roughness=0.24,
+            "#d89d46",
+            metallic=0.82,
+            roughness=0.34,
             specular_ior=0.56,
         ),
         "brass_dark": make_pbr_material(
@@ -236,7 +252,8 @@ def create_materials():
             "Mat_Vinyl_Groove", "#0f1512", metallic=0.14, roughness=0.30, clearcoat=0.35, clearcoat_roughness=0.24
         ),
         "oled_glass": make_pbr_material(
-            "Mat_OLED_Glass", "#050a08", metallic=0.04, roughness=0.08, clearcoat=0.80, clearcoat_roughness=0.06
+            "Mat_OLED_Glass", "#020604", metallic=0.0, roughness=0.42, clearcoat=0.0,
+            emission_hex="#010201", emission_strength=0.18
         ),
         "led_emerald": make_pbr_material(
             "Mat_LED_Emerald",
@@ -1097,7 +1114,124 @@ def build_performance_pads(mats, spec, col):
     return pads
 
 
+def add_validation_area_light(collection, name, position, target, power_watts, size_m, color_hex):
+    data = bpy.data.lights.new(name=name, type="AREA")
+    data.energy = power_watts
+    data.shape = "DISK"
+    data.size = size_m
+    data.color = hex_to_linear_rgba(color_hex)[:3]
+    light = bpy.data.objects.new(name, data)
+    collection.objects.link(light)
+    light.location = Vector(position)
+    light.rotation_euler = (Vector(target) - light.location).to_track_quat("-Z", "Y").to_euler()
+    return light
+
+
+def setup_validation_render(spec, args):
+    """Add a studio stage and camera for a repeatable, full-relief material check."""
+    cfg = spec.get("validationRender", {})
+    scene = bpy.context.scene
+    stage = ensure_collection("Validation_Stage")
+
+    ground_z = float(cfg.get("groundZ", -0.004))
+    ground_size = float(cfg.get("groundSize", 20.0))
+    half = ground_size * 0.5
+    ground_mesh = bpy.data.meshes.new("Validation_Ground_Mesh")
+    ground_mesh.from_pydata(
+        [(-half, -half, ground_z), (half, -half, ground_z), (half, half, ground_z), (-half, half, ground_z)],
+        [],
+        [(0, 1, 2, 3)],
+    )
+    ground_mesh.update()
+    ground = bpy.data.objects.new("Validation_Ground", ground_mesh)
+    stage.objects.link(ground)
+    ground_mat = bpy.data.materials.new("Validation_Matte_Olive_Backdrop")
+    ground_mat.diffuse_color = hex_to_linear_rgba(cfg.get("groundColor", "#0b100d"))
+    ground_mat.use_nodes = True
+    ground_bsdf = ground_mat.node_tree.nodes.get("Principled BSDF")
+    ground_bsdf.inputs["Base Color"].default_value = hex_to_linear_rgba(cfg.get("groundColor", "#0b100d"))
+    ground_bsdf.inputs["Roughness"].default_value = 0.88
+    ground.data.materials.append(ground_mat)
+
+    camera_cfg = cfg.get("camera", {})
+    camera_data = bpy.data.cameras.new("Validation_Orthographic_Camera")
+    camera = bpy.data.objects.new("Validation_Orthographic_Camera", camera_data)
+    stage.objects.link(camera)
+    camera.location = Vector(camera_cfg.get("position", [0.66, -1.68, 1.20]))
+    target = Vector(camera_cfg.get("target", [0.0, 0.025, 0.135]))
+    camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
+    camera_data.type = camera_cfg.get("type", "ORTHO")
+    camera_data.ortho_scale = float(camera_cfg.get("orthoScale", 1.06))
+    camera_data.lens = float(camera_cfg.get("lensMm", 50.0))
+    camera_data.clip_start = 0.01
+    camera_data.clip_end = 100.0
+    scene.camera = camera
+
+    for light_cfg in cfg.get("lights", []):
+        add_validation_area_light(
+            stage,
+            light_cfg["name"],
+            light_cfg["position"],
+            light_cfg["target"],
+            float(light_cfg["powerWatts"]),
+            float(light_cfg["sizeMeters"]),
+            light_cfg["color"],
+        )
+
+    world = bpy.data.worlds.new("StrudelAI_Validation_World") if scene.world is None else scene.world
+    scene.world = world
+    world.use_nodes = True
+    background = world.node_tree.nodes.get("Background")
+    background.inputs["Color"].default_value = hex_to_linear_rgba(cfg.get("worldColor", "#152019"))
+    background.inputs["Strength"].default_value = float(cfg.get("worldStrength", 0.30))
+
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "AgX"
+    try:
+        scene.view_settings.look = "AgX - Medium High Contrast"
+    except TypeError:
+        pass
+    return scene
+
+
+def render_validation_preview(spec, args):
+    if not args.render_preview and not args.draft_preview:
+        return
+
+    scene = setup_validation_render(spec, args)
+    if args.draft_preview:
+        scene.render.engine = "BLENDER_EEVEE_NEXT"
+        scene.render.resolution_x = max(480, args.width // 2)
+        scene.render.resolution_y = max(270, args.height // 2)
+        if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+            scene.eevee.taa_render_samples = 48
+        draft_path = os.path.abspath(args.draft_preview)
+        os.makedirs(os.path.dirname(draft_path), exist_ok=True)
+        scene.render.filepath = draft_path
+        print(f"[validation] Rendering EEVEE blockout: {draft_path}")
+        bpy.ops.render.render(write_still=True)
+
+    if args.render_preview:
+        scene.render.engine = args.engine
+        scene.render.resolution_x = args.width
+        scene.render.resolution_y = args.height
+        if args.engine == "CYCLES":
+            scene.cycles.samples = args.samples
+            scene.cycles.use_denoising = True
+        elif hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
+            scene.eevee.taa_render_samples = args.samples
+        preview_path = os.path.abspath(args.render_preview)
+        os.makedirs(os.path.dirname(preview_path), exist_ok=True)
+        scene.render.filepath = preview_path
+        print(f"[validation] Rendering {args.engine} preview: {preview_path}")
+        bpy.ops.render.render(write_still=True)
+
+
 def main():
+    args = parse_build_args()
     with open(SPEC_PATH, "r", encoding="utf-8") as fh:
         spec = json.load(fh)
 
@@ -1117,15 +1251,31 @@ def main():
     build_pitch_fader(mats, spec, root_col)
     build_performance_pads(mats, spec, pads_col)
 
+    # Render before export so materials, silhouette, proportions, relief and shadows
+    # can be inspected from the same Blender scene that produces the browser model.
+    render_validation_preview(spec, args)
+
+    if args.render_only:
+        print("[validation] Render-only requested; the browser GLB was not changed.")
+        return
+
     present_names = {obj.name for obj in bpy.data.objects}
     missing = [name for name in spec["requiredGltfNodes"] if name not in present_names]
     if missing:
         raise RuntimeError(f"Missing required GLB objects: {missing}")
 
-    os.makedirs(os.path.dirname(OUTPUT_GLB), exist_ok=True)
+    output_glb = os.path.abspath(args.output_glb)
+    os.makedirs(os.path.dirname(output_glb), exist_ok=True)
+
+    # Render helpers stay out of the browser asset; only the contract nodes export.
+    bpy.ops.object.select_all(action="DESELECT")
+    model_objects = [bpy.data.objects[name] for name in spec["requiredGltfNodes"]]
+    for obj in model_objects:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects["Chassis"]
 
     bpy.ops.export_scene.gltf(
-        filepath=OUTPUT_GLB,
+        filepath=output_glb,
         export_format="GLB",
         export_yup=True,
         export_apply=False,
@@ -1133,10 +1283,11 @@ def main():
         export_texcoords=True,
         export_normals=True,
         export_extras=True,
+        use_selection=True,
     )
 
-    size_kb = os.path.getsize(OUTPUT_GLB) / 1024.0
-    print(f"[StrudelAI v4 Filleted + Backlit Blender Export] Wrote {OUTPUT_GLB} ({size_kb:.1f} KB, {len(present_names)} objects)")
+    size_kb = os.path.getsize(output_glb) / 1024.0
+    print(f"[StrudelAI v4 Blender Export] Wrote {output_glb} ({size_kb:.1f} KB, {len(model_objects)} contract nodes)")
 
 
 if __name__ == "__main__":

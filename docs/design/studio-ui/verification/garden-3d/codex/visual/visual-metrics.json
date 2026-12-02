@@ -642,7 +642,7 @@
     {
       "viewport": "1280x720",
       "renderer": "webgl",
-      "imageDiffPercent": 15.23,
+      "imageDiffPercent": 15.38,
       "geometry": {
         "regions": {
           "browser": {
@@ -659,20 +659,20 @@
             "x": 217,
             "y": 286.53125,
             "width": 592.40625,
-            "height": 597.5,
+            "height": 516.5,
             "top": 286.53125,
             "right": 809.40625,
-            "bottom": 884.03125,
+            "bottom": 803.03125,
             "left": 217
           },
           "library": {
             "x": 216,
-            "y": 1047.140625,
+            "y": 966.140625,
             "width": 678,
             "height": 489.25,
-            "top": 1047.140625,
+            "top": 966.140625,
             "right": 894,
-            "bottom": 1536.390625,
+            "bottom": 1455.390625,
             "left": 216
           },
           "chat": {
@@ -733,7 +733,7 @@
         },
         {
           "metric": "ring diameter (%)",
-          "measured": 24.6875,
+          "measured": 23.4375,
           "expected": 25,
           "tolerance": 3,
           "result": "pass"
@@ -747,7 +747,7 @@
         },
         {
           "metric": "ring center y (%)",
-          "measured": 72.8515625,
+          "measured": 62.712673611111114,
           "expected": 49.096705632306055,
           "tolerance": 3,
           "result": "fail"

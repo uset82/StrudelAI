@@ -8,21 +8,21 @@
   },
   "overallDimensions": {
     "width": 0.70,
-    "depth": 0.44,
-    "height": 0.278,
+    "depth": 0.48,
+    "height": 0.288,
     "deckTopZ": 0.086,
     "oledTiltFromVerticalDeg": 36
   },
   "materials": {
-    "Mat_Chassis_Olive": { "hex": "#18241d", "metallic": 0.44, "roughness": 0.40 },
-    "Mat_Chassis_Recess": { "hex": "#0c130f", "metallic": 0.28, "roughness": 0.55 },
-    "Mat_Brass_CNC": { "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29, "note": "Warm Brushed 18k Champagne-Gold" },
-    "Mat_Champagne_Rim": { "hex": "#ebb966", "metallic": 0.88, "roughness": 0.25 },
-    "Mat_Brass_Aged": { "hex": "#7a5422", "metallic": 0.82, "roughness": 0.38 },
-    "Mat_Vinyl_180g": { "hex": "#080b09", "metallic": 0.08, "roughness": 0.32, "clearcoat": 0.45, "clearcoatRoughness": 0.22 },
-    "Mat_OLED_Glass": { "hex": "#060b09", "metallic": 0.04, "roughness": 0.08, "clearcoat": 0.85 },
-    "Mat_LED_Emerald": { "hex": "#66ec48", "emissiveStrength": 3.6 },
-    "Mat_LED_Amber": { "hex": "#f5ad42", "emissiveStrength": 3.4 }
+    "Mat_Chassis_Olive": { "hex": "#18241d", "metallic": 0.42, "roughness": 0.39 },
+    "Mat_Chassis_Recess": { "hex": "#0a110d", "metallic": 0.25, "roughness": 0.56 },
+    "Mat_Brass_CNC": { "hex": "#d89d46", "metallic": 0.86, "roughness": 0.28, "note": "Warm Brushed 18k Champagne-Gold" },
+    "Mat_Champagne_Rim": { "hex": "#d89d46", "metallic": 0.82, "roughness": 0.34 },
+    "Mat_Brass_Aged": { "hex": "#7a5422", "metallic": 0.80, "roughness": 0.40 },
+    "Mat_Vinyl_180g": { "hex": "#070a08", "metallic": 0.08, "roughness": 0.36, "clearcoat": 0.35, "clearcoatRoughness": 0.26 },
+    "Mat_OLED_Glass": { "hex": "#020604", "metallic": 0.0, "roughness": 0.38, "clearcoat": 0.08 },
+    "Mat_LED_Emerald": { "hex": "#64eb46", "emissiveHex": "#5ef03e", "emissiveStrength": 4.2 },
+    "Mat_LED_Amber": { "hex": "#f5ad42", "emissiveHex": "#ffad36", "emissiveStrength": 3.9 }
   },
   "oledDisplay": {
     "nodeName": "OLED_Display",
@@ -67,6 +67,31 @@
     { "nodeName": "Pad_Voice", "label": "VOICE", "stem": "voice", "accent": "amber", "blenderXYZ": [0.128, -0.158, 0.086] },
     { "nodeName": "Pad_FX", "label": "FX", "stem": "fx", "accent": "emerald", "blenderXYZ": [0.256, -0.158, 0.086] }
   ],
+  "validationRender": {
+    "width": 1920,
+    "height": 1080,
+    "engine": "CYCLES",
+    "samples": 48,
+    "denoise": true,
+    "groundZ": -0.004,
+    "groundSize": 20.0,
+    "groundColor": "#0b100d",
+    "worldColor": "#152019",
+    "worldStrength": 0.08,
+    "camera": {
+      "type": "ORTHO",
+      "position": [0.66, -1.68, 1.20],
+      "target": [0.0, 0.025, 0.135],
+      "orthoScale": 1.06,
+      "lensMm": 50.0
+    },
+    "lights": [
+      { "name": "Validation_Key_Warm", "position": [-0.72, -0.88, 1.30], "target": [0.0, 0.02, 0.11], "powerWatts": 26, "sizeMeters": 0.92, "color": "#ffe3b0" },
+      { "name": "Validation_Fill_Neutral", "position": [0.98, -0.28, 0.76], "target": [0.0, 0.02, 0.13], "powerWatts": 16, "sizeMeters": 0.78, "color": "#d9e9dd" },
+      { "name": "Validation_Rim_Olive", "position": [-0.38, 0.88, 1.18], "target": [0.0, 0.08, 0.14], "powerWatts": 28, "sizeMeters": 0.80, "color": "#d6efbd" },
+      { "name": "Validation_Front_Softbox", "position": [-0.12, -1.10, 0.52], "target": [0.0, -0.04, 0.08], "powerWatts": 6, "sizeMeters": 0.65, "color": "#ffd49a" }
+    ]
+  },
   "requiredGltfNodes": [
     "Chassis",
     "OLED_Frame",
