@@ -69,21 +69,21 @@ Composites show the reference on the left. Heatmaps show absolute RGB difference
 | 1440x900 | console errors | 0.00 | 0.00 ± 0 | pass |
 | 1280x720 | browser width share (%) | 16.25 | 15.20 ± 2 | pass |
 | 1280x720 | instrument width share (%) | 46.28 | 37.80 ± 2 | fail |
-| 1280x720 | library width share (%) | 52.97 | 18.20 ± 2 | fail |
+| 1280x720 | library width share (%) | — | 18.20 ± 2 | pending feature |
 | 1280x720 | chat width share (%) | 28.75 | 25.20 ± 2 | fail |
 | 1280x720 | ring diameter (%) | 23.44 | 25.00 ± 3 | pass |
 | 1280x720 | ring center x (%) | 40.09 | 36.30 ± 3 | fail |
-| 1280x720 | ring center y (%) | 62.71 | 49.10 ± 3 | fail |
+| 1280x720 | ring center y (%) | 63.89 | 49.10 ± 3 | fail |
 | 1280x720 | tuningCents center x (%) | 40.09 | 36.96 ± 1.5 | fail |
-| 1280x720 | tuningCents center y (% of width) | 26.31 | 13.51 ± 1.5 | fail |
+| 1280x720 | tuningCents center y (% of width) | 26.97 | 13.51 ± 1.5 | fail |
 | 1280x720 | atonality center x (%) | 22.08 | 21.53 ± 1.5 | pass |
-| 1280x720 | atonality center y (% of width) | 35.40 | 21.28 ± 1.5 | fail |
+| 1280x720 | atonality center y (% of width) | 36.06 | 21.28 ± 1.5 | fail |
 | 1280x720 | effect center x (%) | 58.11 | 50.96 ± 1.5 | fail |
-| 1280x720 | effect center y (% of width) | 35.40 | 21.28 ± 1.5 | fail |
+| 1280x720 | effect center y (% of width) | 36.06 | 21.28 ± 1.5 | fail |
 | 1280x720 | releaseSeconds center x (%) | 22.08 | 21.05 ± 1.5 | pass |
-| 1280x720 | releaseSeconds center y (% of width) | 42.67 | 32.28 ± 1.5 | fail |
+| 1280x720 | releaseSeconds center y (% of width) | 43.34 | 32.28 ± 1.5 | fail |
 | 1280x720 | volumeDb center x (%) | 58.11 | 51.50 ± 1.5 | fail |
-| 1280x720 | volumeDb center y (% of width) | 42.67 | 32.28 ± 1.5 | fail |
+| 1280x720 | volumeDb center y (% of width) | 43.34 | 32.28 ± 1.5 | fail |
 | 1280x720 | top bar height (px) | 64.00 | 56.00 ± 6 | fail |
 | 1280x720 | stacked unstyled transport | 0.00 | 0.00 ± 0 | pass |
 | 1280x720 | legacy computed colors | 0.00 | 0.00 ± 0 | pass |

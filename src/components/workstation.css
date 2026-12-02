@@ -346,3 +346,74 @@
 @media (max-width:767px) {
   .wb-garden-sound-review .wb-dock-title button { min-width:44px; min-height:44px; }
 }
+
+/* ------------------------------------------------------------------ *
+ * Garden 3D shell layout (ZC-08).
+ *
+ * The shell is browser | workbench | chat, and the Grow workbench is
+ * instrument | library. At the reference width the four columns line up at
+ * 15.2% / 37.8% / 18.2% / 25.2% of the viewport; below it the shell falls
+ * back to fixed side panels, then drawers. Everything here is layout only:
+ * the nested components keep their own styling and test hooks.
+ * ------------------------------------------------------------------ */
+
+/* The app's own assistant width is inline; the reference width wins above 1600. */
+@media (min-width: 1600px) {
+  .wb-body {
+    display: grid;
+    grid-template-columns: 15.2% minmax(0, 1fr) 25.2%;
+    gap: 12px;
+    padding: 12px;
+    background: var(--grow-ground, #101814);
+  }
+  .wb-browser { width: auto; border-right: 1px solid var(--g3d-seam, #35483e); border-radius: 14px; background: var(--g3d-canopy, #18231d); }
+  .wb-assistant { width: auto !important; padding-left: 0; border-left: 1px solid var(--g3d-seam, #35483e); border-radius: 14px; background: var(--g3d-canopy, #18231d); }
+  .wb-editor-panels { border: 1px solid var(--g3d-seam, #35483e); border-radius: 14px; background: var(--g3d-loam, #101814); }
+  .wb-chat-divider { display: none; }
+  /* The workbench is 56% of the viewport; split it as instrument / library. */
+  .wb-instrument .garden-grow {
+    grid-template-columns: minmax(0, 2.075fr) minmax(260px, 1fr);
+  }
+  /* A tray moved out of the instrument section spans both columns. */
+  .wb-instrument .garden-grow > #garden-comparison-bar { grid-column: 1 / -1; }
+}
+
+/* Laptop: fixed slim browser, flexible instrument, chat kept in a drawer by
+   the shell's own narrow-state logic below 1100 px. */
+@media (min-width: 1280px) and (max-width: 1599px) {
+  .wb-browser { width: 208px; }
+  .wb-instrument .garden-grow { grid-template-columns: minmax(0, 1fr) clamp(260px, 27%, 340px); }
+}
+
+@media (min-width: 1100px) and (max-width: 1279px) {
+  .wb-browser { width: 188px; }
+  .wb-instrument .garden-grow { grid-template-columns: minmax(0, 1fr) clamp(240px, 30%, 300px); }
+}
+
+/* One surface, no horizontal page scroll: the instrument panel owns its own
+   internal scrolling and the library becomes an overlay (rules in the Garden
+   stylesheet) below the laptop breakpoint. */
+@media (max-width: 1099px) {
+  .wb-body { min-width: 0; }
+  .wb-instrument .garden-grow { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 900px) {
+  .wb-assistant { width: min(100%, 720px) !important; }
+  .wb-browser { width: 240px; }
+}
+
+@media (max-width: 480px) {
+  .wb-editor-panels { border-radius: 0; }
+  .wb-instrument .garden-grow { gap: 6px; }
+  .wb-status { gap: 6px; padding-inline: 6px; }
+}
+
+/* Guard the whole shell against horizontal scroll at every breakpoint. */
+.wb-body, .wb-work, .wb-editor-panels, .wb-pane { max-width: 100%; }
+.wb-instrument { max-width: 100%; }
+
+/* ZC-08 · the row is 56 px at desktop reference width; mobile keeps its 54 px. */
+@media (min-width: 768px) {
+  .wb-transport { min-height: 56px; height: 56px; }
+}

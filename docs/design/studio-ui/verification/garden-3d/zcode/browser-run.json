@@ -1,0 +1,206 @@
+{
+  "origin": "http://127.0.0.1:3163",
+  "testedAt": "2026-12-02T08:14:04.304Z",
+  "viewports": {
+    "1672x941": {
+      "file": "garden-1672x941.png",
+      "regions": {
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1672,
+          "height": 56
+        },
+        "browser": {
+          "x": 12,
+          "y": 107,
+          "width": 250,
+          "height": 799
+        },
+        "instrument": {
+          "x": 284,
+          "y": 292,
+          "width": 620,
+          "height": 666
+        },
+        "library": {
+          "x": 914,
+          "y": 237,
+          "width": 300,
+          "height": 660
+        },
+        "chat": {
+          "x": 1245,
+          "y": 107,
+          "width": 415,
+          "height": 799
+        }
+      },
+      "cold": [],
+      "overflow": 0,
+      "controls": 88,
+      "minControl": 13,
+      "chromeless": false,
+      "shares": {
+        "browser": 15,
+        "instrument": 37.1,
+        "library": 17.9,
+        "chat": 24.8
+      },
+      "consoleErrors": 0
+    },
+    "1920x1080": {
+      "file": "garden-1920x1080.png",
+      "regions": {
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1920,
+          "height": 56
+        },
+        "browser": {
+          "x": 12,
+          "y": 107,
+          "width": 288,
+          "height": 938
+        },
+        "instrument": {
+          "x": 322,
+          "y": 292,
+          "width": 720,
+          "height": 762
+        },
+        "library": {
+          "x": 1051,
+          "y": 237,
+          "width": 348,
+          "height": 799
+        },
+        "chat": {
+          "x": 1430,
+          "y": 107,
+          "width": 478,
+          "height": 938
+        }
+      },
+      "cold": [],
+      "overflow": 0,
+      "controls": 88,
+      "minControl": 13,
+      "chromeless": false,
+      "shares": {
+        "browser": 15,
+        "instrument": 37.5,
+        "library": 18.1,
+        "chat": 24.9
+      },
+      "consoleErrors": 0
+    },
+    "1440x900": {
+      "file": "garden-1440x900.png",
+      "regions": {
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1440,
+          "height": 56
+        },
+        "browser": {
+          "x": 0,
+          "y": 95,
+          "width": 208,
+          "height": 782
+        },
+        "instrument": {
+          "x": 217,
+          "y": 279,
+          "width": 568,
+          "height": 625
+        },
+        "library": {
+          "x": 794,
+          "y": 224,
+          "width": 260,
+          "height": 645
+        },
+        "chat": {
+          "x": 1072,
+          "y": 95,
+          "width": 368,
+          "height": 782
+        }
+      },
+      "cold": [],
+      "overflow": 0,
+      "controls": 88,
+      "minControl": 13,
+      "chromeless": false,
+      "shares": null,
+      "consoleErrors": 0
+    },
+    "1280x720": {
+      "file": "garden-1280x720.png",
+      "regions": {
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 56
+        },
+        "browser": {
+          "x": 0,
+          "y": 95,
+          "width": 208,
+          "height": 602
+        },
+        "instrument": {
+          "x": 217,
+          "y": 287,
+          "width": 592,
+          "height": 517
+        },
+        "library": null,
+        "chat": {
+          "x": 912,
+          "y": 95,
+          "width": 368,
+          "height": 602
+        }
+      },
+      "cold": [],
+      "overflow": 0,
+      "controls": 61,
+      "minControl": 13,
+      "chromeless": false,
+      "shares": null,
+      "consoleErrors": 0
+    },
+    "390x844": {
+      "file": "garden-390x844.png",
+      "regions": {
+        "topbar": {
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 54
+        },
+        "browser": null,
+        "instrument": {
+          "x": 5,
+          "y": 277,
+          "width": 380,
+          "height": 891
+        },
+        "library": null,
+        "chat": null
+      },
+      "cold": [],
+      "overflow": 0,
+      "controls": 41,
+      "minControl": 44,
+      "chromeless": false,
+      "shares": null,
+      "consoleErrors": 0
+    }
+  }
+}

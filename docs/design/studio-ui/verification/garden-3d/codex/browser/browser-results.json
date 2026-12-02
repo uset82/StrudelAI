@@ -18,6 +18,13 @@
       "botanicalCanvas": true
     },
     {
+      "name": "Compact desktop keeps the patch library reachable as an Escape-close drawer",
+      "status": "pass",
+      "viewport": "1280x720",
+      "closesOnEscape": true,
+      "restoresFocus": true
+    },
+    {
       "name": "12 audible pitch ring sectors",
       "status": "pass",
       "audible": [
@@ -25,25 +32,25 @@
           "label": "C, play at 25% growth",
           "input": "pointer",
           "frames": 23552,
-          "rms": 0.06170907176888377,
-          "peak": 0.14742478728294373,
+          "rms": 0.059957466200418835,
+          "peak": 0.14662201702594757,
           "stereoDifference": 0,
           "midi": 36.04424680289449
         },
         {
           "label": "C#, play at 25% growth",
           "input": "pointer",
-          "frames": 24576,
-          "rms": 0.07665552467146859,
-          "peak": 0.21336734294891357,
+          "frames": 25600,
+          "rms": 0.07514158437869924,
+          "peak": 0.21336729824543,
           "stereoDifference": 0,
           "midi": 37.017106130662306
         },
         {
           "label": "D, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.07498248282741009,
+          "frames": 24576,
+          "rms": 0.0765204758211466,
           "peak": 0.22194863855838776,
           "stereoDifference": 0,
           "midi": 37.942020806886
@@ -51,8 +58,8 @@
         {
           "label": "D#, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.07159363230002241,
+          "frames": 24576,
+          "rms": 0.07301247381469474,
           "peak": 0.21016371250152588,
           "stereoDifference": 0,
           "midi": 39.03120637396418
@@ -60,18 +67,18 @@
         {
           "label": "E, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.059905863111711984,
-          "peak": 0.21101470291614532,
+          "frames": 24576,
+          "rms": 0.07441071466251968,
+          "peak": 0.21498006582260132,
           "stereoDifference": 0,
-          "midi": 40.07373578212379
+          "midi": 39.9547501557428
         },
         {
           "label": "F, play at 25% growth",
           "input": "pointer",
-          "frames": 23552,
-          "rms": 0.09166337885620088,
-          "peak": 0.22515352070331573,
+          "frames": 24576,
+          "rms": 0.08628234616392859,
+          "peak": 0.22846044600009918,
           "stereoDifference": 0,
           "midi": 41.056259866776685
         },
@@ -79,8 +86,8 @@
           "label": "F#, play at 25% growth",
           "input": "pointer",
           "frames": 24576,
-          "rms": 0.08358280185169485,
-          "peak": 0.21525141596794128,
+          "rms": 0.08358280403085014,
+          "peak": 0.21525102853775024,
           "stereoDifference": 0,
           "midi": 41.96423110596155
         },
@@ -88,7 +95,7 @@
           "label": "G, play at 25% growth",
           "input": "pointer",
           "frames": 25600,
-          "rms": 0.07675990749664156,
+          "rms": 0.07208420360958916,
           "peak": 0.2321939915418625,
           "stereoDifference": 0,
           "midi": 42.922470798232126
@@ -96,27 +103,27 @@
         {
           "label": "G#, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.08290875381828922,
-          "peak": 0.22232158482074738,
+          "frames": 24576,
+          "rms": 0.08474762589002631,
+          "peak": 0.22981365025043488,
           "stereoDifference": 0,
           "midi": 43.93687292077214
         },
         {
           "label": "A, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.08502413079849701,
-          "peak": 0.23409347236156464,
+          "frames": 24576,
+          "rms": 0.08086919804004826,
+          "peak": 0.23409362137317657,
           "stereoDifference": 0,
           "midi": 45.01443296497989
         },
         {
           "label": "A#, play at 25% growth",
           "input": "pointer",
-          "frames": 25600,
-          "rms": 0.0839791781797791,
-          "peak": 0.23409204185009003,
+          "frames": 24576,
+          "rms": 0.0857204064602002,
+          "peak": 0.2340923249721527,
           "stereoDifference": 0,
           "midi": 45.99463853610438
         },
@@ -124,8 +131,8 @@
           "label": "B, play at 25% growth",
           "input": "pointer",
           "frames": 24576,
-          "rms": 0.07998714688268382,
-          "peak": 0.23104193806648254,
+          "rms": 0.08017759510999062,
+          "peak": 0.23104172945022583,
           "stereoDifference": 0,
           "midi": 47.03369075605747
         }
@@ -137,35 +144,35 @@
       "slots": [
         {
           "slot": "Original",
-          "frames": 41984,
-          "rms": 0.06784809628968473,
+          "frames": 46080,
+          "rms": 0.06324935172031015,
           "peak": 0.20645742118358612,
           "stereoDifference": 0,
           "midi": 35.94990138961885
         },
         {
           "slot": "A",
-          "frames": 44032,
-          "rms": 0.0499492027297237,
-          "peak": 0.2992389500141144,
+          "frames": 43008,
+          "rms": 0.05341411028243417,
+          "peak": 0.3495921194553375,
           "stereoDifference": 0,
-          "midi": 37.31995362865058
+          "midi": 37.21841468367223
         },
         {
           "slot": "B",
-          "frames": 57344,
-          "rms": 0.07846932116834643,
-          "peak": 0.3550749123096466,
+          "frames": 41984,
+          "rms": 0.08775179213538943,
+          "peak": 0.4205780029296875,
           "stereoDifference": 0,
-          "midi": 36.04424680289449
+          "midi": 37.017106130662306
         },
         {
           "slot": "C",
-          "frames": 43008,
-          "rms": 0.06634876863403553,
-          "peak": 0.38092154264450073,
+          "frames": 44032,
+          "rms": 0.06914584462967767,
+          "peak": 0.38092145323753357,
           "stereoDifference": 0,
-          "midi": 37.11746780587783
+          "midi": 36.330407706346904
         }
       ],
       "interpretationRequests": 0
@@ -173,9 +180,9 @@
     {
       "name": "Branch drag grows and releases to silence",
       "status": "pass",
-      "frames": 98304,
-      "rms": 0.09445915001627403,
-      "peak": 0.3518906235694885,
+      "frames": 97280,
+      "rms": 0.09991088990308758,
+      "peak": 0.354592889547348,
       "stereoDifference": 0,
       "midi": 36.04424680289449
     },
@@ -183,8 +190,8 @@
       "name": "Mod wheel keyboard sweep uses a held audio preview",
       "status": "pass",
       "frames": 33792,
-      "rms": 0.18637330910966113,
-      "peak": 0.3518906235694885,
+      "rms": 0.18704046253572948,
+      "peak": 0.35179832577705383,
       "stereoDifference": 0,
       "midi": 36.13910917991865
     },
@@ -195,42 +202,42 @@
         "tuningCents": {
           "value": 600,
           "frames": 30720,
-          "rms": 0.178948569646366,
-          "peak": 0.3911830484867096,
+          "rms": 0.1748615879393873,
+          "peak": 0.3855191767215729,
           "stereoDifference": 0,
           "midi": 42.09791779722396
         },
         "atonality": {
           "value": 1,
-          "frames": 28672,
-          "rms": 0.18326246783982156,
+          "frames": 30720,
+          "rms": 0.18082366991884138,
           "peak": 0.3843666911125183,
           "stereoDifference": 0,
           "midi": 34.593149415779216
         },
         "effect": {
           "value": 1,
-          "frames": 30720,
-          "rms": 0.14660713591161528,
-          "peak": 0.48681652545928955,
-          "stereoDifference": 0.1486867255670355,
-          "midi": 36.330407706346904
+          "frames": 29696,
+          "rms": 0.1510450765923703,
+          "peak": 0.48425886034965515,
+          "stereoDifference": 0.15628768286919187,
+          "midi": 36.13910917991865
         },
         "releaseSeconds": {
           "value": 4,
           "frames": 29696,
-          "rms": 0.1712764809652038,
+          "rms": 0.17208055688411494,
           "peak": 0.3518906235694885,
           "stereoDifference": 0,
-          "midi": 36.04424680289449
+          "midi": 36.13910917991865
         },
         "volumeDb": {
           "value": 6,
-          "frames": 30720,
-          "rms": 0.28114231713752924,
+          "frames": 29696,
+          "rms": 0.28669265134819194,
           "peak": 0.6298674941062927,
           "stereoDifference": 0,
-          "midi": 36.13910917991865
+          "midi": 36.04424680289449
         }
       }
     },
@@ -238,8 +245,8 @@
       "name": "WebGL-disabled Garden plays through the fallback",
       "status": "pass",
       "renderer": "canvas2d",
-      "frames": 21504,
-      "rms": 0.05814684793660171,
+      "frames": 22528,
+      "rms": 0.054898364415997526,
       "peak": 0.13376377522945404,
       "stereoDifference": 0,
       "errors": []
@@ -257,7 +264,7 @@
           "orbit": 12,
           "track": "bass",
           "gain": 0.24,
-          "lookahead": 0.27924999999999994
+          "lookahead": 0.27124999999999994
         },
         {
           "onset": 1.06,
@@ -268,7 +275,7 @@
           "orbit": 12,
           "track": "bass",
           "gain": 0.24,
-          "lookahead": 0.2493333333333334
+          "lookahead": 0.2386666666666667
         },
         {
           "onset": 1.52875,
@@ -279,7 +286,7 @@
           "orbit": 12,
           "track": "bass",
           "gain": 0.24,
-          "lookahead": 0.21675
+          "lookahead": 0.3180833333333335
         },
         {
           "onset": 1.9975,
@@ -290,7 +297,7 @@
           "orbit": 12,
           "track": "bass",
           "gain": 0.24,
-          "lookahead": 0.2855000000000001
+          "lookahead": 0.2775000000000001
         }
       ]
     }

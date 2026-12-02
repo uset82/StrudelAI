@@ -137,6 +137,26 @@ try {
         return { activity: cold, renderer: scene?.renderer, botanicalModel: scene.botanicalModel, botanicalCanvas: scene.botanicalCanvas };
     });
 
+    await run('Compact desktop keeps the patch library reachable as an Escape-close drawer', async () => {
+        await page.setViewportSize({ width: 1280, height: 720 });
+        try {
+            const trigger = page.getByRole('button', { name: 'Open patch library' });
+            const drawer = page.locator('#garden-patch-library');
+            assert.equal(await trigger.isVisible(), true, 'Patch library trigger should fit beside the seed header');
+            await trigger.click();
+            assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+            assert.equal(await drawer.isVisible(), true, 'Patch list should open over the compact Garden layout');
+            assert.ok(await drawer.getByRole('button', { name: 'Grow Forest' }).isVisible());
+            await page.keyboard.press('Escape');
+            assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+            assert.equal(await drawer.isVisible(), false);
+            assert.equal(await trigger.evaluate(element => document.activeElement === element), true, 'Focus should return to the drawer trigger');
+            return { viewport: '1280x720', closesOnEscape: true, restoresFocus: true };
+        } finally {
+            await page.setViewportSize(viewport);
+        }
+    });
+
     await run('12 audible pitch ring sectors', async () => {
         const audible = [];
         const covered = [];

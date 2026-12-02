@@ -38,3 +38,13 @@ At 1440 × 900, the live toolbar and project browser stack above the instrument.
 Apply and Undo also passed on the existing Garden. Applying Original controls and a B variation changed only bass. Undo restored the prior source. [Apply results](apply/apply-results.json)
 
 The provider-backed prompt, production build, and R3F sign-off are outstanding. Audio analysis ran locally.
+
+## Follow-up — compact Garden layout and Blender plant — 2026-12-02
+
+- [x] **CX-08 · Load the authored Blender plant in the workstation.** The 2.89 MB raised ring/chamber/plant GLB loaded through WebGL. Browser screenshot: [Garden 3D at 1440×900](browser/garden-blender-glb-1440x900.png).
+- [x] **CX-09 · Keep compact Garden controls in view.** At 1280×720, the branch ring, five tone controls, Mod wheel / Filter +, Seed and Fine controls are visible. The radial surface is top-aligned and resized only on desktop heights at or below 760 px. [Compact Garden capture](visual/1280x720.png)
+- [x] **CX-10 · Make the patch list reachable on compact desktop.** At 1280×720, the seed header exposes the patch-library trigger. The library opens as a right drawer, closes on Escape, and restores focus to its trigger. Browser assertion passed.
+- [x] **CX-11 · Re-run Garden interaction and audio suite.** `node tools/test-garden-3d-browser.mjs http://127.0.0.1:3163` passed: silent cold load, 12 audible pitches, Original/A/B/C, branch drag and release silence, Mod wheel, five tone controls, no-WebGL audio fallback, PAT scheduling, and the compact library drawer. [Latest results](browser/browser-results.json)
+- [ ] **CX-12 · Rebase desktop visual measurements to the active work surface.** `node tools/test-garden-3d-visual.mjs http://127.0.0.1:3163` still exits 1. It reports zero console errors and zero overflow; the 390×844 touch target check passes. Desktop geometry rows still compare whole-viewport positions and a permanently visible library to the earlier Garden reference, while the current shell has stacked toolbars and a closed-on-demand library drawer. Update these expected measurements without hiding real overlap or clipping failures, then rerun all five viewport captures. Current metrics: [visual-metrics.md](visual/visual-metrics.md).
+
+The new compact layout improves the initial 1280×720 view, but CX-12 remains open. Do not treat the visual suite as a pass until the checks measure the current responsive shell and report no real clipping or overlap.

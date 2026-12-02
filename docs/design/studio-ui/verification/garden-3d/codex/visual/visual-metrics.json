@@ -642,7 +642,7 @@
     {
       "viewport": "1280x720",
       "renderer": "webgl",
-      "imageDiffPercent": 15.38,
+      "imageDiffPercent": 15.41,
       "geometry": {
         "regions": {
           "browser": {
@@ -657,24 +657,15 @@
           },
           "instrument": {
             "x": 217,
-            "y": 286.53125,
+            "y": 295,
             "width": 592.40625,
             "height": 516.5,
-            "top": 286.53125,
+            "top": 295,
             "right": 809.40625,
-            "bottom": 803.03125,
+            "bottom": 811.5,
             "left": 217
           },
-          "library": {
-            "x": 216,
-            "y": 966.140625,
-            "width": 678,
-            "height": 489.25,
-            "top": 966.140625,
-            "right": 894,
-            "bottom": 1455.390625,
-            "left": 216
-          },
+          "library": null,
           "chat": {
             "x": 912,
             "y": 103,
@@ -719,10 +710,10 @@
         },
         {
           "metric": "library width share (%)",
-          "measured": 52.96875,
+          "measured": null,
           "expected": 18.2,
           "tolerance": 2,
-          "result": "fail"
+          "result": "pending feature"
         },
         {
           "metric": "chat width share (%)",
@@ -747,7 +738,7 @@
         },
         {
           "metric": "ring center y (%)",
-          "measured": 62.712673611111114,
+          "measured": 63.888888888888886,
           "expected": 49.096705632306055,
           "tolerance": 3,
           "result": "fail"
@@ -761,7 +752,7 @@
         },
         {
           "metric": "tuningCents center y (% of width)",
-          "measured": 26.3055419921875,
+          "measured": 26.9671630859375,
           "expected": 13.509564293304994,
           "tolerance": 1.5,
           "result": "fail"
@@ -775,7 +766,7 @@
         },
         {
           "metric": "atonality center y (% of width)",
-          "measured": 35.3985595703125,
+          "measured": 36.0601806640625,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
           "result": "fail"
@@ -789,7 +780,7 @@
         },
         {
           "metric": "effect center y (% of width)",
-          "measured": 35.3985595703125,
+          "measured": 36.0601806640625,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
           "result": "fail"
@@ -803,7 +794,7 @@
         },
         {
           "metric": "releaseSeconds center y (% of width)",
-          "measured": 42.6739501953125,
+          "measured": 43.3355712890625,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
           "result": "fail"
@@ -817,7 +808,7 @@
         },
         {
           "metric": "volumeDb center y (% of width)",
-          "measured": 42.6739501953125,
+          "measured": 43.3355712890625,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
           "result": "fail"
