@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/immutability -- growth uniforms are mutated in a layout effect, the standard R3F uniform update (repo R3F convention). */
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
 import { Color, DoubleSide, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Vector3, type Texture } from 'three';
 import { layoutLeaves } from '@/lib/synplant/botanical/leafLayout';
@@ -28,7 +28,7 @@ export const DEFAULT_TRAITS: BotanicalTraits = {
  * Growth is a uniform (growthReveal.ts), so changing `radii` never rebuilds geometry. Traits come
  * from the botanical genome. Deterministic for the same seed, traits and radii.
  */
-export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits = DEFAULT_TRAITS }: {
+export const BotanicalPlant = memo(function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits = DEFAULT_TRAITS }: {
     seedKey: string;
     radii: readonly number[];
     leafTexture: Texture;
@@ -55,13 +55,7 @@ export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits =
     }, [uniforms]);
     const rootMaterial = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }), []);
 
-    const leaves = useMemo(() => {
-        const placements = layoutLeaves(seedKey, {
-            density: traits.leafDensity, size: traits.leafSize, shape: traits.leafShape, asymmetry: traits.asymmetry, droop: traits.droop,
-        });
-        const geometry = specimen?.blades[traits.leafShape].clone() ?? buildLeafGeometry(traits.leafShape);
-        const { matrices, colors, reveal } = leafInstanceData(placements);
-        geometry.setAttribute('aReveal', new InstancedBufferAttribute(reveal, 4));
+    const leafMaterial = useMemo(() => {
         const material = new MeshPhysicalMaterial({
             map: specimen?.bladeColor ?? leafTexture, normalMap: specimen?.bladeNormal,
             side: DoubleSide, roughness: 0.34, clearcoat: 0.22, clearcoatRoughness: 0.29, metalness: 0,
@@ -70,7 +64,17 @@ export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits =
             emissive: new Color('#1d2806'), emissiveIntensity: 0.36,
         });
         applyLeafReveal(material, uniforms);
-        const mesh = new InstancedMesh(geometry, material, Math.max(1, placements.length));
+        return material;
+    }, [leafTexture, specimen, uniforms]);
+
+    const leaves = useMemo(() => {
+        const placements = layoutLeaves(seedKey, {
+            density: traits.leafDensity, size: traits.leafSize, shape: traits.leafShape, asymmetry: traits.asymmetry, droop: traits.droop,
+        });
+        const geometry = specimen?.blades[traits.leafShape].clone() ?? buildLeafGeometry(traits.leafShape);
+        const { matrices, colors, reveal } = leafInstanceData(placements);
+        geometry.setAttribute('aReveal', new InstancedBufferAttribute(reveal, 4));
+        const mesh = new InstancedMesh(geometry, leafMaterial, Math.max(1, placements.length));
         mesh.instanceMatrix.array.set(matrices.subarray(0, mesh.instanceMatrix.array.length));
         mesh.instanceMatrix.needsUpdate = true;
         mesh.instanceColor = new InstancedBufferAttribute(colors, 3);
@@ -78,7 +82,7 @@ export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits =
         mesh.name = 'Plant_Leaves';
         mesh.frustumCulled = false;
         return mesh;
-    }, [seedKey, traits.leafDensity, traits.leafSize, traits.leafShape, traits.asymmetry, traits.droop, leafTexture, specimen, uniforms]);
+    }, [seedKey, traits.leafDensity, traits.leafSize, traits.leafShape, traits.asymmetry, traits.droop, specimen, leafMaterial]);
 
     const mossMesh = useMemo(() => {
         const clumps = layoutMoss(seedKey, traits.moss);
@@ -111,9 +115,9 @@ export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits =
     useEffect(() => () => { tendrils?.dispose(); }, [tendrils]);
     useEffect(() => () => { roots?.dispose(); }, [roots]);
     useEffect(() => () => { woodMaterial.dispose(); rootMaterial.dispose(); }, [woodMaterial, rootMaterial]);
+    useEffect(() => () => { leafMaterial.dispose(); }, [leafMaterial]);
     useEffect(() => () => {
         leaves.geometry.dispose();
-        (leaves.material as MeshPhysicalMaterial).dispose();
         leaves.dispose();
     }, [leaves]);
     useEffect(() => () => {
@@ -131,4 +135,4 @@ export function BotanicalPlant({ seedKey, radii, leafTexture, specimen, traits =
             <primitive object={leaves} />
         </group>
     );
-}
+});

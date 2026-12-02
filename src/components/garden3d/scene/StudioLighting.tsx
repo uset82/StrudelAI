@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { Environment, Lightformer } from '@react-three/drei';
 
 /**
@@ -11,7 +12,7 @@ import { Environment, Lightformer } from '@react-three/drei';
  * One specular moment per surface: brass takes the rim, glass the sheen. The Lightformers render once
  * into the environment map, with no HDR fetch and no worker. No cold blue.
  */
-export function StudioLighting() {
+export const StudioLighting = memo(function StudioLighting() {
     return (
         <>
             <ambientLight intensity={0.22} color="#cfe0c8" />
@@ -29,4 +30,4 @@ export function StudioLighting() {
             </Environment>
         </>
     );
-}
+});

@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/immutability -- Three.js camera frustum is mutated in a layout effect (repo R3F convention). */
 'use client';
 
-import { useLayoutEffect, useMemo } from 'react';
+import { memo, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
 import { createObliqueCamera } from './obliqueProjection';
 
@@ -16,7 +16,7 @@ export interface GardenStageMapping {
 }
 
 /** Installs the oblique camera and fits its frustum to the canvas, so the 200-unit ring matches the DOM box. */
-export function ObliqueCamera({ mapping }: { mapping: GardenStageMapping }) {
+export const ObliqueCamera = memo(function ObliqueCamera({ mapping }: { mapping: GardenStageMapping }) {
     const set = useThree(state => state.set);
     const width = useThree(state => state.size.width);
     const height = useThree(state => state.size.height);
@@ -39,4 +39,4 @@ export function ObliqueCamera({ mapping }: { mapping: GardenStageMapping }) {
     }, [camera, mapping.centre.x, mapping.centre.y, mapping.unitPx, width, height]);
 
     return null;
-}
+});

@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { ExtrudeGeometry, Shape, type Texture } from 'three';
 import { annularSectorOutline, GARDEN_RING, GARDEN_SECTOR_COUNT, GARDEN_SECTOR_SPAN, sectorHalfWidth } from '@/lib/synplant/botanical/sectorGeometry';
-import { GARDEN_NOTE_RING } from '@/store/useGardenStore';
+import { GARDEN_NOTE_RING, useGardenStore } from '@/store/useGardenStore';
 import { createSectorMaterials } from '../materials/instrumentMaterials';
 
 const BEVEL = 0.5;
@@ -14,12 +14,16 @@ const DEPTH = 2.2;
  * C sits at 12 o'clock and the notes run clockwise. The outline is inset by the bevel, so the
  * finished faces span exactly r 68–96 with the SVG ring's 0.9° seams.
  */
-export function ChromaticRing({ spun, selected, hovered = null, pressed = null }: {
+export const ChromaticRing = memo(function ChromaticRing({ spun, selected, hovered, pressed }: {
     spun: Texture;
     selected: number;
     hovered?: number | null;
     pressed?: number | null;
 }) {
+    const storeHover = useGardenStore(state => state.visual.hoverSector);
+    const storePressed = useGardenStore(state => state.visual.pressedSector);
+    const activeHover = hovered !== undefined ? hovered : storeHover;
+    const activePressed = pressed !== undefined ? pressed : storePressed;
     const geometry = useMemo(() => {
         const inner = GARDEN_RING.sectorInner + BEVEL;
         const outer = GARDEN_RING.sectorOuter - BEVEL;
@@ -44,8 +48,8 @@ export function ChromaticRing({ spun, selected, hovered = null, pressed = null }
     return (
         <group name="Chromatic_Ring">
             {Array.from({ length: GARDEN_SECTOR_COUNT }, (_, i) => {
-                const material = i === selected ? materials.selected : i === hovered ? materials.hover : materials.idle;
-                const travel = i === pressed ? -1 : 0;
+                const material = i === selected ? materials.selected : i === activeHover ? materials.hover : materials.idle;
+                const travel = i === activePressed ? -1 : 0;
                 return (
                     <mesh
                         key={GARDEN_NOTE_RING[i]}
@@ -60,4 +64,4 @@ export function ChromaticRing({ spun, selected, hovered = null, pressed = null }
             })}
         </group>
     );
-}
+});

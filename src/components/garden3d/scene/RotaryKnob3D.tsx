@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { BoxGeometry, CircleGeometry, Color, CylinderGeometry, LatheGeometry, MeshBasicMaterial, MeshStandardMaterial, RingGeometry, Vector2, type Texture } from 'three';
 import { createBrassMaterial, createKnurlMaterial } from '../materials/instrumentMaterials';
 import { createBrushedCapTexture, createRadialTexture } from '../materials/proceduralTextures';
@@ -86,7 +86,7 @@ export function useKnobParts(spun: Texture, knurlNormal: Texture): KnobParts {
  * CNC brass knob with a knurled skirt and a green value arc. The pivot is its local origin on the
  * knob axis, and `value01` maps to −125°…+125° (anymachine 0..1). Interaction lives in the DOM.
  */
-export function RotaryKnob3D({ parts, x, y, value01, name, scale = 1 }: { parts: KnobParts; x: number; y: number; value01: number; name: string; scale?: number }) {
+export const RotaryKnob3D = memo(function RotaryKnob3D({ parts, x, y, value01, name, scale = 1 }: { parts: KnobParts; x: number; y: number; value01: number; name: string; scale?: number }) {
     const hardware = useGardenHardware();
     const v = Math.max(0, Math.min(1, value01));
     const angle = knobAngle(v);
@@ -109,4 +109,4 @@ export function RotaryKnob3D({ parts, x, y, value01, name, scale = 1 }: { parts:
             </group>
         </group>
     );
-}
+});

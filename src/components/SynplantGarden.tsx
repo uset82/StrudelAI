@@ -167,10 +167,13 @@ interface FeatureMeter {
 
 interface ActiveDragState {
     branch: number;
+    startRadius: number;
     lastRawRadius: number;
     effectiveRadius: number;
     pointer: GardenPointerType;
 }
+
+const EMPTY_PATCH_CONTROLS: GardenPatchControls = {};
 
 const slotToGrowId = (slot: GardenSlot): GrowSlotId => (slot === 'Original' ? 'original' : slot);
 const growIdToSlot = (id: GrowSlotId): GardenSlot => (id === 'original' ? 'Original' : id);
@@ -786,7 +789,11 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         showStatus(`${NOTE_RING[safeIdx]} branch selected (${branchNoteName(safeIdx, activeTrackRef.current)})`);
     }, [showStatus]);
 
-    const applyBranchRadiusState = useCallback((idx: number, radius: number): TrackGenome => {
+    const applyBranchRadiusState = useCallback((
+        idx: number,
+        radius: number,
+        options?: { deferHeavy?: boolean; baselineRadius?: number },
+    ): TrackGenome => {
         const safeIdx = ((idx % 12) + 12) % 12;
         const g = Math.round(clamp(radius, 0, 1) * 1000) / 1000;
         const snap = liveSnapshotRef.current;
@@ -795,36 +802,52 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         const evolved = evolveBranchGenome(slotSeed, safeIdx, g);
 
         const nextRadii = (snap.slotRadii[slot] ?? bulbGrowthRef.current).slice();
+        const baseline = options?.baselineRadius ?? snap.slotRadii.Original[safeIdx];
         nextRadii[safeIdx] = g;
         const updatedSlotRadii = { ...snap.slotRadii, [slot]: nextRadii };
 
-        let nextCandidates = snap.candidates;
-        if (nextCandidates && slot !== 'Original') {
-            nextCandidates = {
-                ...nextCandidates,
-                [slot]: toStudioGardenCandidate(
-                    { slot, candidateId: nextCandidates[slot].id, label: slot, character: '', seedGenome: slotSeed, radii: nextRadii },
-                    safeIdx,
-                ),
-            };
-            setCandidatesState(nextCandidates);
-        }
+        if (options?.deferHeavy) {
+            // Hot path during pointermove: update only the live growth uniform + active branch genome
+            // and keep `liveSnapshotRef.current` stable until release so waveform synthesis,
+            // localStorage serialization, and global store publishes do not block drag frames.
+            snap.selectedBranch = safeIdx;
+            snap.slotRadii = updatedSlotRadii;
+        } else {
+            let nextCandidates = snap.candidates;
+            if (nextCandidates && slot !== 'Original') {
+                nextCandidates = {
+                    ...nextCandidates,
+                    [slot]: toStudioGardenCandidate(
+                        { slot, candidateId: nextCandidates[slot].id, label: slot, character: '', seedGenome: slotSeed, radii: nextRadii },
+                        safeIdx,
+                    ),
+                };
+                setCandidatesState(nextCandidates);
+            }
 
-        liveSnapshotRef.current = {
-            ...snap,
-            selectedBranch: safeIdx,
-            plantRevision: snap.plantRevision + (slot === 'Original' && g !== snap.slotRadii.Original[safeIdx] ? 1 : 0),
-            slotRadii: updatedSlotRadii,
-            candidates: nextCandidates,
-        };
+            liveSnapshotRef.current = {
+                ...snap,
+                selectedBranch: safeIdx,
+                plantRevision: snap.plantRevision + (slot === 'Original' && g !== baseline ? 1 : 0),
+                slotRadii: updatedSlotRadii,
+                candidates: nextCandidates,
+            };
+        }
 
         setSelectedBranch(safeIdx);
         bulbGrowthRef.current = nextRadii;
         setBulbGrowth(nextRadii);
-        setBulbBranches(makeBulbBranches(slotSeed, nextRadii));
+        setBulbBranches(prev => {
+            if (prev.length === 12) {
+                const next = prev.slice();
+                next[safeIdx] = evolved;
+                return next;
+            }
+            return makeBulbBranches(slotSeed, nextRadii);
+        });
 
         if (engineRef.current?.getStatus().phrasePlaying) {
-            engineRef.current.setPatchControls(slotSeed.controls ?? {}, safeIdx, g);
+            engineRef.current.setPatchControls(slotSeed.controls ?? EMPTY_PATCH_CONTROLS, safeIdx, g);
             engineRef.current.switchPhraseSlot(slotToGrowId(slot), evolved);
         }
         return evolved;
@@ -972,11 +995,12 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             const effective = isFine ? currentStored : gesture.radius;
             dragRef.current = {
                 branch: safeBranch,
+                startRadius: currentStored,
                 lastRawRadius: gesture.radius,
                 effectiveRadius: effective,
                 pointer: gesture.pointer,
             };
-            const evolved = applyBranchRadiusState(safeBranch, effective);
+            const evolved = applyBranchRadiusState(safeBranch, effective, { deferHeavy: true });
             const options = { branch: safeBranch, radius: effective, noteName, slot: activeGrowSlot };
             if (transfer) engine.updateHold(evolved, options);
             else void engine.startHold(evolved, options);
@@ -990,6 +1014,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         if (!active || active.branch !== safeBranch || active.pointer !== gesture.pointer) return;
         if (gesture.type === 'cancel') {
             dragRef.current = null;
+            applyBranchRadiusState(safeBranch, active.effectiveRadius, { deferHeavy: false, baselineRadius: active.startRadius });
             engine.stopHold(true);
             showStatus(`${NOTE_RING[safeBranch]} audition canceled`);
             return;
@@ -998,15 +1023,13 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             previousRaw: active.lastRawRadius, previousEffective: active.effectiveRadius,
             nextRaw: gesture.radius, fine: isFine,
         });
-        const evolved = applyBranchRadiusState(safeBranch, radius);
         if (gesture.type === 'move') {
+            const evolved = applyBranchRadiusState(safeBranch, radius, { deferHeavy: true });
             dragRef.current = { ...active, lastRawRadius: gesture.radius, effectiveRadius: radius };
             engine.updateHold(evolved, { branch: safeBranch, radius, noteName, slot: activeGrowSlot });
-            if (engine.getStatus().listening) {
-                showStatus(`Auditioning ${NOTE_RING[safeBranch]} (${noteName}) · growth ${radius.toFixed(2)}${isFine ? ' · fine' : ''}`);
-            }
         } else if (gesture.type === 'end') {
             dragRef.current = null;
+            applyBranchRadiusState(safeBranch, radius, { deferHeavy: false, baselineRadius: active.startRadius });
             engine.stopHold(false);
             if (active.pointer === 'touch' && engine.getStatus().audioState === 'idle') {
                 // Touchend may confer activation. The released hold must never start afterwards.
@@ -1499,8 +1522,9 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const gardenPlantSeed = selectedSlot === 'Original'
         ? `${activeTrack}:${activeSlotSeed.seedKey ?? activeSlotSeed.id}`
         : candidatesState?.[selectedSlot]?.id ?? activeSlotSeed.id;
+    const activeSlotControls = activeSlotSeed.controls ?? EMPTY_PATCH_CONTROLS;
     // Botanical DNA: the active slot's genome and tone controls shape the leaves, roots, moss and tendrils.
-    const plantTraits = useMemo(() => botanicalTraits(activeSlotSeed, activeSlotSeed.controls ?? {}), [activeSlotSeed]);
+    const plantTraits = useMemo(() => botanicalTraits(activeSlotSeed, activeSlotControls), [activeSlotSeed, activeSlotControls]);
     const selectedGenome = bulbBranches[selectedBranch] ?? activeSlotSeed;
     const selectedSummary = useMemo(() => summarizeGenome(selectedGenome), [selectedGenome]);
     const phraseCutoff = resolvedPhraseSource.phrase?.events.find(event =>
@@ -1723,7 +1747,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                             seedKey={gardenPlantSeed}
                                             radii={bulbGrowth}
                                             selectedSector={selectedBranch}
-                                            controls={activeSlotSeed.controls ?? {}}
+                                            controls={activeSlotControls}
                                             traits={plantTraits}
                                             onVisualChange={setInstrumentVisual}
                                         />

@@ -319,7 +319,7 @@ export class GardenAuditionEngine {
         const ctx = this.ctx;
         if (!ctx) return;
         const now = ctx.currentTime;
-        const tau = immediate ? 0.005 : 0.022;
+        const tau = immediate ? 0.004 : 0.008;
         const timbre = resolveTimbreGenes(genome);
         const baseHz = noteNameToHz(noteName);
         graph.baseHz = baseHz;
@@ -350,7 +350,7 @@ export class GardenAuditionEngine {
         const formantGainDb = genome.trackId === 'voice' || genome.trackId === 'fx' ? 8.5 : 2.5 + genome.spice * 3.5;
 
         const targetLevel = computeMatchedAuditionGain(genome);
-        const wetLevel = clamp((genome.delay * 0.28 + genome.room * 0.16), 0.02, 0.32);
+        const wetLevel = clamp((genome.delay * 0.16 + genome.room * 0.10), 0, 0.22);
 
         if (immediate) {
             graph.carrier.frequency.setValueAtTime(baseHz, now);
@@ -366,7 +366,7 @@ export class GardenAuditionEngine {
             graph.formant.gain.setValueAtTime(formantGainDb, now);
             graph.wetGain.gain.setValueAtTime(wetLevel, now);
             graph.voiceEnv.gain.setValueAtTime(0.0001, now);
-            graph.voiceEnv.gain.linearRampToValueAtTime(targetLevel, now + Math.min(0.035, Math.max(0.008, timbre.attack)));
+            graph.voiceEnv.gain.linearRampToValueAtTime(targetLevel, now + Math.min(0.012, Math.max(0.005, timbre.attack)));
         } else {
             graph.carrier.frequency.setTargetAtTime(baseHz, now, tau);
             graph.subOsc.frequency.setTargetAtTime(subFreq, now, tau);
@@ -412,9 +412,9 @@ export class GardenAuditionEngine {
         formant.type = 'peaking';
         formant.Q.value = 3.2;
 
-        delayNode.delayTime.value = 0.085;
-        delayFeedback.gain.value = 0.24;
-        dryGain.gain.value = 0.88;
+        delayNode.delayTime.value = 0.055;
+        delayFeedback.gain.value = 0.16;
+        dryGain.gain.value = 0.94;
 
         // Signal chain: (carrier + sub + noise) -> filter -> formant -> (dry + delay wet) -> voiceEnv -> masterGain
         // Note: placing voiceEnv AFTER delay ensures releasing/canceling produces clean digital silence immediately.
@@ -599,10 +599,22 @@ export class GardenAuditionEngine {
         if (!this.holdGraph || !this.holdIntent) return;
         this.selectPatch(genome, options.slot, options.branch, options.radius);
         this.applyGenomeToHold(this.holdGraph, genome, noteName, false);
+        const nextSlot = options.slot ?? this.status.soundingSlot;
+        const nextLabel = `Branch ${options.branch + 1} (${noteName})`;
+        if (
+            this.status.listening
+            && this.status.soundingSlot === nextSlot
+            && this.status.activeBranch === options.branch
+            && this.status.activeNote === noteName
+            && this.status.sourceLabel === nextLabel
+        ) {
+            this.status = { ...this.status, activeRadius: options.radius };
+            return;
+        }
         this.emit({
             listening: true,
-            soundingSlot: options.slot ?? this.status.soundingSlot,
-            sourceLabel: `Branch ${options.branch + 1} (${noteName})`,
+            soundingSlot: nextSlot,
+            sourceLabel: nextLabel,
             activeBranch: options.branch,
             activeRadius: options.radius,
             activeNote: noteName,
@@ -650,15 +662,19 @@ export class GardenAuditionEngine {
         this.stopOneShot();
         const token = ++this.sessionToken;
 
-        const unlockResult = await this.unlock();
-        if (!unlockResult.ok || !this.ctx || !this.patchBus) return unlockResult;
-        if (token !== this.sessionToken) return { ok: true };
+        // Fast synchronous path when audio is already running so ring/keyboard notes fire with ~0ms latency.
+        if (!this.ctx || this.ctx.state !== 'running' || !this.patchBus) {
+            const unlockResult = await this.unlock();
+            if (!unlockResult.ok || !this.ctx || !this.patchBus) return unlockResult;
+            if (token !== this.sessionToken) return { ok: true };
+        }
 
         const ctx = this.ctx;
         this.selectPatch(genome, options.slot, options.branch, options.growth, true);
+        const coldNoise = !this.noiseBuffer;
         const noiseBuffer = this.ensureNoiseBuffer(ctx);
-        // Schedule after preparing the cold noise buffer and leave time to connect the voice.
-        const now = ctx.currentTime + 0.04;
+        // Tight lookahead when warm (4ms) so note taps feel immediate; slightly wider only on first cold noise alloc.
+        const now = ctx.currentTime + (coldNoise ? 0.015 : 0.004);
         const timbre = resolveTimbreGenes(genome);
         const noteName = options.noteName ?? defaultTestNoteForTrack(genome.trackId);
         const baseHz = noteNameToHz(noteName);

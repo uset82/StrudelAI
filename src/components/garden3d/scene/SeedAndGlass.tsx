@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { AdditiveBlending, CircleGeometry, Color, MeshBasicMaterial, MeshPhysicalMaterial, PlaneGeometry, ShaderMaterial, SphereGeometry } from 'three';
 import { GARDEN_RING } from '@/lib/synplant/botanical/sectorGeometry';
 import { seededRandom } from '@/lib/synplant/botanical/leafLayout';
@@ -12,7 +12,7 @@ import { createRadialTexture } from '../materials/proceduralTextures';
  * axis, a drawn-out tip at the top and a flattened root plate at the bottom. Golden bronze with
  * clearcoat and sheen, and a warm halo behind it. The displacement is deterministic per seed.
  */
-export function SeedPod({ seedKey, pulse = 0, specimen }: { seedKey: string; pulse?: number; specimen: GardenSpecimen | null }) {
+export const SeedPod = memo(function SeedPod({ seedKey, pulse = 0, specimen }: { seedKey: string; pulse?: number; specimen: GardenSpecimen | null }) {
     const parts = useMemo(() => {
         const geometry = new SphereGeometry(9.4, 52, 28);
         const position = geometry.getAttribute('position');
@@ -71,7 +71,7 @@ export function SeedPod({ seedKey, pulse = 0, specimen }: { seedKey: string; pul
             <mesh geometry={specimen?.seed ?? parts.geometry} material={specimen ? parts.coat : parts.material} rotation-y={parts.phase} scale={scale} />
         </group>
     );
-}
+});
 
 const GLASS_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -106,11 +106,11 @@ void main() {
 }`;
 
 /** Restrained curved glass: no transmission pass, and the mesh ignores raycasts. */
-export function GlassChamber() {
+export const GlassChamber = memo(function GlassChamber() {
     const parts = useMemo(() => ({
         geometry: new CircleGeometry(GARDEN_RING.chamber, 128),
         material: new ShaderMaterial({ vertexShader: GLASS_VERTEX, fragmentShader: GLASS_FRAGMENT, transparent: true, depthWrite: false }),
     }), []);
     useEffect(() => () => { parts.geometry.dispose(); parts.material.dispose(); }, [parts]);
     return <mesh name="Chamber_Glass" geometry={parts.geometry} material={parts.material} position-z={1.4} renderOrder={5} raycast={() => null} />;
-}
+});

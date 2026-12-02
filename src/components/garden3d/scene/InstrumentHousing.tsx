@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { AdditiveBlending, BackSide, CircleGeometry, CylinderGeometry, LatheGeometry, MeshBasicMaterial, RingGeometry, Vector2, type Texture } from 'three';
 import { GARDEN_RING } from '@/lib/synplant/botanical/sectorGeometry';
 import { createAnodizedMaterial, createBrassMaterial } from '../materials/instrumentMaterials';
@@ -28,7 +28,7 @@ function bezelMaterial(spun: Texture, color: string, roughness: number) {
  * Back plate, brass bezel, sector groove band, inner brass ring, and the recessed chamber
  * (wall, glowing floor, depth vignette). Dimensions come from GARDEN_RING / parts.json.
  */
-export function InstrumentHousing({ spun }: { spun: Texture }) {
+export const InstrumentHousing = memo(function InstrumentHousing({ spun }: { spun: Texture }) {
     const hardware = useGardenHardware();
     const parts = useMemo(() => {
         const { rim, innerRing, chamber } = GARDEN_RING;
@@ -86,4 +86,4 @@ export function InstrumentHousing({ spun }: { spun: Texture }) {
             <mesh name="Chamber_Vignette" geometry={parts.floor} material={parts.vignetteMaterial} position-z={-0.4} renderOrder={2} />
         </group>
     );
-}
+});

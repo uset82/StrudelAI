@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import type { BotanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
 import { GARDEN_DEPTH_SHEAR } from '@/lib/synplant/botanical/sectorGeometry';
@@ -155,13 +155,13 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
     useLayoutEffect(() => { onVisualChange(visualMode); }, [visualMode, onVisualChange]);
     useEffect(() => () => onVisualChange(probeWebGLSupport() ? 'booting' : 'svg'), [onVisualChange]);
 
-    const knobs = layout?.knobs.map(knob => ({
+    const knobs = useMemo(() => layout?.knobs.map(knob => ({
         id: knob.id,
         x: knob.x,
         y: knob.y,
         scale: knob.scale,
         value01: toneValue01(knob.id as keyof GardenPatchControls, controls[knob.id as keyof GardenPatchControls]),
-    })) ?? [];
+    })) ?? [], [layout, controls]);
 
     return (
         <div ref={hostRef} className={styles.stage} data-garden-3d-stage={live ? 'r3f' : 'waiting'} aria-hidden="true">

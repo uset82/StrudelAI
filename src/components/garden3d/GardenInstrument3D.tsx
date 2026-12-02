@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { PerformanceMonitor } from '@react-three/drei';
 import { ACESFilmicToneMapping, SRGBColorSpace } from 'three';
@@ -71,7 +71,7 @@ function detectWebGL(): boolean {
 }
 
 /** Readiness, renderer.info and context-loss reporting (QA hook `window.__garden3d` plus the onReady/onLost callbacks). */
-function SceneProbe({ onReady, onLost, specimen, quality }: {
+const SceneProbe = memo(function SceneProbe({ onReady, onLost, specimen, quality }: {
     specimen: boolean;
     quality: 'high' | 'low';
     onReady?: () => void;
@@ -110,7 +110,7 @@ function SceneProbe({ onReady, onLost, specimen, quality }: {
     }, [gl, onLost]);
 
     return null;
-}
+});
 
 function InstrumentScene(props: GardenInstrument3DProps & { quality: 'high' | 'low' }) {
     const textures = useMemo(() => ({
@@ -121,8 +121,6 @@ function InstrumentScene(props: GardenInstrument3DProps & { quality: 'high' | 'l
     useEffect(() => () => disposeTextures([textures.spun, textures.knurl, textures.leaf]), [textures]);
     const specimen = useGardenSpecimen();
     const knobParts = useKnobParts(textures.spun, textures.knurl);
-    const hoverSector = useGardenStore(state => state.visual.hoverSector);
-    const pressedSector = useGardenStore(state => state.visual.pressedSector);
 
     return (
         <>
@@ -132,8 +130,8 @@ function InstrumentScene(props: GardenInstrument3DProps & { quality: 'high' | 'l
             <ChromaticRing
                 spun={textures.spun}
                 selected={props.selectedSector}
-                hovered={props.hoveredSector !== undefined ? props.hoveredSector : hoverSector}
-                pressed={props.pressedSector !== undefined ? props.pressedSector : pressedSector}
+                hovered={props.hoveredSector}
+                pressed={props.pressedSector}
             />
             <BotanicalPlant seedKey={props.seedKey} radii={props.radii} leafTexture={textures.leaf} specimen={specimen} traits={props.traits} />
             <SeedPod specimen={specimen} seedKey={props.seedKey} pulse={props.seedPulse ?? 0} />
@@ -170,7 +168,7 @@ export default function GardenInstrument3D(props: GardenInstrument3DProps) {
         <div className={props.className} data-garden-3d="r3f" aria-hidden="true">
             <Canvas
                 frameloop="demand"
-                dpr={quality === 'low' ? 1 : [1.25, 1.75]}
+                dpr={quality === 'low' ? 1 : [1, 1.5]}
                 gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
                 onCreated={({ gl }) => {
                     gl.toneMapping = ACESFilmicToneMapping;

@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Sprout } from 'lucide-react';
-import { getGardenPlantSkeleton, hitGardenPlantBranch, nearestGardenTwig } from '@/lib/synplant/plantGeometry';
+import { GARDEN_SEED_SIZE, getGardenPlantSkeleton, hitGardenPlantBranch, nearestGardenTwig } from '@/lib/synplant/plantGeometry';
 import { GardenPlantScene } from './GardenPlantScene';
 import {
     GARDEN_BRANCH_LABELS, GARDEN_CENTER, GARDEN_PLANT_LIMIT, GARDEN_RING_HIT_INNER_RATIO,
-    GARDEN_RING_HIT_RATIO, GARDEN_TRAVEL_RATIO, GARDEN_VIEW, branchAngle, clamp01, growthPercent,
+    GARDEN_RING_HIT_RATIO, GARDEN_TRAVEL_RATIO, GARDEN_VIEW, branchAngle, branchFromPoint, clamp01, growthPercent,
     sectorLabelPosition, sectorPath, type GardenGesture, type GardenPointerType,
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
@@ -144,12 +144,19 @@ export function GardenRadialControl({
     const hitBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         const svg = event.currentTarget.ownerSVGElement!;
         const { x, y, scale } = pointInBulb(svg, event);
-        return hitGardenPlantBranch(skeleton, lengths, x, y, (event.pointerType === 'touch' ? 10 : 5) * scale);
+        const distance = Math.hypot(x, y);
+        if (distance <= GARDEN_SEED_SIZE || distance >= GARDEN_PLANT_LIMIT + 3) return null;
+        const direct = hitGardenPlantBranch(skeleton, lengths, x, y, (event.pointerType === 'touch' ? 12 : 8) * scale);
+        if (direct !== null) return direct;
+        const nearby = nearestGardenTwig(skeleton, lengths, x, y, 14 * scale);
+        if (nearby !== null) return nearby.branch;
+        // Clicking open glass or a leaf/short sprout grows the sector directly under the pointer.
+        return branchFromPoint(x, y, count);
     };
     const senseBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || wheelSounding.current || event.buttons || event.pointerType === 'touch' || !event.isPrimary) return;
         const { x, y, scale } = pointInBulb(event.currentTarget.ownerSVGElement!, event);
-        const hit = nearestGardenTwig(skeleton, lengths, x, y, 24 * scale, hover.current, 34 * scale);
+        const hit = nearestGardenTwig(skeleton, lengths, x, y, 14 * scale, hover.current, 18 * scale);
         // A fine arc connects the closest twig to the pointer across empty glass.
         // Arc endpoints follow pointer motion without repainting the whole instrument.
         if (currentArc.current) {
@@ -208,7 +215,7 @@ export function GardenRadialControl({
             if ((pointer !== 'touch' && !(e.buttons & 1)) || !svg.getClientRects().length) { cancel(); return; }
             const dx = e.clientX - start.x;
             const dy = e.clientY - start.y;
-            if (!moved && Math.hypot(dx, dy) < (pointer === 'touch' ? 8 : 4)) return;
+            if (!moved && Math.hypot(dx, dy) < (pointer === 'touch' ? 6 : 2)) return;
             moved = true;
             const projected = (dx * Math.cos(angle) + dy * Math.sin(angle)) * scale;
             const next = Math.round(clamp01(startGrowth + projected / (GARDEN_TRAVEL_RATIO * GARDEN_VIEW)) * 1000) / 1000;
