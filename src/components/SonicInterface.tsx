@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useSonicSocket, type HomeMusicResult } from '@/hooks/useSonicSocket';
 import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
+import { HomeWorkstationChrome } from './HomeWorkstationChrome';
+import { useWorkstationAudioController } from './turntable3d/useWorkstationAudioController';
+import { useWorkstationStore } from '@/store/useWorkstationStore';
+
+const WorkstationCanvas3D = dynamic(
+    () => import('./turntable3d/WorkstationCanvas3D').then(mod => mod.WorkstationCanvas3D),
+    { ssr: false },
+);
 import { editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
@@ -148,58 +157,28 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, .
     onOpenStudio: () => void;
     unlock: () => Promise<boolean>;
 } & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSubmitRequest' | 'onSeeCode' | 'onRetry' | 'error' | 'busy'>) {
-    const [audition, setAudition] = useState<HomeTake | null>(null);
     const [audioError, setAudioError] = useState('');
-    const generation = useRef(0);
-    const hasLayer = useRef(false);
-    const release = useCallback(() => {
-        generation.current++;
-        if (hasLayer.current) {
-            hasLayer.current = false;
-            void updateAudioLayer('presentation', 'silence').catch(() => {});
-        }
-    }, []);
-    useEffect(() => release, [result, release]);
-    const play = async () => {
-        if (!result) return;
-        const id = ++generation.current;
-        setAudition(result);
-        setAudioError('');
-        try {
-            if (!await unlock()) throw new Error('Check your audio output and press Play again.');
-            if (id !== generation.current) return;
-            await result.prepareAudio?.();
-            if (id !== generation.current) return;
-            setTempoBpm(result.bpm);
-            hasLayer.current = true;
-            await updateAudioLayer('presentation', result.source);
-        } catch (problem) {
-            if (id !== generation.current) return;
-            release();
-            setAudition(null);
-            setAudioError(problem instanceof Error ? problem.message : 'Check your audio output and press Play again.');
-        }
-    };
+    const isWorkstationPlaying = useWorkstationStore(state => state.isPlaying);
+    const { play, stop } = useWorkstationAudioController({
+        result,
+        unlock,
+        onAudioError: setAudioError,
+    });
     return <main className="wb-home" data-testid="studio-presentation">
         <link rel="icon" href={GROOVE_ICON}/>
-        <div className="wb-home-session">
-            <nav aria-label="Studio navigation">
-                {results.length > 1 && <label>Take <select value={result ? results.indexOf(result) : 0} onChange={e => {
-                    setAudioError(''); setAudition(null); onSelect(Number(e.target.value));
-                }}>{results.map((take, i) => <option key={take.id} value={i}>{i + 1}. {take.prompt}</option>)}</select></label>}
-                <button type="button" onClick={onOpenStudio}>Open Studio <span aria-hidden="true">↗</span></button>
-            </nav>
-            {audioError && <p role="alert">{audioError}</p>}
-            <HomeRequestPanel {...panel} result={result && {
+        <HomeWorkstationChrome
+            onOpenStudio={onOpenStudio}
+            onOpenView={view => { window.location.hash = `studio=${view}`; }}
+            deck={<WorkstationCanvas3D/>}
+            composer={<HomeRequestPanel {...panel} result={result && {
                 id: result.id, label: result.label, source: result.source, bpm: result.bpm, notice: result.notice,
-            }} playing={!!result && audition === result}
-                onPlay={() => void play()} onStop={() => { release(); setAudition(null); }}/>
-        </div>
-        <div className="wb-home-art" aria-hidden="true">
-            <div className="wb-record-sleeve"><div className="wb-record" data-playing={!!result && audition === result}>
-                <div className="wb-record-label"><GrooveMark size={76}/><i/></div>
-            </div></div>
-        </div>
+            }} playing={isWorkstationPlaying}
+                onPlay={() => void play()} onStop={() => stop()}/>}>
+            {results.length > 1 && <label className="wb-home-takes">Take <select value={result ? results.indexOf(result) : 0} onChange={e => {
+                setAudioError(''); stop(); onSelect(Number(e.target.value));
+            }}>{results.map((take, i) => <option key={take.id} value={i}>{i + 1}. {take.prompt}</option>)}</select></label>}
+            {audioError && <p role="alert" className="wb-home-alert">{audioError}</p>}
+        </HomeWorkstationChrome>
     </main>;
 }
 

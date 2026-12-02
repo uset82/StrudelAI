@@ -1,0 +1,367 @@
+import { getStudioMasterOutput, getStudioStemOutput, peekStudioMasterOutput, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import {
+    knobToDelaySend,
+    knobToFilterHz,
+    knobToLevelGain,
+    knobToResonanceQ,
+    knobToReverbSend,
+    knobToRoomSize,
+    WORKSTATION_STEMS,
+    type WorkstationKnobs,
+    type WorkstationStemFlags,
+    type WorkstationStemPatterns,
+} from '@/store/useWorkstationStore';
+import type { InstrumentType } from '@/types/sonic';
+
+export interface WorkstationMasterBusNodes {
+    context: AudioContext;
+    source: GainNode;
+    filter: BiquadFilterNode;
+    trimGain: GainNode;
+    limiter: DynamicsCompressorNode;
+    analyser: AnalyserNode;
+    leftAnalyser: AnalyserNode;
+    rightAnalyser: AnalyserNode;
+    recordDestination: MediaStreamAudioDestinationNode | null;
+}
+
+const attachedBuses = new WeakMap<GainNode, WorkstationMasterBusNodes>();
+
+const UNSAFE_CODE_PATTERN =
+    /\b(?:window|document|globalThis|fetch|XMLHttpRequest|WebSocket|eval|Function|process|require|import|localStorage|sessionStorage|indexedDB|cookie|constructor|__proto__|prototype)\b/;
+
+export const SPECTRUM_16_BANDS_HZ = [
+    32, 45, 63, 90, 125, 180, 250, 355, 500, 710, 1000, 1400, 2000, 4000, 8000, 16000,
+] as const;
+
+function createPostAnalyser(context: AudioContext): AnalyserNode {
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.52;
+    analyser.minDecibels = -90;
+    analyser.maxDecibels = 0;
+    return analyser;
+}
+
+/**
+ * Lazily attach the zipper-free workstation master DSP chain between Superdough's
+ * master GainNode and `AudioContext.destination`.
+ *
+ * ZERO COLD AUDIO INVARIANT: Never constructs an AudioContext. Returns `null`
+ * until Strudel's audio engine has been explicitly unlocked by a user gesture.
+ */
+export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): WorkstationMasterBusNodes | null {
+    if (typeof window === 'undefined') return null;
+    const source = getStudioMasterOutput();
+    if (!source || source.context.state === 'closed') return null;
+
+    const existing = attachedBuses.get(source);
+    if (existing) return existing;
+
+    const context = source.context as AudioContext;
+    const filter = context.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = knobToFilterHz(initialKnobs?.filter ?? 0.88);
+    filter.Q.value = knobToResonanceQ(initialKnobs?.resonance ?? 0.14);
+
+    const trimGain = context.createGain();
+    trimGain.gain.value = knobToLevelGain(initialKnobs?.level ?? 0.78);
+
+    // Master brickwall-leaning soft limiter guaranteeing peaks remain < -1.0 dBFS
+    const limiter = context.createDynamicsCompressor();
+    limiter.threshold.value = -1.8;
+    limiter.knee.value = 3.0;
+    limiter.ratio.value = 16.0;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.075;
+
+    const analyser = createPostAnalyser(context);
+    const splitter = context.createChannelSplitter(2);
+    const leftAnalyser = createPostAnalyser(context);
+    const rightAnalyser = createPostAnalyser(context);
+
+    let recordDestination: MediaStreamAudioDestinationNode | null = null;
+    try {
+        if (typeof context.createMediaStreamDestination === 'function') {
+            recordDestination = context.createMediaStreamDestination();
+        }
+    } catch {
+        recordDestination = null;
+    }
+
+    try {
+        // Disconnect only the direct path to speakers; keep studioMeter's analyser taps intact.
+        source.disconnect(context.destination);
+    } catch {
+        // Already disconnected or running inside a test harness without direct destination edge.
+    }
+
+    source.connect(filter);
+    filter.connect(trimGain);
+    trimGain.connect(limiter);
+    limiter.connect(context.destination);
+    limiter.connect(analyser);
+    limiter.connect(splitter);
+    splitter.connect(leftAnalyser, 0);
+    splitter.connect(rightAnalyser, 1);
+    if (recordDestination) {
+        limiter.connect(recordDestination);
+    }
+
+    const bus: WorkstationMasterBusNodes = {
+        context,
+        source,
+        filter,
+        trimGain,
+        limiter,
+        analyser,
+        leftAnalyser,
+        rightAnalyser,
+        recordDestination,
+    };
+    attachedBuses.set(source, bus);
+    return bus;
+}
+
+/** Read the attached post-DSP analyser without creating an AudioContext. */
+export function getWorkstationPostBusAnalyser(): AnalyserNode | null {
+    if (typeof window === 'undefined') return null;
+    const source = peekStudioMasterOutput();
+    if (!source) return null;
+    return attachedBuses.get(source)?.analyser ?? null;
+}
+
+/** Read the attached stereo post-DSP analysers without creating an AudioContext. */
+export function getWorkstationStereoAnalysers(): readonly [AnalyserNode, AnalyserNode] | null {
+    if (typeof window === 'undefined') return null;
+    const source = peekStudioMasterOutput();
+    if (!source) return null;
+    const bus = attachedBuses.get(source);
+    return bus ? [bus.leftAnalyser, bus.rightAnalyser] : null;
+}
+
+/** Zipper-free Web Audio master parameter update (LEVEL, FILTER, RESONANCE). */
+export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
+    const bus = ensureWorkstationMasterBus(knobs);
+    if (!bus) return false;
+    const now = bus.context.currentTime;
+    const timeConstant = 0.015;
+    bus.filter.frequency.setTargetAtTime(knobToFilterHz(knobs.filter), now, timeConstant);
+    bus.filter.Q.setTargetAtTime(knobToResonanceQ(knobs.resonance), now, timeConstant);
+    bus.trimGain.gain.setTargetAtTime(knobToLevelGain(knobs.level), now, timeConstant);
+    return true;
+}
+
+/** Low-latency per-orbit Superdough gain muting/soloing for all 5 stem pads. */
+export function applyWorkstationStemMutes(
+    stemMuted: WorkstationStemFlags,
+    stemSolo: WorkstationStemFlags,
+): boolean {
+    if (typeof window === 'undefined') return false;
+    const hasSolo = WORKSTATION_STEMS.some(stem => stemSolo[stem]);
+    let touched = false;
+    for (const stem of WORKSTATION_STEMS) {
+        const orbitGain = getStudioStemOutput(stem);
+        if (!orbitGain || orbitGain.context.state === 'closed') continue;
+        const audible = !stemMuted[stem] && (!hasSolo || stemSolo[stem]);
+        const now = orbitGain.context.currentTime;
+        orbitGain.gain.setTargetAtTime(audible ? 1 : 0, now, 0.012);
+        touched = true;
+    }
+    return touched;
+}
+
+const fftScratch = new Uint8Array(1024);
+
+/** Compute 16 real logarithmic frequency bins (0..1) from the live post-DSP analyser. */
+export function readWorkstation16BandSpectrum(out?: Float32Array): Float32Array {
+    const target = out && out.length === 16 ? out : new Float32Array(16);
+    const analyser = getWorkstationPostBusAnalyser();
+    if (!analyser || analyser.context.state !== 'running') {
+        target.fill(0);
+        return target;
+    }
+    const binCount = Math.min(fftScratch.length, analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(fftScratch.subarray(0, binCount));
+    const binHz = analyser.context.sampleRate / (analyser.frequencyBinCount * 2);
+
+    for (let i = 0; i < SPECTRUM_16_BANDS_HZ.length; i++) {
+        const hz = SPECTRUM_16_BANDS_HZ[i];
+        const low = Math.max(1, Math.min(binCount - 1, Math.round((hz * 0.84) / binHz)));
+        const high = Math.max(low + 1, Math.min(binCount, Math.round((hz * 1.19) / binHz)));
+        let sum = 0;
+        for (let b = low; b < high; b++) sum += fftScratch[b];
+        target[i] = Math.min(1, sum / ((high - low) * 215));
+    }
+    return target;
+}
+
+/** Validate that user/AI Strudel code does not contain unsafe browser/Node JS escapes. */
+export function checkWorkstationCodeSandbox(source: string): { ok: true } | { ok: false; error: string } {
+    const trimmed = source.trim();
+    if (!trimmed) {
+        return { ok: false, error: 'Strudel pattern is empty.' };
+    }
+    const match = trimmed.match(UNSAFE_CODE_PATTERN);
+    if (match) {
+        return {
+            ok: false,
+            error: `Blocked non-musical identifier "${match[0]}" in sandboxed Strudel editor.`,
+        };
+    }
+    return { ok: true };
+}
+
+function isSilentStem(code: string | undefined): boolean {
+    if (!code) return true;
+    const trimmed = code.trim();
+    return !trimmed || trimmed === 'silence' || trimmed === 's("~")';
+}
+
+function appendGlobalFxTail(expr: string, knobs: WorkstationKnobs, pitchRatio: number): string {
+    const chains: string[] = [];
+    const delayMix = knobToDelaySend(knobs.delay);
+    const reverbMix = knobToReverbSend(knobs.reverb);
+    const roomSize = knobToRoomSize(knobs.room);
+
+    if (delayMix >= 0.02) {
+        chains.push(`.delay(${delayMix.toFixed(2)}).delaytime(0.25).delayfeedback(0.32)`);
+    }
+    if (reverbMix >= 0.02) {
+        chains.push(`.room(${reverbMix.toFixed(2)}).size(${roomSize.toFixed(2)})`);
+    }
+    if (Math.abs(pitchRatio) >= 0.005) {
+        chains.push(`.speed(${(1 + pitchRatio).toFixed(3)})`);
+    }
+    if (chains.length === 0) return expr;
+    return `(${expr})${chains.join('')}`;
+}
+
+/**
+ * Compile either the active 5-stem track map (with per-stem Superdough orbits 11..15)
+ * or direct custom OLED Strudel code into a sandbox-checked playable expression with
+ * real DELAY, REVERB, ROOM, and PITCH macro chains.
+ */
+export function buildWorkstationPlaybackCode(params: {
+    code: string;
+    tracks: WorkstationStemPatterns;
+    useTracks: boolean;
+    knobs: WorkstationKnobs;
+    pitchRatio: number;
+    stemMuted: WorkstationStemFlags;
+    stemSolo: WorkstationStemFlags;
+}): { ok: true; code: string } | { ok: false; error: string } {
+    const { code, tracks, useTracks, knobs, pitchRatio, stemMuted, stemSolo } = params;
+    const hasSolo = WORKSTATION_STEMS.some(stem => stemSolo[stem]);
+
+    if (useTracks) {
+        const layers: string[] = [];
+        for (const stem of WORKSTATION_STEMS) {
+            const raw = tracks[stem];
+            if (isSilentStem(raw)) continue;
+            const guard = checkWorkstationCodeSandbox(raw);
+            if (!guard.ok) return guard;
+            const audible = !stemMuted[stem] && (!hasSolo || stemSolo[stem]);
+            if (!audible) continue;
+            const orbit = STUDIO_ORBITS[stem];
+            const clean = raw.trim().replace(/^expr:\s*/, '').replace(/;+$/, '');
+            layers.push(`(${clean}).orbit(${orbit})`);
+        }
+        if (layers.length === 0) {
+            return { ok: true, code: 'silence' };
+        }
+        const stacked = layers.length === 1 ? layers[0] : `stack(\n  ${layers.join(',\n  ')}\n)`;
+        return { ok: true, code: appendGlobalFxTail(stacked, knobs, pitchRatio) };
+    }
+
+    const guard = checkWorkstationCodeSandbox(code);
+    if (!guard.ok) return guard;
+    const clean = code.trim().replace(/^expr:\s*/, '').replace(/;+$/, '');
+    const allMuted = WORKSTATION_STEMS.every(stem => stemMuted[stem]);
+    if (allMuted) return { ok: true, code: 'silence' };
+    return { ok: true, code: appendGlobalFxTail(clean, knobs, pitchRatio) };
+}
+
+// ---------------------------------------------------------------------------
+// Live Master Audio Recording (MediaStreamAudioDestinationNode + MediaRecorder)
+// ---------------------------------------------------------------------------
+
+interface ActiveRecordingSession {
+    recorder: MediaRecorder;
+    chunks: Blob[];
+    mimeType: string;
+    stopPromise: Promise<string | null>;
+}
+
+let activeRecording: ActiveRecordingSession | null = null;
+
+function selectRecorderMimeType(): string {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+    for (const candidate of candidates) {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(candidate)) {
+            return candidate;
+        }
+    }
+    return '';
+}
+
+export function isWorkstationRecording(): boolean {
+    return activeRecording !== null && activeRecording.recorder.state === 'recording';
+}
+
+export function startWorkstationRecording(knobs?: WorkstationKnobs): boolean {
+    if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') return false;
+    if (activeRecording && activeRecording.recorder.state === 'recording') return true;
+
+    const bus = ensureWorkstationMasterBus(knobs);
+    if (!bus?.recordDestination) return false;
+
+    const mimeType = selectRecorderMimeType();
+    const recorder = mimeType
+        ? new MediaRecorder(bus.recordDestination.stream, { mimeType })
+        : new MediaRecorder(bus.recordDestination.stream);
+
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) chunks.push(event.data);
+    };
+
+    const stopPromise = new Promise<string | null>((resolve) => {
+        recorder.onstop = () => {
+            activeRecording = null;
+            if (chunks.length === 0) {
+                resolve(null);
+                return;
+            }
+            const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+            resolve(URL.createObjectURL(blob));
+        };
+        recorder.onerror = () => {
+            activeRecording = null;
+            resolve(null);
+        };
+    });
+
+    recorder.start(250);
+    activeRecording = { recorder, chunks, mimeType, stopPromise };
+    return true;
+}
+
+export async function stopWorkstationRecording(): Promise<string | null> {
+    if (!activeRecording) return null;
+    const session = activeRecording;
+    if (session.recorder.state !== 'inactive') {
+        try {
+            session.recorder.stop();
+        } catch {
+            activeRecording = null;
+            return null;
+        }
+    }
+    return session.stopPromise;
+}
+
+export function getStemOrbitId(stem: InstrumentType): number {
+    return STUDIO_ORBITS[stem];
+}

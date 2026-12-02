@@ -1,0 +1,436 @@
+{
+  "390": {
+    "viewport": [
+      390,
+      844
+    ],
+    "specimen": {
+      "seed": "cand_bass_subsoil_fa3vpp_B",
+      "branch": 0,
+      "renderer": "webgl",
+      "box": {
+        "x": 15,
+        "y": 284,
+        "width": 360,
+        "height": 360,
+        "top": 284,
+        "right": 375,
+        "bottom": 644,
+        "left": 15
+      }
+    },
+    "cold": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 0,
+      "microphone": 0,
+      "starts": 0,
+      "cutoffs": [],
+      "listening": false
+    },
+    "hover": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 0,
+      "microphone": 0,
+      "starts": 0,
+      "cutoffs": [],
+      "listening": false
+    },
+    "before": 25,
+    "extended": 100,
+    "returned": 25,
+    "outward": {
+      "rms": 0.07188272684015362,
+      "centroidHz": 280.57496892377964,
+      "highBandPower": 0.000009985239487995485,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 6,
+      "cutoffs": [
+        2582,
+        7730
+      ],
+      "listening": true
+    },
+    "released": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 6,
+      "cutoffs": [
+        2582,
+        2583
+      ],
+      "listening": false
+    },
+    "targets": [
+      {
+        "note": 0,
+        "x": 195,
+        "y": 322.15999999999997,
+        "diameter": 44
+      },
+      {
+        "note": 1,
+        "x": 265.91999999999996,
+        "y": 341.1629567272152,
+        "diameter": 44
+      },
+      {
+        "note": 2,
+        "x": 317.8370432727848,
+        "y": 393.08,
+        "diameter": 44
+      },
+      {
+        "note": 3,
+        "x": 336.84000000000003,
+        "y": 464,
+        "diameter": 44
+      },
+      {
+        "note": 4,
+        "x": 317.8370432727848,
+        "y": 534.92,
+        "diameter": 44
+      },
+      {
+        "note": 5,
+        "x": 265.91999999999996,
+        "y": 586.8370432727847,
+        "diameter": 44
+      },
+      {
+        "note": 6,
+        "x": 195,
+        "y": 605.84,
+        "diameter": 44
+      },
+      {
+        "note": 7,
+        "x": 124.08000000000003,
+        "y": 586.8370432727847,
+        "diameter": 44
+      },
+      {
+        "note": 8,
+        "x": 72.16295672721523,
+        "y": 534.9200000000001,
+        "diameter": 44
+      },
+      {
+        "note": 9,
+        "x": 53.16,
+        "y": 464,
+        "diameter": 44
+      },
+      {
+        "note": 10,
+        "x": 72.16295672721522,
+        "y": 393.08,
+        "diameter": 44
+      },
+      {
+        "note": 11,
+        "x": 124.07999999999993,
+        "y": 341.16295672721526,
+        "diameter": 44
+      }
+    ]
+  },
+  "1440": {
+    "viewport": [
+      1440,
+      900
+    ],
+    "specimen": {
+      "seed": "cand_bass_subsoil_fa3vpp_B",
+      "branch": 0,
+      "renderer": "webgl",
+      "box": {
+        "x": 329.5,
+        "y": 366.53125,
+        "width": 343,
+        "height": 343,
+        "top": 366.53125,
+        "right": 672.5,
+        "bottom": 709.53125,
+        "left": 329.5
+      }
+    },
+    "cold": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 0,
+      "microphone": 0,
+      "starts": 0,
+      "cutoffs": [],
+      "listening": false
+    },
+    "hover": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 0,
+      "microphone": 0,
+      "starts": 0,
+      "cutoffs": [],
+      "listening": false
+    },
+    "before": 25,
+    "extended": 100,
+    "returned": 25,
+    "outward": {
+      "rms": 0.07168464409441017,
+      "centroidHz": 251.75465278310625,
+      "highBandPower": 0.00000981510359650493,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 3,
+      "cutoffs": [
+        7732
+      ],
+      "listening": true
+    },
+    "released": {
+      "rms": 0,
+      "centroidHz": 0,
+      "highBandPower": 0,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 6,
+      "cutoffs": [
+        2582,
+        2582
+      ],
+      "listening": false
+    },
+    "targets": [
+      {
+        "note": 0,
+        "x": 501,
+        "y": 401.51725,
+        "diameter": 44
+      },
+      {
+        "note": 1,
+        "x": 568.571,
+        "y": 420.99484488176336,
+        "diameter": 44
+      },
+      {
+        "note": 2,
+        "x": 618.0364051182366,
+        "y": 470.46025,
+        "diameter": 44
+      },
+      {
+        "note": 3,
+        "x": 637.514,
+        "y": 538.03125,
+        "diameter": 44
+      },
+      {
+        "note": 4,
+        "x": 618.0364051182366,
+        "y": 605.60225,
+        "diameter": 44
+      },
+      {
+        "note": 5,
+        "x": 568.571,
+        "y": 655.0676551182366,
+        "diameter": 44
+      },
+      {
+        "note": 6,
+        "x": 501,
+        "y": 674.54525,
+        "diameter": 44
+      },
+      {
+        "note": 7,
+        "x": 433.42900000000003,
+        "y": 655.0676551182366,
+        "diameter": 44
+      },
+      {
+        "note": 8,
+        "x": 383.9635948817634,
+        "y": 605.60225,
+        "diameter": 44
+      },
+      {
+        "note": 9,
+        "x": 364.486,
+        "y": 538.03125,
+        "diameter": 44
+      },
+      {
+        "note": 10,
+        "x": 383.96359488176336,
+        "y": 470.46025,
+        "diameter": 44
+      },
+      {
+        "note": 11,
+        "x": 433.429,
+        "y": 420.9948448817634,
+        "diameter": 44
+      }
+    ]
+  },
+  "modWheel": [
+    {
+      "rms": 0.07505579189134927,
+      "centroidHz": 332.19894694322517,
+      "highBandPower": 1.4021812892928123e-7,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 3,
+      "cutoffs": [
+        2582
+      ],
+      "listening": true
+    },
+    {
+      "rms": 0.11681200288639006,
+      "centroidHz": 166.22181704314582,
+      "highBandPower": 0.000004231262236406615,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 3,
+      "cutoffs": [
+        20656
+      ],
+      "listening": true
+    },
+    {
+      "rms": 0.08990728467070845,
+      "centroidHz": 252.62879541022184,
+      "highBandPower": 1.407283139218047e-7,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 3,
+      "cutoffs": [
+        2582
+      ],
+      "listening": true
+    }
+  ],
+  "proximity": {
+    "offStem": {
+      "x": 501,
+      "y": 459.14125
+    },
+    "hold": {
+      "rms": 0.07808283094991733,
+      "centroidHz": 141.08356625680244,
+      "highBandPower": 9.466131696805818e-9,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 6,
+      "cutoffs": [
+        2582,
+        2582
+      ],
+      "listening": true
+    },
+    "registeredBranch": 0,
+    "initialStarts": 3
+  },
+  "physicalWheel1440": {
+    "closed": {
+      "rms": 0.0024297532323664167,
+      "centroidHz": 250.9837404651661,
+      "highBandPower": 3.8404044155550225e-18,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2582,
+        2582
+      ],
+      "listening": true
+    },
+    "open": {
+      "rms": 0.11372077153021085,
+      "centroidHz": 171.331736940877,
+      "highBandPower": 0.000004222520525890382,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2582,
+        20656
+      ],
+      "listening": true
+    },
+    "returned": {
+      "rms": 0.10257106949689608,
+      "centroidHz": 209.5745335622889,
+      "highBandPower": 1.4348202993552255e-7,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2582,
+        2582
+      ],
+      "listening": true
+    }
+  },
+  "physicalWheel390": {
+    "closed": {
+      "rms": 0.009379404674419748,
+      "centroidHz": 102.57924533969971,
+      "highBandPower": 1.3544047874233792e-16,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2583,
+        2582
+      ],
+      "listening": true
+    },
+    "open": {
+      "rms": 0.11355513486424713,
+      "centroidHz": 171.2152155423224,
+      "highBandPower": 0.000004221554740024659,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2583,
+        20656
+      ],
+      "listening": true
+    },
+    "returned": {
+      "rms": 0.10257392680198368,
+      "centroidHz": 209.56601111375147,
+      "highBandPower": 1.4712843915823462e-7,
+      "contexts": 1,
+      "microphone": 0,
+      "starts": 9,
+      "cutoffs": [
+        2582,
+        2583,
+        2582
+      ],
+      "listening": true
+    }
+  }
+}

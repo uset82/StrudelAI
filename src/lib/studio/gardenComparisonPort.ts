@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-    gardenTimbreSchema, gardenVariationRequestSchema,
+    gardenOriginalControlsSchema, gardenTimbreSchema, gardenVariationRequestSchema, type GardenOriginalControlsRequest,
     type GardenApplyResult, type GardenAuditionSource, type GardenCandidate, type GardenComparisonPort,
     type GardenInstrumentPort, type GardenPhrase, type GardenTarget, type GardenVariationReceipt,
 } from './gardenComparison';
@@ -17,6 +17,7 @@ interface Services {
     read(track: GardenTarget['trackId'], source: string, bpm: number): GardenPhrase | null;
     record(track: GardenTarget['trackId'], bpm: number, signal: AbortSignal): Promise<GardenPhrase | null>;
     write(target: GardenTarget, candidate: GardenCandidate): GardenApplyResult;
+    writeOriginal?(request: GardenOriginalControlsRequest): GardenApplyResult;
 }
 
 export function createGardenComparisonPort(services: Services): GardenComparisonPort {
@@ -106,6 +107,19 @@ export function createGardenComparisonPort(services: Services): GardenComparison
                 signal.removeEventListener('abort', stop);
                 if (activeTake === take) activeTake = null;
             }
+        },
+        applyOriginalControls(raw) {
+            const current = inspect();
+            if (!current || !services.writeOriginal) return {status:'unavailable', reason:'Open Grow to apply the Original controls.'};
+            const parsed = gardenOriginalControlsSchema.safeParse(raw);
+            if (!parsed.success) return {status:'review', reason:'Choose valid patch controls.'};
+            const request = parsed.data;
+            if (current.selectedSlot !== 'Original' || !sameTarget(request.target, current.target) || current.roomId !== request.roomId
+                || current.projectRevision !== request.projectRevision || current.plantRevision !== request.plantRevision
+                || current.selectedBranch !== request.controlPoint.branch || current.growth[current.selectedBranch] !== request.controlPoint.growth) {
+                return {status:'stale', reason:'Track or plant changed. Review the Original controls again.'};
+            }
+            return services.writeOriginal(request);
         },
         apply(request) {
             const current = inspect();

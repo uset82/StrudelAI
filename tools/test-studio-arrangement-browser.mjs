@@ -414,7 +414,7 @@ try {
         return {
             drums: [drum.dataset.events, Number(drum.dataset.eventCount)],
             bass: [bass.dataset.events, Number(bass.dataset.eventCount)],
-            drumHits: (drum.querySelector('path').getAttribute('d').match(/v/g) ?? []).length,
+            drumHits: (drum.querySelector('path:not(.playlist-clip-row-guide)').getAttribute('d').match(/v/g) ?? []).length,
             bassNotes: (bass.querySelector('path').getAttribute('d').match(/h/g) ?? []).length,
             geometry: [bass.clientWidth, bass.viewBox.baseVal.width]
         };

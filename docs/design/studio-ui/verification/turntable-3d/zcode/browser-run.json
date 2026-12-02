@@ -1,0 +1,89 @@
+{
+  "url": "http://127.0.0.1:3115/",
+  "testedAt": "2026-12-02T00:22:35.734Z",
+  "viewports": {
+    "1440x900": {
+      "coldHits": [],
+      "send": [
+        163,
+        48
+      ],
+      "open": [
+        126,
+        44
+      ],
+      "request": [
+        597,
+        40
+      ],
+      "hero": [
+        776,
+        46
+      ],
+      "oled": [
+        572,
+        186
+      ],
+      "horizontal": 0,
+      "cards": 5,
+      "file": "home-1440x900.png"
+    },
+    "1280x720": {
+      "coldHits": [],
+      "send": [
+        163,
+        48
+      ],
+      "open": [
+        126,
+        44
+      ],
+      "request": [
+        597,
+        40
+      ],
+      "hero": [
+        776,
+        46
+      ],
+      "oled": [
+        388,
+        126
+      ],
+      "horizontal": 0,
+      "cards": 5,
+      "file": "home-1280x720.png"
+    },
+    "390x844": {
+      "coldHits": [],
+      "send": [
+        358,
+        46
+      ],
+      "open": [
+        126,
+        44
+      ],
+      "request": [
+        168,
+        40
+      ],
+      "hero": [
+        358,
+        70
+      ],
+      "oled": [
+        1348,
+        758
+      ],
+      "horizontal": 0,
+      "cards": 5,
+      "file": "home-390x844.png"
+    }
+  },
+  "spaceContained": true,
+  "editorTyping": {
+    "before": 137,
+    "after": 144
+  }
+}

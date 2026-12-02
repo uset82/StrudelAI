@@ -132,6 +132,8 @@ export type MusicAgentPipelineResult = GeneratedTrackSet & {
     validation: ValidationReport;
     review: QualityReview;
     traces: MusicAgentTrace[];
+    /** Ready-to-display stack with the brief metadata, when a caller wants one. */
+    displayCode?: string;
     source: 'local_pipeline' | 'openrouter_agent' | 'fallback';
 };
 

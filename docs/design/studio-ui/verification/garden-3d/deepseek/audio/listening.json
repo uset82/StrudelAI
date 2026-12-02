@@ -1,0 +1,211 @@
+{
+  "tracks": [
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\branch-drag.wav",
+      "track": "branch-drag",
+      "durationSec": 2.88,
+      "integratedLufs": -19.6,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.1,
+      "maxVolumeDb": -9.1,
+      "meanVolumeDb": -19.7,
+      "above19kRelDb": -45.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\branch-drag.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\branch-drag.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\fallback-c.wav",
+      "track": "fallback-c",
+      "durationSec": 0.448,
+      "integratedLufs": -24.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -17.5,
+      "maxVolumeDb": -17.5,
+      "meanVolumeDb": -25.0,
+      "above19kRelDb": -66.0,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\fallback-c.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\fallback-c.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\filter-wheel.wav",
+      "track": "filter-wheel",
+      "durationSec": 0.704,
+      "integratedLufs": -14.8,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.1,
+      "maxVolumeDb": -9.1,
+      "meanVolumeDb": -14.6,
+      "above19kRelDb": -55.9,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\filter-wheel.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\filter-wheel.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-atonality.wav",
+      "track": "tone-atonality",
+      "durationSec": 0.64,
+      "integratedLufs": -14.5,
+      "lraLu": 0.0,
+      "truePeakDbfs": -8.3,
+      "maxVolumeDb": -8.3,
+      "meanVolumeDb": -14.8,
+      "above19kRelDb": -51.8,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-atonality.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-atonality.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-effect.wav",
+      "track": "tone-effect",
+      "durationSec": 0.619,
+      "integratedLufs": -16.1,
+      "lraLu": 0.0,
+      "truePeakDbfs": -6.2,
+      "maxVolumeDb": -6.2,
+      "meanVolumeDb": -16.4,
+      "above19kRelDb": -52.9,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-effect.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-effect.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-releaseSeconds.wav",
+      "track": "tone-releaseSeconds",
+      "durationSec": 0.619,
+      "integratedLufs": -15.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.1,
+      "maxVolumeDb": -9.1,
+      "meanVolumeDb": -15.3,
+      "above19kRelDb": -51.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-releaseSeconds.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-releaseSeconds.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-tuningCents.wav",
+      "track": "tone-tuningCents",
+      "durationSec": 0.64,
+      "integratedLufs": -13.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -8.1,
+      "maxVolumeDb": -8.1,
+      "meanVolumeDb": -15.0,
+      "above19kRelDb": -47.2,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-tuningCents.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-tuningCents.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-volumeDb.wav",
+      "track": "tone-volumeDb",
+      "durationSec": 0.619,
+      "integratedLufs": -10.5,
+      "lraLu": 0.0,
+      "truePeakDbfs": -3.9,
+      "maxVolumeDb": -3.9,
+      "meanVolumeDb": -11.0,
+      "above19kRelDb": -52.0,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-volumeDb.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\tone-volumeDb.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-A.wav",
+      "track": "variation-A",
+      "durationSec": 0.853,
+      "integratedLufs": -22.4,
+      "lraLu": 0.0,
+      "truePeakDbfs": -10.4,
+      "maxVolumeDb": -10.5,
+      "meanVolumeDb": -23.4,
+      "above19kRelDb": -42.6,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-A.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-A.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-B.wav",
+      "track": "variation-B",
+      "durationSec": 0.875,
+      "integratedLufs": -20.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.0,
+      "maxVolumeDb": -9.0,
+      "meanVolumeDb": -20.3,
+      "above19kRelDb": -45.2,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-B.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-B.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-C.wav",
+      "track": "variation-C",
+      "durationSec": 0.853,
+      "integratedLufs": -21.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -8.5,
+      "maxVolumeDb": -8.5,
+      "meanVolumeDb": -21.8,
+      "above19kRelDb": -52.1,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-C.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-C.wave.png"
+      ]
+    },
+    {
+      "file": "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-Original.wav",
+      "track": "variation-Original",
+      "durationSec": 0.875,
+      "integratedLufs": -23.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -14.7,
+      "maxVolumeDb": -14.7,
+      "meanVolumeDb": -24.0,
+      "above19kRelDb": -44.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-Original.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\deepseek\\audio\\variation-Original.wave.png"
+      ]
+    }
+  ],
+  "flags": [
+    "likely lossy ceiling: fallback-c, filter-wheel, tone-atonality, tone-effect, tone-releaseSeconds, tone-volumeDb  ... \u2014 confirm on spectrogram"
+  ]
+}

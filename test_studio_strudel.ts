@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as core from "@strudel/core";
 import { m } from "@strudel/mini";
 import { STUDIO_SOUND_DEMOS } from "./src/lib/audio/studioSoundCatalog";
+import { applyStudioSineRange } from "./src/lib/studio/strudelDraftSignal";
 import {
     interpretStrudelDraft,
     STUDIO_DRAFT_LIMITS,
@@ -17,6 +18,7 @@ const runtime: StudioDraftRuntime<MusicPattern> = {
     index: (value) => core.n(inputPattern(value)),
     stack: (patterns) => core.stack(...patterns),
     slowcat: (patterns) => core.slowcat(...patterns),
+    sineRange: applyStudioSineRange,
     method: (pattern, method, value) => pattern[method](
         method === "s" || method === "n" ? inputPattern(value) : value,
     ),
@@ -57,6 +59,13 @@ accept(fourBars);
 assert.equal(interpretStrudelDraft(fourBars, runtime).queryArc(3, 4)[0].value.note, "b1");
 assert.deepEqual(interpretStrudelDraft("silence", runtime).queryArc(0, 1), []);
 
+const generatedFx = "s('pink').lpf(sine.range(600, 7500).slow(4)).gain(sine.range(0.03, 0.16).slow(4)).room(0.32)";
+const stagedFx = interpretStrudelDraft(accept(generatedFx).code, runtime).queryArc(0, 4);
+const expectedFx = core.s(m("pink")).lpf(core.sine.range(600, 7500).slow(4))
+    .gain(core.sine.range(0.03, 0.16).slow(4)).room(0.32).queryArc(0, 4);
+assert.deepEqual(stagedFx, expectedFx);
+assert.ok(new Set(stagedFx.map(({value}: {value: {gain: number}}) => value.gain)).size > 1);
+
 for (const source of [
     ...Object.values(STUDIO_SOUND_DEMOS),
     'sound("[bd sd, hh*4]").gain(0.75)',
@@ -81,6 +90,10 @@ for (const source of [
     's("bd").bank("RolandTR909")', 's("bd").orbit(16)', 's("bd").gain(2)',
     's("bd").fast(8).fast(8).fast(8)', 's("bd").delayfeedback(1)',
     's("bd").slow(-1)', 's("bd").slow(0.12500001)', 's("bd").gain(.8).vowel("x")',
+    's("pink").gain(sine.range(0, 3).slow(4))', 's("pink").lpf(sine.range(10, 7000).slow(4))',
+    's("pink").gain(sine.range(0, 1).slow(0))', 's("pink").fast(sine.range(1, 4).slow(4))',
+    's("pink").gain(sine.range(0, 1).slow(4).fast(3))', 's("pink").gain(sine.range(0, other()).slow(4))',
+    's("pink")' + '.gain(sine.range(0, 1).slow(4))'.repeat(16),
     's("bd"); s("sd")', 's("bd").gain(other())', 's(`bd`)',
     's("bd").room(1) /*', 'note("a1").s("triangle").lpf(sine.range(300, 500))',
     "s(" + '"bd"'.repeat(STUDIO_DRAFT_LIMITS.sourceLength),

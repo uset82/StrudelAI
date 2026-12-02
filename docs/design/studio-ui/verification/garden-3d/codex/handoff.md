@@ -1,0 +1,40 @@
+# Garden 3D browser and audio QA
+
+Shared worktree on `codex/browser-audio-pipeline`. Tests used the shared dev server at `http://127.0.0.1:3163`. The browser mounted the existing Garden. The R3F scene and its readiness and layout hooks were absent during this pass.
+
+## Checklist
+
+- [x] **CX-01 · Browser launcher and PCM tap.** A fresh Garden page reported 0 AudioContexts, 0 workers, and 0 microphone requests. Stereo PCM was recorded from the real output after an explicit interaction. [Browser results](browser/browser-results.json)
+- [x] **CX-02 · Scheduled hap feed.** Four unit tests passed. The live PAT scheduler emitted C and E-flat bass events on orbit 12 before their Web Audio onsets. The hook uses Strudel’s absolute output time in seconds. SONG has no attributable track on the regular non-PAT orbits. [Browser results](browser/browser-results.json)
+- [ ] **CX-03 · Visual sign-off.** Captured the five requested Garden viewports and all seven other workspaces. The reference comparisons are baseline evidence. Final geometry, focus, contrast, and material review depend on the 3D scene and layout hooks. [Visual measurements](visual/visual-metrics.md)
+- [ ] **CX-04 · Functional sign-off.** The twelve bass pitch classes, local Original/A/B/C audition, five keyboard-operated tone controls, Mod wheel audition, and Canvas 2D fallback produced measurable audio. Pointer hit targets and native branch drag failed. Tests for the 3D controls, the mounted interpretation flow, and Apply to Arrange are pending. [Browser results](browser/browser-results.json)
+- [ ] **CX-05 · GPU sign-off.** The headed harness identified the missing R3F renderer at both sizes. FPS, draw calls, triangles, quality downgrade, memory and reduced-motion sign-off remain open. [Performance status](perf/performance.json)
+- [ ] **CX-06 · Regression sign-off.** The Garden and Studio unit suites passed. A later TypeScript run reached an in-progress peer component with JSX syntax errors. The three existing browser regressions still need a green run.
+- [ ] **CX-07 · Listening evidence.** Analyzed 23 WAVs from the note ring, Original/A/B/C, keyboard snapshots of the five tone controls, filter sweep, and Canvas fallback. The highest true peak was −2.9 dBFS. The branch drag and five physical knob sweeps still need captures from the 3D instrument. [Audio measurements](audio/loudness.json)
+
+## Changes
+
+- `tools/garden3d-browser.mjs` launches Playwright on a loopback URL, captures cold activity and console errors, and writes WAVs from a stereo PCM tap.
+- `tools/test-garden-3d-visual.mjs` writes viewport screenshots, desktop comparisons, diff heatmaps, and measured layout rows. It reports missing metrics as pending.
+- `tools/test-garden-3d-browser.mjs` exercises cold entry, the pitch ring, comparison audition, native drag, filter audition, fallback and live PAT clock timing. Garden interpretation is intercepted with a local fixture. The scheduled-hap probe subscribes only inside the test browser’s dev response.
+- `tools/test-garden-3d-perf.mjs` samples headed Chromium rendering, exercises the instrument under pointer and transport input, and checks renderer statistics, memory and reduced motion when the R3F contract is present.
+- `src/lib/strudel/scheduledHaps.ts`, its additive integration in `engine.ts`, and `test_engine_hap_listener.ts` implement and verify the feed. Publication takes the zero-listener path before reading hap values.
+
+## Regression results
+
+| Command | Result |
+|---|---|
+| `npx tsx --test test_engine_hap_listener.ts` | 4 passed |
+| `npx tsc --noEmit --incremental false` | Passed before the new peer panel landed. The later run reported `TS2657: JSX expressions must have one parent element` at `GardenSeedAndVariations.tsx:42`, `TS1005: '}' expected` at line 71, and `TS1128: Declaration or statement expected` at line 72 |
+| `npm run lint` | 0 errors. Three unused-symbol warnings in `scratch_grow_harness.mjs`, `localGardenInterpreter.ts` and `test_garden_interpreter.ts` |
+| `npm run test:studio` | 147 passed, 1 skipped, 0 failed |
+| `npx tsx --test test_studio_garden.ts test_garden_*.ts` | 56 passed, 0 failed |
+| `node tools/test-studio-garden-browser.mjs http://127.0.0.1:3163` | `Timed out: Radial control and library geometry at 1440` |
+| `node tools/test-studio-grow-instrument-browser.mjs http://127.0.0.1:3163` | `44 px diameter for every playable note`. Three sectors met the target in that run |
+| `node tools/test-studio-view-browser.mjs http://127.0.0.1:3163` | `Chromium did not respond to Page.navigate within 45 seconds.` Reproduced on retry |
+
+At 1440 × 900, the live toolbar and project browser stack above the instrument. The native drag check reported `Native pointer could not reach the C branch.` The pitch measurements used keyboard input where the pointer target was covered. [Baseline screenshot](visual/1440x900.png)
+
+Apply and Undo also passed on the existing Garden. Applying Original controls and a B variation changed only bass. Undo restored the prior source. [Apply results](apply/apply-results.json)
+
+The provider-backed prompt, production build, and R3F sign-off are outstanding. Audio analysis ran locally.

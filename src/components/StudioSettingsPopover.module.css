@@ -1,0 +1,103 @@
+/*
+ * Settings popover. Same matte forest as the dock; focus stays inside the
+ * menu until Esc closes it. All targets are at least 44 px.
+ */
+
+.root { position: relative; display: grid; place-items: center; }
+.trigger {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 8px;
+    color: var(--g3d-sage, #b9c8ba);
+    background: var(--g3d-lichen, #223029);
+    box-shadow: var(--g3d-shadow-raised, inset 0 1px 0 rgba(238, 242, 235, 0.06), 0 1px 0 rgba(0, 0, 0, 0.35));
+    cursor: pointer;
+}
+.trigger svg { width: 16px; height: 16px; }
+.trigger[aria-expanded="true"] { color: var(--g3d-amber, #f6b765); border-color: #8a6a3c; }
+
+.menu {
+    position: absolute;
+    z-index: 60;
+    top: calc(100% + 6px);
+    right: 0;
+    display: grid;
+    gap: 8px;
+    width: min(290px, calc(100vw - 24px));
+    padding: 10px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 11px;
+    background: var(--g3d-canopy, #18231d);
+    box-shadow: 0 18px 44px rgba(3, 8, 5, 0.6), inset 0 1px 0 rgba(196, 227, 138, 0.09);
+    color: var(--g3d-bone, #eef2eb);
+}
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.head strong { font-size: 13px; font-weight: 620; }
+.close {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 5px;
+    color: var(--g3d-sage, #b9c8ba);
+    background: transparent;
+    cursor: pointer;
+}
+.close:hover { background: var(--g3d-lichen, #223029); }
+.close svg { width: 13px; height: 13px; }
+
+.group { display: grid; gap: 5px; margin: 0; padding: 0; border: 0; }
+.group legend { padding: 0; color: var(--g3d-lichen-text, #8fa293); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+.choices { display: flex; gap: 4px; }
+.choice {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 1;
+    min-height: 40px;
+    padding: 0 8px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 7px;
+    color: var(--g3d-sage, #b9c8ba);
+    background: var(--g3d-moss, #1d2922);
+    font: 560 12px/1 var(--g3d-font, "Segoe UI", sans-serif);
+    cursor: pointer;
+}
+.choice svg { width: 11px; height: 11px; }
+.choice[aria-pressed="true"] { color: #1c150c; border-color: var(--g3d-brass-deep, #b9823d); background: linear-gradient(var(--g3d-amber, #f6b765), var(--g3d-brass, #e6a652)); }
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    padding: 0 9px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 7px;
+    color: var(--g3d-bone, #eef2eb);
+    background: var(--g3d-lichen, #223029);
+    font: 540 12px/1 var(--g3d-font, "Segoe UI", sans-serif);
+    cursor: pointer;
+}
+.row svg { width: 14px; height: 14px; color: var(--g3d-sage, #b9c8ba); }
+.row[aria-pressed="true"] { color: var(--g3d-chlorophyll, #7ee058); border-color: #4f7d42; }
+.note { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--g3d-lichen-text, #8fa293); font-size: 10.5px; }
+.note svg { width: 11px; height: 11px; }
+
+.root :is(button, summary):focus-visible, .menu button:focus-visible {
+    outline: 2px solid var(--g3d-amber, #f6b765);
+    outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+    .menu { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: 100%; border-radius: 14px 14px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .trigger, .choice, .row { transition: none; }
+}

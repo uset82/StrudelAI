@@ -1,0 +1,42 @@
+/*
+ * Project browser refinements for the 3D shell. The existing .wb-folder /
+ * .wb-browser-items rules stay authoritative; these classes only add the
+ * channel row, live meter and the two ⋯ menus.
+ */
+
+.channelRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
+.channelRow > .wb-channel-open { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px; padding: 4px 6px 4px 34px; color: var(--g3d-sage, #b9c8ba); background: transparent; border: 0; text-align: left; }
+.channelRow > .wb-channel-open:hover { background: #1d2b23; color: var(--g3d-bone, #eef2eb); }
+.channelName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { display: flex; align-items: flex-end; gap: 2px; width: 30px; height: 13px; margin-left: auto; opacity: 0.3; }
+.meter[data-available] { opacity: 1; }
+.meterBar { display: block; width: 4px; height: 100%; border-radius: 1px; background: var(--g3d-chlorophyll, #7ee058); transform: scaleY(0.25); transform-origin: bottom; transition: transform var(--duration-snappy, 150ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)), opacity var(--duration-snappy, 150ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)); }
+
+.menuWrap { position: relative; display: inline-grid; place-items: center; }
+.menuWrap :global(.wb-row-menu) {
+    display: grid;
+    place-items: center;
+    min-width: 28px;
+    min-height: 28px;
+    border: 0;
+    border-radius: 4px;
+    color: var(--g3d-sage, #b9c8ba);
+    background: transparent;
+    cursor: pointer;
+}
+.menuWrap :global(.wb-row-menu):hover { background: #2a3b31; color: var(--g3d-bone, #eef2eb); }
+.menuWrap :global(.wb-row-menu) svg { width: 14px; height: 14px; }
+.menu { position: absolute; z-index: 60; top: 100%; right: 0; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--g3d-seam, #35483e); border-radius: 8px; background: var(--g3d-canopy, #18231d); box-shadow: 0 14px 34px rgba(3, 8, 5, 0.55); }
+.menu button { display: flex; align-items: center; min-height: 36px; padding: 0 9px; border: 0; border-radius: 5px; color: var(--g3d-bone, #eef2eb); background: transparent; text-align: left; font: 500 12px/1.2 var(--g3d-font, "Segoe UI", sans-serif); cursor: pointer; }
+.menu button:hover { background: var(--g3d-lichen, #223029); }
+.menu button:disabled { opacity: 0.45; cursor: default; }
+
+@media (max-width: 767px) {
+    .channelRow > .wb-channel-open { min-height: 44px; }
+    .menuWrap :global(.wb-row-menu) { min-width: 44px; min-height: 44px; }
+    .menu button { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .meterBar { transition: none; }
+}

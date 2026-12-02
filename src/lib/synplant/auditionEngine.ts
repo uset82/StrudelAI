@@ -10,8 +10,9 @@ import {
     gardenTimbreForGenome,
 } from './growVariations';
 import { loadGardenSample, resolveGardenSample } from './gardenSamples';
-import { scheduleGardenPhraseVoice } from './gardenPreviewVoice';
+import { GardenPatchBus, scheduleGardenPhraseVoice } from './gardenPreviewVoice';
 import { GardenFilterWheel } from './gardenFilterWheel';
+import { resolveGardenPatchControls, type GardenPatchControls } from './gardenPatchControls';
 
 const NOTE_SEMITONES: Record<string, number> = {
     C: 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, F: 5,
@@ -20,7 +21,7 @@ const NOTE_SEMITONES: Record<string, number> = {
 
 const BRANCH_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
-const VOWEL_FORMANTS: Record<string, [number, number]> = {
+export const VOWEL_FORMANTS: Record<string, [number, number]> = {
     a: [730, 1090],
     e: [530, 1840],
     i: [270, 2290],
@@ -52,7 +53,7 @@ export function noteNameToHz(noteName: string): number {
     return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
-function synthToOscType(synth: string): OscillatorType {
+export function synthToOscType(synth: string): OscillatorType {
     if (synth === 'sine' || synth === 'triangle' || synth === 'square' || synth === 'sawtooth') {
         return synth;
     }
@@ -89,6 +90,7 @@ export interface AuditionResult {
 
 interface ActiveHoldGraph {
     releaseWheel: () => void;
+    unbindPitch: () => void;
     carrier: OscillatorNode;
     subOsc: OscillatorNode;
     fmOsc: OscillatorNode;
@@ -114,6 +116,13 @@ interface ActiveHoldGraph {
  */
 export class GardenAuditionEngine {
     private readonly filterWheel = new GardenFilterWheel();
+    private patchBus: GardenPatchBus | null = null;
+    private patchSeed = '';
+    private usesSlotControls = false;
+    private controlBranch = 0;
+    private controlGrowth = 0;
+    private patchRelease: number | undefined;
+    private releasingHolds = new Set<() => void>();
     private ctx: AudioContext | null = null;
     private unlockAttempt = 0;
     private masterGain: GainNode | null = null;
@@ -161,6 +170,25 @@ export class GardenAuditionEngine {
 
     setFilterWheel(position: number) {
         this.filterWheel.set(position);
+    }
+
+    setPatchControls(controls: GardenPatchControls, branch = 0, growth = 0) {
+        this.controlBranch = branch;
+        this.controlGrowth = growth;
+        if (this.usesSlotControls) this.applyPatch(controls, branch, growth);
+    }
+
+    private applyPatch(controls: GardenPatchControls | undefined, branch: number, growth: number, immediate = false) {
+        const resolved = resolveGardenPatchControls(controls, this.patchSeed, branch, growth);
+        this.patchRelease = resolved.release;
+        this.patchBus?.set(resolved, immediate);
+    }
+
+    private selectPatch(genome: TrackGenome, slot: GrowSlotId | undefined, branch?: number, growth?: number, immediate = false) {
+        this.usesSlotControls = slot !== undefined;
+        this.patchSeed = genome.seedKey ?? genome.id;
+        this.applyPatch(genome.controls, branch ?? (this.usesSlotControls ? this.controlBranch : 0),
+            growth ?? (this.usesSlotControls ? this.controlGrowth : 0), immediate);
     }
 
     subscribe(listener: (status: GardenAuditionStatus) => void): () => void {
@@ -226,6 +254,7 @@ export class GardenAuditionEngine {
             compressor.connect(ctx.destination);
             this.ctx = ctx;
             this.masterGain = masterGain;
+            this.patchBus = new GardenPatchBus(ctx, masterGain);
             this.compressor = compressor;
             return { ctx };
         } catch (err) {
@@ -275,6 +304,8 @@ export class GardenAuditionEngine {
     async retryUnlock(): Promise<AuditionResult> {
         this.stopAll(true);
         this.filterWheel.clearVoices();
+        this.patchBus?.dispose();
+        this.patchBus = null;
         // Create/resume the replacement inside the click, while user activation is available.
         if (this.ctx && this.ctx.state !== 'closed') void this.ctx.close().catch(() => {});
         this.ctx = null;
@@ -354,8 +385,9 @@ export class GardenAuditionEngine {
     }
 
     private mountHoldGraph(genome: TrackGenome, branch: number, radius: number, noteName: string, slot?: GrowSlotId) {
-        if (!this.ctx || !this.masterGain) return;
+        if (!this.ctx || !this.patchBus) return;
         this.teardownHoldGraph(true);
+        this.selectPatch(genome, slot, branch, radius, true);
 
         const ctx = this.ctx;
         const carrier = ctx.createOscillator();
@@ -405,10 +437,11 @@ export class GardenAuditionEngine {
         delayNode.connect(wetGain);
         wetGain.connect(voiceEnv);
 
-        voiceEnv.connect(this.masterGain);
+        voiceEnv.connect(this.patchBus.input);
 
         const graph: ActiveHoldGraph = {
             releaseWheel: this.filterWheel.attach(filter),
+            unbindPitch: this.patchBus.bind([carrier.detune, subOsc.detune, fmOsc.detune]),
             carrier,
             subOsc,
             fmOsc,
@@ -447,16 +480,29 @@ export class GardenAuditionEngine {
     }
 
     private teardownHoldGraph(immediate = false) {
+        if (immediate) for (const silence of this.releasingHolds) silence();
         const graph = this.holdGraph;
         this.holdGraph = null;
         if (!graph || !this.ctx) return;
         graph.releaseWheel();
         const ctx = this.ctx;
         const now = ctx.currentTime;
-        const releaseSec = immediate ? 0.008 : 0.045;
+        const releaseSec = immediate ? 0.008 : this.patchRelease ?? 0.045;
+        const silence = () => {
+            const time = ctx.currentTime;
+            graph.voiceEnv.gain.cancelScheduledValues(time);
+            graph.voiceEnv.gain.setValueAtTime(0, time);
+            for (const source of [graph.carrier, graph.subOsc, graph.fmOsc, graph.noiseSource]) source.stop(time + 0.014);
+            this.releasingHolds.delete(silence);
+        };
+        if (!immediate) this.releasingHolds.add(silence);
         try {
-            graph.voiceEnv.gain.cancelScheduledValues(now);
-            graph.voiceEnv.gain.setValueAtTime(Math.max(0.0001, graph.voiceEnv.gain.value), now);
+            if (typeof graph.voiceEnv.gain.cancelAndHoldAtTime === 'function') graph.voiceEnv.gain.cancelAndHoldAtTime(now);
+            else {
+                const level = graph.voiceEnv.gain.value;
+                graph.voiceEnv.gain.cancelScheduledValues(now);
+                graph.voiceEnv.gain.setValueAtTime(level, now);
+            }
             graph.voiceEnv.gain.linearRampToValueAtTime(0, now + releaseSec);
             const stopAt = now + releaseSec + 0.015;
             graph.carrier.stop(stopAt);
@@ -464,6 +510,8 @@ export class GardenAuditionEngine {
             graph.fmOsc.stop(stopAt);
             graph.noiseSource.stop(stopAt);
             setTimeout(() => {
+                this.releasingHolds.delete(silence);
+                graph.unbindPitch();
                 try {
                     graph.carrier.disconnect();
                     graph.subOsc.disconnect();
@@ -482,6 +530,9 @@ export class GardenAuditionEngine {
                 } catch {
                     // Already disconnected.
                 }
+                if (!this.releasingHolds.size && !this.holdGraph && !this.oneShotCleanup && !this.phraseRunning
+                    && this.status.listening) this.emit({ listening: false, soundingSlot: null, sourceLabel: null,
+                        activeBranch: null, activeRadius: null, activeNote: null });
             }, Math.ceil((releaseSec + 0.04) * 1000));
         } catch {
             // Node already stopped.
@@ -546,6 +597,7 @@ export class GardenAuditionEngine {
         const noteName = options.noteName ?? branchNoteName(options.branch, genome.trackId);
         this.pendingHold = { genome, branch: options.branch, radius: options.radius, noteName, slot: options.slot };
         if (!this.holdGraph || !this.holdIntent) return;
+        this.selectPatch(genome, options.slot, options.branch, options.radius);
         this.applyGenomeToHold(this.holdGraph, genome, noteName, false);
         this.emit({
             listening: true,
@@ -563,7 +615,8 @@ export class GardenAuditionEngine {
         this.holdIntent = false;
         this.pendingHold = null;
         this.teardownHoldGraph(immediate);
-        if (!this.oneShotCleanup && !this.phraseRunning) {
+        if (immediate && !this.phraseRunning && !this.oneShotCleanup) this.patchBus?.clearTail();
+        if (!this.oneShotCleanup && !this.phraseRunning && !this.releasingHolds.size) {
             this.emit({
                 listening: false,
                 soundingSlot: null,
@@ -584,6 +637,8 @@ export class GardenAuditionEngine {
         options: {
             noteName?: string;
             durationMs?: number;
+            branch?: number;
+            growth?: number;
             plucked?: boolean;
             sourceLabel?: string;
             targetGain?: number;
@@ -596,10 +651,11 @@ export class GardenAuditionEngine {
         const token = ++this.sessionToken;
 
         const unlockResult = await this.unlock();
-        if (!unlockResult.ok || !this.ctx || !this.masterGain) return unlockResult;
+        if (!unlockResult.ok || !this.ctx || !this.patchBus) return unlockResult;
         if (token !== this.sessionToken) return { ok: true };
 
         const ctx = this.ctx;
+        this.selectPatch(genome, options.slot, options.branch, options.growth, true);
         const now = ctx.currentTime;
         const timbre = resolveTimbreGenes(genome);
         const noteName = options.noteName ?? defaultTestNoteForTrack(genome.trackId);
@@ -664,18 +720,20 @@ export class GardenAuditionEngine {
 
         const peakGain = clamp(options.targetGain ?? computeMatchedAuditionGain(genome), 0.15, 0.65);
         const attackSec = plucked ? clamp(timbre.attack, 0.002, 0.012) : clamp(timbre.attack, 0.008, 0.08);
-        const releaseSec = 0.05;
-        const holdEnd = Math.max(now + attackSec + 0.04, now + durationSec - releaseSec);
+        const releaseSec = this.patchRelease ?? 0.05;
+        const holdEnd = Math.max(now + attackSec + 0.04, now + durationSec - 0.05);
+        const endTime = holdEnd + releaseSec;
 
         env.gain.setValueAtTime(0.0001, now);
         env.gain.linearRampToValueAtTime(peakGain, now + attackSec);
         if (plucked) {
-            const decayTime = Math.min(durationSec - releaseSec, Math.max(0.12, timbre.decay));
+            const decayTime = Math.min(holdEnd - now - attackSec, Math.max(0.12, timbre.decay));
             env.gain.exponentialRampToValueAtTime(peakGain * 0.18, now + attackSec + decayTime);
-            env.gain.linearRampToValueAtTime(0, now + durationSec);
+            if (this.patchRelease !== undefined) env.gain.setValueAtTime(peakGain * 0.18, holdEnd);
+            env.gain.linearRampToValueAtTime(0, endTime);
         } else {
             env.gain.setValueAtTime(peakGain, holdEnd);
-            env.gain.linearRampToValueAtTime(0, now + durationSec);
+            env.gain.linearRampToValueAtTime(0, endTime);
         }
 
         fmOsc.connect(fmGain);
@@ -687,9 +745,10 @@ export class GardenAuditionEngine {
         noiseGain.connect(filter);
         filter.connect(formant);
         formant.connect(env);
-        env.connect(this.masterGain);
+        env.connect(this.patchBus.input);
+        const unbindPitch = this.patchBus.bind([carrier.detune, subOsc.detune, fmOsc.detune]);
 
-        const stopAt = now + durationSec + 0.02;
+        const stopAt = endTime + 0.02;
         carrier.start(now);
         subOsc.start(now);
         fmOsc.start(now);
@@ -704,6 +763,7 @@ export class GardenAuditionEngine {
             if (cleaned) return;
             cleaned = true;
             releaseWheel();
+            unbindPitch();
             const t = ctx.currentTime;
             try {
                 env.gain.cancelScheduledValues(t);
@@ -747,13 +807,14 @@ export class GardenAuditionEngine {
         this.oneShotTimer = setTimeout(() => {
             if (this.oneShotCleanup === cleanup) {
                 releaseWheel();
+                unbindPitch();
                 this.oneShotCleanup = null;
                 this.oneShotTimer = null;
                 if (!this.holdGraph && !this.phraseRunning) {
                     this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeNote: null });
                 }
             }
-        }, Math.ceil((durationSec + 0.04) * 1000));
+        }, Math.ceil((endTime - now + 0.04) * 1000));
 
         return { ok: true };
     }
@@ -841,7 +902,7 @@ export class GardenAuditionEngine {
         velocity: number,
         genome: TrackGenome,
     ) {
-        if (!this.masterGain) return;
+        if (!this.patchBus) return;
         const timbre = resolveTimbreGenes(genome);
         const baseHz = noteNameToHz(noteName);
         const dur = clamp(durationSec, 0.08, 4.0);
@@ -884,11 +945,13 @@ export class GardenAuditionEngine {
         const matchedPeak = clamp(computeMatchedAuditionGain(genome) * clamp(velocity, 0.25, 1.15), 0.08, 0.70);
         const att = clamp(timbre.attack, 0.003, Math.min(0.06, dur * 0.35));
         const rel = Math.min(0.035, dur * 0.25);
+        const end = startTime + dur + (this.patchRelease ?? 0);
 
         env.gain.setValueAtTime(0.0001, startTime);
         env.gain.linearRampToValueAtTime(matchedPeak, startTime + att);
         env.gain.setValueAtTime(matchedPeak * 0.72, Math.max(startTime + att + 0.01, startTime + dur - rel));
-        env.gain.linearRampToValueAtTime(0, startTime + dur);
+        if (this.patchRelease !== undefined) env.gain.setValueAtTime(matchedPeak * 0.72, startTime + dur);
+        env.gain.linearRampToValueAtTime(0, end);
 
         fmOsc.connect(fmGain);
         fmGain.connect(carrier.frequency);
@@ -897,9 +960,10 @@ export class GardenAuditionEngine {
         subGain.connect(filter);
         filter.connect(formant);
         formant.connect(env);
-        env.connect(this.masterGain);
+        env.connect(this.patchBus.input);
+        const unbindPitch = this.patchBus.bind([carrier.detune, subOsc.detune, fmOsc.detune]);
 
-        const stopAt = startTime + dur + 0.02;
+        const stopAt = end + 0.02;
         carrier.start(startTime);
         subOsc.start(startTime);
         fmOsc.start(startTime);
@@ -923,6 +987,7 @@ export class GardenAuditionEngine {
                 if (disposed) return;
                 disposed = true;
                 releaseWheel();
+                unbindPitch();
                 try {
                     env.gain.cancelScheduledValues(now);
                     env.gain.setValueAtTime(Math.max(0.0001, env.gain.value), now);
@@ -957,6 +1022,7 @@ export class GardenAuditionEngine {
             if (!disposed) {
                 disposed = true;
                 releaseWheel();
+                unbindPitch();
                 try {
                     carrier.disconnect();
                     subOsc.disconnect();
@@ -997,7 +1063,9 @@ export class GardenAuditionEngine {
         const noiseFilter = ctx.createBiquadFilter();
         const noiseGain = ctx.createGain();
         const masterHitEnv = ctx.createGain();
-        const releaseWheel = isTarget ? this.filterWheel.attach(noiseFilter) : undefined;
+        const hitFilter = isTarget ? ctx.createBiquadFilter() : undefined;
+        const releaseWheel = hitFilter ? this.filterWheel.attach(hitFilter) : undefined;
+        const unbindPitch = isTarget ? this.patchBus?.bind([osc.detune, noise.detune]) : undefined;
 
         let hitDur = 0.22;
 
@@ -1042,6 +1110,12 @@ export class GardenAuditionEngine {
             const cutoff = clamp(genomeCutoffHz(genome), 350, 11000);
             const matched = computeMatchedAuditionGain(genome);
             hitDur = clamp(timbre.decay * 0.95, 0.09, 0.42);
+            hitDur += this.patchRelease ?? 0;
+            if (hitFilter) {
+                hitFilter.type = 'lowpass';
+                hitFilter.frequency.value = cutoff;
+                hitFilter.Q.value = 0;
+            }
 
             osc.type = genome.synth === 'pink' ? 'triangle' : synthToOscType(genome.synth);
             const startPitch = drumVoice === 'kick'
@@ -1075,7 +1149,8 @@ export class GardenAuditionEngine {
         noise.connect(noiseFilter);
         noiseFilter.connect(noiseGain);
         noiseGain.connect(masterHitEnv);
-        masterHitEnv.connect(this.masterGain);
+        if (hitFilter && this.patchBus) masterHitEnv.connect(hitFilter).connect(this.patchBus.input);
+        else masterHitEnv.connect(this.masterGain);
 
         const stopAt = startTime + hitDur + 0.02;
         osc.start(startTime);
@@ -1090,6 +1165,7 @@ export class GardenAuditionEngine {
                 disposed = true;
                 try {
                     releaseWheel?.();
+                    unbindPitch?.();
                     masterHitEnv.gain.cancelScheduledValues(now);
                     masterHitEnv.gain.setValueAtTime(Math.max(0.0001, masterHitEnv.gain.value), now);
                     masterHitEnv.gain.linearRampToValueAtTime(0, now + 0.01);
@@ -1105,6 +1181,7 @@ export class GardenAuditionEngine {
                         noiseFilter.disconnect();
                         noiseGain.disconnect();
                         masterHitEnv.disconnect();
+                        hitFilter?.disconnect();
                     } catch {}
                 }, 35);
             },
@@ -1116,6 +1193,7 @@ export class GardenAuditionEngine {
             if (!disposed) {
                 disposed = true;
                 releaseWheel?.();
+                unbindPitch?.();
                 try {
                     osc.disconnect();
                     oscGain.disconnect();
@@ -1123,6 +1201,7 @@ export class GardenAuditionEngine {
                     noiseFilter.disconnect();
                     noiseGain.disconnect();
                     masterHitEnv.disconnect();
+                    hitFilter?.disconnect();
                 } catch {}
             }
         }, Math.max(60, Math.ceil((stopAt - ctx.currentTime + 0.05) * 1000)));
@@ -1154,7 +1233,7 @@ export class GardenAuditionEngine {
                             const lifetime: ActivePhraseVoice = {stopImmediate: () => {}};
                             const stop = scheduleGardenPhraseVoice(ctx, this.masterGain, evTime, ev.durationBeats * beatSec, ev,
                                 phrase, patch, this.phraseSamples.get(ev), frequency, this.ensureNoiseBuffer(ctx),
-                                () => this.phraseVoices.delete(lifetime), this.filterWheel);
+                                () => this.phraseVoices.delete(lifetime), this.filterWheel, this.patchBus ?? undefined, this.patchRelease);
                             if (stop) {
                                 lifetime.stopImmediate = stop;
                                 this.phraseVoices.add(lifetime);
@@ -1245,6 +1324,7 @@ export class GardenAuditionEngine {
         this.phrase = phrase;
         this.phraseSlot = slot;
         this.phraseGenome = genome;
+        this.selectPatch(genome, slot, undefined, undefined, true);
         this.phraseRunning = true;
         this.phraseOriginTime = this.ctx.currentTime + 0.02;
         this.phraseScheduledTo = this.phraseOriginTime;
@@ -1284,6 +1364,7 @@ export class GardenAuditionEngine {
         if (!this.phraseRunning || !this.ctx) {
             return;
         }
+        this.selectPatch(genome, slot);
         const now = this.ctx.currentTime;
         for (const voice of this.phraseVoices) {
             voice.morphToGenome?.(genome, now);
@@ -1358,24 +1439,24 @@ export class GardenAuditionEngine {
             const samples = await this.loadPhraseSamples(phrase);
             if (!samples || token !== this.sessionToken || !this.masterGain) return {ok:false};
             const now = this.ctx.currentTime + 0.01;
+            this.selectPatch(genome, slot, undefined, undefined, true);
+            const cleanup = () => stop?.(ctx.currentTime);
             const stop = scheduleGardenPhraseVoice(ctx, this.masterGain, now, 0.35, event, phrase,
                 slot === 'original' ? undefined : gardenTimbreForGenome(genome), samples.get(event), 110,
-                this.ensureNoiseBuffer(ctx), () => {}, this.filterWheel);
+                this.ensureNoiseBuffer(ctx), () => {
+                    if (this.oneShotCleanup === cleanup) {
+                        this.oneShotCleanup = null;
+                        if (!this.holdGraph && !this.phraseRunning) this.emit({ listening: false, soundingSlot: null, sourceLabel: null });
+                    }
+                }, this.filterWheel, this.patchBus ?? undefined, this.patchRelease);
             if (!stop) return {ok:false};
-            this.oneShotCleanup = () => stop(ctx.currentTime);
+            this.oneShotCleanup = cleanup;
             this.emit({
                 audioState: 'running',
                 listening: true,
                 soundingSlot: slot,
                 sourceLabel: `Reference ${targetSampleToken ?? drumVoice} · ${slot === 'original' ? 'Original' : slot}`,
             });
-            this.oneShotTimer = setTimeout(() => {
-                this.oneShotTimer = null;
-                this.oneShotCleanup = null;
-                if (!this.holdGraph && !this.phraseRunning) {
-                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null });
-                }
-            }, 390);
             return { ok: true };
         }
         return this.auditionOnce(genome, {
@@ -1390,11 +1471,14 @@ export class GardenAuditionEngine {
         this.stopPhraseLoop(immediate);
         this.stopOneShot();
         this.stopHold(immediate);
+        if (immediate) this.patchBus?.clearTail();
     }
 
     dispose() {
         this.stopAll(true);
         this.filterWheel.clearVoices();
+        this.patchBus?.dispose();
+        this.patchBus = null;
         if (this.ctx && this.ctx.state !== 'closed') {
             void this.ctx.close().catch(() => {});
         }

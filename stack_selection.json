@@ -1,20 +1,29 @@
 {
   "version": "1.0",
-  "selectionId": "sel-task-847156",
-  "experienceType": "cross-platform-mobile",
-  "frontendRuntime": "flutter",
-  "backendRuntime": "node-express",
+  "selectionId": "sel-task-834086",
+  "experienceType": "seo-fullstack-web",
+  "frontendRuntime": "nextjs",
+  "backendRuntime": "nextjs-route-handlers",
   "dataLayer": "none",
-  "deploymentTarget": "mobile-store",
+  "deploymentTarget": "vercel",
   "designProvider": "stitch",
-  "integrations": [],
+  "integrations": [
+    "animate-ui",
+    "threeui",
+    "img2threejs",
+    "shadow-plugin",
+    "toolcraft",
+    "ui-skills"
+  ],
   "rationale": [
-    "Matched recommended stack for cross-platform-mobile",
-    "Selected flutter for frontend and node-express for backend.",
-    "Configured deployment to mobile-store.",
-    "Animated UI requested, but Animate UI is incompatible with flutter; use a framework-native motion solution.",
-    "Smooth shadow plugin requested, but shadow-plugin is incompatible with flutter; use a React web frontend.",
-    "Toolcraft requested, but toolcraft is incompatible with flutter; use a React web frontend.",
-    "UI Skills requested, but ui-skills is incompatible with flutter; use a React web frontend."
+    "Matched recommended stack for seo-fullstack-web",
+    "Selected nextjs for frontend and nextjs-route-handlers for backend.",
+    "Configured deployment to vercel.",
+    "Animated UI requested; enabled the Animate UI component registry for the build stage.",
+    "ThreeUI catalog components requested; enabled the threeui component catalog for the design and build stages.",
+    "Image-to-Three.js reconstruction requested; enabled the img2threejs sculpting pipeline for the build stage.",
+    "Smooth multi-layer shadows requested; enabled the flornkm/shadow-plugin elevation system for the design and build stages.",
+    "Custom design tool / generative canvas requested; enabled the pixel-point/toolcraft creative app architecture.",
+    "Design engineering / UI polish requested; enabled the ibelick/ui-skills baseline accessibility and motion guidelines."
   ]
 }

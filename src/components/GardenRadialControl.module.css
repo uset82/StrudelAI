@@ -21,6 +21,15 @@
     overflow: visible;
 }
 .dragSurface { fill: transparent; pointer-events: all; touch-action: none; }
+.proximityArc {
+    fill: none;
+    stroke: #dceabe;
+    stroke-width: .65;
+    stroke-linecap: round;
+    pointer-events: none;
+    visibility: hidden;
+}
+.bulb[data-hover-branch]:not([data-dragging]) .proximityArc { visibility: visible; opacity: .7; }
 .bulb[data-hover-branch] .dragSurface { cursor: grab; }
 .bulb[data-dragging] .dragSurface { cursor: grabbing; }
 .rim {
@@ -33,6 +42,8 @@
 .sector { pointer-events: auto; cursor: pointer; outline: none; touch-action: manipulation; }
 .sectorHit { fill: transparent; }
 .sectorFace { transition: fill 90ms ease; }
+.bulb:has([data-botanical-model="loaded"]) .sectorFace { fill-opacity: .12; }
+.bulb:has([data-botanical-model="loaded"]) .sector[aria-pressed="true"] .sectorFace { fill-opacity: .30; }
 .sectorSeam { fill: none; stroke: #293534; stroke-width: .6; }
 .tick { fill: none; stroke: #a1aea4; stroke-width: .55; }
 .noteLabel {

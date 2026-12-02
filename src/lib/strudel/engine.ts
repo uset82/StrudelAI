@@ -1,6 +1,7 @@
 import { initAudio as initStrudelAudio, webaudioOutput, webaudioRepl } from '@strudel/webaudio';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
+import { createScheduledHapFeed, type ScheduledHapEvent } from './scheduledHaps';
 import * as superdough from 'superdough';
 import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
 import { workletUrl as supradoughWorkletUrl } from 'supradough';
@@ -8,11 +9,18 @@ import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter'
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
+import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 
 export { prepareStudioSamples };
+
+const scheduledHapFeed = createScheduledHapFeed();
+
+export function subscribeScheduledHaps(listener: (event: ScheduledHapEvent) => void): () => void {
+    return scheduledHapFeed.subscribe(listener);
+}
 
 const EXPR_PREFIX = 'expr:';
 const DEFAULT_BEATS_PER_CYCLE = 4;
@@ -1192,6 +1200,7 @@ export async function initAudio() {
             getTime: () => ctx.currentTime,
             editPattern: switchAtStudioBar,
             defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
+                if (scheduledHapFeed.active) scheduledHapFeed.publish(hap.value, time, duration);
                 if (gardenCapture && isGardenRackOutput(hap, gardenCapture.orbit)) {
                     gardenCapture.onEvent(hap);
                 }
@@ -1569,6 +1578,8 @@ export async function updateStrudel(
                 index: (value) => core.n(miniValue(value)),
                 stack: (patterns) => core.stack(...patterns),
                 slowcat: (patterns) => core.slowcat(...patterns),
+                sineRange: applyStudioSineRange,
+                gardenEvent: applyStudioGardenEvent,
                 method: (pattern, name, value) => {
                     if (typeof pattern[name] !== 'function') throw new Error(`The audio engine does not support ${name} on this track.`);
                     return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);

@@ -1,3 +1,11 @@
+:root {
+  /* Locked Grow & anodized-hardware palette (src/lib/studio/growThemeTokens.ts). */
+  --grow-subsoil:#0b110e; --grow-ground:#101814; --grow-well:#16211b; --grow-surface:#1d2b23;
+  --grow-raised:#26372e; --grow-canopy:#394a37; --grow-border:#35483e; --grow-emerald:#7ee058;
+  --grow-amber:#f6b765; --grow-brass:#e6a652; --grow-text:#eef2eb; --grow-muted:#b9c8ba;
+  --grow-rim: inset 0 1px 0 rgba(196,227,138,0.14);
+  --ease-snappy: cubic-bezier(0.2,0,0,1); --ease-spring: cubic-bezier(0.16,1,0.3,1);
+}
 /* Studio surfaces. Musical events and transport state own the accent colors. */
 .wb-studio, .dj-standalone {
   --studio-canvas:#273239; --studio-panel:#404c54; --studio-raised:#4e585e; --studio-well:#263138;
@@ -71,7 +79,7 @@
 .wb-role-drums { background:var(--track-drums); }.wb-role-bass { background:var(--track-bass); }.wb-role-melody { background:var(--track-melody); }.wb-role-voice { background:var(--track-voice); }.wb-role-fx { background:var(--track-fx); }
 .wb-scroll,.wb-instrument,.wb-code-surface { overflow:auto; }.wb-instrument>.instrument { min-height:0; height:100%; overflow:auto; }
 .wb-assistant { flex:0 0 320px; border-left:2px solid #222f35; }.wb-chat-log { min-height:64px; flex:1; overflow:auto; padding:12px; }
-.wb-chat-log article { margin-bottom:14px; padding-left:10px; border-left:2px solid #7f9596; }.wb-chat-log article[data-role=user] { border-color:var(--studio-amber); }
+.wb-chat-log article { border-left: 2px solid var(--grow-emerald, #7ee058); margin-bottom:14px; padding-left:10px; border-left:2px solid #7f9596; }.wb-chat-log article[data-role=user] { border-color:var(--studio-amber); }
 .wb-chat-log article[data-role=error] { border-color:var(--studio-red); }.wb-chat-log article p { white-space:pre-wrap; overflow-wrap:anywhere; margin:3px 0; }
 .wb-chat-log article strong,.wb-chat-log>p { color:#ccd4d3; }.wb-sync,.wb-help summary { display:flex; align-items:center; gap:8px; }
 .wb-sync,.wb-help,.wb-reviews,.wb-tools,.wb-code>details { border-top:1px solid #253138; padding:6px 10px; background:#3a464d; }
@@ -219,19 +227,19 @@
   font:15px/1.5 var(--font-geist-sans),"Segoe UI",sans-serif; color-scheme:dark;
 }
 .wb-home {
-  display:grid; grid-template-columns:minmax(0, 1.15fr) minmax(280px, .85fr); height:100dvh;
-  color:#edf0ed; background:#191d21; font:14px/1.45 var(--font-geist-sans),"Segoe UI",sans-serif;
+  display:grid; grid-template-columns:minmax(0, 1fr); height:100dvh;
+  color:var(--grow-text, #eef2eb); background:var(--grow-ground, #101814); font:14px/1.45 var(--font-geist-sans),"Segoe UI",sans-serif;
 }
 .wb-home-session { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .wb-home-session > section { flex:1; height:auto; }
 .wb-home-session > nav {
   display:flex; align-items:center; justify-content:flex-end; gap:12px; min-height:48px; padding:2px 16px;
-  background:#151922; border-bottom:1px solid #303640;
+  background:var(--grow-surface, #1d2b23); border-bottom:1px solid var(--grow-border, #35483e);
 }
 .wb-home-session > nav button,.wb-home-session > nav select {
   min-height:44px; padding:0 12px; font:inherit; cursor:pointer; color:#eed4af;
 }
-.wb-home-session > nav select { max-width:clamp(100px,35vw,320px); color:#edf0ed; background:#20262d; }
+.wb-home-session > nav select { max-width:clamp(100px,35vw,320px); color:#edf0ed; background:var(--grow-well, #16211b); }
 .wb-home-session > p[role=alert] { color:#f7c4bf; padding:8px 16px; }
 .wb-home-art { display:grid; place-items:center; padding:5vw; border-left:1px solid #363c40; }
 .wb-home-art .wb-record-sleeve { width:min(100%,60vh); }
@@ -297,7 +305,7 @@
 @media(max-width:1099px) {
   .wb-overlay:has(.wb-drawer-assistant) { align-items:flex-end; justify-content:center; }
   .wb-studio .wb-dock-switches button { min-width:44px; min-height:44px; }
-  .wb-drawer.wb-drawer-assistant { width:min(100%,720px); height:min(84dvh,780px); border-radius:12px 12px 0 0; border-top:1px solid #505963; overflow:hidden; padding-bottom:env(safe-area-inset-bottom); background:#0e1218; }
+  .wb-drawer.wb-drawer-assistant { width:min(100%,720px); height:min(84dvh,780px); border-radius:12px 12px 0 0; border-top:1px solid #505963; overflow:hidden; padding-bottom:env(safe-area-inset-bottom); background:var(--grow-ground, #101814); }
   .dj-mixer [aria-label=crossfader],.dj-standalone [aria-label=crossfader] { min-width:44px; min-height:44px; }
   @media(prefers-reduced-motion:no-preference) { .wb-drawer-assistant { animation:wb-sheet-in .32s cubic-bezier(.18,.85,.29,1.04) both; } }
 }

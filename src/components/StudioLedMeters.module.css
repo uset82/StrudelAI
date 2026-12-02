@@ -1,0 +1,48 @@
+/*
+ * Two LED columns (L/R) with an amber peak tip. Segments light by opacity;
+ * the tip is positioned with transform-only updates. Matte brass frame.
+ */
+.meter {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: 5px 5px;
+    gap: 3px;
+    align-items: end;
+    width: 22px;
+    height: 28px;
+    padding: 2px 3px;
+    border: 1px solid #2b3a30;
+    border-radius: 4px;
+    background: var(--g3d-subsoil, #0c130f);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+}
+.meter[data-active="false"] { opacity: 0.6; }
+.row { display: flex; flex-direction: column; gap: 1px; height: 100%; justify-content: flex-end; }
+.segment {
+    display: block;
+    width: 100%;
+    height: 2px;
+    border-radius: 1px;
+    background: linear-gradient(var(--g3d-chlorophyll, #7ee058), #cfe58a);
+    opacity: 0.18;
+    transition: opacity var(--duration-snappy, 150ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+}
+.segment:nth-child(-n+3) { background: var(--g3d-amber, #f6b765); }
+.peak {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--g3d-amber, #f6b765);
+    box-shadow: 0 0 5px rgba(246, 183, 101, 0.65);
+    opacity: 0;
+    pointer-events: none;
+}
+.meter:hover .peak, .meter:focus-within .peak { opacity: 0.9; }
+
+@media (prefers-reduced-motion: reduce) {
+    .segment { transition: none; }
+    .peak { display: none; }
+}

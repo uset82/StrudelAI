@@ -1,0 +1,197 @@
+{
+  "version": "4.0.0",
+  "units": "m",
+  "anchorReference": "Studio Unibody Turntable-Synthesizer Console width = 70.0 cm (0.700 m), 12-inch LP platter well = 25.4 cm",
+  "overallSizeCm": {
+    "width": 70.0,
+    "depth": 48.0,
+    "height": 28.8
+  },
+  "parts": [
+    {
+      "name": "Chassis",
+      "shapeSource": "code",
+      "sizeMeters": [0.700, 0.440, 0.056],
+      "pivotBlenderXYZ": [0.0, 0.0, 0.0],
+      "attachesTo": "Brass_Feet",
+      "material": { "name": "Mat_Chassis_Olive", "hex": "#18241d", "metallic": 0.42, "roughness": 0.40 }
+    },
+    {
+      "name": "Brass_Feet",
+      "shapeSource": "code",
+      "sizeMeters": [0.664, 0.416, 0.035],
+      "pivotBlenderXYZ": [0.0, 0.0, 0.0],
+      "attachesTo": "floor",
+      "material": { "name": "Mat_Brass_CNC", "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29 }
+    },
+    {
+      "name": "OLED_Frame",
+      "shapeSource": "code",
+      "sizeMeters": [0.696, 0.220, 0.248],
+      "pivotBlenderXYZ": [0.0, 0.0, 0.0],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Chassis_Olive", "hex": "#18241d", "metallic": 0.42, "roughness": 0.40 }
+    },
+    {
+      "name": "OLED_Display",
+      "shapeSource": "code",
+      "sizeMeters": [0.632, 0.127, 0.175],
+      "pivotBlenderXYZ": [0.0, 0.156, 0.184],
+      "attachesTo": "OLED_Frame",
+      "material": { "name": "Mat_OLED_Glass", "hex": "#050a08", "metallic": 0.04, "roughness": 0.08 }
+    },
+    {
+      "name": "Platter",
+      "shapeSource": "code",
+      "sizeMeters": [0.246, 0.246, 0.016],
+      "pivotBlenderXYZ": [-0.018, -0.008, 0.0875],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Brass_CNC", "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0.0, 6.283185] }
+    },
+    {
+      "name": "Strobe_LED_Ring",
+      "shapeSource": "code",
+      "sizeMeters": [0.238, 0.238, 0.013],
+      "pivotBlenderXYZ": [-0.018, -0.008, 0.0875],
+      "attachesTo": "Platter",
+      "material": { "name": "Mat_LED_Emerald", "hex": "#64eb46", "metallic": 0.0, "roughness": 0.20, "emissiveHex": "#5ef03e", "emissiveStrength": 3.8 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0.0, 6.283185] }
+    },
+    {
+      "name": "Vinyl_Record",
+      "shapeSource": "code",
+      "sizeMeters": [0.210, 0.210, 0.004],
+      "pivotBlenderXYZ": [-0.018, -0.008, 0.1025],
+      "attachesTo": "Platter",
+      "material": { "name": "Mat_Vinyl_180g", "hex": "#070a08", "metallic": 0.08, "roughness": 0.36 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0.0, 6.283185] }
+    },
+    {
+      "name": "Center_Weight",
+      "shapeSource": "code",
+      "sizeMeters": [0.064, 0.064, 0.024],
+      "pivotBlenderXYZ": [-0.018, -0.008, 0.1058],
+      "attachesTo": "Vinyl_Record",
+      "material": { "name": "Mat_Brass_CNC", "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0.0, 6.283185] }
+    },
+    {
+      "name": "Tonearm",
+      "shapeSource": "code",
+      "sizeMeters": [0.056, 0.210, 0.042],
+      "pivotBlenderXYZ": [0.118, 0.042, 0.090],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Brass_CNC", "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29 },
+      "mechanicalControl01": { "kind": "hinge_rad", "axis": "Z", "range": [-0.58, 0.0] }
+    },
+    {
+      "name": "Knob_Level",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [-0.284, 0.052, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Knob_Filter",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [-0.284, -0.010, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Knob_Resonance",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [-0.284, -0.072, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Knob_Delay",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [0.232, 0.052, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Knob_Reverb",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [0.232, -0.010, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Knob_Room",
+      "shapeSource": "code",
+      "sizeMeters": [0.042, 0.042, 0.025],
+      "pivotBlenderXYZ": [0.232, -0.072, 0.087],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Knob_Grip", "hex": "#101713", "metallic": 0.22, "roughness": 0.56 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.356, 2.356] }
+    },
+    {
+      "name": "Pitch_Fader",
+      "shapeSource": "code",
+      "sizeMeters": [0.024, 0.016, 0.014],
+      "pivotBlenderXYZ": [0.164, -0.050, 0.089],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Brass_CNC", "hex": "#d89d46", "metallic": 0.86, "roughness": 0.29 },
+      "mechanicalControl01": { "kind": "slide_m", "axis": "Y", "range": [-0.031, 0.031] }
+    },
+    {
+      "name": "Pad_Drums",
+      "shapeSource": "code",
+      "sizeMeters": [0.116, 0.070, 0.017],
+      "pivotBlenderXYZ": [-0.256, -0.158, 0.086],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Pad_Cap_Emerald", "hex": "#235230", "metallic": 0.14, "roughness": 0.34, "emissiveHex": "#5ef03e", "emissiveStrength": 0.85 },
+      "mechanicalControl01": { "kind": "press_m", "axis": "Z", "range": [-0.0048, 0.0] }
+    },
+    {
+      "name": "Pad_Bass",
+      "shapeSource": "code",
+      "sizeMeters": [0.116, 0.070, 0.017],
+      "pivotBlenderXYZ": [-0.128, -0.158, 0.086],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Pad_Cap_Amber", "hex": "#4f391b", "metallic": 0.16, "roughness": 0.34, "emissiveHex": "#ffad36", "emissiveStrength": 0.78 },
+      "mechanicalControl01": { "kind": "press_m", "axis": "Z", "range": [-0.0048, 0.0] }
+    },
+    {
+      "name": "Pad_Melody",
+      "shapeSource": "code",
+      "sizeMeters": [0.116, 0.070, 0.017],
+      "pivotBlenderXYZ": [0.0, -0.158, 0.086],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Pad_Cap_Emerald", "hex": "#235230", "metallic": 0.14, "roughness": 0.34, "emissiveHex": "#5ef03e", "emissiveStrength": 0.85 },
+      "mechanicalControl01": { "kind": "press_m", "axis": "Z", "range": [-0.0048, 0.0] }
+    },
+    {
+      "name": "Pad_Voice",
+      "shapeSource": "code",
+      "sizeMeters": [0.116, 0.070, 0.017],
+      "pivotBlenderXYZ": [0.128, -0.158, 0.086],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Pad_Cap_Amber", "hex": "#4f391b", "metallic": 0.16, "roughness": 0.34, "emissiveHex": "#ffad36", "emissiveStrength": 0.78 },
+      "mechanicalControl01": { "kind": "press_m", "axis": "Z", "range": [-0.0048, 0.0] }
+    },
+    {
+      "name": "Pad_FX",
+      "shapeSource": "code",
+      "sizeMeters": [0.116, 0.070, 0.017],
+      "pivotBlenderXYZ": [0.256, -0.158, 0.086],
+      "attachesTo": "Chassis",
+      "material": { "name": "Mat_Pad_Cap_Emerald", "hex": "#235230", "metallic": 0.14, "roughness": 0.34, "emissiveHex": "#5ef03e", "emissiveStrength": 0.85 },
+      "mechanicalControl01": { "kind": "press_m", "axis": "Z", "range": [-0.0048, 0.0] }
+    }
+  ]
+}

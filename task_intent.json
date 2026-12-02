@@ -1,8 +1,8 @@
 {
   "version": "1.0",
-  "taskId": "task-847156",
-  "title": "StrudelAI Pro Dual-Turntable DJ Console",
-  "prompt": "Build a professional hardware-grade Dual-Turntable DJ Console and Pre-Listen Monitor for StrudelAI in dark obsidian/slate (#080a0d, #0e1218, #151922, #1e2430) with Deck A cobalt-cyan (#38bdf8) and Deck B warm tube amber (#f59e0b), machined multi-touch vinyl platters with scratch and outer strobe pitch-bend rim, stacked parallel scrolling beatgrid waveforms, 3-band EQ kill switches, WebAudio FX rack, and mobile/tablet pinned crossfader ergonomics. Zero dashboard card mosaics, concise utility copy, tabular-nums readouts, 44px touch targets.",
+  "taskId": "task-834086",
+  "title": "StrudelAI Interactive 3D Musical Instrument & Workstation",
+  "prompt": "Build StrudelAI Interactive 3D Musical Instrument & Workstation on Next.js 16 + React 19 + Three.js + React Three Fiber v9 + Drei v10 + Blender 4.5 GLB + CodeMirror 6 + Strudel Web Audio + Zustand. Dark forest-olive anodized aluminum (#1d2922), obsidian-moss ground (#0d1410), CNC brushed brass (#e6a652), chlorophyll emerald (#7ee058), vacuum-tube amber (#f6b765), zero cold blue. Modular 21-mesh turntable-synth with tilted interactive OLED live-coding monitor (CODE/MIX/ARRANGE/GARDEN, 16-band FFT, L/R & Master meters, Play/Stop/Record, BPM/Key/Bars), 6 rotary encoders, spinning vinyl platter + moving brass tonearm, Pitch fader, 5 illuminated stem pads, Grow-palette 3D Strudel Chat Dock, and Synplant Garden polish.",
   "requestedStages": [
     "plan",
     "design",
@@ -12,16 +12,16 @@
     "deploy"
   ],
   "constraints": {
-    "experienceType": "cross-platform-mobile",
-    "requiresSEO": false,
-    "requiresVision": false,
+    "experienceType": "seo-fullstack-web",
+    "requiresSEO": true,
+    "requiresVision": true,
     "requiresImageGeneration": false,
     "requiresAnimatedUI": true,
     "requiresGSAPAnimation": false,
     "requires3DScrollCanvas": false,
     "requiresVideoToSite": false,
-    "requiresThreeUI": false,
-    "requiresImageToThreeJS": false,
+    "requiresThreeUI": true,
+    "requiresImageToThreeJS": true,
     "requiresFrictionVector": false,
     "requiresSmoothShadow": true,
     "requiresToolcraft": true,

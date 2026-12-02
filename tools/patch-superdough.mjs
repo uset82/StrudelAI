@@ -18,9 +18,15 @@ if (version !== '1.2.6') {
 }
 
 const source = readFileSync(entry, 'utf8');
+const legacyMeters = [
+    '// Aether Sonic studio output adapter (SuperDough 1.2.6).',
+    'export function getStudioAudioOutput() { return Je().output.destinationGain; }',
+    'export function getStudioOrbitOutput(id) { return gt?.nodes[id]?.output ?? null; }',
+].join('\n');
 const meters = [
     '// Aether Sonic studio output adapter (SuperDough 1.2.6).',
     'export function getStudioAudioOutput() { return Je().output.destinationGain; }',
+    'export function peekStudioAudioOutput() { return gt?.output?.destinationGain ?? null; }',
     'export function getStudioOrbitOutput(id) { return gt?.nodes[id]?.output ?? null; }',
 ].join('\n');
 
@@ -76,6 +82,9 @@ for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, route
         throw new Error('SuperDough 1.2.6 layout differs from the DJ routing adapter.');
     }
     next = next.replace(original, replacement);
+}
+if (next.includes(legacyMeters)) {
+    next = next.replace(legacyMeters, meters);
 }
 for (const addition of [meters, djRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;

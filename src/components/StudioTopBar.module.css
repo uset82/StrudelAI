@@ -1,0 +1,133 @@
+/*
+ * The single studio row. Slots own their own look; this file only lays them
+ * out at 56 px and keeps the brass/forest palette. The transport attributes
+ * and all nested classes stay untouched.
+ */
+
+.bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    height: 56px;
+    padding: 0 12px;
+    background: linear-gradient(#1a2620, #131c17);
+    border-top: 1px solid var(--g3d-seam, #35483e);
+    border-bottom: 1px solid #0a100d;
+    box-shadow: inset 0 1px 0 rgba(196, 227, 138, 0.12);
+    color: var(--g3d-bone, #eef2eb);
+    font: 500 13px/1.35 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+    overflow: hidden;
+}
+
+.brand, .transport, .readouts, .meters, .status, .docks, .settings {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+}
+.nav {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+}
+.nav > :global(.wb-tabs) {
+    flex: 1;
+    height: 56px;
+    gap: 1px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+}
+.nav > :global(.wb-tabs) button {
+    height: 56px;
+    padding: 0 9px;
+    border-bottom: 2px solid transparent;
+}
+.nav > :global(.wb-tabs) button[aria-pressed="true"] {
+    border-bottom-color: var(--g3d-chlorophyll, #7ee058);
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.readouts {
+    font-family: var(--g3d-mono, var(--font-geist-mono), Consolas, monospace);
+    font-variant-numeric: tabular-nums;
+}
+.key {
+    display: grid;
+    align-content: center;
+    gap: 1px;
+    min-width: 58px;
+    min-height: 39px;
+    padding: 2px 9px;
+    border: 1px solid #2a3b30;
+    border-radius: 4px;
+    background: var(--g3d-subsoil, #0c130f);
+    box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.35), 0 1px #4d6a53;
+}
+.key small { color: var(--g3d-lichen-text, #8fa293); font-size: 8px; letter-spacing: 0.12em; }
+.key strong { color: #e4eacb; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.key[data-unassigned] strong { color: var(--g3d-lichen-text, #8fa293); }
+
+.meters {
+    min-width: 132px;
+    justify-content: center;
+}
+
+.status {
+    margin-left: auto;
+    color: var(--g3d-sage, #b9c8ba);
+    font-size: 11px;
+}
+
+.docks {
+    margin-left: 0;
+}
+
+.settings {
+    min-width: 44px;
+    justify-content: center;
+}
+
+.bar :is(button, summary):focus-visible {
+    outline: 2px solid var(--g3d-amber, #f6b765);
+    outline-offset: -2px;
+}
+
+@media (max-width: 1299px) {
+    .bar { gap: 6px; padding-inline: 8px; }
+    .nav > :global(.wb-tabs) button { padding-inline: 6px; font-size: 11px; }
+    .status { display: none; }
+    .readouts { gap: 4px; }
+}
+
+@media (max-width: 1099px) {
+    .nav > :global(.wb-tabs) button span { display: none; }
+    .brand > :global(.wb-brand) strong { display: none; }
+    .meters { min-width: 74px; }
+    .bar > :global(.wb-project-caption) { display: none; }
+}
+
+@media (max-width: 767px) {
+    .bar {
+        height: 54px;
+        min-height: 54px;
+        gap: 3px;
+        padding-inline: 3px;
+    }
+    .nav > :global(.wb-tabs) { height: 45px; }
+    .nav > :global(.wb-tabs) button { min-width: 44px; min-height: 44px; height: 45px; font-size: 10px; }
+    .readouts > :global(.wb-tempo), .readouts > .key { min-height: 32px; }
+    .meters { display: none; }
+    .docks :global(.wb-dock-switches) button { min-width: 44px; min-height: 44px; }
+    .settings { min-width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 410px) {
+    .brand { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bar :is(button, summary) { transition: none; }
+}

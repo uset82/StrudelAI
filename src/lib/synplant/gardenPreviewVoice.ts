@@ -2,7 +2,8 @@ import type { GardenTimbre } from '@/lib/studio/gardenComparison';
 import { projectGardenEvent } from '@/lib/studio/gardenSoundEdit';
 import type { ComparisonPhrase, ComparisonPhraseEvent } from './growVariations';
 import type { loadGardenSample } from './gardenSamples';
-import type { GardenFilterWheel } from './gardenFilterWheel';
+import { gardenWheelRestPosition, type GardenFilterWheel } from './gardenFilterWheel';
+import type { ResolvedGardenPatchControls } from './gardenPatchControls';
 
 type Decoded = NonNullable<Awaited<ReturnType<typeof loadGardenSample>>>;
 
@@ -11,11 +12,145 @@ type Controls = Record<string, number | string>;
 const numeric = (controls: Controls, key: string, fallback: number) =>
     typeof controls[key] === 'number' ? controls[key] : fallback;
 
-function envelope(controls: Controls, duration: number) {
+/** Only the selected sound enters this bus. Other members of a captured kit bypass it. */
+export class GardenPatchBus {
+    readonly input: GainNode;
+    private readonly level: GainNode;
+    private readonly panner: StereoPannerNode;
+    private readonly pitch: ConstantSourceNode;
+    private readonly roomSend: GainNode;
+    private readonly capturedRooms: GainNode;
+    private convolver?: ConvolverNode;
+    private kitRoom?: ConvolverNode;
+    private impulse?: AudioBuffer;
+    private readonly sourcePans = new Map<StereoPannerNode, number>();
+    private disposed = false;
+    private controls: ResolvedGardenPatchControls = { pitchCents: 0, gain: 1 };
+
+    constructor(private readonly ctx: AudioContext, private readonly output: AudioNode) {
+        this.input = ctx.createGain();
+        this.level = ctx.createGain();
+        this.panner = ctx.createStereoPanner();
+        this.roomSend = ctx.createGain();
+        this.capturedRooms = ctx.createGain();
+        this.pitch = ctx.createConstantSource();
+        this.pitch.offset.value = 0;
+        this.roomSend.gain.value = 0;
+        this.input.connect(this.panner).connect(this.level).connect(output);
+        this.panner.connect(this.roomSend);
+        this.pitch.start();
+    }
+
+    bindRecordedRoom(source: AudioNode, amount: number, targeted: boolean) {
+        if (amount <= 0) return;
+        const send = this.ctx.createGain();
+        send.gain.value = bounds(amount, 0, 1);
+        if (targeted) {
+            this.openRoom();
+            send.connect(this.capturedRooms);
+        } else {
+            if (!this.kitRoom) {
+                this.kitRoom = this.createRoom();
+                this.kitRoom.connect(this.output);
+            }
+            send.connect(this.kitRoom);
+        }
+        source.connect(send);
+        return () => send.disconnect();
+    }
+
+    bind(pitches: AudioParam[], panner?: StereoPannerNode) {
+        for (const param of pitches) this.pitch.connect(param);
+        if (panner) {
+            this.sourcePans.set(panner, panner.pan.value);
+            if (this.controls.pan !== undefined) panner.pan.value = 0;
+        }
+        return () => {
+            if (!this.disposed) for (const param of pitches) this.pitch.disconnect(param);
+            if (panner) this.sourcePans.delete(panner);
+        };
+    }
+
+    // Fixed-seed stereo room impulse with decorrelated reflections and a short natural tail.
+    private createRoom() {
+        const ctx = this.ctx;
+        if (!this.impulse) {
+            const ir = ctx.createBuffer(2, Math.ceil(ctx.sampleRate * 0.82), ctx.sampleRate);
+            for (let channel = 0; channel < 2; channel++) {
+                let state = channel + 37;
+                const pcm = ir.getChannelData(channel);
+                for (let i = 0; i < pcm.length; i++) {
+                    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+                    const t = i / ctx.sampleRate;
+                    if (t > 0.014) pcm[i] = (state / 0x80000000 - 1) * Math.exp(-8.5 * t);
+                }
+            }
+            this.impulse = ir;
+        }
+        const room = ctx.createConvolver();
+        room.buffer = this.impulse;
+        return room;
+    }
+
+    private openRoom() {
+        if (this.convolver) return;
+        this.convolver = this.createRoom();
+        this.roomSend.connect(this.convolver).connect(this.level);
+        this.capturedRooms.connect(this.convolver);
+    }
+
+    set(next: ResolvedGardenPatchControls, immediate = false) {
+        const previous = this.controls;
+        this.controls = next;
+        const set = (param: AudioParam, value: number) => {
+            const now = this.ctx.currentTime;
+            if (immediate) {
+                param.cancelScheduledValues(now);
+                param.setValueAtTime(value, now);
+            } else param.setTargetAtTime(value, now, 0.014);
+        };
+        if (previous.pitchCents !== next.pitchCents || immediate) set(this.pitch.offset, next.pitchCents);
+        if (previous.gain !== next.gain || immediate) set(this.level.gain, next.gain);
+        if (previous.pan !== next.pan || immediate) {
+            for (const [panner, native] of this.sourcePans) set(panner.pan, next.pan === undefined ? native : 0);
+            set(this.panner.pan, (next.pan ?? 0.5) * 2 - 1);
+        }
+        if (next.room && !this.convolver) this.openRoom();
+        if (previous.room !== next.room || immediate) {
+            set(this.roomSend.gain, next.room ?? 0);
+            set(this.capturedRooms.gain, next.room === undefined ? 1 : 0);
+        }
+    }
+
+    clearTail() {
+        this.kitRoom?.disconnect();
+        this.kitRoom = undefined;
+        if (!this.convolver) return;
+        this.roomSend.disconnect(this.convolver);
+        this.capturedRooms.disconnect(this.convolver);
+        this.convolver.disconnect();
+        this.convolver = undefined;
+    }
+
+    dispose() {
+        this.disposed = true;
+        this.clearTail();
+        this.pitch.stop();
+        this.pitch.disconnect();
+        this.input.disconnect();
+        this.level.disconnect();
+        this.panner.disconnect();
+        this.roomSend.disconnect();
+        this.capturedRooms.disconnect();
+        this.sourcePans.clear();
+    }
+}
+
+function envelope(controls: Controls, duration: number, releaseOverride?: number) {
     const number = (key: string, fallback: number) => numeric(controls, key, fallback);
     const attack = bounds(number('attack', 0.001), 0.001, duration);
     const decay = bounds(number('decay', 0.001), 0.001, 10);
-    const release = bounds(number('release', 0.01), 0.01, 2);
+    const release = releaseOverride ?? bounds(number('release', 0.01), 0.01, 4);
     const sustain = bounds(number('sustain', controls.decay === undefined ? 1 : 0.001), 0.001, 1);
     const decayUsed = Math.min(duration - attack, decay);
     const held = 1 - (1 - sustain) * decayUsed / decay;
@@ -79,13 +214,20 @@ function waveRms(sound: string) {
 /** Render one frozen event, with a per-voice trim on altered events only. */
 export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, start: number, seconds: number,
     event: ComparisonPhraseEvent, phrase: ComparisonPhrase, patch: GardenTimbre | undefined,
-    sample: Decoded | undefined, frequency: number, noise: AudioBuffer, ended: () => void, wheel: GardenFilterWheel) {
+    sample: Decoded | undefined, frequency: number, noise: AudioBuffer, ended: () => void, wheel: GardenFilterWheel,
+    patchBus?: GardenPatchBus, patchRelease?: number) {
     const originalEvent = {onset:event.onsetBeats / 4, duration:event.durationBeats / 4, note:event.note,
         sound:event.sampleToken, sampleIndex:event.sampleIndex, velocity:event.velocity, gain:event.gain ?? 0.8,
         controls:event.controls};
     const target = { trackId:phrase.trackId, drumVoice:phrase.targetSampleToken };
     const original = projectGardenEvent(originalEvent, target);
-    const controls = projectGardenEvent(originalEvent, target, patch);
+    // Performance controls are applied continuously by the selected voice bus; project only the static genes.
+    const genes = patch && patchBus ? {synth:patch.synth, cutoffHz:patch.cutoffHz, resonance:patch.resonance,
+        attack:patch.attack, decay:patch.decay} : patch;
+    const controls = projectGardenEvent(originalEvent, target, genes);
+    const targeted = phrase.trackId !== 'drums' || (phrase.targetSampleToken
+        ? event.sampleToken === phrase.targetSampleToken
+        : phrase.targetDrumVoice === undefined || event.drumVoice === phrase.targetDrumVoice);
     const number = (key: string, fallback: number) => numeric(controls, key, fallback);
     const originalSound = String(original.s ?? 'sine');
     const sound = String(controls.s ?? originalSound);
@@ -99,7 +241,7 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
     const duration = Math.min(seconds * bounds(number('clip', 1), 0.01, 8), sampleSeconds);
     if (!(duration > 0)) return null;
 
-    let source: AudioScheduledSourceNode;
+    let source: OscillatorNode | AudioBufferSourceNode;
     if (sample && sound === originalSound) {
         const buffer = ctx.createBufferSource();
         buffer.buffer = sample.buffer;
@@ -115,13 +257,13 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
     } else {
         const oscillator = ctx.createOscillator();
         oscillator.type = sound === 'triangle' || sound === 'square' || sound === 'sawtooth' ? sound : 'sine';
-        oscillator.frequency.setValueAtTime(drumVoice === 'kick' ? 135 : frequency, start);
+        oscillator.frequency.setValueAtTime(drumVoice === 'kick' ? 135 : number('freq', frequency), start);
         if (drumVoice === 'kick') oscillator.frequency.exponentialRampToValueAtTime(45, start + 0.075);
         oscillator.start(start);
         source = oscillator;
     }
 
-    const env = envelope(controls, duration);
+    const env = envelope(controls, duration, targeted ? patchRelease : undefined);
     const originalEnv = envelope(original, duration);
     const changed = controls.s !== original.s || controls.cutoff !== original.cutoff || controls.resonance !== original.resonance
         || controls.attack !== original.attack || controls.decay !== original.decay;
@@ -132,7 +274,8 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
                 / Math.max(1e-12, sampleEnergy(sample.buffer, begin, rate, duration, controls)));
         } else {
             const waveTrim = drumVoice || isNoise ? 1 : waveRms(originalSound) / waveRms(sound);
-            trim = waveTrim * Math.sqrt(originalEnv.energy / env.energy);
+            // Loudness-match the genes before applying the musician's intentional release override.
+            trim = waveTrim * Math.sqrt(originalEnv.energy / envelope(controls, duration).energy);
         }
     }
     const peak = bounds(number('gain', 0.8), 0, 4) * bounds(number('velocity', 1), 0, 2)
@@ -142,10 +285,7 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
     lowpass.type = 'lowpass';
     lowpass.frequency.value = bounds(number('cutoff', ctx.sampleRate / 2), 20, ctx.sampleRate / 2);
     lowpass.Q.value = bounds(number('resonance', 0), 0, 32);
-    const targeted = phrase.trackId !== 'drums' || (phrase.targetSampleToken
-        ? event.sampleToken === phrase.targetSampleToken
-        : phrase.targetDrumVoice === undefined || event.drumVoice === phrase.targetDrumVoice);
-    const releaseWheel = targeted ? wheel.attach(lowpass) : undefined;
+    const releaseWheel = targeted ? wheel.attach(lowpass, gardenWheelRestPosition(lowpass.frequency.value)) : undefined;
     const highpass = ctx.createBiquadFilter();
     highpass.type = 'highpass';
     highpass.frequency.value = bounds(number('hcutoff', 0), 0, ctx.sampleRate / 2);
@@ -157,9 +297,14 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
     if (env.decayUsed > 0) level.gain.linearRampToValueAtTime(peak * env.held, start + env.attack + env.decayUsed);
     level.gain.setValueAtTime(peak * env.held, start + duration);
     level.gain.linearRampToValueAtTime(0, start + duration + env.release);
-    source.connect(lowpass).connect(highpass).connect(level).connect(panner).connect(output);
+    const bus = targeted ? patchBus : undefined;
+    const unbind = bus?.bind([source.detune], panner);
+    const unbindRoom = patchBus?.bindRecordedRoom(panner, number('room', 0), targeted);
+    source.connect(lowpass).connect(highpass).connect(level).connect(panner).connect(bus?.input ?? output);
     source.onended = () => {
         releaseWheel?.();
+        unbind?.();
+        unbindRoom?.();
         for (const node of [source, lowpass, highpass, level, panner]) node.disconnect();
         ended();
     };

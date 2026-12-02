@@ -1,0 +1,221 @@
+.stage {
+    position: relative;
+    width: 100%;
+    max-width: 1640px;
+    height: 100%;
+    min-height: 0;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Seamless widescreen 1080p/1440p studio stage — expands heroically across ~78% of screen width */
+.canvasShell {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    flex: 1 1 auto;
+    min-height: 360px;
+    overflow: visible;
+    background: transparent;
+    isolation: isolate;
+}
+
+/* Symmetrical studio desk contact shadow + warm 18k gold foot reflections + pad neon table spill */
+.canvasShell::before {
+    content: "";
+    position: absolute;
+    left: 8%;
+    right: 8%;
+    bottom: 0%;
+    height: 28%;
+    border-radius: 50%;
+    background:
+        radial-gradient(44% 48% at 50% 66%, rgba(0, 0, 0, 0.90) 0%, rgba(0, 0, 0, 0.58) 56%, transparent 84%),
+        radial-gradient(11% 34% at 23% 78%, rgba(235, 180, 92, 0.34) 0%, transparent 72%),
+        radial-gradient(11% 34% at 77% 78%, rgba(235, 180, 92, 0.34) 0%, transparent 72%),
+        radial-gradient(36% 30% at 50% 70%, rgba(94, 240, 62, 0.14) 0%, rgba(245, 173, 66, 0.11) 52%, transparent 80%);
+    filter: blur(7px);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.oledCss3dViewport {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 4;
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.oledCss3dPlane {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+    pointer-events: auto;
+    will-change: transform;
+}
+
+.oledHtmlWrapper {
+    pointer-events: auto;
+    user-select: text;
+}
+
+/* Lock OLED HTML flush inside the 2.92:1 Champagne Silver-Gold 3D bezel */
+.oledHtmlWrapper > section {
+    width: 100% !important;
+    height: 100% !important;
+    aspect-ratio: auto !important;
+    border-radius: 5px;
+    box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.72);
+}
+
+/* Sleek ephemeral hardware readout badge shown ONLY while turning a 3D knob / fader / pad */
+.liveControlHud {
+    position: absolute;
+    top: 12px;
+    right: 20px;
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: rgba(8, 14, 11, 0.92);
+    border: 1px solid rgba(223, 208, 176, 0.52);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(247, 239, 224, 0.18);
+    color: #f4f6f0;
+    font: 600 11px/1.2 var(--font-geist-mono), monospace;
+    letter-spacing: 0.06em;
+    pointer-events: none;
+}
+
+.liveControlHud span {
+    color: #dfd0b0;
+}
+
+.liveControlHud strong {
+    color: var(--grow-emerald, #7ee058);
+    font-weight: 700;
+}
+
+/* Screen-reader & keyboard-only hardware controls: invisible at rest, revealed cleanly on Tab focus */
+.srOnlyHardware {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.srOnlyHardware:focus-within {
+    position: relative;
+    width: auto;
+    height: auto;
+    margin: 6px auto 0;
+    padding: 8px 12px;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    border-radius: 10px;
+    background: rgba(13, 21, 17, 0.96);
+    border: 1px solid #dfd0b0;
+    z-index: 12;
+}
+
+.padGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.padBtn {
+    min-height: 36px;
+    min-width: 64px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--grow-border, #35483e);
+    background: var(--grow-subsoil, #0b110e);
+    color: var(--grow-text, #eef2eb);
+    font: 600 11px/1 var(--font-geist-mono), monospace;
+    cursor: pointer;
+}
+
+.knobGroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.knobControl {
+    display: grid;
+    gap: 2px;
+    min-width: 72px;
+    color: var(--grow-muted, #b9c8ba);
+    font: 600 10px/1.1 var(--font-geist-mono), monospace;
+}
+
+.resetBtn {
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid #8c7a56;
+    background: var(--grow-raised, #26372e);
+    color: var(--grow-text, #eef2eb);
+    font: 600 11px/1 var(--font-geist-mono), monospace;
+    cursor: pointer;
+}
+
+.fallbackShell {
+    width: 100%;
+    max-width: 860px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #16211b, #0e1612);
+    border: 1px solid rgba(223, 208, 176, 0.28);
+}
+
+.mobileOledDock {
+    width: 100%;
+}
+
+@media (max-width: 820px) {
+    .stage {
+        height: auto;
+        gap: 8px;
+    }
+
+    .canvasShell {
+        flex: 0 0 auto;
+        height: 230px;
+        min-height: 230px;
+    }
+
+    .padBtn,
+    .resetBtn {
+        min-height: 44px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .oledCss3dViewport {
+        transition: none;
+    }
+}

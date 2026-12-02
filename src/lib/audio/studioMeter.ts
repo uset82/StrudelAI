@@ -12,6 +12,7 @@ export const STUDIO_ORBITS: Record<InstrumentType, number> = {
 
 type StudioOutputAdapter = {
     getStudioAudioOutput?: () => GainNode;
+    peekStudioAudioOutput?: () => GainNode | null;
     getStudioOrbitOutput?: (orbit: number) => GainNode | null;
 };
 
@@ -22,6 +23,15 @@ const outputTaps = new WeakMap<GainNode, AnalyserNode>();
 export function getStudioMasterOutput() {
     if (typeof window === 'undefined') return null;
     return outputAdapter.getStudioAudioOutput?.() ?? null;
+}
+
+/** Read-only master tap that never initializes an AudioContext before user unlock. */
+export function peekStudioMasterOutput() {
+    if (typeof window === 'undefined') return null;
+    if (typeof outputAdapter.peekStudioAudioOutput === 'function') {
+        return outputAdapter.peekStudioAudioOutput();
+    }
+    return null;
 }
 
 export function getStudioStemOutput(track: InstrumentType) {
@@ -56,7 +66,7 @@ function getOutputAnalyser(source: GainNode) {
 }
 
 export function getStudioMasterAnalyser() {
-    const source = getStudioMasterOutput();
+    const source = peekStudioMasterOutput();
     return source && source.context.state !== 'closed' ? getOutputAnalyser(source) : null;
 }
 

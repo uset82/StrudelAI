@@ -15,7 +15,9 @@ use the frontend designer skills and agents in order to make it modern and nice
 1. The home [strudelzeroai.canner.app](https://strudelzeroai.canner.app/)
    main UI looks boring and sad
    there is nodescription what is
-   strudel remove the blue color 
+   strudel remove the blue color
 
    2. the chatbot color as well is boring with blue color
       maybe use the palette colors use in the grow feature
+
+      make sure to mark the whole boxes and confirm you have done with the task plan

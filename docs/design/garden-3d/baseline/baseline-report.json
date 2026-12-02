@@ -1,0 +1,229 @@
+{
+  "base": "http://127.0.0.1:3163",
+  "capturedAt": "2026-12-01T23:25:12.146Z",
+  "pages": [
+    {
+      "name": "garden",
+      "path": "/#studio=garden",
+      "viewport": "1672x941",
+      "file": "docs\\design\\garden-3d\\baseline\\garden-1672x941.png",
+      "ms": 4043,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": {
+        "toneControls": 5,
+        "sectors": 12,
+        "renderer": "webgl",
+        "plantSeed": "bass:subsoil",
+        "slots": [
+          "Original",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "garden",
+      "path": "/#studio=garden",
+      "viewport": "1920x1080",
+      "file": "docs\\design\\garden-3d\\baseline\\garden-1920x1080.png",
+      "ms": 3899,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": {
+        "toneControls": 5,
+        "sectors": 12,
+        "renderer": "webgl",
+        "plantSeed": "bass:subsoil",
+        "slots": [
+          "Original",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "garden",
+      "path": "/#studio=garden",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\garden-1440x900.png",
+      "ms": 3932,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": {
+        "toneControls": 5,
+        "sectors": 12,
+        "renderer": "webgl",
+        "plantSeed": "bass:subsoil",
+        "slots": [
+          "Original",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "garden",
+      "path": "/#studio=garden",
+      "viewport": "1280x720",
+      "file": "docs\\design\\garden-3d\\baseline\\garden-1280x720.png",
+      "ms": 3801,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": {
+        "toneControls": 5,
+        "sectors": 12,
+        "renderer": "webgl",
+        "plantSeed": "bass:subsoil",
+        "slots": [
+          "Original",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "garden",
+      "path": "/#studio=garden",
+      "viewport": "390x844",
+      "file": "docs\\design\\garden-3d\\baseline\\garden-390x844.png",
+      "ms": 3598,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": {
+        "toneControls": 5,
+        "sectors": 12,
+        "renderer": "webgl",
+        "plantSeed": "bass:subsoil",
+        "slots": [
+          "Original",
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "errors": []
+    },
+    {
+      "name": "home",
+      "path": "/",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\home-1440x900.png",
+      "ms": 3484,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "arrange",
+      "path": "/#studio=arrange",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\arrange-1440x900.png",
+      "ms": 2829,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "code",
+      "path": "/#studio=code",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\code-1440x900.png",
+      "ms": 2801,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "dj",
+      "path": "/#studio=dj",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\dj-1440x900.png",
+      "ms": 2819,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "ssnn",
+      "path": "/#studio=ssnn",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\ssnn-1440x900.png",
+      "ms": 2853,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "voice",
+      "path": "/#studio=voice",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\voice-1440x900.png",
+      "ms": 2783,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    },
+    {
+      "name": "hub",
+      "path": "/#studio=hub",
+      "viewport": "1440x900",
+      "file": "docs\\design\\garden-3d\\baseline\\hub-1440x900.png",
+      "ms": 2781,
+      "cold": {
+        "audioContexts": 0,
+        "workers": 0,
+        "mic": 0
+      },
+      "probe": null,
+      "errors": []
+    }
+  ]
+}

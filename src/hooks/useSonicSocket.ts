@@ -17,7 +17,7 @@ import { SSNNState } from '@/types/ssnn';
 import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import { createGardenComparisonPort } from '@/lib/studio/gardenComparisonPort';
-import { applyGardenCandidate } from '@/lib/studio/gardenApply';
+import { applyGardenCandidate, applyGardenOriginalControls } from '@/lib/studio/gardenApply';
 import type { GardenApplyResult } from '@/lib/studio/gardenComparison';
 import { readGardenTrackPhrase } from '@/lib/studio/gardenPhraseCapture';
 import { captureGardenPhrase } from '@/lib/strudel/engine';
@@ -59,7 +59,10 @@ export interface StudioArrangementBridge {
 }
 export type HomeMusicResult = {
     source: string;
+    displayCode?: string;
     bpm: number;
+    musicalKey?: string;
+    bars?: number;
     state?: SonicSessionState;
     thought?: string;
     notice?: string;
@@ -722,17 +725,20 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         return reply;
     }, [publishProject]);
 
-    const gardenComparison = useMemo(() => createGardenComparisonPort({
-        room:resolveRoomId, project:() => studioProjectRef.current, tempo:() => stateRef.current?.bpm ?? 120,
-        read: readGardenTrackPhrase, record: captureGardenPhrase,
-        write(target, candidate) {
-            const {project, result} = applyGardenCandidate(studioProjectRef.current, target, candidate);
+    const gardenComparison = useMemo(() => {
+        function publishSound({project, result}: ReturnType<typeof applyGardenCandidate>) {
             publishProject(project);
             if (result.status === 'review') setGardenSoundReview(result.draft);
             setStudioFeedback(result.status === 'applied' ? 'Garden sound applied. Undo restores the previous sound.' : result.reason);
             return result;
-        },
-    }), [publishProject]);
+        }
+        return createGardenComparisonPort({
+            room:resolveRoomId, project:() => studioProjectRef.current, tempo:() => stateRef.current?.bpm ?? 120,
+            read: readGardenTrackPhrase, record: captureGardenPhrase,
+            write: (target, candidate) => publishSound(applyGardenCandidate(studioProjectRef.current, target, candidate)),
+            writeOriginal: request => publishSound(applyGardenOriginalControls(studioProjectRef.current, request)),
+        });
+    }, [publishProject]);
 
     const openStudioDraft = useCallback((trackId: StudioTrack, source?: string) => {
         const project = studioProjectRef.current;
@@ -912,7 +918,10 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 const thought = typeof data.thought === 'string' ? data.thought : '';
                 const notice = thought.includes(BUILT_IN_GENERATOR_NOTICE) ? BUILT_IN_GENERATOR_NOTICE : undefined;
                 reply(thought || 'Your tracks are ready.');
-                return { source: buildStrudelCode(resultState), bpm: resultState.bpm, state: resultState, thought, notice };
+                const displayCode = typeof data.displayCode === 'string' && data.displayCode.trim() ? data.displayCode : undefined;
+                const musicalKey = typeof data.musicalKey === 'string' && data.musicalKey.trim() ? data.musicalKey : resultState.scale;
+                const bars = typeof data.bars === 'number' && Number.isFinite(data.bars) ? data.bars : undefined;
+                return { source: buildStrudelCode(resultState), displayCode, bpm: resultState.bpm, musicalKey, bars, state: resultState, thought, notice };
             }
             if (data.type === 'code' && typeof data.code === 'string' && data.code.trim()) {
                 reply(data.thought || 'Your pattern is ready.');

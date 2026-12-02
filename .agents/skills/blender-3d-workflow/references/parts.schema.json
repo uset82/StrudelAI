@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Blender3DPartsSpec",
+  "description": "Pre-modeling dimensional, attachment, material, and 0-1 mechanical rig specification (Numbers Before Geometry + apekshik/anymachine convention).",
+  "type": "object",
+  "required": ["version", "units", "anchorReference", "overallSizeCm", "parts"],
+  "properties": {
+    "version": { "type": "string", "example": "1.0.0" },
+    "units": { "type": "string", "enum": ["cm", "m"], "default": "m" },
+    "anchorReference": {
+      "type": "string",
+      "description": "Real-world physical dimension used to calibrate scale (e.g. '12-inch LP = 0.3048 m' or 'Console width = 0.700 m')."
+    },
+    "overallSizeCm": {
+      "type": "object",
+      "required": ["width", "depth", "height"],
+      "properties": {
+        "width": { "type": "number", "minimum": 0.1 },
+        "depth": { "type": "number", "minimum": 0.1 },
+        "height": { "type": "number", "minimum": 0.1 }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "shapeSource", "sizeMeters", "pivotBlenderXYZ", "attachesTo", "material"],
+        "properties": {
+          "name": { "type": "string", "description": "Exact exported glTF node name." },
+          "shapeSource": { "type": "string", "enum": ["code", "generator", "procedural-hybrid"] },
+          "sizeMeters": {
+            "type": "array",
+            "items": { "type": "number", "minimum": 0 },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "[widthX, depthY, heightZ] in Blender Z-up metres."
+          },
+          "pivotBlenderXYZ": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Local origin / mechanical pivot from base centre (0,0,0)."
+          },
+          "attachesTo": {
+            "type": ["string", "null"],
+            "description": "Parent node name (or 'floor' for base parts); attachment gap must be 0.0 mm."
+          },
+          "material": {
+            "type": "object",
+            "required": ["name", "hex", "metallic", "roughness"],
+            "properties": {
+              "name": { "type": "string" },
+              "hex": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+              "metallic": { "type": "number", "minimum": 0, "maximum": 1 },
+              "roughness": { "type": "number", "minimum": 0.05, "maximum": 1 },
+              "emissiveHex": { "type": "string" },
+              "emissiveStrength": { "type": "number", "minimum": 0 }
+            }
+          },
+          "mechanicalControl01": {
+            "type": "object",
+            "description": "Optional apekshik/anymachine 0..1 normalized mechanical degree of freedom.",
+            "required": ["kind", "axis", "range"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["hinge_rad", "rotary_rad", "slide_m", "press_m"] },
+              "axis": { "type": "string", "enum": ["X", "Y", "Z"] },
+              "range": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "url": "http://127.0.0.1:3115/",
+  "testedAt": "2026-12-02T00:25:01.175Z",
+  "checks": {
+    "coldLoadAndGlb21": {
+      "contexts": 0,
+      "workers": 0,
+      "mic": 0,
+      "nodeCount": 21,
+      "staticCamera": true,
+      "canvasCount": 1,
+      "canvasWidth": 1348,
+      "canvasHeight": 559,
+      "canvasPoint": {
+        "x": 86,
+        "y": 179
+      },
+      "oledBefore": {
+        "left": 402.6,
+        "top": 188.7,
+        "width": 635
+      },
+      "scrollOverflow": 0,
+      "oledAfterDrag": {
+        "left": 402.6,
+        "top": 188.7
+      }
+    },
+    "fhd1920x1080CanvasWidth": 1640,
+    "zeroColdBlueHome": true,
+    "rockPromptGeneratedSilently": true,
+    "livePlaybackAnd3DKinematics": {
+      "platter": -0.8637921308151117,
+      "tonearm": -0.34960227827155177,
+      "liveBadge": true,
+      "runningContexts": 1
+    },
+    "hardwareControls3DSync": {
+      "pitchOffsetZ": -0.02325,
+      "filterAngleRad": 4.319689898685965
+    },
+    "oledTabsVerified": [
+      "CODE",
+      "MIX",
+      "ARRANGE",
+      "GARDEN"
+    ],
+    "recordingExercised": true,
+    "stopAndTonearmPark": -0.07091173072231216,
+    "mobileResponsive": {
+      "width": 390,
+      "height": 844,
+      "overflowPx": 0
+    }
+  },
+  "audioMetrics": {
+    "ok": true,
+    "sampleRate": 48000,
+    "sampleCount": 106496,
+    "durationSec": 2.22,
+    "rmsDbfs": -24.84,
+    "peakDbfs": -7.41
+  },
+  "screenshots": [
+    "01-home-3d-workstation-idle-1440x900.png",
+    "00-home-3d-workstation-1920x1080.png",
+    "02-home-3d-workstation-playing-1440x900.png",
+    "03-oled-mix-view-1440x900.png",
+    "04-home-3d-workstation-mobile-390x844.png",
+    "05-garden-grow-chat-1440x900.png"
+  ]
+}

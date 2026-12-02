@@ -1,0 +1,292 @@
+{
+  "sourceCssDiagnostic": false,
+  "checks": [
+    {
+      "name": "Garden cold entry",
+      "status": "pass",
+      "activity": {
+        "contexts": 0,
+        "resumes": 0,
+        "bufferStarts": 0,
+        "mediaPlay": 0,
+        "mic": 0,
+        "workers": 0,
+        "neuralWorkers": 0
+      },
+      "renderer": "webgl"
+    },
+    {
+      "name": "12 audible pitch ring sectors",
+      "status": "pass",
+      "audible": [
+        {
+          "label": "C, play at 25% growth",
+          "input": "pointer",
+          "frames": 21504,
+          "rms": 0.05618715633412486,
+          "peak": 0.13376377522945404,
+          "stereoDifference": 0,
+          "midi": 36.04424680289449
+        },
+        {
+          "label": "C#, play at 25% growth",
+          "input": "pointer",
+          "frames": 26624,
+          "rms": 0.07578507651133198,
+          "peak": 0.21336734294891357,
+          "stereoDifference": 0,
+          "midi": 37.11746780587783
+        },
+        {
+          "label": "D, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.07591270146081927,
+          "peak": 0.22194863855838776,
+          "stereoDifference": 0,
+          "midi": 38.154444827687506
+        },
+        {
+          "label": "D#, play at 25% growth",
+          "input": "pointer",
+          "frames": 25600,
+          "rms": 0.07601554030599454,
+          "peak": 0.21016351878643036,
+          "stereoDifference": 0,
+          "midi": 38.80781823595602
+        },
+        {
+          "label": "E, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.07602015683310215,
+          "peak": 0.21498006582260132,
+          "stereoDifference": 0,
+          "midi": 40.07373578212379
+        },
+        {
+          "label": "F, play at 25% growth",
+          "input": "pointer",
+          "frames": 25600,
+          "rms": 0.08831956089512094,
+          "peak": 0.22515350580215454,
+          "stereoDifference": 0,
+          "midi": 41.056259866776685
+        },
+        {
+          "label": "F#, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.0835828024765728,
+          "peak": 0.21525102853775024,
+          "stereoDifference": 0,
+          "midi": 42.09791779722396
+        },
+        {
+          "label": "G, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.07834263884943482,
+          "peak": 0.2321939915418625,
+          "stereoDifference": 0,
+          "midi": 43.06379681154837
+        },
+        {
+          "label": "G#, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.08467250656031214,
+          "peak": 0.22981391847133636,
+          "stereoDifference": 0,
+          "midi": 44.086764250970504
+        },
+        {
+          "label": "A, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.08487704017526573,
+          "peak": 0.23409347236156464,
+          "stereoDifference": 0,
+          "midi": 45.01443296497989
+        },
+        {
+          "label": "A#, play at 25% growth",
+          "input": "pointer",
+          "frames": 24576,
+          "rms": 0.08572177050225446,
+          "peak": 0.23227019608020782,
+          "stereoDifference": 0,
+          "midi": 45.99463853610438
+        },
+        {
+          "label": "B, play at 25% growth",
+          "input": "pointer",
+          "frames": 25600,
+          "rms": 0.08231374074718767,
+          "peak": 0.23104193806648254,
+          "stereoDifference": 0,
+          "midi": 47.03369075605747
+        }
+      ]
+    },
+    {
+      "name": "Audition Original and three grown variations",
+      "status": "pass",
+      "slots": [
+        {
+          "slot": "Original",
+          "frames": 41984,
+          "rms": 0.06828695411187892,
+          "peak": 0.20645742118358612,
+          "stereoDifference": 0,
+          "midi": 36.52384369070623
+        },
+        {
+          "slot": "A",
+          "frames": 51200,
+          "rms": 0.06211335039480568,
+          "peak": 0.34959250688552856,
+          "stereoDifference": 0,
+          "midi": 36.71946543865543
+        },
+        {
+          "slot": "B",
+          "frames": 53248,
+          "rms": 0.08701362007364959,
+          "peak": 0.34535059332847595,
+          "stereoDifference": 0,
+          "midi": 36.917322912118266
+        },
+        {
+          "slot": "C",
+          "frames": 50176,
+          "rms": 0.07880557699315946,
+          "peak": 0.38092145323753357,
+          "stereoDifference": 0,
+          "midi": 36.917322912118266
+        }
+      ],
+      "interpretationRequests": 0
+    },
+    {
+      "name": "Branch drag grows and releases to silence",
+      "status": "pass",
+      "frames": 97280,
+      "rms": 0.10014970577598667,
+      "peak": 0.37493449449539185,
+      "stereoDifference": 0,
+      "midi": 36.04424680289449
+    },
+    {
+      "name": "Mod wheel keyboard sweep uses a held audio preview",
+      "status": "pass",
+      "frames": 34816,
+      "rms": 0.1864817027554107,
+      "peak": 0.3518906235694885,
+      "stereoDifference": 0,
+      "midi": 36.13910917991865
+    },
+    {
+      "name": "Five tone controls respond to keyboard and keep output audible",
+      "status": "pass",
+      "values": {
+        "tuningCents": {
+          "value": 600,
+          "frames": 30720,
+          "rms": 0.17848856635462407,
+          "peak": 0.39118269085884094,
+          "stereoDifference": 0,
+          "midi": 42.09791779722396
+        },
+        "atonality": {
+          "value": 1,
+          "frames": 29696,
+          "rms": 0.1798171483477236,
+          "peak": 0.3843666911125183,
+          "stereoDifference": 0,
+          "midi": 34.593149415779216
+        },
+        "effect": {
+          "value": 1,
+          "frames": 30720,
+          "rms": 0.15045223129002835,
+          "peak": 0.48425936698913574,
+          "stereoDifference": 0.1507545563088329,
+          "midi": 36.330407706346904
+        },
+        "releaseSeconds": {
+          "value": 4,
+          "frames": 31744,
+          "rms": 0.17045742638128386,
+          "peak": 0.3485485315322876,
+          "stereoDifference": 0,
+          "midi": 36.71946543865543
+        },
+        "volumeDb": {
+          "value": 6,
+          "frames": 30720,
+          "rms": 0.2831100890962493,
+          "peak": 0.6298674941062927,
+          "stereoDifference": 0,
+          "midi": 36.13910917991865
+        }
+      }
+    },
+    {
+      "name": "WebGL-disabled Garden plays through the fallback",
+      "status": "fail",
+      "message": "locator.getAttribute: Timeout 60000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('[data-garden-plant-scene]')\u001b[22m\n"
+    },
+    {
+      "name": "PAT bass scheduled notes use the Web Audio clock",
+      "status": "pass",
+      "events": [
+        {
+          "onset": 0.5912499999999999,
+          "duration": 0.46875,
+          "midi": 39,
+          "pitchClass": 3,
+          "sound": "triangle",
+          "orbit": 12,
+          "track": "bass",
+          "gain": 0.24,
+          "lookahead": 0.3112499999999999
+        },
+        {
+          "onset": 1.06,
+          "duration": 0.46875,
+          "midi": 36,
+          "pitchClass": 0,
+          "sound": "triangle",
+          "orbit": 12,
+          "track": "bass",
+          "gain": 0.24,
+          "lookahead": 0.27866666666666673
+        },
+        {
+          "onset": 1.52875,
+          "duration": 0.46875,
+          "midi": 39,
+          "pitchClass": 3,
+          "sound": "triangle",
+          "orbit": 12,
+          "track": "bass",
+          "gain": 0.24,
+          "lookahead": 0.23808333333333342
+        },
+        {
+          "onset": 1.9975,
+          "duration": 0.46875,
+          "midi": 36,
+          "pitchClass": 0,
+          "sound": "triangle",
+          "orbit": 12,
+          "track": "bass",
+          "gain": 0.24,
+          "lookahead": 0.3175000000000001
+        }
+      ]
+    }
+  ],
+  "pending": []
+}

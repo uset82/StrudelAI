@@ -28,6 +28,7 @@ export interface GardenComparisonBarProps {
     /** Apply is its own action, never a side effect of selecting. */
     onApply?: () => void;
     applyDisabled?: boolean;
+    canApplyOriginal?: boolean;
     applyHint?: string;
 
     disabled?: boolean;
@@ -49,12 +50,12 @@ export function GardenComparisonBar({
     playing, onPlay, onStop,
     phrase, onCapturePhrase, capturing,
     referenceLabel, onReference,
-    onApply, applyDisabled, applyHint,
+    onApply, applyDisabled, applyHint, canApplyOriginal,
     disabled, showStatus = true, id, className,
 }: GardenComparisonBarProps) {
     const hasPhrase = typeof phrase === 'string' && phrase.trim().length > 0;
     const canPlay = !disabled && hasPhrase && (playing ? Boolean(onStop) : Boolean(onPlay));
-    const applyBlocked = disabled || applyDisabled || selected === 'Original' || !onApply;
+    const applyBlocked = disabled || applyDisabled || (selected === 'Original' && !canApplyOriginal) || !onApply;
 
     return <section id={id} className={`${styles.bar}${className ? ` ${className}` : ''}`} aria-label="Audition and apply">
         <GardenVariationSelector view={view} selected={selected} onSelect={onSelect}
@@ -92,7 +93,7 @@ export function GardenComparisonBar({
 
             <button type="button" className={styles.apply}
                 aria-label="Apply this sound to the track"
-                title={applyHint ?? 'Changes the tone only. Pitches, timing and your code stay as they are.'}
+                title={applyHint ?? 'Apply the sound and its settings to the selected track.'}
                 disabled={applyBlocked}
                 onClick={() => onApply?.()}>
                 Apply sound

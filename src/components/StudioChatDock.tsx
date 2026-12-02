@@ -1,15 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AudioLines, Check, Disc3, Headphones, MessageSquare, Mic, Play, Send, Square, X } from 'lucide-react';
+import { AudioLines, Check, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
 import { STUDIO_QUICK_PROMPTS } from '@/lib/dj/djQuickPrompts';
 import { dispatchDjSmartAction, parseDjSmartActions, type DjLocalActions } from '@/lib/studio/djChat';
 import { transitionPreview, type DjSmartAction } from '@/lib/studio/djSmartMixPlan';
 import type { DjView } from '@/lib/studio/browser-dj-session';
+import type { StudioChatDockExtensionProps } from './studioChromeTypes';
 import styles from './StudioChatDock.module.css';
 
 const GROOVE_PATH = 'M82 17H44C24 17 13 27 13 41s11 23 29 23h13c8 0 12 4 12 9s-4 9-13 9H21 M77 32H43c-9 0-15 3-15 10s6 10 15 10h12c18 0 28 9 28 22S71 96 53 96H16';
-export const GROOVE_ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112"><rect width="100" height="112" rx="16" fill="#151922"/><path d="' + GROOVE_PATH + '" fill="none" stroke="#efac54" stroke-width="8" stroke-linecap="round"/></svg>');
+export const GROOVE_ICON = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 112"><rect width="100" height="112" rx="16" fill="#1d2b23"/><path d="' + GROOVE_PATH + '" fill="none" stroke="#efac54" stroke-width="8" stroke-linecap="round"/></svg>');
 export function GrooveMark({ size }: { size: number }) {
     return <svg width={size} height={size} viewBox="0 0 100 112" fill="none" aria-hidden="true" className="wb-groove-mark">
         <path d={GROOVE_PATH} stroke="currentColor" strokeWidth="8" strokeLinecap="round"/>
@@ -232,7 +233,7 @@ type DockProps = {
     /** Arrange/rhythm result card, owned by SonicInterface. */
     arrangeCard?: ReactNode;
     children?: ReactNode;
-};
+} & StudioChatDockExtensionProps;
 
 function Monitor({ preview }: { preview: StudioChatPreview }) {
     const audio = useRef<HTMLAudioElement>(null);
@@ -283,7 +284,8 @@ function Telemetry({ mode, bpm, scale, djActions }: Pick<DockProps, 'mode' | 'bp
 }
 
 export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, onDraftChange, onSend, onClose, inputRef,
-    inputId = 'command-input', busy, error, preview, arrangeCard, children }: DockProps) {
+    inputId = 'command-input', busy, error, preview, arrangeCard, connected, instrument, placeholder,
+    gardenCard, menuTools, children }: DockProps) {
     const fallbackRef = useRef<HTMLInputElement>(null);
     const field = inputRef ?? fallbackRef;
     const scroll = useRef<HTMLDivElement>(null);
@@ -328,19 +330,36 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
     }
     const chips = STUDIO_QUICK_PROMPTS.filter(chip => chip.mode === mode);
     return <div className={styles.dock} data-studio-chat-dock={mode}>
-        <header className={styles.header}><span className={styles.iconTile}><MessageSquare/></span><h2>Strudel chat</h2>
-            <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Close assistant"><X/></button></header>
+        <header className={styles.header}>
+            <span className={styles.iconTile}><MessageSquare/></span>
+            <h2>Strudel chat</h2>
+            {typeof connected === 'boolean' && <span className={styles.presence} data-connected={connected || undefined}
+                role="status" aria-label={connected ? 'Connected to the studio' : 'Disconnected from the studio'}/>
+            }
+            <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Close assistant"><X/></button>
+            {menuTools && <details className={styles.menu}>
+                <summary className={styles.iconButton} aria-label="Chat tools"><MoreHorizontal/></summary>
+                <div className={styles.menuBody}>{menuTools}</div>
+            </details>}
+        </header>
+        {(typeof bpm === 'number' || scale || instrument) && <div className={styles.pills}>
+            {typeof bpm === 'number' && <span className={styles.pill}>{Math.round(bpm)} BPM</span>}
+            {scale && <span className={styles.pill}>{scale}</span>}
+            {instrument && <span className={styles.pill} data-instrument="">{instrument}</span>}
+        </div>}
         <Telemetry mode={mode} bpm={bpm} scale={scale} djActions={djActions}/>
         <div className={styles.scroll} ref={scroll} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 30; }}>
             {!messages.length && <div className={styles.welcome}><strong>{mode === 'dj' ? 'What’s your next mix?' : 'What are we making?'}</strong>
                 <p>{mode === 'dj' ? 'Prepare a transition, cue a deck, or write a Strudel pattern.' : 'Describe a sound, paste Strudel code, or edit a track.'}</p></div>}
             <div role="log" aria-label="Studio conversation" aria-live="polite" className={styles.log}>
                 {messages.map((message, index) => <article key={index} data-role={message.role}>
+                    <span className={styles.avatar} aria-hidden="true">{message.role === 'user' ? 'You' : 'S'}</span>
                     <strong>{message.role === 'dj' && <Disc3/>}{message.label}</strong><p>{message.body}</p></article>)}
                 {busy && <p role="status" className={styles.busy}>Generating music…</p>}
             </div>
             {preview && <Monitor preview={preview}/>}
             {arrangeCard && <div className={styles.arrangeCard} data-arrange-card="">{arrangeCard}</div>}
+            {gardenCard && <div className={styles.gardenCard} data-garden-card="">{gardenCard}</div>}
             {children && <div className={styles.tools}>{children}</div>}
         </div>
         <div className={styles.composeArea}>
@@ -349,7 +368,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
             {(micError || error) && <p className={styles.error} role="alert">{micError || error}</p>}
             <form className={styles.form} onSubmit={e => { e.preventDefault(); if (draft.trim() && !busy && onSend(draft.trim()) !== false) { follow.current = true; onDraftChange(''); } }}>
                 <input name="music-prompt" ref={field} id={inputId} aria-label="Chat command input" value={draft}
-                    autoComplete="off" placeholder={listening ? 'Listening…' : 'Message StrudelAI…'} onChange={e => onDraftChange(e.target.value)}/>
+                    autoComplete="off" placeholder={listening ? 'Listening…' : (placeholder ?? 'Message StrudelAI…')} onChange={e => onDraftChange(e.target.value)}/>
                 <button type="button" aria-label={listening ? 'Stop listening' : 'Start voice input'} aria-pressed={listening} title="Hold to dictate" className={styles.mic}
                     onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); startMic(); }}
                     onPointerUp={stopMic} onPointerCancel={stopMic} onLostPointerCapture={stopMic} onBlur={stopMic}

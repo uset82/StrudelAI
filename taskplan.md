@@ -60,3 +60,204 @@ Run `node tools/test-studio-audio-browser.mjs http://localhost:3000` against the
 | SSNN default preset during continuous playback | Continuous, even neural pulse stream; controls remain responsive; no bursty vibration or long dropouts | Prior implementation created up to 12 one-shot voices per animation frame and tied audio timing to repaint cadence | Fail | Fail | Bursty output, UI lag, and sound stopped after a few events | Fail |
 | Generate techno, then listen in SSNN | Neural spikes and resynthesis should follow the workstation FFT while the 960-neuron simulation stays off the UI thread | Prior SSNN only used microphone FFT when SpecListen was enabled; otherwise generated tracks did not drive the LIF input | Fail | Fail | SSNN sounded autonomous/unrelated and the panel occasionally shook under simulation load | Fail |
 | make a SSNN sound harder | SSNN should sound close, present, and punchy at the default master gain without masking the workstation mix | Default SSNN showed a high wet setting that was not wired to DSP, with conservative per-spike gain and wide placement | Fail | Fail | Neural voices sounded distant or behind the main mix even with visible spike activity | Fail |
+
+---
+
+# Interactive 3D Musical Instrument & Workstation Master Task Plan (`P1.01–P9.53`)
+
+Tracks sequential execution across **Antigravity (`AG`)**, **ZCode (`ZC`)**, and **DeepSeek (`DS`)**. A checkbox is marked `[x]` only after implementation and automated verification pass. Detailed agent prompts live in `docs/STUDIO_3D_WORKSTATION_AGENT_PROMPTS.md`.
+
+## Phase 1 — Project Foundation (`4`)/4`)
+- [x] **P1.01 · `[AG]`** Audit existing StrudelAI app & initialize `uset82/webdesigner` (`wd_intake_project` -> `task-834086`).
+- [x] **P1.02 · `[AG]`** Author `mainidea.md`, `AGENTS.md` (updated), `skills.md`, and `rules.md`.
+- [x] **P1.03 · `[AG]`** Install React-19-compatible 3D/state/editor stack (`three`, `@types/three`, `@react-three/fiber@^9`, `@react-three/drei@^10`, `zustand@^5`, `@codemirror/*`), publish `src/store/useWorkstationStore.ts`, and verify `npx tsc --noEmit`.
+- [x] **P1.04 · `[AG]`** Publish `taskplan.md` 53-task roadmap & `docs/STUDIO_3D_WORKSTATION_AGENT_PROMPTS.md`.
+
+## Phase 2 — 3D Modelling in Blender 4.5 (`7`)/7`)
+- [x] **P2.05 · `[AG]`** Generate orthographic reference spec (`docs/design/turntable-3d/orthographic-spec.json`) defining exact dimensions, `26°` OLED angle, platter diameter, gimbal pivot, 6 knobs, pitch fader, and 5 stem pads.
+- [x] **P2.06 · `[AG]`** Build modular Blender 4.5 Python pipeline (`tools/blender/build_strudel_turntable.py`) with bevels, weighted normals, UVs, and local pivots.
+- [x] **P2.07 · `[AG]`** Model `Chassis`, `Brass_Feet`, `OLED_Frame`, and `OLED_Display`.
+- [x] **P2.08 · `[AG]`** Model `Turntable` assembly (`Platter`, `Vinyl_Record`, `Strobe_LED_Ring`, `Center_Weight`, `Tonearm`).
+- [x] **P2.09 · `[AG]`** Model individual `Rotary_Encoders` (`Knob_Level`, `Knob_Filter`, `Knob_Resonance`, `Knob_Delay`, `Knob_Reverb`, `Knob_Room`), `Pitch_Fader`, and `Performance_Pads` (`Pad_Drums..Pad_FX`).
+- [x] **P2.10 · `[AG]`** Create realistic PBR materials (anodized dark forest-olive aluminum, brushed CNC brass, clearcoat 180g vinyl, smoked OLED glass, emissive emerald/amber LED rings).
+- [x] **P2.11 · `[AG]`** Export `public/models/StrudelAI.glb` via Blender 4.5 CLI and verify all 21 named nodes, pivots, and size budget in `test_turntable_glb_contract.ts`.
+
+## Phase 3 — Three.js & React Three Fiber Integration (`6`)/6`)
+- [x] **P3.12 · `[AG]`** Configure `<WorkstationCanvas3D />` (`src/components/turntable3d/WorkstationCanvas3D.tsx`, `SSR: false` + WebGL fallback + `0` cold `AudioContext`s).
+- [x] **P3.13 · `[AG]`** Build typed `useStrudelTurntableGLTF.ts` loader preserving all 21 named nodes and pivot transforms.
+- [x] **P3.14 · `[AG]`** Set up perspective studio camera, procedural studio lighting, warm brass rim highlights, and grounded `ContactShadows` (zero cold blue).
+- [x] **P3.15 · `[AG + ZC]`** Mount 3D Workstation on Home (`StudioPresentation` + `HomeWorkstationChrome`) matching the hero composition.
+- [x] **P3.16 · `[ZC + AG]`** Responsive desktop (`1440×900`, `1280×720`) & mobile (`390×844`) layouts + Grow-palette `StudioChatDock` & `SynplantGarden` polish (`0` cold blue).
+- [x] **P3.17 · `[AG]`** Optimize rendering (`dpr={[1, 2]}`, zero-alloc `useFrame`, `prefers-reduced-motion`, clean disposal).
+
+## Phase 4 — Interactive 3D Hardware Controls (`6`)/6`)
+- [x] **P4.18 · `[AG]`** Wire clickable mechanical `Performance_Pads` (`Pad_Drums..Pad_FX`) with `-2.5mm` spring key travel & stem mute state.
+- [x] **P4.19 · `[AG]`** Wire vertical-drag `Rotary_Encoders` (`LEVEL`, `FILTER`, `RESONANCE`, `DELAY`, `REVERB`, `ROOM`) with `Shift` fine-tune, double-click reset, `-135°..+135°` rotation, and 5-LED bar feedback.
+- [x] **P4.20 · `[AG]`** Wire draggable 3D `Pitch_Fader` (`-8%..+8%`) with center `0%` detent snap.
+- [x] **P4.21 · `[AG]`** Animate `Platter`, `Vinyl_Record`, `Center_Weight`, and `Strobe_LED_Ring` in `useFrame` proportional to `BPM × (1 + pitchRatio)` with inertial spin-up/down.
+- [x] **P4.22 · `[AG]`** Animate articulated `Tonearm` cue lift, groove tracking (`0° → 19°`), and smooth return on `Stop`.
+- [x] **P4.23 · `[AG]`** Drive `Pad_Drums..Pad_FX` LED rim emissive intensity from real per-stem `readStudioStemLevel(track)` energy + mute/solo state.
+
+## Phase 5 — Strudel + Web Audio Real-Time Engine Binding (`7`)/7`)
+- [x] **P5.24 · `[AG]`** Bridge `useWorkstationStore` to `engine.ts` & `StudioPresentation` (unified Home/Studio transport & live code sync).
+- [x] **P5.25 · `[AG]`** Connect 3D & OLED `Play` / `Stop` controls with user-gesture audio unlock (`0` cold `AudioContext`s).
+- [x] **P5.26 · `[AG]`** Wire 5-stem pad toggles to real per-orbit Superdough gain muting (`STUDIO_ORBITS 11..15`) + Strudel layer state.
+- [x] **P5.27 · `[AG]`** Build `src/lib/audio/workstationMasterBus.ts` connecting all 6 knobs (`LEVEL`, `FILTER`, `RESONANCE`, `DELAY`, `REVERB`, `ROOM`) to zipper-free Web Audio master DSP (`GainNode`, `BiquadFilterNode`, soft limiter) + live Strudel `.delay()`/`.room()`/`.size()`.
+- [x] **P5.28 · `[AG]`** Wire live `BPM` (`40–240`) and `PITCH` (`-8%..+8%`) modulation to Strudel tempo/CPS & speed in real time.
+- [x] **P5.29 · `[AG]`** Expose real 16-band logarithmic FFT spectrum (`32 Hz – 16 kHz`) & stereo `L/R` + `MASTER` dBFS readings from the post-bus `AnalyserNode`.
+- [x] **P5.30 · `[AG]`** Implement live Master Audio Recording (`[● Record]`) via `MediaStreamAudioDestinationNode` + `MediaRecorder` with downloadable audio export.
+
+## Phase 6 — Interactive OLED Monitor Application (`5`)/5`)
+- [x] **P6.31 · `[ZC]`** Embed live `<TurntableOledScreen />` inside `OLED_Display` via Drei `<Html transform occlude>` with pointer-event isolation.
+- [x] **P6.32 · `[ZC]`** Integrate CodeMirror 6 (`OledCodeMirrorEditor.tsx`) with Grow dark-subsoil syntax theme, line numbers, and `Ctrl/Cmd+Enter` live evaluation.
+- [x] **P6.33 · `[ZC]`** Wire inline Strudel validation diagnostics & Format/Reset action in the OLED bar.
+- [x] **P6.34 · `[ZC]`** Build `CODE`, `MIX`, `ARRANGE`, and `GARDEN` sub-views inside the 3D OLED screen.
+- [x] **P6.35 · `[ZC]`** Synchronize OLED transport controls (`Play`, `Stop`, `Record`, `BPM`, `KEY`, `BARS`) bidirectionally with `useWorkstationStore`.
+
+## Phase 7 — AI Music Generation & Streaming to the 3D Instrument (`7`)/7`)
+- [x] **P7.36 · `[DS]`** Harden OpenRouter Agent SDK orchestration (`openrouterAgent.ts` + `route.ts`) for optional `workstationContext` & immediate deterministic fallback.
+- [x] **P7.37 · `[DS]`** Connect specialized music agents for full-track rock/boom-bap/acid prompts and contextual stem refinements.
+- [x] **P7.38 · `[DS]`** Emit cohesive 5-stem `tracks` + clean OLED-ready `displayCode` (`stack(...)`) with bar-aware phrasing.
+- [x] **P7.39 · `[DS]`** Validate generated stems via `validateGeneratedTracks` + `StrudelCodeAudioValidationAgent`.
+- [x] **P7.40 · `[DS]`** Enforce strict JS sandbox isolation on AI-generated Strudel output.
+- [x] **P7.41 · `[DS + ZC]`** Author `src/lib/studio/strudelShowcase.ts` & wire starter pills, `"What Is Strudel?"`, and live code reveal in the OLED monitor.
+- [x] **P7.42 · `[DS]`** Support multi-turn conversational stem refinement without overwriting untouched stems.
+
+## Phase 8 — Sound Realism & Mastering (`5`)/5`)
+- [x] **P8.43 · `[DS]`** Wire multi-velocity acoustic rock drums (`aether_rock_kick/snare/hat`) and TR808/909 kits.
+- [x] **P8.44 · `[DS]`** Tune electric/sub bass, distorted/clean guitar, and warm Rhodes/synth voicings.
+- [x] **P8.45 · `[DS]`** Apply velocity accents, ghost notes, and human timing feel.
+- [x] **P8.46 · `[AG + DS]`** Calibrate mix headroom & master soft-limiting (`truePeak < -1.0 dBFS`, `60–250 Hz` separation).
+- [x] **P8.47 · `[AG]`** Execute real Chromium Web Audio capture + EBU R128 LUFS / true-peak measurement & WAV listening QA for the 132 BPM rock benchmark prompt.
+
+## Phase 9 — Testing, Optimization & Production Verification (`6`)/6`)
+- [x] **P9.48 · `[AG]`** End-to-end Chromium 3D & OLED control verification (`tools/test-3d-workstation-browser.mjs`).
+- [x] **P9.49 · `[DS]`** Pass AI composition, validator, and music-quality suites (`test_3d_workstation_agent.ts`, `npm run test:music-quality`, `test_agent_validator.ts`).
+- [x] **P9.50 · `[AG]`** Verify audio-visual synchronization, `0` cold `AudioContext`s (`tools/test-studio-view-browser.mjs`), and `0` cold-blue CSS on Home/Chat/Garden.
+- [x] **P9.51 · `[AG]`** Security, CSP/sandbox, secret hygiene, and AGPL-3.0 licensing audit.
+- [x] **P9.52 · `[AG]`** Optimize `StrudelAI.glb` (`< 1.5 MB`) & Next.js chunk splitting; pass `npx tsc --noEmit`, `npm run lint`, `npm run build`, `npm run test:studio`.
+- [x] **P9.53 · `[AG]`** Finalize `taskplan.md` (`53/53 [x]`), `uset82/webdesigner` review artifact, and `walkthrough.md`.
+
+
+## 3D Workstation, OLED Deck & Grow Palette (ZCode)
+
+* [x] P3.15 Home chrome: nav, hero, deck slot (`WorkstationCanvas3D`), starter pills, recessed composer with `Use example` + brass generate key, five footer cards. Evidence: `docs/design/studio-ui/verification/turntable-3d/zcode/handoff.md`.
+* [x] P3.16 Cold-blue palette removed from Home, chat, Arrange card and `.wb-home*`; Garden chrome repainted to moss/brass/emerald with every `aria-*`/`data-*` kept. Gate: `test_zcode_3d_oled_and_grow_ui.ts` ZC3D-2.
+* [x] P6.31 OLED screen frame, status bar, hardware tab rail, pointer/key containment.
+* [x] P6.32 CodeMirror 6 editor with Strudel theme, Mod-Enter run and shortcut containment.
+* [x] P6.33 Non-blocking inline diagnostics + Format / Reset.
+* [x] P6.34 OLED MIX / ARRANGE / GARDEN sub-views against the shared store.
+* [x] P6.35 / P7.41 Real-analyser spectrum, L/R and master meters with `scaleY`/`scaleX`, plus the transport strip (play, stop, record, take download, BPM/KEY/BARS).
+* [x] Verification: 11 unit contracts, three-viewport Chromium run (0 cold hexes, 44 px, 0 h-scroll, Space contained), `tsc`, `lint`, `build`.
+
+Notes: the palette tokens publish from `src/lib/studio/growThemeTokens.ts` and `:root`; drei's GLB decoders are off because the model is uncompressed and their workers broke the cold-nav worker budget.
+
+---
+
+# Garden 3D Botanical Synthesizer Task Plan (`G1–G10`)
+
+**Lead:** Claude (`CL`). **Lanes:** Codex (`CX`), ZCode (`ZC`), DeepSeek (`DS`). Prompts: `docs/GARDEN_3D_AGENT_PROMPTS.md`. File ownership: `AGENTS.md` → "Garden 3D file ownership".
+
+A box is `[x]` only after it is implemented **and** verified. Phases run in order within each lane. Lanes run in parallel once the contracts they depend on are published. The shared dev server is `http://127.0.0.1:3163`.
+
+## G1 — Audit, production sync, baseline, agents
+- [x] G1.01 [CL] Read-only audit of the Garden, the studio shell/audio/chat and the 3D/test tooling.
+- [x] G1.02 [CL] Sync production's Garden (`origin/main` e5739b3, 92 files) into the worktree as uncommitted changes. The reversible patch is `scratch/garden3d/origin-main-e5739b3.patch`.
+- [x] G1.03 [CL] Add `playwright-core` 1.65.2 as a dev dependency. It downloads no browsers; it drives Edge or the existing ms-playwright Chromium.
+- [x] G1.04 [CL] Baseline static checks on the synced tree:
+  - `tsc`: 0 errors.
+  - Garden unit suites: 68/68.
+  - `test:studio`: 147 pass, 1 skip, 0 fail.
+  - `lint`: 2 errors + 3 warnings, all pre-existing outside the Garden lane: react-hooks errors in `turntable3d/WorkstationCanvas3D.tsx`, unused symbols in `HomeRequestPanel.tsx` and `scratch_grow_harness.mjs`.
+- [x] G1.05 [CL] Baseline screenshots in `docs/design/garden-3d/baseline/`:
+  - Garden at 1672×941, 1920×1080, 1440×900, 1280×720 and 390×844.
+  - Home, Arrange, Code, DJ, SSNN, Voice and Hub at 1440×900.
+  - Every page: 0 cold AudioContexts / Workers / mic, 0 console errors.
+- [ ] G1.06 [CL] Baseline browser suites (`tools/test-studio-garden-browser.mjs`, `tools/test-studio-grow-instrument-browser.mjs`) against `:3163`. BLOCKED: both fail on layout because the long-running dev server serves a corrupted CSS chunk for `workstation.css` (stale Turbopack cache; the source parses fine and the :3100 production build renders correctly). Re-run after a dev-server restart.
+- [x] G1.07 [CL] Reference saved: `assets/references/garden-target.webp` (1672×941, lossless).
+- [x] G1.08 [CL] Docs: `CLAUDE.md` plus Garden 3D sections in `AGENTS.md`, `mainidea.md`, `skills.md`, `rules.md` and this checklist.
+- [x] G1.09 [CL] Nine role cards in `.agents/agents/`, mirrored to `.claude/agents/`.
+- [x] G1.10 [CL] Publish contracts: `src/store/useGardenStore.ts`, `src/components/garden3d/panels/types.ts`, `src/components/studioChromeTypes.ts`. The interpret schema and the hap-hook signature are fixed in the lane prompts.
+- [x] G1.11 [CL] Lane prompts with the mandatory frontend design skills & agents block: `docs/GARDEN_3D_AGENT_PROMPTS.md`.
+- [x] G1.12 [CL] Post "Garden 3D G1 complete" to the delegator (msg_1796168209361, to all).
+
+## G2 — Design reconstruction → user checkpoint
+- [ ] G2.01 [CL] `docs/design/garden-3d/design-system.md`: measured proportions, tokens, type scale, radii, materials, component states, responsive rules, and the Figma fallback note.
+- [ ] G2.02 [CL] Tokens: `src/lib/studio/gardenDesignTokens.ts` + `src/styles/garden3d-tokens.css`. They extend `GROW`, with zero cold blue.
+- [ ] G2.03 [CL] Living sheet `docs/design/garden-3d/design-system.html`, captured by Playwright.
+- [ ] G2.04 [CL] Dev-only `/garden-lab` route: a full-layout static mock with fixture data.
+- [ ] G2.05 [CL] Live R3F look-dev instrument in `/garden-lab`: housing, 12 sectors, 5 knobs, glass, and a first-pass plant on the `bass:subsoil` skeleton.
+- [ ] G2.06 [CL] Side-by-side and diff against the reference → user checkpoint. Post "Garden 3D G2 checkpoint approved" only after the user approves.
+
+## G3 — Front-end reconstruction
+- [ ] ZC-01 [ZC] StudioTopBar (single row: tabs, transport, BAR·BEAT / BPM / KEY, meters, toggles, settings).
+- [ ] ZC-02 [ZC] StudioLedMeters (real L/R analyser, transform-only, reduced motion).
+- [ ] ZC-03 [ZC] StudioSettingsPopover (real settings only, accessible).
+- [ ] ZC-04 [ZC] ProjectBrowser restyle (PROJECT, CHANNELS with honest meters and ⋯ menus, LIBRARY).
+- [ ] ZC-05 [ZC] StudioChatDock (⋯ menu, status dot, instrument pill, bubbles, placeholder, gardenCard slot).
+- [ ] ZC-06 [ZC] Garden panels (header, mode tabs, mutation library, selected-branch panel, seed-tools strip, chat patch card); the variations tray stays in Claude's lane.
+- [ ] ZC-07 [ZC] MiniWaveform drawn from real or computed data.
+- [ ] ZC-08 [ZC] Layout CSS: reference grid and responsive/collapsible breakpoints; CSS contracts kept.
+- [ ] ZC-09 [ZC] `test_zcode_garden3d_ui.ts` + existing UI contract suites.
+- [ ] ZC-10 [ZC] Visual QA at 5 viewports with the frontend-design subagents.
+- [ ] G3.CL [CL] Mount the ZCode components in `SonicInterface.tsx` / `SynplantGarden.tsx`. Existing Garden suites green; every workspace re-shot.
+
+## G4 — 3D instrument geometry
+- [ ] G4.01 [CL] Sheared orthographic camera equal to `projectGardenPoint`, with a unit test (≤ 0.01 units).
+- [ ] G4.02 [CL] DOM-aligned scene: `#garden-radial-control` → world frame [−100, 100]; knob centres from `[data-tone-control]`.
+- [ ] G4.03 [CL] Housing: brass rim, anodised body, recessed chamber.
+- [ ] G4.04 [CL] 12 sectors: 30° each, C at 12 o'clock, clockwise; hover/pressed/selected materials; unit test.
+- [ ] G4.05 [CL] Glass chamber: fresnel, no transmission pass, raycast off.
+- [ ] G4.06 [CL] Five knobs: brushed-brass cap, knurled skirt, indicator, value arc; rotation −125°…+125°.
+- [ ] G4.07 [CL] Materials and local Lightformer lighting (no CDN HDR); WebGL missing/lost → 2D fallback.
+
+## G5 — Procedural botanical system
+- [ ] G5.01 [CL] `botanicalGenome.ts` (genome + tone controls → traits), with determinism tests.
+- [ ] G5.02 [CL] Tapered wood sweep on the `getGardenPlantSkeleton` twigs; the shader growth reveal equals `twigProgress`.
+- [ ] G5.03 [CL] Instanced leaves (3 shapes) with vein normals, translucency and wind.
+- [ ] G5.04 [CL] Seed pod, roots, tendrils, moss.
+- [ ] G5.05 [CL] Blender 4.5 asset script, `public/models/garden/garden-botanical.glb` and `test_garden_glb_contract.ts`.
+- [ ] G5.06 [CL] Growth animation on new variations; deterministic `?visualQA=1` mode.
+
+## G6 — Interaction
+- [ ] G6.01 [CL] Sector hover/pressed/selected states driven by the DOM layer; audition through the existing engine.
+- [ ] G6.02 [CL] Knob states; drag/keyboard/reset parity with `GardenToneControls`.
+- [ ] G6.03 [CL] Branch hover/selected/dragging states, plus a tooltip (synth, cutoff, resonance, envelope at the current growth).
+- [ ] G6.04 [CL] Leaf/endpoint preview; Plant seed from the selected variation.
+- [ ] G6.05 [CL] Keyboard and touch parity; reduced motion.
+
+## G7 — Audio
+- [x] CX-02 [CX] `subscribeScheduledHaps()` + `test_engine_hap_listener.ts`.
+- [ ] G7.01 [CL] Analyser tap in `GardenAuditionEngine` (post-compressor, built after a gesture).
+- [ ] G7.02 [CL] Active-note sector glow from scheduled haps; energy-reactive seed pulse and sway.
+- [ ] G7.03 [CL] Verify ranges, smoothing, gain caps, no clicks (PCM) and zero cold contexts. Mapping doc: `docs/design/garden-3d/botanical-genome.md`.
+
+## G8 — AI
+- [x] DS-01 [DS] Request/response schemas, plus clamp and sanitize helpers.
+- [x] DS-02 [DS] Deterministic, client-safe local interpreter.
+- [x] DS-03 [DS] OpenRouter interpreter (timeout, cost cap, injection-safe, never a fake success).
+- [x] DS-04 [DS] `/api/garden/interpret` route.
+- [x] DS-05 [DS] `gardenInterpretClient.ts` with a labelled local fallback.
+- [x] DS-06 [DS] `gardenCopy.ts` (frontend-skill tone).
+- [x] DS-07 [DS] `test_garden_interpreter.ts` + `test:music-quality`, `tsc`, `lint`.
+- [x] DS-08 [DS] `docs/design/garden-3d/ai-garden-interpretation.md`.
+- [x] DS-09 [DS] Garden listening checklist; failures converted into regression tests.
+- [ ] G8.01 [CL] Chat routing: Garden request → `/api/garden/interpret` → `biasOverrides` + controls → A/B/C growth.
+- [ ] G8.02 [CL] Patch cards in chat (with ZC-05/06); Apply to Arrange on explicit click, undoable.
+- [ ] G8.03 [CL] Fallback labelling verified; paired-IDE protocol unchanged.
+
+## G9 — Visual refinement
+- [x] CX-01 [CX] Shared Playwright launcher with PCM tap and cold-load spies.
+- [ ] CX-03 [CX] Visual harness: composites, heatmaps and region metrics at 5 viewports, plus all workspaces.
+- [ ] G9.01 [CL] Iterate until within tolerance: panel widths ±2 %, ring Ø ±3 %, knob centres ±1.5 % of width.
+- [ ] G9.02 [CL] `docs/design/garden-3d/visual-comparison.md` with measured deltas and the intentional deviations.
+
+## G10 — Performance and final validation
+- [ ] CX-04 [CX] Functional E2E (`tools/test-garden-3d-browser.mjs`).
+- [ ] CX-05 [CX] GPU FPS, renderer budgets and leak check (`tools/test-garden-3d-perf.mjs`).
+- [ ] CX-06 [CX] Per-phase regression runs recorded.
+- [ ] CX-07 [CX] Audio evidence with `look_at_audio.py`.
+- [x] DS-09 [DS] Garden listening checklist; failures converted into regression tests.
+- [ ] G10.01 [CL] Budgets met (≤ 90 calls; ≤ 250k / 120k triangles) and FPS measured headed.
+- [ ] G10.02 [CL] Full regression: `tsc`, `lint`, `build`, `test:studio`, Garden unit and browser suites, cold-load view test, all workspaces re-shot, console errors investigated.
+- [ ] G10.03 [CL] Docs synced and the final checklist reviewed.

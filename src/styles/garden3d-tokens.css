@@ -1,0 +1,53 @@
+/*
+ * Garden 3D design tokens. These mirror src/lib/studio/gardenDesignTokens.ts, so keep the two in sync.
+ * They are consumed by the app (Garden, studio chrome, chat) and by
+ * docs/design/garden-3d/design-system.html. Zero cold blue.
+ */
+:root {
+  /* Matte forest surfaces: hierarchy comes from material, not hue. */
+  --g3d-subsoil: #0c130f;
+  --g3d-loam: #101814;
+  --g3d-canopy: #18231d;
+  --g3d-moss: #1d2922;
+  --g3d-lichen: #223029;
+  --g3d-bark: #2b3a30;
+  --g3d-seam: #35483e;
+
+  /* Brass: touchable hardware and commit actions. */
+  --g3d-brass: #e6a652;
+  --g3d-amber: #f6b765;
+  --g3d-brass-deep: #b9823d;
+  --g3d-brass-shadow: #6b4a1f;
+
+  /* Chlorophyll: alive (sounding, growing, meters, the active tab). */
+  --g3d-chlorophyll: #7ee058;
+  --g3d-sprout: #aee078;
+  --g3d-chlorophyll-deep: #4f9a32;
+
+  /* Type */
+  --g3d-bone: #eef2eb;
+  --g3d-sage: #b9c8ba;
+  --g3d-lichen-text: #8fa293;
+  --g3d-rust: #f29789;
+
+  --g3d-font: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif;
+  --g3d-mono: var(--font-geist-mono), Consolas, monospace;
+
+  --g3d-radius-panel: 14px;
+  --g3d-radius-card: 11px;
+  --g3d-radius-control: 8px;
+  --g3d-radius-segment: 7px;
+
+  --g3d-shadow-panel: 0 18px 44px rgba(3, 8, 5, 0.46), inset 0 1px 0 rgba(196, 227, 138, 0.07);
+  --g3d-shadow-raised: inset 0 1px 0 rgba(238, 242, 235, 0.06), 0 1px 0 rgba(0, 0, 0, 0.35);
+  --g3d-shadow-pressed: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  --g3d-shadow-brass-glow: 0 0 0 1px rgba(246, 183, 101, 0.55), 0 6px 18px rgba(230, 166, 82, 0.18);
+
+  --g3d-hairline: 1px solid rgba(174, 224, 120, 0.1);
+  --g3d-focus: 0 0 0 2px var(--g3d-loam), 0 0 0 4px rgba(174, 224, 120, 0.85);
+
+  --g3d-ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --g3d-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --g3d-fast: 120ms;
+  --g3d-medium: 200ms;
+}

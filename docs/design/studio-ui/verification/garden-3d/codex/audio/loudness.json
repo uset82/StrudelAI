@@ -1,0 +1,398 @@
+{
+  "tracks": [
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\fallback-c.wav",
+      "track": "fallback-c",
+      "durationSec": 0.448,
+      "integratedLufs": -24.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -17.5,
+      "maxVolumeDb": -17.5,
+      "meanVolumeDb": -25.0,
+      "above19kRelDb": -66.0,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\fallback-c.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\fallback-c.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\filter-wheel.wav",
+      "track": "filter-wheel",
+      "durationSec": 0.704,
+      "integratedLufs": -13.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -8.3,
+      "maxVolumeDb": -8.3,
+      "meanVolumeDb": -14.6,
+      "above19kRelDb": -57.1,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\filter-wheel.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\filter-wheel.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-0.wav",
+      "track": "ring-0",
+      "durationSec": 0.427,
+      "integratedLufs": -24.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -17.5,
+      "maxVolumeDb": -17.5,
+      "meanVolumeDb": -24.9,
+      "above19kRelDb": -65.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-0.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-0.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-1.wav",
+      "track": "ring-1",
+      "durationSec": 0.64,
+      "integratedLufs": -22.7,
+      "lraLu": 0.0,
+      "truePeakDbfs": -13.4,
+      "maxVolumeDb": -13.4,
+      "meanVolumeDb": -22.5,
+      "above19kRelDb": -48.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-1.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-1.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-10.wav",
+      "track": "ring-10",
+      "durationSec": 0.555,
+      "integratedLufs": -19.5,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.5,
+      "maxVolumeDb": -12.6,
+      "meanVolumeDb": -21.0,
+      "above19kRelDb": -52.2,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-10.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-10.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-11.wav",
+      "track": "ring-11",
+      "durationSec": 0.533,
+      "integratedLufs": -20.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.7,
+      "maxVolumeDb": -12.7,
+      "meanVolumeDb": -21.5,
+      "above19kRelDb": -51.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-11.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-11.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-2.wav",
+      "track": "ring-2",
+      "durationSec": 0.555,
+      "integratedLufs": -21.8,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.9,
+      "maxVolumeDb": -13.1,
+      "meanVolumeDb": -22.0,
+      "above19kRelDb": -52.6,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-2.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-2.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-3.wav",
+      "track": "ring-3",
+      "durationSec": 0.576,
+      "integratedLufs": -22.1,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.4,
+      "maxVolumeDb": -13.5,
+      "meanVolumeDb": -23.5,
+      "above19kRelDb": -42.3,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-3.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-3.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-4.wav",
+      "track": "ring-4",
+      "durationSec": 0.597,
+      "integratedLufs": -21.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -13.2,
+      "maxVolumeDb": -13.3,
+      "meanVolumeDb": -22.9,
+      "above19kRelDb": -46.8,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-4.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-4.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-5.wav",
+      "track": "ring-5",
+      "durationSec": 0.619,
+      "integratedLufs": -20.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.9,
+      "maxVolumeDb": -13.0,
+      "meanVolumeDb": -21.4,
+      "above19kRelDb": -50.6,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-5.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-5.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-6.wav",
+      "track": "ring-6",
+      "durationSec": 0.533,
+      "integratedLufs": -20.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -13.3,
+      "maxVolumeDb": -13.3,
+      "meanVolumeDb": -21.3,
+      "above19kRelDb": -49.2,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-6.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-6.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-7.wav",
+      "track": "ring-7",
+      "durationSec": 0.597,
+      "integratedLufs": -20.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.7,
+      "maxVolumeDb": -12.7,
+      "meanVolumeDb": -22.7,
+      "above19kRelDb": -52.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-7.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-7.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-8.wav",
+      "track": "ring-8",
+      "durationSec": 0.64,
+      "integratedLufs": -20.3,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.7,
+      "maxVolumeDb": -12.8,
+      "meanVolumeDb": -22.0,
+      "above19kRelDb": -47.0,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-8.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-8.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\ring-9.wav",
+      "track": "ring-9",
+      "durationSec": 0.555,
+      "integratedLufs": -20.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -12.6,
+      "maxVolumeDb": -12.6,
+      "meanVolumeDb": -21.5,
+      "above19kRelDb": -50.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-9.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\ring-9.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-atonality.wav",
+      "track": "tone-atonality",
+      "durationSec": 0.619,
+      "integratedLufs": -14.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -7.9,
+      "maxVolumeDb": -7.9,
+      "meanVolumeDb": -15.8,
+      "above19kRelDb": -54.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-atonality.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-atonality.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-effect.wav",
+      "track": "tone-effect",
+      "durationSec": 0.619,
+      "integratedLufs": -14.7,
+      "lraLu": 0.0,
+      "truePeakDbfs": -5.5,
+      "maxVolumeDb": -5.5,
+      "meanVolumeDb": -16.4,
+      "above19kRelDb": -49.6,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-effect.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-effect.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-releaseSeconds.wav",
+      "track": "tone-releaseSeconds",
+      "durationSec": 0.619,
+      "integratedLufs": -14.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -8.3,
+      "maxVolumeDb": -8.3,
+      "meanVolumeDb": -15.8,
+      "above19kRelDb": -58.6,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-releaseSeconds.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-releaseSeconds.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-tuningCents.wav",
+      "track": "tone-tuningCents",
+      "durationSec": 0.619,
+      "integratedLufs": -13.1,
+      "lraLu": 0.0,
+      "truePeakDbfs": -7.6,
+      "maxVolumeDb": -7.6,
+      "meanVolumeDb": -15.4,
+      "above19kRelDb": -49.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-tuningCents.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-tuningCents.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\tone-volumeDb.wav",
+      "track": "tone-volumeDb",
+      "durationSec": 0.597,
+      "integratedLufs": -8.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -2.9,
+      "maxVolumeDb": -3.1,
+      "meanVolumeDb": -10.9,
+      "above19kRelDb": -48.2,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-volumeDb.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\tone-volumeDb.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-A.wav",
+      "track": "variation-A",
+      "durationSec": 0.875,
+      "integratedLufs": -24.0,
+      "lraLu": 0.0,
+      "truePeakDbfs": -11.2,
+      "maxVolumeDb": -11.2,
+      "meanVolumeDb": -23.8,
+      "above19kRelDb": -48.7,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-A.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-A.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-B.wav",
+      "track": "variation-B",
+      "durationSec": 0.875,
+      "integratedLufs": -19.5,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.2,
+      "maxVolumeDb": -9.2,
+      "meanVolumeDb": -20.3,
+      "above19kRelDb": -46.4,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-B.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-B.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-C.wav",
+      "track": "variation-C",
+      "durationSec": 0.981,
+      "integratedLufs": -21.2,
+      "lraLu": 0.0,
+      "truePeakDbfs": -9.7,
+      "maxVolumeDb": -9.7,
+      "meanVolumeDb": -22.7,
+      "above19kRelDb": -46.0,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-C.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-C.wave.png"
+      ]
+    },
+    {
+      "file": "D:\\Proyectos\\StrudelAI-main\\StrudelAI-main\\docs\\design\\studio-ui\\verification\\garden-3d\\codex\\browser\\variation-Original.wav",
+      "track": "variation-Original",
+      "durationSec": 0.896,
+      "integratedLufs": -22.8,
+      "lraLu": 0.0,
+      "truePeakDbfs": -13.8,
+      "maxVolumeDb": -13.8,
+      "meanVolumeDb": -23.9,
+      "above19kRelDb": -44.5,
+      "silent": false,
+      "reading": "brick \u2014 nothing plays alone anywhere",
+      "images": [
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-Original.spectrum.png",
+        "docs\\design\\studio-ui\\verification\\garden-3d\\codex\\audio\\variation-Original.wave.png"
+      ]
+    }
+  ],
+  "flags": [
+    "likely lossy ceiling: fallback-c, filter-wheel, ring-0, ring-1, ring-10, ring-11  ... \u2014 confirm on spectrogram"
+  ]
+}

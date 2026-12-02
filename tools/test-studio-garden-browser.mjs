@@ -406,10 +406,13 @@ try {
             const targetsOk = seedOk && branches.every(hitBoxOk) && slots.length === 4
                 && slotRow.top >= svg.bottom - 1 && slots.every(slot => slot.getBoundingClientRect().width >= 44
                     && (innerWidth >= 768 || slot.getBoundingClientRect().height >= 44));
+            const libraryOk = innerWidth < 768
+                ? library.width === 0 && hitBoxOk(document.querySelector('[aria-label="Open patch library"]'))
+                : (${stacked} ? library.top >= seed.bottom - 1 : seed.width > library.width && library.left >= seed.right - 1);
             return branches.length === 12
                 && targetsOk
                 && Math.abs(svg.width - svg.height) < 1.5 && svg.width >= 200 && svg.right <= innerWidth + 1
-                && (${stacked} ? library.top >= seed.bottom - 1 : seed.width > library.width && library.left >= seed.right - 1);
+                && libraryOk;
         })()`));
     };
 
@@ -424,6 +427,13 @@ try {
             }
         }
         await expectGardenLayout(width === 390, 'Radial control and library geometry at ' + width);
+        if (width === 390) {
+            await click(buttonByAria('Open patch library'), 'open mobile patch drawer');
+            await waitFor('close button receives focus', () => read('document.activeElement?.getAttribute("aria-label") === "Close patch library"'));
+            await send('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+            await waitFor('focus returns to mobile library trigger', () => read('document.activeElement?.getAttribute("aria-label") === "Open patch library"'));
+            await expectGardenLayout(true, 'library drawer returns to closed');
+        }
     }
     await viewport(1440, 900);
     assert.equal(await read('window.__gardenQaAudioContexts'), 0, 'Cold Garden inspection and layout must create zero AudioContexts.');

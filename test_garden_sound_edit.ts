@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test, { before } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { buildGardenSoundReview, captureGardenControls, editGardenSound, projectGardenEvent } from './src/lib/studio/gardenSoundEdit';
+import { buildGardenSoundReview, captureGardenControls, editGardenOriginalControls, editGardenSound, projectGardenEvent } from './src/lib/studio/gardenSoundEdit';
+import { resolveGardenPatchControls } from './src/lib/synplant/gardenPatchControls';
 import { createGardenTake } from './src/lib/studio/gardenPhraseCapture';
 import type { GardenTarget, GardenTimbre } from './src/lib/studio/gardenComparison';
 
@@ -14,7 +15,8 @@ before(async () => {
     const core = await import('@strudel/core');
     const { miniAllStrings, mini } = await import('@strudel/mini');
     miniAllStrings();
-    fixtureScope = { s: core.s, note: core.note, m: mini, stack: core.stack, chooseCycles: core.chooseCycles };
+    fixtureScope = { s: core.s, note: core.note, m: mini, stack: core.stack, chooseCycles: core.chooseCycles,
+        midiToFreq: core.midiToFreq, valueToMidi: core.valueToMidi };
 });
 
 function edit(source: string, target = bass, sound = timbre) {
@@ -36,6 +38,32 @@ function queryFixture(source: string) {
         begin: Number(hap.whole.begin), end: Number(hap.whole.end), ...hap.value,
     } as Record<string, unknown>));
 }
+
+test('Garden controls preserve written events and affect only the selected hit in a kit', () => {
+    const controls = { tuningCents: 600, atonality: .32, effect: .65, releaseSeconds: .6, volumeDb: -6 };
+    const point = { seed: 'subsoil', branch: 4, growth: .7 };
+    const resolved = resolveGardenPatchControls(controls, point.seed, point.branch, point.growth);
+    const source = "note(m('c2 ~ g1 ~')).s('square').gain(.2)";
+    const original = queryFixture(source);
+    const edited = editGardenOriginalControls(source, bass, controls, point);
+    assert.equal(edited.status, 'edited');
+    assert.deepEqual(editGardenOriginalControls(edited.source, bass, controls, point), edited);
+    assert.deepEqual(queryFixture(edited.source).map(({ freq, postgain, room, pan, release, ...event }, i) => {
+        assert.equal(room, resolved.room);
+        assert.equal(pan, resolved.pan);
+        assert.equal(release, .6);
+        assert.equal(postgain, resolved.gain);
+        const base = (fixtureScope.midiToFreq as (midi: number) => number)(
+            (fixtureScope.valueToMidi as (event: Record<string, unknown>, fallback: number) => number)(original[i], 36));
+        assert.ok(Math.abs(Number(freq) / base - 2 ** (resolved.pitchCents / 1200)) < 1e-8);
+        return event;
+    }), original);
+    const drums = "stack(s('bd*4').gain(.8),s('~ sd ~ sd').gain(.45),s('hh*8').gain(.2))";
+    const changed = queryFixture(edit(drums, snare, { ...timbre, controls, controlPoint: point }));
+    const previous = queryFixture(drums);
+    assert.deepEqual(changed.filter(hit => hit.s !== 'sd'), previous.filter(hit => hit.s !== 'sd'));
+    assert.ok(changed.filter(hit => hit.s === 'sd').every(hit => hit.postgain === resolved.gain && hit.release === .6 && hit.speed !== 1));
+});
 
 test('hand-written bass retains its exact source, varying notes, rests, durations and accents', () => {
     const body = "note(m('c2 ~ [eb2 g2] <c3 db3>')).s('square').slow(2)\n  .gain('<0.8 0.32>').velocity('.55 .9').pan(.4)";

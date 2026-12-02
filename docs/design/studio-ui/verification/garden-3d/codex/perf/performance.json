@@ -1,0 +1,210 @@
+{
+  "viewports": [
+    {
+      "width": 1920,
+      "height": 1080,
+      "states": {
+        "idle": {
+          "fps": 59.147949804172335,
+          "p95FrameMs": 16.800000000000182,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 297,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "transport": {
+          "fps": 51.75549027836062,
+          "p95FrameMs": 16.899999999999636,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 260,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "drag": {
+          "fps": 59.9496423004676,
+          "p95FrameMs": 16.80000000000109,
+          "info": {
+            "calls": 26,
+            "triangles": 21715.3488372093,
+            "contexts": 1,
+            "frames": 301,
+            "totalCalls": 7826,
+            "totalTriangles": 6536320
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "knob": {
+          "fps": 59.75298635033958,
+          "p95FrameMs": 16.80000000000291,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 300,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "under-load": {
+          "fps": 6.773764397636224,
+          "p95FrameMs": 917.5,
+          "info": {
+            "calls": 24.73170731707317,
+            "triangles": 18907.317073170732,
+            "contexts": 1,
+            "frames": 41,
+            "totalCalls": 1014,
+            "totalTriangles": 775200
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        }
+      },
+      "devices": [
+        {
+          "vendorString": "",
+          "deviceString": "NVIDIA GeForce RTX 2070"
+        },
+        {
+          "vendorString": "",
+          "deviceString": "Microsoft Basic Render Driver"
+        }
+      ],
+      "memory": {
+        "before": {
+          "heap": 38226602,
+          "liveGardenCanvases": 4,
+          "glContextsCreated": 1
+        },
+        "after": {
+          "heap": 38727174,
+          "liveGardenCanvases": 4,
+          "glContextsCreated": 1
+        },
+        "leakPass": true
+      },
+      "qualityDowngrade": false,
+      "qualityDowngradeStatus": "not exposed by Garden renderer",
+      "reducedMotion": true,
+      "status": "measured"
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "states": {
+        "idle": {
+          "fps": 59.747422268403795,
+          "p95FrameMs": 16.800000000000182,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 300,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "transport": {
+          "fps": 50.556521391603226,
+          "p95FrameMs": 16.900000000000546,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 254,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "drag": {
+          "fps": 59.94964230046762,
+          "p95FrameMs": 16.80000000000109,
+          "info": {
+            "calls": 26,
+            "triangles": 16266.378737541529,
+            "contexts": 1,
+            "frames": 301,
+            "totalCalls": 7826,
+            "totalTriangles": 4896180
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "knob": {
+          "fps": 59.9496423004676,
+          "p95FrameMs": 16.799999999999272,
+          "info": {
+            "calls": 0,
+            "triangles": 0,
+            "contexts": 1,
+            "frames": 301,
+            "totalCalls": 0,
+            "totalTriangles": 0
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        },
+        "under-load": {
+          "fps": 9.599561162918278,
+          "p95FrameMs": 517.0999999999985,
+          "info": {
+            "calls": 27.56,
+            "triangles": 15838.8,
+            "contexts": 1,
+            "frames": 50,
+            "totalCalls": 1378,
+            "totalTriangles": 791940
+          },
+          "quality": "webgl",
+          "budgetsPass": true
+        }
+      },
+      "devices": [
+        {
+          "vendorString": "",
+          "deviceString": "NVIDIA GeForce RTX 2070"
+        },
+        {
+          "vendorString": "",
+          "deviceString": "Microsoft Basic Render Driver"
+        }
+      ],
+      "memory": {
+        "before": {
+          "heap": 37782301,
+          "liveGardenCanvases": 4,
+          "glContextsCreated": 1
+        },
+        "after": {
+          "heap": 40082125,
+          "liveGardenCanvases": 4,
+          "glContextsCreated": 1
+        },
+        "leakPass": false
+      },
+      "qualityDowngrade": false,
+      "qualityDowngradeStatus": "not exposed by Garden renderer",
+      "reducedMotion": true,
+      "status": "measured"
+    }
+  ]
+}
