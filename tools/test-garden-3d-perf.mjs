@@ -83,8 +83,8 @@ try {
             const { samples: intervals, frames, info: measured, quality, perFrame } = await samples;
             const sorted = [...intervals].sort((a, b) => a - b);
             const triangleLimit = quality === 'high' ? 250000 : 120000;
-            const info = measured && { ...measured, calls: measured.calls / (perFrame ? 1 : frames), triangles: measured.triangles / (perFrame ? 1 : frames),
-                frames, totalCalls: measured.calls, totalTriangles: measured.triangles };
+            const info = measured && { ...measured, calls: measured.calls / (perFrame ? 1 : frames),
+                triangles: measured.triangles / (perFrame ? 1 : frames), frames };
             const result = { fps: intervals.length * 1000 / intervals.reduce((a, b) => a + b, 0),
                 p95FrameMs: sorted[Math.floor(sorted.length * .95)], info, quality,
                 budgetsPass: info?.calls <= 90 && info?.triangles <= triangleLimit };
@@ -130,7 +130,7 @@ try {
         async function memory() {
             await cdp.send('HeapProfiler.collectGarbage');
             return page.evaluate(() => ({ heap: performance.memory?.usedJSHeapSize,
-                liveGardenCanvases: document.querySelectorAll('[data-garden-plant-scene] canvas').length,
+                liveGardenCanvases: document.querySelectorAll('[data-garden-3d="r3f"] canvas').length,
                 glContextsCreated: window.__gardenQaGl?.snapshot().contexts ?? null }));
         }
         const nav = page.getByRole('navigation', { name: 'Studio workspaces' });

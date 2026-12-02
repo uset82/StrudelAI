@@ -167,7 +167,8 @@ export async function launchGardenBrowser({ origin = defaultOrigin, headed = fal
         return url;
     }
     async function waitForGarden3d({ timeout = 12_000 } = {}) {
-        try { await page.waitForFunction(() => (window.__garden3d?.ready && window.__garden3d.specimen === 'blender')
+        try { await page.waitForFunction(() => (window.__garden3d?.ready && window.__garden3d.specimen === 'blender'
+            && document.querySelector('[data-garden-3d="r3f"] canvas')?.getClientRects().length)
             || (document.querySelector('[data-garden-plant-scene][data-renderer]')
                 && ['loaded', 'failed', 'unavailable'].includes(document.querySelector('[data-garden-plant-scene]')?.dataset.botanicalStatus ?? '')
                 && document.querySelector('#garden-radial-control')), undefined, { timeout }); }

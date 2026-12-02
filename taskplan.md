@@ -225,7 +225,7 @@ A box is `[x]` only after it is implemented **and** verified. Phases run in orde
 - [ ] G5.06 [CL] Growth animation on new variations; deterministic `?visualQA=1` mode.
 
 ## G6 — Interaction
-- [ ] G6.01 [CL] Sector hover/pressed/selected states driven by the DOM layer; audition through the existing engine.
+- [x] G6.01 [CL] Sector hover/pressed/selected states driven by the DOM layer; audition through the existing engine.
 - [ ] G6.02 [CL] Knob states; drag/keyboard/reset parity with `GardenToneControls`.
 - [ ] G6.03 [CL] Branch hover/selected/dragging states, plus a tooltip (synth, cutoff, resonance, envelope at the current growth).
 - [ ] G6.04 [CL] Leaf/endpoint preview; Plant seed from the selected variation.
@@ -255,7 +255,7 @@ A box is `[x]` only after it is implemented **and** verified. Phases run in orde
 - [x] CX-01 [CX] Shared Playwright launcher with PCM tap and cold-load spies.
 - [ ] CX-03 [CX] Visual harness: composites, heatmaps and region metrics at 5 viewports, plus all workspaces.
 - [x] G9.01 [CL] Iterate until within tolerance: panel widths ±2 %, ring Ø ±3 %, knob centres ±1.5 % of width. Desktop geometry passed at 1672×941, 1920×1080 and 1440×900. The compact checks cover the library drawer and phone controls.
-- [ ] G9.02 [CL] `docs/design/garden-3d/visual-comparison.md` with measured deltas and the intentional deviations.
+- [x] G9.02 [CL] Reference, before and live comparison, measured deltas and design differences in `docs/design/studio-ui/verification/garden-3d/claude/handoff.md`.
 
 ## G10 — Performance and final validation
 - [ ] CX-04 [CX] Functional E2E (`tools/test-garden-3d-browser.mjs`).

@@ -521,9 +521,16 @@ try {
     // ─── PHASE 2 (AG-2): Audible Growth While Dragging (Mouse + Emulated Touch + Fine + Keyboard + Cancel + Exit) ───
     await click(button('Garden'), 'Open Garden for AG-2');
     await click(button('Grow'), 'Open Grow tab');
+    async function openSeedTools() {
+        if (!await read('Boolean(document.querySelector(".garden-extra[open]"))')) {
+            await click('document.querySelector(".garden-extra > summary")', 'Open seed and branch tools');
+        }
+    }
+    await openSeedTools();
+    const namedSeedForm = 'document.querySelector(\'input[aria-label="Garden seed name"]\').form';
     await click(button('Bass', 'document.querySelector(".garden-instrument")'), 'Select Bass track');
     await fill(resolveControl('Garden seed name'), 'Set fixed seed subsoil', 'subsoil');
-    await click(button('Plant seed'), 'Plant deterministic seed subsoil');
+    await click(button('Plant seed', namedSeedForm), 'Plant deterministic seed subsoil');
     await delay(150);
 
     const measurements = {
@@ -575,7 +582,7 @@ try {
 
         // Ensure fixed seed subsoil at growth 0 before drag
         await fill(resolveControl('Garden seed name'), 'Set fixed seed', 'subsoil');
-        await click(button('Plant seed'), 'Plant seed before drag');
+        await click(button('Plant seed', namedSeedForm), 'Plant seed before drag');
         await delay(120);
 
         const ptAt = await branchDragPoints();
@@ -809,6 +816,7 @@ try {
     await click(firstVisible('.garden-library-tabs button:last-child'), 'Reopen Favorites after reload');
     await waitFor('persisted Garden favorite after reload', () => read('document.querySelectorAll(".garden-patch-row").length >= 1'));
     await click(button('Plant', 'document.querySelector(".garden-library-footer")'), 'Reopen favorite as seed');
+    await openSeedTools();
     await click(button('Replant', 'document.querySelector(".garden-selected")'), 'Replant selected branch');
 
     // Visit DNA and audition DNA without applying
@@ -894,6 +902,7 @@ try {
 
     // Separate Apply to bass track ONLY
     await click(button('Garden'), 'Return to Garden Grow to Apply');
+    await openSeedTools();
     await click(button('Apply branch'), 'Apply planted seed branch to Bass');
     const afterApplyBass = await exportProject();
     assert.notEqual(afterApplyBass.tracks.bass, beforePlant.tracks.bass, 'Apply branch must update Bass track');
@@ -903,6 +912,7 @@ try {
     // Audio unlock failure & Retry audio check
     await click(button('Garden'), 'Return to Garden for audio retry check');
     await reloadStudio('Grow');
+    await openSeedTools();
     await read('window.__gardenQaFailNextUnlock = true; true');
     await click(buttonByAria('Audition selected branch'), 'Trigger audition under simulated audio block');
     await waitFor('Retry audio banner appears on unlock failure', () => read(`Boolean(${button('Retry audio')}) && Array.from(document.querySelectorAll('[role="alert"]')).some(el => /initialize|unlock|Retry audio/i.test(el.textContent))`));

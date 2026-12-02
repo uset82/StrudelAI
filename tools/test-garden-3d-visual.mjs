@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser } from './garden3d-browser.mjs';
 
 const output = join(evidenceRoot, 'visual');
+const gardenOnly = process.argv.includes('--garden-only');
 const reference = fileURLToPath(new URL('../assets/references/garden-target.webp', import.meta.url));
 const refSize = { width: 1672, height: 941 };
 // Centers measured from the reference image, in its original pixels.
@@ -119,7 +120,7 @@ try {
             imageDiffPercent, geometry, checks: checkGeometry(viewport, geometry, scene) });
         console.log(name, scene?.renderer ?? 'pending feature');
     }
-    for (const view of ['home', 'arrange', 'code', 'dj', 'ssnn', 'voice', 'hub']) {
+    for (const view of gardenOnly ? [] : ['home', 'arrange', 'code', 'dj', 'ssnn', 'voice', 'hub']) {
         await qa.open(view, { width: 1440, height: 900 }, { visualQA: true });
         assertCold(await qa.activity());
         await qa.screenshot(join(output, view + '-1440x900.png'));

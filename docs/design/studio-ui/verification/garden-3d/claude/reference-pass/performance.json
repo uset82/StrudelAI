@@ -1,0 +1,85 @@
+{
+  "viewports": [
+    {
+      "width": 1920,
+      "height": 1080,
+      "states": {
+        "idle": {
+          "fps": 59.94844433786944,
+          "p95FrameMs": 16.800000000000182,
+          "info": {
+            "calls": 69,
+            "triangles": 100540,
+            "geometries": 37,
+            "textures": 14,
+            "frames": 301
+          },
+          "quality": "high",
+          "budgetsPass": true
+        },
+        "transport": {
+          "fps": 48.55921026337877,
+          "p95FrameMs": 16.900000000001455,
+          "info": {
+            "calls": 69,
+            "triangles": 100540,
+            "geometries": 37,
+            "textures": 14,
+            "frames": 244
+          },
+          "quality": "low",
+          "budgetsPass": true
+        },
+        "drag": {
+          "fps": 55.95335728137023,
+          "p95FrameMs": 16.80000000000291,
+          "info": {
+            "calls": 69,
+            "triangles": 100540,
+            "geometries": 37,
+            "textures": 14,
+            "frames": 281
+          },
+          "quality": "low",
+          "budgetsPass": true
+        },
+        "knob": {
+          "fps": 55.75056040303458,
+          "p95FrameMs": 16.80000000000291,
+          "info": {
+            "calls": 69,
+            "triangles": 100540,
+            "geometries": 37,
+            "textures": 14,
+            "frames": 280
+          },
+          "quality": "low",
+          "budgetsPass": true
+        }
+      },
+      "devices": [
+        {
+          "vendorString": "",
+          "deviceString": "NVIDIA GeForce RTX 2070"
+        },
+        {
+          "vendorString": "",
+          "deviceString": "Microsoft Basic Render Driver"
+        }
+      ],
+      "memory": {
+        "before": {
+          "heap": 55627054,
+          "liveGardenCanvases": 1,
+          "glContextsCreated": 6
+        },
+        "after": {
+          "heap": 58596221,
+          "liveGardenCanvases": 1,
+          "glContextsCreated": 36
+        },
+        "leakPass": false
+      }
+    }
+  ]
+}

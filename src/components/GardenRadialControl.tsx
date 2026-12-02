@@ -185,7 +185,8 @@ export function GardenRadialControl({
         const svg = target.ownerSVGElement!;
         const owner = event.pointerId;
         const pointer: GardenPointerType = event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
-        const start = pointInBulb(svg, event);
+        const start = { x: event.clientX, y: event.clientY };
+        const scale = GARDEN_VIEW / svg.getBoundingClientRect().width;
         const angle = branchAngle(index, count);
         const startGrowth = lengths[index];
         let moved = false;
@@ -205,12 +206,11 @@ export function GardenRadialControl({
         const move = (e: globalThis.PointerEvent) => {
             if (e.pointerId !== owner) return;
             if ((pointer !== 'touch' && !(e.buttons & 1)) || !svg.getClientRects().length) { cancel(); return; }
-            const local = pointInBulb(svg, e);
-            const dx = local.x - start.x;
-            const dy = local.y - start.y;
-            if (!moved && Math.hypot(dx, dy) / start.scale < (pointer === 'touch' ? 8 : 4)) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (!moved && Math.hypot(dx, dy) < (pointer === 'touch' ? 8 : 4)) return;
             moved = true;
-            const projected = dx * Math.cos(angle) + dy * Math.sin(angle);
+            const projected = (dx * Math.cos(angle) + dy * Math.sin(angle)) * scale;
             const next = Math.round(clamp01(startGrowth + projected / (GARDEN_TRAVEL_RATIO * GARDEN_VIEW)) * 1000) / 1000;
             if (next === current) return;
             current = next;

@@ -1599,6 +1599,13 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         updateParent({ fx: next });
     }, [activeFx, updateParent]);
 
+    const trackButtons = <div className="garden-track-buttons optical-key-group max-w-full overflow-x-auto studio-scrollbar" role="group" aria-label="Garden tracks">
+        {TRACKS.map(track => <button key={track} type="button" className="optical-key optical-key--tab shrink-0"
+            onClick={() => switchTrack(track)} aria-pressed={activeTrack === track}>
+            {TRACK_LABELS[track]}
+        </button>)}
+    </div>;
+
     return (
         <div ref={rootRef} className="instrument garden-instrument h-full min-h-0 w-full overflow-hidden" data-garden-page={page} data-garden-listening={auditionStatus.listening ? 'true' : 'false'}>
             <div className="flex h-full min-h-0 flex-col">
@@ -1626,11 +1633,12 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                     <button type="button" className="garden-library-open optical-key optical-key--square" ref={libraryButtonRef}
                                         aria-label="Open patch library" aria-expanded={libraryOpen} aria-controls="garden-patch-library"
                                         onClick={() => { stopAuditionNow(true); setLibraryOpen(true); }}><PanelRight size={17}/></button>
-                                    <button type="button" onClick={() => void handleRetryAudio()}
-                                        aria-label={auditionStatus.audioState === 'idle' ? 'Enable Garden audio' : undefined}
-                                        disabled={auditionStatus.audioState !== 'idle'}
-                                        className="garden-audio-state optical-key optical-key--tab shrink-0"><i aria-hidden="true"/>
-                                        {auditionStatus.audioState === 'running' ? 'Audio ready'
+                                    <button type="button" onClick={() => auditionStatus.listening ? stopAuditionNow(false) : void handleRetryAudio()}
+                                        aria-label={auditionStatus.listening ? 'Stop Garden audition' : auditionStatus.audioState === 'idle' ? 'Enable Garden audio' : undefined}
+                                        disabled={!auditionStatus.listening && auditionStatus.audioState !== 'idle'}
+                                        className={`garden-audio-state optical-key optical-key--tab shrink-0${auditionStatus.listening ? ' optical-key--alive' : ''}`}>
+                                        {auditionStatus.listening ? <Square className="h-3 w-3 fill-current" aria-hidden="true"/> : <i aria-hidden="true"/>}
+                                        {auditionStatus.listening ? 'Stop audition' : auditionStatus.audioState === 'running' ? 'Audio ready'
                                             : auditionStatus.audioState === 'blocked' ? 'Audio unavailable' : 'Enable audio'}
                                     </button>
                         </div>
@@ -1658,18 +1666,9 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                         <div role="status" aria-live="polite" title={actionStatus} className="garden-action-status min-w-0 flex-1 truncate rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-md:w-full max-md:flex-none">
                             {page === 'patches' ? 'Local patch planning · no model or sample upload required' : actionStatus}
                         </div>
-
-                        <button
-                            type="button"
-                            onClick={() => stopAuditionNow(false)}
-                            disabled={!auditionStatus.listening}
-                            className={`optical-key optical-key--tab shrink-0${auditionStatus.listening ? ' optical-key--alive' : ''}`}
-                            aria-label="Stop Garden audition"
-                        >
-                            <Square className="h-3 w-3 fill-current" />
-                            {auditionStatus.listening ? 'Stop audition' : 'Idle'}
-                        </button>
                     </div>
+
+                    {page !== 'grow' && page !== 'patches' && trackButtons}
 
                     {auditionStatus.unlockError && (
                         <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-300/45 bg-rose-400/15 px-3 py-2 text-xs text-rose-100">
@@ -1862,22 +1861,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                     applyDisabled={selectedSlot !== 'Original' && (comparisonView === 'stale' || comparisonView === 'pending')}
                                         />
                             <details className="garden-extra"><summary>Seed and branch tools</summary>
-                        {<div className="garden-track-buttons optical-key-group max-w-full overflow-x-auto studio-scrollbar">
-                            {TRACKS.map(t => {
-                                const active = activeTrack === t;
-                                return (
-                                    <button
-                                        key={t}
-                                        type="button"
-                                        onClick={() => switchTrack(t)}
-                                        className="optical-key optical-key--tab shrink-0"
-                                        aria-pressed={active}
-                                    >
-                                        {TRACK_LABELS[t]}
-                                    </button>
-                                );
-                            })}
-                        </div>}
+                                {trackButtons}
                                 <div className="garden-seed-tools">
                                     <div className="garden-section-header garden-seed-controls flex flex-wrap items-center gap-1.5">
                                         {activeTrack === 'drums' && (

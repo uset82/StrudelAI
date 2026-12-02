@@ -3,7 +3,7 @@
     {
       "viewport": "1672x941",
       "renderer": "r3f",
-      "imageDiffPercent": 9.06,
+      "imageDiffPercent": 9.05,
       "geometry": {
         "regions": {
           "browser": {
@@ -60,10 +60,10 @@
             "x": 289.203125,
             "y": 735.234375,
             "width": 916.390625,
-            "height": 169.5,
+            "height": 165.375,
             "top": 735.234375,
             "right": 1205.59375,
-            "bottom": 904.734375,
+            "bottom": 900.609375,
             "left": 289.203125
           }
         },
@@ -235,7 +235,7 @@
     {
       "viewport": "1920x1080",
       "renderer": "r3f",
-      "imageDiffPercent": 9.7,
+      "imageDiffPercent": 9.77,
       "geometry": {
         "regions": {
           "browser": {
@@ -292,10 +292,10 @@
             "x": 313.484375,
             "y": 810,
             "width": 1088.03125,
-            "height": 169.5,
+            "height": 165.375,
             "top": 810,
             "right": 1401.515625,
-            "bottom": 979.5,
+            "bottom": 975.375,
             "left": 313.484375
           }
         },
@@ -467,7 +467,7 @@
     {
       "viewport": "1440x900",
       "renderer": "r3f",
-      "imageDiffPercent": 9.4,
+      "imageDiffPercent": 9.38,
       "geometry": {
         "regions": {
           "browser": {
@@ -524,10 +524,10 @@
             "x": 250.734375,
             "y": 672.828125,
             "width": 784.53125,
-            "height": 169.5,
+            "height": 165.375,
             "top": 672.828125,
             "right": 1035.265625,
-            "bottom": 842.328125,
+            "bottom": 838.203125,
             "left": 250.734375
           }
         },
@@ -699,7 +699,7 @@
     {
       "viewport": "1280x720",
       "renderer": "r3f",
-      "imageDiffPercent": null,
+      "imageDiffPercent": 10.41,
       "geometry": {
         "regions": {
           "browser": {
@@ -747,10 +747,10 @@
             "x": 224.1875,
             "y": 590,
             "width": 693.625,
-            "height": 169.5,
+            "height": 165.375,
             "top": 590,
             "right": 917.8125,
-            "bottom": 759.5,
+            "bottom": 755.375,
             "left": 224.1875
           }
         },
@@ -915,34 +915,5 @@
       ]
     }
   ],
-  "workspaces": [
-    {
-      "view": "home",
-      "errors": []
-    },
-    {
-      "view": "arrange",
-      "errors": []
-    },
-    {
-      "view": "code",
-      "errors": []
-    },
-    {
-      "view": "dj",
-      "errors": []
-    },
-    {
-      "view": "ssnn",
-      "errors": []
-    },
-    {
-      "view": "voice",
-      "errors": []
-    },
-    {
-      "view": "hub",
-      "errors": []
-    }
-  ]
+  "workspaces": []
 }

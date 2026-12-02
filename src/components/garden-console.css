@@ -32,7 +32,6 @@
     background: radial-gradient(ellipse at 50% 70%,#e8f083,#9daa41 72%,#75843a); box-shadow: inset 0 1px #fff5b1,0 0 10px #c5d95228;
 }
 .garden-instrument .garden-workflow-row nav .optical-key::before, .garden-instrument .garden-workflow-row nav .optical-key::after { display: none; }
-.garden-instrument .garden-workflow-row [aria-label="Stop Garden audition"]:disabled { display: none; }
 .garden-instrument .garden-action-status {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0; border: 0;
 }
@@ -111,6 +110,7 @@
 .garden-extra { grid-column: 1 / -1; min-width: 0; border-top: 1px solid #425439; padding: 10px 4px; }
 .garden-extra summary { color: #c4d2ac; cursor: pointer; font-size: 13px; min-height: 44px; padding: 10px 2px; }
 .garden-extra .garden-track-buttons { display: flex; width: max-content; max-width: 100%; }
+.garden-workflow-header > .garden-track-buttons { display: flex; width: max-content; margin-top: 6px; }
 .garden-extra .garden-seed-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
 .garden-extra .garden-selected { padding: 8px 2px; }
 .garden-extra form { flex: 1 1 230px; }
@@ -152,7 +152,7 @@
     .garden-instrument .garden-library-scrim { display: block; position: fixed; inset: 0; width: 100%; height: 100%; background: #0009; z-index: 80; border: 0; }
     .garden-library .garden-library-list .garden-patch-row { grid-template-columns: 44px minmax(0,1fr) 44px; }
     .garden-library .garden-patch-select > svg { max-width: 52px; }
-    .garden-extra .garden-track-buttons { display: none; }
+    .garden-extra .garden-track-buttons, .garden-workflow-header > .garden-track-buttons { display: none; }
 }
 @container grow-well (max-width: 470px) {
     .garden-grow .garden-bulb-frame { padding-top: 0; --garden-ring-size: min(98cqw,375px); }
@@ -208,6 +208,9 @@
     .garden-instrument .garden-heading-actions { padding-inline-end: 0; }
 }
 .garden-instrument #garden-comparison-bar button[data-slot="Original"][aria-pressed="true"] {
+    --ok-body: #8a652e;
+    --ok-body-deep: #423016;
+    --ok-latch: inset 0 0 15px #efbb4338;
     border-color: #e4af55; background: radial-gradient(ellipse at 52% -25%,#8a652e,#503917 70%,#382e15);
     box-shadow: inset 0 1px #f6ce8177, 0 2px 6px #0204006b;
 }

@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import { ACESFilmicToneMapping, SRGBColorSpace } from 'three';
 import { ObliqueCamera, type GardenStageMapping } from './scene/ObliqueCamera';
 import { StudioLighting } from './scene/StudioLighting';
@@ -49,6 +50,7 @@ declare global {
         __garden3d?: {
             ready: boolean;
             renderer: 'r3f' | 'fallback';
+            quality?: 'high' | 'low';
             specimen?: 'blender' | 'procedural';
             info?: { calls: number; triangles: number; geometries: number; textures: number };
         };
@@ -66,7 +68,12 @@ function detectWebGL(): boolean {
 }
 
 /** Readiness, renderer.info and context-loss reporting (QA hook `window.__garden3d` plus the onReady/onLost callbacks). */
-function SceneProbe({ onReady, onLost, specimen }: { specimen: boolean; onReady?: () => void; onLost?: () => void }) {
+function SceneProbe({ onReady, onLost, specimen, quality }: {
+    specimen: boolean;
+    quality: 'high' | 'low';
+    onReady?: () => void;
+    onLost?: () => void;
+}) {
     const gl = useThree(state => state.gl);
     useEffect(() => {
         let frame = 0;
@@ -81,6 +88,7 @@ function SceneProbe({ onReady, onLost, specimen }: { specimen: boolean; onReady?
             window.__garden3d = {
                 ready: true,
                 renderer: 'r3f',
+                quality,
                 specimen: specimen ? 'blender' : 'procedural',
                 info: { calls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures },
             };
@@ -96,12 +104,13 @@ function SceneProbe({ onReady, onLost, specimen }: { specimen: boolean; onReady?
         return () => {
             cancelAnimationFrame(handle);
             canvas.removeEventListener('webglcontextlost', lost);
+            delete window.__garden3d;
         };
-    }, [gl, onReady, onLost, specimen]);
+    }, [gl, onReady, onLost, specimen, quality]);
     return null;
 }
 
-function InstrumentScene(props: GardenInstrument3DProps) {
+function InstrumentScene(props: GardenInstrument3DProps & { quality: 'high' | 'low' }) {
     const textures = useMemo(() => ({
         spun: createSpunMetalTexture('garden-brass'),
         knurl: createKnurlNormalTexture(),
@@ -130,9 +139,16 @@ function InstrumentScene(props: GardenInstrument3DProps) {
             {props.knobs.map(knob => (
                 <RotaryKnob3D key={knob.id} parts={knobParts} name={knob.id} x={knob.x} y={knob.y} value01={knob.value01} scale={knob.scale ?? 1} />
             ))}
-            <SceneProbe specimen={!!specimen} onReady={props.onReady} onLost={props.onLost} />
+            <SceneProbe specimen={!!specimen} quality={props.quality} onReady={props.onReady} onLost={props.onLost} />
         </>
     );
+}
+
+const compactScene = '(max-width: 767px)';
+function subscribeCompactScene(notify: () => void) {
+    const media = window.matchMedia(compactScene);
+    media.addEventListener('change', notify);
+    return () => media.removeEventListener('change', notify);
 }
 
 /**
@@ -142,12 +158,17 @@ function InstrumentScene(props: GardenInstrument3DProps) {
  */
 export default function GardenInstrument3D(props: GardenInstrument3DProps) {
     const [webgl] = useState(detectWebGL);
+    const preference = useGardenStore(state => state.quality);
+    const [slow, setSlow] = useState(false);
+    const lowerQuality = useCallback(() => setSlow(true), []);
+    const compact = useSyncExternalStore(subscribeCompactScene, () => window.matchMedia(compactScene).matches, () => false);
+    const quality = preference === 'auto' ? compact || slow ? 'low' : 'high' : preference;
     if (!webgl) return <div className={props.className} data-garden-3d="fallback" />;
     return (
         <div className={props.className} data-garden-3d="r3f" aria-hidden="true">
             <Canvas
                 frameloop="demand"
-                dpr={[1, 1.75]}
+                dpr={quality === 'low' ? 1 : [1, 1.75]}
                 gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
                 onCreated={({ gl }) => {
                     gl.toneMapping = ACESFilmicToneMapping;
@@ -156,7 +177,9 @@ export default function GardenInstrument3D(props: GardenInstrument3DProps) {
                 }}
                 style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
             >
-                <InstrumentScene {...props} />
+                {preference === 'auto' && !compact && !slow &&
+                    <PerformanceMonitor ms={360} iterations={6} onDecline={lowerQuality} />}
+                <InstrumentScene {...props} quality={quality} />
             </Canvas>
         </div>
     );

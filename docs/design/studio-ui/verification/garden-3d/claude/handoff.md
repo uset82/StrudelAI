@@ -87,3 +87,25 @@ All visible keys in the four workflows measured at least 44×44 px, with zero au
 The 390×844 interaction check also covered [the open library](optical-keys/390x844-library.png) (29 keys), [four Genopatch candidates from the local WAV fixture](optical-keys/390x844-genopatch-candidates.png) (27 keys on screen), and the DNA audition color cycle. Fine toggled with Enter, kept a 2 px focus outline with a 2 px offset, and had a 0 s transition under reduced motion. [Interaction measurements](optical-keys/interactions.json).
 
 The existing studio transport shortcut still takes Space from a focused Garden button. The style pass verified Enter activation and left the global shortcut in its current behavior.
+
+## Reference implementation
+
+The Garden route uses the shared forest Studio shell and a live React Three Fiber instrument. The wide layout keeps the mutation library beside the ring and the Variations tray beneath both. The library opens as a drawer at compact widths. The plant keeps the DOM pitch and branch geometry, with three Blender leaf prototypes, a vein atlas, and a modeled seed. FreeCAD bezels and the knob cap supply the live brass geometry. The two GLBs total 512,408 bytes and decode without compression workers.
+
+The Subsoil starter opens on bass with the mature plant and the reference tuning, atonality, effect, release and volume. The Garden saves the selected sound and patch state per project. Chat sends the selected sound and the prompt through the Garden interpreter. A local response fixture exercised the full client path through A/B/C, audition, Apply to Arrange, Undo, and reload. The reference captures show the cold audio control and the introductory chat prompt.
+
+### Visual assessment
+
+- The desktop geometry checks passed at 1672×941, 1920×1080, and 1440×900. The compact checks passed at 1280×720 and 390×844. See [measurements](reference-pass/visual/visual-metrics.md) and [reference, before and live](reference-pass/reference-before-live.jpg).
+- Close views show the [instrument](reference-pass/instrument.png), [chamber](reference-pass/chamber.png), and [mutation library and tray](reference-pass/mutation-and-tray.png). Blender inspection covered the [hardware](reference-pass/blender-hardware-views.jpg) and [specimen](reference-pass/blender-specimen-views.jpg) in front, side, top and three-quarter views. The models use local pivots and are placed by the scene.
+- The render uses different generated plant growth, live content, and foreground leaf shapes from the supplied artwork. The chat starts in its cold state.
+
+### Verification
+
+- TypeScript passed. ESLint reported zero errors and two existing warnings in the local plugin and scratch harness.
+- Garden, Workbuddy, ZCode and optical-key tests passed. The Studio suite passed 147 tests with one skip. The added live GLB contract passed.
+- The headed browser suite passed all ten checks. It captured audio from twelve pitch sectors, the four sound slots, drag to silence, the mod wheel, five keyboard knob controls, and the WebGL-disabled fallback. It also verified chat Apply, Undo, restore, and PAT event scheduling. See the [browser report](reference-pass/browser-results.json).
+- The native mouse and touch harness passed at 1440×900 and 390×844, including the small-movement dead zone and audible out-and-back drag. Playback controls occupy a stable header position and the drag uses screen-relative movement.
+- The extended Garden browser suite passed cold audio startup, Patches, Favourites, Undo, chat, fine and keyboard growth, workspace exit silence, Genopatch import and audition, Plant versus Apply, and recovery after a simulated audio unlock failure.
+- The renderer reported 69 draw calls and 100,540 triangles on the 1920×1080 reference scene. The headed run measured 59.9 fps at idle, 48.6 with the transport running, 56 during branch drag, and 55.8 during knob drag. The extended performance run stopped when the browser closed during the memory checks. The older raw CDP workspace harness timed out during navigation. See the [performance measurements](reference-pass/performance.json).
+- FreeCAD round-tripped all seven STEP solids. The Autodesk Fusion process opened without a working FluidBridge endpoint, leaving the Fusion import unverified. See [CAD source and rebuild commands](../../../../garden-3d/cad/README.md).
