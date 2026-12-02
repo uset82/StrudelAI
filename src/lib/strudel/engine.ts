@@ -7,7 +7,7 @@ import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
 import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { prepareStudioSamples, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+import { prepareStudioSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
@@ -1078,6 +1078,7 @@ async function ensureSynths() {
         safeAlias('sine', 'sin');
 
         registerStudioSounds();
+        registerGitHubDrumSounds();
 
         // Global fallback proxy on soundMap so any unknown sound never crashes
         if (soundMap && typeof soundMap.get === 'function') {

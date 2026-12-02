@@ -1,10 +1,12 @@
 import { noteToMidi } from '@strudel/core';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST } from '../audio/studioSoundCatalog';
+import { resolveGitHubDrumSample } from '../audio/githubDrumCatalog';
 
 interface GardenSample {
     url: string;
     index: number;
     playbackRate: number;
+    fallbackUrl?: string;
 }
 type DecodedGardenSample = GardenSample & { buffer: AudioBuffer };
 type Decoder = Pick<BaseAudioContext, 'decodeAudioData' | 'state'>;
@@ -21,7 +23,9 @@ export function resolveGardenSample(sound: string, sampleIndex?: number, note?: 
     const req = sampleRequest(sound, sampleIndex);
     if (!req) return null;
     const bank = STUDIO_SAMPLE_MANIFEST.samples.filter(entry => entry.id === req.id);
-    if (!bank.length) return null;
+    if (!bank.length) {
+        return resolveGitHubDrumSample(sound, sampleIndex);
+    }
     let midi = 36; // superdough getSampleInfo's unpitched reference
     try { if (note !== undefined) midi = typeof note === 'number' ? note : noteToMidi(note); }
     catch { return null; }
@@ -69,9 +73,16 @@ export async function loadGardenSample(ctx: Decoder, sound: string, sampleIndex?
             // A decode belongs to the context, while the abort signal belongs to a single audition.
             // Switching slots never poisons a shared cached sample or returns a late hit to the cancelled voice.
             const key = sample.url;
-            loading = fetch(key.replace('#', '%23'), { signal: AbortSignal.timeout(10000) })
-                .then(r => { if (!r.ok) throw Error('Sample unavailable'); return r.arrayBuffer(); })
-                .then(raw => ctx.decodeAudioData(raw));
+            const fetchDecode = (url: string) =>
+                fetch(url.replace('#', '%23'), { signal: AbortSignal.timeout(10000) })
+                    .then(r => { if (!r.ok) throw Error('Sample unavailable'); return r.arrayBuffer(); })
+                    .then(raw => ctx.decodeAudioData(raw));
+            loading = fetchDecode(key).catch(err => {
+                if (sample.fallbackUrl && sample.fallbackUrl !== key) {
+                    return fetchDecode(sample.fallbackUrl);
+                }
+                throw err;
+            });
             cache.set(key, loading);
             const held = loading;
             void loading.catch(() => { if (cache.get(key) === held) cache.delete(key); });

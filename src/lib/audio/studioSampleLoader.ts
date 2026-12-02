@@ -1,5 +1,6 @@
-import { getAudioContext, loadBuffer, onTriggerSample, registerSound } from 'superdough';
+import { getAudioContext, loadBuffer, onTriggerSample, registerSound, samples as registerSuperdoughSamples } from 'superdough';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId } from './studioSoundCatalog';
+import { DOUGH_SAMPLES_BASE, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
@@ -25,6 +26,36 @@ export function registerStudioSounds() {
         registerSound(id,
             (time: number, value: SampleValue, onended: () => void) => onTriggerSample(time, value, onended, bank, sampleUrl),
             { type: 'sample', samples: bank, tag: sound.label });
+    }
+}
+
+let remoteManifestsRequested = false;
+
+/**
+ * Register all curated GitHub drum machine & CC0 VCSL percussion banks in superdough,
+ * overriding the legacy synthetic noise aliases with real recorded WAVs.
+ * Called strictly inside audio init (never on cold load).
+ */
+export function registerGitHubDrumSounds() {
+    for (const { token, urls } of getAllCuratedDrumSampleBanks()) {
+        const bank = [...urls];
+        const trigger = (time: number, value: SampleValue, onended: () => void) =>
+            onTriggerSample(time, value, onended, bank, sampleUrl);
+        registerSound(token, trigger, { type: 'sample', samples: bank, tag: token });
+        const lower = token.toLowerCase();
+        if (lower !== token) {
+            registerSound(lower, trigger, { type: 'sample', samples: bank, tag: token });
+        }
+    }
+
+    // Lazily warm the full 71-kit tidal-drum-machines & 128-bank VCSL catalogs in the background
+    // so Code editor patterns using any classic Strudel drum machine also resolve to real audio.
+    if (typeof window !== 'undefined' && !remoteManifestsRequested && typeof registerSuperdoughSamples === 'function') {
+        remoteManifestsRequested = true;
+        void Promise.allSettled([
+            registerSuperdoughSamples(`${DOUGH_SAMPLES_BASE}tidal-drum-machines.json`),
+            registerSuperdoughSamples(`${DOUGH_SAMPLES_BASE}vcsl.json`),
+        ]).catch(() => { /* Curated banks and offline fallbacks stay active. */ });
     }
 }
 

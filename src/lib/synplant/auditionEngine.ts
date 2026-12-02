@@ -13,6 +13,13 @@ import { loadGardenSample, resolveGardenSample } from './gardenSamples';
 import { GardenPatchBus, scheduleGardenPhraseVoice } from './gardenPreviewVoice';
 import { GardenFilterWheel } from './gardenFilterWheel';
 import { resolveGardenPatchControls, type GardenPatchControls } from './gardenPatchControls';
+import {
+    DRUM_BRANCH_ARTICULATIONS,
+    DrumVoiceSlot,
+    getDrumGroove,
+    getDrumKit,
+    isDrumKitId,
+} from '@/lib/audio/githubDrumCatalog';
 
 const NOTE_SEMITONES: Record<string, number> = {
     C: 0, 'C#': 1, DB: 1, D: 2, 'D#': 3, EB: 3, E: 4, F: 5,
@@ -640,6 +647,369 @@ export class GardenAuditionEngine {
         }
     }
 
+    private scheduleSyntheticDrumFallbackHit(
+        ctx: AudioContext,
+        dest: AudioNode,
+        startTime: number,
+        voice: DrumVoiceSlot,
+        velocity: number,
+        cutoff: number,
+        activeSources: AudioScheduledSourceNode[],
+        activeNodes: AudioNode[],
+    ): number {
+        const vel = clamp(velocity, 0.15, 1.15);
+        const isKick = voice === 'bd';
+        const isHat = voice === 'hh' || voice === 'oh' || voice === 'rd';
+        const isTom = voice === 'lt' || voice === 'mt' || voice === 'ht';
+        const hitDur = isKick ? 0.24 : voice === 'oh' || voice === 'rd' ? 0.28 : isHat ? 0.08 : isTom ? 0.22 : 0.19;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, startTime);
+        env.gain.linearRampToValueAtTime(vel * (isHat ? 0.34 : 0.65), startTime + 0.003);
+        env.gain.exponentialRampToValueAtTime(0.0001, startTime + hitDur);
+        env.connect(dest);
+        activeNodes.push(env);
+
+        if (isKick || isTom) {
+            const osc = ctx.createOscillator();
+            osc.type = 'sine';
+            const startHz = isKick ? 140 : voice === 'lt' ? 120 : voice === 'mt' ? 175 : 240;
+            const endHz = isKick ? 44 : startHz * 0.56;
+            osc.frequency.setValueAtTime(startHz, startTime);
+            osc.frequency.exponentialRampToValueAtTime(endHz, startTime + Math.min(0.09, hitDur * 0.5));
+            osc.connect(env);
+            osc.start(startTime);
+            osc.stop(startTime + hitDur + 0.015);
+            activeSources.push(osc);
+            activeNodes.push(osc);
+        } else {
+            const noise = ctx.createBufferSource();
+            noise.buffer = this.ensureNoiseBuffer(ctx);
+            noise.loop = true;
+            const filt = ctx.createBiquadFilter();
+            filt.type = isHat ? 'highpass' : 'bandpass';
+            filt.frequency.setValueAtTime(isHat ? Math.max(5400, cutoff * 0.7) : clamp(cutoff * 0.55, 1200, 4200), startTime);
+            filt.Q.setValueAtTime(isHat ? 0.8 : 1.8, startTime);
+            noise.connect(filt);
+            filt.connect(env);
+            noise.start(startTime);
+            noise.stop(startTime + hitDur + 0.015);
+            activeSources.push(noise);
+            activeNodes.push(noise, filt);
+        }
+        return startTime + hitDur;
+    }
+
+    /** Play a single real recorded drum kit articulation when tapping a ring sector (C..B) on a Drum patch. */
+    private async playDrumArticulationHit(
+        genome: TrackGenome,
+        branch: number,
+        options: {
+            noteName?: string;
+            growth?: number;
+            sourceLabel?: string;
+            slot?: GrowSlotId;
+        },
+        token: number,
+    ): Promise<AuditionResult> {
+        const ctx = this.ctx;
+        const patchBus = this.patchBus;
+        if (!ctx || !patchBus) return { ok: false };
+
+        const kit = getDrumKit(genome.drumKit);
+        const safeBranch = ((Math.round(branch) % 12) + 12) % 12;
+        const art = DRUM_BRANCH_ARTICULATIONS[safeBranch];
+        const sampleToken = kit.tokens[art.slot];
+        const takeIndex = art.take + (genome.drumTake ?? 0);
+        const label = options.sourceLabel ?? `${kit.shortLabel} · ${art.label}`;
+
+        const abort = new AbortController();
+        let cleaned = false;
+        let releaseWheel: (() => void) | null = null;
+        let unbindPitch: (() => void) | null = null;
+        const activeSources: AudioScheduledSourceNode[] = [];
+        const activeNodes: AudioNode[] = [];
+        let busGain: GainNode | null = null;
+
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            abort.abort();
+            releaseWheel?.();
+            unbindPitch?.();
+            const now = ctx.currentTime;
+            if (busGain) {
+                try {
+                    busGain.gain.cancelScheduledValues(now);
+                    busGain.gain.setValueAtTime(Math.max(0.0001, busGain.gain.value), now);
+                    busGain.gain.linearRampToValueAtTime(0, now + 0.012);
+                } catch {}
+            }
+            for (const src of activeSources) {
+                try { src.stop(now + 0.018); } catch {}
+            }
+            setTimeout(() => {
+                for (const node of activeNodes) {
+                    try { node.disconnect(); } catch {}
+                }
+            }, 40);
+        };
+
+        this.oneShotCleanup = cleanup;
+        this.selectPatch(genome, options.slot, safeBranch, options.growth, true);
+        this.emit({
+            audioState: 'running',
+            listening: true,
+            soundingSlot: options.slot ?? null,
+            sourceLabel: label,
+            unlockError: null,
+            activeBranch: safeBranch,
+            activeNote: options.noteName ?? art.label,
+        });
+
+        const sample = await loadGardenSample(ctx, sampleToken, takeIndex, undefined, abort.signal);
+        if (cleaned || abort.signal.aborted || token !== this.sessionToken || this.ctx !== ctx || !this.patchBus) {
+            return { ok: true };
+        }
+
+        const now = ctx.currentTime + 0.008;
+        const timbre = resolveTimbreGenes(genome);
+        const cutoff = clamp(genomeCutoffHz(genome), 420, 15500);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoff, now);
+        filter.Q.setValueAtTime(clamp(timbre.resonance * 0.35, 0.7, 4.5), now);
+        releaseWheel = this.filterWheel.attach(filter);
+
+        busGain = ctx.createGain();
+        const isHat = art.slot === 'hh' || art.slot === 'oh' || art.slot === 'rd';
+        busGain.gain.setValueAtTime(clamp(genome.gain * (isHat ? 0.65 : 1.02), 0.35, 1.18), now);
+        busGain.connect(filter);
+        filter.connect(this.patchBus.input);
+        activeNodes.push(busGain, filter);
+
+        let endTime = now + 0.32;
+        if (sample?.buffer) {
+            const source = ctx.createBufferSource();
+            source.buffer = sample.buffer;
+            source.playbackRate.setValueAtTime(sample.playbackRate, now);
+            const rawDur = clamp(sample.buffer.duration / Math.max(0.25, sample.playbackRate), 0.08, 2.2);
+            const dur = this.patchRelease !== undefined && this.patchRelease < rawDur
+                ? Math.max(0.06, this.patchRelease)
+                : rawDur;
+            const env = ctx.createGain();
+            env.gain.setValueAtTime(1, now);
+            const fadeStart = Math.max(now + 0.02, now + dur - 0.018);
+            env.gain.setValueAtTime(1, fadeStart);
+            env.gain.linearRampToValueAtTime(0, now + dur);
+            source.connect(env);
+            env.connect(busGain);
+            unbindPitch = this.patchBus.bind([source.detune]);
+            source.start(now);
+            source.stop(now + dur + 0.015);
+            activeSources.push(source);
+            activeNodes.push(source, env);
+            endTime = now + dur;
+        } else {
+            endTime = this.scheduleSyntheticDrumFallbackHit(ctx, busGain, now, art.slot, 0.95, cutoff, activeSources, activeNodes);
+        }
+
+        this.oneShotTimer = setTimeout(() => {
+            if (this.oneShotCleanup === cleanup) {
+                cleanup();
+                this.oneShotCleanup = null;
+                this.oneShotTimer = null;
+                if (!this.holdGraph && !this.phraseRunning) {
+                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeBranch: null, activeNote: null });
+                }
+            }
+        }, Math.max(90, Math.ceil((endTime - ctx.currentTime + 0.05) * 1000)));
+
+        return { ok: true };
+    }
+
+    /**
+     * Audition a real recorded GitHub drum-kit variant as a crisp 1-bar 16-step groove (~1.6–2.1 s)
+     * so all 9 variants across Gentle, Wild, and Chaos sound unmistakably distinct.
+     */
+    async auditionDrumKitPreview(
+        genome: TrackGenome,
+        options: { bpm?: number; sourceLabel?: string; slot?: GrowSlotId } = {},
+    ): Promise<AuditionResult> {
+        this.stopPhraseLoop(true);
+        this.stopHold(true);
+        this.stopOneShot();
+        const token = ++this.sessionToken;
+
+        if (!this.ctx || this.ctx.state !== 'running' || !this.patchBus) {
+            const unlockResult = await this.unlock();
+            if (!unlockResult.ok || !this.ctx || !this.patchBus) return unlockResult;
+            if (token !== this.sessionToken) return { ok: true };
+        }
+
+        const ctx = this.ctx;
+        const kit = getDrumKit(genome.drumKit);
+        const groove = getDrumGroove(genome.drumDepth ?? 'wild', genome.drumGroove ?? 0);
+        const takeOffset = Math.max(0, Math.trunc(genome.drumTake ?? 0));
+        const label = options.sourceLabel ?? `${groove.name} ${kit.shortLabel}`;
+
+        const abort = new AbortController();
+        let cleaned = false;
+        let releaseWheel: (() => void) | null = null;
+        let unbindPitch: (() => void) | null = null;
+        const activeSources: AudioScheduledSourceNode[] = [];
+        const activeNodes: AudioNode[] = [];
+        let busGain: GainNode | null = null;
+
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            abort.abort();
+            releaseWheel?.();
+            unbindPitch?.();
+            const now = ctx.currentTime;
+            if (busGain) {
+                try {
+                    busGain.gain.cancelScheduledValues(now);
+                    busGain.gain.setValueAtTime(Math.max(0.0001, busGain.gain.value), now);
+                    busGain.gain.linearRampToValueAtTime(0, now + 0.015);
+                } catch {}
+            }
+            for (const src of activeSources) {
+                try { src.stop(now + 0.02); } catch {}
+            }
+            setTimeout(() => {
+                for (const node of activeNodes) {
+                    try { node.disconnect(); } catch {}
+                }
+            }, 45);
+        };
+
+        this.oneShotCleanup = cleanup;
+        this.selectPatch(genome, options.slot, undefined, undefined, true);
+        this.emit({
+            audioState: 'running',
+            listening: true,
+            soundingSlot: options.slot ?? null,
+            sourceLabel: label,
+            unlockError: null,
+            activeNote: kit.shortLabel,
+        });
+
+        // Deduplicate & decode all kit voices needed by this 16-step groove in parallel
+        const needed = new Map<string, { sound: string; take: number }>();
+        for (const ev of groove.events) {
+            const sound = kit.tokens[ev.voice];
+            const take = (ev.take ?? 0) + takeOffset;
+            const key = `${sound}:${take}`;
+            if (!needed.has(key)) needed.set(key, { sound, take });
+        }
+
+        const loaded = new Map<string, Awaited<ReturnType<typeof loadGardenSample>>>();
+        await Promise.all(
+            Array.from(needed.entries()).map(async ([key, req]) => {
+                const sample = await loadGardenSample(ctx, req.sound, req.take, undefined, abort.signal);
+                if (sample) loaded.set(key, sample);
+            }),
+        );
+
+        if (cleaned || abort.signal.aborted || token !== this.sessionToken || this.ctx !== ctx || !this.patchBus) {
+            return { ok: true };
+        }
+
+        const bpm = clamp(
+            options.bpm ?? (genome.drumDepth === 'chaos' ? 132 : genome.drumDepth === 'gentle' ? 108 : 120),
+            72,
+            176,
+        );
+        const stepSec = 60 / bpm / 4;
+        const origin = ctx.currentTime + 0.018;
+        const timbre = resolveTimbreGenes(genome);
+        const cutoff = clamp(genomeCutoffHz(genome), 450, 15500);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(cutoff, origin);
+        filter.Q.setValueAtTime(clamp(timbre.resonance * 0.32, 0.7, 4.2), origin);
+        releaseWheel = this.filterWheel.attach(filter);
+
+        busGain = ctx.createGain();
+        busGain.gain.setValueAtTime(clamp(genome.gain * 0.96, 0.45, 1.15), origin);
+        busGain.connect(filter);
+        filter.connect(this.patchBus.input);
+        activeNodes.push(busGain, filter);
+
+        const detuneParams: AudioParam[] = [];
+        let maxEndTime = origin + stepSec * 16;
+
+        for (const ev of groove.events) {
+            const hitTime = origin + (ev.step & 15) * stepSec;
+            const sound = kit.tokens[ev.voice];
+            const take = (ev.take ?? 0) + takeOffset;
+            const sample = loaded.get(`${sound}:${take}`);
+            const isHat = ev.voice === 'hh' || ev.voice === 'oh' || ev.voice === 'rd';
+            const voiceScale = ev.voice === 'bd' ? 1.06 : isHat ? 0.56 : 0.88;
+            const hitLevel = clamp(ev.velocity * voiceScale, 0.14, 1.15);
+
+            if (sample?.buffer) {
+                const source = ctx.createBufferSource();
+                source.buffer = sample.buffer;
+                source.playbackRate.setValueAtTime(sample.playbackRate, hitTime);
+
+                const rawDur = clamp(sample.buffer.duration / Math.max(0.25, sample.playbackRate), 0.06, 1.35);
+                const voiceCap = ev.voice === 'hh' ? Math.min(rawDur, 0.16) : rawDur;
+                const dur = this.patchRelease !== undefined && this.patchRelease < voiceCap
+                    ? Math.max(0.05, this.patchRelease)
+                    : voiceCap;
+
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(hitLevel, hitTime);
+                const fadeStart = Math.max(hitTime + 0.015, hitTime + dur - 0.016);
+                env.gain.setValueAtTime(hitLevel, fadeStart);
+                env.gain.linearRampToValueAtTime(0, hitTime + dur);
+
+                source.connect(env);
+                env.connect(busGain);
+                detuneParams.push(source.detune);
+                source.start(hitTime);
+                source.stop(hitTime + dur + 0.015);
+                activeSources.push(source);
+                activeNodes.push(source, env);
+                maxEndTime = Math.max(maxEndTime, hitTime + dur);
+            } else {
+                const end = this.scheduleSyntheticDrumFallbackHit(
+                    ctx,
+                    busGain,
+                    hitTime,
+                    ev.voice,
+                    ev.velocity,
+                    cutoff,
+                    activeSources,
+                    activeNodes,
+                );
+                maxEndTime = Math.max(maxEndTime, end);
+            }
+        }
+
+        if (detuneParams.length > 0) {
+            unbindPitch = this.patchBus.bind(detuneParams);
+        }
+
+        this.oneShotTimer = setTimeout(() => {
+            if (this.oneShotCleanup === cleanup) {
+                cleanup();
+                this.oneShotCleanup = null;
+                this.oneShotTimer = null;
+                if (!this.holdGraph && !this.phraseRunning) {
+                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeNote: null });
+                }
+            }
+        }, Math.max(180, Math.ceil((maxEndTime - ctx.currentTime + 0.06) * 1000)));
+
+        return { ok: true };
+    }
+
     /**
      * Play a bounded one-shot audition of a genome (keyboard step, DNA check, favorite recall,
      * or Genopatch plucked-bass comparison at a shared test pitch and target loudness).
@@ -657,6 +1027,13 @@ export class GardenAuditionEngine {
             slot?: GrowSlotId;
         } = {}
     ): Promise<AuditionResult> {
+        if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit) && options.branch === undefined) {
+            return this.auditionDrumKitPreview(genome, {
+                sourceLabel: options.sourceLabel,
+                slot: options.slot,
+            });
+        }
+
         this.stopPhraseLoop(true);
         this.stopHold(true);
         this.stopOneShot();
@@ -667,6 +1044,10 @@ export class GardenAuditionEngine {
             const unlockResult = await this.unlock();
             if (!unlockResult.ok || !this.ctx || !this.patchBus) return unlockResult;
             if (token !== this.sessionToken) return { ok: true };
+        }
+
+        if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit) && options.branch !== undefined) {
+            return this.playDrumArticulationHit(genome, options.branch, options, token);
         }
 
         const ctx = this.ctx;

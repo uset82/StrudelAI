@@ -1,10 +1,15 @@
 import { z } from 'zod';
 import { gardenPatchControlsSchema, gardenTargetSchema, gardenTimbreSchema } from './gardenComparison';
-import { seededGenome, type TrackGenome } from '../synplant/genome';
+import { buildMutationForest, seededGenome, type TrackGenome } from '../synplant/genome';
+import { isDrumKitId, type DrumKitId } from '../audio/githubDrumCatalog';
 
 const genome = z.object({
     id: z.string(), seedKey: z.string().optional(), trackId: z.enum(['bass', 'drums', 'melody', 'voice', 'fx']),
     notes: z.string(), synth: z.string(), vowel: z.string(),
+    drumKit: z.string().transform((v): DrumKitId | undefined => (isDrumKitId(v) ? v : undefined)).optional(),
+    drumGroove: z.number().int().min(0).max(32).optional(),
+    drumDepth: z.enum(['gentle', 'wild', 'chaos']).optional(),
+    drumTake: z.number().int().min(0).max(16).optional(),
     slow: z.number(), gain: z.number(), room: z.number(), delay: z.number(), lpf: z.number(), density: z.number(), spice: z.number(),
     attack: z.number().optional(), decay: z.number().optional(), resonance: z.number().optional(),
     detune: z.number().optional(), fmDepth: z.number().optional(), fmRatio: z.number().optional(),
@@ -46,6 +51,15 @@ export function readGardenSession(projectId?: string): GardenSession | null {
             if (typeof vol === 'number' && vol < -20 && vol !== -60) {
                 snapshot.slotSeeds[slot].controls = { ...snapshot.slotSeeds[slot].controls, volumeDb: 0 };
             }
+        }
+        // Upgrade legacy synthetic 'pink' drum forests saved before real GitHub drum kits shipped.
+        if (snapshot.target.trackId === 'drums' && parsed.data.forest.every(item => !item.drumKit)) {
+            if (!snapshot.slotSeeds.Original.drumKit) {
+                const upgraded = seededGenome('drums', snapshot.seed, snapshot.depth);
+                snapshot.slotSeeds.Original = { ...snapshot.slotSeeds.Original, drumKit: upgraded.drumKit, drumGroove: upgraded.drumGroove, drumDepth: upgraded.drumDepth, drumTake: upgraded.drumTake, notes: upgraded.notes };
+            }
+            parsed.data.forest = buildMutationForest(snapshot.slotSeeds.Original, snapshot.depth);
+            parsed.data.forestKey = parsed.data.forest[0]?.id ?? null;
         }
         return parsed.data;
     } catch { return null; }

@@ -1,4 +1,5 @@
 import { isStudioSoundId, STUDIO_SOUNDS } from "../audio/studioSoundCatalog";
+import { resolveGitHubDrumSample } from "../audio/githubDrumCatalog";
 import { parseGardenEventPatch, serializeGardenEventPatch, type GardenEventPatch } from "./gardenEventPatch";
 
 /** Deliberately small track-only grammar for untrusted Studio drafts. */
@@ -73,6 +74,7 @@ function checkAtom(atom: string, kind: MiniKind): boolean {
     const [sound, index, extra] = atom.split(":");
     if (extra !== undefined || index !== undefined && (!/^\d{1,2}$/.test(index) || Number(index) > 31)) return false;
     if (isStudioSoundId(sound)) return index === undefined || Number(index) < STUDIO_SOUNDS[sound].variants;
+    if (resolveGitHubDrumSample(sound) !== null) return true;
     return BUILT_IN_SOUNDS.test(sound);
 }
 

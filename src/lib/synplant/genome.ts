@@ -1,5 +1,14 @@
 import { InstrumentType } from '@/types/sonic';
 import type { GardenPatchControls } from './gardenPatchControls';
+import {
+    DEPTH_DRUM_KITS,
+    DRUM_KIT_IDS,
+    buildDrumKitStrudelExpression,
+    getDrumGroove,
+    getDrumKit,
+    isDrumKitId,
+    type DrumKitId,
+} from '@/lib/audio/githubDrumCatalog';
 
 export interface TrackGenome {
     id: string;
@@ -10,6 +19,14 @@ export interface TrackGenome {
     notes: string;   // mini-notation body (no expr: prefix)
     synth: string;   // Strudel synth or noise type
     vowel: string;   // vowel/formant string
+    /** Curated real drum machine / CC0 acoustic percussion kit ID (drums track). */
+    drumKit?: DrumKitId;
+    /** Groove archetype index within DRUM_GROOVE_TEMPLATES[drumDepth] (0..8). */
+    drumGroove?: number;
+    /** Mutation depth tier used for drum groove complexity. */
+    drumDepth?: MutationDepth;
+    /** Round-robin sample take offset for kit variety (0..3). */
+    drumTake?: number;
     fx?: GenomeFx[]; // enabled effect tags
     slow: number;    // time stretch
     gain: number;    // amplitude
@@ -196,16 +213,25 @@ export function seededGenome(trackId: InstrumentType, seedKey: string, depth: Mu
     const attack = trackId === 'bass' ? range(0.004, 0.015) : trackId === 'drums' ? 0.003 : range(0.01, 0.06);
     const decay = trackId === 'bass' ? range(0.16, 0.34) : trackId === 'drums' ? 0.11 : range(0.22, 0.55);
 
+    const drumPairIdx = trackId === 'drums' ? hashSeed(`drum-pair|${normalized}|${depth}`) % 9 : 0;
+    const drumKit = trackId === 'drums'
+        ? DEPTH_DRUM_KITS[depth][drumPairIdx % DEPTH_DRUM_KITS[depth].length]
+        : undefined;
+    const drumGroove = trackId === 'drums' ? drumPairIdx : undefined;
+    const drumTake = trackId === 'drums' ? hashSeed(`take|${normalized}`) % 3 : undefined;
+    const groovePreview = trackId === 'drums' ? getDrumGroove(depth, drumGroove ?? 0).preview : undefined;
+
     return {
         id: `seed_${trackId}_${normalized}_${depth}`,
         seedKey: normalized,
         trackId,
-        notes: deterministicNotes(trackId, rng, density),
+        notes: groovePreview ?? deterministicNotes(trackId, rng, density),
         synth: pickFrom(SYNTHS[trackId]),
         vowel: sanitizeVowel(pickFrom(VOWELS)),
+        ...(drumKit ? { drumKit, drumGroove, drumDepth: depth, drumTake } : {}),
         fx: defaultFx(trackId),
-        slow: roundTo(pickFrom([0.5, 1, 2, 4]) * range(0.85, 1.15), 3),
-        gain: roundTo(range(0.45, 0.82), 3),
+        slow: trackId === 'drums' ? 1 : roundTo(pickFrom([0.5, 1, 2, 4]) * range(0.85, 1.15), 3),
+        gain: roundTo(range(0.65, 0.92), 3),
         room: roundTo(range(0.08, 0.42), 3),
         delay: roundTo(range(0.04, 0.32), 3),
         lpf: roundTo(lpf, 3),
@@ -267,6 +293,40 @@ export function mutateGenome(parent: TrackGenome, depth: MutationDepth = 'wild',
 
     const density = rng() < d * 0.5 ? rngPick(DENSITIES) : parent.density;
     const id = deterministicKey ? `mut_${hashSeed(deterministicKey).toString(36)}` : makeId();
+
+    if (parent.trackId === 'drums') {
+        const kitPool = DEPTH_DRUM_KITS[depth];
+        const variantSeed = deterministicKey ? hashSeed(deterministicKey) : Math.floor(rng() * 0xffffffff);
+        const drumKit = kitPool[variantSeed % kitPool.length] ?? DRUM_KIT_IDS[variantSeed % DRUM_KIT_IDS.length];
+        const drumGroove = Math.floor(rng() * 9) % 9;
+        const drumTake = (variantSeed >>> 4) % 3;
+        const groove = getDrumGroove(depth, drumGroove);
+        return {
+            ...parent,
+            id,
+            seedKey: parent.seedKey ?? parent.id,
+            drumKit,
+            drumGroove,
+            drumDepth: depth,
+            drumTake,
+            notes: groove.preview,
+            synth: rngPick(SYNTHS.drums),
+            vowel: sanitizeVowel(rngPick(VOWELS)),
+            slow: 1,
+            gain: roundTo(rngJitter(Math.max(0.75, parent.gain), d * 0.18, 0.65, 1.1), 3),
+            room: roundTo(clamp(depth === 'gentle' ? rngRange(0.04, 0.22) : depth === 'wild' ? rngRange(0.10, 0.36) : rngRange(0.18, 0.52), 0, 0.9), 3),
+            delay: roundTo(clamp(depth === 'gentle' ? rngRange(0, 0.08) : depth === 'wild' ? rngRange(0.02, 0.16) : rngRange(0.06, 0.30), 0, 0.7), 3),
+            lpf: roundTo(clamp(depth === 'gentle' ? rngRange(0.10, 0.35) : depth === 'wild' ? rngRange(0.04, 0.32) : rngRange(0.02, 0.42), 0.02, 0.85), 3),
+            density,
+            spice,
+            attack: roundTo(rngJitter(timbre.attack, 0.002, 0.002, 0.012), 4),
+            decay: roundTo(rngJitter(timbre.decay, d * 0.18, 0.06, 0.75), 3),
+            resonance: roundTo(rngJitter(timbre.resonance, d * 4, 0.8, 10), 3),
+            detune: roundTo(rngJitter(timbre.detune, d * 10, 0, 28), 2),
+            fmDepth: roundTo(rngJitter(timbre.fmDepth, d * 0.35, 0, 0.85), 3),
+            fmRatio: rngPick(FM_RATIOS),
+        };
+    }
 
     return {
         ...parent,
@@ -393,6 +453,42 @@ export function stepBranchRadius(input: {
     return roundTo(clamp(input.previousEffective + delta, 0, 1), 3);
 }
 
+/**
+ * Build a 9-variant mutation forest for a given seed and depth.
+ * For `drums`, guarantees all 9 slots span 9 distinct `(drumKit, drumGroove)` combinations
+ * across real GitHub hardware drum machines & CC0 acoustic kits so no two rows repeat the same sound.
+ */
+export function buildMutationForest(base: TrackGenome, depth: MutationDepth): TrackGenome[] {
+    const seed = base.seedKey ?? base.id;
+    if (base.trackId !== 'drums') {
+        return Array.from({ length: 9 }, (_, i) =>
+            mutateGenome(base, depth, `forest-v2|${seed}|${base.trackId}|${depth}|${i}`),
+        );
+    }
+
+    const kits = DEPTH_DRUM_KITS[depth];
+    const seedOffset = hashSeed(`drum-forest-v3|${seed}|${depth}`) % 9;
+    return Array.from({ length: 9 }, (_, i) => {
+        const key = `forest-v3|${seed}|drums|${depth}|${i}`;
+        const mutated = mutateGenome(base, depth, key);
+        const pairIdx = (i + seedOffset) % 9;
+        const drumKit = kits[pairIdx % kits.length];
+        const drumGroove = pairIdx;
+        const drumTake = (i + seedOffset) % 3;
+        const groove = getDrumGroove(depth, drumGroove);
+        return {
+            ...mutated,
+            id: `drum_${depth}_${drumKit.toLowerCase()}_${drumGroove}_${hashSeed(key).toString(36).slice(0, 5)}`,
+            drumKit,
+            drumGroove,
+            drumDepth: depth,
+            drumTake,
+            notes: groove.preview,
+            slow: 1,
+        };
+    });
+}
+
 export function breedGenomes(a: TrackGenome, b: TrackGenome): TrackGenome {
     if (a.trackId !== b.trackId) {
         return mutateGenome(a, 'wild');
@@ -407,15 +503,27 @@ export function breedGenomes(a: TrackGenome, b: TrackGenome): TrackGenome {
     const tb = resolveTimbreGenes(b);
     const id = makeId();
 
+    const bredDrumKit = a.trackId === 'drums' && (a.drumKit || b.drumKit)
+        ? {
+            drumKit: pick(a.drumKit ?? b.drumKit, b.drumKit ?? a.drumKit),
+            drumGroove: pick(a.drumGroove ?? b.drumGroove ?? 0, b.drumGroove ?? a.drumGroove ?? 0),
+            drumDepth: pick(a.drumDepth ?? b.drumDepth ?? 'wild', b.drumDepth ?? a.drumDepth ?? 'wild'),
+            drumTake: pick(a.drumTake ?? 0, b.drumTake ?? 0),
+        }
+        : {};
+
     return {
         id,
         seedKey: `bred_${(a.seedKey ?? a.id).slice(0, 8)}_${(b.seedKey ?? b.id).slice(0, 8)}`,
         trackId: a.trackId,
-        notes: pick(a.notes, b.notes),
+        notes: bredDrumKit.drumKit
+            ? getDrumGroove(bredDrumKit.drumDepth ?? 'wild', bredDrumKit.drumGroove ?? 0).preview
+            : pick(a.notes, b.notes),
         synth: pick(a.synth, b.synth),
         vowel: sanitizeVowel(pick(a.vowel, b.vowel)),
+        ...bredDrumKit,
         fx: mergedFx,
-        slow: roundTo((a.slow + b.slow) / 2, 3),
+        slow: bredDrumKit.drumKit ? 1 : roundTo((a.slow + b.slow) / 2, 3),
         gain: roundTo((a.gain + b.gain) / 2, 3),
         room: roundTo((a.room + b.room) / 2, 3),
         delay: roundTo((a.delay + b.delay) / 2, 3),
@@ -449,11 +557,20 @@ export function genomeToPattern(genome: TrackGenome): string {
 
     switch (genome.trackId) {
         case 'drums': {
-            const bodyDecay = clamp(timbre.decay * 0.85, 0.05, 0.25);
-            const attackDecay = clamp(0.015 + genome.spice * 0.025, 0.01, 0.05);
-            const body = `note(m("${mini}")).s("triangle").att(0.002).decay(${bodyDecay.toFixed(3)}).lpf(${Math.round(160 + (1 - genome.lpf) * 280)})`;
-            const attack = `note(m("${mini}")).s("pink").att(0.001).decay(${attackDecay.toFixed(3)}).hpf(${Math.round(1800 + genome.spice * 2400)}).gain(0.55)`;
-            expr = `stack(${body}, ${attack})`;
+            if (isDrumKitId(genome.drumKit)) {
+                const kit = getDrumKit(genome.drumKit);
+                const groove = getDrumGroove(genome.drumDepth ?? 'wild', genome.drumGroove ?? 0);
+                expr = buildDrumKitStrudelExpression(kit, groove, {
+                    takeOffset: genome.drumTake ?? 0,
+                    hpfHat: Math.round(4400 + genome.spice * 2800),
+                });
+            } else {
+                const bodyDecay = clamp(timbre.decay * 0.85, 0.05, 0.25);
+                const attackDecay = clamp(0.015 + genome.spice * 0.025, 0.01, 0.05);
+                const body = `note(m("${mini}")).s("triangle").att(0.002).decay(${bodyDecay.toFixed(3)}).lpf(${Math.round(160 + (1 - genome.lpf) * 280)})`;
+                const attack = `note(m("${mini}")).s("pink").att(0.001).decay(${attackDecay.toFixed(3)}).hpf(${Math.round(1800 + genome.spice * 2400)}).gain(0.55)`;
+                expr = `stack(${body}, ${attack})`;
+            }
             break;
         }
 
@@ -498,29 +615,32 @@ export function genomeToPattern(genome: TrackGenome): string {
             expr = `note(m("${mini}")).s("${genome.synth}")`;
     }
 
+    const isRealDrumKit = genome.trackId === 'drums' && isDrumKitId(genome.drumKit);
+    const wrap = (inner: string, suffix: string) => (isRealDrumKit ? `${inner}${suffix}` : `(${inner})${suffix}`);
+
     if (hasFx('filter')) {
         if (hasFx('neuro') && genome.spice > 0.65) {
             const span = Math.max(180, cutoff * (0.28 + genome.spice * 0.25));
             const low = clamp(cutoff - span, 140, cutoff);
             const high = clamp(cutoff + span * 0.5, low + 60, 12000);
             const rate = clamp(2 + genome.spice * 5, 1.5, 8);
-            expr = `(${expr}).lpf(sine.range(${low.toFixed(0)}, ${high.toFixed(0)}).slow(${rate.toFixed(2)})).resonance(${Math.min(12, res).toFixed(1)})`;
+            expr = wrap(expr, `.lpf(sine.range(${low.toFixed(0)}, ${high.toFixed(0)}).slow(${rate.toFixed(2)})).resonance(${Math.min(12, res).toFixed(1)})`);
         } else {
-            expr = `(${expr}).lpf(${cutoff}).resonance(${Math.min(12, res).toFixed(1)})`;
+            expr = wrap(expr, `.lpf(${cutoff}).resonance(${Math.min(12, res).toFixed(1)})`);
         }
     }
     if (hasFx('reverb') && genome.room > 0.02) {
-        expr = `(${expr}).room(${clamp(genome.room, 0, 0.95).toFixed(2)})`;
+        expr = wrap(expr, `.room(${clamp(genome.room, 0, 0.95).toFixed(2)})`);
     }
     if (hasFx('delay') && genome.delay > 0.02) {
-        expr = `(${expr}).delay(${clamp(genome.delay, 0, 0.85).toFixed(2)})`;
+        expr = wrap(expr, `.delay(${clamp(genome.delay, 0, 0.85).toFixed(2)})`);
     }
     if (genome.slow && Math.abs(genome.slow - 1) > 0.05) {
-        expr = `(${expr}).slow(${clamp(genome.slow, 0.25, 8).toFixed(2)})`;
+        expr = wrap(expr, `.slow(${clamp(genome.slow, 0.25, 8).toFixed(2)})`);
     }
     if (genome.gain && Math.abs(genome.gain - 1) > 0.05) {
         const safeGain = clamp(genome.gain, 0.1, 1.35);
-        expr = `(${expr}).gain(${safeGain.toFixed(2)})`;
+        expr = wrap(expr, `.gain(${safeGain.toFixed(2)})`);
     }
 
     return `expr:${expr}`;
@@ -539,6 +659,22 @@ export function summarizeGenome(genome: TrackGenome) {
     const category = vibesBySpice[spiceIndex];
     const subIndex = Math.abs(Math.floor((genome.room + genome.delay + genome.lpf) * 1.33)) % category.length;
     const vibe = category[subIndex];
+
+    if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit)) {
+        const kit = getDrumKit(genome.drumKit);
+        const groove = getDrumGroove(genome.drumDepth ?? 'wild', genome.drumGroove ?? 0);
+        return {
+            vibe: groove.name,
+            synth: kit.shortLabel,
+            vowel: genome.vowel,
+            slow: genome.slow.toFixed(2),
+            room: genome.room.toFixed(2),
+            delay: genome.delay.toFixed(2),
+            lpf: genome.lpf.toFixed(2),
+            cutoffHz: genomeCutoffHz(genome),
+            density: genome.density,
+        };
+    }
 
     return {
         vibe,

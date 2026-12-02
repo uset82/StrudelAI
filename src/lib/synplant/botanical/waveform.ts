@@ -1,5 +1,6 @@
 import { genomeCutoffHz, resolveTimbreGenes, type TrackGenome } from '../genome';
 import { VOWEL_FORMANTS, branchNoteName, noteNameToHz, synthToOscType } from '../auditionEngine';
+import { getDrumGroove, isDrumKitId } from '@/lib/audio/githubDrumCatalog';
 
 /**
  * Computed (never random) waveform of a Garden patch for the mini waveforms in the mutation library,
@@ -71,7 +72,8 @@ function step(f: Biquad, x: number): number {
 const cache = new Map<string, Float32Array>();
 
 function cacheKey(genome: TrackGenome, points: number, branch: number, sampleRate: number): string {
-    return [genome.trackId, genome.synth, genome.vowel, genome.lpf, genome.spice, genome.resonance, genome.detune,
+    return [genome.trackId, genome.drumKit ?? '', genome.drumDepth ?? '', genome.drumGroove ?? '', genome.drumTake ?? '',
+        genome.synth, genome.vowel, genome.lpf, genome.spice, genome.resonance, genome.detune,
         genome.fmDepth, genome.fmRatio, points, branch, sampleRate].join('|');
 }
 
@@ -82,6 +84,33 @@ export function renderGenomeWaveform(genome: TrackGenome, options: GenomeWavefor
     const key = cacheKey(genome, points, branch, sampleRate);
     const hit = cache.get(key);
     if (hit) return hit;
+
+    if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit)) {
+        const groove = getDrumGroove(genome.drumDepth ?? 'wild', genome.drumGroove ?? 0);
+        const out = new Float32Array(points);
+        let peak = 1e-6;
+        for (const ev of groove.events) {
+            const center = (ev.step / 16) * points;
+            const isKick = ev.voice === 'bd' || ev.voice === 'lt';
+            const isHat = ev.voice === 'hh' || ev.voice === 'oh' || ev.voice === 'rd';
+            const width = isKick ? points * 0.08 : isHat ? points * 0.028 : points * 0.052;
+            const freq = isKick ? 0.55 : isHat ? 2.8 : 1.35;
+            const sign = (ev.step + (genome.drumTake ?? 0)) % 2 === 0 ? 1 : -1;
+            const start = Math.max(0, Math.floor(center));
+            const end = Math.min(points - 1, Math.ceil(center + width));
+            for (let k = start; k <= end; k++) {
+                const dt = (k - center) / Math.max(1, width);
+                const env = Math.exp(-dt * (isHat ? 5.2 : isKick ? 2.6 : 3.6));
+                const sample = sign * ev.velocity * env * Math.sin(dt * Math.PI * freq * 3 + (ev.step * 0.7));
+                out[k] += sample;
+                peak = Math.max(peak, Math.abs(out[k]));
+            }
+        }
+        for (let k = 0; k < points; k++) out[k] = clamp(out[k] / peak, -1, 1);
+        if (cache.size > 256) cache.delete(cache.keys().next().value!);
+        cache.set(key, out);
+        return out;
+    }
 
     const timbre = resolveTimbreGenes(genome);
     const baseHz = noteNameToHz(branchNoteName(branch, genome.trackId));

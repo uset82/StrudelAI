@@ -1,4 +1,5 @@
 import { InstrumentType } from '@/types/sonic';
+import { resolveGitHubDrumSample } from '@/lib/audio/githubDrumCatalog';
 import {
     GenreTemplate,
     TrackMap,
@@ -83,6 +84,7 @@ function sampleTokensLookKnown(value: string) {
             if (/^\d+$/.test(token)) continue;
             const [name, index] = token.split(':');
             if (isStudioSoundId(name) && (index === undefined || (/^[0-9]+$/.test(index) && Number(index) < STUDIO_SOUNDS[name].variants))) continue;
+            if (resolveGitHubDrumSample(name) !== null && (index === undefined || /^[0-9]+$/.test(index))) continue;
             if (KNOWN_SYNTH_TOKEN.test(token)) continue;
             if (!KNOWN_SAMPLE_TOKEN.test(token)) return false;
         }

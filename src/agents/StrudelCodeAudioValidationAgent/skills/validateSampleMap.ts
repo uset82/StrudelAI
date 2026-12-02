@@ -11,6 +11,7 @@
 
 import type { ParsedStrudelIntent, CorrectionReport, ValidationWarning } from '../types';
 import { isStudioSoundId, STUDIO_SOUNDS } from '@/lib/audio/studioSoundCatalog';
+import { getAllCuratedDrumSampleBanks, resolveGitHubDrumSample } from '@/lib/audio/githubDrumCatalog';
 
 // ─── Sample Bank Registry ─────────────────────────────────────────────────────
 
@@ -131,6 +132,7 @@ const SAMPLE_BANKS: Record<string, BankDefinition> = {
 
 const GLOBAL_SAMPLE_TOKENS = new Set([
   ...Object.keys(SAMPLE_BANKS.default.samples),
+  ...getAllCuratedDrumSampleBanks().flatMap(({ token }) => [token, token.toLowerCase()]),
   // Also accept fully qualified bank_token patterns like RolandTR909_bd
   'RolandTR909_bd', 'RolandTR909_sd', 'RolandTR909_hh', 'RolandTR909_oh',
   'RolandTR909_cp', 'RolandTR909_rd', 'RolandTR909_rim', 'RolandTR909_perc',
@@ -225,6 +227,9 @@ export function validateSampleMap(parsed: ParsedStrudelIntent): SampleMapValidat
       if (variant !== undefined && (!/^\d+$/.test(variant) || Number(variant) >= STUDIO_SOUNDS[base].variants)) {
         errors.push({ type: 'sample_not_found', message: `Sample variant "${sound}" is outside the recorded bank.` });
       }
+      continue;
+    }
+    if (resolveGitHubDrumSample(base) !== null && (variant === undefined || /^\d+$/.test(variant))) {
       continue;
     }
     // Skip waveform names (they are always valid as s() arguments)

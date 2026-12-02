@@ -15,7 +15,7 @@ import {
     MutationDepth,
     GenomeFx,
     seededGenome,
-    mutateGenome,
+    buildMutationForest,
     evolveBranchGenome,
     breedGenomes,
     genomeToPattern,
@@ -25,6 +25,13 @@ import {
     normalizeSeedKey,
     stepBranchRadius,
 } from '@/lib/synplant/genome';
+import {
+    DRUM_BRANCH_ARTICULATIONS,
+    GITHUB_DRUM_KITS,
+    type DrumKitId,
+    getDrumKit,
+    isDrumKitId,
+} from '@/lib/audio/githubDrumCatalog';
 import {
     AudioFeatures,
     GenopatchCandidate,
@@ -271,10 +278,7 @@ function saveFavorites(favs: TrackGenome[]) {
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 function makeForest(base: TrackGenome, depth: MutationDepth) {
-    const seed = base.seedKey ?? base.id;
-    return Array.from({ length: 9 }, (_, i) =>
-        mutateGenome(base, depth, `forest-v2|${seed}|${base.trackId}|${depth}|${i}`)
-    );
+    return buildMutationForest(base, depth);
 }
 
 function makeBulbBranches(base: TrackGenome, growthByBranch: readonly number[]) {
@@ -861,18 +865,26 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         const slot = selectedSlotRef.current;
         const growth = snap.slotRadii[slot][branch];
         const genome = evolveBranchGenome(snap.slotSeeds[slot], branch, growth);
+        const isDrumKit = activeTrackRef.current === 'drums' && isDrumKitId(genome.drumKit);
         const noteName = branchNoteName(branch, activeTrackRef.current);
+        const kit = isDrumKit ? getDrumKit(genome.drumKit) : null;
+        const art = isDrumKit ? DRUM_BRANCH_ARTICULATIONS[((branch % 12) + 12) % 12] : null;
+        const label = kit && art ? `${kit.shortLabel} · ${art.label}` : `${NOTE_RING[branch]} sector (${noteName})`;
         hoverRef.current = null;
         wheelHoldRef.current = false;
         void getEngine().auditionOnce(genome, {
-            noteName,
+            noteName: art?.label ?? noteName,
             branch,
             growth,
             durationMs: 360,
             slot: slotToGrowId(slot),
-            sourceLabel: `${NOTE_RING[branch]} sector (${noteName})`,
+            sourceLabel: label,
         });
-        showStatus(`Playing ${noteName} at ${Math.round(growth * 100)}% growth`);
+        showStatus(
+            kit && art
+                ? `Playing ${kit.shortLabel} · ${art.label} at ${Math.round(growth * 100)}% growth`
+                : `Playing ${noteName} at ${Math.round(growth * 100)}% growth`,
+        );
     }, [getEngine, showStatus]);
 
     const holdAtBranch = useCallback((branch: number, update = false) => {
@@ -1399,6 +1411,15 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
 
     const auditionGenomePreview = useCallback((g: TrackGenome, label: string, options?: { noteName?: string; plucked?: boolean; durationMs?: number }) => {
         const engine = getEngine();
+        if (g.trackId === 'drums' && isDrumKitId(g.drumKit)) {
+            void engine.auditionDrumKitPreview(g, {
+                bpm: stateRef.current?.bpm ?? 118,
+                sourceLabel: label,
+            }).then(res => {
+                if (res.ok) showStatus(`Auditioning ${label}`);
+            });
+            return;
+        }
         const noteName = options?.noteName ?? defaultTestNoteForTrack(g.trackId);
         void engine.auditionOnce(g, {
             noteName,
@@ -1562,7 +1583,8 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const isAuditioning = (label: string) => auditionStatus.listening && auditionStatus.sourceLabel === label;
     const auditionKey = (label: string) => `optical-key optical-key--tab${isAuditioning(label) ? ' optical-key--alive' : ''}`;
     const branchAuditionLabel = `${NOTE_RING[selectedBranch]} branch`;
-    const patchAuditionLabel = librarySelection ? `${librarySelection.synth} patch` : '';
+    const librarySelectionInfo = librarySelection ? summarizeGenome(librarySelection) : null;
+    const patchAuditionLabel = librarySelectionInfo ? `${librarySelectionInfo.vibe} ${librarySelectionInfo.synth}` : '';
     const sampleAuditionLabel = genopatchFileName ? `Original: ${genopatchFileName}` : 'Original sample';
 
     const snapshot = liveSnapshotRef.current;
@@ -1822,7 +1844,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                         return (
                                             <div className="garden-patch-row" key={gardenGenomeFavoriteKey(g)} data-selected={librarySelection === g}>
                                                 <button type="button" className="garden-row-play" aria-label={`Audition ${info.vibe} ${info.synth}`}
-                                                    onClick={() => { selectForestVariant(g); auditionGenomePreview(g, `${g.synth} patch`); }}>
+                                                    onClick={() => { selectForestVariant(g); auditionGenomePreview(g, `${info.vibe} ${info.synth}`); }}>
                                                     <Play size={14} aria-hidden="true" />
                                                 </button>
                                                 <button
@@ -1852,7 +1874,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 </div>
                                 {librarySelection && (
                                     <div className="garden-library-footer">
-                                        <div><small>Selected patch</small><h4>{summarizeGenome(librarySelection).vibe} {librarySelection.synth}</h4></div>
+                                        <div><small>Selected patch</small><h4>{librarySelectionInfo?.vibe} {librarySelectionInfo?.synth}</h4></div>
                                         <div className="garden-actions">
                                             <button
                                                 type="button"
@@ -2086,18 +2108,37 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 </label>
 
                                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                                    <label className="text-xs font-medium text-slate-400">
-                                        Synth
-                                        <select
-                                            value={parent.synth}
-                                            onChange={(e) => updateParent({ synth: e.currentTarget.value })}
-                                            className="mt-2 w-full rounded-lg border border-white/10 bg-black/45 p-3 text-sm text-white outline-none transition-colors focus:border-cyan-300/45"
-                                        >
-                                            {['sine', 'triangle', 'square', 'sawtooth', 'pink'].map(s => (
-                                                <option key={s} value={s}>{s}</option>
-                                            ))}
-                                        </select>
-                                    </label>
+                                    {activeTrack === 'drums' && isDrumKitId(parent.drumKit) ? (
+                                        <label className="text-xs font-medium text-slate-400">
+                                            Drum kit
+                                            <select
+                                                value={parent.drumKit}
+                                                onChange={(e) => {
+                                                    const nextKit = e.currentTarget.value as DrumKitId;
+                                                    const def = GITHUB_DRUM_KITS[nextKit];
+                                                    if (def) updateParent({ drumKit: nextKit, synth: def.shortLabel });
+                                                }}
+                                                className="mt-2 w-full rounded-lg border border-white/10 bg-black/45 p-3 text-sm text-white outline-none transition-colors focus:border-cyan-300/45"
+                                            >
+                                                {Object.values(GITHUB_DRUM_KITS).map(kit => (
+                                                    <option key={kit.id} value={kit.id}>{kit.label}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    ) : (
+                                        <label className="text-xs font-medium text-slate-400">
+                                            Synth
+                                            <select
+                                                value={parent.synth}
+                                                onChange={(e) => updateParent({ synth: e.currentTarget.value })}
+                                                className="mt-2 w-full rounded-lg border border-white/10 bg-black/45 p-3 text-sm text-white outline-none transition-colors focus:border-cyan-300/45"
+                                            >
+                                                {['sine', 'triangle', 'square', 'sawtooth', 'pink'].map(s => (
+                                                    <option key={s} value={s}>{s}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    )}
 
                                     {(activeTrack === 'voice' || activeTrack === 'fx') && (
                                         <label className="text-xs font-medium text-slate-400">
