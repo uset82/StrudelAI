@@ -226,3 +226,27 @@
     .composeArea { margin:5px 6px max(6px,env(safe-area-inset-bottom)); }
 }
 .dock[data-garden]::before { filter: blur(3px); opacity: .88; }
+.titleGroup { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }
+.titleGroup h2 { flex: none; margin: 0; color: #f3f3e5; font-size: 16px; line-height: 1.15; }
+.subtitle { color: var(--g3d-sage, #b9c8ba); font-size: 11px; font-weight: 500; line-height: 1.2; }
+.codeCard { flex: none; padding: 8px 0 4px; }
+.quickBlock { display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 8px; }
+.quickHeading { display: inline-flex; align-items: center; gap: 5px; color: #c5d1bc; font-size: 11px; font-weight: 600; }
+.quickHeading svg { width: 12px; height: 12px; color: var(--g3d-sprout, #aee078); }
+.quickGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.quickBtn {
+    display: flex; align-items: center; justify-content: flex-start;
+    min-height: 32px; padding: 6px 8px;
+    border: 1px solid #3c4d35; border-radius: 7px;
+    background: linear-gradient(160deg, #1b2a1c, #111c12);
+    color: #e4eadb; font-size: 11px; font-weight: 500; line-height: 1.25; text-align: left;
+    transition: border-color 130ms, background-color 130ms;
+}
+.quickBtn:hover { border-color: #7ee058; background: linear-gradient(160deg, #243723, #162417); }
+@media (max-width: 767px) {
+    .quickGrid { grid-template-columns: 1fr; }
+    .quickBtn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .quickBtn { transition: none; }
+}

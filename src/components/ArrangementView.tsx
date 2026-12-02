@@ -12,7 +12,7 @@ import './playlist.css';
 export { createDefaultArrangement, createArrangementFromSession, hasSessionPatterns };
 
 const icons = { drums: Drum, bass: Guitar, melody: Music2, fx: Waves, voice: Mic, synth: AudioLines, audio: Waves };
-const laneChoices: Array<{ type: Lane['type']; name: string }> = [
+export const ARRANGEMENT_LANE_CHOICES: ReadonlyArray<{ type: Lane['type']; name: string }> = [
     { type: 'drums', name: 'Drums' }, { type: 'bass', name: 'Bass' }, { type: 'melody', name: 'Melody' },
     { type: 'voice', name: 'Vocals' }, { type: 'fx', name: 'FX' }, { type: 'synth', name: 'Synth' }, { type: 'audio', name: 'Audio' },
 ];
@@ -336,7 +336,7 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
                     <button type="button" aria-label="Add track" aria-expanded={laneMenu} onClick={() => setLaneMenu(!laneMenu)}>
                         <Plus /><span>Track</span>
                     </button>
-                    {laneMenu && <div className="playlist-small-menu" aria-label="Track type">{laneChoices.map(choice => <button type="button"
+                    {laneMenu && <div className="playlist-small-menu" aria-label="Track type">{ARRANGEMENT_LANE_CHOICES.map(choice => <button type="button"
                         key={choice.type} onClick={() => {
                             const id = newId();
                             if (edit({ type: 'add_lane', laneId: id, laneType: choice.type, name: choice.name })) { setLaneId(id); setSelectedId(null); }

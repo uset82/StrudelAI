@@ -10,10 +10,10 @@ const reference = fileURLToPath(new URL('../assets/references/garden-target.webp
 const refSize = { width: 1672, height: 941 };
 // Centers measured from the reference image, in its original pixels.
 const refRing = { cx: 607, cy: 462, r: 210 };
-const refKnobs = {
-    tuningCents: [618, 226], atonality: [360, 356], effect: [852, 356],
-    releaseSeconds: [352, 540], volumeDb: [861, 540],
-};
+const sideKnobRows = [
+    { left: 'atonality', right: 'effect', fromRingTop: 0.235 },
+    { left: 'releaseSeconds', right: 'volumeDb', fromRingTop: 0.675 },
+];
 const shares = { browser: 15.2, instrument: 37.8, library: 18.2, chat: 25.2 };
 const forbidden = ['0e1218', '151922', '11161d', '191f28', '1a2029', '262d37', '20262d',
     '2b333c', '303640', '0f1319', '181d25', '0d1117', '0b0f14', 'afb6c0', '9aa4b0'];
@@ -52,10 +52,17 @@ function checkGeometry(viewport, shot, scene) {
         rows.push(check('ring diameter (%)', scene?.ringScreen?.r * 200 / width, 25, 3));
         rows.push(check('ring center x (%)', scene?.ringScreen?.cx * 100 / width, refRing.cx * 100 / refSize.width, 3));
         rows.push(check('ring center y (%)', scene?.ringScreen?.cy * 100 / height, refRing.cy * 100 / refSize.height, 3));
-        for (const [name, [x, y]] of Object.entries(refKnobs)) {
-            rows.push(check(name + ' center x (%)', scene?.knobs?.[name]?.cx * 100 / width, x * 100 / refSize.width, 1.5));
-            rows.push(check(name + ' center y (% of width)', scene?.knobs?.[name]?.cy * 100 / width,
-                (y / refSize.height) * height * 100 / width, 1.5));
+        const ring = scene?.ringScreen;
+        rows.push(check('Tuning horizontal alignment (px)', scene?.knobs?.tuningCents?.cx - ring?.cx, 0, 1));
+        rows.push(check('Tuning clears rim by at least 8 px', shot.tuningGap >= 8 ? 1 : 0, 1, 0));
+        for (const { left, right, fromRingTop } of sideKnobRows) {
+            const leftKnob = scene?.knobs?.[left];
+            const rightKnob = scene?.knobs?.[right];
+            rows.push(check(left + ' / ' + right + ' center symmetry (px)', (leftKnob?.cx + rightKnob?.cx) / 2 - ring?.cx, 0, 1));
+            for (const [name, knob] of [[left, leftKnob], [right, rightKnob]]) {
+                rows.push(check(name + ' distance from center (ring radii)', Math.abs(knob?.cx - ring?.cx) / ring?.r, 1.24, 0.16));
+                rows.push(check(name + ' height from ring top (ring diameters)', (knob?.cy - ring?.cy + ring?.r) / (2 * ring?.r), fromRingTop, 0.025));
+            }
         }
         rows.push(check('tray after instrument', shot.regions.tray?.y >= shot.regions.instrument?.bottom ? 1 : 0, 1, 0));
     } else {
@@ -93,6 +100,9 @@ try {
             }));
             const controls = [...document.querySelectorAll('[data-tone-control] input')]
                 .map(el => el.getBoundingClientRect()).filter(rect => rect.width > 1 && rect.height > 1);
+            const ring = document.querySelector('#garden-radial-control')?.getBoundingClientRect();
+            const tuning = document.querySelector('[data-tone-control="tuningCents"] [data-tone-dial]')?.getBoundingClientRect();
+            const tuningGap = ring && tuning?.width ? ring.top - tuning.bottom - ring.width * 0.0125 : null;
             const legacy = new Set();
             for (const el of document.querySelectorAll('.garden-instrument *, .wb-transport *, .studio-chat-dock *')) {
                 if (!el.getClientRects().length) continue;
@@ -103,7 +113,7 @@ try {
                 }
             }
             const transport = document.querySelector('.wb-transport');
-            return { regions, overflow: document.documentElement.scrollWidth - innerWidth,
+            return { regions, tuningGap, overflow: document.documentElement.scrollWidth - innerWidth,
                 unstyledTransport: transport ? !['grid', 'flex'].includes(getComputedStyle(transport).display) : false,
                 minTone: controls.length ? Math.min(...controls.map(rect => Math.min(rect.width, rect.height))) : null,
                 toneCount: controls.length,

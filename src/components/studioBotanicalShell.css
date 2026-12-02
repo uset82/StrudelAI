@@ -22,68 +22,91 @@
 .wb-botanical .wb-work { flex: 1 1 0%; width: 0; min-width: 0; background: transparent; }
 .wb-botanical .wb-editor-panels { border-radius: 10px; overflow: hidden; }
 .wb-botanical[data-workspace="garden"] .wb-editor-panels { border: 0; background: transparent; box-shadow: none; }
-.wb-botanical .wb-browser, .wb-botanical .wb-assistant {
+.wb-botanical .wb-browser, .wb-botanical .wb-assistant, .wb-botanical .wb-drawer-browser {
     flex: 0 0 auto;
     border: 1px solid #394b30;
     border-radius: 13px;
     background: linear-gradient(125deg,#202e1c,#111e13 52%,#101a11);
     box-shadow: inset 0 1px 0 #bbcb7f12, 0 5px 20px #02070242;
 }
-.wb-botanical .wb-browser { position: relative; width: clamp(168px,15.2vw,275px); overflow: visible; }
+.wb-botanical :is(.wb-browser, .wb-drawer-browser) {
+    background:
+        radial-gradient(105% 75% at 93% 90%, #34523932, transparent 65%),
+        linear-gradient(145deg, #242f1d, #142418 53%, #0e1d13);
+    border-color: #4f6041;
+}
+.wb-botanical .wb-browser { position: relative; width: clamp(218px,15.2vw,275px); overflow: visible; }
 .wb-botanical .wb-assistant { padding: 0; width: clamp(293px,25.2vw,470px) !important; }
 .wb-botanical .wb-assistant[style] { width: revert-layer !important; width: var(--chat-resized-width) !important; }
 .wb-botanical .wb-chat-divider { display: grid; width: 6px; left: -6px; background: transparent; color: transparent; }
-.wb-botanical[data-workspace="garden"] .wb-browser::after {
+.wb-botanical .wb-browser::after {
     content: ''; position: absolute; bottom: -30px; left: -13px;
-    width: min(81%,205px); height: min(39%,306px);
-    background: url('/garden/foliage-left.webp') left bottom / contain no-repeat;
+    width: min(131%, 342px); height: min(61%, 430px);
+    background: url('/garden/foliage-left.webp') left bottom / 100% auto no-repeat;
+    mask-image: linear-gradient(transparent, #000 31%);
+    filter: blur(1.15px) saturate(1.13);
     pointer-events: none; z-index: 1;
 }
-.wb-botanical .wb-browser-scroll { position: relative; z-index: 2; padding: 10px 12px 20px; background: transparent; scrollbar-width: thin; }
 .wb-botanical .wb-browser .wb-dock-title { display: none; }
-.wb-botanical .wb-browser-scroll > h3 { padding: 2px 8px; margin: 0; color: #dcdfd0; font-size: 11px; font-weight: 500; text-transform: uppercase; }
-.wb-botanical .wb-project-file { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 8px; background: transparent; border: 0; }
-.wb-botanical .wb-project-file svg { color: #dcc985; }
-.wb-botanical .wb-project-file strong { flex: 1; color: #f8f6e9; font-size: 14px; font-weight: 600; }
-.wb-botanical .wb-browser-group { padding: 8px 0; border-bottom: 0; border-top: 1px solid #3b4a2f; }
-.wb-botanical .wb-folder { width: 100%; min-height: 30px; padding: 0 8px; gap: 5px; border: 0; color: #e0e3d0; background: transparent; font-size: 11px; text-transform: uppercase; }
-.wb-botanical .wb-folder span { flex: 1; text-align: left; }
-.wb-botanical .wb-folder > svg { width: 15px; order: 2; }
-.wb-botanical .wb-browser-items > button,.wb-botanical .wb-channel-open {
-    display: flex; align-items: center; min-height: 34px; width: 100%; padding: 4px 9px; gap: 11px;
-    background: transparent; border: 0; color: #f2f3e3; text-align: left; font-size: 14px;
-}
-.wb-botanical .wb-browser-items > button:hover,.wb-botanical .wb-channel-open:hover { background: #384c28; border-radius: 5px; }
-.wb-botanical .wb-browser-items > button svg,.wb-botanical .wb-channel-open svg { width: 17px; height: 17px; color: #d9dfb7; }
-.wb-botanical .wb-browser-items > button svg { color: #d8bb74; }
 .wb-botanical .wb-status { min-height: 20px; padding-block: 0; border: 0; color: #acb89e; background: transparent; }
 .wb-botanical[data-workspace="garden"] .wb-status { height: 24px; min-height: 0; opacity: 0; }
 .wb-botanical .wb-transport { position: relative; z-index: 15; overflow: visible; height: 56px; min-height: 56px; padding: 0 12px; gap: clamp(4px,.5vw,10px); background: linear-gradient(105deg,#1c2919,#111e12 50%,#172417); border: 0; border-bottom: 1px solid #35412a; box-shadow: 0 2px 7px #050b0580; }
-.wb-botanical .wb-brand { gap: 9px; padding: 0 10px; color: #f3c354; }
-.wb-botanical .wb-brand strong,.wb-botanical .wb-brand strong span { color: #f4f1de; font-size: 24px; font-weight: 650; letter-spacing: -.04em; }
-.wb-botanical nav.wb-tabs { display: flex; align-items: center; justify-content: space-evenly; gap: 2px; min-width: 0; width: 100%; height: 55px; margin: 0; padding: 0; background: transparent; border: 0; }
-.wb-botanical .wb-tabs button { position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 100%; min-width: 0; min-height: 36px; padding: 0 clamp(4px,.58vw,11px); font-size: clamp(11px,.86vw,15px); color: #ecefdf; border: 0; border-radius: 0; background: transparent; box-shadow: none; white-space: nowrap; }
-.wb-botanical .wb-tabs button svg { width: 18px; height: 18px; color: inherit; }
+.wb-botanical .wb-brand { display: inline-flex; align-items: center; gap: 7px; padding: 0 4px; color: #f3c354; flex: none; }
+.wb-botanical .wb-brand strong,.wb-botanical .wb-brand strong span { color: #f4f1de; font-size: 20px; font-weight: 650; letter-spacing: -.04em; }
+.wb-botanical .wb-project-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 29px; max-width: 132px; margin-left: 2px; padding: 0 8px;
+    border: 1px solid #35483e; border-radius: 7px;
+    background: rgba(16, 24, 20, 0.72); color: #dce4d6;
+    font-size: 11.5px; font-weight: 500; white-space: nowrap;
+    cursor: pointer; transition: border-color 140ms, background-color 140ms;
+}
+.wb-botanical .wb-project-pill:hover { border-color: #5c7557; background: rgba(29, 41, 34, 0.85); }
+.wb-botanical .wb-project-pill span { overflow: hidden; text-overflow: ellipsis; }
+.wb-botanical .wb-project-pill svg { width: 12px; height: 12px; color: #9db09e; flex: none; }
+.wb-botanical nav.wb-tabs { display: flex; align-items: center; justify-content: flex-start; gap: 2px; min-width: 0; width: 100%; height: 55px; margin: 0; padding: 0; background: transparent; border: 0; overflow: hidden; }
+.wb-botanical .wb-tabs button { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 100%; min-width: 0; min-height: 36px; padding: 0 clamp(5px,.55vw,10px); font-size: 13px; color: #ecefdf; border: 0; border-radius: 0; background: transparent; box-shadow: none; white-space: nowrap; }
+.wb-botanical .wb-tabs button svg { width: 15px; height: 15px; color: inherit; flex: none; }
 .wb-botanical .wb-tabs button[aria-pressed="true"] { background: radial-gradient(ellipse at bottom,#707a293d,transparent 70%); color: #f5f5de; }
 .wb-botanical .wb-tabs button[aria-pressed="true"] svg { color: #b8df55; }
 .wb-botanical .wb-tabs button[aria-pressed="true"]::after { content: ''; position: absolute; height: 3px; bottom: 4px; left: 4%; right: 4%; border-radius: 4px; background: linear-gradient(90deg,#bf841d,#ffe6a5,#cb8c2d); box-shadow: 0 0 7px #d69d42a6; }
-.wb-botanical .wb-hint { flex: none; width: auto; height: 40px; min-width: 0; }
-.wb-botanical .wb-hint > div { display: flex; padding: 4px; height: 100%; border: 1px solid #435338; border-radius: 8px; background: linear-gradient(#0e190f,#192518); box-shadow: inset 0 1px 2px #0008; }
+.wb-botanical .wb-hint { flex: none; width: auto; height: 38px; min-width: 0; }
+.wb-botanical .wb-hint > div { display: flex; padding: 3px; height: 100%; border: 1px solid #435338; border-radius: 8px; background: linear-gradient(#0e190f,#192518); box-shadow: inset 0 1px 2px #0008; }
 .wb-botanical .wb-hint [role="group"] { display: flex; align-items: center; gap: 2px; height: 100%; }
-.wb-botanical .wb-hint [role="group"] button { min-height: 22px; min-width: 0; padding: 4px 6px; border: 0; border-radius: 4px; color: #e0e6d3; background: #24301e; }
+.wb-botanical .wb-hint [role="group"] button { min-height: 22px; min-width: 0; padding: 3px 6px; border: 0; border-radius: 4px; color: #e0e6d3; background: #24301e; font-size: 11px; }
 .wb-botanical .wb-hint [role="group"] button[aria-pressed="true"] { color: #17210a; background: linear-gradient(#bed95f,#88ad3a); }
 .wb-botanical .wb-hint [role="group"] + div { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .wb-botanical .wb-transport-controls button,.wb-botanical .wb-dock-switches button { color: #eff1de; background: linear-gradient(#293b22,#192519); border: 1px solid #445339; box-shadow: inset 0 1px 0 #d9dfb314,0 2px 4px #050a0473; border-radius: 6px; }
-.wb-botanical .wb-transport-controls button { min-width: 34px; width: 35px; height: 35px; }
+.wb-botanical .wb-transport-controls button { min-width: 30px; width: 30px; height: 32px; }
 .wb-botanical .wb-transport-controls button.wb-play { color: #bada65; background: linear-gradient(#3a4e25,#263819); }
-.wb-botanical .wb-lcd,.wb-botanical .wb-tempo { height: 39px; min-width: 0; padding: 3px 8px; border: 0; box-shadow: none; color: #e8ebd9; background: transparent; }
-.wb-botanical .wb-lcd strong, .wb-botanical .wb-tempo input { color: #f1f2de; font-size: 15px; }
+.wb-botanical .wb-lcd,.wb-botanical .wb-tempo { height: 38px; min-width: 0; padding: 3px 6px; border: 0; box-shadow: none; color: #e8ebd9; background: transparent; }
+.wb-botanical .wb-lcd strong, .wb-botanical .wb-tempo input { color: #f1f2de; font-size: 13.5px; }
 .wb-botanical .wb-lcd small, .wb-botanical .wb-tempo small { color: #cccfbc; }
-.wb-botanical .wb-master-scope { display: flex; min-width: 0; width: auto; height: auto; background: none; border: 0; box-shadow: none; }
+.wb-botanical .wb-master-scope { display: flex; align-items: center; gap: 6px; min-width: 0; width: auto; height: auto; background: none; border: 0; box-shadow: none; }
+.wb-botanical .wb-master-scope canvas.wb-transport-scope { width: 88px !important; height: 26px !important; border: 1px solid #2e4033; border-radius: 5px; }
 .wb-botanical .wb-dock-switches { border: 0; padding: 0; gap: 4px; }
-.wb-botanical .wb-dock-switches button[aria-pressed="true"] { background: linear-gradient(#2c3e25,#1c281b); color: #f7f4de; }
-.wb-botanical .wb-dock-switches button[aria-label="Toggle assistant"] { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.wb-botanical .wb-dock-switches button { padding: 0 8px; height: 32px; font-size: 11.5px; gap: 5px; }
+.wb-botanical .wb-dock-switches button[aria-pressed="true"] { background: linear-gradient(#2c3e25,#1c281b); color: #f7f4de; border-color: #638251; }
+.wb-botanical:not([data-workspace="simple"]) .wb-dock-switches button[aria-label="Toggle assistant"] { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.wb-botanical[data-workspace="simple"] .wb-dock-switches button[aria-label="Toggle assistant"][aria-pressed="true"] {
+    background: linear-gradient(180deg, #43602d, #273c1a);
+    border-color: #7ee058;
+    color: #eef8e2;
+    box-shadow: inset 0 1px 0 rgba(196, 238, 148, 0.25), 0 0 10px rgba(126, 224, 88, 0.22);
+}
 .wb-botanical .wb-dock-switches button[aria-label="Toggle assistant"]:focus-visible { position: relative; width: auto; height: 36px; clip-path: none; }
+@media(max-width:1620px) {
+    .wb-botanical .wb-project-pill { display: none; }
+}
+@media(max-width:1479px) {
+    .wb-botanical .wb-dock-switches button span { display: none; }
+    .wb-botanical .wb-dock-switches button { padding: 0 7px; }
+    .wb-botanical .wb-tabs button { padding: 0 6px; font-size: 12px; gap: 4px; }
+}
+@media(max-width:1320px) {
+    .wb-botanical .wb-master-scope { display: none; }
+    .wb-botanical .wb-tabs button { padding: 0 5px; font-size: 11.5px; gap: 3px; }
+}
 @media(max-width:1399px) {
     .wb-botanical .wb-brand { padding: 0 3px; }
     .wb-botanical .wb-brand strong,.wb-botanical .wb-brand strong span { font-size: 20px; }
@@ -103,6 +126,5 @@
     .wb-botanical .wb-dock-switches button { width: 40px; min-width: 40px; }
     .wb-botanical .wb-status { display: none; }
 }
-.wb-botanical[data-workspace="garden"] .wb-browser::after { filter: blur(2px); }
 .wb-botanical .wb-prompt { background: #1b2918; border-color: #425331; }
 .wb-botanical .wb-prompt input { color: #f2f1df; background: #101a10; border-color: #405235; }

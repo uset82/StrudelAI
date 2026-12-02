@@ -183,7 +183,9 @@ test('ZC-09 · meters and waveforms are real, deterministic, transform-only', ()
     const metersCss = read('src/components/StudioLedMeters.module.css');
     assert.match(metersCss, /prefers-reduced-motion: reduce/);
     const bars = read('src/components/MainFrontUI.module.css');
-    assert.match(bars, /transform: scaleY\(0\.25\)/);
+    assert.match(bars, /\.meterSlot\s*\{[^}]*background:/);
+    assert.match(bars, /\.meterBar\s*\{[^}]*opacity:\s*0\s*;/);
+    assert.match(bars, /transition:\s*opacity/);
     assert.match(bars, /prefers-reduced-motion: reduce/);
     assert.equal(/Math\.random/.test(read('src/components/MainFrontUI.tsx')), false);
 });

@@ -1,0 +1,1138 @@
+{
+  "sourceCssDiagnostic": false,
+  "checks": [
+    {
+      "name": "Tone layout at the annotated and supported viewports",
+      "status": "pass",
+      "viewports": [
+        {
+          "name": "1170x960",
+          "tuningGap": 11.562500381469725,
+          "layout": {
+            "ring": {
+              "x": 466.8299865722656,
+              "y": 276,
+              "width": 434.9999694824219,
+              "height": 435,
+              "top": 276,
+              "right": 901.8299560546875,
+              "bottom": 711,
+              "left": 466.8299865722656
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 649.328125,
+                  "y": 189,
+                  "width": 70,
+                  "height": 70,
+                  "top": 189,
+                  "right": 719.328125,
+                  "bottom": 259,
+                  "left": 649.328125
+                },
+                "target": {
+                  "x": 649.328125,
+                  "y": 189,
+                  "width": 70,
+                  "height": 70,
+                  "top": 189,
+                  "right": 719.328125,
+                  "bottom": 259,
+                  "left": 649.328125
+                },
+                "cx": 684.328125,
+                "cy": 224,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 382.828125,
+                  "y": 343.21875,
+                  "width": 70,
+                  "height": 70,
+                  "top": 343.21875,
+                  "right": 452.828125,
+                  "bottom": 413.21875,
+                  "left": 382.828125
+                },
+                "target": {
+                  "x": 382.828125,
+                  "y": 343.21875,
+                  "width": 70,
+                  "height": 70,
+                  "top": 343.21875,
+                  "right": 452.828125,
+                  "bottom": 413.21875,
+                  "left": 382.828125
+                },
+                "cx": 417.828125,
+                "cy": 378.21875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 915.828125,
+                  "y": 343.21875,
+                  "width": 70,
+                  "height": 70,
+                  "top": 343.21875,
+                  "right": 985.828125,
+                  "bottom": 413.21875,
+                  "left": 915.828125
+                },
+                "target": {
+                  "x": 915.828125,
+                  "y": 343.21875,
+                  "width": 70,
+                  "height": 70,
+                  "top": 343.21875,
+                  "right": 985.828125,
+                  "bottom": 413.21875,
+                  "left": 915.828125
+                },
+                "cx": 950.828125,
+                "cy": 378.21875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 382.828125,
+                  "y": 534.625,
+                  "width": 70,
+                  "height": 70,
+                  "top": 534.625,
+                  "right": 452.828125,
+                  "bottom": 604.625,
+                  "left": 382.828125
+                },
+                "target": {
+                  "x": 382.828125,
+                  "y": 534.625,
+                  "width": 70,
+                  "height": 70,
+                  "top": 534.625,
+                  "right": 452.828125,
+                  "bottom": 604.625,
+                  "left": 382.828125
+                },
+                "cx": 417.828125,
+                "cy": 569.625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 915.828125,
+                  "y": 534.625,
+                  "width": 70,
+                  "height": 70,
+                  "top": 534.625,
+                  "right": 985.828125,
+                  "bottom": 604.625,
+                  "left": 915.828125
+                },
+                "target": {
+                  "x": 915.828125,
+                  "y": 534.625,
+                  "width": 70,
+                  "height": 70,
+                  "top": 534.625,
+                  "right": 985.828125,
+                  "bottom": 604.625,
+                  "left": 915.828125
+                },
+                "cx": 950.828125,
+                "cy": 569.625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        },
+        {
+          "name": "1672x941",
+          "tuningGap": 11.8,
+          "layout": {
+            "ring": {
+              "x": 392.227294921875,
+              "y": 264,
+              "width": 416,
+              "height": 416,
+              "top": 264,
+              "right": 808.227294921875,
+              "bottom": 680,
+              "left": 392.227294921875
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 571.234375,
+                  "y": 189,
+                  "width": 58,
+                  "height": 58,
+                  "top": 189,
+                  "right": 629.234375,
+                  "bottom": 247,
+                  "left": 571.234375
+                },
+                "target": {
+                  "x": 571.234375,
+                  "y": 189,
+                  "width": 58,
+                  "height": 58,
+                  "top": 189,
+                  "right": 629.234375,
+                  "bottom": 247,
+                  "left": 571.234375
+                },
+                "cx": 600.234375,
+                "cy": 218,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 331.78125,
+                  "y": 332.75,
+                  "width": 58,
+                  "height": 58,
+                  "top": 332.75,
+                  "right": 389.78125,
+                  "bottom": 390.75,
+                  "left": 331.78125
+                },
+                "target": {
+                  "x": 331.78125,
+                  "y": 332.75,
+                  "width": 58,
+                  "height": 58,
+                  "top": 332.75,
+                  "right": 389.78125,
+                  "bottom": 390.75,
+                  "left": 331.78125
+                },
+                "cx": 360.78125,
+                "cy": 361.75,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 810.6875,
+                  "y": 332.75,
+                  "width": 58,
+                  "height": 58,
+                  "top": 332.75,
+                  "right": 868.6875,
+                  "bottom": 390.75,
+                  "left": 810.6875
+                },
+                "target": {
+                  "x": 810.6875,
+                  "y": 332.75,
+                  "width": 58,
+                  "height": 58,
+                  "top": 332.75,
+                  "right": 868.6875,
+                  "bottom": 390.75,
+                  "left": 810.6875
+                },
+                "cx": 839.6875,
+                "cy": 361.75,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 331.78125,
+                  "y": 515.796875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 515.796875,
+                  "right": 389.78125,
+                  "bottom": 573.796875,
+                  "left": 331.78125
+                },
+                "target": {
+                  "x": 331.78125,
+                  "y": 515.796875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 515.796875,
+                  "right": 389.78125,
+                  "bottom": 573.796875,
+                  "left": 331.78125
+                },
+                "cx": 360.78125,
+                "cy": 544.796875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 810.6875,
+                  "y": 515.796875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 515.796875,
+                  "right": 868.6875,
+                  "bottom": 573.796875,
+                  "left": 810.6875
+                },
+                "target": {
+                  "x": 810.6875,
+                  "y": 515.796875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 515.796875,
+                  "right": 868.6875,
+                  "bottom": 573.796875,
+                  "left": 810.6875
+                },
+                "cx": 839.6875,
+                "cy": 544.796875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        },
+        {
+          "name": "1920x1080",
+          "tuningGap": 10.875,
+          "layout": {
+            "ring": {
+              "x": 438.91656494140625,
+              "y": 271.109375,
+              "width": 490,
+              "height": 490,
+              "top": 271.109375,
+              "right": 928.9165649414062,
+              "bottom": 761.109375,
+              "left": 438.91656494140625
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 651.359375,
+                  "y": 189,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 189,
+                  "right": 716.46875,
+                  "bottom": 254.109375,
+                  "left": 651.359375
+                },
+                "target": {
+                  "x": 651.359375,
+                  "y": 189,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 189,
+                  "right": 716.46875,
+                  "bottom": 254.109375,
+                  "left": 651.359375
+                },
+                "cx": 683.9140625,
+                "cy": 221.5546875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 359.796875,
+                  "y": 353.703125,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 353.703125,
+                  "right": 424.90625,
+                  "bottom": 418.8125,
+                  "left": 359.796875
+                },
+                "target": {
+                  "x": 359.796875,
+                  "y": 353.703125,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 353.703125,
+                  "right": 424.90625,
+                  "bottom": 418.8125,
+                  "left": 359.796875
+                },
+                "cx": 392.3515625,
+                "cy": 386.2578125,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 942.90625,
+                  "y": 353.703125,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 353.703125,
+                  "right": 1008.015625,
+                  "bottom": 418.8125,
+                  "left": 942.90625
+                },
+                "target": {
+                  "x": 942.90625,
+                  "y": 353.703125,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 353.703125,
+                  "right": 1008.015625,
+                  "bottom": 418.8125,
+                  "left": 942.90625
+                },
+                "cx": 975.4609375,
+                "cy": 386.2578125,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 359.796875,
+                  "y": 569.296875,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 569.296875,
+                  "right": 424.90625,
+                  "bottom": 634.40625,
+                  "left": 359.796875
+                },
+                "target": {
+                  "x": 359.796875,
+                  "y": 569.296875,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 569.296875,
+                  "right": 424.90625,
+                  "bottom": 634.40625,
+                  "left": 359.796875
+                },
+                "cx": 392.3515625,
+                "cy": 601.8515625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 942.90625,
+                  "y": 569.296875,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 569.296875,
+                  "right": 1008.015625,
+                  "bottom": 634.40625,
+                  "left": 942.90625
+                },
+                "target": {
+                  "x": 942.90625,
+                  "y": 569.296875,
+                  "width": 65.109375,
+                  "height": 65.109375,
+                  "top": 569.296875,
+                  "right": 1008.015625,
+                  "bottom": 634.40625,
+                  "left": 942.90625
+                },
+                "cx": 975.4609375,
+                "cy": 601.8515625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        },
+        {
+          "name": "1440x900",
+          "tuningGap": 12.820703506469727,
+          "layout": {
+            "ring": {
+              "x": 348.9544982910156,
+              "y": 264,
+              "width": 334.3437194824219,
+              "height": 334.34375,
+              "top": 264,
+              "right": 683.2982177734375,
+              "bottom": 598.34375,
+              "left": 348.9544982910156
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 487.125,
+                  "y": 189,
+                  "width": 58,
+                  "height": 58,
+                  "top": 189,
+                  "right": 545.125,
+                  "bottom": 247,
+                  "left": 487.125
+                },
+                "target": {
+                  "x": 487.125,
+                  "y": 189,
+                  "width": 58,
+                  "height": 58,
+                  "top": 189,
+                  "right": 545.125,
+                  "bottom": 247,
+                  "left": 487.125
+                },
+                "cx": 516.125,
+                "cy": 218,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 291.171875,
+                  "y": 313.5625,
+                  "width": 58,
+                  "height": 58,
+                  "top": 313.5625,
+                  "right": 349.171875,
+                  "bottom": 371.5625,
+                  "left": 291.171875
+                },
+                "target": {
+                  "x": 291.171875,
+                  "y": 313.5625,
+                  "width": 58,
+                  "height": 58,
+                  "top": 313.5625,
+                  "right": 349.171875,
+                  "bottom": 371.5625,
+                  "left": 291.171875
+                },
+                "cx": 320.171875,
+                "cy": 342.5625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 683.078125,
+                  "y": 313.5625,
+                  "width": 58,
+                  "height": 58,
+                  "top": 313.5625,
+                  "right": 741.078125,
+                  "bottom": 371.5625,
+                  "left": 683.078125
+                },
+                "target": {
+                  "x": 683.078125,
+                  "y": 313.5625,
+                  "width": 58,
+                  "height": 58,
+                  "top": 313.5625,
+                  "right": 741.078125,
+                  "bottom": 371.5625,
+                  "left": 683.078125
+                },
+                "cx": 712.078125,
+                "cy": 342.5625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 291.171875,
+                  "y": 460.671875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 460.671875,
+                  "right": 349.171875,
+                  "bottom": 518.671875,
+                  "left": 291.171875
+                },
+                "target": {
+                  "x": 291.171875,
+                  "y": 460.671875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 460.671875,
+                  "right": 349.171875,
+                  "bottom": 518.671875,
+                  "left": 291.171875
+                },
+                "cx": 320.171875,
+                "cy": 489.671875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 683.078125,
+                  "y": 460.671875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 460.671875,
+                  "right": 741.078125,
+                  "bottom": 518.671875,
+                  "left": 683.078125
+                },
+                "target": {
+                  "x": 683.078125,
+                  "y": 460.671875,
+                  "width": 58,
+                  "height": 58,
+                  "top": 460.671875,
+                  "right": 741.078125,
+                  "bottom": 518.671875,
+                  "left": 683.078125
+                },
+                "cx": 712.078125,
+                "cy": 489.671875,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        },
+        {
+          "name": "1280x720",
+          "tuningGap": 13.75,
+          "layout": {
+            "ring": {
+              "x": 449.323486328125,
+              "y": 268.421875,
+              "width": 260,
+              "height": 260,
+              "top": 268.421875,
+              "right": 709.323486328125,
+              "bottom": 528.421875,
+              "left": 449.323486328125
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 548.09375,
+                  "y": 189,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 189,
+                  "right": 610.515625,
+                  "bottom": 251.421875,
+                  "left": 548.09375
+                },
+                "target": {
+                  "x": 548.09375,
+                  "y": 189,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 189,
+                  "right": 610.515625,
+                  "bottom": 251.421875,
+                  "left": 548.09375
+                },
+                "cx": 579.3046875,
+                "cy": 220.2109375,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 372.890625,
+                  "y": 298.3125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 298.3125,
+                  "right": 435.3125,
+                  "bottom": 360.734375,
+                  "left": 372.890625
+                },
+                "target": {
+                  "x": 372.890625,
+                  "y": 298.3125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 298.3125,
+                  "right": 435.3125,
+                  "bottom": 360.734375,
+                  "left": 372.890625
+                },
+                "cx": 404.1015625,
+                "cy": 329.5234375,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 723.3125,
+                  "y": 298.3125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 298.3125,
+                  "right": 785.734375,
+                  "bottom": 360.734375,
+                  "left": 723.3125
+                },
+                "target": {
+                  "x": 723.3125,
+                  "y": 298.3125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 298.3125,
+                  "right": 785.734375,
+                  "bottom": 360.734375,
+                  "left": 723.3125
+                },
+                "cx": 754.5234375,
+                "cy": 329.5234375,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 372.890625,
+                  "y": 412.703125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 412.703125,
+                  "right": 435.3125,
+                  "bottom": 475.125,
+                  "left": 372.890625
+                },
+                "target": {
+                  "x": 372.890625,
+                  "y": 412.703125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 412.703125,
+                  "right": 435.3125,
+                  "bottom": 475.125,
+                  "left": 372.890625
+                },
+                "cx": 404.1015625,
+                "cy": 443.9140625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 723.3125,
+                  "y": 412.703125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 412.703125,
+                  "right": 785.734375,
+                  "bottom": 475.125,
+                  "left": 723.3125
+                },
+                "target": {
+                  "x": 723.3125,
+                  "y": 412.703125,
+                  "width": 62.421875,
+                  "height": 62.421875,
+                  "top": 412.703125,
+                  "right": 785.734375,
+                  "bottom": 475.125,
+                  "left": 723.3125
+                },
+                "cx": 754.5234375,
+                "cy": 443.9140625,
+                "alignment": 0,
+                "faceHits": true,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        },
+        {
+          "name": "390x844",
+          "tuningGap": null,
+          "layout": {
+            "ring": {
+              "x": 11.640625,
+              "y": 211,
+              "width": 356.71875,
+              "height": 356.71875,
+              "top": 211,
+              "right": 368.359375,
+              "bottom": 567.71875,
+              "left": 11.640625
+            },
+            "knobs": [
+              {
+                "key": "tuningCents",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 0,
+                  "height": 0,
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                },
+                "target": {
+                  "x": 16,
+                  "y": 668.71875,
+                  "width": 164,
+                  "height": 44,
+                  "top": 668.71875,
+                  "right": 180,
+                  "bottom": 712.71875,
+                  "left": 16
+                },
+                "cx": 0,
+                "cy": 0,
+                "alignment": null,
+                "faceHits": false,
+                "cornerHit": false
+              },
+              {
+                "key": "atonality",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 0,
+                  "height": 0,
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                },
+                "target": {
+                  "x": 200,
+                  "y": 668.71875,
+                  "width": 164,
+                  "height": 44,
+                  "top": 668.71875,
+                  "right": 364,
+                  "bottom": 712.71875,
+                  "left": 200
+                },
+                "cx": 0,
+                "cy": 0,
+                "alignment": null,
+                "faceHits": false,
+                "cornerHit": false
+              },
+              {
+                "key": "effect",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 0,
+                  "height": 0,
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                },
+                "target": {
+                  "x": 16,
+                  "y": 762.71875,
+                  "width": 164,
+                  "height": 44,
+                  "top": 762.71875,
+                  "right": 180,
+                  "bottom": 806.71875,
+                  "left": 16
+                },
+                "cx": 0,
+                "cy": 0,
+                "alignment": null,
+                "faceHits": false,
+                "cornerHit": false
+              },
+              {
+                "key": "releaseSeconds",
+                "labelVisible": true,
+                "resetOverRing": false,
+                "face": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 0,
+                  "height": 0,
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                },
+                "target": {
+                  "x": 200,
+                  "y": 762.71875,
+                  "width": 164,
+                  "height": 44,
+                  "top": 762.71875,
+                  "right": 364,
+                  "bottom": 806.71875,
+                  "left": 200
+                },
+                "cx": 0,
+                "cy": 0,
+                "alignment": null,
+                "faceHits": false,
+                "cornerHit": false
+              },
+              {
+                "key": "volumeDb",
+                "labelVisible": false,
+                "resetOverRing": false,
+                "face": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 0,
+                  "height": 0,
+                  "top": 0,
+                  "right": 0,
+                  "bottom": 0,
+                  "left": 0
+                },
+                "target": {
+                  "x": 16,
+                  "y": 856.71875,
+                  "width": 164,
+                  "height": 44,
+                  "top": 856.71875,
+                  "right": 180,
+                  "bottom": 900.71875,
+                  "left": 16
+                },
+                "cx": 0,
+                "cy": 0,
+                "alignment": null,
+                "faceHits": false,
+                "cornerHit": false
+              }
+            ],
+            "overflow": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Five tone controls respond to direct click, drag, keyboard and Reset",
+      "status": "pass",
+      "viewport": {
+        "width": 1170,
+        "height": 960
+      },
+      "values": {
+        "tuningCents": {
+          "initial": 333,
+          "changed": -249,
+          "reset": 0,
+          "tap": {
+            "frames": 38912,
+            "rms": 0.03584261247317985,
+            "peak": 0.28393077850341797,
+            "stereoDifference": 0.017520431157749233,
+            "midi": 36.375
+          },
+          "drag": {
+            "frames": 45056,
+            "rms": 0.06944559841466534,
+            "peak": 0.2896428108215332,
+            "stereoDifference": 0.03716456506311795,
+            "midi": 35.625
+          }
+        },
+        "atonality": {
+          "initial": 0.49,
+          "changed": 0.97,
+          "reset": 0,
+          "tap": {
+            "frames": 26624,
+            "rms": 0.04890144343639222,
+            "peak": 0.2757909297943115,
+            "stereoDifference": 0.027971282299531115,
+            "midi": 34
+          },
+          "drag": {
+            "frames": 45056,
+            "rms": 0.07111200495846084,
+            "peak": 0.3052773177623749,
+            "stereoDifference": 0.0399447334578958,
+            "midi": 34
+          }
+        },
+        "effect": {
+          "initial": 0.45,
+          "changed": 0.93,
+          "reset": 0,
+          "tap": {
+            "frames": 26624,
+            "rms": 0.04236130804440797,
+            "peak": 0.28374969959259033,
+            "stereoDifference": 0.022008081469580883,
+            "midi": 37.125
+          },
+          "drag": {
+            "frames": 45056,
+            "rms": 0.07559823496222833,
+            "peak": 0.29175183176994324,
+            "stereoDifference": 0.06122162447482303,
+            "midi": 37.125
+          }
+        },
+        "releaseSeconds": {
+          "initial": 3.12,
+          "changed": 1.19,
+          "reset": 0.05,
+          "tap": {
+            "frames": 24576,
+            "rms": 0.04559195550801054,
+            "peak": 0.23077861964702606,
+            "stereoDifference": 0.0000023877507808399933,
+            "midi": 37.125
+          },
+          "drag": {
+            "frames": 45056,
+            "rms": 0.07042270123459676,
+            "peak": 0.23406440019607544,
+            "stereoDifference": 0,
+            "midi": 37.125
+          }
+        },
+        "volumeDb": {
+          "initial": 0,
+          "changed": -32,
+          "reset": 0,
+          "tap": {
+            "frames": 26624,
+            "rms": 0.042296664065720274,
+            "peak": 0.23077908158302307,
+            "stereoDifference": 0,
+            "midi": 37.125
+          },
+          "drag": {
+            "frames": 53248,
+            "rms": 0.03588253430274051,
+            "peak": 0.1657048612833023,
+            "stereoDifference": 0,
+            "midi": 37.125
+          }
+        }
+      }
+    },
+    {
+      "name": "Narrow tone controls accept touch drag and end audition",
+      "status": "pass",
+      "viewport": "390x844",
+      "initial": 0,
+      "value": 0.83
+    }
+  ],
+  "pending": []
+}

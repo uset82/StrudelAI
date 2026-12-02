@@ -41,7 +41,7 @@ function TransportScope({ analyser }: Pick<SpectrumAnalyzerProps, 'analyser'>) {
                 canvas.height = pixelsY;
             }
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            ctx.fillStyle = '#263138';
+            ctx.fillStyle = '#0c130f';
             ctx.fillRect(0, 0, width, height);
             ctx.beginPath();
             const center = height / 2;
@@ -57,8 +57,8 @@ function TransportScope({ analyser }: Pick<SpectrumAnalyzerProps, 'analyser'>) {
                 ctx.moveTo(0, center);
                 ctx.lineTo(width, center);
             }
-            ctx.strokeStyle = '#aee078';
-            ctx.lineWidth = 1.25;
+            ctx.strokeStyle = '#7ee058';
+            ctx.lineWidth = 1.35;
             ctx.stroke();
         };
 
@@ -146,13 +146,13 @@ const FullSpectrumAnalyzer: React.FC<Pick<SpectrumAnalyzerProps, 'analyser'>> = 
             const y = (db: number) => bottom - normalizeSpectrumDb(db, MIN_SPECTRUM_DB, MAX_SPECTRUM_DB) * plotHeight;
 
             const bg = ctx.createLinearGradient(0, 0, 0, height);
-            bg.addColorStop(0, '#0d1117');
-            bg.addColorStop(1, '#111827');
+            bg.addColorStop(0, '#0c130f');
+            bg.addColorStop(1, '#101814');
             ctx.fillStyle = bg;
             ctx.fillRect(0, 0, width, height);
             ctx.font = '10px "Geist Mono", monospace';
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-            ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+            ctx.strokeStyle = 'rgba(174, 224, 120, 0.14)';
+            ctx.fillStyle = 'rgba(185, 200, 186, 0.85)';
             ctx.textAlign = 'right';
             SPECTRUM_TICKS.forEach((db, i) => {
                 if (height < 125 && i % 2 !== 0 && i !== SPECTRUM_TICKS.length - 1) return;
@@ -185,7 +185,7 @@ const FullSpectrumAnalyzer: React.FC<Pick<SpectrumAnalyzerProps, 'analyser'>> = 
                 node.getFloatTimeDomainData(samples[index]);
             });
             const { peakDbfs, rmsDbfs } = measurePcmLevel(samples);
-            ctx.fillStyle = peakDbfs >= 0 ? '#f87171' : '#bae6fd';
+            ctx.fillStyle = peakDbfs >= 0 ? '#f29789' : '#aee078';
             ctx.fillText(`Peak ${formatDbfs(peakDbfs)} / RMS ${formatDbfs(rmsDbfs)} dBFS`, left, 16);
 
             const decay = Math.min(0.25, (time - previousDraw) / 1000) * 40;
@@ -199,8 +199,9 @@ const FullSpectrumAnalyzer: React.FC<Pick<SpectrumAnalyzerProps, 'analyser'>> = 
             const binAtX = (fraction: number) => Math.floor(MIN_HZ * Math.exp(logRange * fraction) * analyser.fftSize / sampleRate);
             const barWidth = plotWidth / count;
             const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-            gradient.addColorStop(0, '#38bdf8');
-            gradient.addColorStop(1, '#075985');
+            gradient.addColorStop(0, '#f6b765');
+            gradient.addColorStop(0.42, '#aee078');
+            gradient.addColorStop(1, '#3b732b');
             for (let i = 0; i < count; i++) {
                 const start = Math.max(1, binAtX(i / count));
                 const end = Math.min(peaks.length - 1, Math.max(start, binAtX((i + 1) / count)));
@@ -215,7 +216,7 @@ const FullSpectrumAnalyzer: React.FC<Pick<SpectrumAnalyzerProps, 'analyser'>> = 
                 ctx.fillStyle = gradient;
                 ctx.fillRect(barX, barY, barWidth - 0.5, bottom - barY);
                 if (peakHold && peak > MIN_SPECTRUM_DB) {
-                    ctx.fillStyle = '#cbd5e1';
+                    ctx.fillStyle = '#e6a652';
                     ctx.fillRect(barX, y(peak), barWidth - 0.5, 1);
                 }
             }

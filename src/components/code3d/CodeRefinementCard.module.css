@@ -1,0 +1,120 @@
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 11px 11px;
+    border: 1px solid rgba(126, 158, 114, 0.36);
+    border-radius: 12px;
+    background: linear-gradient(155deg, rgba(24, 36, 26, 0.94), rgba(12, 20, 14, 0.98));
+    box-shadow: inset 0 1px 0 rgba(212, 236, 168, 0.12), 0 8px 24px rgba(3, 8, 4, 0.45);
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 2px 2px;
+    border: 0;
+    background: transparent;
+    color: var(--g3d-bone, #eef2eb);
+    font: 650 13px/1.2 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+    cursor: pointer;
+}
+
+.titleWrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.titleWrap svg {
+    color: var(--g3d-chlorophyll, #7ee058);
+}
+
+.codeWell {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 8px 10px;
+    border: 1px solid rgba(76, 100, 74, 0.45);
+    border-radius: 8px;
+    background: #0a120c;
+    overflow-x: auto;
+    font: 500 11.5px/1.55 var(--g3d-mono, var(--font-geist-mono), Consolas, monospace);
+}
+
+.codeLine {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    white-space: pre;
+}
+
+.lineNo {
+    min-width: 14px;
+    text-align: right;
+    color: #657c68;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+.checks {
+    list-style: none;
+    margin: 0;
+    padding: 2px 2px 0;
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    color: #d7e2d3;
+}
+
+.checks li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.checks svg {
+    color: var(--g3d-sprout, #aee078);
+    flex: none;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+}
+
+.actions :global(.optical-key) {
+    --ok-pad-x: 10px;
+    --ok-pad-y: 6px;
+    --ok-font-size: 11.5px;
+    --ok-radius: 8px;
+    min-height: 32px;
+    gap: 5px;
+}
+
+.listenBtn svg {
+    color: var(--g3d-chlorophyll, #7ee058);
+}
+
+.applyBtn {
+    flex: 1 1 auto;
+    justify-content: center;
+    font-weight: 650;
+}
+
+.discardBtn {
+    flex: 0 0 auto;
+}
+
+@media (max-width: 767px) {
+    .actions :global(.optical-key) {
+        min-height: 44px;
+    }
+}

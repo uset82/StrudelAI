@@ -16,9 +16,15 @@ import { editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCo
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
-import { GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft } from 'lucide-react';
+import { ChevronDown, GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft, Undo2, Wrench } from 'lucide-react';
 import { SpectrumAnalyzer } from './SpectrumAnalyzer';
-import { StrudelCodeView } from './StrudelCodeView';
+import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
+import { LivingCodePane } from './code3d/LivingCodePane';
+import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
+import { CodeRefinementCard } from './code3d/CodeRefinementCard';
+import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
+import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
+import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
@@ -50,11 +56,12 @@ import { ProjectBrowser, StudioHub } from './MainFrontUI';
 import { FlHintBar } from '@/components/fl-primitives/FlHintBar';
 import { StudioChannelRack, StudioLiveMixer } from './StudioChannelRack';
 import { createArrangementFromSession, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
+import { dispatchArrangementCommand } from '@/lib/arrangement/commands';
 import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
 import './workstation.css';
 import './studioBotanicalShell.css';
 import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
-import { ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
+import { ARRANGEMENT_LANE_CHOICES, ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
 import { ArrangeChatCard } from './ArrangeChatCard';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
 
@@ -143,7 +150,14 @@ type UndoEntry =
     | { type: 'liveControl'; restore: () => void };
 
 type TransportMode = 'PAT' | 'SONG';
-type CodeTab = 'source' | 'rack' | 'spectrum';
+type CodeTab = 'living' | 'source' | 'rack' | 'spectrum';
+
+const VIBECODER_QUICK_SUGGESTIONS = [
+    { id: 'deep-bass', label: 'Add a deeper analog bass', prompt: 'Replace the bass track with a deeper, syncopated analog sub-bass line in C minor and keep the other tracks unchanged.' },
+    { id: 'humanize-drums', label: 'Humanize the drums', prompt: 'Humanize the drums with subtle groove swing and crisp ghost hi-hats while keeping the bass and melody intact.' },
+    { id: 'expressive-melody', label: 'Make the melody more expressive', prompt: 'Make the melody more expressive with warm evolving chord voicings and gentle stereo room reverb.' },
+    { id: 'acid-groove', label: 'Create an acid groove', prompt: 'Transform the bassline into a resonant 303 acid groove locked to the existing tempo.' },
+] as const;
 
 function readLocal(key: string) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -188,17 +202,28 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, .
 }
 
 const STARTER_SOURCE = `stack(
-  // 1. Drums
+  // 01. DRUMS
   stack(
-    s("bd ~ bd ~").gain(0.75),
-    s("~ sd ~ sd").gain(0.55),
-    s("hh*8").gain(0.18)
+    s("bd*4").gain(0.78),
+    s("~ sd ~ sd").gain(0.58),
+    s("hh*8").gain(0.16).hpf(6500)
   ),
-  // 2. Bass
-  note("c2 ~ eb2 g1")
+  // 02. BASS
+  note("c2 ~ eb2 ~ g1 ~ eb2 ~")
     .s("triangle")
-    .lpf(750)
-    .gain(0.35)
+    .decay(0.22)
+    .lpf(520)
+    .gain(0.58),
+  // 03. MELODY
+  note("c4 eb4 g4 bb4")
+    .s("sine")
+    .room(0.25)
+    .gain(0.32)
+    .slow(2),
+  // 04. ATMOSPHERE
+  s("pink")
+    .hpf(sine.range(180, 6200).slow(4))
+    .gain(0.06)
 )`;
 
 // The full-mix editor formats generated stacks on mount. A saved take retains the
@@ -282,7 +307,7 @@ export default function SonicInterface() {
     const pendingHome = useRef(false);
     const lastHomeRequest = useRef('');
     const [viewMode, displayView] = useState<ViewMode>(() => studioViewMode(viewFromFragment(window.location.hash) ?? 'arrange'));
-    const [codeTab, setCodeTab] = useState<CodeTab>('source');
+    const [codeTab, setCodeTab] = useState<CodeTab>('living');
     const [sourceRevision, setSourceRevision] = useState(0);
     const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
     const editorRequest = useRef(0);
@@ -354,7 +379,7 @@ export default function SonicInterface() {
     };
     const resizeOrigin = useRef<{ x: number; width: number } | null>(null);
     const [promptDraft, setPromptDraft] = useState('');
-    const [selectedTrack, setSelectedTrack] = useState<InstrumentType>('drums');
+    const [selectedTrack, setSelectedTrack] = useState<InstrumentType>(() => viewFromFragment(window.location.hash) === 'code' ? 'bass' : 'drums');
     const [beatPosition, setBeatPosition] = useState(0);
     const [unlockError, setUnlockError] = useState('');
     const [starting, setStarting] = useState(false);
@@ -526,7 +551,7 @@ export default function SonicInterface() {
     const isRecordingRef = useRef(false);
     const inputRef = useRef<HTMLInputElement | null>(null);
 
-    const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'source') => {
+    const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'living') => {
         setPresentation(false);
         if (mode === 'simple') setCodeTab(tab);
         const fragment = studioViewFragment(viewForMode(mode));
@@ -546,7 +571,7 @@ export default function SonicInterface() {
             const view = hash === '' ? 'arrange' : viewFromFragment(hash);
             if (view) {
                 setPresentation(false);
-                if (view !== 'code') setCodeTab('source');
+                if (view !== 'code') setCodeTab('living');
                 displayView(studioViewMode(view));
                 setDrawer(null);
             }
@@ -1152,9 +1177,16 @@ export default function SonicInterface() {
         } });
         toggleMute(id);
     };
+    const soloLiveTrack = (id: InstrumentType) => {
+        const before = Boolean(state?.tracks[id]?.solo);
+        rememberEdit({ type: 'liveControl', restore: () => {
+            if (Boolean(liveStateRef.current?.tracks[id]?.solo) !== before) toggleSoloTrack(id);
+        } });
+        toggleSoloTrack(id);
+    };
     const liveMixer = <><div className="wb-mixer-mode-title"><SlidersHorizontal/>Channel Mixer · PAT</div><StudioLiveMixer tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack}
         metering={isAudioReady && mixerVisible} onMute={muteLiveTrack}
-        onSolo={id => { const before = Boolean(state?.tracks[id]?.solo); rememberEdit({ type: 'liveControl', restore: () => { if (Boolean(liveStateRef.current?.tracks[id]?.solo) !== before) toggleSoloTrack(id); } }); toggleSoloTrack(id); }}
+        onSolo={soloLiveTrack}
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
     const readChannelLevel = useCallback((id: string) => {
         if (songMode || !isAudioReady || !livePlaying) return null;
@@ -1184,14 +1216,31 @@ export default function SonicInterface() {
         return { ok: true, message: 'Applied to ' + lane.name + ' at bar ' + (clip.startBar + 1) + '. Use Undo to restore the playlist.' };
     }, [updatePlaylist]);
     const browser = <ProjectBrowser projectName={projectName} arrangement={arrangement} onChoose={submit} onClose={toggleBrowser}
+        selectedTrack={viewMode === 'simple' ? selectedTrack : undefined}
+        tracks={viewMode === 'simple' ? state?.tracks : undefined}
+        onMuteTrack={viewMode === 'simple' ? muteLiveTrack : undefined}
+        onSoloTrack={viewMode === 'simple' ? soloLiveTrack : undefined}
         projectActions={[{label: 'Open Arrange', onSelect: () => setViewMode('arrangement')}, {label: 'Sync session to Playlist', onSelect: syncSession, disabled: !hasSession}]}
+        addChannelActions={ARRANGEMENT_LANE_CHOICES.map(({ type, name }) => ({
+            label: name,
+            disabled: arrangement.groups.length === 0,
+            onSelect: () => {
+                const result = dispatchArrangementCommand(playlistRef.current, {
+                    type: 'add_lane', laneId: crypto.randomUUID(), laneType: type, name,
+                });
+                if (result.ok && result.changed) {
+                    playlistRef.current = result.arrangement;
+                    updatePlaylist(result.arrangement);
+                }
+            },
+        }))}
         readChannelLevel={!songMode && livePlaying ? readChannelLevel : undefined}
         channelActions={laneId => {
             const role = arrangement.groups.flatMap(group => group.lanes).find(lane => lane.id === laneId)?.type;
             if (!role || role === 'synth' || role === 'audio') return [];
             return [{label: 'Open channel rack', onSelect: () => { setSelectedTrack(role); setViewMode('simple', 'rack'); }}];
         }}
-        onTrack={track => { setSelectedTrack(track); setViewMode('simple', 'rack'); }}/>;
+        onTrack={track => { setSelectedTrack(track); if (viewMode !== 'simple') setViewMode('simple', 'living'); }}/>;
     const finishVariation = (apply = false) => {
         variationRequest.current++;
         if (variation === 'auditioning') {
@@ -1239,13 +1288,41 @@ export default function SonicInterface() {
             <p><code>/view code</code> opens the rack. <code>/voice list</code> lists vocal effects. <code>/mix</code> prepares a mixer draft.</p>
         </details>
     </>;
+    const activeMusicalKey = gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale) ?? 'C minor';
+    const activeCodeDraft = studioProject.draft;
+    const codeRefinementCard = viewMode === 'simple' && (activeCodeDraft || variation === 'ready' || variation === 'auditioning') ? (
+        <CodeRefinementCard
+            title={activeCodeDraft
+                ? `${activeCodeDraft.trackId === 'bass' ? 'Bassline' : CHANNEL_NAMES[activeCodeDraft.trackId]} refinement`
+                : `${selectedTrack === 'bass' ? 'Bassline' : CHANNEL_NAMES[selectedTrack]} refinement`}
+            trackLabel={activeCodeDraft ? CHANNEL_NAMES[activeCodeDraft.trackId] : CHANNEL_NAMES[selectedTrack]}
+            code={activeCodeDraft ? activeCodeDraft.source : (state?.tracks[selectedTrack]?.pattern || editorSource)}
+            auditioning={activeCodeDraft ? studioAuditioning : variation === 'auditioning'}
+            onListen={activeCodeDraft
+                ? () => controlStudioDraft('audition')
+                : (variation === 'ready' ? () => void listenVariation() : () => finishVariation())}
+            onApply={activeCodeDraft
+                ? () => controlStudioDraft('apply')
+                : () => finishVariation(true)}
+            onDiscard={activeCodeDraft
+                ? () => controlStudioDraft('discard')
+                : () => { finishVariation(); discardVariation(); }}
+        />
+    ) : null;
     const chatContents = <StudioChatDock mode={viewMode === 'djmixer' ? 'dj' : 'strudel'} messages={chatMessages}
-        bpm={gardenView?.bpm ?? tempo} scale={gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale)}
-        connected={isConnected} instrument={gardenView?.track} gardenCard={gardenCard} menuTools={chatTools}
-        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : undefined} djActions={djActions}
+        subtitle={viewMode === 'simple' ? 'AI music coding assistant' : undefined}
+        bpm={gardenView?.bpm ?? tempo} scale={activeMusicalKey}
+        connected={isConnected}
+        instrument={gardenView?.track ?? (viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
+        gardenCard={gardenCard}
+        codeCard={codeRefinementCard}
+        quickSuggestions={viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : undefined}
+        menuTools={chatTools}
+        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'simple' ? 'Describe the music you want to code…' : undefined}
+        djActions={djActions}
         draft={promptDraft} onDraftChange={setPromptDraft} onSend={submit} onClose={() => setAssistant(false)}
         busy={isThinking || isRefining || gardenThinking} inputRef={inputRef} inputId={narrow ? 'mobile-command-input' : 'command-input'} error={speechError}
-        preview={(viewMode === 'djmixer' ? djPreview : null) ?? (variation === 'ready' || variation === 'auditioning' ? {
+        preview={(viewMode === 'djmixer' ? djPreview : null) ?? (!codeRefinementCard && (variation === 'ready' || variation === 'auditioning') ? {
             label: 'Strudel variation', listening: variation === 'auditioning',
             onListen: variation === 'ready' ? listenVariation : () => finishVariation(),
             onApply: variation === 'auditioning' ? () => finishVariation(true) : undefined, applyLabel: 'Apply variation',
@@ -1314,7 +1391,7 @@ export default function SonicInterface() {
             'data-studio-transport-armed': String(state?.isPlaying === true || editorPlayback !== 'idle'),
             'data-g3d-region': 'topbar',
         }}
-        brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong></div>}
+        brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong><button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button></div>}
         nav={<nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
             const { Icon, label } = VIEW_MODE_META[mode];
             return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
@@ -1325,6 +1402,7 @@ export default function SonicInterface() {
                 <button className="wb-play" data-hint={songMode ? "Play / Pause arrangement" : "Play / Pause pattern"} data-shortcut="Space" data-running={playing} title={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} aria-label={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} disabled={starting}
                     onClick={() => void beginPlay()}>{(playing || (!songMode && patternArmed)) ? <PauseIcon/> : <Play fill="currentColor"/>}</button>
                 <button data-hint={songMode ? "Stop arrangement" : "Stop pattern"} title="Stop" aria-label="Stop" onClick={stop}><Square fill="currentColor"/></button>
+                <button type="button" data-hint="Undo last edit" data-shortcut="Ctrl+Z" title="Undo" aria-label="Undo" onClick={() => { undoLastStudioAction(); }}><Undo2 size={15}/></button>
                 {(unlockError || playbackStatus === 'error') && <div className="wb-transport-retry" role="alert">
                     <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
                     <span className="sr-only">{unlockError || playbackError}</span>
@@ -1335,8 +1413,8 @@ export default function SonicInterface() {
                 if (songMode) updatePlaylist({ ...arrangement, bpm: next });
                 else { rememberEdit({ type: 'liveControl', restore: () => setBpm(tempo) }); setBpm(next); }
             }}/>
-            <StudioKeyReadout musicalKey={gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale) ?? null}/></>}
-        meters={<div className="wb-master-scope" data-hint="Master stereo output"><StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/></div>}
+            <StudioKeyReadout musicalKey={activeMusicalKey}/></>}
+        meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
         status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
         docks={<div className="wb-dock-switches">
                 <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>
@@ -1359,40 +1437,127 @@ export default function SonicInterface() {
                         <details className="wb-tools" open={playlistDraftTools || Boolean(arrangementDraftControls.draft)} onToggle={e => setPlaylistDraftTools(e.currentTarget.open)}><summary>Arrangement drafts</summary><ArrangementDraftPanel {...arrangementDraftControls}/></details>
                     </div>
                     <div hidden={viewMode !== 'simple'} className="wb-pane wb-code">
-                        <div className="wb-editor-title wb-code-title">
-                            <h1><Code/>Code Workspace <span className="wb-mode-badge">{transportMode}</span></h1>
-                            <div className="wb-segments" role="group" aria-label="Code workspace views">
-                                {(['source','rack','spectrum'] as const).map(tab => <button key={tab} aria-pressed={codeTab === tab} onClick={() => setCodeTab(tab)}>
-                                    {tab === 'source' ? 'Code editor' : tab === 'rack' ? 'Channel rack' : 'Spectrum'}
-                                </button>)}
-                            </div>
-                        </div>
-                        <div className="wb-code-surface" hidden={codeTab !== 'rack'}><StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/></div>
-                        <div className="wb-code-surface wb-source" hidden={codeTab !== 'source'}>
-                            {drafts.items.length > 1 && <div role="group" aria-label="Saved code drafts" className="wb-draft-tabs">
-                                {drafts.items.map(draft => <button type="button" key={draft.id} aria-pressed={drafts.active === draft.id}
-                                    onClick={() => { if (drafts.active !== draft.id) switchDraft(draft.id); }}>{draft.label}</button>)}
-                            </div>}
-                            <DraftCodeView key={sourceRevision} code={editorSource} saved={editorDraft !== null} tracks={state?.tracks} isConnected={isConnected}
-                                onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }} onRun={handleRunCode}/>
-                            <div className="wb-source-status">
-                                <span>{editorDraft !== null ? 'Edited source' : sessionSource || incomingSource ? 'Session source' : 'Starter pattern'}</span>
-                                {rackTake && <button type="button" onClick={() => {
-                                    reviewHomeTracks(rackTake);
-                                    setCodeTab('rack');
-                                }}>Review tracks in rack</button>}
-                                {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" onClick={() => {
-                                    setEditorDraft(sessionSource); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
-                                }}>Load session code</button>}
-                                <span>Ctrl / ⌘ + Enter to run</span>
-                            </div>
-                        </div>
-                        <div className="wb-code-surface" hidden={codeTab !== 'spectrum'}>{viewMode === 'simple' && codeTab === 'spectrum' && <SpectrumAnalyzer analyser={analyser}/>}</div>
-                        <details className="wb-tools"><summary>Mixer drafts</summary><MixerDraftPanel {...mixer.controls}/></details>
-                        <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
-                            stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
-                            stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
-                            isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport}/>
+                        {(() => {
+                            const codeDraftTabs: CodeDraftTab[] = drafts.items.length > 0
+                                ? drafts.items.map(d => ({ id: d.id, label: d.label, active: drafts.active === d.id }))
+                                : [{ id: 'workspace', label: 'Workspace draft', active: true }];
+                            const activePatternCount = Math.max(1, parseCodeStemSections(editorSource).length);
+                            const editorNode = <DraftCodeView key={sourceRevision} code={editorSource} saved={editorDraft !== null} tracks={state?.tracks} isConnected={isConnected}
+                                selectedTrack={selectedTrack}
+                                aiDraftTrack={studioProject.draft?.trackId ?? null}
+                                playing={playing}
+                                isAudioReady={isAudioReady}
+                                bpm={tempo}
+                                musicalKey={activeMusicalKey}
+                                onUndo={() => { undoLastStudioAction(); }}
+                                onStop={stop}
+                                draftTabs={codeDraftTabs}
+                                onSelectDraftTab={id => { if (drafts.active !== id) switchDraft(id); }}
+                                onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }}
+                                onRun={handleRunCode}/>;
+                            return <div className={vibeStyles.shell} data-vibecoder-workspace="true">
+                                <header className={vibeStyles.header}>
+                                    <div className={vibeStyles.brandGroup}>
+                                        <h1 className={vibeStyles.title}><Code aria-hidden="true"/>VibeCoder</h1>
+                                        <span className={vibeStyles.subtitle}>Live algorithmic music studio</span>
+                                    </div>
+                                    <div className={vibeStyles.headerRight}>
+                                        <span className={vibeStyles.audioPill} data-ready={isAudioReady ? 'true' : undefined}>
+                                            <i aria-hidden="true"/>
+                                            <span>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</span>
+                                        </span>
+                                        <div className={vibeStyles.modeGroup} role="group" aria-label="Code workspace views">
+                                            {([
+                                                { id: 'source', label: 'Code editor' },
+                                                { id: 'rack', label: 'Channel rack' },
+                                                { id: 'spectrum', label: 'Spectrum' },
+                                                { id: 'living', label: 'Living Code', icon: true },
+                                            ] as const).map(tab => (
+                                                <button
+                                                    key={tab.id}
+                                                    type="button"
+                                                    aria-pressed={codeTab === tab.id}
+                                                    className={`optical-key ${codeTab === tab.id ? (tab.id === 'living' ? 'optical-key--alive' : 'optical-key--secondary') : 'optical-key--secondary'}`}
+                                                    style={codeTab === tab.id && tab.id !== 'living' ? { borderColor: '#e6a652', color: '#eef2eb' } : undefined}
+                                                    onClick={() => setCodeTab(tab.id)}
+                                                >
+                                                    {'icon' in tab && <Sprout aria-hidden="true"/>}
+                                                    <span>{tab.label}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                        <details className={vibeStyles.toolsPopover}>
+                                            <summary className="optical-key optical-key--secondary" aria-label="Studio IDE pairing and mixer drafts" title="IDE pairing & mixer drafts">
+                                                <Wrench size={13} aria-hidden="true"/>
+                                            </summary>
+                                            <div className={vibeStyles.toolsMenu}>
+                                                {rackTake && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
+                                                    reviewHomeTracks(rackTake);
+                                                    setCodeTab('rack');
+                                                }}>Review tracks in rack</button>}
+                                                {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
+                                                    setEditorDraft(sessionSource); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
+                                                }}>Load session code</button>}
+                                                <MixerDraftPanel {...mixer.controls}/>
+                                                <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                    stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
+                                                    stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
+                                                    isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport}/>
+                                            </div>
+                                        </details>
+                                    </div>
+                                </header>
+
+                                <div className={vibeStyles.stageArea}>
+                                    <div className={vibeStyles.splitGrid} hidden={codeTab !== 'living'}>
+                                        <div className={vibeStyles.editorCol}>
+                                            {codeTab === 'living' && editorNode}
+                                        </div>
+                                        <div className={vibeStyles.visualizerCol}>
+                                            {viewMode === 'simple' && codeTab === 'living' && (
+                                                <LivingCodePane
+                                                    selectedTrack={selectedTrack}
+                                                    onSelectStem={track => setSelectedTrack(track)}
+                                                    playing={playing}
+                                                    analyser={analyser}
+                                                    bpm={tempo}
+                                                    musicalKey={activeMusicalKey}
+                                                    activePatternCount={activePatternCount}
+                                                    reducedMotion={Boolean(reducedMotion)}
+                                                />
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className={vibeStyles.surfacePane} hidden={codeTab !== 'source'}>
+                                        {codeTab === 'source' && editorNode}
+                                    </div>
+
+                                    <div className={vibeStyles.surfacePane} hidden={codeTab !== 'rack'}>
+                                        <StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/>
+                                    </div>
+
+                                    <div className={vibeStyles.surfacePane} hidden={codeTab !== 'spectrum'}>
+                                        {viewMode === 'simple' && codeTab === 'spectrum' && <SpectrumAnalyzer analyser={analyser}/>}
+                                    </div>
+                                </div>
+
+                                {!mobile && mixerVisible && (
+                                    <LiveSoundLaboratory
+                                        analyser={analyser}
+                                        playing={playing}
+                                        tracks={state?.tracks}
+                                        selectedTrack={selectedTrack}
+                                        onSelectTrack={setSelectedTrack}
+                                        onVolumeChange={editLiveGain}
+                                        onMute={muteLiveTrack}
+                                        onSolo={soloLiveTrack}
+                                        onTrackFx={editLiveFx}
+                                        reducedMotion={Boolean(reducedMotion)}
+                                    />
+                                )}
+                            </div>;
+                        })()}
                     </div>
                     <div hidden={viewMode !== 'garden'} className="wb-pane wb-instrument"><SynplantGarden key={draftKey} projectId={draftKey} onArrangePattern={arrangeGardenPattern} state={state} onApplyPattern={setTrackPattern}
                         patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
@@ -1404,7 +1569,7 @@ export default function SonicInterface() {
                         preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
                         textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
                 </div>
-                {!mobile && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
+                {!mobile && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
                 {!assistantVisible && speechError && <p role="alert" className="wb-error">{speechError}</p>}
                 {!assistantVisible && promptBar()}
             </main>

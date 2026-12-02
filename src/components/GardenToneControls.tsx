@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, type PointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import styles from './GardenToneControls.module.css';
@@ -33,38 +33,112 @@ const startAngle = -125;
 const travel = 250;
 function point(progress: number) {
     const angle = (startAngle + progress * travel) * Math.PI / 180;
-    return { x: 58 + Math.sin(angle) * 23, y: 31 - Math.cos(angle) * 23 };
+    return { x: 32 + Math.sin(angle) * 27, y: 32 - Math.cos(angle) * 27 };
 }
 
 function arc(progress: number) {
     const start = point(0), end = point(progress);
-    return `M${start.x} ${start.y} A23 23 0 ${progress * travel > 180 ? 1 : 0} 1 ${end.x} ${end.y}`;
+    return `M${start.x} ${start.y} A27 27 0 ${progress * travel > 180 ? 1 : 0} 1 ${end.x} ${end.y}`;
 }
 
-function ToneControl({ definition, stored, onChange, onAudition }: {
+interface ToneDrag {
+    pointer: number;
+    x: number;
+    y: number;
+    value: number;
+    rotary: boolean;
+    moved: boolean;
+    previewing: boolean;
+    timer: ReturnType<typeof setTimeout>;
+}
+
+function ToneControl({ definition, stored, onChange, onPrepare, onAudition, onTap }: {
     definition: ControlDefinition;
     stored?: number;
     onChange: (key: Control, value?: number) => void;
+    onPrepare: () => void;
     onAudition: (active: boolean) => void;
+    onTap: () => void;
 }) {
     const { key, label, position, min, max, step, neutral, display } = definition;
     const id = useId();
-    const input = useRef<HTMLInputElement>(null);
-    const drag = useRef<{ pointer: number; x: number; y: number; value: number } | null>(null);
+    const dial = useRef<HTMLDivElement>(null);
+    const keys = useRef(new Set<string>());
+    const drag = useRef<ToneDrag | null>(null);
+    useEffect(() => {
+        const heldKeys = keys.current;
+        return () => {
+            const held = drag.current;
+            clearTimeout(held?.timer);
+            if (held?.previewing || heldKeys.size) onAudition(false);
+            drag.current = null;
+            heldKeys.clear();
+        };
+    }, [onAudition]);
     const value = stored ?? neutral;
     const progress = (value - min) / (max - min);
-    const marker = point(progress);
-    function move(event: PointerEvent<HTMLDivElement>) {
+    const indicatorAngle = startAngle + progress * travel;
+    const displayValue = stored === undefined && key === 'releaseSeconds' ? 'Patch' : display(value);
+
+    function startPreview(held: ToneDrag) {
+        if (held.previewing) return;
+        clearTimeout(held.timer);
+        held.previewing = true;
+        onAudition(true);
+    }
+
+    function begin(event: PointerEvent<HTMLInputElement>) {
+        if (!event.isPrimary || event.button !== 0 || drag.current) return;
+        const rotary = Boolean(dial.current?.getClientRects().length);
+        if (rotary) {
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+            event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        drag.current = {
+            pointer: event.pointerId, x: event.clientX, y: event.clientY,
+            value, rotary, moved: false, previewing: false,
+            timer: setTimeout(() => {
+                if (drag.current) startPreview(drag.current);
+            }, 200),
+        };
+        onPrepare();
+    }
+
+    function move(event: PointerEvent<HTMLInputElement>) {
         const held = drag.current;
         if (!held || event.pointerId !== held.pointer) return;
-        const delta = ((event.clientX - held.x) + (held.y - event.clientY)) / (event.shiftKey ? 480 : 128);
-        const next = Math.max(min, Math.min(max, held.value + delta * (max - min)));
-        onChange(key, Number((Math.round(next / step) * step).toFixed(2)));
+        const dx = event.clientX - held.x;
+        const dy = held.y - event.clientY;
+        if (!held.moved && Math.hypot(dx, dy) < 3) return;
+        held.moved = true;
+        if (held.rotary) {
+            const travel = event.shiftKey ? 600 : 165;
+            held.value = Math.max(min, Math.min(max, held.value + (dx + dy) / travel * (max - min)));
+            held.x = event.clientX;
+            held.y = event.clientY;
+            onChange(key, Number((min + Math.round((held.value - min) / step) * step).toFixed(2)));
+        }
+        startPreview(held);
     }
-    function finish(event: PointerEvent<HTMLDivElement>) {
-        if (drag.current?.pointer !== event.pointerId) return;
+
+    function finish(event: PointerEvent<HTMLInputElement>) {
+        const held = drag.current;
+        if (!held || held.pointer !== event.pointerId) return;
+        clearTimeout(held.timer);
         drag.current = null;
-        onAudition(false);
+        if (event.type === 'pointerup' && !held.previewing) onTap();
+        else if (held.previewing && !keys.current.size) onAudition(false);
+    }
+
+    function cancel(input: HTMLInputElement) {
+        const held = drag.current;
+        const previewing = held?.previewing || keys.current.size > 0;
+        clearTimeout(held?.timer);
+        drag.current = null;
+        keys.current.clear();
+        if (held && input.hasPointerCapture(held.pointer)) input.releasePointerCapture(held.pointer);
+        if (previewing) onAudition(false);
     }
     return (
         <div className={styles.control} data-tone-position={position} data-tone-control={key}>
@@ -74,43 +148,44 @@ function ToneControl({ definition, stored, onChange, onAudition }: {
                     <RotateCcw size={12} aria-hidden="true" />
                 </button>}
             </div>
-            <div className={styles.dial} data-tone-dial="" onPointerDown={event => {
-                if (event.button !== 0 || drag.current) return;
-                event.preventDefault();
-                event.currentTarget.setPointerCapture(event.pointerId);
-                drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, value };
-                input.current?.focus({ preventScroll: true });
-                onAudition(true);
-            }} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-                onDoubleClick={() => onChange(key)} aria-hidden="true">
-                <svg viewBox="0 0 116 59">
+            <div ref={dial} className={styles.dial} data-tone-dial="">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                    <defs>
+                        <radialGradient id={id + '-brass'} cx="31%" cy="24%" r="82%">
+                            <stop stopColor="#f9df95"/>
+                            <stop offset=".52" stopColor="#b99044"/>
+                            <stop offset="1" stopColor="#62401c"/>
+                        </radialGradient>
+                    </defs>
                     <path className={styles.travel} d={arc(1)}/>
                     {progress > 0 && <path className={styles.amount} d={arc(progress)}/>}
-                    <circle className={styles.face} cx="58" cy="31" r="16"/>
-                    <circle className={styles.mark} cx={marker.x} cy={marker.y} r="3.4"/>
+                    <circle className={styles.skirt} cx="32" cy="33" r="22"/>
+                    <circle className={styles.face} cx="32" cy="32" r="19" fill={`url(#${id}-brass)`}/>
+                    <path className={styles.mark} d="M32 16v8" transform={`rotate(${indicatorAngle} 32 32)`}/>
                 </svg>
+                <input id={id} className={styles.range} type="range" min={min} max={max} step={step}
+                    value={value} aria-valuetext={displayValue === 'Patch' ? 'Patch default' : displayValue}
+                    onChange={event => onChange(key, event.currentTarget.valueAsNumber)}
+                    onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
+                    onPointerCancel={finish} onLostPointerCapture={finish}
+                    onDoubleClick={() => { if (dial.current?.getClientRects().length) onChange(key); }}
+                    onBlur={event => cancel(event.currentTarget)}
+                    onKeyDown={event => {
+                        if (event.key === 'Escape') cancel(event.currentTarget);
+                        if (sliderKeys.has(event.key)) {
+                            if (!keys.current.size && !drag.current) onAudition(true);
+                            keys.current.add(event.key);
+                        }
+                        if (event.key === 'Backspace' || event.key === 'Delete') {
+                            event.preventDefault();
+                            onChange(key);
+                        }
+                    }}
+                    onKeyUp={event => {
+                        if (keys.current.delete(event.key) && !keys.current.size && !drag.current) onAudition(false);
+                    }}/>
             </div>
-            <input ref={input} id={id} className={styles.range} type="range" min={min} max={max} step={step}
-                value={value} aria-valuetext={stored === undefined && key === 'releaseSeconds' ? 'Patch default' : display(value)}
-                onChange={event => onChange(key, event.currentTarget.valueAsNumber)}
-                onPointerDown={event => {
-                    if (!event.isPrimary || event.button !== 0) return;
-                    event.currentTarget.setPointerCapture(event.pointerId);
-                    onAudition(true);
-                }}
-                onPointerUp={() => onAudition(false)}
-                onPointerCancel={() => onAudition(false)}
-                onLostPointerCapture={() => onAudition(false)}
-                onBlur={() => { drag.current = null; onAudition(false); }}
-                onKeyDown={event => {
-                    if (event.key === 'Escape') drag.current = null;
-                    if (sliderKeys.has(event.key)) onAudition(true);
-                    if (event.key === 'Backspace' || event.key === 'Delete') {
-                        event.preventDefault();
-                        onChange(key);
-                    }
-                }} onKeyUp={event => { if (sliderKeys.has(event.key)) onAudition(false); }}/>
-            <output htmlFor={id} className={styles.value}>{stored === undefined && key === 'releaseSeconds' ? 'Patch' : display(value)}</output>
+            <output htmlFor={id} className={styles.value}>{displayValue}</output>
         </div>
     );
 }
@@ -127,16 +202,18 @@ export function toneValue01(key: Control, stored: number | undefined): number {
     return Math.max(0, Math.min(1, (value - definition.min) / (definition.max - definition.min)));
 }
 
-export function GardenToneControls({ value, onChange, onAudition, visual = 'svg' }: {
+export function GardenToneControls({ value, onChange, onPrepare, onAudition, onTap, visual = 'svg' }: {
     value: GardenPatchControls;
     onChange: (key: Control, value?: number) => void;
+    onPrepare: () => void;
     onAudition: (active: boolean) => void;
+    onTap: () => void;
     /** 'r3f' hides the 2D dial art (the 3D knob renders behind it); hit area, input and labels stay. */
     visual?: 'svg' | 'r3f';
 }) {
     return <div className={visual === 'r3f' ? `${styles.controls} ${styles.controls3d}` : styles.controls} data-visual={visual}
         role="group" aria-label="Patch sound controls">
         {controls.map(definition => <ToneControl key={definition.key} definition={definition}
-            stored={value[definition.key]} onChange={onChange} onAudition={onAudition}/>)}
+            stored={value[definition.key]} onChange={onChange} onPrepare={onPrepare} onAudition={onAudition} onTap={onTap}/>)}
     </div>;
 }

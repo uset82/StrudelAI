@@ -874,7 +874,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         holdAtBranch(branch, last !== null && status.listening);
     }, [holdAtBranch]);
 
-    const handleWheelAudition = useCallback((active: boolean) => {
+    const handleWheelAudition = useCallback((active: boolean, allowUnlock = false) => {
         const engine = engineRef.current;
         if (!active) {
             if (wheelPhraseRef.current) engine?.stopAll(false);
@@ -883,23 +883,35 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             wheelHoldRef.current = false;
             return;
         }
-        if (!engine || engine.getStatus().audioState !== 'running' || dragRef.current || wheelHoldRef.current || engine.getStatus().phrasePlaying) return;
+        if (dragRef.current || wheelHoldRef.current || engine?.getStatus().phrasePlaying) return;
+        const preview = allowUnlock ? getEngine() : engine;
+        if (!preview || (!allowUnlock && preview.getStatus().audioState !== 'running')) return;
         const branch = liveSnapshotRef.current.selectedBranch;
-        const transfer = hoverRef.current !== null && engine.getStatus().listening;
+        const transfer = hoverRef.current !== null && preview.getStatus().listening;
         hoverRef.current = null;
         wheelHoldRef.current = true;
-        const dryPhrase = dryPhraseRef.current;
+        const dryPhrase = allowUnlock ? null : dryPhraseRef.current;
         if (dryPhrase) {
             const snap = liveSnapshotRef.current;
             const radius = snap.slotRadii.Original[branch];
             const genome = evolveBranchGenome(snap.slotSeeds.Original, branch, radius);
             wheelPhraseRef.current = true;
-            engine.setPatchControls(genome.controls ?? {}, branch, radius);
-            void engine.startPhraseLoop(dryPhrase, 'original', genome);
+            preview.setPatchControls(genome.controls ?? {}, branch, radius);
+            void preview.startPhraseLoop(dryPhrase, 'original', genome);
             return;
         }
         holdAtBranch(branch, transfer);
-    }, [holdAtBranch]);
+    }, [getEngine, holdAtBranch]);
+
+    const handleToneAudition = useCallback((active: boolean) => handleWheelAudition(active, true), [handleWheelAudition]);
+    const handleTonePrepare = useCallback(() => {
+        const engine = getEngine();
+        if (engine.getStatus().audioState !== 'running') void engine.unlock();
+    }, [getEngine]);
+    const handleToneTap = useCallback(() => {
+        if (dragRef.current || engineRef.current?.getStatus().phrasePlaying) return;
+        playRingNote(liveSnapshotRef.current.selectedBranch);
+    }, [playRingNote]);
 
     const changePatchControl = useCallback((key: keyof GardenPatchControls, value?: number) => {
         const snap = liveSnapshotRef.current;
@@ -1734,7 +1746,8 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                             onFineChange={(next) => { fineToggleRef.current = next; setFine(next); }}
                                             onSeed={() => switchPage('dna')}
                                         />
-                                        <GardenToneControls value={activeSlotSeed.controls ?? {}} onChange={changePatchControl} onAudition={handleWheelAudition} visual={instrumentVisual}/>
+                                        <GardenToneControls value={activeSlotSeed.controls ?? {}} onChange={changePatchControl}
+                                            onPrepare={handleTonePrepare} onAudition={handleToneAudition} onTap={handleToneTap} visual={instrumentVisual}/>
                                     </div>
                                 </div>
 

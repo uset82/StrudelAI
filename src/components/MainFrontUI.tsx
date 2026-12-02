@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, ChevronDown, ChevronRight, FileMusic, Folder, FolderOpen, ListMusic, MoreHorizontal, SlidersHorizontal, Waves, X, Mic, Drum, Guitar, Keyboard, Music2 } from 'lucide-react';
+import { AudioLines, ChevronDown, ChevronRight, FileMusic, Folder, FolderOpen, ListMusic, MoreHorizontal, Plus, SlidersHorizontal, Waves, X, Mic, Drum, Guitar, Keyboard, Music2, type LucideIcon } from 'lucide-react';
 import type { ArrangementState, InstrumentType } from '@/types/sonic';
 import type { ProjectBrowserAction, ProjectBrowserExtensionProps } from './studioChromeTypes';
 import styles from './MainFrontUI.module.css';
+import '@/styles/optical-key.css';
 
 const templates = [
     { name: 'Berlin Industrial Techno', bpm: 136, prompt: 'Dark Berlin techno with a 909 kick, rolling bass and filtered stabs at 136 BPM' },
@@ -35,98 +36,149 @@ function ChannelMeter({ laneId, readChannelLevel }: { laneId: string; readChanne
     const meter = useRef<HTMLSpanElement | null>(null);
     useEffect(() => {
         if (!readChannelLevel) return;
+        const strip = meter.current;
+        const segments = bars.current.slice();
         let frame = 0;
-        let alive = true;
         const tick = () => {
-            if (!alive) return;
             const level = readChannelLevel(laneId);
-            if (meter.current) {
-                meter.current.dataset.available = level ? 'true' : 'false';
-                meter.current.title = level
+            if (strip) {
+                strip.dataset.available = level ? 'true' : 'false';
+                strip.title = level
                     ? 'Live post-effects level'
                     : 'Level unavailable: this lane has no audio orbit in the current mode';
             }
-            const lit = level ? Math.round(Math.min(1, level.rms * 3.4) * bars.current.length) : 0;
-            bars.current.forEach((bar, index) => {
+            const lit = level ? Math.round(Math.min(1, level.rms * 3.4) * segments.length) : 0;
+            segments.forEach((bar, index) => {
                 if (!bar) return;
-                bar.style.transform = `scaleY(${index < lit ? 1 : 0.25})`;
-                bar.style.opacity = index < lit ? '1' : '0.25';
+                bar.style.opacity = index < lit ? '1' : '0';
             });
             frame = requestAnimationFrame(tick);
         };
         frame = requestAnimationFrame(tick);
-        return () => { alive = false; cancelAnimationFrame(frame); };
+        return () => {
+            cancelAnimationFrame(frame);
+            if (strip) {
+                delete strip.dataset.available;
+                strip.title = 'No active channel level';
+            }
+            for (const bar of segments) bar?.style.removeProperty('opacity');
+        };
     }, [laneId, readChannelLevel]);
 
     return <span ref={meter} className={styles.meter} aria-hidden="true" title="No active channel level">
-        {Array.from({ length: 5 }, (_, index) =>
-            <i key={index} ref={node => { bars.current[index] = node; }} className={styles.meterBar}/>)}
+        {Array.from({ length: 6 }, (_, index) => <span key={index} className={styles.meterSlot}>
+            <i ref={node => { bars.current[index] = node; }} className={styles.meterBar}/>
+        </span>)}
     </span>;
 }
 
-function MenuItem({ action }: { action: ProjectBrowserAction }) {
-    return <button type="button" role="menuitem" onClick={() => action.onSelect()} disabled={action.disabled}>
-        {action.label}
-    </button>;
-}
-
-function ActionMenu({ label, actions }: { label: string; actions: ProjectBrowserAction[] }) {
+function ActionMenu({ label, actions, icon: Icon = MoreHorizontal }: {
+    label: string;
+    actions: ProjectBrowserAction[];
+    icon?: LucideIcon;
+}) {
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLSpanElement>(null);
+    const trigger = useRef<HTMLButtonElement>(null);
     useEffect(() => {
         if (!open) return;
-        const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && ref.current?.contains(document.activeElement)) {
+                event.preventDefault();
+                event.stopPropagation();
+                setOpen(false);
+                trigger.current?.focus();
+            }
+        };
         const onDown = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
         document.addEventListener('keydown', onKey);
         document.addEventListener('pointerdown', onDown, true);
         return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown, true); };
     }, [open]);
     return <span ref={ref} className={styles.menuWrap}>
-        <button type="button" className="wb-row-menu" aria-label={label} aria-expanded={open} aria-haspopup="menu"
+        <button ref={trigger} type="button" className="wb-row-menu optical-key optical-key--square" aria-label={label} aria-expanded={open} aria-haspopup="menu"
             onClick={() => setOpen(current => !current)}>
-            <MoreHorizontal aria-hidden="true"/>
+            <Icon aria-hidden="true"/>
         </button>
         {open && <span className={styles.menu} role="menu">
-            {actions.map(action => <MenuItem key={action.label} action={action}/>)}
+            {actions.map(action => <button key={action.label} type="button" role="menuitem" disabled={action.disabled} onClick={() => {
+                setOpen(false);
+                trigger.current?.focus();
+                action.onSelect();
+            }}>{action.label}</button>)}
         </span>}
     </span>;
 }
 
 export function ProjectBrowser({
     arrangement, projectName, onTrack, onChoose, onClose,
-    projectActions = [], readChannelLevel, channelActions,
+    projectActions = [], readChannelLevel, channelActions, addChannelActions = [],
+    selectedTrack, tracks, onMuteTrack, onSoloTrack,
 }: {
     arrangement: ArrangementState; projectName: string; onTrack: (role: InstrumentType) => void;
     onChoose: LibraryAction; onClose: () => void;
+    addChannelActions?: ProjectBrowserAction[];
 } & ProjectBrowserExtensionProps) {
     const [openGroups, setOpenGroups] = useState({ tracks: true, templates: true, styles: false });
-    const group = (id: keyof typeof openGroups, name: string, count: number, children: React.ReactNode) => <div className="wb-browser-group">
-        <button className="wb-folder" aria-expanded={openGroups[id]} onClick={() => setOpenGroups(prev => ({ ...prev, [id]: !prev[id] }))}>
-            {openGroups[id] ? <ChevronDown/> : <ChevronRight/>}<span>{name}</span><small className="sr-only">{count}</small>
-        </button>
-        {openGroups[id] && <div className="wb-browser-items">{children}</div>}
-    </div>;
+    const group = (id: keyof typeof openGroups, name: string, count: number, children: React.ReactNode) => {
+        const addChannels = id === 'tracks' && addChannelActions.length > 0;
+        return <div className="wb-browser-group" data-browser-group={id}>
+            <div className={styles.groupHeading}>
+                <button type="button" className="wb-folder" aria-expanded={openGroups[id]} onClick={() => setOpenGroups(prev => ({ ...prev, [id]: !prev[id] }))}>
+                    <span>{name}</span><small className="sr-only">{count}</small>
+                    {!openGroups[id] ? <ChevronRight aria-hidden="true"/> : !addChannels && <ChevronDown aria-hidden="true"/>}
+                </button>
+                {addChannels && <ActionMenu label="Add channel" icon={Plus} actions={addChannelActions}/>}
+            </div>
+            {openGroups[id] && <div className="wb-browser-items">{children}</div>}
+        </div>;
+    };
     const lanes = arrangement.groups.flatMap(group => group.lanes);
     const channelIcons = { drums: Drum, bass: Guitar, voice: Mic, melody: Guitar, fx: AudioLines, audio: Waves, synth: Keyboard };
     const channelMenu = (laneId: string) => channelActions?.(laneId) ?? [];
+    const resolveRole = (laneType: string): InstrumentType => (
+        laneType === 'drums' || laneType === 'bass' || laneType === 'melody' || laneType === 'voice' || laneType === 'fx'
+            ? laneType
+            : 'melody'
+    );
     return <>
-        <div className="wb-dock-title"><span><ListMusic/>Browser</span><button aria-label="Close browser" onClick={onClose}><X/></button></div>
-        <div className="wb-browser-scroll">
+        <div className={`wb-dock-title ${styles.browserTitle}`}>
+            <span><ListMusic aria-hidden="true"/>Browser</span>
+            <button type="button" className="optical-key optical-key--square" aria-label="Close browser" onClick={onClose}>
+                <X aria-hidden="true"/>
+            </button>
+        </div>
+        <div className={`wb-browser-scroll ${styles.browserScroll}`}>
             <h3>Project</h3>
             <div className="wb-project-file">
-                <Folder/><strong>{projectName}</strong>
-                {projectActions.length > 0 && <ActionMenu label="Project actions" actions={projectActions}/>}
+                <Folder aria-hidden="true"/><strong title={projectName}>{projectName}</strong>
+                {projectActions.length > 0 && <ActionMenu label="Project actions" icon={ChevronDown} actions={projectActions}/>}
             </div>
-            {group('tracks', 'Channels', lanes.length, lanes.map(lane => { const Icon = channelIcons[lane.type] ?? Music2; return <div key={lane.id} className={styles.channelRow}>
-                <button className={'wb-channel-open wb-role-' + lane.type} onClick={() => onTrack(lane.type === 'audio' || lane.type === 'synth' ? 'melody' : lane.type)}>
-                    <Icon aria-hidden="true"/>
-                    <span className={styles.channelName}>{lane.name}</span>
-                    <ChannelMeter laneId={lane.id} readChannelLevel={readChannelLevel}/>
-                </button>
-                {channelMenu(lane.id).length > 0 && <ActionMenu label={`${lane.name} actions`} actions={channelMenu(lane.id)}/>}
-            </div>;}))}
-            {group('templates', 'Library', templates.length, templates.map(row => <button key={row.name} onClick={() => onChoose(row.prompt)}><Folder/><span>{row.name}</span></button>))}
-            {group('styles', 'Quick styles', quickStyles.length, quickStyles.map(([name, prompt]) => <button key={name} onClick={() => onChoose(prompt)}><AudioLines/><span>{name}</span></button>))}
+            {group('tracks', 'Channels', lanes.length, lanes.map(lane => {
+                const Icon = channelIcons[lane.type] ?? Music2;
+                const role = resolveRole(lane.type);
+                const isSelected = selectedTrack === lane.type;
+                const trackState = tracks?.[role];
+                const actions = [...channelMenu(lane.id)];
+                if (lane.type === role && onMuteTrack) actions.push({
+                    label: `${trackState?.muted ? 'Unmute' : 'Mute'} ${lane.name}`,
+                    onSelect: () => onMuteTrack(role),
+                });
+                if (lane.type === role && onSoloTrack) actions.push({
+                    label: `${trackState?.solo ? 'Unsolo' : 'Solo'} ${lane.name}`,
+                    onSelect: () => onSoloTrack(role),
+                });
+                return <div key={lane.id} className={styles.channelRow} data-selected={isSelected ? 'true' : undefined}>
+                    <button type="button" className={'wb-channel-open wb-role-' + lane.type} aria-pressed={isSelected || undefined} onClick={() => onTrack(role)}>
+                        <Icon aria-hidden="true"/>
+                        <span className={styles.channelName} title={lane.name}>{lane.name}</span>
+                        <ChannelMeter laneId={lane.id} readChannelLevel={readChannelLevel}/>
+                    </button>
+                    {actions.length > 0 && <ActionMenu label={`${lane.name} actions`} actions={actions}/>}
+                </div>;
+            }))}
+            {group('templates', 'Library', templates.length, templates.map(row => <button key={row.name} type="button" onClick={() => onChoose(row.prompt)}><Folder aria-hidden="true"/><span>{row.name}</span></button>))}
+            {group('styles', 'Quick styles', quickStyles.length, quickStyles.map(([name, prompt]) => <button key={name} type="button" onClick={() => onChoose(prompt)}><AudioLines aria-hidden="true"/><span>{name}</span></button>))}
         </div>
     </>;
 }

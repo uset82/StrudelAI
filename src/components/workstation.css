@@ -30,7 +30,7 @@
 .wb-project-caption { display:flex; gap:9px; align-items:center; padding:0 18px; border-inline:1px solid #657076; min-width:145px; }
 .wb-project-caption>svg { width:16px; color:#c3cece; }
 .wb-project-caption div { display:grid; }
-.wb-transport small,.wb-browser-scroll h3,.wb-dock-title,.wb-status { font-size:11px; font-weight:590; letter-spacing:.045em; }
+.wb-transport small,.wb-dock-title,.wb-status { font-size:11px; font-weight:590; letter-spacing:.045em; }
 .wb-transport small { color:var(--studio-muted); }
 .wb-project-caption strong { font-size:13px; font-weight:600; }
 .wb-transport-controls,.wb-dock-switches,.wb-segments { display:flex; gap:2px; }
@@ -62,19 +62,12 @@
 .wb-work,.wb-editor-panels,.wb-pane { display:flex; flex-direction:column; flex:1; overflow:hidden; }
 .wb-browser,.wb-assistant,.wb-drawer { display:flex; flex-direction:column; background:#364249; min-height:0; }
 .wb-browser { width:208px; flex:none; border-right:2px solid #212c32; }
-.wb-browser-scroll { overflow:auto; padding:2px 0 18px; }
 .wb-dock-title,.wb-editor-title { min-height:38px; padding:6px 10px; justify-content:space-between; background:#49555c; border-bottom:1px solid #29353b; }
 .wb-dock-title>span,.wb-editor-title h1,.wb-hub h1,.wb-hub h2 { display:flex; align-items:center; gap:8px; }
 .wb-dock-title { text-transform:uppercase; }
 .wb-dock-title button,.wb-prompt>button:not(.wb-generate) { display:grid; place-items:center; min-width:28px; min-height:28px; color:#d3dcda; border-radius:3px; }
 .wb-dock-title button:hover,.wb-prompt>button:hover { background:#526067; }
-.wb-browser-scroll h3 { margin:18px 12px 6px; color:#c0cbcb; text-transform:uppercase; }
-.wb-project-file,.wb-folder,.wb-browser-items button { display:flex; align-items:center; width:100%; text-align:left; gap:8px; min-height:32px; }
-.wb-project-file { padding:0 14px; color:#f3dfb8; }.wb-project-file svg,.wb-browser-items svg,.wb-folder svg { flex:none; width:14px; height:14px; }
-.wb-folder { padding:0 12px 0 6px; color:#e3e8e6; }.wb-folder svg:nth-child(2) { color:#c5ad88; }.wb-folder small { margin-left:auto; color:#cad1d1; }
-.wb-browser-items button { padding:4px 8px 4px 34px; font-size:12px; color:#d5dddb; }
-.wb-browser-items { position:relative; }.wb-browser-items:before { content:""; position:absolute; left:21px; top:0; bottom:8px; border-left:1px solid #526068; }
-.wb-browser button:hover,.wb-library-table button:hover,.wb-style-list button:hover { background:#45535b; }
+.wb-library-table button:hover,.wb-style-list button:hover { background:#45535b; }
 .wb-role { display:block; width:7px; height:13px; border-radius:2px; background:var(--studio-edge); }
 .wb-role-drums { background:var(--track-drums); }.wb-role-bass { background:var(--track-bass); }.wb-role-melody { background:var(--track-melody); }.wb-role-voice { background:var(--track-voice); }.wb-role-fx { background:var(--track-fx); }
 .wb-scroll,.wb-instrument,.wb-code-surface { overflow:auto; }.wb-instrument>.instrument { min-height:0; height:100%; overflow:auto; }

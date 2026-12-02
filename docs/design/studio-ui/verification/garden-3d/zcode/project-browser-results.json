@@ -1,0 +1,727 @@
+{
+  "1280": {
+    "width": 218,
+    "title": {
+      "text": "Studio starter",
+      "width": 114,
+      "scrollWidth": 114,
+      "clientWidth": 114,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "1440": {
+    "width": 218.875,
+    "title": {
+      "text": "Studio starter",
+      "width": 114.875,
+      "scrollWidth": 115,
+      "clientWidth": 115,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 52.875,
+        "scrollWidth": 53,
+        "clientWidth": 53,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 52.875,
+        "scrollWidth": 53,
+        "clientWidth": 53,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 52.875,
+        "scrollWidth": 53,
+        "clientWidth": 53,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 52.875,
+        "scrollWidth": 53,
+        "clientWidth": 53,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 52.875,
+        "scrollWidth": 53,
+        "clientWidth": 53,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 150.875,
+        "scrollWidth": 151,
+        "clientWidth": 151,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 150.875,
+        "scrollWidth": 151,
+        "clientWidth": 151,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 150.875,
+        "scrollWidth": 151,
+        "clientWidth": 151,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 150.875,
+        "scrollWidth": 151,
+        "clientWidth": 151,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "1672": {
+    "width": 254.140625,
+    "title": {
+      "text": "Studio starter",
+      "width": 150.140625,
+      "scrollWidth": 150,
+      "clientWidth": 150,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 88.140625,
+        "scrollWidth": 88,
+        "clientWidth": 88,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 88.140625,
+        "scrollWidth": 88,
+        "clientWidth": 88,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 88.140625,
+        "scrollWidth": 88,
+        "clientWidth": 88,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 88.140625,
+        "scrollWidth": 88,
+        "clientWidth": 88,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 88.140625,
+        "scrollWidth": 88,
+        "clientWidth": 88,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 186.140625,
+        "scrollWidth": 186,
+        "clientWidth": 186,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 186.140625,
+        "scrollWidth": 186,
+        "clientWidth": 186,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 186.140625,
+        "scrollWidth": 186,
+        "clientWidth": 186,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 186.140625,
+        "scrollWidth": 186,
+        "clientWidth": 186,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "1920": {
+    "width": 275,
+    "title": {
+      "text": "Studio starter",
+      "width": 171,
+      "scrollWidth": 171,
+      "clientWidth": 171,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 109,
+        "scrollWidth": 109,
+        "clientWidth": 109,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 109,
+        "scrollWidth": 109,
+        "clientWidth": 109,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 109,
+        "scrollWidth": 109,
+        "clientWidth": 109,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 109,
+        "scrollWidth": 109,
+        "clientWidth": 109,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 109,
+        "scrollWidth": 109,
+        "clientWidth": 109,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 207,
+        "scrollWidth": 207,
+        "clientWidth": 207,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 207,
+        "scrollWidth": 207,
+        "clientWidth": 207,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 207,
+        "scrollWidth": 207,
+        "clientWidth": 207,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 207,
+        "scrollWidth": 207,
+        "clientWidth": 207,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "compact": {
+    "width": 218,
+    "title": {
+      "text": "Studio starter",
+      "width": 114,
+      "scrollWidth": 114,
+      "clientWidth": 114,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "desktopMenus": {
+    "project": {
+      "left": 24,
+      "right": 206,
+      "innerWidth": 1170,
+      "clickable": true
+    },
+    "bass": {
+      "left": 30,
+      "right": 212,
+      "innerWidth": 1170,
+      "clickable": true
+    },
+    "addChannel": {
+      "left": 33,
+      "right": 215,
+      "innerWidth": 1170,
+      "clickable": true
+    }
+  },
+  "code": {
+    "width": 218,
+    "title": {
+      "text": "Studio starter",
+      "width": 114,
+      "scrollWidth": 114,
+      "clientWidth": 114,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 52,
+        "scrollWidth": 52,
+        "clientWidth": 52,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 150,
+        "scrollWidth": 150,
+        "clientWidth": 150,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "url(\"http://127.0.0.1:3163/garden/foliage-left.webp\")"
+  },
+  "mobile": {
+    "width": 240,
+    "title": {
+      "text": "Studio starter",
+      "width": 120,
+      "scrollWidth": 120,
+      "clientWidth": 120,
+      "outside": false,
+      "clipped": false,
+      "lines": 1
+    },
+    "channels": [
+      {
+        "text": "Vocals",
+        "width": 58,
+        "scrollWidth": 58,
+        "clientWidth": 58,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Drums",
+        "width": 58,
+        "scrollWidth": 58,
+        "clientWidth": 58,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Bass",
+        "width": 58,
+        "scrollWidth": 58,
+        "clientWidth": 58,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Guitar",
+        "width": 58,
+        "scrollWidth": 58,
+        "clientWidth": 58,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Reverb",
+        "width": 58,
+        "scrollWidth": 58,
+        "clientWidth": 58,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "library": [
+      {
+        "text": "Berlin Industrial Techno",
+        "width": 172,
+        "scrollWidth": 172,
+        "clientWidth": 172,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Midnight Rhodes Chill",
+        "width": 172,
+        "scrollWidth": 172,
+        "clientWidth": 172,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Analog Outrun 1984",
+        "width": 172,
+        "scrollWidth": 172,
+        "clientWidth": 172,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      },
+      {
+        "text": "Deep Space Drone",
+        "width": 172,
+        "scrollWidth": 172,
+        "clientWidth": 172,
+        "outside": false,
+        "clipped": false,
+        "lines": 1
+      }
+    ],
+    "rail": "none",
+    "foliage": "none"
+  },
+  "mobileMenu": {
+    "left": 36,
+    "right": 220,
+    "innerWidth": 390,
+    "clickable": true
+  },
+  "menuEscapeLeavesDrawerOpen": true,
+  "addChannel": {
+    "added": 1,
+    "rows": 6
+  },
+  "consoleErrors": []
+}

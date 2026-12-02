@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertCold, evidenceRoot, launchGardenBrowser, pcmStats, saveWav } from './garden3d-browser.mjs';
+import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser, pcmStats, saveWav } from './garden3d-browser.mjs';
 
 const args = process.argv.slice(2);
 const sourceCssDiagnostic = args.includes('--diagnostic-source-css');
+const toneOnly = args.includes('--tone-only');
 const origin = args.find(arg => !arg.startsWith('--'));
-const output = join(evidenceRoot, sourceCssDiagnostic ? 'source-css-diagnostic' : 'browser');
+const output = join(evidenceRoot, sourceCssDiagnostic ? 'source-css-diagnostic' : toneOnly ? 'tone-controls' : 'browser');
 await mkdir(output, { recursive: true });
 const report = { sourceCssDiagnostic, checks: [], pending: [] };
 const viewport = { width: 1440, height: 900 };
@@ -90,6 +91,202 @@ function estimateBassMidi({ sampleRate, chunks }) {
     return bestMidi;
 }
 
+const annotatedViewport = { width: 1170, height: 960 };
+const toneControls = [
+    ['tuningCents', 'Tuning', 0],
+    ['atonality', 'Atonality', 0],
+    ['effect', 'Effect', 0],
+    ['releaseSeconds', 'Release', .05],
+    ['volumeDb', 'Volume', 0],
+];
+
+async function measureToneLayout() {
+    return page.evaluate(() => {
+        const bounds = element => element.getBoundingClientRect();
+        const ring = bounds(document.querySelector('#garden-radial-control'));
+        const grow = bounds(document.querySelector('.garden-grow'));
+        const knobs = [...document.querySelectorAll('[data-tone-control]')].map(control => {
+            const input = control.querySelector('input[type="range"]');
+            const dial = control.querySelector('[data-tone-dial]');
+            const face = bounds(dial);
+            const target = bounds(input);
+            const label = bounds(control.querySelector('label'));
+            const resetButton = control.querySelector('button');
+            const reset = resetButton?.getBoundingClientRect();
+            const resetIcon = resetButton?.querySelector('svg')?.getBoundingClientRect();
+            const cx = face.left + face.width / 2;
+            const cy = face.top + face.height / 2;
+            const hit = (x, y) => document.elementFromPoint(x, y) === input;
+            const radial = window.__garden3dLayout?.knobs[control.dataset.toneControl];
+            const ringX = ring.left + ring.width / 2;
+            const ringY = ring.top + ring.height / 2;
+            return {
+                key: control.dataset.toneControl,
+                labelVisible: label.top >= grow.top - .5 && label.bottom <= grow.bottom + .5
+                    && !(resetIcon && label.left < resetIcon.right && label.right > resetIcon.left
+                        && label.top < resetIcon.bottom && label.bottom > resetIcon.top),
+                resetOverRing: reset ? Math.hypot(
+                    ringX - Math.min(reset.right, Math.max(reset.left, ringX)),
+                    ringY - Math.min(reset.bottom, Math.max(reset.top, ringY)),
+                ) < ring.width * .51 : false,
+                face: face.toJSON(), target: target.toJSON(), cx, cy,
+                alignment: radial ? Math.hypot(cx - radial.cx, cy - radial.cy) : null,
+                faceHits: [
+                    [cx, cy], [cx + .38 * face.width, cy], [cx - .38 * face.width, cy],
+                    [cx, cy + .38 * face.height], [cx, cy - .38 * face.height],
+                ].every(([x, y]) => hit(x, y)),
+                cornerHit: hit(face.left + 2, face.top + 2),
+            };
+        });
+        return { ring: ring.toJSON(), knobs, overflow: document.documentElement.scrollWidth - innerWidth };
+    });
+}
+
+async function checkToneLayout() {
+    const sizes = [[annotatedViewport.width, annotatedViewport.height], ...gardenViewports];
+    const viewports = [];
+    for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction(() => {
+            const ring = document.querySelector('#garden-radial-control')?.getBoundingClientRect();
+            const rendered = window.__garden3dLayout?.ringScreen;
+            return ring && rendered && Math.abs(rendered.cx - (ring.left + ring.width / 2)) < 1
+                && Math.abs(rendered.r - ring.width / 2) < 1;
+        }, undefined, { timeout: 8000 });
+        await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        const layout = await measureToneLayout();
+        const name = width + 'x' + height;
+        await qa.screenshot(join(output, 'tone-controls-' + name + '.png'));
+        assert.equal(layout.knobs.length, 5);
+        assert.ok(layout.overflow <= 1, name + ' has horizontal page overflow');
+        for (const knob of layout.knobs) {
+            assert.ok(knob.target.width >= 44 && knob.target.height >= 44, knob.key + ' native input is too small at ' + name);
+            if (knob.face.width === 0) continue;
+            assert.ok(Math.abs(knob.face.width - knob.face.height) < 1, knob.key + ' dial is not square at ' + name);
+            assert.ok(knob.alignment !== null && knob.alignment < 1, knob.key + ' render and input centers differ at ' + name);
+            if (width !== annotatedViewport.width) continue;
+            assert.ok(knob.labelVisible, knob.key + ' label is clipped or behind Reset at ' + name);
+            assert.ok(!knob.resetOverRing, knob.key + ' Reset covers the ring at ' + name);
+            assert.ok(knob.faceHits, knob.key + ' native slider misses points on the knob at ' + name);
+            assert.equal(knob.cornerHit, false, knob.key + ' captures its empty corner at ' + name);
+        }
+        const tuning = layout.knobs.find(knob => knob.key === 'tuningCents');
+        // The rendered rim extends past the 200-unit radial control's DOM box.
+        const tuningGap = tuning.face.width > 0 ? layout.ring.top - tuning.face.bottom - layout.ring.width * .0125 : null;
+        if (width === annotatedViewport.width) {
+            assert.ok(tuningGap >= 7.5, 'Tuning needs an 8px visible gap to the brass rim at ' + name + ', found ' + tuningGap);
+        }
+        viewports.push({ name, tuningGap, layout });
+    }
+    await page.setViewportSize(annotatedViewport);
+    return { viewports };
+}
+
+async function checkToneInput() {
+    const instrument = page.locator('.garden-instrument');
+    const waitForSilence = () => page.waitForFunction(() =>
+        document.querySelector('.garden-instrument').dataset.gardenListening === 'false',
+    undefined, { timeout: 5000 });
+    const waitForAudition = () => page.waitForFunction(() =>
+        document.querySelector('.garden-instrument').dataset.gardenListening === 'true',
+    undefined, { timeout: 5000 });
+    const values = {};
+    for (const [key, label, neutral] of toneControls) {
+        const control = instrument.locator('[data-tone-control="' + key + '"]');
+        const dial = control.locator('[data-tone-dial]');
+        const input = control.getByRole('slider', { name: new RegExp('^' + label + '$', 'i') });
+        await dial.waitFor({ state: 'visible' });
+        const box = await dial.boundingBox();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        const initial = Number(await input.inputValue());
+        if (key === 'tuningCents') {
+            // The first native click can start audio. Warm the capture tap before
+            // measuring the bounded note so late worklet creation cannot miss it.
+            await page.mouse.click(x, y);
+            await page.waitForFunction(() => window.__gardenQaPcm.recordingReady(), undefined, { timeout: 5000 });
+            await waitForSilence();
+            assert.equal(Number(await input.inputValue()), initial, 'Clicking cold moved Tuning');
+        }
+        const tap = await record(key + '-tap.wav', async () => {
+            await page.mouse.click(x, y);
+            assert.equal(Number(await input.inputValue()), initial, 'Clicking moved ' + label);
+            await page.waitForTimeout(450);
+        });
+        await waitForSilence();
+
+        const min = Number(await input.getAttribute('min'));
+        const max = Number(await input.getAttribute('max'));
+        const direction = initial < (min + max) / 2 ? 1 : -1;
+        // Move the side knobs vertically to avoid starting a separate proximity note at the ring.
+        const point = distance => key === 'tuningCents' ? [x + direction * distance, y] : [x, y - direction * distance];
+        const drag = await record(key + '-drag.wav', async () => {
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            try {
+                await page.mouse.move(...point(24), { steps: 3 });
+                await waitForAudition();
+                await page.waitForTimeout(250);
+                // Step outside the dial to prove the native pointer stays captured.
+                await page.mouse.move(...point(80), { steps: 4 });
+                assert.ok((Number(await input.inputValue()) - initial) * direction > 0, 'Dragging did not change ' + label);
+            } finally { await page.mouse.up(); }
+            await page.waitForTimeout(250);
+        });
+        const changed = Number(await input.inputValue());
+        await waitForSilence();
+        await page.mouse.move(...point(105));
+        assert.equal(Number(await input.inputValue()), changed, label + ' kept moving after release');
+
+        const step = Number(await input.getAttribute('step'));
+        await input.press(changed <= max - step ? 'ArrowUp' : 'ArrowDown');
+        assert.ok(Math.abs(Number(await input.inputValue()) - changed) >= step - .0001, 'Keyboard did not move ' + label);
+        await waitForSilence();
+        await control.getByRole('button', { name: 'Reset ' + label, exact: true }).click();
+        assert.equal(Number(await input.inputValue()), neutral, 'Reset did not restore ' + label);
+        values[key] = { initial, changed, reset: neutral, tap, drag };
+    }
+    return { viewport: annotatedViewport, values };
+}
+
+async function checkToneTouch() {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const control = page.locator('[data-tone-control="atonality"]');
+    const input = control.getByRole('slider', { name: /^Atonality$/i });
+    await input.scrollIntoViewIfNeeded();
+    const box = await input.boundingBox();
+    assert.ok(box && box.height >= 44, 'Touch slider must have a 44px target');
+    const initial = Number(await input.inputValue());
+    const y = box.y + box.height / 2;
+    const touch = await qa.context.newCDPSession(page);
+    try {
+        await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+        await touch.send('Input.dispatchTouchEvent', {
+            type: 'touchStart', touchPoints: [{ x: box.x + 12, y }],
+        });
+        try {
+            for (const position of [.25, .45, .65, .8]) {
+                await touch.send('Input.dispatchTouchEvent', {
+                    type: 'touchMove', touchPoints: [{ x: box.x + position * box.width, y }],
+                });
+            }
+        } finally { await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+        await page.waitForFunction(previous =>
+            Number(document.querySelector('[data-tone-control="atonality"] input').value) !== previous,
+        initial, { timeout: 5000 });
+        await page.waitForFunction(() =>
+            document.querySelector('.garden-instrument').dataset.gardenListening === 'false',
+        undefined, { timeout: 5000 });
+        return { viewport: '390x844', initial, value: Number(await input.inputValue()) };
+    } finally {
+        await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await touch.detach();
+    }
+}
+
 // Observe the exported hook on the real dev bundle. The additional subscription lives
 // only inside this disposable browser response. Application files stay untouched.
 await qa.context.addInitScript(() => { window.__gardenQaHaps = []; });
@@ -108,7 +305,7 @@ await qa.context.route('**/_next/static/chunks/src_lib_*.js', async route => {
         }`) });
 });
 
-try {
+async function runGeneralChecks() {
     await run('Garden cold entry', async () => {
         await qa.open('garden', viewport);
         await page.locator('#garden-radial-control').waitFor();
@@ -360,6 +557,16 @@ try {
         assert.ok(events.every(event => Number.isFinite(event.lookahead) && event.lookahead > 0 && event.duration > 0), JSON.stringify(events));
         return { events };
     });
+}
+
+try {
+    if (!toneOnly) await runGeneralChecks();
+    await qa.open('garden', annotatedViewport, { visualQA: true });
+    assertCold(await qa.activity());
+    assert.equal((await qa.waitForGarden3d())?.renderer, 'r3f', 'Tone controls require the live knob renderer');
+    await run('Tone layout at the annotated and supported viewports', checkToneLayout);
+    await run('Five tone controls respond to direct click, drag, keyboard and Reset', checkToneInput);
+    await run('Narrow tone controls accept touch drag and end audition', checkToneTouch);
 } finally {
     const errors = qa.collectConsoleErrors();
     if (errors.length) report.checks.push({ name: 'console errors', status: 'fail', errors });

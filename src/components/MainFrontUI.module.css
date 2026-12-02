@@ -1,42 +1,251 @@
-/*
- * Project browser refinements for the 3D shell. The existing .wb-folder /
- * .wb-browser-items rules stay authoritative; these classes only add the
- * channel row, live meter and the two ⋯ menus.
- */
+.browserTitle:global(.wb-dock-title) {
+    padding: 4px 10px 4px 16px;
+    border-bottom-color: var(--g3d-seam, #35483e);
+    background: var(--g3d-canopy, #18231d);
+    color: var(--g3d-bone, #eef2eb);
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: .01em;
+    text-transform: none;
+}
 
-.channelRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px; }
-.channelRow > .wb-channel-open { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px; padding: 4px 6px 4px 34px; color: var(--g3d-sage, #b9c8ba); background: transparent; border: 0; text-align: left; }
-.channelRow > .wb-channel-open:hover { background: #1d2b23; color: var(--g3d-bone, #eef2eb); }
-.channelName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meter { display: flex; align-items: flex-end; gap: 2px; width: 30px; height: 13px; margin-left: auto; opacity: 0.3; }
-.meter[data-available] { opacity: 1; }
-.meterBar { display: block; width: 4px; height: 100%; border-radius: 1px; background: var(--g3d-chlorophyll, #7ee058); transform: scaleY(0.25); transform-origin: bottom; transition: transform var(--duration-snappy, 150ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)), opacity var(--duration-snappy, 150ms) var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)); }
+.browserTitle > span > svg { width: 16px; height: 16px; color: var(--g3d-sage, #b9c8ba); }
+.browserTitle > :global(.optical-key) { --ok-icon: 15px; --ok-wall: 1px; }
+
+.browserScroll {
+    --browser-row-height: 32px;
+    --browser-action-size: 28px;
+    --browser-gutter: 9px;
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    min-height: 0;
+    padding: 12px 10px 20px;
+    overflow: auto;
+    scrollbar-width: thin;
+    container-type: inline-size;
+}
+
+.browserScroll > h3,
+.browserScroll :global(.wb-folder) {
+    margin: 0;
+    color: var(--studio-muted, #c0c5ac);
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 1.2;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+}
+
+.browserScroll > h3 { padding: 0 var(--browser-gutter) 5px; }
+
+.browserScroll :global(.wb-project-file) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding-inline: var(--browser-gutter);
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.browserScroll :global(.wb-project-file) > strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+.browserScroll :global(.wb-project-file) > svg,
+.browserScroll :global(.wb-browser-items) > button > svg {
+    width: 16px;
+    height: 16px;
+    color: var(--g3d-brass, #e6a652);
+}
+
+.browserScroll :global(.wb-browser-group) {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--studio-edge, #526345) 65%, transparent);
+}
+
+.browserScroll :global(.wb-folder) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 28px;
+    padding-inline: var(--browser-gutter);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    text-align: left;
+}
+
+.browserScroll :global(.wb-folder) > svg {
+    order: 1;
+    width: 13px;
+    height: 13px;
+}
+
+.browserScroll :global(.wb-browser-items) { display: grid; }
+
+.browserScroll [data-browser-group="templates"] {
+    margin: 10px -10px 0;
+    padding: 6px 10px 7px;
+    background: linear-gradient(180deg, #48593936, #283d2715 54%, transparent);
+}
+
+.browserScroll :global(.wb-browser-items) > button,
+.channelRow > :global(.wb-channel-open) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: var(--browser-row-height);
+    padding: 4px var(--browser-gutter);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--g3d-bone, #eef2eb);
+    text-align: left;
+    font-size: 13px;
+    font-weight: 450;
+    line-height: 1.35;
+    transition: background-color var(--g3d-fast, 120ms);
+}
+
+.browserScroll :global(.wb-browser-items) > button > span { overflow-wrap: anywhere; }
+.browserScroll [data-browser-group="templates"] :global(.wb-browser-items) > button { --browser-row-height: 29px; }
+
+.browserScroll :global(.wb-folder):hover,
+.browserScroll :global(.wb-browser-items) > button:hover,
+.channelRow > :global(.wb-channel-open):hover {
+    background: var(--g3d-lichen, #223029);
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.groupHeading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+}
+
+.channelRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    padding-inline-end: 2px;
+    border: 1px solid transparent;
+    border-bottom-color: #6b7a4e25;
+    border-radius: 5px;
+    transition: background-color var(--g3d-fast, 120ms), border-color var(--g3d-fast, 120ms);
+}
+
+.channelRow[data-selected="true"] {
+    background: linear-gradient(90deg, #52634555, #3a4c3124);
+    border-color: #78906461;
+    box-shadow: inset 2px 0 0 var(--g3d-sage, #b9c8ba);
+}
+
+.channelRow[data-selected="true"] > :global(.wb-channel-open) {
+    color: var(--g3d-bone, #eef2eb);
+    font-weight: 600;
+}
+
+.channelRow[data-selected="true"] > :global(.wb-channel-open) > svg {
+    color: var(--g3d-sprout, #aee078);
+}
+
+.channelRow > :global(.wb-channel-open) { grid-template-columns: 18px minmax(0, 1fr) auto; }
+.channelRow > :global(.wb-channel-open) > svg {
+    width: 17px;
+    height: 17px;
+    color: var(--g3d-sage, #b9c8ba);
+}
+.channelName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.meter {
+    display: grid;
+    grid-template-columns: repeat(6, 6px);
+    gap: 2px;
+    height: 7px;
+}
+
+.meterSlot { background: #637b423d; box-shadow: inset 0 1px #a2b27a15; }
+.meterBar {
+    display: block;
+    height: 100%;
+    background: var(--g3d-sprout, #aee078);
+    box-shadow: inset 0 1px #ebffbb63;
+    opacity: 0;
+    transition: opacity var(--g3d-fast, 120ms);
+}
 
 .menuWrap { position: relative; display: inline-grid; place-items: center; }
-.menuWrap :global(.wb-row-menu) {
-    display: grid;
-    place-items: center;
-    min-width: 28px;
-    min-height: 28px;
-    border: 0;
-    border-radius: 4px;
+.menuWrap :global(.wb-row-menu.optical-key) {
+    --ok-icon: 14px;
+    --ok-pad-x: 0px;
+    --ok-pad-y: 0px;
+    --ok-wall: 1px;
+    width: var(--browser-action-size);
+    height: var(--browser-action-size);
+    min-width: var(--browser-action-size);
+    min-height: var(--browser-action-size);
+    padding: 0;
     color: var(--g3d-sage, #b9c8ba);
-    background: transparent;
-    cursor: pointer;
+    border-radius: 6px;
 }
-.menuWrap :global(.wb-row-menu):hover { background: #2a3b31; color: var(--g3d-bone, #eef2eb); }
-.menuWrap :global(.wb-row-menu) svg { width: 14px; height: 14px; }
-.menu { position: absolute; z-index: 60; top: 100%; right: 0; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--g3d-seam, #35483e); border-radius: 8px; background: var(--g3d-canopy, #18231d); box-shadow: 0 14px 34px rgba(3, 8, 5, 0.55); }
-.menu button { display: flex; align-items: center; min-height: 36px; padding: 0 9px; border: 0; border-radius: 5px; color: var(--g3d-bone, #eef2eb); background: transparent; text-align: left; font: 500 12px/1.2 var(--g3d-font, "Segoe UI", sans-serif); cursor: pointer; }
+.menuWrap :global(.wb-row-menu.optical-key:not(:hover, :focus-visible, [aria-expanded="true"])) {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+}
+.menuWrap :global(.wb-row-menu.optical-key:not(:hover, :focus-visible, [aria-expanded="true"]))::before,
+.menuWrap :global(.wb-row-menu.optical-key:not(:hover, :focus-visible, [aria-expanded="true"]))::after { opacity: 0; }
+
+.menu {
+    position: absolute;
+    z-index: 60;
+    top: 100%;
+    right: 0;
+    display: grid;
+    gap: 2px;
+    width: min(184px, calc(100cqw - 14px));
+    padding: 4px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 8px;
+    background: var(--g3d-canopy, #18231d);
+    box-shadow: 0 12px 26px rgba(3, 8, 5, .55);
+}
+
+.menu button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 34px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 5px;
+    color: var(--g3d-bone, #eef2eb);
+    background: transparent;
+    text-align: left;
+    font: 500 12px/1.35 var(--g3d-font, "Segoe UI", sans-serif);
+}
 .menu button:hover { background: var(--g3d-lichen, #223029); }
-.menu button:disabled { opacity: 0.45; cursor: default; }
+.menu button:disabled { opacity: .45; }
 
 @media (max-width: 767px) {
-    .channelRow > .wb-channel-open { min-height: 44px; }
-    .menuWrap :global(.wb-row-menu) { min-width: 44px; min-height: 44px; }
-    .menu button { min-height: 44px; }
+    .browserScroll { --browser-row-height: 44px; --browser-action-size: 44px; }
+    .browserScroll [data-browser-group="templates"] :global(.wb-browser-items) > button { --browser-row-height: 44px; }
+    .browserScroll :global(.wb-folder), .menu button { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .meterBar { transition: none; }
+    .meterBar,
+    .browserScroll button { transition: none; }
 }

@@ -48,3 +48,17 @@ The provider-backed prompt, production build, and R3F sign-off are outstanding. 
 - [ ] **CX-12 · Rebase desktop visual measurements to the active work surface.** `node tools/test-garden-3d-visual.mjs http://127.0.0.1:3163` still exits 1. It reports zero console errors and zero overflow; the 390×844 touch target check passes. Desktop geometry rows still compare whole-viewport positions and a permanently visible library to the earlier Garden reference, while the current shell has stacked toolbars and a closed-on-demand library drawer. Update these expected measurements without hiding real overlap or clipping failures, then rerun all five viewport captures. Current metrics: [visual-metrics.md](visual/visual-metrics.md).
 
 The new compact layout improves the initial 1280×720 view, but CX-12 remains open. Do not treat the visual suite as a pass until the checks measure the current responsive shell and report no real clipping or overlap.
+
+## Garden tone controls
+
+The five controls use native range inputs with circular hit areas on desktop and 44 px tracks in narrow panels. The rendered cap aligns with its input after accounting for the oblique camera. Tuning sits above the note ring with its label and value beside it. The side pairs share the same distance from the center, and Reset sits outside the ring.
+
+The five-cap spacing was measured from the supplied `NEWCHANGES/GROW.glb`. Its enclosure is an untextured assembly. The running Garden uses the existing independently pivoted CAD caps with a planar brushed finish.
+
+A deliberate press prepares audio without triggering a note. A short tap plays one note. Dragging or holding starts a continuous preview, which releases on pointer-up. Focus loss and Escape clear the active gesture. Keyboard adjustments use the same native input.
+
+Garden visual QA passed at 1672×941, 1920×1080, 1440×900, 1280×720 and 390×844. At the reported 1170×960 viewport, the dial targets measure 70×70 and the clearance above the rendered rim is approximately 12 px. [Annotated viewport after the fix](tone-controls-1170x960.png)
+
+Run the focused browser checks with `node tools/test-garden-3d-browser.mjs http://127.0.0.1:3163 --headed --tone-only`.
+
+The focused suite passed all six layouts, pointer and keyboard input on every dial, Reset, and touch drag at 390×844. The captured Tuning tap had one audible onset. TypeScript, targeted ESLint, and six Garden geometry and GLB checks passed. [Browser results](tone-controls-results.json)

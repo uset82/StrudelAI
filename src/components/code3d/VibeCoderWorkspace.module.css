@@ -1,0 +1,219 @@
+.shell {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    border: 1px solid #35483e;
+    border-radius: 12px;
+    overflow: hidden;
+    background: linear-gradient(180deg, #131e16 0%, #0d1510 100%);
+    box-shadow: inset 0 1px 0 rgba(196, 227, 138, 0.08), 0 8px 26px rgba(2, 7, 3, 0.42);
+}
+
+.header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+    padding: 8px 14px;
+    border-bottom: 1px solid #2e4035;
+    background: linear-gradient(105deg, #1a271c 0%, #121c15 58%, #162318 100%);
+    flex: none;
+}
+
+.brandGroup {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    min-width: 0;
+}
+
+.title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    font: 700 18px/1.1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+    letter-spacing: -0.025em;
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.title svg {
+    width: 19px;
+    height: 19px;
+    color: var(--g3d-sprout, #aee078);
+}
+
+.subtitle {
+    color: var(--g3d-sage, #b9c8ba);
+    font: 500 12.5px/1.2 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+}
+
+.headerRight {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-left: auto;
+}
+
+.audioPill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(82, 108, 86, 0.48);
+    background: rgba(14, 23, 16, 0.72);
+    color: var(--g3d-sage, #b9c8ba);
+    font: 600 11px/1.1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+}
+
+.audioPill i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #6c8070;
+}
+
+.audioPill[data-ready="true"] {
+    color: #e4f3d6;
+    border-color: rgba(126, 224, 88, 0.45);
+}
+
+.audioPill[data-ready="true"] i {
+    background: var(--g3d-chlorophyll, #7ee058);
+    box-shadow: 0 0 8px rgba(126, 224, 88, 0.65);
+}
+
+.modeGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid #35483e;
+    border-radius: 9px;
+    background: rgba(10, 17, 12, 0.85);
+}
+
+.modeGroup :global(.optical-key) {
+    --ok-pad-x: 10px;
+    --ok-pad-y: 5px;
+    --ok-font-size: 11.5px;
+    --ok-radius: 6px;
+    min-height: 28px;
+    gap: 5px;
+}
+
+.modeGroup :global(.optical-key) svg {
+    width: 13px;
+    height: 13px;
+}
+
+.stageArea {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.splitGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(290px, 0.92fr);
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.editorCol {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.visualizerCol {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.surfacePane {
+    flex: 1 1 0%;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.surfacePane[hidden],
+.splitGrid[hidden] {
+    display: none;
+}
+
+.toolsPopover {
+    position: relative;
+}
+
+.toolsPopover > summary {
+    list-style: none;
+    cursor: pointer;
+}
+
+.toolsPopover > summary::-webkit-details-marker {
+    display: none;
+}
+
+.toolsMenu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 50;
+    width: min(440px, 82vw);
+    max-height: 62vh;
+    overflow: auto;
+    padding: 10px;
+    border: 1px solid #3c5243;
+    border-radius: 10px;
+    background: #141f17;
+    box-shadow: 0 18px 42px rgba(2, 6, 3, 0.65);
+    display: grid;
+    gap: 10px;
+}
+
+@media (max-width: 1099px) {
+    .splitGrid {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(260px, 1fr) minmax(250px, 0.9fr);
+        overflow: auto;
+    }
+}
+
+@media (max-width: 767px) {
+    .header {
+        padding: 8px 10px;
+    }
+    .subtitle {
+        display: none;
+    }
+    .modeGroup {
+        width: 100%;
+        justify-content: space-between;
+    }
+    .modeGroup :global(.optical-key) {
+        flex: 1 1 0%;
+        min-height: 40px;
+        justify-content: center;
+    }
+}

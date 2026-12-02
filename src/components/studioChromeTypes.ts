@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 
 /**
  * Studio chrome contracts (published by Claude in G1; ZCode implements the components in G3 and Claude
@@ -82,18 +83,32 @@ export interface ProjectBrowserExtensionProps {
     readChannelLevel?: (laneId: string) => { rms: number; peakDbfs: number } | null;
     /** Existing per-lane actions for the ⋯ menu. */
     channelActions?: (laneId: string) => ProjectBrowserAction[];
+    /** Active selected studio track (highlights its channel row). */
+    selectedTrack?: InstrumentType;
+    /** Live track mute/solo states for inline M / S micro-keys in VibeCoder. */
+    tracks?: SonicSessionState['tracks'];
+    /** Inline Mute toggle handler for studio channel rows. */
+    onMuteTrack?: (track: InstrumentType) => void;
+    /** Inline Solo toggle handler for studio channel rows. */
+    onSoloTrack?: (track: InstrumentType) => void;
 }
 
 /** Optional additions to StudioChatDock's props (existing props stay unchanged). */
 export interface StudioChatDockExtensionProps {
     /** Session / connection status dot in the header. */
     connected?: boolean;
-    /** Instrument pill, e.g. "Bass", shown while Garden is active. */
+    /** Optional header subtitle (e.g. "AI music coding assistant" in VibeCoder). */
+    subtitle?: string;
+    /** Instrument pill, e.g. "Bass", shown while Garden or VibeCoder is active. */
     instrument?: string | null;
     /** Contextual input placeholder, e.g. "Describe how you want this sound to evolve…" in Garden. */
     placeholder?: string;
     /** Garden patch card rendered under the latest assistant message. */
     gardenCard?: ReactNode;
+    /** Structured VibeCoder stem refinement diff card rendered in the conversation log. */
+    codeCard?: ReactNode;
+    /** Contextual 2×2 quick suggestion prompts (e.g. VibeCoder stem refinement suggestions). */
+    quickSuggestions?: ReadonlyArray<{ id: string; label: string; prompt: string }>;
     /** Existing tools (Draft review, Voice guide & session tools, Sync session to Playlist) moved into the header ⋯ menu. */
     menuTools?: ReactNode;
 }

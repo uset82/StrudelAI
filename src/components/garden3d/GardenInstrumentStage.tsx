@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import type { BotanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
+import { GARDEN_DEPTH_SHEAR } from '@/lib/synplant/botanical/sectorGeometry';
 import { toneValue01 } from '../GardenToneControls';
 import type { GardenStageMapping } from './scene/ObliqueCamera';
 import styles from './GardenInstrumentStage.module.css';
@@ -12,6 +13,7 @@ const GardenInstrument3D = dynamic(() => import('./GardenInstrument3D'), { ssr: 
 
 /** Knob art radius in world units (value arc outer edge), used to fit each 3D knob to its DOM dial. */
 const KNOB_ART_RADIUS = 16;
+const KNOB_FACE_Z = 10.4;
 
 interface StageLayout {
     mapping: GardenStageMapping;
@@ -72,7 +74,9 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
                 const cx = d.left + d.width / 2;
                 const cy = d.top + d.height / 2;
                 const radiusUnits = (Math.min(d.width, d.height) / 2) / unitPx;
-                knobs.push({ id, x: (cx - ringX) / unitPx, y: -(cy - ringY) / unitPx, scale: Math.min(1.32, Math.max(0.45, radiusUnits / KNOB_ART_RADIUS * 1.07)) });
+                const scale = Math.min(1.5, Math.max(0.45, radiusUnits / KNOB_ART_RADIUS * 0.92));
+                // The camera projects raised geometry upward. Anchor the cap face to the input.
+                knobs.push({ id, x: (cx - ringX) / unitPx, y: (ringY - cy) / unitPx - GARDEN_DEPTH_SHEAR * KNOB_FACE_Z * scale, scale });
                 knobScreens[id] = { cx, cy };
             });
             window.__garden3dLayout = { ringScreen: { cx: ringX, cy: ringY, r: r.width / 2 }, knobs: knobScreens };
@@ -88,6 +92,7 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
         observer.observe(host);
         const ring = frame.querySelector('#garden-radial-control');
         if (ring) observer.observe(ring);
+        for (const dial of frame.querySelectorAll('[data-tone-dial]')) observer.observe(dial);
         window.addEventListener('resize', schedule);
         return () => {
             cancelAnimationFrame(frameHandle);

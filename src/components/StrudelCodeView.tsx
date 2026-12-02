@@ -1,9 +1,19 @@
 'use client';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
-import { SonicSessionState } from '@/types/sonic';
-import { formatStrudelDisplayCode } from '@/lib/strudel/engine';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, Wand2, X } from 'lucide-react';
+import type { InstrumentType, SonicSessionState } from '@/types/sonic';
+import { formatStrudelDisplayCode, subscribeScheduledHaps } from '@/lib/strudel/engine';
+import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
 import styles from './StudioChannels.module.css';
+import '@/styles/optical-key.css';
+
+export interface CodeDraftTab {
+    id: string;
+    label: string;
+    active: boolean;
+    closable?: boolean;
+}
 
 interface StrudelCodeViewProps {
     code?: string;
@@ -11,6 +21,17 @@ interface StrudelCodeViewProps {
     isConnected?: boolean;
     onCodeChange?: (code: string) => void;
     onRun?: (code: string) => void | Promise<void>;
+    selectedTrack?: InstrumentType;
+    aiDraftTrack?: InstrumentType | null;
+    playing?: boolean;
+    isAudioReady?: boolean;
+    bpm?: number;
+    musicalKey?: string | null;
+    onUndo?: () => void;
+    onStop?: () => void;
+    draftTabs?: CodeDraftTab[];
+    onSelectDraftTab?: (id: string) => void;
+    onCloseDraftTab?: (id: string) => void;
 }
 
 function resolveApiBaseUrl() {
@@ -57,7 +78,22 @@ function resolveApiUrl(path: string) {
     }
 }
 
-export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewProps) {
+export function StrudelCodeView({
+    code,
+    onCodeChange,
+    onRun,
+    selectedTrack,
+    aiDraftTrack,
+    playing = false,
+    isAudioReady = false,
+    bpm,
+    musicalKey,
+    onUndo,
+    onStop,
+    draftTabs,
+    onSelectDraftTab,
+    onCloseDraftTab,
+}: StrudelCodeViewProps) {
     const [editableCode, setEditableCode] = useState(() => formatStrudelDisplayCode(code || ''));
     const [runError, setRunError] = useState<string | null>(null);
     const [isUserEditing, setIsUserEditing] = useState(false);
@@ -66,12 +102,42 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
     const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
     const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
     const [liveCoding, setLiveCoding] = useState(false);
+    const [pulsingTracks, setPulsingTracks] = useState<Partial<Record<InstrumentType, number>>>({});
     const lastSyncedPropRef = useRef<string>(formatStrudelDisplayCode(code || '').trim());
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const scrollWrapRef = useRef<HTMLDivElement | null>(null);
     const userEditTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const completionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const autoRunTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const allowTabExit = useRef(false);
+
+    const stemSections = useMemo(() => parseCodeStemSections(editableCode), [editableCode]);
+    const syntaxReport = useMemo(() => validateVibeCoderSyntax(editableCode), [editableCode]);
+    const highlightedSection = useMemo(() => {
+        const targetTrack = aiDraftTrack ?? selectedTrack;
+        if (!targetTrack) return null;
+        return stemSections.find((sec) => sec.track === targetTrack) ?? null;
+    }, [stemSections, aiDraftTrack, selectedTrack]);
+
+    // Subscribe to real Strudel scheduler haps to pulse gutter activity LEDs when playing
+    useEffect(() => {
+        if (!playing) return;
+        const unsub = subscribeScheduledHaps((event) => {
+            if (!event.track) return;
+            const trk = event.track;
+            setPulsingTracks((prev) => ({ ...prev, [trk]: Date.now() }));
+        });
+        return unsub;
+    }, [playing]);
+
+    // Gently scroll selected stem section into view when clicking a branch in Living Code
+    useEffect(() => {
+        if (!selectedTrack || !scrollWrapRef.current) return;
+        const sec = stemSections.find((s) => s.track === selectedTrack);
+        if (!sec) return;
+        const targetTop = Math.max(0, sec.headerLine * 24 - 36);
+        scrollWrapRef.current.scrollTo({ top: targetTop, behavior: 'smooth' });
+    }, [selectedTrack, stemSections]);
 
     // Sync code prop when an external update arrives (e.g. AI generation or preset loading)
     useEffect(() => {
@@ -259,6 +325,14 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
         console.log('[StrudelCodeView] Replaced workspace code from latest generated code');
     }, [code, editableCode, handleCodeChange]);
 
+    const stemByBodyLine = useMemo(() => {
+        const map = new Map<number, InstrumentType>();
+        for (const sec of stemSections) {
+            map.set(sec.bodyStartLine, sec.track);
+        }
+        return map;
+    }, [stemSections]);
+
     return (
         <div className={`${styles.editor} relative flex h-full min-h-0 min-w-0 flex-col font-mono text-[13px] max-sm:text-base`}>
             {runError && (
@@ -275,59 +349,121 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
             )}
 
             <div className={`${styles.editorSurface} strudel-code-shell relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-sm border`}>
+                {draftTabs && draftTabs.length > 0 && (
+                    <div className={styles.editorTabsBar} role="tablist" aria-label="Workspace code drafts">
+                        {draftTabs.map((tab) => (
+                            <div key={tab.id} className={styles.editorTabItem} data-active={tab.active ? 'true' : undefined}>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={tab.active}
+                                    className={styles.editorTabBtn}
+                                    onClick={() => onSelectDraftTab?.(tab.id)}
+                                >
+                                    {tab.label}
+                                </button>
+                                {tab.closable && onCloseDraftTab && (
+                                    <button
+                                        type="button"
+                                        className={styles.editorTabClose}
+                                        aria-label={`Close ${tab.label}`}
+                                        onClick={() => onCloseDraftTab(tab.id)}
+                                    >
+                                        <X size={11} />
+                                    </button>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 <div className={styles.editorToolbar}>
-                    <strong>Full mix</strong>
-                    <div>
-                        <label>
-                            <input type="checkbox" checked={liveCoding} onChange={(event) => {
-                                if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
-                                setLiveCoding(event.target.checked);
-                            }} />
-                            Live typing
-                        </label>
-                        <button type="button" className={styles.runMix} title="Run mix (Ctrl+Enter or ⌘+Enter)" onClick={() => void runManual(editableCode)}>Run mix</button>
+                    <label className={styles.liveToggle}>
+                        <input type="checkbox" checked={liveCoding} onChange={(event) => {
+                            if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
+                            setLiveCoding(event.target.checked);
+                        }} />
+                        <span>Live typing</span>
+                    </label>
+                    <div className={styles.toolbarActions}>
+                        <button
+                            type="button"
+                            className={`optical-key optical-key--alive ${styles.runMix}`}
+                            title="Run mix (Ctrl+Enter or ⌘+Enter)"
+                            onClick={() => void runManual(editableCode)}
+                        >
+                            <Play size={12} fill="currentColor" aria-hidden="true" />
+                            <span>Run mix</span>
+                        </button>
                         {isLoadingCompletion && (
-                            <>
+                            <span className={styles.suggestStatus}>
                                 <span className={styles.editorSuggestDot} />
                                 <span>Suggesting</span>
-                            </>
+                            </span>
                         )}
                         <button
                             type="button"
+                            className="optical-key optical-key--secondary"
                             onClick={replaceWorkspaceCode}
                             aria-label="Replace workspace code"
-                            title="Replace the editable workspace with the latest generated code"
+                            title="Format and sync source"
                         >
-                            Format source
+                            <Wand2 size={12} aria-hidden="true" />
+                            <span>Format source</span>
                         </button>
                         <button
                             type="button"
+                            className="optical-key optical-key--secondary"
                             onClick={pasteCodeFromClipboard}
                             title="Paste code from clipboard"
                         >
-                            {pasteFeedback || 'Paste'}
+                            <Clipboard size={12} aria-hidden="true" />
+                            <span>{pasteFeedback || 'Paste'}</span>
                         </button>
                         <button
                             type="button"
+                            className="optical-key optical-key--secondary"
                             onClick={copyCodeToClipboard}
                             aria-label="Copy code"
                             title="Copy Code"
                         >
-                            {copyFeedback || 'Copy'}
+                            <Copy size={12} aria-hidden="true" />
+                            <span>{copyFeedback || 'Copy'}</span>
                         </button>
+                        {onUndo && (
+                            <button
+                                type="button"
+                                className="optical-key optical-key--secondary"
+                                onClick={onUndo}
+                                title="Undo last edit"
+                            >
+                                <Undo2 size={12} aria-hidden="true" />
+                                <span>Undo</span>
+                            </button>
+                        )}
+                        {onStop && (
+                            <button
+                                type="button"
+                                className="optical-key optical-key--secondary"
+                                onClick={onStop}
+                                title="Stop audio output"
+                            >
+                                <Square size={11} fill="currentColor" aria-hidden="true" />
+                                <span>Stop audio</span>
+                            </button>
+                        )}
                     </div>
                 </div>
 
-                <div 
+                <div
                     className="relative min-h-0 min-w-0 flex-1 cursor-text"
                     onClick={(e) => {
-                        // Focus textarea if clicking anywhere inside the code area
                         if (e.target !== textareaRef.current) {
                             textareaRef.current?.focus();
                         }
                     }}
                 >
-                    <div className="studio-scrollbar h-full min-h-0 w-full overflow-auto">
+                    <div ref={scrollWrapRef} className="studio-scrollbar h-full min-h-0 w-full overflow-auto">
                         <div
                             className="relative min-w-full"
                             style={{
@@ -336,19 +472,53 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
                                 width: `${editorContentWidthCh}ch`,
                             }}
                         >
+                            {/* Inline warm-brass stem / AI draft highlight box */}
+                            {highlightedSection && (
+                                <div
+                                    className={styles.aiDraftFrame}
+                                    data-ai-draft-track={highlightedSection.track}
+                                    style={{
+                                        top: `${12 + highlightedSection.bodyStartLine * 24 - 2}px`,
+                                        height: `${(highlightedSection.endLine - highlightedSection.bodyStartLine + 1) * 24 + 4}px`,
+                                    }}
+                                    aria-hidden="true"
+                                >
+                                    <span className={styles.aiDraftBadge}>
+                                        <Sparkles size={11} />
+                                        {aiDraftTrack ? `AI draft · ${highlightedSection.label} only` : `Active stem · ${highlightedSection.label}`}
+                                    </span>
+                                </div>
+                            )}
+
                             <div
-                                className={`${styles.editorNumbers} pointer-events-none absolute inset-y-0 left-0 z-20 w-11 border-r border-white/10 pr-3 pt-3 text-right font-mono text-xs leading-6 max-sm:w-9 max-sm:pr-2 select-none`}
+                                className={`${styles.editorNumbers} pointer-events-none absolute inset-y-0 left-0 z-20 w-14 border-r border-white/10 pr-2.5 pt-3 text-right font-mono text-xs leading-6 max-sm:w-10 max-sm:pr-1.5 select-none`}
                                 aria-hidden="true"
                             >
-                                {Array.from({ length: editorLineCount }).map((_, index) => (
-                                    <div key={index}>{index + 1}</div>
-                                ))}
+                                {Array.from({ length: editorLineCount }).map((_, index) => {
+                                    const stemAtLine = stemByBodyLine.get(index);
+                                    const isActiveStem = stemAtLine && (stemAtLine === selectedTrack || Boolean(pulsingTracks[stemAtLine]));
+                                    return (
+                                        <div key={index} className={styles.gutterRow}>
+                                            <span className={styles.gutterNum}>{index + 1}</span>
+                                            {stemAtLine ? (
+                                                <i
+                                                    className={styles.stemLed}
+                                                    data-stem-led={stemAtLine}
+                                                    data-active={isActiveStem || playing ? 'true' : undefined}
+                                                    data-selected={stemAtLine === selectedTrack ? 'true' : undefined}
+                                                />
+                                            ) : (
+                                                <i className={styles.stemLedSpacer} />
+                                            )}
+                                        </div>
+                                    );
+                                })}
                             </div>
 
                             {/* Highlighted code view behind the textarea */}
                             <pre
                                 ref={highlightRef}
-                                className="strudel-code-highlight pointer-events-none absolute inset-0 z-0 h-full w-full overflow-visible whitespace-pre py-3 pl-16 pr-4 font-mono text-[13px] leading-6 text-[#e6edf3] max-sm:pl-12 max-sm:text-base max-sm:leading-6"
+                                className="strudel-code-highlight pointer-events-none absolute inset-0 z-0 h-full w-full overflow-visible whitespace-pre py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-[#eef2eb] max-sm:pl-12 max-sm:text-base max-sm:leading-6"
                                 dangerouslySetInnerHTML={{ __html: combinedHtml }}
                                 aria-hidden="true"
                             />
@@ -360,7 +530,7 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
                                 name="strudelCode"
                                 aria-label="Strudel code editor"
                                 title="Run with Ctrl+Enter or ⌘+Enter. Press Escape then Tab to leave the editor."
-                                className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-16 pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-slate-400/40 selection:text-transparent placeholder:text-slate-400 max-sm:pl-12 max-sm:text-base max-sm:leading-6`}
+                                className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-[#7ee058]/25 selection:text-transparent placeholder:text-[#788f7b] max-sm:pl-12 max-sm:text-base max-sm:leading-6`}
                                 value={editableCode}
                                 wrap="off"
                                 onPaste={(e) => {
@@ -450,10 +620,41 @@ export function StrudelCodeView({ code, onCodeChange, onRun }: StrudelCodeViewPr
                         </div>
                     </div>
                 </div>
+
+                <div className={styles.editorFooter} role="status" aria-live="polite">
+                    <span className={styles.footerItem} data-valid={syntaxReport.valid ? 'true' : 'false'}>
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        <span>{syntaxReport.message}</span>
+                    </span>
+                    <span className={styles.footerDivider} aria-hidden="true" />
+                    <span className={styles.footerItem} data-ready={isAudioReady ? 'true' : undefined}>
+                        <i className={styles.footerDot} data-ready={isAudioReady ? 'true' : undefined} />
+                        <span>{isAudioReady ? 'Audio engine ready' : 'Audio idle'}</span>
+                    </span>
+                    <span className={styles.footerDivider} aria-hidden="true" />
+                    <span className={styles.footerMetric}>{syntaxReport.activePatterns} active {syntaxReport.activePatterns === 1 ? 'pattern' : 'patterns'}</span>
+                    {typeof bpm === 'number' && (
+                        <>
+                            <span className={styles.footerDivider} aria-hidden="true" />
+                            <span className={styles.footerMetric}>{Math.round(bpm)} BPM</span>
+                        </>
+                    )}
+                    {musicalKey && (
+                        <>
+                            <span className={styles.footerDivider} aria-hidden="true" />
+                            <span className={styles.footerMetric}>{musicalKey}</span>
+                        </>
+                    )}
+                    <span className={styles.footerShortcut}>Ctrl / Cmd + Enter to run</span>
+                </div>
             </div>
 
         </div>
     );
+}
+
+export function highlightStrudelHtml(code: string): string {
+    return highlightJS(code);
 }
 
 function escapeHtml(text: string): string {

@@ -1,0 +1,85 @@
+{
+  "asset": "living_code_tree",
+  "version": "1.0.0",
+  "units": "m",
+  "origin": "base center of floating moss island at z = 0 (Blender Z-up -> glTF Y-up)",
+  "preset": "tools/blender/style-presets/grow-subsoil.json",
+  "seed": 4208,
+  "textureSize": 256,
+  "budgets": {
+    "maxGlbBytes": 1000000,
+    "maxTriangles": 28000,
+    "allowedExtensionsRequired": []
+  },
+  "overall": {
+    "islandRadius": 0.245,
+    "islandTopHeight": 0.115,
+    "totalHeight": 0.60,
+    "canopySpan": 0.56
+  },
+  "seedCore": {
+    "centerZ": 0.132,
+    "radius": 0.042,
+    "shellRadius": 0.052
+  },
+  "trunk": {
+    "baseZ": 0.105,
+    "forkZ": 0.255,
+    "baseRadius": 0.040,
+    "forkRadius": 0.025,
+    "rootCount": 14
+  },
+  "branches": {
+    "drums": {
+      "node": "Branch_Drums",
+      "foliageNode": "Foliage_Drums",
+      "startZ": 0.235,
+      "end": [-0.215, -0.025, 0.515],
+      "baseRadius": 0.017,
+      "tipRadius": 0.0038,
+      "leafCount": 30
+    },
+    "bass": {
+      "node": "Branch_Bass",
+      "foliageNode": "Foliage_Bass",
+      "startZ": 0.240,
+      "end": [0.220, -0.020, 0.525],
+      "baseRadius": 0.018,
+      "tipRadius": 0.0040,
+      "leafCount": 32
+    },
+    "melody": {
+      "node": "Branch_Melody",
+      "foliageNode": "Foliage_Melody",
+      "startZ": 0.210,
+      "end": [-0.245, 0.045, 0.365],
+      "baseRadius": 0.014,
+      "tipRadius": 0.0034,
+      "leafCount": 26
+    },
+    "fx": {
+      "node": "Branch_FX",
+      "foliageNode": "Foliage_FX",
+      "startZ": 0.215,
+      "end": [0.245, 0.040, 0.370],
+      "baseRadius": 0.014,
+      "tipRadius": 0.0034,
+      "leafCount": 26
+    }
+  },
+  "requiredNodes": [
+    "Moss_Island",
+    "Fern_Cluster",
+    "Root_Tendrils",
+    "Seed_Core",
+    "Trunk_Base",
+    "Branch_Drums",
+    "Branch_Bass",
+    "Branch_Melody",
+    "Branch_FX",
+    "Foliage_Drums",
+    "Foliage_Bass",
+    "Foliage_Melody",
+    "Foliage_FX"
+  ]
+}

@@ -1,0 +1,226 @@
+.pane {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    border-left: 1px solid var(--g3d-seam, #35483e);
+    background:
+        radial-gradient(ellipse 68% 58% at 50% 56%, rgba(126, 224, 88, 0.14) 0%, rgba(26, 46, 24, 0.34) 44%, rgba(12, 19, 15, 0.94) 84%),
+        linear-gradient(180deg, #0d1610 0%, #0a110c 100%);
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.subTabs {
+    position: relative;
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 12px 6px;
+    flex: none;
+}
+
+.subTab {
+    --ok-pad-x: 11px;
+    --ok-pad-y: 5px;
+    --ok-font-size: 11.5px;
+    --ok-radius: 999px;
+    min-height: 28px;
+}
+
+.subTab svg {
+    width: 13px;
+    height: 13px;
+}
+
+.stage {
+    position: relative;
+    flex: 1 1 0%;
+    min-height: 220px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.canvasWrap {
+    position: absolute;
+    inset: 0;
+}
+
+.hudLayer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.hudBadge {
+    position: absolute;
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 11px 6px 9px;
+    min-height: 40px;
+    border: 1px solid rgba(126, 158, 114, 0.42);
+    border-radius: 999px;
+    background: linear-gradient(145deg, rgba(22, 34, 24, 0.86), rgba(11, 18, 13, 0.92));
+    box-shadow: inset 0 1px 0 rgba(216, 242, 178, 0.16), 0 8px 20px rgba(3, 8, 4, 0.56);
+    color: var(--g3d-bone, #eef2eb);
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    transition: border-color 140ms var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+        box-shadow 140ms var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1)),
+        transform 120ms var(--ease-snappy, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.hudBadge:hover {
+    border-color: rgba(174, 224, 120, 0.72);
+    box-shadow: inset 0 1px 0 rgba(224, 246, 186, 0.24), 0 8px 22px rgba(5, 12, 6, 0.65);
+}
+
+.hudBadge:active {
+    transform: translateY(1px) scale(0.985);
+}
+
+.hudBadge:focus-visible {
+    outline: 2px solid var(--g3d-amber, #f6b765);
+    outline-offset: 2px;
+}
+
+.hudBadge[data-selected="true"] {
+    border-color: var(--g3d-brass, #e6a652);
+    background: linear-gradient(145deg, rgba(46, 52, 24, 0.92), rgba(17, 24, 14, 0.94));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 224, 156, 0.26),
+        0 0 18px rgba(230, 166, 82, 0.28),
+        0 8px 22px rgba(3, 8, 4, 0.62);
+}
+
+.hudDrums { top: 14%; left: 5%; }
+.hudBass { top: 14%; right: 5%; }
+.hudMelody { top: 47%; left: 4%; }
+.hudFx { top: 47%; right: 5%; }
+
+.hudIcon {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: rgba(126, 224, 88, 0.12);
+    border: 1px solid rgba(174, 224, 120, 0.28);
+    color: var(--g3d-sprout, #aee078);
+    flex: none;
+}
+
+.hudBadge[data-selected="true"] .hudIcon {
+    background: rgba(230, 166, 82, 0.18);
+    border-color: rgba(246, 183, 101, 0.56);
+    color: var(--g3d-amber, #f6b765);
+}
+
+.hudIcon svg {
+    width: 13px;
+    height: 13px;
+}
+
+.hudBody {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+}
+
+.hudBody strong {
+    font: 700 10.5px/1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+    letter-spacing: 0.08em;
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.hudMeter {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2.5px;
+    height: 7px;
+}
+
+.hudSeg {
+    display: block;
+    width: 4px;
+    height: 100%;
+    border-radius: 1px;
+    background: rgba(143, 162, 147, 0.34);
+    transform-origin: bottom;
+    transition: transform 90ms linear, background-color 110ms linear;
+}
+
+.hudSeg[data-lit="true"] {
+    background: var(--g3d-chlorophyll, #7ee058);
+    box-shadow: 0 0 5px rgba(126, 224, 88, 0.45);
+}
+
+.hudSeg[data-lit="true"][data-warm="true"] {
+    background: var(--g3d-amber, #f6b765);
+    box-shadow: 0 0 5px rgba(246, 183, 101, 0.48);
+}
+
+.fullTelemetry {
+    position: absolute;
+    inset: 10px 14px;
+    border: 1px solid var(--g3d-seam, #35483e);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0a120c;
+}
+
+.telemetryCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.caption {
+    position: relative;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 12px 10px;
+    text-align: center;
+    flex: none;
+}
+
+.caption strong {
+    font: 600 12px/1.3 var(--g3d-mono, var(--font-geist-mono), Consolas, monospace);
+    font-variant-numeric: tabular-nums;
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.caption span {
+    font-size: 11px;
+    color: var(--g3d-sage, #b9c8ba);
+}
+
+@media (max-width: 1279px) {
+    .hudBadge { padding: 5px 8px; gap: 6px; }
+    .hudDrums { top: 10%; left: 3%; }
+    .hudBass { top: 10%; right: 3%; }
+    .hudMelody { top: 52%; left: 3%; }
+    .hudFx { top: 52%; right: 3%; }
+}
+
+@media (max-width: 767px) {
+    .pane { border-left: 0; border-top: 1px solid var(--g3d-seam, #35483e); min-height: 290px; }
+    .hudBadge { min-height: 44px; }
+    .subTab { min-height: 36px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hudBadge,
+    .hudSeg { transition: none; }
+}

@@ -189,32 +189,37 @@ textarea {
   font-weight: 400;
 }
 
+.strudel-token-comment {
+  color: #6f8674;
+  font-style: italic;
+}
+
 .strudel-token-string {
-  color: #34d399;
+  color: #aee078;
   font-weight: 500;
 }
 
 .strudel-token-number {
-  color: #fbbf24;
+  color: #f6b765;
   font-weight: 600;
 }
 
 .strudel-token-keyword {
-  color: #f59e0b;
+  color: #e6a652;
   font-weight: 700;
 }
 
 .strudel-token-function {
-  color: #60a5fa;
-  font-weight: 700;
+  color: #dceccb;
+  font-weight: 650;
 }
 
 .strudel-token-punctuation {
-  color: #94a3b8;
+  color: #8fa293;
 }
 
 .strudel-token-operator {
-  color: #38bdf8;
+  color: #d9c27c;
   font-weight: 500;
 }
 

@@ -43,6 +43,30 @@ export function createSpunMetalTexture(seed = 'brass', size = 512): CanvasTextur
     return finish(texture, false);
 }
 
+/** Planar satin finish for a turned brass cap, whose UV origin is the rotation axis. */
+export function createBrushedCapTexture(size = 128): CanvasTexture {
+    const [element, context] = canvas(size, size);
+    const image = context.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            const dx = (x + 0.5) / size * 2 - 1;
+            const dy = (y + 0.5) / size * 2 - 1;
+            const radius = Math.hypot(dx, dy);
+            const angle = Math.atan2(dy, dx) + Math.PI / 4;
+            const fan = Math.pow(0.5 + 0.5 * Math.cos(angle * 2), 5) * Math.min(1, radius * 6);
+            const grain = Math.sin(radius * 142 + Math.sin(radius * 73) * 0.6);
+            const luminance = Math.min(255, Math.round(195 - (dx + dy) * 13 + fan * 45 + grain * 7));
+            const offset = (y * size + x) * 4;
+            image.data[offset] = luminance;
+            image.data[offset + 1] = luminance;
+            image.data[offset + 2] = luminance;
+            image.data[offset + 3] = 255;
+        }
+    }
+    context.putImageData(image, 0, 0);
+    return finish(new CanvasTexture(element), true);
+}
+
 /** Tangent-space normal map of vertical knurl ridges (u around the skirt). */
 export function createKnurlNormalTexture(ridges = 48, width = 512, height = 32): CanvasTexture {
     const [element, context] = canvas(width, height);
