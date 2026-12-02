@@ -181,6 +181,9 @@ Each generated track goes through a 7-step pipeline:
   - Claude Code runs them as `/glass-button`, `/blender-part` and `/blender-ship`.
   - Every other agent follows the same steps by reading the file.
   - They cover: one optical key (CSS, render, GLB or generator prompt); the course loop for one Blender part (One Rule, numbers first, one part per script, render, inspect, at most 3 fix rounds); and verified GLB, FBX or STL delivery.
+- **3D studio sessions.** Any request to build, rig, animate, light, render or fix a Blender scene or asset loads `.agents/skills/blender-3d-studio/SKILL.md`, modes `scene`, `model`, `animate`, `product`, `render`, `fix`.
+  - Claude Code runs `/blender-studio <mode> <subject>`. Every other agent reads `references/command-modes.md`, or pastes `references/portable-prompt.md` when the IDE cannot load skills.
+  - It composes `blender-3d-workflow` (geometry), `blender-3d-director` (look and delivery) and `strudel-visual-style` (product palette). New work goes to `scratch/3d-studio/<slug>/`; never overwrite an existing scene.
 - **Which Claude for 3D work:**
 
   | Model | Use it for |

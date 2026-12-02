@@ -45,6 +45,7 @@
   - `/glass-button "<label>" [secondary|commit|alive] [css|render|glb|prompt]`
   - `/blender-part <asset>/<part>`
   - `/blender-ship <asset> [web|engine|roblox|print]`
+  - `/blender-studio <scene|model|animate|product|render|fix> <subject>` loads `.agents/skills/blender-3d-studio/SKILL.md`; other agents read the same skill and `references/command-modes.md`.
 - **Which Claude for 3D work:**
   - Opus 5.5 for almost everything.
   - Fable 5.2 for long jobs and whole scenes, and to lead Opus agents.
