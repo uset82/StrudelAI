@@ -36,11 +36,11 @@
     "htmlPixelResolution": { "width": 848, "height": 290 }
   },
   "turntable": {
-    "spindleBlenderXY": [-0.018, -0.008],
-    "platterRadius": 0.118,
-    "vinylRadius": 0.105,
-    "centerWeightRadius": 0.032,
-    "tonearmGimbalBlenderXYZ": [0.118, 0.042, 0.090],
+    "spindleBlenderXY": [-0.016, -0.015],
+    "platterRadius": 0.098,
+    "vinylRadius": 0.088,
+    "centerWeightRadius": 0.028,
+    "tonearmGimbalBlenderXYZ": [0.106, 0.036, 0.090],
     "tonearmRestAngleRad": 0.0,
     "tonearmOuterGrooveAngleRad": -0.42,
     "tonearmInnerGrooveAngleRad": -0.58,

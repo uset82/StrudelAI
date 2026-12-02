@@ -99,27 +99,27 @@ def create_brushed_olive_image(size: int = 128) -> bpy.types.Image:
 
 
 def create_backlit_pad_image(name: str, is_emerald: bool, size: int = 96) -> bpy.types.Image:
-    """Subsurface-lit silicone MPC pad gradient: dark rich upper center -> glowing neon lower/edge bloom!"""
+    """Rich high-contrast subsurface silicone pad: deep translucent core -> vivid neon edge & front bloom!"""
     img = bpy.data.images.new(name, width=size, height=size, alpha=False)
     pixels = [0.0] * (size * size * 4)
     for y in range(size):
-        v = y / max(1, size - 1)  # 0 = front/bottom edge (brightest!), 1 = rear/top edge
+        v = y / max(1, size - 1)
         for x in range(size):
             u = x / max(1, size - 1)
             dx = abs(u - 0.5) * 2.0
             dy = abs(v - 0.5) * 2.0
-            edge = max(dx, dy) ** 2.6
-            front_glow = (1.0 - v) ** 1.55
-            glow = min(1.0, 0.24 + 0.56 * front_glow + 0.34 * edge)
+            edge = max(dx, dy) ** 3.2
+            front_glow = (1.0 - v) ** 2.1
+            glow = min(1.0, 0.08 + 0.52 * front_glow + 0.45 * edge)
             idx = (y * size + x) * 4
             if is_emerald:
-                pixels[idx + 0] = 0.08 + 0.26 * glow
-                pixels[idx + 1] = 0.18 + 0.72 * glow
-                pixels[idx + 2] = 0.10 + 0.20 * glow
+                pixels[idx + 0] = 0.04 + 0.16 * glow
+                pixels[idx + 1] = 0.11 + 0.58 * glow
+                pixels[idx + 2] = 0.06 + 0.14 * glow
             else:
-                pixels[idx + 0] = 0.18 + 0.76 * glow
-                pixels[idx + 1] = 0.12 + 0.46 * glow
-                pixels[idx + 2] = 0.06 + 0.12 * glow
+                pixels[idx + 0] = 0.12 + 0.64 * glow
+                pixels[idx + 1] = 0.07 + 0.36 * glow
+                pixels[idx + 2] = 0.03 + 0.08 * glow
             pixels[idx + 3] = 1.0
     img.pixels.foreach_set(pixels)
     img.pack()
@@ -189,25 +189,25 @@ def create_materials():
         # Internally backlit translucent silicone pads (driven dynamically per-stem in R3F too!)
         "pad_emerald_cap": make_pbr_material(
             "Mat_Pad_Cap_Emerald",
-            "#245632",
+            "#1b4726",
             metallic=0.08,
-            roughness=0.32,
+            roughness=0.34,
             clearcoat=0.28,
             clearcoat_roughness=0.20,
             emission_hex="#4be336",
-            emission_strength=1.15,
+            emission_strength=0.72,
             base_image=pad_em_img,
             emissive_from_base_image=True,
         ),
         "pad_amber_cap": make_pbr_material(
             "Mat_Pad_Cap_Amber",
-            "#543a1a",
+            "#473014",
             metallic=0.10,
-            roughness=0.32,
+            roughness=0.34,
             clearcoat=0.28,
             clearcoat_roughness=0.20,
             emission_hex="#f5a433",
-            emission_strength=1.08,
+            emission_strength=0.68,
             base_image=pad_am_img,
             emissive_from_base_image=True,
         ),
@@ -654,22 +654,23 @@ def build_chassis(mats, spec, col):
         )
         add_beveled_box_clean(bm, (0.045, 0.0095, 0.0025), center=(lx, ly, deck_z + 0.0006), mat_idx=1, bevel_width=0.0006, bevel_segs=1)
 
-    # 6. Center Platter Recessed Well + Technics-Style Turntable Deck Details!
+    # 6. Center Platter Recessed Well + Technics-Style Turntable Deck Details (0.0mm overlap with waist & pads!)
     cx, cy = spec["turntable"]["spindleBlenderXY"]
-    add_cylinder(bm, 0.127, 0.125, 0.004, segments=56, center=(cx, cy, deck_z), mat_idx=1)
-    add_ring_annulus(bm, 0.1215, 0.1272, deck_z - 0.0002, deck_z + 0.0028, segments=56, center=(cx, cy, 0.0), mat_idx=2)
+    platter_well_r = spec["turntable"]["platterRadius"] + 0.008
+    add_cylinder(bm, platter_well_r, platter_well_r - 0.002, 0.004, segments=56, center=(cx, cy, deck_z), mat_idx=1)
+    add_ring_annulus(bm, platter_well_r - 0.0045, platter_well_r + 0.0005, deck_z - 0.0002, deck_z + 0.0028, segments=56, center=(cx, cy, 0.0), mat_idx=2)
 
     # 6a. Quartz Strobe Illuminator Prism Tower (7 o'clock of platter)
-    add_beveled_box_clean(bm, (0.015, 0.020, 0.012), center=(cx - 0.114, cy - 0.072, deck_z + 0.006), rot_euler=(0, 0, -0.55), mat_idx=2, bevel_width=0.0015, bevel_segs=2)
-    add_beveled_box_clean(bm, (0.004, 0.013, 0.006), center=(cx - 0.108, cy - 0.068, deck_z + 0.007), rot_euler=(0, 0, -0.55), mat_idx=6, bevel_width=0.0005, bevel_segs=1)
+    add_beveled_box_clean(bm, (0.014, 0.018, 0.011), center=(cx - 0.098, cy - 0.058, deck_z + 0.0055), rot_euler=(0, 0, -0.55), mat_idx=2, bevel_width=0.0014, bevel_segs=2)
+    add_beveled_box_clean(bm, (0.004, 0.012, 0.0055), center=(cx - 0.092, cy - 0.054, deck_z + 0.0065), rot_euler=(0, 0, -0.55), mat_idx=6, bevel_width=0.0005, bevel_segs=1)
 
     # 6b. Recessed 45-RPM Brushed Gold Adapter Puck (10 o'clock of platter)
-    add_cylinder(bm, 0.0185, 0.0180, 0.0032, segments=32, center=(cx - 0.112, cy + 0.066, deck_z + 0.0016), mat_idx=2)
-    add_ring_annulus(bm, 0.0045, 0.0125, deck_z + 0.0030, deck_z + 0.0046, segments=28, center=(cx - 0.112, cy + 0.066, 0.0), mat_idx=4)
+    add_cylinder(bm, 0.0165, 0.0160, 0.0032, segments=32, center=(cx - 0.096, cy + 0.060, deck_z + 0.0016), mat_idx=2)
+    add_ring_annulus(bm, 0.0040, 0.0110, deck_z + 0.0030, deck_z + 0.0046, segments=28, center=(cx - 0.096, cy + 0.060, 0.0), mat_idx=4)
 
     # 6c. Pop-Up Warm Stylus Target Lamp Cylinder (5 o'clock near vinyl rim)
-    add_cylinder(bm, 0.0075, 0.0070, 0.013, segments=24, center=(cx + 0.106, cy - 0.078, deck_z + 0.0065), mat_idx=2)
-    add_beveled_box_clean(bm, (0.0045, 0.007, 0.005), center=(cx + 0.101, cy - 0.074, deck_z + 0.0095), rot_euler=(0, 0, 0.65), mat_idx=7, bevel_width=0.0005, bevel_segs=1)
+    add_cylinder(bm, 0.0070, 0.0065, 0.012, segments=24, center=(cx + 0.092, cy - 0.066, deck_z + 0.0060), mat_idx=2)
+    add_beveled_box_clean(bm, (0.0042, 0.0065, 0.0048), center=(cx + 0.087, cy - 0.062, deck_z + 0.0090), rot_euler=(0, 0, 0.65), mat_idx=7, bevel_width=0.0005, bevel_segs=1)
 
     # 7. Precision Pitch Fader Slot + 9 Calibration Ticks
     px, py, _ = spec["pitchFader"]["blenderXYZ"]
@@ -908,12 +909,12 @@ def build_turntable_assembly(mats, spec, col):
         "Strobe_LED_Ring", bm_strobe, [mats["led_emerald"]], location=(cx, cy, deck_z + 0.0015), collection=col, uv_mode=None
     )
 
-    # 3. Vinyl_Record — Deep Obsidian 180g LP with 14 micro-groove bands + Gold Center Label Ring
+    # 3. Vinyl_Record — Deep Obsidian 180g LP with 12 micro-groove bands + Gold Center Label Ring
     bm_vinyl = bmesh.new()
     add_cylinder(bm_vinyl, vinyl_r, vinyl_r, 0.0034, segments=64, center=(0, 0, 0.0017), mat_idx=0)
-    for g in range(14):
-        r_outer = 0.037 + g * 0.0046
-        r_inner = r_outer - 0.0016
+    for g in range(12):
+        r_outer = 0.033 + g * 0.0043
+        r_inner = r_outer - 0.0015
         segs = 56
         z_base = 0.00342
         z_top = 0.00378
@@ -973,12 +974,12 @@ def build_turntable_assembly(mats, spec, col):
 
     pts = [
         Vector((0.000, 0.000, 0.028)),
-        Vector((0.004, -0.021, 0.0275)),
-        Vector((0.007, -0.044, 0.0265)),
-        Vector((0.006, -0.068, 0.025)),
-        Vector((0.000, -0.092, 0.0235)),
-        Vector((-0.008, -0.114, 0.0218)),
-        Vector((-0.016, -0.134, 0.0205)),
+        Vector((0.004, -0.018, 0.0275)),
+        Vector((0.006, -0.038, 0.0265)),
+        Vector((0.005, -0.058, 0.025)),
+        Vector((0.000, -0.078, 0.0235)),
+        Vector((-0.007, -0.097, 0.0218)),
+        Vector((-0.014, -0.114, 0.0205)),
     ]
     for i in range(len(pts) - 1):
         p0, p1 = pts[i], pts[i + 1]
@@ -988,24 +989,23 @@ def build_turntable_assembly(mats, spec, col):
         add_cylinder(bm_arm, 0.0041, 0.0037, seg.length + 0.0024, segments=20, center=mid, rot_euler=quat.to_euler(), mat_idx=0)
 
     # SME locking collar + Slotted Warm-Gold Headshell + Cartridge + Glowing Stylus Tip
-    add_cylinder(bm_arm, 0.0054, 0.0052, 0.0065, segments=20, center=(-0.017, -0.136, 0.0205), rot_euler=(math.pi * 0.5, 0.0, -0.36), mat_idx=3)
+    add_cylinder(bm_arm, 0.0054, 0.0052, 0.0065, segments=20, center=(-0.015, -0.116, 0.0205), rot_euler=(math.pi * 0.5, 0.0, -0.36), mat_idx=3)
     add_rounded_prism(
-        bm_arm, 0.0165, 0.034, 0.0068, corner_r=0.003, chamfer=0.001, corner_segs=4,
-        center=(-0.023, -0.148, 0.0205), rot_euler=(0.0, 0.0, -0.36), mat_idx=0
+        bm_arm, 0.016, 0.032, 0.0068, corner_r=0.003, chamfer=0.001, corner_segs=4,
+        center=(-0.021, -0.127, 0.0205), rot_euler=(0.0, 0.0, -0.36), mat_idx=0
     )
     add_beveled_box_clean(
-        bm_arm, (0.0024, 0.017, 0.002), center=(-0.026, -0.147, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
+        bm_arm, (0.0022, 0.016, 0.002), center=(-0.024, -0.126, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
     )
     add_beveled_box_clean(
-        bm_arm, (0.0024, 0.017, 0.002), center=(-0.020, -0.149, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
+        bm_arm, (0.0022, 0.016, 0.002), center=(-0.018, -0.128, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
     )
     add_beveled_box_clean(
-        bm_arm, (0.011, 0.022, 0.0075), center=(-0.023, -0.148, 0.0145), rot_euler=(0.0, 0.0, -0.36), mat_idx=2, bevel_width=0.0008, bevel_segs=1
+        bm_arm, (0.011, 0.020, 0.0075), center=(-0.021, -0.127, 0.0145), rot_euler=(0.0, 0.0, -0.36), mat_idx=2, bevel_width=0.0008, bevel_segs=1
     )
-    # Tiny glowing emerald cartridge status jewel
-    add_cylinder(bm_arm, 0.0018, 0.0010, 0.0035, segments=12, center=(-0.026, -0.156, 0.0115), mat_idx=4)
+    add_cylinder(bm_arm, 0.0018, 0.0010, 0.0035, segments=12, center=(-0.024, -0.135, 0.0115), mat_idx=4)
     add_beveled_box_clean(
-        bm_arm, (0.015, 0.0025, 0.0025), center=(-0.011, -0.143, 0.022), rot_euler=(0.0, 0.0, -0.22), mat_idx=3, bevel_width=0.0004, bevel_segs=1
+        bm_arm, (0.014, 0.0025, 0.0025), center=(-0.009, -0.122, 0.022), rot_euler=(0.0, 0.0, -0.22), mat_idx=3, bevel_width=0.0004, bevel_segs=1
     )
 
     tonearm = finalize_mesh_object(

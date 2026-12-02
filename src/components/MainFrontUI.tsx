@@ -32,15 +32,20 @@ type LibraryAction = (prompt: string) => void;
  */
 function ChannelMeter({ laneId, readChannelLevel }: { laneId: string; readChannelLevel: ProjectBrowserExtensionProps['readChannelLevel'] }) {
     const bars = useRef<Array<HTMLSpanElement | null>>([]);
-    const [available, setAvailable] = useState(false);
+    const meter = useRef<HTMLSpanElement | null>(null);
     useEffect(() => {
-        if (!readChannelLevel) { setAvailable(false); return; }
+        if (!readChannelLevel) return;
         let frame = 0;
         let alive = true;
         const tick = () => {
             if (!alive) return;
             const level = readChannelLevel(laneId);
-            setAvailable(Boolean(level));
+            if (meter.current) {
+                meter.current.dataset.available = level ? 'true' : 'false';
+                meter.current.title = level
+                    ? 'Live post-effects level'
+                    : 'Level unavailable: this lane has no audio orbit in the current mode';
+            }
             const lit = level ? Math.round(Math.min(1, level.rms * 3.4) * bars.current.length) : 0;
             bars.current.forEach((bar, index) => {
                 if (!bar) return;
@@ -53,8 +58,7 @@ function ChannelMeter({ laneId, readChannelLevel }: { laneId: string; readChanne
         return () => { alive = false; cancelAnimationFrame(frame); };
     }, [laneId, readChannelLevel]);
 
-    return <span className={styles.meter} data-available={available || undefined}
-        title={available ? 'Live post-effects level' : 'Level unavailable: this lane has no audio orbit in the current mode'} aria-hidden="true">
+    return <span ref={meter} className={styles.meter} aria-hidden="true">
         {Array.from({ length: 5 }, (_, index) =>
             <i key={index} ref={node => { bars.current[index] = node; }} className={styles.meterBar}/>)}
     </span>;
