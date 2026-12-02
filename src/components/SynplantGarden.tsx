@@ -277,8 +277,8 @@ function saveFavorites(favs: TrackGenome[]) {
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
-function makeForest(base: TrackGenome, depth: MutationDepth) {
-    return buildMutationForest(base, depth);
+function makeForest(base: TrackGenome, depth: MutationDepth, generation = 0) {
+    return buildMutationForest(base, depth, generation);
 }
 
 function makeBulbBranches(base: TrackGenome, growthByBranch: readonly number[]) {
@@ -388,6 +388,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const shiftHeldRef = useRef(false);
     const fineToggleRef = useRef(false);
     const seedCounterRef = useRef(1);
+    const forestGenRef = useRef(0);
     const growReqSeqRef = useRef(Date.now());
 
     // Synchronous instrument snapshot for Codex's `GardenInstrumentPort.inspect()` and `grow()`.
@@ -602,9 +603,9 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         setPage(nextPage);
     }, [stopAuditionNow]);
 
-    const applyGenome = useCallback((trackId: InstrumentType, g: TrackGenome) => {
+    const applyGenome = useCallback((trackId: InstrumentType, g: TrackGenome, play = true) => {
         stopAuditionNow(false);
-        onApplyPattern(trackId, genomeToPattern({ ...g, trackId }));
+        onApplyPattern(trackId, genomeToPattern({ ...g, trackId }), play);
     }, [onApplyPattern, stopAuditionNow]);
 
     const resetPlantSnapshotForNewSeed = useCallback((
@@ -717,13 +718,31 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         showStatus(`Seed "${normalized}" planted (${TRACK_LABELS[activeTrack]})`);
     }, [activeTrack, depth, plantSeedGenome, showStatus]);
 
-    const growForestAction = useCallback((base: TrackGenome = parent, depthOverride: MutationDepth = depth) => {
-        const nextForest = makeForest(base, depthOverride);
+    const growForestAction = useCallback((base: TrackGenome = parent, depthOverride: MutationDepth = depth, advanceGeneration = false) => {
+        if (advanceGeneration) forestGenRef.current += 1;
+        const nextForest = makeForest(base, depthOverride, forestGenRef.current);
         setForest(nextForest);
         const first = nextForest[0];
         setSelectedForestId(first ? gardenGenomeFavoriteKey(first) : null);
-        showStatus(`${DEPTH_META[depthOverride].label} forest grown. Select a variant to review it.`);
-    }, [depth, parent, showStatus]);
+        if (advanceGeneration && first) {
+            const snap = liveSnapshotRef.current;
+            const keptRadii = snap.slotRadii.Original.some(r => r > 0.05) ? snap.slotRadii.Original : NOTE_RING.map(() => 0.32);
+            setParent(first);
+            parentRef.current = first;
+            resetPlantSnapshotForNewSeed(first, first.trackId ?? activeTrack, depthOverride, keptRadii);
+            const info = summarizeGenome(first);
+            const label = `${info.vibe} ${info.synth}`;
+            const engine = getEngine();
+            if (first.trackId === 'drums' && isDrumKitId(first.drumKit)) {
+                void engine.auditionDrumKitPreview(first, { bpm: stateRef.current?.bpm ?? 118, sourceLabel: label });
+            } else {
+                void engine.auditionOnce(first, { noteName: defaultTestNoteForTrack(first.trackId), durationMs: 520, sourceLabel: label });
+            }
+            showStatus(`New ${DEPTH_META[depthOverride].label} forest · ${label}`);
+            return;
+        }
+        showStatus(`${DEPTH_META[depthOverride].label} forest ready · click any patch to load & hear it`);
+    }, [activeTrack, depth, getEngine, parent, resetPlantSnapshotForNewSeed, showStatus]);
 
     const changeDepth = useCallback((d: MutationDepth) => {
         setDepth(d);
@@ -770,14 +789,33 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const handleBreed = useCallback((g: TrackGenome) => {
         if (!breedPick) {
             setBreedPick(g);
-            showStatus('First parent marked for breeding');
+            const info = summarizeGenome(g);
+            showStatus(`Marked "${info.vibe} ${info.synth}" — select another patch and click Breed`);
             return;
         }
-        const child = breedGenomes(breedPick, g);
+        if (breedPick.id === g.id) {
+            setBreedPick(null);
+            showStatus('Breeding mark cleared');
+            return;
+        }
+        const child: TrackGenome = { ...breedGenomes(breedPick, g), trackId: activeTrack };
         setBreedPick(null);
-        plantSeedGenome(child, activeTrack, 0);
-        showStatus('Bred seed planted');
-    }, [activeTrack, breedPick, plantSeedGenome, showStatus]);
+        const keptRadii = bulbGrowthRef.current.some(r => r > 0.05) ? bulbGrowthRef.current : NOTE_RING.map(() => 0.35);
+        setParent(child);
+        parentRef.current = child;
+        setForest(prev => [child, ...prev.slice(0, 8)]);
+        setSelectedForestId(gardenGenomeFavoriteKey(child));
+        resetPlantSnapshotForNewSeed(child, activeTrack, depth, keptRadii);
+        const childInfo = summarizeGenome(child);
+        const label = `${childInfo.vibe} ${childInfo.synth}`;
+        const engine = getEngine();
+        if (child.trackId === 'drums' && isDrumKitId(child.drumKit)) {
+            void engine.auditionDrumKitPreview(child, { bpm: stateRef.current?.bpm ?? 118, sourceLabel: label });
+        } else {
+            void engine.auditionOnce(child, { noteName: defaultTestNoteForTrack(activeTrack), durationMs: 520, sourceLabel: label });
+        }
+        showStatus(`Bred hybrid "${label}" loaded into plant`);
+    }, [activeTrack, breedPick, depth, getEngine, resetPlantSnapshotForNewSeed, showStatus]);
 
     const selectBranch = useCallback((idx: number) => {
         const safeIdx = ((idx % 12) + 12) % 12;
@@ -1448,10 +1486,92 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         }
     }, [activeTrack, comparisonPort, growPrompt, onApplyPattern, showStatus, stopAuditionNow, targetDrumSample]);
 
-    const selectForestVariant = useCallback((g: TrackGenome) => {
+    const selectForestVariant = useCallback((g: TrackGenome, autoAudition = true) => {
+        const nextSeed: TrackGenome = {
+            ...g,
+            trackId: g.trackId ?? activeTrackRef.current,
+            seedKey: g.seedKey ?? parentRef.current.seedKey ?? normalizeSeedKey(g.id),
+        };
         setSelectedForestId(gardenGenomeFavoriteKey(g));
-        showStatus('Forest variant selected');
-    }, [showStatus]);
+        setParent(nextSeed);
+        parentRef.current = nextSeed;
+        const snap = liveSnapshotRef.current;
+        const keptRadii = snap.slotRadii.Original.some(r => r > 0.05) ? snap.slotRadii.Original.slice() : NOTE_RING.map(() => 0.32);
+        resetPlantSnapshotForNewSeed(nextSeed, nextSeed.trackId, depth, keptRadii);
+        const info = summarizeGenome(nextSeed);
+        const label = `${info.vibe} ${info.synth}`;
+        if (autoAudition) {
+            const engine = getEngine();
+            if (nextSeed.trackId === 'drums' && isDrumKitId(nextSeed.drumKit)) {
+                void engine.auditionDrumKitPreview(nextSeed, { bpm: stateRef.current?.bpm ?? 118, sourceLabel: label }).then(res => {
+                    if (res.ok) showStatus(`Loaded & playing ${label}`);
+                });
+            } else {
+                const noteName = defaultTestNoteForTrack(nextSeed.trackId);
+                void engine.auditionOnce(nextSeed, { noteName, durationMs: 540, sourceLabel: label }).then(res => {
+                    if (res.ok) showStatus(`Loaded & playing ${label} (${noteName})`);
+                });
+            }
+        } else {
+            showStatus(`Loaded ${label} into plant`);
+        }
+    }, [depth, getEngine, resetPlantSnapshotForNewSeed, showStatus]);
+
+    const handleChangePlantSound = useCallback((value: string) => {
+        stopAuditionNow(true);
+        if (activeTrack === 'drums' && isDrumKitId(value)) {
+            const kitDef = GITHUB_DRUM_KITS[value];
+            const nextSeed: TrackGenome = {
+                ...parentRef.current,
+                trackId: 'drums',
+                drumKit: value,
+                drumDepth: depth,
+                drumGroove: parentRef.current.drumGroove ?? 0,
+                synth: kitDef.shortLabel,
+            };
+            setParent(nextSeed);
+            parentRef.current = nextSeed;
+            forestGenRef.current += 1;
+            const nextForest = makeForest(nextSeed, depth, forestGenRef.current);
+            // Put an exact variant of the chosen kit first so the library reflects the chosen drum machine
+            const kitFirst: TrackGenome = {
+                ...nextForest[0],
+                drumKit: value,
+                id: `drum_${depth}_${value.toLowerCase()}_${nextForest[0].drumGroove ?? 0}_sel`,
+            };
+            const mergedForest = [kitFirst, ...nextForest.slice(1)];
+            setForest(mergedForest);
+            setSelectedForestId(gardenGenomeFavoriteKey(kitFirst));
+            const keptRadii = bulbGrowthRef.current.some(r => r > 0.05) ? bulbGrowthRef.current : NOTE_RING.map(() => 0.35);
+            resetPlantSnapshotForNewSeed(kitFirst, 'drums', depth, keptRadii);
+            const info = summarizeGenome(kitFirst);
+            void getEngine().auditionDrumKitPreview(kitFirst, {
+                bpm: stateRef.current?.bpm ?? 118,
+                sourceLabel: `${info.vibe} ${kitDef.shortLabel}`,
+            });
+            showStatus(`Plant drum kit set to ${kitDef.label}`);
+            return;
+        }
+        const nextSeed: TrackGenome = { ...parentRef.current, synth: value };
+        setParent(nextSeed);
+        parentRef.current = nextSeed;
+        forestGenRef.current += 1;
+        const nextForest = makeForest(nextSeed, depth, forestGenRef.current);
+        const synthFirst: TrackGenome = { ...nextForest[0], synth: value, id: `${nextForest[0].id}_${value}` };
+        const mergedForest = [synthFirst, ...nextForest.slice(1)];
+        setForest(mergedForest);
+        setSelectedForestId(gardenGenomeFavoriteKey(synthFirst));
+        const keptRadii = bulbGrowthRef.current.some(r => r > 0.05) ? bulbGrowthRef.current : NOTE_RING.map(() => 0.35);
+        resetPlantSnapshotForNewSeed(synthFirst, activeTrack, depth, keptRadii);
+        const noteName = defaultTestNoteForTrack(activeTrack);
+        const info = summarizeGenome(synthFirst);
+        void getEngine().auditionOnce(synthFirst, {
+            noteName,
+            durationMs: 520,
+            sourceLabel: `${info.vibe} ${info.synth}`,
+        });
+        showStatus(`Plant synth set to ${value}`);
+    }, [activeTrack, depth, getEngine, resetPlantSnapshotForNewSeed, showStatus, stopAuditionNow]);
 
     const auditionGenomePreview = useCallback((g: TrackGenome, label: string, options?: { noteName?: string; plucked?: boolean; durationMs?: number }) => {
         const engine = getEngine();
@@ -1742,10 +1862,39 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                         </div>
 
                         <div className="garden-heading-actions">
-                        {page !== 'patches' && <select className="garden-mobile-track" aria-label="Garden target track"
+                        {page !== 'patches' && <select className="garden-mobile-track" aria-label="Garden target track" title="Choose which Studio track the plant controls"
                             value={activeTrack} onChange={event => switchTrack(event.currentTarget.value as InstrumentType)}>
                             {TRACKS.map(track => <option key={track} value={track}>{TRACK_LABELS[track]}</option>)}
                         </select>}
+                        {page === 'grow' && (
+                            activeTrack === 'drums' ? (
+                                <select
+                                    className="garden-sound-select"
+                                    aria-label="Plant sound"
+                                    title="Change the drum kit loaded in the plant"
+                                    value={isDrumKitId(activeSlotSeed.drumKit) ? activeSlotSeed.drumKit : 'RolandTR909'}
+                                    onChange={event => handleChangePlantSound(event.currentTarget.value)}
+                                >
+                                    {Object.values(GITHUB_DRUM_KITS).map(kit => (
+                                        <option key={kit.id} value={kit.id}>{kit.label}</option>
+                                    ))}
+                                </select>
+                            ) : (
+                                <select
+                                    className="garden-sound-select"
+                                    aria-label="Plant sound"
+                                    title="Change the oscillator timbre loaded in the plant"
+                                    value={activeSlotSeed.synth}
+                                    onChange={event => handleChangePlantSound(event.currentTarget.value)}
+                                >
+                                    <option value="sawtooth">Sawtooth</option>
+                                    <option value="square">Square</option>
+                                    <option value="triangle">Triangle</option>
+                                    <option value="sine">Sine</option>
+                                    <option value="pink">Pink Noise</option>
+                                </select>
+                            )
+                        )}
                                     <button type="button" className="garden-library-open optical-key optical-key--square" ref={libraryButtonRef}
                                         aria-label="Open patch library" aria-expanded={libraryOpen} aria-controls="garden-patch-library"
                                         onClick={() => { stopAuditionNow(true); setLibraryOpen(true); }}><PanelRight size={17}/></button>
@@ -1863,7 +2012,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                             <aside className="garden-library" id="garden-patch-library" data-g3d-region="library" data-open={libraryOpen} aria-label="Mutation library">
                                 <header className="garden-section-header">
                                     <div><small>Mutation library</small><h4>{TRACK_LABELS[activeTrack]} patches</h4></div>
-                                    <button type="button" className="optical-key optical-key--tab" onClick={() => { setLibrary('variants'); growForestAction(parent, depth); }}><Sprout size={16} />Grow Forest</button>
+                                    <button type="button" className="optical-key optical-key--tab" onClick={() => { setLibrary('variants'); growForestAction(parent, depth, true); }}><Sprout size={16} />Grow Forest</button>
                                     <button type="button" className="garden-library-close optical-key optical-key--square" ref={libraryCloseRef}
                                         onClick={closeLibrary} aria-label="Close patch library"><X size={16}/></button>
                                 </header>
@@ -1892,16 +2041,26 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 <div className="garden-library-list studio-scrollbar">
                                     {libraryGenomes.map((g, index) => {
                                         const info = summarizeGenome(g);
+                                        const rowLabel = `${info.vibe} ${info.synth}`;
+                                        const rowPlaying = isAuditioning(rowLabel);
+                                        const rowMarked = breedPick?.id === g.id;
                                         return (
-                                            <div className="garden-patch-row" key={gardenGenomeFavoriteKey(g)} data-selected={librarySelection === g}>
-                                                <button type="button" className="garden-row-play" aria-label={`Audition ${info.vibe} ${info.synth}`}
-                                                    onClick={() => { selectForestVariant(g); auditionGenomePreview(g, `${info.vibe} ${info.synth}`); }}>
-                                                    <Play size={14} aria-hidden="true" />
+                                            <div className="garden-patch-row" key={gardenGenomeFavoriteKey(g)} data-selected={librarySelection === g} data-playing={rowPlaying || undefined} data-marked={rowMarked || undefined}>
+                                                <button type="button" className="garden-row-play" aria-label={rowPlaying ? `Stop ${rowLabel}` : `Audition ${rowLabel}`}
+                                                    onClick={() => {
+                                                        if (rowPlaying) {
+                                                            stopAuditionNow(false);
+                                                            showStatus(`Stopped ${rowLabel}`);
+                                                            return;
+                                                        }
+                                                        selectForestVariant(g, true);
+                                                    }}>
+                                                    {rowPlaying ? <Square size={12} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
                                                 </button>
                                                 <button
                                                     className="garden-patch-select optical-key optical-key--tab"
                                                     type="button"
-                                                    onClick={() => selectForestVariant(g)}
+                                                    onClick={() => selectForestVariant(g, true)}
                                                     aria-pressed={librarySelection === g}
                                                 >
 
@@ -1925,14 +2084,23 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 </div>
                                 {librarySelection && (
                                     <div className="garden-library-footer">
-                                        <div><small>Selected patch</small><h4>{librarySelectionInfo?.vibe} {librarySelectionInfo?.synth}</h4></div>
+                                        <div className="garden-library-live-status" data-listening={auditionStatus.listening ? 'true' : 'false'}>
+                                            <span className="truncate">{actionStatus}</span>
+                                        </div>
                                         <div className="garden-actions">
                                             <button
                                                 type="button"
                                                 className={auditionKey(patchAuditionLabel)}
-                                                onClick={() => auditionGenomePreview(librarySelection, patchAuditionLabel)}
+                                                onClick={() => {
+                                                    if (isAuditioning(patchAuditionLabel)) {
+                                                        stopAuditionNow(false);
+                                                        showStatus(`Stopped ${patchAuditionLabel}`);
+                                                        return;
+                                                    }
+                                                    auditionGenomePreview(librarySelection, patchAuditionLabel);
+                                                }}
                                             >
-                                                Audition
+                                                {isAuditioning(patchAuditionLabel) ? 'Stop' : 'Audition'}
                                             </button>
                                             <button
                                                 type="button"
@@ -1940,16 +2108,29 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                                 aria-pressed={breedPick?.id === librarySelection.id}
                                                 onClick={() => handleBreed(librarySelection)}
                                             >
-                                                {breedPick ? 'Breed' : 'Mark'}
+                                                {breedPick ? (breedPick.id === librarySelection.id ? 'Marked' : 'Breed') : 'Mark'}
                                             </button>
-                                            <button type="button" className="optical-key optical-key--tab" onClick={() => plantSeedGenome(librarySelection, librarySelection.trackId ?? activeTrack, 0)}>Plant</button>
+                                            <button
+                                                type="button"
+                                                className="optical-key optical-key--tab"
+                                                title="Re-seed the plant and generate 9 fresh mutations from this patch"
+                                                onClick={() => {
+                                                    forestGenRef.current += 1;
+                                                    plantSeedGenome(librarySelection, librarySelection.trackId ?? activeTrack, 0.35);
+                                                    auditionGenomePreview(librarySelection, patchAuditionLabel);
+                                                    showStatus(`Planted ${patchAuditionLabel} & grew 9 new mutations`);
+                                                }}
+                                            >
+                                                Plant
+                                            </button>
                                             <button
                                                 type="button"
                                                 className="garden-apply optical-key optical-key--tab optical-key--commit"
-                                                title="Replace the track pattern with this patch"
+                                                title="Apply this patch to the Studio track and play it now"
                                                 onClick={() => {
-                                                    applyGenome(activeTrack, librarySelection);
-                                                    showStatus(`Selected patch applied to ${TRACK_LABELS[activeTrack]}`);
+                                                    selectForestVariant(librarySelection, false);
+                                                    applyGenome(activeTrack, librarySelection, true);
+                                                    showStatus(`✓ Applied ${patchAuditionLabel} to ${TRACK_LABELS[activeTrack]} (playing)`);
                                                 }}
                                             >
                                                 Apply patch

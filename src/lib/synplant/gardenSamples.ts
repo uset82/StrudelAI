@@ -89,7 +89,7 @@ export async function loadGardenSample(ctx: Decoder, sound: string, sampleIndex?
             // Switching slots never poisons a shared cached sample or returns a late hit to the cancelled voice.
             const key = sample.url;
             const fetchDecode = (url: string) =>
-                fetch(url.replace('#', '%23'), { signal: AbortSignal.timeout(10000) })
+                fetch(url.replace('#', '%23'), { signal: AbortSignal.timeout(2500) })
                     .then(r => { if (!r.ok) throw Error('Sample unavailable'); return r.arrayBuffer(); })
                     .then(raw => ctx.decodeAudioData(raw));
             loading = fetchDecode(key).catch(err => {

@@ -22,7 +22,16 @@
 .garden-instrument .garden-name h3 { color: #f4f3e7; font-size: clamp(17px,2.5cqw,24px); font-weight: 650; line-height: 1.2; }
 .garden-instrument .garden-name p { color: #d5d7be; font-weight: 500; font-size: 12px; letter-spacing: .065em; }
 .garden-heading-actions { display: flex; align-items: center; gap: 9px; margin-left: auto; }
-.garden-instrument .garden-mobile-track { display: block; max-width: 94px; height: 44px; color: #c8d3b8; font-size: 12px; background: transparent; border: 0; }
+.garden-instrument .garden-mobile-track,
+.garden-instrument .garden-sound-select {
+    display: block; height: 38px; padding: 0 22px 0 9px; color: #e8ecd9; font-size: 12px; font-weight: 600;
+    background-color: #1a2a16; border: 1px solid #4f633d; border-radius: 7px;
+    box-shadow: inset 0 1px #a6be6f26, 0 2px 5px #0004; cursor: pointer;
+}
+.garden-instrument .garden-mobile-track { max-width: 96px; }
+.garden-instrument .garden-sound-select { max-width: 146px; color: #f3dca2; border-color: #7c6836; background-color: #232816; }
+.garden-instrument .garden-mobile-track option,
+.garden-instrument .garden-sound-select option { background: #142113; color: #eef0e4; }
 .garden-instrument .garden-workflow-row { margin-top: 6px; gap: 8px; flex-wrap: nowrap; }
 .garden-instrument .garden-workflow-row nav { display: flex; flex: 0 1 622px; min-width: 0; padding: 0; background: #172514; border: 1px solid #46563a; box-shadow: inset 0 1px #98ae6329,0 2px 7px #0005; border-radius: 9px; }
 .garden-workflow-row nav .optical-key { flex: 1 1 0; --ok-font-size: 14px; --ok-pad-x: 7px; }
@@ -111,8 +120,12 @@
 .garden-library .garden-row-play::before { content: ''; position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 1px solid #647744; background: linear-gradient(130deg,#354c24,#182a16); }
 .garden-library .garden-row-play svg { position: relative; fill: #bedc82; color: #bedc82; }
 .garden-library .garden-star[aria-pressed="true"] svg { fill: #e4ba6c; color: #e4ba6c; }
-.garden-library .garden-library-footer { flex: none; padding: 5px 0 0; border: 0; }
-.garden-library .garden-library-footer > div:first-child { display: none; }
+.garden-library .garden-library-list .garden-patch-row[data-marked="true"] { border: 1px dashed #efb661; border-radius: 9px; background: linear-gradient(110deg,#594624aa,#2b2717a1); }
+.garden-library .garden-library-list .garden-patch-row[data-playing="true"] .garden-row-play::before { border-color: #d6f27c; background: radial-gradient(circle,#5a852d,#284516); box-shadow: 0 0 10px #b7e35a66; }
+.garden-library .garden-library-list .garden-patch-row[data-playing="true"] .garden-row-play svg { fill: #f6ffd4; color: #f6ffd4; }
+.garden-library .garden-library-footer { flex: none; padding: 5px 0 0; border: 0; display: flex; flex-direction: column; gap: 5px; }
+.garden-library .garden-library-footer > .garden-library-live-status { display: flex; align-items: center; min-height: 22px; padding: 2px 7px; border-radius: 5px; background: #0d180db8; border: 1px solid #3c4d31; color: #cfe0b4; font-size: 11px; line-height: 1.3; }
+.garden-library .garden-library-footer > .garden-library-live-status[data-listening="true"] { border-color: #9ec953; color: #eefac9; background: #1d3217d9; }
 .garden-library .garden-library-footer .garden-actions { display: flex; flex: 1; gap: 3px; flex-wrap: nowrap; }
 .garden-library .garden-library-footer .optical-key { flex: 1; --ok-pad-x: 3px; --ok-font-size: 11px; }
 .garden-grow > #garden-comparison-bar { grid-column: 1 / -1; }
@@ -146,7 +159,8 @@
     .garden-instrument .garden-name svg { width: 22px; }
     .garden-instrument .garden-name p { font-size: 9px; letter-spacing: 0; max-width: 40vw; text-overflow: ellipsis; }
     .garden-instrument .garden-heading-actions { flex: 0 0 auto; gap: 2px; }
-    .garden-instrument .garden-mobile-track { width: 54px; font-size: 11px; }
+    .garden-instrument .garden-mobile-track { width: 62px; height: 40px; padding: 0 4px; font-size: 11px; }
+    .garden-instrument .garden-sound-select { width: 84px; height: 40px; padding: 0 4px; font-size: 11px; }
     .garden-instrument .garden-workflow-row { flex-wrap: wrap; margin-top: 2px; }
     .garden-instrument .garden-workflow-row nav { flex: 1 1 100%; width: 100%; }
     .garden-instrument .garden-workflow-row nav .optical-key { --ok-pad-x: 3px; --ok-font-size: 12px; }
@@ -187,8 +201,7 @@
     .garden-bulb-frame [data-grow-controls] { translate: var(--garden-ring-shift) 0; }
 }
 @container garden-console (min-width: 900px) {
-    .garden-instrument .garden-heading-actions { padding-inline-end: 4.5%; }
-    .garden-instrument .garden-mobile-track,
+    .garden-instrument .garden-heading-actions { padding-inline-end: 1%; }
     .garden-instrument .garden-heading-actions .garden-library-open,
     .garden-instrument .garden-library .garden-library-close { display: none; }
 }

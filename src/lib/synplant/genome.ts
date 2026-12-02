@@ -458,23 +458,25 @@ export function stepBranchRadius(input: {
  * For `drums`, guarantees all 9 slots span 9 distinct `(drumKit, drumGroove)` combinations
  * across real GitHub hardware drum machines & CC0 acoustic kits so no two rows repeat the same sound.
  */
-export function buildMutationForest(base: TrackGenome, depth: MutationDepth): TrackGenome[] {
+export function buildMutationForest(base: TrackGenome, depth: MutationDepth, generation = 0): TrackGenome[] {
     const seed = base.seedKey ?? base.id;
+    const genSuffix = generation > 0 ? `|gen:${generation}` : '';
     if (base.trackId !== 'drums') {
         return Array.from({ length: 9 }, (_, i) =>
-            mutateGenome(base, depth, `forest-v2|${seed}|${base.trackId}|${depth}|${i}`),
+            mutateGenome(base, depth, `forest-v2|${seed}|${base.trackId}|${depth}|${i}${genSuffix}`),
         );
     }
 
     const kits = DEPTH_DRUM_KITS[depth];
-    const seedOffset = hashSeed(`drum-forest-v3|${seed}|${depth}`) % 9;
+    const seedOffset = hashSeed(`drum-forest-v3|${seed}|${depth}${genSuffix}`) % 9;
+    const grooveShift = generation > 0 ? (hashSeed(`drum-gshift|${seed}|${depth}|${generation}`) % 8) + 1 : 0;
     return Array.from({ length: 9 }, (_, i) => {
-        const key = `forest-v3|${seed}|drums|${depth}|${i}`;
+        const key = `forest-v3|${seed}|drums|${depth}|${i}${genSuffix}`;
         const mutated = mutateGenome(base, depth, key);
-        const pairIdx = (i + seedOffset) % 9;
-        const drumKit = kits[pairIdx % kits.length];
-        const drumGroove = pairIdx;
-        const drumTake = (i + seedOffset) % 3;
+        const kitIdx = (i + seedOffset) % kits.length;
+        const drumKit = kits[kitIdx];
+        const drumGroove = (i + seedOffset + grooveShift) % 9;
+        const drumTake = (i + seedOffset + generation) % 3;
         const groove = getDrumGroove(depth, drumGroove);
         return {
             ...mutated,
