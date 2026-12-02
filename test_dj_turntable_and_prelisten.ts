@@ -439,16 +439,13 @@ async function main() {
     const cueHtml = renderToStaticMarkup(
         React.createElement(DJCuePanel, {
             active: true,
-            canCueA: true,
-            canCueB: true,
             getGraph: async () => ({
                 context: fakeCtx,
                 sourceA: deckDest,
                 sourceB: deckDest,
+                openSplitCue: () => { throw new Error('Static markup must not open audio'); },
             }),
             onListenPreview: async () => mixPreview,
-            splitCueDeck: 'B',
-            onToggleSplitCue: () => {},
         }),
     );
     assert.ok(cueHtml.includes('Listen A'));

@@ -1,5 +1,5 @@
 /**
- * Silent OfflineAudioContext "Listen First" Pre-Audition Renderer & Split-Cue Router.
+ * Silent OfflineAudioContext "Listen First" Pre-Audition Renderer.
  *
  * Powers both:
  * 1. User "Listen First" (auditioning Deck A, Deck B, or a beat-matched 4/8-bar
@@ -16,6 +16,13 @@ export type DjSmartTransitionStyle =
   | 'filter_sweep'
   | 'echo_out'
   | 'smooth_blend';
+
+export function djFilterSweep(progress: number) {
+  return {
+    incoming: 0.2 + 0.3 * Math.min(progress * 2, 1),
+    outgoing: 0.5 + 0.28 * Math.max(0, progress * 2 - 1),
+  };
+}
 
 export interface DjPreListenResult {
   ok: boolean;
@@ -248,9 +255,8 @@ export async function renderDjPreviewWav(
     const followerChain = createDjDeckFxChain(ctx, {
       bpm: targetBpm,
       ...followerInput.eqFx,
-      // Bass-swap & filter-sweep start the incoming deck with sculpted low end
       low: style === 'bass_swap' ? 0.08 : (followerInput.eqFx?.low ?? 0.5),
-      filter: style === 'filter_sweep' ? 0.78 : (followerInput.eqFx?.filter ?? 0.5),
+      filter: style === 'filter_sweep' ? djFilterSweep(0).incoming : (followerInput.eqFx?.filter ?? 0.5),
     });
 
     const leaderCross = ctx.createGain();
@@ -273,7 +279,6 @@ export async function renderDjPreviewWav(
     const midTime = durationSec * 0.5;
     if (style === 'bass_swap') {
       // At phrase midpoint, restore incoming bass and cut outgoing bass cleanly
-      setTimeout(() => {}, 0); // pure offline timeline scheduling via setValueAtTime
       // Schedule via offline suspend/resume at midpoint for exact FX chain update
       void ctx.suspend(midTime).then(() => {
         leaderChain.update({ low: 0.08, killLow: true }, 0.08);
@@ -281,11 +286,15 @@ export async function renderDjPreviewWav(
         void ctx.resume();
       });
     } else if (style === 'filter_sweep') {
-      void ctx.suspend(midTime).then(() => {
-        leaderChain.update({ filter: 0.82 }, 0.12);
-        followerChain.update({ filter: 0.5 }, 0.12);
-        void ctx.resume();
-      });
+      for (let step = 1; step < steps; step++) {
+        const progress = step / steps;
+        void ctx.suspend(durationSec * progress).then(() => {
+          const filter = djFilterSweep(progress);
+          leaderChain.update({ filter: filter.outgoing });
+          followerChain.update({ filter: filter.incoming });
+          void ctx.resume();
+        });
+      }
     } else if (style === 'echo_out') {
       const echoTime = durationSec * 0.62;
       void ctx.suspend(echoTime).then(() => {
@@ -348,36 +357,5 @@ export async function renderDjPreviewWav(
     bpmA: options.deckA.bpm,
     bpmB: options.deckB.bpm,
     phaseOffsetMs: 0,
-  };
-}
-
-/**
- * Mobile / Tablet Split-Cue Router (Master -> Left Ear, Cue -> Right Ear).
- * Allows DJ headphone cueing on any single-output phone, tablet, or laptop
- * using a standard DJ Y-splitter cable.
- */
-export function createDjSplitCueMerger(ctx: AudioContext) {
-  const masterLeftGain = ctx.createGain();
-  const cueRightGain = ctx.createGain();
-  cueRightGain.gain.value = 0;
-
-  const merger = ctx.createChannelMerger(2);
-  masterLeftGain.connect(merger, 0, 0);
-  cueRightGain.connect(merger, 0, 1);
-
-  return {
-    masterInput: masterLeftGain,
-    cueInput: cueRightGain,
-    output: merger,
-    setCueEnabled(enabled: boolean) {
-      cueRightGain.gain.setValueAtTime(enabled ? 0.85 : 0, ctx.currentTime);
-    },
-    dispose() {
-      try {
-        masterLeftGain.disconnect();
-        cueRightGain.disconnect();
-        merger.disconnect();
-      } catch {}
-    },
   };
 }

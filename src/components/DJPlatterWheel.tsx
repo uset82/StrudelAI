@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { AudioLines } from 'lucide-react';
 import {
     MAX_JOG_BEND,
     radiansToVinylSeconds,
@@ -112,6 +113,7 @@ export function DJPlatterWheel({
     onJogBend,
 }: DJPlatterWheelProps) {
     const wheelRef = useRef<HTMLButtonElement | null>(null);
+    const recordRef = useRef<HTMLSpanElement | null>(null);
     const gestureRef = useRef<ActiveGesture | null>(null);
     const suppressNextClickRef = useRef(false);
 
@@ -123,6 +125,13 @@ export function DJPlatterWheel({
     const tempoPercent = Math.round((speed - 1) * 100);
     const progressDeg =
         durationSec > 0 ? clamp((positionSec / durationSec) * 360, 0, 359.5) : 0;
+
+    // Changing a CSS duration remaps all elapsed time and snaps the marker to a new angle.
+    const updateSpinRate = useCallback(() => {
+        const spin = recordRef.current?.getAnimations()[0];
+        spin?.updatePlaybackRate(clamp(speed, 0.25, 4));
+    }, [speed]);
+    useLayoutEffect(updateSpinRate, [updateSpinRate]);
 
     const getPointerPolar = useCallback((clientX: number, clientY: number) => {
         const el = wheelRef.current;
@@ -201,11 +210,7 @@ export function DJPlatterWheel({
             type="button"
             aria-pressed={isPlaying}
             aria-label={`${deckId} platter`}
-            title={
-                isPlaying
-                    ? 'Drag vinyl to scratch, drag outer rim to pitch-bend, or tap to pause'
-                    : 'Drag vinyl to cue/scratch, or tap to play'
-            }
+            title={onBeginScratch ? 'Drag vinyl to scratch, drag the outer rim to bend pitch, or tap for transport' : 'Tap for transport'}
             onClick={(event) => {
                 if (suppressNextClickRef.current) {
                     suppressNextClickRef.current = false;
@@ -217,6 +222,7 @@ export function DJPlatterWheel({
             onPointerDown={(event) => {
                 if (event.button !== undefined && event.button !== 0) return;
                 if (gestureRef.current !== null) return;
+                if (!onBeginScratch && !onJogBend) return;
 
                 try {
                     event.currentTarget.setPointerCapture(event.pointerId);
@@ -281,10 +287,11 @@ export function DJPlatterWheel({
             }}
             onPointerUp={(event) => finishGesture(event.pointerId, false)}
             onPointerCancel={(event) => finishGesture(event.pointerId, true)}
+            onLostPointerCapture={(event) => finishGesture(event.pointerId, true)}
             className={`dj-platter ${styles.platterShell}`}
             style={{
                 color: accent,
-                filter: isPlaying ? `drop-shadow(0 0 22px ${accent}44)` : undefined,
+                filter: isPlaying ? `drop-shadow(0 0 12px ${accent}33)` : undefined,
             }}
         >
             {/* Anodized machined outer platter housing */}
@@ -297,10 +304,10 @@ export function DJPlatterWheel({
             <span
                 className={styles.haloRing}
                 style={{
-                    borderColor: isScratching ? '#f43f5e' : `${accent}99`,
+                    borderColor: isScratching ? '#ee957f' : `${accent}${isPlaying ? 'cf' : '59'}`,
                     boxShadow: isScratching
                         ? '0 0 20px rgba(244, 63, 94, 0.55), inset 0 0 14px rgba(0, 0, 0, 0.7)'
-                        : `0 0 18px ${accent}3d, inset 0 0 14px rgba(0, 0, 0, 0.7)`,
+                        : isPlaying ? `0 0 12px ${accent}53` : undefined,
                 }}
                 aria-hidden="true"
             />
@@ -355,9 +362,11 @@ export function DJPlatterWheel({
 
             {/* Rotating Vinyl Platter (.dj-record preserved for 60fps CSS spin + test contract) */}
             <span
+                ref={recordRef}
                 className={`dj-record ${styles.vinylDisc}`}
+                onAnimationStart={updateSpinRate}
                 style={{
-                    animationDuration: `${3.6 / clamp(speed, 0.25, 4)}s`,
+                    animationDuration: '3.6s',
                     animationPlayState: isPlaying && !isScratching ? 'running' : 'paused',
                 }}
                 aria-hidden="true"
@@ -372,15 +381,14 @@ export function DJPlatterWheel({
                                 : undefined,
                     }}
                 >
-                    <span className={styles.vinylSurface} />
-                    <span className={styles.vinylGrooves} />
                     <span className={styles.slipmatMarker} />
                 </span>
             </span>
 
             {/* Stationary High-Contrast Center OLED Hub */}
             <span className={styles.oledHub}>
-                <span className="max-w-[76px] truncate text-[10px] font-semibold text-slate-100">
+                <AudioLines aria-hidden="true" className={styles.hubIcon} />
+                <span className={styles.hubTitle}>
                     {trackLabel}
                 </span>
 

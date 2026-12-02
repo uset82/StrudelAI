@@ -1,21 +1,13 @@
 /* ==========================================================================
    Aether Sonic Pro DJ Hardware Console & Turntable Styles
-   Palette: Deep Anodized Slate (#080a0d -> #1e2430), Deck A (#38bdf8),
-   Deck B (#f59e0b), Sync Emerald (#10b981), Isolator Kill Crimson (#f43f5e)
+   Olive metal, brass controls, green Deck A and amber Deck B
    ========================================================================== */
 
 .consoleRoot {
-  --instrument-bed: var(--dj-surface-0, #080a0d);
-  --instrument-face: var(--dj-surface-1, #0e1218);
-  --instrument-well: var(--dj-surface-2, #151922);
-  --instrument-edge: var(--dj-border-strong, rgba(255, 255, 255, 0.14));
-  --instrument-text: #f1f5f9;
-  --instrument-muted: #94a3b8;
-  --instrument-light: #38bdf8;
-  background:
-    radial-gradient(1100px 420px at 16% -8%, rgba(56, 189, 248, 0.07), transparent 60%),
-    radial-gradient(1100px 420px at 84% -8%, rgba(245, 158, 11, 0.07), transparent 60%),
-    var(--dj-surface-0, #080a0d);
+  --instrument-bed: var(--dj-surface-0, #0b110e);
+  --instrument-face: var(--dj-surface-1, #101814);
+  --instrument-well: var(--dj-surface-2, #16211b);
+  --instrument-edge: var(--dj-border-strong, #4b5838);
 }
 
 /* Stacked Dual Scrolling Beatgrid & Phase Bar (compact height preserves 720p crossfader reach) */
@@ -29,7 +21,7 @@
   padding: 3px 10px;
   border-radius: 6px;
   border: 1px solid var(--dj-border-subtle, rgba(255, 255, 255, 0.09));
-  background: linear-gradient(180deg, #0b0e14 0%, #07090d 100%);
+  background: linear-gradient(180deg, #111911, #080d08);
   box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.72);
   overflow: hidden;
 }
@@ -86,7 +78,7 @@
   position: relative;
   aspect-ratio: 1 / 1;
   width: 100%;
-  max-width: 256px;
+  max-width: 296px;
   min-width: 154px;
   margin-inline: auto;
   border-radius: 9999px;
@@ -103,7 +95,7 @@
 }
 
 .platterShell:focus-visible {
-  outline: 2px solid #38bdf8;
+  outline: 2px solid var(--dj-brass, #f6b765);
   outline-offset: 3px;
 }
 
@@ -111,7 +103,9 @@
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  background: radial-gradient(circle at 30% 24%, #2b3544 0%, #151c26 36%, #090c12 72%, #030508 100%);
+  background: url('/images/dj/platter.webp') center / 100% 100% no-repeat,
+    radial-gradient(circle, #0c110b 69%, transparent 70%),
+    repeating-radial-gradient(circle, #22261f 0 1px, #181c16 1px 3px);
   box-shadow:
     inset 0 2px 4px rgba(255, 255, 255, 0.12),
     inset 0 -18px 28px rgba(0, 0, 0, 0.82);
@@ -120,14 +114,11 @@
 
 .strobeRim {
   position: absolute;
-  inset: 1.8%;
+  inset: 4%;
   border-radius: 9999px;
-  opacity: 0.72;
-  background: repeating-conic-gradient(
-    from 0deg,
-    rgba(255, 255, 255, 0.22) 0deg 2.2deg,
-    rgba(8, 10, 14, 0.88) 2.2deg 6deg
-  );
+  opacity: .55;
+  background: repeating-conic-gradient(from 1deg, currentColor 0deg 1deg, transparent 1deg 5deg);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px), #000 99%, transparent);
   pointer-events: none;
 }
 
@@ -135,7 +126,7 @@
   position: absolute;
   inset: 5.5%;
   border-radius: 9999px;
-  border: 3px solid currentColor;
+  border: 2px solid currentColor;
   pointer-events: none;
   transition: box-shadow 120ms ease, opacity 120ms ease;
 }
@@ -154,44 +145,16 @@
   will-change: transform;
 }
 
-.vinylSurface {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background:
-    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.09) 0%, transparent 38%),
-    radial-gradient(circle at 68% 74%, rgba(255, 255, 255, 0.06) 0%, transparent 40%),
-    radial-gradient(circle at 50% 50%, #1d2532 0%, #10151e 38%, #070a0f 72%, #020306 100%);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.09),
-    inset 0 -14px 26px rgba(0, 0, 0, 0.88);
-}
-
-.vinylGrooves {
-  position: absolute;
-  inset: 5%;
-  border-radius: 9999px;
-  opacity: 0.5;
-  background:
-    repeating-radial-gradient(
-      circle at center,
-      rgba(255, 255, 255, 0.07) 0px,
-      rgba(255, 255, 255, 0.07) 1px,
-      transparent 1px,
-      transparent 4px
-    );
-}
-
 .slipmatMarker {
   position: absolute;
   top: 3%;
   left: 50%;
-  width: 3px;
+  width: 2px;
   height: 28%;
   transform: translateX(-50%);
   border-radius: 999px;
-  background: linear-gradient(180deg, #ffffff 0%, rgba(255, 255, 255, 0.28) 100%);
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+  background: linear-gradient(#f3e6cc, #fff0);
+  box-shadow: 0 0 9px #fff3;
 }
 
 .ringOverlaySvg {
@@ -204,7 +167,7 @@
 
 .oledHub {
   position: absolute;
-  inset: 31%;
+  inset: 29%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -212,16 +175,20 @@
   gap: 1px;
   padding: 4px;
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: radial-gradient(circle at 50% 32%, #111722 0%, #07090e 68%, #030407 100%);
+  border: 1px solid #c6ac693a;
+  background: radial-gradient(circle at 50% 28%, #202a17, #0d160e 65%, #0a100b);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     inset 0 0 18px rgba(0, 0, 0, 0.92),
     0 4px 12px rgba(0, 0, 0, 0.65);
-  color: #f8fafc;
+  color: var(--grow-text, #eef2eb);
   pointer-events: none;
   text-align: center;
 }
+
+.hubIcon { width: 20px; height: 20px; color: var(--deck-index, var(--grow-emerald, #7ee058)); }
+.platterShell[aria-label='B platter'] .hubIcon { --deck-index: var(--grow-amber, #f6b765); }
+.hubTitle { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(10px, 1.35cqw, 14px); font-weight: 650; }
 
 .gestureBadge {
   font-size: 9px;
@@ -301,28 +268,17 @@
 }
 
 /* Mobile Quick Crossfader & Deck Strip (visible only in single-panel mobile mode) */
-.mobileQuickDock {
-  display: none;
-}
-
 @container (max-width: 800px) {
-  .mobileQuickDock {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--dj-border-strong, rgba(255, 255, 255, 0.15));
-    background: var(--dj-surface-2, #151922);
-    box-shadow: var(--dj-shadow-control, 0 6px 14px rgba(0, 0, 0, 0.45));
-  }
-
   .killBtn,
   .fxPill {
     min-height: 34px;
     font-size: 10px;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platterShell .vinylDisc { animation-play-state: paused !important; }
+  .vinylRotor, .haloRing { transition: none !important; }
 }
 
 @media (max-width: 550px) {

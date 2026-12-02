@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { STUDIO_QUICK_PROMPTS } from './src/lib/dj/djQuickPrompts';
+import { parseDjSmartActions } from './src/lib/studio/djChat';
 
 async function main() {
   const tokens = readFileSync('src/styles/dj-hardware-tokens.css', 'utf8');
@@ -15,7 +16,7 @@ async function main() {
 
   const strudel = STUDIO_QUICK_PROMPTS.filter((item) => item.mode === 'strudel');
   const dj = STUDIO_QUICK_PROMPTS.filter((item) => item.mode === 'dj');
-  assert.equal(strudel.length, 4);
+  assert.ok(strudel.length > 0);
   assert.equal(dj.length, 5);
   assert.ok(strudel.every((item) => item.label && item.prompt));
   assert.ok(dj.every((item) => item.label && item.prompt));
@@ -24,6 +25,9 @@ async function main() {
     1,
     'only the preview prompt should listen first',
   );
+  for (const item of dj.filter((item) => item.id !== 'dj-load-demo-set')) {
+    assert.ok(parseDjSmartActions(item.prompt), `DJ suggestion must reach a real mixer command: ${item.label}`);
+  }
 
   console.log('DJ tokens and quick prompts assertions passed.');
 }

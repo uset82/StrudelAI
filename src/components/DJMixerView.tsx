@@ -1,6 +1,7 @@
 'use client';
 
 import '../styles/dj-hardware-tokens.css';
+import '../styles/optical-key.css';
 import './instruments.css';
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +10,8 @@ import { AudioDeck, type DeckLoop } from '@/lib/dj/audio-deck';
 import { TurntableScratchController } from '@/lib/dj/turntableScratchEngine';
 import { createDjDeckFxChain, type DjDeckFxChain } from '@/lib/dj/deckFxChain';
 import { openDjTabAudioStream, supportsDjTabAudioCapture, type DjTabAudioSession } from '@/lib/dj/tabAudioCapture';
-import { createDjSplitCueMerger, renderDjPreviewWav, type DjPreListenResult, type DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
+import { djFilterSweep, renderDjPreviewWav, type DjPreListenResult, type DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
+import { createDjSplitCueRouter } from '@/lib/dj/splitCueOutput';
 import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
 import demoTracks from '@/lib/dj/demo-tracks.json';
 import { getDjDownload } from '@/lib/dj/downloadCatalog';
@@ -17,9 +19,10 @@ import { DJ_FILE_ACCEPT, DJ_FILE_DECODE_SAMPLE_RATE, djPcmBytes, djWaveformPeaks
 import { attachDjPcmMeter } from '@/lib/dj/pcm-meter';
 import { SILENCE_FLOOR_DBFS } from '@/lib/audio/pcmMeasurement';
 import { DJPlatterWheel } from './DJPlatterWheel';
+import { useDJFaderDrag, useDJKnobDrag } from './useDJControlDrag';
 import { DJRecordingPanel } from './DJRecordingPanel';
 import { DJBeatSuggestion } from './DJBeatSuggestion';
-import { DJCuePanel } from './DJCuePanel';
+import { DJCuePanel, type DjCuePreviewHandle } from './DJCuePanel';
 import { DJDownloadCatalog } from './DJDownloadCatalog';
 import { DJTransitionPanel } from './DJTransitionPanel';
 import { DJSetDraftPanel, type DJSetProposal } from './DJSetDraftPanel';
@@ -28,11 +31,16 @@ import { buildDjDeckEditPlan, previewDjDeckEdits, type DjDeckEditState } from '@
 import { buildDjSourceLoopPlan, validateDjLoopDuration, type DjSourceLoopPlan } from '@/lib/studio/djSourceLoopPlan';
 import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
 import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
+import { createDjDeckSampler, createDjSamplerBank, DJ_SAMPLER_LABELS } from '@/lib/dj/sampler';
 import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
 import type { DjDeckView } from '@/lib/studio/browser-dj-session';
 import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, type DjLocalActions } from '@/lib/studio/djChat';
 import turntableStyles from './DJTurntable.module.css';
+import padStyles from './DJPerformancePads.module.css';
+import './djPerformanceMixer.css';
+import './djHardwareKeys.css';
+import { GROW } from '@/lib/studio/growThemeTokens';
 
 type DeckId = 'A' | 'B';
 type PadMode = 'hotcue' | 'loop' | 'fx' | 'sampler';
@@ -91,13 +99,14 @@ type DjChannel = {
     postMix: GainNode;
     crossMix: GainNode;
     deck: AudioDeck;
+    sampler: ReturnType<typeof createDjDeckSampler>;
     meter: ReturnType<typeof attachDjPcmMeter>;
 };
 
 type DjAudio = {
     ctx: AudioContext;
     master: GainNode;
-    splitMerger: ReturnType<typeof createDjSplitCueMerger>;
+    splitCue: ReturnType<typeof createDjSplitCueRouter>;
     masterMeter: ReturnType<typeof attachDjPcmMeter>;
     deckA: DjChannel;
     deckB: DjChannel;
@@ -106,19 +115,7 @@ type DjAudio = {
 
 const INITIAL_PCM_LEVEL = { a: SILENCE_FLOOR_DBFS, b: SILENCE_FLOOR_DBFS, master: SILENCE_FLOOR_DBFS };
 
-// Synthetic pad sounds (full expressions, not sample names)
-const PADS_A = [
-    'note("c2").s("square").decay(0.08).lpf(180)',     // Kick
-    'note("c3").s("square").decay(0.06).hpf(400)',     // Snare
-    'note("c5").s("square").decay(0.02).hpf(6000)',    // Hi-hat
-    'note("c4").s("square").decay(0.04).hpf(800)',     // Clap
-];
-const PADS_B = [
-    'note("c2").s("triangle").decay(0.1).lpf(150)',    // Kick 2
-    'note("d3").s("square").decay(0.05).hpf(500)',     // Snare 2
-    'note("d5").s("square").decay(0.02).hpf(7000)',    // Hi-hat 2
-    'note("d4").s("square").decay(0.04).hpf(900)',     // Clap 2
-];
+const PAD_LOOP_BEATS = [1, 2, 4, 8] as const;
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const clampIndex = (i: number, length: number) => Math.max(0, Math.min(i, Math.max(0, length - 1)));
@@ -216,6 +213,7 @@ async function decodeDemo(demo: typeof demoTracks[number], request: AbortSignal,
 
 export function DJMixerView({ bpm = 120, active = true, ownsClock = false, transitionProposal, djSetProposal, onDismissDjSet, actionsRef, onDjNotice, onTransitionEnd }: DJMixerViewProps) {
     const [phonePanel, setPhonePanel] = useState<'A' | 'mix' | 'B'>('A');
+    const cuePlayback = useRef<DjCuePreviewHandle>(null);
     const djLayerId = `dj-${useId()}`;
     const [beatMatchStatus, setBeatMatchStatus] = useState<string | null>(null);
 
@@ -303,7 +301,6 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const smartFadeRafRef = useRef<number | null>(null);
     const styleTimerIdsRef = useRef<number[]>([]);
 
-    const [splitCueDeck, setSplitCueDeck] = useState<DeckId | null>(null);
     const [tabSupported, setTabSupported] = useState(false);
     const tabSessionARef = useRef<DjTabAudioSession | null>(null);
     const tabSessionBRef = useRef<DjTabAudioSession | null>(null);
@@ -340,6 +337,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [loopPadB, setLoopPadB] = useState<number | null>(null);
     const [samplerPadsA, setSamplerPadsA] = useState<boolean[]>([false, false, false, false]);
     const [samplerPadsB, setSamplerPadsB] = useState<boolean[]>([false, false, false, false]);
+    const samplerGeneration = useRef<Record<DeckId, number>>({ A: 0, B: 0 });
+    const heldLoops = useRef<Record<DeckId, { index: number; previous: DeckLoop | null } | null>>({ A: null, B: null });
     const [fxPadsA, setFxPadsA] = useState<boolean[]>([false, false, false, false]);
     const [fxPadsB, setFxPadsB] = useState<boolean[]>([false, false, false, false]);
     const [padFxAssignA, setPadFxAssignA] = useState<PadFx[]>(['reverb', 'echo', 'roll', 'filter']);
@@ -435,6 +434,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             }
             audio.deckA.deck.dispose();
             audio.deckB.deck.dispose();
+            audio.deckA.sampler.dispose();
+            audio.deckB.sampler.dispose();
             audio.deckA.fxChain.dispose();
             audio.deckB.fxChain.dispose();
             audio.deckA.meter.disconnect();
@@ -444,7 +445,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             audio.deckB.postMix.disconnect();
             audio.deckA.crossMix.disconnect();
             audio.deckB.crossMix.disconnect();
-            audio.splitMerger.dispose();
+            audio.splitCue.dispose();
             audio.master.disconnect();
             djAudioRef.current = null;
         };
@@ -478,10 +479,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             // Leave 3 dB for overlapping signals at the center of the equal-power fade.
             // This is headroom, not a limiter; large EQ boosts can still clip.
             master.gain.value = DJ_HEADROOM_GAIN;
-            master.connect(ctx.destination);
-            const splitMerger = createDjSplitCueMerger(ctx);
+            const splitCue = createDjSplitCueRouter(ctx, master);
 
-            const createChannel = (onTrackEnded: () => void): DjChannel => {
+            const loadPadSound = createDjSamplerBank(ctx);
+            DJ_SAMPLER_LABELS.forEach((_, index) => { void loadPadSound(index).catch(() => {}); });
+
+            const createChannel = (deckId: DeckId, onTrackEnded: () => void): DjChannel => {
                 const input = ctx.createGain();
                 const fxChain = createDjDeckFxChain(ctx);
 
@@ -497,19 +500,24 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
                 const deck = new AudioDeck(ctx, input, onTrackEnded);
                 deck.attachScratchController(new TurntableScratchController(ctx, input));
-                return { input, fxChain, postMix, crossMix, deck, meter: attachDjPcmMeter(crossMix) };
+                const sampler = createDjDeckSampler(input, loadPadSound, (index, on) => {
+                    if (!mixerMounted.current) return;
+                    const setPads = deckId === 'A' ? setSamplerPadsA : setSamplerPadsB;
+                    setPads(current => current.map((value, pad) => pad === index ? on : value));
+                });
+                return { input, fxChain, postMix, crossMix, deck, sampler, meter: attachDjPcmMeter(crossMix) };
             };
 
             const engine: DjAudio = {
                 ctx,
                 master,
-                splitMerger,
+                splitCue,
                 masterMeter: attachDjPcmMeter(master),
-                deckA: createChannel(() => {
+                deckA: createChannel('A', () => {
                     cancelTransition('Transition stopped because Deck A reached the end.');
                     setDeckAPlaying(false);
                 }),
-                deckB: createChannel(() => {
+                deckB: createChannel('B', () => {
                     cancelTransition('Transition stopped because Deck B reached the end.');
                     setDeckBPlaying(false);
                 }),
@@ -533,8 +541,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         return (await ensureDjAudio()).master;
     }, [ensureDjAudio]);
 
-    const getCueGraph = useCallback(() => ensureDjAudio().then(({ ctx, deckA, deckB }) => ({
+    const getCueGraph = useCallback(() => ensureDjAudio().then(({ ctx, deckA, deckB, splitCue }) => ({
         context: ctx, sourceA: deckA.fxChain.preFaderTap, sourceB: deckB.fxChain.preFaderTap,
+        openSplitCue: splitCue.open,
     })), [ensureDjAudio]);
 
     const cancelPhaseJump = useCallback(() => {
@@ -705,11 +714,16 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 window.setTimeout(() => { setOutKillLow(false); }, endMs + 150),
             );
         } else if (style === 'filter_sweep') {
-            styleTimerIdsRef.current.push(
-                window.setTimeout(() => { setInFilter(0.76); }, startMs),
-                window.setTimeout(() => { setInFilter(0.5); setOutFilter(0.78); }, midMs),
-                window.setTimeout(() => { setOutFilter(0.5); }, endMs + 150),
-            );
+            const sweepSteps = 48;
+            for (let i = 0; i <= sweepSteps; i++) {
+                const progress = i / sweepSteps;
+                const filter = djFilterSweep(progress);
+                styleTimerIdsRef.current.push(window.setTimeout(() => {
+                    setInFilter(filter.incoming);
+                    setOutFilter(filter.outgoing);
+                }, startMs + durationSec * 1000 * progress));
+            }
+            styleTimerIdsRef.current.push(window.setTimeout(() => setOutFilter(0.5), endMs + 150));
         } else if (style === 'echo_out') {
             const echoAtMs = startMs + durationSec * 620;
             styleTimerIdsRef.current.push(
@@ -877,46 +891,20 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
             const parts: string[] = [];
 
-            const deckAPads = PADS_A.filter((_, i) => samplerPadsA[i]);
             const deckAHasPattern = !tabLabelA && deckAPlaying && deckAItem.kind === 'synthetic';
-            if (deckAHasPattern || deckAPads.length > 0) {
+            if (deckAHasPattern) {
                 const baseA = bpm > 0 ? deckABaseBpm / bpm : 1;
                 const speedA = clamp(baseA * deckASpeed * (1 + jogBendA), 0.25, 4);
-                const exprs: string[] = [];
-
-                if (deckAHasPattern) {
-                    exprs.push(buildDeckExpr(deckAItem.pattern, { gain: 0.72, speed: speedA }));
-                }
-
-                for (const expr of deckAPads) {
-                    exprs.push(buildDeckExpr(expr, { gain: 0.65, speed: speedA }));
-                }
-
-                if (exprs.length > 0) {
-                    const deckOut = exprs.length === 1 ? exprs[0] : `stack(${exprs.join(', ')})`;
-                    parts.push(`(${deckOut}).orbit(${DJ_STRUDEL_ORBITS.A})`);
-                }
+                const expression = buildDeckExpr(deckAItem.pattern, { gain: 0.72, speed: speedA });
+                parts.push(`(${expression}).orbit(${DJ_STRUDEL_ORBITS.A})`);
             }
 
-            const deckBPads = PADS_B.filter((_, i) => samplerPadsB[i]);
             const deckBHasPattern = !tabLabelB && deckBPlaying && deckBItem.kind === 'synthetic';
-            if (deckBHasPattern || deckBPads.length > 0) {
+            if (deckBHasPattern) {
                 const baseB = bpm > 0 ? deckBBaseBpm / bpm : 1;
                 const speedB = clamp(baseB * deckBSpeed * (1 + jogBendB), 0.25, 4);
-                const exprs: string[] = [];
-
-                if (deckBHasPattern) {
-                    exprs.push(buildDeckExpr(deckBItem.pattern, { gain: 0.72, speed: speedB }));
-                }
-
-                for (const expr of deckBPads) {
-                    exprs.push(buildDeckExpr(expr, { gain: 0.65, speed: speedB }));
-                }
-
-                if (exprs.length > 0) {
-                    const deckOut = exprs.length === 1 ? exprs[0] : `stack(${exprs.join(', ')})`;
-                    parts.push(`(${deckOut}).orbit(${DJ_STRUDEL_ORBITS.B})`);
-                }
+                const expression = buildDeckExpr(deckBItem.pattern, { gain: 0.72, speed: speedB });
+                parts.push(`(${expression}).orbit(${DJ_STRUDEL_ORBITS.B})`);
             }
 
             let code =
@@ -979,8 +967,6 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         deckBItem,
         deckABaseBpm,
         deckBBaseBpm,
-        samplerPadsA,
-        samplerPadsB,
         masterPitch,
         ensureDjAudio,
     ]);
@@ -1083,35 +1069,6 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         djAudioVersion,
     ]);
 
-    // Mobile/Tablet Split-Cue Routing (Master -> Left Ear, Cue -> Right Ear)
-    useEffect(() => {
-        const audio = djAudioRef.current;
-        if (!audio) return;
-        const { ctx, master, splitMerger, deckA, deckB } = audio;
-
-        try { master.disconnect(ctx.destination); } catch {}
-        try { master.disconnect(splitMerger.masterInput); } catch {}
-        try { deckA.fxChain.preFaderTap.disconnect(splitMerger.cueInput); } catch {}
-        try { deckB.fxChain.preFaderTap.disconnect(splitMerger.cueInput); } catch {}
-        try { splitMerger.output.disconnect(ctx.destination); } catch {}
-
-        if (!splitCueDeck) {
-            splitMerger.setCueEnabled(false);
-            master.connect(ctx.destination);
-            return;
-        }
-
-        master.connect(splitMerger.masterInput);
-        const cueSource = splitCueDeck === 'A' ? deckA.fxChain.preFaderTap : deckB.fxChain.preFaderTap;
-        cueSource.connect(splitMerger.cueInput);
-        splitMerger.setCueEnabled(true);
-        splitMerger.output.connect(ctx.destination);
-
-        return () => {
-            try { cueSource.disconnect(splitMerger.cueInput); } catch {}
-        };
-    }, [splitCueDeck, djAudioVersion]);
-
     // Lightweight playhead position sync (only runs when audio is initialized — zero cold-entry activity)
     useEffect(() => {
         const audio = djAudioRef.current;
@@ -1147,15 +1104,32 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         audio.deckB.crossMix.gain.setTargetAtTime(gains.b, now, 0.01);
     }, [crossfader, djAudioVersion]);
 
+    const releasePadLoop = useCallback((deck: DeckId, index?: number) => {
+        const held = heldLoops.current[deck];
+        if (!held || (index !== undefined && held.index !== index)) return;
+        heldLoops.current[deck] = null;
+        (deck === 'A' ? setLoopPadA : setLoopPadB)(null);
+        const audio = djAudioRef.current;
+        const player = deck === 'A' ? audio?.deckA.deck : audio?.deckB.deck;
+        if (player?.isLoaded()) {
+            player.setLoop(held.previous ?? { enabled: false, startSec: 0, endSec: player.getDurationSec() });
+        }
+        rememberLoop(deck, held.previous);
+    }, [rememberLoop]);
+
     const clearDeckPads = useCallback((deck: DeckId) => {
+        samplerGeneration.current[deck]++;
+        const audio = djAudioRef.current;
+        (deck === 'A' ? audio?.deckA : audio?.deckB)?.sampler.stopAll();
+        releasePadLoop(deck);
         if (deck === 'A') {
-            setSamplerPadsA([false, false, false, false]);
             setFxPadsA([false, false, false, false]);
+            setPitchPlayCentsA(0);
             return;
         }
-        setSamplerPadsB([false, false, false, false]);
         setFxPadsB([false, false, false, false]);
-    }, []);
+        setPitchPlayCentsB(0);
+    }, [releasePadLoop]);
 
     const stopTabCapture = useCallback((deck: DeckId) => {
         if (deck === 'A') {
@@ -1187,13 +1161,14 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     }, [cancelPendingDemo, cancelPhaseJump, cancelTransition, clearDeckPads, stopTabCapture]);
 
     const setPadMode = useCallback((deck: DeckId, mode: PadMode) => {
+        if ((deck === 'A' ? padModeA : padModeB) === mode) return;
         clearDeckPads(deck);
         if (deck === 'A') {
             setPadModeA(mode);
         } else {
             setPadModeB(mode);
         }
-    }, [clearDeckPads]);
+    }, [clearDeckPads, padModeA, padModeB]);
 
     const cyclePadFxAssign = useCallback((deck: DeckId, padIndex: number) => {
         if (deck === 'A') {
@@ -1211,10 +1186,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         });
     }, []);
 
-    const handlePadPress = useCallback((deck: DeckId, padIndex: number) => {
+    const handlePadPress = useCallback((deck: DeckId, padIndex: number, requestedMode?: PadMode) => {
         cancelPendingDemo('Set load cancelled after a performance pad action. Your deck selections are unchanged.');
-        const mode = deck === 'A' ? padModeA : padModeB;
-        const isShift = deck === 'A' ? shiftA : shiftB;
+        const mode = requestedMode ?? (deck === 'A' ? padModeA : padModeB);
+        const isShift = !requestedMode && (deck === 'A' ? shiftA : shiftB);
         const isUploaded = deck === 'A' ? deckAIsUploaded : deckBIsUploaded;
         const item = deck === 'A' ? deckAItem : deckBItem;
         const grid = item.kind === 'uploaded' && item.bpm !== null && item.downbeatSec !== null
@@ -1223,23 +1198,45 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             setBeatMatchStatus('Set BPM and the first downbeat before using beat-grid pads.');
             return;
         }
-        if (mode !== 'sampler') cancelPhaseJump();
-        void beginAudioInit();
-
         const toggle = (arr: boolean[]) => arr.map((v, i) => (i === padIndex ? !v : v));
         const setPlaying = (playing: boolean) => {
             if (deck === 'A') setDeckAPlaying(playing);
             else setDeckBPlaying(playing);
         };
+        const generation = samplerGeneration.current[deck];
+        const prepareRecording = async () => {
+            if (item.kind !== 'uploaded') return null;
+            const engine = await ensureDjAudio();
+            if (engine.ctx.state !== 'running') await engine.ctx.resume();
+            if (samplerGeneration.current[deck] !== generation || !mixerMounted.current) return null;
+            const audioDeck = (deck === 'A' ? engine.deckA : engine.deckB).deck;
+            const loaded = deck === 'A' ? loadedUploadARef : loadedUploadBRef;
+            if (loaded.current !== item.id || !audioDeck.isLoaded()) {
+                audioDeck.load(item.audioBuffer);
+                const previousLoop = loopsRef.current[deck];
+                if (previousLoop) audioDeck.setLoop(previousLoop);
+                loaded.current = item.id;
+            }
+            return audioDeck;
+        };
 
         if (mode === 'sampler') {
-            if (deck === 'A') setSamplerPadsA(toggle);
-            else setSamplerPadsB(toggle);
+            void ensureDjAudio().then(async (engine) => {
+                if (engine.ctx.state !== 'running') await engine.ctx.resume();
+                if (samplerGeneration.current[deck] !== generation || !mixerMounted.current) return;
+                await (deck === 'A' ? engine.deckA : engine.deckB).sampler.trigger(padIndex);
+            }).catch(() => {
+                if (samplerGeneration.current[deck] !== generation || !mixerMounted.current) return;
+                setMediaStatus({ message: `Deck ${deck} could not play ${DJ_SAMPLER_LABELS[padIndex]}.`, error: true });
+            });
             return;
         }
 
+        cancelPhaseJump();
+
         if (mode === 'hotcue') {
             if (!isUploaded) {
+                if (deck === 'A' ? tabLabelA : tabLabelB) return;
                 if (deck === 'A') {
                     setDeckASource({ kind: 'synthetic', index: clamp(padIndex, 0, Math.max(0, SYNTH_LIBRARY.length - 1)) });
                     setDeckAPlaying(true);
@@ -1259,9 +1256,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 else setPitchPlayCentsB(cents);
             }
 
-            void ensureDjAudio().then((engine) => {
-                const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
-                if (!audioDeck.isLoaded()) return;
+            void prepareRecording().then((audioDeck) => {
+                if (!audioDeck) return;
                 const now = audioDeck.getCurrentTimeSec();
 
                 if (cue == null) {
@@ -1276,47 +1272,56 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 if (pitchPlay) {
                     audioDeck.seek(cue);
                     audioDeck.play();
+                    setPlaying(true);
                     return;
                 }
 
                 if (!isShift) {
                     audioDeck.seek(cue);
                     audioDeck.play();
+                    setPlaying(true);
                 }
-            });
+            }).catch(() => setBeatMatchStatus('Could not access the deck audio for this cue.'));
 
-            if (cue != null || !isShift) setPlaying(true);
             return;
         }
 
         if (mode === 'loop') {
             if (!isUploaded || !grid) return;
+            const activeLoop = heldLoops.current[deck];
+            releasePadLoop(deck);
+            if (activeLoop?.index === padIndex) return;
 
-            const beatsByPad = [1, 2, 4, 8] as const;
-            const beats = beatsByPad[clamp(padIndex, 0, beatsByPad.length - 1)];
-
-            void ensureDjAudio().then((engine) => {
-                const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
-                if (!audioDeck.isLoaded()) return;
+            const beats = PAD_LOOP_BEATS[padIndex];
+            const held = { index: padIndex, previous: loopsRef.current[deck] };
+            heldLoops.current[deck] = held;
+            void prepareRecording().then((audioDeck) => {
+                if (heldLoops.current[deck] !== held) return;
+                if (!audioDeck) {
+                    releasePadLoop(deck, padIndex);
+                    return;
+                }
 
                 const beatLenSec = 60 / grid.bpm;
                 const t = audioDeck.getCurrentTimeSec();
                 const beatsFromDownbeat = Math.max(0, Math.floor((t - grid.downbeatSec) / beatLenSec));
                 const start = grid.downbeatSec + beatsFromDownbeat * beatLenSec;
                 const end = start + beats * beatLenSec;
-                if (end <= audioDeck.getDurationSec()) {
-                    audioDeck.setLoop({ enabled: true, startSec: start, endSec: end });
-                    rememberLoop(deck, { enabled: true, startSec: start, endSec: end });
-                    if (t < start || t >= end) audioDeck.seek(start);
-                } else {
-                    (deck === 'A' ? setLoopPadA : setLoopPadB)(null);
+                if (end > audioDeck.getDurationSec()) {
+                    releasePadLoop(deck, padIndex);
                     setBeatMatchStatus('This loop would run past the end of the track.');
+                    return;
                 }
-            });
 
-            if (deck === 'A') setLoopPadA(padIndex);
-            else setLoopPadB(padIndex);
-            setPlaying(true);
+                const loop = { enabled: true, startSec: start, endSec: end };
+                audioDeck.setLoop(loop);
+                rememberLoop(deck, loop);
+                if (t < start || t >= end) audioDeck.seek(start);
+                (deck === 'A' ? setLoopPadA : setLoopPadB)(padIndex);
+                setPlaying(true);
+            }).catch(() => {
+                if (heldLoops.current[deck] === held) releasePadLoop(deck, padIndex);
+            });
             return;
         }
 
@@ -1328,9 +1333,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             }
             if (!grid) return;
 
-            void ensureDjAudio().then((engine) => {
-                const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
-                if (!audioDeck.isLoaded()) return;
+            void prepareRecording().then((audioDeck) => {
+                if (!audioDeck) return;
 
                 const beatLenSec = 60 / grid.bpm;
                 const t = audioDeck.getCurrentTimeSec();
@@ -1341,12 +1345,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
                 audioDeck.seek(target);
                 audioDeck.play();
-            });
-
-            setPlaying(true);
+                setPlaying(true);
+            }).catch(() => setBeatMatchStatus('Could not access the deck audio for this slice.'));
         }
     }, [
-        beginAudioInit,
         cancelPendingDemo,
         cancelPhaseJump,
         deckAIsUploaded,
@@ -1359,8 +1361,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         rememberLoop,
         padModeA,
         padModeB,
+        releasePadLoop,
         shiftA,
         shiftB,
+        tabLabelA,
+        tabLabelB,
     ]);
 
     const handlePadRelease = useCallback((deck: DeckId, padIndex: number) => {
@@ -1371,22 +1376,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             else setPitchPlayCentsB(0);
         }
 
-        if (mode !== 'loop') return;
-        if (!isUploaded) return;
-
-        const isActive = deck === 'A' ? loopPadA === padIndex : loopPadB === padIndex;
-        if (!isActive) return;
-
-        if (deck === 'A') setLoopPadA(null);
-        else setLoopPadB(null);
-
-        void ensureDjAudio().then((engine) => {
-            const audioDeck = deck === 'A' ? engine.deckA.deck : engine.deckB.deck;
-            if (!audioDeck.isLoaded()) return;
-            audioDeck.setLoop({ enabled: false, startSec: 0, endSec: audioDeck.getDurationSec() });
-            rememberLoop(deck, null);
-        });
-    }, [deckAIsUploaded, deckBIsUploaded, ensureDjAudio, loopPadA, loopPadB, padModeA, padModeB, rememberLoop]);
+        releasePadLoop(deck, padIndex);
+    }, [deckAIsUploaded, deckBIsUploaded, padModeA, padModeB, releasePadLoop]);
 
     const triggerReverbExit = useCallback((deck: DeckId) => {
         void beginAudioInit();
@@ -1441,18 +1432,17 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         setDeckBSpeed(v);
     }, [cancelPhaseJump]);
 
-    const aiBeatMatch = useCallback(() => {
-        if (!cueDeck) {
-            setBeatMatchStatus('Choose Ref on the deck that should lead.');
-            return;
-        }
-        const leadIsA = cueDeck === 'A';
+    const matchBeats = useCallback((lead: DeckId) => {
+        const report = (message: string, ok = true) => {
+            setBeatMatchStatus(message);
+            return { ok, message };
+        };
+        const leadIsA = lead === 'A';
         const leader = leadIsA ? deckAItem : deckBItem;
         const follower = leadIsA ? deckBItem : deckAItem;
         const followerId = leadIsA ? 'B' : 'A';
         if (leader.bpm === null || follower.bpm === null) {
-            setBeatMatchStatus('Add BPM for both decks first. No tempo or phase change applied.');
-            return;
+            return report('Add BPM for both decks before beat matching.', false);
         }
         const audio = djAudioRef.current;
         const leadDeck = audio && (leadIsA ? audio.deckA.deck : audio.deckB.deck);
@@ -1463,26 +1453,22 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         const followerPitch = pcmPlaying && followDeck ? followDeck.getRateMultiplierFromPitch() : (leadIsA ? pitchRateB : pitchRateA);
         const next = leadBpm / (follower.bpm * followerPitch);
         if (next < 0.5 || next > 2) {
-            setBeatMatchStatus('Target tempo is outside the deck speed range; no change applied.');
-            return;
+            return report('Target tempo is outside the deck speed range.', false);
         }
         cancelPhaseJump();
         setTempoSyncA(false);
         setTempoSyncB(false);
         (leadIsA ? setDeckBSpeed : setDeckASpeed)(next);
-        const tempoMatched = `${cueDeck} → ${followerId} · Tempo ${leadBpm.toFixed(1)} BPM.`;
+        const tempoMatched = `${lead} → ${followerId} · Tempo ${leadBpm.toFixed(1)} BPM.`;
         if (leader.kind !== 'uploaded' || follower.kind !== 'uploaded' || leader.downbeatSec === null || follower.downbeatSec === null) {
-            setBeatMatchStatus(`${tempoMatched} Phase requires two file decks with downbeats set.`);
-            return;
+            return report(`${tempoMatched} Phase requires two file decks with downbeats set.`);
         }
         if (!audio || !leadDeck || !followDeck || !pcmPlaying) {
-            setBeatMatchStatus(`${tempoMatched} Start both decks to align their phase.`);
-            return;
+            return report(`${tempoMatched} Start both decks to align their phase.`);
         }
         followDeck.setPlaybackRate(next);
         if (leadDeck.isLooping() || followDeck.isLooping()) {
-            setBeatMatchStatus(`${tempoMatched} Leave loops before aligning phase.`);
-            return;
+            return report(`${tempoMatched} Leave loops before aligning phase.`);
         }
         const now = audio.ctx.currentTime;
         const phase = planDjPhaseAlignment(now, {
@@ -1493,8 +1479,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             durationSec: followDeck.getDurationSec(), playbackRate: followDeck.getEffectivePlaybackRate(),
         });
         const scheduled = phase && followDeck.scheduleSeek(phase.when, phase.followerOffsetSec);
-        setBeatMatchStatus(scheduled ? `${tempoMatched} Phase alignment scheduled at the next safe beat.` : `${tempoMatched} No safe upcoming beat pair to align.`);
-    }, [bpmA, bpmB, cueDeck, cancelPhaseJump, deckAItem, deckBItem, pitchRateA, pitchRateB]);
+        return report(scheduled ? `${tempoMatched} Phase alignment scheduled at the next safe beat.` : `${tempoMatched} No safe upcoming beat pair to align.`);
+    }, [bpmA, bpmB, cancelPhaseJump, deckAItem, deckBItem, pitchRateA, pitchRateB]);
 
     const deckAHotcueIndex = deckASource.kind === 'synthetic' ? deckASource.index : -1;
     const deckBHotcueIndex = deckBSource.kind === 'synthetic' ? deckBSource.index : -1;
@@ -1587,6 +1573,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         setEditReview(null);
         setSourceReview(null);
         stopTabCapture(deck);
+        clearDeckPads(deck);
         rememberLoop(deck, null);
         cancelPhaseJump();
         const first = deck === 'A';
@@ -1599,15 +1586,15 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         (first ? setDeckASpeed : setDeckBSpeed)(1);
         (first ? setPitchPlayCentsA : setPitchPlayCentsB)(0);
         (first ? setHotcuesA : setHotcuesB)([null, null, null, null]);
-        (first ? setLoopPadA : setLoopPadB)(null);
-        (first ? setFxPadsA : setFxPadsB)([false, false, false, false]);
+        (first ? setPadModeA : setPadModeB)('sampler');
+        (first ? setShiftA : setShiftB)(false);
         // Replacing a source should stop that deck, never start it.
         const audioDeck = first ? djAudioRef.current?.deckA.deck : djAudioRef.current?.deckB.deck;
         audioDeck?.load(null);
         (first ? loadedUploadARef : loadedUploadBRef).current = null;
         playing(false);
         select(source);
-    }, [cancelPendingDemo, cancelPhaseJump, rememberLoop, stopTabCapture]);
+    }, [cancelPendingDemo, cancelPhaseJump, clearDeckPads, rememberLoop, stopTabCapture]);
 
     const loadDemoTracks = useCallback(async (plan?: StudioDjSetPlan, signal?: AbortSignal): Promise<boolean> => {
         if (signal?.aborted || !active || !mixerMounted.current) return false;
@@ -1928,10 +1915,15 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 },
             });
             currentRef.current = session;
+            clearDeckPads(deck);
             if (deck === 'A') {
+                setPadModeA('sampler');
+                setShiftA(false);
                 setTabLabelA(session.label);
                 setDeckAPlaying(true);
             } else {
+                setPadModeB('sampler');
+                setShiftB(false);
                 setTabLabelB(session.label);
                 setDeckBPlaying(true);
             }
@@ -1942,7 +1934,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 error: true,
             });
         }
-    }, [cancelPendingDemo, cancelPhaseJump, ensureDjAudio, stopTabCapture]);
+    }, [cancelPendingDemo, cancelPhaseJump, clearDeckPads, ensureDjAudio, stopTabCapture]);
 
     const handleBeginScratch = useCallback((deck: DeckId) => {
         cancelPhaseJump();
@@ -2117,9 +2109,16 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 ok: res.ok,
                 message: res.message,
                 audioUrl: res.audioUrl ?? res.previewUrl,
+                wavBlob: res.wavBlob,
                 peakDbfs: res.peakDbfs ?? null,
             };
         },
+        async playPreview(wav, onEnded) {
+            return cuePlayback.current?.playPreview(wav, onEnded) ?? {
+                ok: false, message: 'Open the DJ workspace to play this preview.',
+            };
+        },
+        stopPreview() { cuePlayback.current?.stopPreview(); },
         setMixerEqFx(action) {
             if (!active) return { ok: false, message: 'Open the DJ workspace first.' };
             const isA = action.deck !== 'B';
@@ -2171,23 +2170,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     (isA ? setDeckAPlaying : setDeckBPlaying)(false);
                     return { ok: true, message: `Deck ${action.deck} paused.` };
                 }
-                case 'sync': {
-                    if (!tempoKnown) {
-                        return { ok: false, message: 'Set BPM on both decks before syncing.' };
-                    }
-                    const targetRate = isA
-                        ? bpmB / (deckABaseBpm * pitchRateA)
-                        : bpmA / (deckBBaseBpm * pitchRateB);
-                    if (targetRate < 0.5 || targetRate > 2) {
-                        return { ok: false, message: 'Target tempo is outside deck speed range.' };
-                    }
-                    cancelPhaseJump();
-                    (isA ? setDeckASpeed : setDeckBSpeed)(targetRate);
-                    return {
-                        ok: true,
-                        message: `Deck ${action.deck} synced to ${(isA ? bpmB : bpmA).toFixed(1)} BPM.`,
-                    };
-                }
+                case 'sync': return matchBeats(isA ? 'B' : 'A');
                 case 'spinback': {
                     handleSpinback(action.deck);
                     return { ok: true, message: `Triggered vinyl spinback on Deck ${action.deck}.` };
@@ -2202,8 +2185,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 }
                 case 'hotcue': {
                     const slot = clamp(Math.round((action.value ?? 1) - 1), 0, 3);
-                    handlePadPress(action.deck, slot);
-                    return { ok: true, message: `Triggered HotCue ${slot + 1} on Deck ${action.deck}.` };
+                    if (item.kind !== 'uploaded') {
+                        return { ok: false, message: `Load an audio recording on Deck ${action.deck} to use hot cues.` };
+                    }
+                    const cue = (isA ? hotcuesA : hotcuesB)[slot];
+                    handlePadPress(action.deck, slot, 'hotcue');
+                    return { ok: true, message: `${cue == null ? 'Set' : 'Recalled'} Hot Cue ${slot + 1} on Deck ${action.deck}.` };
                 }
                 case 'loop': {
                     const beats = action.value ?? 4;
@@ -2347,30 +2334,19 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             />
 
             <div className="dj-rack">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-400/12 text-sky-200">
-                            <Disc3 className="h-4.5 w-4.5" />
+                <header className="dj-performance-header">
+                    <div className="dj-performance-title">
+                        <div className="dj-performance-icon">
+                            <Activity aria-hidden="true" />
                         </div>
-                        <div className="min-w-0">
-                            <h2 className="truncate text-base font-semibold text-white">Performance Mixer</h2>
-                            <p className="truncate text-xs text-slate-400">
-                                Deck A: {deckAName} · Deck B: {deckBName}
-                            </p>
-                        </div>
+                        <h2>Performance Mixer</h2>
+                        <p>Deck A: {deckAName} · Deck B: {deckBName}</p>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#151922] px-2.5 py-1 font-medium text-slate-200">
-                            <Gauge className="h-3.5 w-3.5 text-sky-400" />
-                            <span className="tabular-nums">{Math.round(bpm)} BPM</span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#151922] px-2.5 py-1 font-medium text-slate-200">
-                            <ListMusic className="h-3.5 w-3.5 text-amber-400" />
-                            {browseCount} tracks
-                        </span>
+                    <div className="dj-performance-readouts">
+                        <span><Gauge aria-hidden="true" />{Math.round(bpm)} BPM</span>
+                        <span><ListMusic aria-hidden="true" />{browseCount} tracks</span>
                     </div>
-                </div>
+                </header>
 
                 <nav className="dj-surface-switch" aria-label="DJ working surface">
                     {(['A', 'mix', 'B'] as const).map(panel => <button type="button" key={panel}
@@ -2379,13 +2355,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     </button>)}
                 </nav>
 
-                {phonePanel !== 'mix' && (
-                    <div className={turntableStyles.mobileQuickDock} role="region" aria-label="Mobile quick crossfader bar">
+                    <div className="dj-mobile-transport" role="region" aria-label="Mobile quick crossfader bar">
                         <button
                             type="button"
                             aria-pressed={deckAPlaying}
                             onClick={() => { if (deckAIsUploaded && !deckAPlaying && !mediaBusy) playDeck('A', true); else toggleDeckAPlay(); }}
-                            className="min-h-11 min-w-12 rounded border border-sky-400/40 bg-sky-400/12 px-2.5 text-xs font-bold text-sky-200 tabular-nums"
+                            aria-label="Deck A play or pause"
                         >
                             {deckAPlaying ? 'A ❚❚' : 'A ▶'}
                         </button>
@@ -2397,24 +2372,22 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             value={crossfader}
                             aria-label="Mobile quick crossfader"
                             onChange={(e) => moveCrossfader(Number(e.currentTarget.value))}
-                            className="dj-touch-lock min-h-11 w-full accent-sky-400"
+                            className="dj-touch-lock dj-native-fader"
                         />
                         <button
                             type="button"
                             aria-pressed={deckBPlaying}
                             onClick={() => { if (deckBIsUploaded && !deckBPlaying && !mediaBusy) playDeck('B', true); else toggleDeckBPlay(); }}
-                            className="min-h-11 min-w-12 rounded border border-amber-400/40 bg-amber-400/12 px-2.5 text-xs font-bold text-amber-200 tabular-nums"
+                            aria-label="Deck B play or pause"
                         >
                             {deckBPlaying ? 'B ❚❚' : 'B ▶'}
                         </button>
                     </div>
-                )}
-
                 <div className="dj-decks" data-surface={phonePanel}>
                     <DeckPanel
                         panelId={`${djLayerId}-A`}
                         deckId="A"
-                        accent="#38bdf8"
+                        accent={GROW.emerald}
                         pattern={!tabLabelA && deckAItem.kind === 'synthetic' ? deckAItem.pattern : undefined}
                         isPlaying={deckAPlaying}
                         bpm={bpmA}
@@ -2446,6 +2419,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         padFxAssign={padFxAssignA}
                         onCyclePadFx={(i) => cyclePadFxAssign('A', i)}
                         isUploaded={deckAIsUploaded}
+                        loopReady={deckAIsUploaded && deckAItem.bpm !== null && deckAItem.kind === 'uploaded' && deckAItem.downbeatSec !== null}
                         hotcues={hotcuesA}
                         loopPad={loopPadA}
                         isCueActive={cueDeck === 'A'}
@@ -2458,7 +2432,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         channels={<div className="dj-channel-pair" aria-label="Deck channel strips">
                         <ChannelStrip
                             label="A"
-                            accent="#38bdf8"
+                            accent={GROW.emerald}
                             trackName={deckAName}
                             isPlaying={deckAPlaying}
                             level={djAudioVersion ? pcmLevel.a : deckAIsUploaded ? SILENCE_FLOOR_DBFS : null}
@@ -2481,7 +2455,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         />
                         <ChannelStrip
                             label="B"
-                            accent="#f59e0b"
+                            accent={GROW.amber}
                             trackName={deckBName}
                             isPlaying={deckBPlaying}
                             level={djAudioVersion ? pcmLevel.b : deckBIsUploaded ? SILENCE_FLOOR_DBFS : null}
@@ -2562,8 +2536,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             </div>
                         }
                         panelId={`${djLayerId}-mix`}
-                        accentA="#38bdf8"
-                        accentB="#f59e0b"
+                        accentA={GROW.emerald}
+                        accentB={GROW.amber}
                         deckAName={deckAName}
                         deckBName={deckBName}
                         filePeakMaster={djAudioVersion ? pcmLevel.master : deckAIsUploaded || deckBIsUploaded ? SILENCE_FLOOR_DBFS : null}
@@ -2573,7 +2547,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         onMasterPitch={value => { cancelPhaseJump(); setMasterPitch(value); }}
                         crossfader={crossfader}
                         onCrossfader={moveCrossfader}
-                        onAiBeatMatch={aiBeatMatch}
+                        onAiBeatMatch={() => {
+                            if (cueDeck) matchBeats(cueDeck);
+                            else setBeatMatchStatus('Choose Ref on the deck that should lead.');
+                        }}
                         beatMatchStatus={beatMatchStatus}
                         browseCount={browseCount}
                         browseIndex={browseIndex}
@@ -2595,12 +2572,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     >
                         <DJCuePanel
                             active={active}
-                            canCueA={deckAIsUploaded || Boolean(tabLabelA)}
-                            canCueB={deckBIsUploaded || Boolean(tabLabelB)}
                             getGraph={getCueGraph}
                             onListenPreview={handleListenPreview}
-                            splitCueDeck={splitCueDeck}
-                            onToggleSplitCue={(d) => setSplitCueDeck((curr) => (curr === d ? null : d))}
+                            playbackRef={cuePlayback}
                         />
                         <DJTransitionPanel
                             key={(loadedSetPhrase?.previousChatId === transitionProposal?.id ? loadedSetPhrase?.id : transitionProposal?.id) ?? 'mixer'}
@@ -2640,7 +2614,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     <DeckPanel
                         panelId={`${djLayerId}-B`}
                         deckId="B"
-                        accent="#f59e0b"
+                        accent={GROW.amber}
                         pattern={!tabLabelB && deckBItem.kind === 'synthetic' ? deckBItem.pattern : undefined}
                         isPlaying={deckBPlaying}
                         bpm={bpmB}
@@ -2672,6 +2646,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         padFxAssign={padFxAssignB}
                         onCyclePadFx={(i) => cyclePadFxAssign('B', i)}
                         isUploaded={deckBIsUploaded}
+                        loopReady={deckBIsUploaded && deckBItem.bpm !== null && deckBItem.kind === 'uploaded' && deckBItem.downbeatSec !== null}
                         hotcues={hotcuesB}
                         loopPad={loopPadB}
                         isCueActive={cueDeck === 'B'}
@@ -2833,7 +2808,7 @@ function DualBeatgridBar({
 
     return (
         <div className={turntableStyles.dualBeatgridBar} role="region" aria-label="Dual deck beatgrid">
-            <div className={turntableStyles.dualMetaTag} style={{ color: '#38bdf8' }}>
+            <div className={turntableStyles.dualMetaTag} style={{ color: GROW.emerald }}>
                 <span className={`h-1.5 w-1.5 rounded-full ${playingA ? 'bg-sky-400' : 'bg-slate-600'}`} />
                 <span>A {bpmA === null ? '—' : bpmA.toFixed(1)}</span>
             </div>
@@ -2841,14 +2816,14 @@ function DualBeatgridBar({
             <div className={turntableStyles.dualTracksViewport}>
                 <div className={turntableStyles.dualPlayheadNeedle} />
                 <div className={turntableStyles.dualLane}>
-                    {renderLaneWave(peaksA, '#38bdf8', progressA)}
+                    {renderLaneWave(peaksA, GROW.emerald, progressA)}
                 </div>
                 <div className={turntableStyles.dualLane}>
-                    {renderLaneWave(peaksB, '#f59e0b', progressB)}
+                    {renderLaneWave(peaksB, GROW.amber, progressB)}
                 </div>
             </div>
 
-            <div className={turntableStyles.dualMetaTag} style={{ color: '#f59e0b' }}>
+            <div className={turntableStyles.dualMetaTag} style={{ color: GROW.amber }}>
                 {bpmDelta !== null && bpmDelta <= 0.15 && (
                     <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] text-emerald-300">
                         LOCK
@@ -2896,6 +2871,7 @@ function DeckPanel({
     padFxAssign,
     onCyclePadFx,
     isUploaded,
+    loopReady,
     hotcues,
     loopPad,
     isCueActive,
@@ -2937,6 +2913,7 @@ function DeckPanel({
     padFxAssign: PadFx[];
     onCyclePadFx: (padIndex: number) => void;
     isUploaded: boolean;
+    loopReady: boolean;
     hotcues: Array<number | null>;
     loopPad: number | null;
     isCueActive: boolean;
@@ -2947,17 +2924,18 @@ function DeckPanel({
     const tempoPercent = Math.round((speed - 1) * 100);
     const tempoKnob = clamp((speed - 0.5) / 1.5, 0, 1);
 
-    const modeButton = (mode: PadMode, label: string) => {
+    const modeButton = (mode: PadMode, label: string, unavailable?: string) => {
         const active = padMode === mode;
         return (
             <button
                 key={mode}
                 type="button"
                 onClick={() => onPadModeChange(mode)}
-                className={`min-h-8 rounded-md border px-2 py-1 text-[10px] font-semibold uppercase transition-colors
-                    ${active
-                        ? 'border-sky-400/55 bg-sky-400/15 text-sky-100'
-                        : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'}`}
+                className={`optical-key optical-key--fit ${padStyles.modeKey}`}
+                aria-pressed={active}
+                aria-disabled={unavailable ? true : undefined}
+                title={unavailable}
+                disabled={Boolean(unavailable)}
             >
                 {label}
             </button>
@@ -2968,37 +2946,37 @@ function DeckPanel({
         <div
             className="dj-deck" id={panelId}
             role="region" aria-label={`Deck ${deckId}`} data-deck={deckId}
-            style={{ borderTopColor: accent }}
         >
-            <div className="w-full flex items-start justify-between gap-2">
+            <div className="dj-deck-heading">
                 <div className="min-w-0">
                     <div className="flex items-center gap-2 text-[10px] font-semibold uppercase text-slate-400">
                         <Disc3 className="h-3.5 w-3.5" style={{ color: accent }} />
                         <span>Deck {deckId}</span>
                         <span className={`h-1.5 w-1.5 rounded-full ${isPlaying ? 'bg-emerald-400' : 'bg-slate-600'}`} />
                     </div>
-                    <div className="mt-0.5 truncate text-base font-semibold text-white">{trackName}</div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                        <span className="tabular-nums">
-                            <span className="text-slate-500">BPM</span>{' '}
-                            <span className="font-semibold" style={{ color: accent }}>{bpmKnown ? bpm.toFixed(1) : 'Unknown'}</span>
+                    <div className="dj-deck-title mt-0.5 truncate font-semibold">{trackName}</div>
+                </div>
+                <div className="dj-deck-readouts flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <span className="tabular-nums">
+                        <span className="text-slate-500">BPM</span>{' '}
+                        <span className="font-semibold" style={{ color: accent }}>{bpmKnown ? bpm.toFixed(1) : 'Unknown'}</span>
+                    </span>
+                    <span className="tabular-nums">
+                        <span className="text-slate-500">Tempo</span>{' '}
+                        <span className="font-semibold" style={{ color: accent }}>
+                            {tempoPercent >= 0 ? '+' : ''}{tempoPercent}%
                         </span>
-                        <span className="tabular-nums">
-                            <span className="text-slate-500">Tempo</span>{' '}
-                            <span className="font-semibold" style={{ color: accent }}>
-                                {tempoPercent >= 0 ? '+' : ''}{tempoPercent}%
-                            </span>
-                        </span>
-                        <span className="rounded-full border border-white/12 bg-[#151922] px-2 py-0.5 text-[10px] uppercase text-slate-300">
-                            {sourceBadge}
-                        </span>
-                    </div>
+                    </span>
+                    <span className="rounded-full border border-white/12 bg-[#151922] px-2 py-0.5 text-[10px] uppercase text-slate-300">
+                        {sourceBadge}
+                    </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="dj-deck-tuning flex items-center gap-1.5">
                     <button
                         type="button"
                         onClick={onSpinback}
+                        disabled={!isUploaded || !isPlaying}
                         aria-label={`Deck ${deckId} spinback`}
                         title="Trigger vinyl backspin"
                         className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-[#151922] text-slate-300 transition-colors hover:border-rose-400/50 hover:text-rose-200"
@@ -3010,6 +2988,7 @@ function DeckPanel({
                         ariaLabel={`${deckId} tempo`}
                         accent={accent}
                         value={tempoKnob}
+                        resetValue={1 / 3}
                         onChange={(v) => onSpeedChange(0.5 + clamp(v, 0, 1) * 1.5)}
                         size={48}
                     />
@@ -3031,11 +3010,11 @@ function DeckPanel({
                 hotcues={hotcues}
                 loop={loop}
                 onTogglePlay={onTogglePlay}
-                onBeginScratch={onBeginScratch}
-                onScrubScratch={onScrubScratch}
-                onEndScratch={onEndScratch}
-                onSpinback={onSpinback}
-                onJogBend={onJogBend}
+                onBeginScratch={isUploaded ? onBeginScratch : undefined}
+                onScrubScratch={isUploaded ? onScrubScratch : undefined}
+                onEndScratch={isUploaded ? onEndScratch : undefined}
+                onSpinback={isUploaded ? onSpinback : undefined}
+                onJogBend={isUploaded ? onJogBend : undefined}
             />
 
             <div className="dj-deck-transport">
@@ -3078,6 +3057,7 @@ function DeckPanel({
                 <button
                     type="button"
                     onClick={onTogglePlay}
+                    aria-pressed={isPlaying}
                     className={`flex min-h-11 items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-semibold uppercase transition-colors
                         ${isPlaying
                             ? 'border-emerald-400/60 bg-emerald-400/16 text-emerald-100'
@@ -3091,39 +3071,37 @@ function DeckPanel({
                 <summary>Pattern source</summary><code>{pattern}</code>
             </details>}
 
-            <div className="w-full rounded-lg border border-white/10 bg-[#080a0d] p-2.5 shadow-[inset_0_1px_12px_rgba(0,0,0,0.45)]">
-                <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <span className="text-[10px] font-semibold uppercase text-slate-400">
+            <div className={`dj-performance-pads ${padStyles.panel}`} aria-label={`Deck ${deckId} performance pads`} role="group">
+                <div className={padStyles.heading}>
+                    <span className={padStyles.caption}>
                         Performance Pads
                     </span>
-                    <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
-                        <button
+                    <div className={`dj-pad-toolbar ${padStyles.modes}`}>
+                        {modeButton('sampler', 'Sampler')}
+                        {(isUploaded || pattern) && modeButton('hotcue', isUploaded ? 'Hot Cue' : 'Patterns')}
+                        {isUploaded && modeButton('loop', 'Loop', loopReady ? undefined : 'Set BPM and downbeat in the beatgrid to enable loops.')}
+                        {modeButton('fx', 'FX')}
+                        {isUploaded && <button
                             type="button"
                             onClick={onToggleShift}
-                            className={`min-h-8 rounded-md border px-2 py-1 text-[10px] font-semibold uppercase transition-colors
-                                ${shift
-                                    ? 'border-amber-400/55 bg-amber-400/16 text-amber-100'
-                                    : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'}`}
+                            className={`optical-key optical-key--fit ${padStyles.modeKey}`}
                             aria-label={`${deckId} shift`}
+                            aria-pressed={shift}
                             title="Shift (toggle)"
                         >
                             Shift
-                        </button>
-                        {modeButton('hotcue', 'Hot Cue')}
-                        {modeButton('loop', 'Loop')}
-                        {modeButton('fx', 'FX')}
-                        {modeButton('sampler', 'Neural Mix')}
+                        </button>}
                     </div>
                 </div>
 
                 {padMode === 'fx' && !(isUploaded && shift) ? (
-                    <div className="grid grid-cols-4 gap-1.5 mb-2">
+                    <div className={padStyles.keys}>
                         {Array.from({ length: 4 }).map((_, i) => (
                             <button
                                 key={i}
                                 type="button"
                                 onClick={() => onCyclePadFx(i)}
-                                className="min-h-8 rounded-md border border-white/10 bg-[#151922] py-1 text-[10px] font-semibold uppercase text-slate-300 transition-colors hover:border-sky-400/40 hover:text-sky-100"
+                                className={`optical-key optical-key--fit ${padStyles.modeKey}`}
                                 aria-label={`${deckId} pad ${i + 1} fx assignment`}
                                 title="Cycle pad effect"
                             >
@@ -3133,7 +3111,7 @@ function DeckPanel({
                     </div>
                 ) : null}
 
-                <div className="grid grid-cols-4 gap-2 max-sm:grid-cols-2">
+                <div className={`dj-pad-bank ${padStyles.keys}`}>
                     {Array.from({ length: 4 }).map((_, i) => {
                         const active = (() => {
                             if (padMode === 'sampler') return Boolean(samplerPads[i]);
@@ -3146,15 +3124,18 @@ function DeckPanel({
                         })();
 
                         const label = (() => {
-                            if (padMode === 'loop') return ['1', '2', '4', '8'][i] ?? String(i + 1);
+                            if (padMode === 'sampler') return DJ_SAMPLER_LABELS[i];
+                            if (padMode === 'hotcue' && !isUploaded) return TRACK_LIBRARY[i]?.name ?? String(i + 1);
+                            if (padMode === 'loop') return String(PAD_LOOP_BEATS[i]);
                             if (padMode === 'fx') return isUploaded && shift ? String(i + 1) : PAD_FX_LABEL[padFxAssign[i] ?? 'reverb'];
                             return String(i + 1);
                         })();
 
                         const hint = (() => {
-                            if (!isUploaded) return 'Trigger';
-                            if (padMode === 'hotcue') return shift ? 'Pitch play' : 'Hot cue';
-                            if (padMode === 'loop') return 'Bounce loop';
+                            if (padMode === 'sampler') return `Play ${DJ_SAMPLER_LABELS[i]}`;
+                            if (padMode === 'hotcue' && !isUploaded) return `Play ${label} pattern`;
+                            if (padMode === 'hotcue') return shift ? 'Pitch play' : hotcues[i] == null ? 'Set hot cue' : 'Recall hot cue';
+                            if (padMode === 'loop') return `Hold to loop ${PAD_LOOP_BEATS[i]} beat${i === 0 ? '' : 's'}`;
                             if (padMode === 'fx') return shift ? 'Slicer' : 'Toggle Deck FX';
                             return 'Trigger';
                         })();
@@ -3163,20 +3144,34 @@ function DeckPanel({
                             <button
                                 key={i}
                                 type="button"
-                                onPointerDown={() => onPadPress(i)}
+                                onPointerDown={event => {
+                                    if (event.button !== 0) return;
+                                    event.currentTarget.setPointerCapture(event.pointerId);
+                                    onPadPress(i);
+                                }}
                                 onPointerUp={() => onPadRelease(i)}
-                                onPointerLeave={() => onPadRelease(i)}
                                 onPointerCancel={() => onPadRelease(i)}
-                                className={`aspect-square rounded-md border transition-colors select-none
-                                    ${active
-                                        ? 'border-rose-400/75 bg-rose-500/20 shadow-[0_0_16px_rgba(244,63,94,0.28),inset_0_1px_0_rgba(255,255,255,0.08)]'
-                                        : 'border-white/10 bg-[#0e1218] shadow-[inset_0_0_14px_rgba(0,0,0,0.62)] hover:border-rose-400/35 hover:bg-white/[0.04]'}`}
-                                aria-label={`${deckId} pad ${i + 1}`}
+                                onLostPointerCapture={() => onPadRelease(i)}
+                                onKeyDown={event => {
+                                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                                    event.preventDefault();
+                                    if (!event.repeat) onPadPress(i);
+                                }}
+                                onKeyUp={event => {
+                                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                                    event.preventDefault();
+                                    onPadRelease(i);
+                                }}
+                                onClick={event => { if (event.detail === 0) onPadPress(i); }}
+                                onBlur={() => onPadRelease(i)}
+                                className={`optical-key dj-pad-key ${padStyles.padKey} ${active && padMode !== 'hotcue' ? 'optical-key--alive' : active ? 'is-selected' : ''}`}
+                                aria-label={`Deck ${deckId} pad ${i + 1} · ${hint}`}
+                                aria-pressed={padMode === 'fx' && !(isUploaded && shift) ? active : undefined}
+                                data-dj-pad-active={active ? 'true' : 'false'}
                                 title={hint}
                             >
-                                <span className="text-sm font-semibold text-slate-100">
-                                    {label}
-                                </span>
+                                <span className={padStyles.keyNumber}>{padMode === 'sampler' ? i + 1 : label}</span>
+                                {padMode === 'sampler' && <span className={padStyles.voiceName}>{label}</span>}
                             </button>
                         );
                     })}
@@ -3252,6 +3247,9 @@ function MixerPanel({
     const safeBrowseCount = Math.max(1, browseCount);
     const browseValue = safeBrowseCount <= 1 ? 0 : clamp(browseIndex / (safeBrowseCount - 1), 0, 1);
     const semis = Math.round((masterPitch - 0.5) * 24);
+    const browseTitle = browseLabel || `Track ${String(clamp(browseIndex, 0, safeBrowseCount - 1) + 1).padStart(2, '0')}`;
+    const browseCredit = browseOrigin?.kind === 'cc0-demo' ? `${browseOrigin.artist} · CC0`
+        : browseOrigin?.kind === 'local' ? 'Local' : 'Pattern';
 
     return (
         <section className="dj-mixer" id={panelId} aria-label="Master mix">
@@ -3301,23 +3299,15 @@ function MixerPanel({
                 ) : null}
 
                 <div className="dj-master-controls">
-                    <Knob label="Main" accent="#80acbb" value={master} onChange={onMaster} size={52} />
+                    <Knob label="Main" accent={GROW.amber} value={master} resetValue={1} onChange={onMaster} size={52} />
                     <Knob label="Pitch" accent="#c79d83" value={masterPitch} onChange={onMasterPitch} size={52} ariaLabel="Master pitch" />
                 </div>
             </div>
             <div className="rounded-lg border border-white/10 bg-black/22 p-3">
-                <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="dj-library-heading mb-3">
                     <div className="flex min-w-0 items-center gap-2">
-                        <ListMusic className="h-4 w-4 text-slate-500" />
-                        <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-slate-100">
-                                {browseLabel || `Track ${String(clamp(browseIndex, 0, safeBrowseCount - 1) + 1).padStart(2, '0')}`}
-                            </div>
-                            <div className="text-[11px] text-slate-500 tabular-nums">
-                                {browseTrackBpm === null ? 'BPM unknown' : `${Math.round(browseTrackBpm)} BPM`}
-                                {browseOrigin?.kind === 'cc0-demo' ? ' · Tricks & Traps · CC0' : browseOrigin?.kind === 'local' ? ' · Local' : ' · Pattern'}
-                            </div>
-                        </div>
+                        <ListMusic className="h-4 w-4 shrink-0 text-slate-500" />
+                        <span className="truncate text-sm font-semibold text-slate-100" title={browseTitle}>{browseTitle}</span>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
                         {onRemoveLocal ? <button
@@ -3340,6 +3330,9 @@ function MixerPanel({
                             Import grid
                         </button>
                     </div>
+                    <div className="dj-library-credit truncate text-[11px] text-slate-500 tabular-nums" title={browseCredit}>
+                        {browseTrackBpm === null ? 'BPM unknown' : `${Math.round(browseTrackBpm)} BPM`} · {browseCredit}
+                    </div>
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -3352,8 +3345,7 @@ function MixerPanel({
                         value={clamp(browseIndex, 0, safeBrowseCount - 1)}
                         disabled={safeBrowseCount <= 1}
                         onChange={(e) => onBrowseIndex(clamp(Number(e.currentTarget.value), 0, safeBrowseCount - 1))}
-                        className="min-w-0 flex-1 accent-cyan-300"
-                        style={{ accentColor: '#80acbb' }}
+                        className="dj-native-fader dj-browse-slider min-w-0 flex-1"
                         aria-label="Browse library"
                     />
                     <span className="w-10 text-right text-[10px] font-semibold tabular-nums text-slate-500">
@@ -3469,10 +3461,10 @@ function ChannelStrip({
             </div>
 
             <div className="grid grid-cols-2 gap-1">
-                <Knob label="Trim" accent={accent} value={trim} onChange={onTrim} size={30} />
-                <Knob label="High" accent={accent} value={eq.high} onChange={onEq.high} size={30} />
-                <Knob label="Mid" accent={accent} value={eq.mid} onChange={onEq.mid} size={30} />
-                <Knob label="Low" accent={accent} value={eq.low} onChange={onEq.low} size={30} />
+                <Knob label="Trim" ariaLabel={`Channel ${label} trim`} accent={accent} value={trim} resetValue={0.8} onChange={onTrim} size={30} />
+                <Knob label="High" ariaLabel={`Channel ${label} high EQ`} accent={accent} value={eq.high} onChange={onEq.high} size={30} />
+                <Knob label="Mid" ariaLabel={`Channel ${label} mid EQ`} accent={accent} value={eq.mid} onChange={onEq.mid} size={30} />
+                <Knob label="Low" ariaLabel={`Channel ${label} low EQ`} accent={accent} value={eq.low} onChange={onEq.low} size={30} />
             </div>
 
             <div className={turntableStyles.killCluster} role="group" aria-label={`Channel ${label} EQ kills`}>
@@ -3497,7 +3489,7 @@ function ChannelStrip({
 
             <div className="flex items-end justify-between gap-1.5">
                 <div className="flex flex-col items-center gap-1.5">
-                    <Knob label="Filter" accent={accent} value={filter} onChange={onFilter} size={36} />
+                    <Knob label="Filter" ariaLabel={`Channel ${label} filter`} accent={accent} value={filter} onChange={onFilter} size={36} />
                     <button
                         type="button"
                         onClick={onCue}
@@ -3549,7 +3541,7 @@ function LevelMeter({ level, accent }: { level: number | null; accent: string })
                         key={i}
                         className="h-1 flex-1 rounded-full"
                         style={{
-                            background: active ? color : 'rgba(148,163,184,0.16)',
+                            background: active ? color : 'rgba(185,200,186,0.16)',
 
                         }}
                     />
@@ -3562,6 +3554,7 @@ function LevelMeter({ level, accent }: { level: number | null; accent: string })
 function Knob({
     value,
     onChange,
+    resetValue = 0.5,
     label,
     accent,
     size = 40,
@@ -3569,59 +3562,29 @@ function Knob({
 }: {
     value: number;
     onChange: (v: number) => void;
+    resetValue?: number;
     label: string;
     accent: string;
     size?: number;
     ariaLabel?: string;
 }) {
-    const knobRef = useRef<HTMLDivElement | null>(null);
-    const draggingRef = useRef(false);
+    const drag = useDJKnobDrag(value, onChange);
     const angle = -135 + value * 270;
     const keyboardStep = 0.02;
-
-    const updateFromPointer = useCallback((clientX: number, clientY: number) => {
-        const el = knobRef.current;
-        if (!el) return;
-        const rect = el.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const dx = clientX - cx;
-        const dy = clientY - cy;
-        const degrees = (Math.atan2(dx, -dy) * 180) / Math.PI; // 0 = up, +90 = right
-        const clamped = clamp(degrees, -135, 135);
-        const next = (clamped + 135) / 270;
-        onChange(clamp(next, 0, 1));
-    }, [onChange]);
 
     return (
         <div className="flex flex-col items-center gap-1 select-none">
             <div
-                ref={knobRef}
                 role="slider"
                 tabIndex={0}
                 aria-label={ariaLabel || label || 'knob'}
                 aria-valuemin={0}
                 aria-valuemax={1}
                 aria-valuenow={Number(value.toFixed(3))}
-                className="relative rounded-full outline-none focus:ring-2 focus:ring-cyan-300/35"
+                className="dj-knob"
                 style={{ width: size, height: size, touchAction: 'none' }}
-                onDoubleClick={() => onChange(0.5)}
-                onPointerDown={(e) => {
-                    e.preventDefault();
-                    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-                    draggingRef.current = true;
-                    updateFromPointer(e.clientX, e.clientY);
-                }}
-                onPointerMove={(e) => {
-                    if (!draggingRef.current) return;
-                    updateFromPointer(e.clientX, e.clientY);
-                }}
-                onPointerUp={() => {
-                    draggingRef.current = false;
-                }}
-                onPointerCancel={() => {
-                    draggingRef.current = false;
-                }}
+                onDoubleClick={() => onChange(resetValue)}
+                {...drag}
                 onKeyDown={(e) => {
                     const step = e.shiftKey ? keyboardStep * 4 : keyboardStep;
                     if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
@@ -3639,41 +3602,11 @@ function Knob({
                     }
                 }}
             >
+                <div className="dj-knob-cap" aria-hidden="true" />
                 <div
-                    className="absolute inset-0 rounded-full"
-                    style={{
-                        background:
-                            'radial-gradient(circle at 30% 25%, #3a4653 0%, #1d2630 35%, #0b1017 70%, #020409 100%)',
-                        boxShadow:
-                            'inset 0 10px 18px rgba(255,255,255,0.07), ' +
-                            'inset 0 -18px 24px rgba(0,0,0,0.78), ' +
-                            '0 8px 16px rgba(0,0,0,0.34)',
-                    }}
-                />
-                <div
-                    className="absolute inset-[10%] rounded-full opacity-45"
-                    style={{
-                        background:
-                            'repeating-conic-gradient(from 0deg, rgba(255,255,255,0.18) 0deg 3deg, rgba(0,0,0,0.3) 3deg 9deg)',
-                        filter: 'blur(0.25px)',
-                    }}
+                    className="dj-knob-index"
+                    style={{ color: accent, transform: `rotate(${angle}deg)` }}
                     aria-hidden="true"
-                />
-                <div
-                    className="absolute inset-[18%] rounded-full"
-                    style={{
-                        background:
-                            'radial-gradient(circle at 35% 30%, #101826 0%, #070b11 60%, #020409 100%)',
-                        boxShadow: 'inset 0 0 18px rgba(0,0,0,0.85)',
-                    }}
-                />
-                <div
-                    className="absolute left-1/2 top-1/2 w-[2px] h-[40%] origin-bottom"
-                    style={{
-                        background: accent,
-                        transform: `translate(-50%, -100%) rotate(${angle}deg)`,
-
-                    }}
                 />
             </div>
             {label ? (
@@ -3706,29 +3639,17 @@ function VerticalFader({
     height?: number;
     ariaLabel: string;
 }) {
-    const trackRef = useRef<HTMLDivElement | null>(null);
-    const draggingRef = useRef(false);
-
     const commit = useCallback((next: number) => {
         const stepped = step > 0 ? Math.round(next / step) * step : next;
         onChange(clamp(stepped, min, max));
     }, [max, min, onChange, step]);
 
-    const updateFromPointer = useCallback((clientY: number) => {
-        const rect = trackRef.current?.getBoundingClientRect();
-        if (!rect) return;
-        const thumbRadius = 12;
-        const t = 1 - (clientY - rect.top - thumbRadius) / Math.max(1, rect.height - 2 * thumbRadius);
-        const next = min + clamp(t, 0, 1) * (max - min);
-        commit(next);
-    }, [commit, max, min]);
-
     const normalized = max === min ? 0 : clamp((value - min) / (max - min), 0, 1);
+    const drag = useDJFaderDrag(true, normalized, position => commit(min + position * (max - min)));
 
     return (
         <div className="flex flex-col items-center gap-1 select-none">
             <div
-                ref={trackRef}
                 role="slider"
                 tabIndex={0}
                 aria-label={ariaLabel}
@@ -3736,23 +3657,9 @@ function VerticalFader({
                 aria-valuemax={max}
                 aria-orientation="vertical"
                 aria-valuenow={Number(value.toFixed(3))}
-                className="relative w-12 rounded-lg border border-white/10 bg-[#070a10] shadow-[inset_0_0_18px_rgba(0,0,0,0.76)] outline-none focus:ring-2 focus:ring-cyan-300/35"
+                className="dj-fader-track dj-vertical-fader"
                 style={{ height, touchAction: 'none' }}
-                onPointerDown={(e) => {
-                    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-                    draggingRef.current = true;
-                    updateFromPointer(e.clientY);
-                }}
-                onPointerMove={(e) => {
-                    if (!draggingRef.current) return;
-                    updateFromPointer(e.clientY);
-                }}
-                onPointerUp={() => {
-                    draggingRef.current = false;
-                }}
-                onPointerCancel={() => {
-                    draggingRef.current = false;
-                }}
+                {...drag}
                 onKeyDown={(e) => {
                     const fineStep = step > 0 ? step : 0.01;
                     const delta = (e.shiftKey ? fineStep * 10 : fineStep);
@@ -3778,39 +3685,13 @@ function VerticalFader({
                 }}
             >
                 <div
-                    className="absolute inset-0 rounded-xl opacity-40"
+                    className="dj-fader-cap absolute left-1/2 -translate-x-1/2 -translate-y-1/2"
                     style={{
-                        background:
-                            'repeating-linear-gradient(0deg, rgba(255,255,255,0.16) 0px, rgba(255,255,255,0.16) 1px, transparent 1px, transparent 11px)',
+                        color: accent,
+                        top: `calc(${(1 - normalized) * 100}% + var(--dj-fader-end-stop) * ${2 * normalized - 1})`,
                     }}
                     aria-hidden="true"
                 />
-                <div
-                    className="absolute bottom-2 left-1/2 top-2 w-[10px] -translate-x-1/2 rounded-full border border-white/10 bg-black/80 shadow-[inset_0_0_12px_rgba(0,0,0,0.9)]"
-                    aria-hidden="true"
-                />
-                <div
-                    className="absolute left-1/2 h-6 w-14 -translate-x-1/2 -translate-y-1/2 rounded-md border border-white/15 shadow-[0_8px_16px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.16)]"
-                    style={{
-                        top: `calc(${(1 - normalized) * 100}% + ${(2 * normalized - 1) * 12}px)`,
-                        background: 'linear-gradient(180deg, #263241 0%, #141b25 55%, #090d13 100%)',
-                    }}
-                >
-                    <div
-                        className="absolute inset-1 rounded"
-                        style={{
-                            background:
-                                'repeating-linear-gradient(90deg, rgba(255,255,255,0.18) 0px, rgba(255,255,255,0.18) 1px, transparent 1px, transparent 4px)',
-                            opacity: 0.5,
-                        }}
-                        aria-hidden="true"
-                    />
-                    <div
-                        className="absolute left-1/2 top-1 bottom-1 w-[2px] -translate-x-1/2 rounded-full"
-                        style={{ background: accent }}
-                        aria-hidden="true"
-                    />
-                </div>
             </div>
             {label ? (
                 <div className="text-[9px] font-semibold uppercase text-slate-500">
@@ -3834,23 +3715,13 @@ function Crossfader({
     accentB: string;
     compact?: boolean;
 }) {
-    const trackRef = useRef<HTMLDivElement | null>(null);
-    const draggingRef = useRef(false);
-
     const commit = useCallback((next: number) => {
         const stepped = Math.round(next / 0.01) * 0.01;
         onChange(clamp(stepped, -1, 1));
     }, [onChange]);
 
-    const updateFromPointer = useCallback((clientX: number) => {
-        const rect = trackRef.current?.getBoundingClientRect();
-        if (!rect) return;
-        const t = (clientX - rect.left) / rect.width;
-        const next = -1 + clamp(t, 0, 1) * 2;
-        commit(next);
-    }, [commit]);
-
     const normalized = clamp((value + 1) / 2, 0, 1);
+    const drag = useDJFaderDrag(false, normalized, position => commit(position * 2 - 1));
 
     return (
         <div className={`w-full rounded-lg border border-white/10 bg-black/25 shadow-[inset_0_0_14px_rgba(0,0,0,0.34)] ${compact ? 'px-3 py-2' : 'px-4 py-3'}`}>
@@ -3862,30 +3733,15 @@ function Crossfader({
             <div className="flex items-center gap-3">
                 <span className="text-xs font-bold tabular-nums" style={{ color: accentA }}>A</span>
                 <div
-                    ref={trackRef}
                     role="slider"
                     tabIndex={0}
                     aria-label="crossfader"
                     aria-valuemin={-1}
                     aria-valuemax={1}
                     aria-valuenow={Number(value.toFixed(3))}
-                    className="relative h-8 flex-1 rounded-full border border-white/10 bg-[#070a10] shadow-[inset_0_0_18px_rgba(0,0,0,0.78)] outline-none focus:ring-2 focus:ring-cyan-300/35"
+                    className="dj-fader-track dj-horizontal-fader"
                     style={{ touchAction: 'none' }}
-                    onPointerDown={(e) => {
-                        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-                        draggingRef.current = true;
-                        updateFromPointer(e.clientX);
-                    }}
-                    onPointerMove={(e) => {
-                        if (!draggingRef.current) return;
-                        updateFromPointer(e.clientX);
-                    }}
-                    onPointerUp={() => {
-                        draggingRef.current = false;
-                    }}
-                    onPointerCancel={() => {
-                        draggingRef.current = false;
-                    }}
+                    {...drag}
                     onKeyDown={(e) => {
                         if (e.key === 'ArrowLeft') {
                             e.preventDefault();
@@ -3903,29 +3759,11 @@ function Crossfader({
                     }}
                 >
                     <div
-                        className="absolute inset-0 rounded-full opacity-40"
-                        style={{
-                            background:
-                                'repeating-linear-gradient(90deg, rgba(255,255,255,0.14) 0px, rgba(255,255,255,0.14) 1px, transparent 1px, transparent 12px)',
-                        }}
-                        aria-hidden="true"
-                    />
-                    <div className="absolute left-1/2 top-1/2 w-[2px] h-8 -translate-x-1/2 -translate-y-1/2 bg-white/25" aria-hidden="true" />
-                    <div
                         className="absolute top-1/2"
-                        style={{ left: `${normalized * 100}%`, transform: 'translate(-50%, -50%)' }}
+                        style={{ left: `calc(${normalized * 100}% + var(--dj-fader-end-stop) * ${1 - 2 * normalized})`, transform: 'translate(-50%, -50%)' }}
                         aria-hidden="true"
                     >
-                        <div className="relative h-6 w-12 rounded-md border border-white/15 bg-gradient-to-b from-[#263241] via-[#141b25] to-[#090d13] shadow-[0_10px_18px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)]">
-                            <div
-                                className="absolute inset-1 rounded"
-                                style={{
-                                    background:
-                                        'repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0px, rgba(255,255,255,0.16) 1px, transparent 1px, transparent 4px)',
-                                    opacity: 0.55,
-                                }}
-                            />
-                        </div>
+                        <div className="dj-fader-cap" />
                     </div>
                 </div>
                 <span className="text-xs font-bold tabular-nums" style={{ color: accentB }}>B</span>

@@ -70,6 +70,72 @@
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; scrollbar-color: #51565e transparent; padding-bottom: 6px; }
 .chips button { flex: none; background: var(--grow-subsoil, #0b110e); font-size: 11px; white-space: nowrap; }
 .chips svg { width: 13px; height: 13px; }
+.dock[data-studio-chat-dock='dj'] {
+    position: relative;
+    isolation: isolate;
+    border-radius: inherit;
+    --chat-ground: #101a10;
+    --chat-raised: #172417;
+    --chat-edge: #425138;
+    --chat-text: #f0f2e6;
+    --chat-muted: #c3ccb7;
+    background: radial-gradient(ellipse at 75% 0%, #213019, transparent 60%), var(--chat-ground);
+}
+.dock[data-studio-chat-dock='dj']::before {
+    position: absolute;
+    z-index: -1;
+    content: '';
+    inset: auto 0 5% auto;
+    width: 82%;
+    height: 38%;
+    background: url('/garden/foliage-right.webp') right bottom / contain no-repeat;
+    opacity: .38;
+    pointer-events: none;
+}
+.dock[data-studio-chat-dock='dj'] .header h2 { font-size: 19px; }
+.dock[data-studio-chat-dock='dj'] :is(.header, .telemetry, .composeArea) { background: transparent; border-color: var(--chat-edge); }
+.dock[data-studio-chat-dock='dj'] :is(.telemetry > span, .form) { border-color: var(--chat-edge); }
+.dock[data-studio-chat-dock='dj'] .welcome {
+    width: fit-content;
+    margin-left: auto;
+    padding: 10px 13px;
+    border: 1px solid #536a42;
+    border-radius: 12px;
+    background: linear-gradient(150deg, #2d4125, #21341e);
+}
+.djSuggestions {
+    display: grid;
+    gap: 7px;
+    margin-top: 18px;
+    border-top: 1px solid var(--chat-edge);
+    padding: 14px 2px 8px;
+}
+.djSuggestions h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; font-weight: 650; }
+.djSuggestions h3 svg { color: var(--grow-emerald, #7ee058); }
+.djSuggestions button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 12px;
+    text-align: left;
+    border: 1px solid #4d623d;
+    border-radius: 8px;
+    background: linear-gradient(160deg, #273a1d, #192919);
+    box-shadow: inset 0 1px #d7e5ae16, 0 2px 5px #070c0699;
+    color: var(--chat-text);
+    font-size: 13px;
+    transition: border-color 150ms ease, transform 150ms ease;
+}
+.djSuggestions button:hover { border-color: #879e62; }
+.djSuggestions button:active { transform: translateY(1px) scale(.985); }
+.djSuggestions button svg { color: var(--grow-emerald, #7ee058); }
+@media (pointer: coarse) {
+    .dock[data-studio-chat-dock='dj'] .iconButton { flex: 0 0 44px; width: 44px; min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .djSuggestions button { transition: none; }
+}
 .form { display: flex; align-items: center; min-width: 0; min-height: 45px; gap: 3px; padding: 4px; background: var(--grow-subsoil, #0b110e); border: 1px solid #47505d; border-radius: 7px; }
 .form:focus-within { border-color: #b79b71; }
 .form input { flex: 1; min-width: 0; border: none; background: transparent; font: inherit; padding: 6px; color: var(--chat-text); }

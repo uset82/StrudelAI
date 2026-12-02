@@ -1,154 +1,155 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Headphones, Play, Square } from 'lucide-react';
 import { openDjCueOutput, supportsDjCueOutput, type DjCueOutput } from '@/lib/dj/cueOutput';
 import type { DjPreListenResult, DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
+import type { createDjSplitCueRouter } from '@/lib/dj/splitCueOutput';
+import type { DjPreviewPlaybackResult } from '@/lib/studio/djChat';
+import '@/styles/optical-key.css';
 
 type Deck = 'A' | 'B';
-type CueGraph = { context: AudioContext; sourceA: AudioNode; sourceB: AudioNode };
+type PreviewTarget = Deck | 'transition';
+type CueGraph = {
+    context: AudioContext;
+    sourceA: AudioNode;
+    sourceB: AudioNode;
+    openSplitCue: ReturnType<typeof createDjSplitCueRouter>['open'];
+};
+type CueSession = {
+    graph: CueGraph;
+    source?: AudioNode;
+} & (
+    { kind: 'device'; output: DjCueOutput } |
+    { kind: 'split'; output: ReturnType<CueGraph['openSplitCue']> }
+);
+type PreviewRequest = { controller: AbortController; origin: 'panel' | 'chat'; onEnded?: () => void };
 
-const btnClass =
-    'inline-flex min-h-9 items-center gap-1.5 rounded border border-white/12 bg-[#151922] px-2.5 py-1 text-xs font-medium text-slate-100 transition-colors hover:border-sky-400/50 disabled:opacity-40';
+export type DjCuePreviewHandle = {
+    playPreview: (wav: Blob, onEnded?: () => void) => Promise<DjPreviewPlaybackResult>;
+    stopPreview: () => void;
+};
+
+const btnClass = 'optical-key optical-key--tab !min-h-11 !min-w-11 !px-2.5 !text-xs';
+
+function disconnectDeck(session: CueSession) {
+    if (!session.source) return;
+    try {
+        session.source.disconnect(session.output.input);
+    } catch {
+        // The mixer may already have torn the deck graph down.
+    }
+    session.source = undefined;
+}
 
 export function DJCuePanel({
     active,
-    canCueA,
-    canCueB,
     getGraph,
     onListenPreview,
-    splitCueDeck,
-    onToggleSplitCue,
+    playbackRef,
 }: {
     active: boolean;
-    canCueA: boolean;
-    canCueB: boolean;
     getGraph: () => Promise<CueGraph>;
+    playbackRef?: Ref<DjCuePreviewHandle>;
     onListenPreview?: (input: {
-        target: 'A' | 'B' | 'transition';
+        target: PreviewTarget;
         bars?: 2 | 4 | 8;
         style?: DjSmartTransitionStyle;
     }) => Promise<DjPreListenResult>;
-    splitCueDeck?: Deck | null;
-    onToggleSplitCue?: (deck: Deck) => void;
 }) {
     const [supported, setSupported] = useState<boolean | null>(null);
-    const [connected, setConnected] = useState(false);
+    const [sessionKind, setSessionKind] = useState<CueSession['kind'] | null>(null);
     const [confirmed, setConfirmed] = useState(false);
+    const [testPlayed, setTestPlayed] = useState(false);
     const [busy, setBusy] = useState(false);
     const [deck, setDeck] = useState<Deck | null>(null);
     const [notice, setNotice] = useState('');
-
-    // Universal Offline "Listen First" state (works on 100% of phones, tablets & laptops)
     const [previewBusy, setPreviewBusy] = useState(false);
     const [previewPlaying, setPreviewPlaying] = useState(false);
     const [previewResult, setPreviewResult] = useState<DjPreListenResult | null>(null);
-    const previewStyleRef = useRef<DjSmartTransitionStyle>('bass_swap');
     const [previewStyle, setPreviewStyle] = useState<DjSmartTransitionStyle>('bass_swap');
-    const previewAudioCtxRef = useRef<AudioContext | null>(null);
-    const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
-    const previewUrlRef = useRef<string | null>(null);
 
-    const current = useRef<{ graph: CueGraph; output: DjCueOutput; source?: AudioNode } | null>(null);
+    const previewSource = useRef<AudioBufferSourceNode | null>(null);
+    const previewUrl = useRef<string | null>(null);
+    const rendering = useRef<AbortController | null>(null);
+    const auditioning = useRef<PreviewRequest | null>(null);
+    const current = useRef<CueSession | null>(null);
     const request = useRef<AbortController | null>(null);
 
     const stopPreviewPlayback = useCallback(() => {
-        const src = previewSourceRef.current;
-        const ctx = previewAudioCtxRef.current;
-        previewSourceRef.current = null;
-        previewAudioCtxRef.current = null;
-        if (src) {
-            src.onended = null;
-            try {
-                src.stop();
-            } catch {}
-            try {
-                src.disconnect();
-            } catch {}
-        }
-        if (ctx && ctx.state !== 'closed') {
-            void ctx.close().catch(() => {});
+        const audition = auditioning.current;
+        auditioning.current = null;
+        audition?.controller.abort();
+        const source = previewSource.current;
+        previewSource.current = null;
+        if (source) {
+            source.onended = null;
+            try { source.stop(); } catch { /* The source did not start. */ }
+            source.disconnect();
         }
         setPreviewPlaying(false);
+        audition?.onEnded?.();
     }, []);
 
-    const releasePreviewUrl = useCallback(() => {
-        if (previewUrlRef.current) {
-            URL.revokeObjectURL(previewUrlRef.current);
-            previewUrlRef.current = null;
-        }
+    const discardPreview = useCallback(() => {
+        rendering.current?.abort();
+        rendering.current = null;
+        if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+        previewUrl.current = null;
+        setPreviewResult(null);
+        setPreviewBusy(false);
     }, []);
 
     const release = useCallback(() => {
         request.current?.abort();
         request.current = null;
-        const old = current.current;
-        current.current = null;
-        if (old?.source) {
-            try {
-                old.source.disconnect(old.output.input);
-            } catch {
-                /* already disconnected */
-            }
-        }
-        old?.output.close();
         stopPreviewPlayback();
+        const session = current.current;
+        current.current = null;
+        if (session) {
+            disconnectDeck(session);
+            session.output.close();
+        }
+        setDeck(null);
+        setSessionKind(null);
+        setConfirmed(false);
+        setTestPlayed(false);
+        setBusy(false);
     }, [stopPreviewPlayback]);
 
     useEffect(() => {
         setSupported(supportsDjCueOutput());
         return () => {
             release();
-            releasePreviewUrl();
+            discardPreview();
         };
-    }, [release, releasePreviewUrl]);
+    }, [release, discardPreview]);
 
     useEffect(() => {
         if (active) return;
         release();
-        releasePreviewUrl();
-        setPreviewResult(null);
-        setDeck(null);
-        setConnected(false);
-        setConfirmed(false);
-        setBusy(false);
+        discardPreview();
         setNotice('');
-    }, [active, release, releasePreviewUrl]);
+    }, [active, release, discardPreview]);
 
     useEffect(() => {
-        const outlet = current.current;
-        if (!outlet || !connected) return;
-        if (outlet.source) {
-            try {
-                outlet.source.disconnect(outlet.output.input);
-            } catch {
-                /* already disconnected */
-            }
-            outlet.source = undefined;
-        }
-        const source =
-            confirmed && deck === 'A' && canCueA
-                ? outlet.graph.sourceA
-                : confirmed && deck === 'B' && canCueB
-                  ? outlet.graph.sourceB
-                  : undefined;
-        if (source) {
-            source.connect(outlet.output.input);
-            outlet.source = source;
-        }
-        return () => {
-            if (!source || outlet.source !== source) return;
-            try {
-                source.disconnect(outlet.output.input);
-            } catch {
-                /* already disconnected */
-            }
-            outlet.source = undefined;
-        };
-    }, [deck, connected, confirmed, canCueA, canCueB]);
+        const session = current.current;
+        if (!session?.output.active || !confirmed || !deck || previewPlaying) return;
+        const source = deck === 'A' ? session.graph.sourceA : session.graph.sourceB;
+        source.connect(session.output.input);
+        session.source = source;
+        return () => disconnectDeck(session);
+    }, [confirmed, deck, previewPlaying]);
+
+    const loseCue = useCallback(() => {
+        release();
+        discardPreview();
+        setNotice('The output changed or audio was interrupted. Cue is off. Set up headphones again.');
+    }, [release, discardPreview]);
 
     async function chooseOutput() {
         if (!active || !supported || request.current || current.current) return;
+        stopPreviewPlayback();
         const controller = new AbortController();
         request.current = controller;
         setBusy(true);
@@ -158,29 +159,57 @@ export function DJCuePanel({
             const output = await openDjCueOutput(
                 graph.then(({ context }) => context),
                 undefined,
-                {
-                    signal: controller.signal,
-                    onLost: () => {
-                        release();
-                        setDeck(null);
-                        setConnected(false);
-                        setConfirmed(false);
-                        setBusy(false);
-                        setNotice('The device changed. Cue audio is off; choose an output again.');
-                    },
-                },
+                { signal: controller.signal, onLost: loseCue },
             );
+            const ready = await graph;
             if (controller.signal.aborted) {
                 output.close();
                 return;
             }
-            current.current = { output, graph: await graph };
-            setConnected(true);
-            setNotice('Confirm that Test cue sounds only in your headphones, then select a deck.');
+            current.current = { kind: 'device', output, graph: ready };
+            setSessionKind('device');
+            setNotice('Select Test cue, then confirm that only your headphones played the tone.');
         } catch (error) {
-            void graph.catch(() => {});
             if (!controller.signal.aborted) {
-                setNotice(error instanceof Error ? error.message : 'The separate cue output could not be opened.');
+                setNotice(error instanceof Error ? error.message : 'The separate cue output could not open.');
+            }
+        } finally {
+            if (request.current === controller) {
+                request.current = null;
+                setBusy(false);
+            }
+        }
+    }
+
+    async function chooseSplit(nextDeck: Deck) {
+        const session = current.current;
+        if (!active || request.current || session?.kind === 'device') return;
+        if (session?.kind === 'split') {
+            if (nextDeck === deck) {
+                stopCue();
+            } else {
+                setDeck(nextDeck);
+            }
+            return;
+        }
+        stopPreviewPlayback();
+        const controller = new AbortController();
+        request.current = controller;
+        setBusy(true);
+        setNotice('');
+        try {
+            const graph = await getGraph();
+            if (controller.signal.aborted) return;
+            if (graph.context.state !== 'running') await graph.context.resume();
+            if (controller.signal.aborted) return;
+            const output = graph.openSplitCue(loseCue);
+            current.current = { kind: 'split', output, graph };
+            setSessionKind('split');
+            setDeck(nextDeck);
+            setNotice('Connect a wired DJ splitter. Left is the master and right is headphones. Test the right output before cueing.');
+        } catch (error) {
+            if (!controller.signal.aborted) {
+                setNotice(error instanceof Error ? error.message : 'Split cue could not start. Check the audio output and try again.');
             }
         } finally {
             if (request.current === controller) {
@@ -192,162 +221,176 @@ export function DJCuePanel({
 
     function stopCue() {
         release();
-        setDeck(null);
-        setConnected(false);
-        setConfirmed(false);
-        setBusy(false);
-        setNotice('Headphone cue is off.');
+        setNotice('Headphone cue is off. The master uses stereo output.');
+    }
+
+    function confirmCue(next: boolean) {
+        const session = current.current;
+        if (!session?.output.active || (next && !testPlayed)) return;
+        if (!next) {
+            stopPreviewPlayback();
+            disconnectDeck(session);
+            if (session.kind === 'device') setDeck(null);
+        }
+        if (session.kind === 'split') session.output.setConfirmed(next);
+        setConfirmed(next);
+        setNotice(next ? 'Headphone cue is ready.' : 'Confirm your headphone connection to hear the cue again.');
     }
 
     function testCue() {
+        const session = current.current;
+        if (!session?.output.active) return;
         try {
-            current.current?.output.testTone();
+            session.output.testTone();
+            setTestPlayed(true);
         } catch {
-            setNotice('The test tone could not play. Disconnect and select your output again.');
+            loseCue();
         }
     }
 
-    async function handleRenderPreListen(target: 'A' | 'B' | 'transition') {
-        if (!onListenPreview || previewBusy) return;
+    async function handleRenderPreListen(target: PreviewTarget) {
+        if (!onListenPreview || rendering.current) return;
         stopPreviewPlayback();
+        discardPreview();
+        const controller = new AbortController();
+        rendering.current = controller;
         setPreviewBusy(true);
         try {
-            const res = await onListenPreview({
+            const result = await onListenPreview({
                 target,
                 bars: target === 'transition' ? 4 : 2,
-                style: previewStyleRef.current,
+                style: previewStyle,
             });
-            releasePreviewUrl();
-            if (res.previewUrl) previewUrlRef.current = res.previewUrl;
-            setPreviewResult(res);
-            setNotice(res.message);
+            if (controller.signal.aborted) {
+                if (result.previewUrl) URL.revokeObjectURL(result.previewUrl);
+                return;
+            }
+            previewUrl.current = result.previewUrl ?? null;
+            setPreviewResult(result);
+            setNotice(result.message);
         } catch {
-            setNotice('Could not render pre-listen preview.');
+            if (!controller.signal.aborted) setNotice('Could not render pre-listen preview.');
         } finally {
-            setPreviewBusy(false);
+            if (rendering.current === controller) {
+                rendering.current = null;
+                setPreviewBusy(false);
+            }
         }
     }
 
-    async function toggleAuditionPreview() {
-        if (previewPlaying) {
-            stopPreviewPlayback();
-            return;
+    async function playPreview(wav: Blob, origin: PreviewRequest['origin'], onEnded?: () => void): Promise<DjPreviewPlaybackResult> {
+        const session = current.current;
+        if (!active || navigator.userActivation?.isActive === false) return { ok: false, message: 'Click the audition button in the DJ workspace to play this preview.' };
+        if (request.current || (session && (!confirmed || !session.output.active))) {
+            return { ok: false, message: 'Finish verifying the headphone output before auditioning.' };
         }
-        if (!previewResult?.wavBlob) return;
+        stopPreviewPlayback();
+        const controller = new AbortController();
+        auditioning.current = { controller, origin, onEnded };
+        setPreviewPlaying(true);
         try {
-            const ctx = new AudioContext();
-            previewAudioCtxRef.current = ctx;
-            if (ctx.state === 'suspended') await ctx.resume();
-            const raw = await previewResult.wavBlob.arrayBuffer();
-            const decoded = await ctx.decodeAudioData(raw);
-            if (previewAudioCtxRef.current !== ctx) return;
-            const src = ctx.createBufferSource();
-            previewSourceRef.current = src;
-            src.buffer = decoded;
-            // Route to isolated headphones if active, otherwise local monitor
-            if (current.current && connected && confirmed) {
-                src.connect(current.current.output.input);
-            } else {
-                src.connect(ctx.destination);
+            const { context } = session?.graph ?? await getGraph();
+            if (context.state !== 'running') await context.resume();
+            const decoded = await context.decodeAudioData(await wav.arrayBuffer());
+            if (controller.signal.aborted) return { ok: false, message: 'Preview stopped.' };
+            if (current.current !== session || (session && !session.output.active)) {
+                throw new Error('Cue output changed. Choose the output and audition again.');
             }
-            src.onended = () => stopPreviewPlayback();
-            setPreviewPlaying(true);
-            src.start();
-        } catch {
+            const source = context.createBufferSource();
+            source.buffer = decoded;
+            previewSource.current = source;
+            source.connect(session ? session.output.input : context.destination);
+            source.start();
+            source.onended = stopPreviewPlayback;
+            return { ok: true, message: session ? 'Preview playing in headphones.' : 'Preview playing on the main output.' };
+        } catch (error) {
+            if (controller.signal.aborted) return { ok: false, message: 'Preview stopped.' };
             stopPreviewPlayback();
-            setNotice('Could not play pre-listen buffer.');
+            return { ok: false, message: error instanceof Error ? error.message : 'Could not play preview.' };
+        }
+    }
+
+    useImperativeHandle(playbackRef, () => ({
+        playPreview: (wav, onEnded) => playPreview(wav, 'chat', onEnded),
+        stopPreview() {
+            if (auditioning.current?.origin === 'chat') stopPreviewPlayback();
+        },
+    }));
+
+    async function toggleAuditionPreview() {
+        if (auditioning.current) stopPreviewPlayback();
+        else if (previewResult?.wavBlob) {
+            const result = await playPreview(previewResult.wavBlob, 'panel');
+            if (!result.ok && result.message !== 'Preview stopped.') setNotice(result.message);
         }
     }
 
     return (
         <section
             aria-label="DJ headphone cue"
-            className="flex flex-col gap-2.5 rounded-md border border-white/10 bg-[#0e1218] p-3"
+            className="flex flex-col gap-2.5 rounded-md border border-[var(--g3d-seam)] bg-[var(--g3d-subsoil)] p-3 text-[var(--g3d-bone)]"
         >
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                    <Headphones className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-100">
-                        Cue &amp; Listen First
-                    </h3>
-                </div>
-
-                {onToggleSplitCue && (
-                    <div className="flex items-center gap-1" role="group" aria-label="Split ear cue">
-                        {(['A', 'B'] as const).map((d) => (
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+                    <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                    Cue &amp; Listen First
+                </h3>
+                <div className="flex items-center gap-1" role="group" aria-label="Wired DJ splitter">
+                    {(['A', 'B'] as const).map((target) => {
+                        const selected = sessionKind === 'split' && deck === target;
+                        return (
                             <button
-                                key={d}
+                                key={target}
                                 type="button"
-                                aria-pressed={splitCueDeck === d}
-                                onClick={() => onToggleSplitCue(d)}
-                                title={`Split-Cue Deck ${d} to Right Ear (Master Left)`}
-                                className={`min-h-8 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                                    splitCueDeck === d
-                                        ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
-                                        : 'border-white/10 bg-[#151922] text-slate-400 hover:text-slate-200'
-                                }`}
+                                aria-pressed={selected}
+                                disabled={busy || sessionKind === 'device'}
+                                onClick={() => void chooseSplit(target)}
+                                title={`Wired splitter. Master left, Deck ${target} cue right.`}
+                                className={btnClass}
                             >
-                                Split {d}
+                                Split {target}
                             </button>
-                        ))}
-                    </div>
-                )}
+                        );
+                    })}
+                </div>
             </div>
 
-            {/* Universal Offline Listen-First Bar (Phone / Tablet / Laptop / IDE) */}
             {onListenPreview && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded border border-white/8 bg-[#080a0d] p-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                     <select
                         aria-label="Pre-listen transition style"
                         value={previewStyle}
-                        onChange={(e) => {
-                            const next = e.currentTarget.value as DjSmartTransitionStyle;
-                            previewStyleRef.current = next;
-                            setPreviewStyle(next);
-                        }}
-                        className="min-h-8 rounded border border-white/12 bg-[#151922] px-2 text-[11px] text-slate-200"
+                        onChange={(event) => setPreviewStyle(event.currentTarget.value as DjSmartTransitionStyle)}
+                        className="min-h-11 rounded border border-[var(--g3d-seam)] bg-[var(--g3d-loam)] px-2 text-xs"
                     >
                         <option value="bass_swap">Bass Swap</option>
                         <option value="filter_sweep">Filter Sweep</option>
                         <option value="echo_out">Echo Out</option>
                         <option value="smooth_blend">Smooth Blend</option>
                     </select>
-                    <button
-                        type="button"
-                        disabled={previewBusy}
-                        onClick={() => void handleRenderPreListen('A')}
-                        className={btnClass}
-                    >
-                        Listen A
-                    </button>
-                    <button
-                        type="button"
-                        disabled={previewBusy}
-                        onClick={() => void handleRenderPreListen('B')}
-                        className={btnClass}
-                    >
-                        Listen B
-                    </button>
-                    <button
-                        type="button"
-                        disabled={previewBusy}
-                        onClick={() => void handleRenderPreListen('transition')}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded border border-sky-400/40 bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-100 hover:border-sky-300"
-                    >
-                        {previewBusy ? 'Rendering…' : 'Listen Mix'}
-                    </button>
-
+                    {(['A', 'B', 'transition'] as const).map((target) => (
+                        <button
+                            key={target}
+                            type="button"
+                            disabled={previewBusy}
+                            onClick={() => void handleRenderPreListen(target)}
+                            className={btnClass}
+                        >
+                            {target === 'transition' ? (previewBusy ? 'Rendering…' : 'Listen Mix') : `Listen ${target}`}
+                        </button>
+                    ))}
                     {previewResult?.ok && previewResult.wavBlob && (
                         <button
                             type="button"
                             aria-pressed={previewPlaying}
+                            disabled={busy || Boolean(sessionKind && !confirmed)}
                             onClick={() => void toggleAuditionPreview()}
-                            className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded border border-emerald-400/50 bg-emerald-400/15 px-2.5 py-1 text-xs font-semibold text-emerald-100"
+                            className={`${btnClass}${previewPlaying ? ' optical-key--alive' : ''}`}
                         >
-                            {previewPlaying ? <Square className="h-3 w-3 fill-current" /> : <Play className="h-3 w-3 fill-current" />}
-                            {previewPlaying ? 'Stop Preview' : 'Audition'}
+                            {previewPlaying ? <Square className="h-3 w-3 fill-current" aria-hidden="true" /> : <Play className="h-3 w-3 fill-current" aria-hidden="true" />}
+                            {previewPlaying ? 'Stop Preview' : sessionKind ? 'Audition in headphones' : 'Audition on main output'}
                             {previewResult.peakDbfs !== undefined && (
-                                <span className="font-mono text-[10px] text-emerald-200/90 tabular-nums">
+                                <span aria-hidden="true" className="font-mono text-[10px] tabular-nums">
                                     {previewResult.peakDbfs.toFixed(1)} dB
                                 </span>
                             )}
@@ -356,70 +399,49 @@ export function DJCuePanel({
                 </div>
             )}
 
-            {/* Dedicated Dual-DAC Hardware Headphone Output */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                <div className="min-w-[180px] flex-1 space-y-1">
-                    {supported === false && (
-                        <p role="status">Single audio output detected — use Listen Mix or Split A/B above.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-[170px] flex-1 space-y-1 text-xs">
+                    {supported === false && !sessionKind && !notice && (
+                        <p role="status">Stereo master is active. Use a wired DJ splitter for private cue.</p>
                     )}
-                    {notice && (
-                        <p role="status" className="text-slate-200 tabular-nums">
-                            {notice}
-                        </p>
-                    )}
-                    {connected && (
-                        <label className="flex items-center gap-2 text-slate-200">
+                    {notice && <p role="status">{notice}</p>}
+                    {sessionKind && (
+                        <label className="flex min-h-11 items-center gap-2">
                             <input
                                 type="checkbox"
+                                className="size-4 accent-[var(--g3d-brass)]"
+                                disabled={!testPlayed}
                                 checked={confirmed}
-                                onChange={(event) => {
-                                    setConfirmed(event.currentTarget.checked);
-                                    if (!event.currentTarget.checked) setDeck(null);
-                                }}
-                            />{' '}
+                                onChange={(event) => confirmCue(event.currentTarget.checked)}
+                            />
                             I hear the test only in my headphones.
                         </label>
                     )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                    {!connected && (
-                        <button
-                            type="button"
-                            className={btnClass}
-                            onClick={() => void chooseOutput()}
-                            disabled={!supported || busy}
-                        >
+                    {!sessionKind && supported !== false && (
+                        <button type="button" className={btnClass} onClick={() => void chooseOutput()} disabled={!supported || busy}>
                             Choose headphones
                         </button>
                     )}
-                    {busy && (
-                        <button type="button" className={btnClass} onClick={stopCue}>
-                            Cancel cue setup
-                        </button>
-                    )}
-                    {connected && (
+                    {busy && <button type="button" className={btnClass} onClick={stopCue}>Cancel cue setup</button>}
+                    {sessionKind && (
                         <>
                             <button type="button" className={btnClass} onClick={testCue}>
                                 Test cue
                             </button>
-                            <button
-                                type="button"
-                                className={btnClass}
-                                disabled={!confirmed || !canCueA}
-                                aria-pressed={deck === 'A' && canCueA}
-                                onClick={() => setDeck(deck === 'A' ? null : 'A')}
-                            >
-                                Cue A
-                            </button>
-                            <button
-                                type="button"
-                                className={btnClass}
-                                disabled={!confirmed || !canCueB}
-                                aria-pressed={deck === 'B' && canCueB}
-                                onClick={() => setDeck(deck === 'B' ? null : 'B')}
-                            >
-                                Cue B
-                            </button>
+                            {sessionKind === 'device' && (['A', 'B'] as const).map((target) => (
+                                <button
+                                    key={target}
+                                    type="button"
+                                    className={btnClass}
+                                    disabled={!confirmed}
+                                    aria-pressed={deck === target}
+                                    onClick={() => setDeck(deck === target ? null : target)}
+                                >
+                                    Cue {target}
+                                </button>
+                            ))}
                             <button type="button" className={btnClass} onClick={stopCue}>
                                 Turn cue off
                             </button>

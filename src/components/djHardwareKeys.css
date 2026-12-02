@@ -1,0 +1,134 @@
+/* Molded transport caps, miniature panel switches and their recessed indicator windows. */
+.dj-console-pro .dj-rack button:where(:not(.dj-platter, .optical-key)) {
+  --key-top: #42443b;
+  --key-foot: #252720;
+  --key-lip: #a7a99a65;
+  --key-depth: 2px;
+  position: relative;
+  border: 1px solid #10120e;
+  border-radius: 4px;
+  color: var(--g3d-bone);
+  background:
+    radial-gradient(95% 155% at 3% -75%, #d0d4c22d, transparent 80%),
+    linear-gradient(175deg, var(--key-top), var(--key-foot) 84%);
+  box-shadow:
+    inset 0 1px var(--key-lip), inset 1px 0 #aab09c26, inset -1px 0 #aab09c11,
+    inset 0 calc(-1 * var(--key-depth)) #1a1c17,
+    0 var(--key-depth) 1px #070a07, 0 calc(var(--key-depth) + 1px) 3px #05080580;
+  text-shadow: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 75ms ease-out, filter 100ms ease-out;
+}
+
+.dj-console-pro .dj-rack button:where(:not(.dj-platter, .optical-key)):disabled {
+  --key-top: #2b2f26;
+  --key-foot: #20241d;
+  --key-lip: #989d8627;
+  color: #a3a596;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .dj-console-pro .dj-rack button:where(:not(.dj-platter, .optical-key)):enabled:hover { filter: brightness(1.13); }
+}
+
+.dj-console-pro .dj-rack button:where(:not(.dj-platter, .optical-key)):enabled:active {
+  --key-depth: 1px;
+  --key-lip: #979c842c;
+  transform: translateY(1px);
+}
+
+.dj-console-pro .dj-rack button:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
+
+.dj-console-pro .dj-deck-transport {
+  gap: 5px;
+  padding: 3px 3px 5px;
+  border-radius: 6px;
+  background: #0b100c;
+  box-shadow: inset 0 1px 3px #030503, 0 1px #76805d45;
+}
+
+.dj-console-pro .dj-deck-transport button {
+  gap: clamp(3px, .65cqw, 8px);
+  min-width: 0;
+  font-size: clamp(10px, 1.05cqw, 12px);
+  font-weight: 650;
+  letter-spacing: .035em;
+  line-height: 1.12;
+  white-space: nowrap;
+}
+
+.dj-console-pro .dj-deck-transport svg { flex: none; width: 13px; height: 13px; color: #d0d4c4; }
+.dj-console-pro .dj-deck-transport button:last-child {
+  --key-top: #53574a;
+  --key-foot: #30362b;
+  font-weight: 720;
+  letter-spacing: .08em;
+}
+
+/* A short lens lets a latched setting read independently of the cap colour. */
+.dj-console-pro :is(.dj-deck-transport, .dj-channel-controls, .dj-surface-switch, .dj-mobile-transport, [aria-label$='FX sends']) button[aria-pressed]::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 11px;
+  height: 2px;
+  border-radius: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: var(--key-lamp, #1a1e16);
+  box-shadow: 0 1px #c8cdb82e, inset 0 1px #ffffff17;
+}
+
+.dj-console-pro :is(.dj-deck-transport, .dj-channel-controls, .dj-surface-switch) button[aria-pressed='true'] { --key-lamp: var(--g3d-amber); }
+.dj-console-pro :is(.dj-mobile-transport button, .dj-deck-transport button:last-child, [aria-label$='FX sends'] button)[aria-pressed='true'] {
+  --key-lamp: var(--g3d-chlorophyll);
+  --key-top: #424e36;
+  --key-foot: #263021;
+}
+.dj-console-pro .dj-deck-transport button:last-child[aria-pressed='true'] svg { color: var(--g3d-chlorophyll); }
+.dj-console-pro .dj-surface-switch button[aria-pressed='true'] { border-bottom-width: 1px; }
+
+@container (660px < width <= 820px) {
+  .dj-console-pro .dj-deck-transport button:not(:last-child) {
+    flex-direction: column;
+    gap: 2px;
+    padding-block: 3px;
+  }
+  .dj-console-pro .dj-deck-transport button:not(:last-child)[aria-pressed]::after {
+    left: auto;
+    right: 4px;
+    width: 6px;
+    transform: none;
+  }
+}
+
+@media (max-width: 359px) {
+  .dj-console-pro .dj-deck-transport button { flex-direction: column; gap: 2px; }
+}
+
+.dj-console-pro .dj-channel-controls [aria-label$='EQ kills'] button,
+.dj-console-pro [aria-label$='FX sends'] button {
+  --key-depth: 1px;
+  padding: 4px 1px 1px;
+  border-radius: 3px;
+  font: 650 10px/1 var(--g3d-mono);
+  letter-spacing: -.04em;
+}
+
+.dj-console-pro [aria-label$='FX sends'] { gap: 4px; }
+@container (660px < width <= 890px) {
+  .dj-console-pro [aria-label$='FX sends'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dj-console-pro [aria-label$='FX sends'] button { min-height: 22px; }
+}
+
+@media (pointer: coarse) {
+  .dj-console-pro [aria-label$='FX sends'] { grid-template-columns: repeat(auto-fit, minmax(min(44px, 100%), 1fr)); }
+  .dj-console-pro .dj-channel-controls [aria-label$='EQ kills'] { grid-template-columns: repeat(auto-fit, minmax(min(44px, 100%), 1fr)); }
+  .dj-console-pro .dj-rack :is([aria-label$='EQ kills'], [aria-label$='FX sends']) button { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dj-console-pro .dj-rack button:where(:not(.dj-platter, .optical-key)) { transition: none; }
+}

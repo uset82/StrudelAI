@@ -87,8 +87,8 @@
 .wb-botanical .wb-dock-switches { border: 0; padding: 0; gap: 4px; }
 .wb-botanical .wb-dock-switches button { padding: 0 8px; height: 32px; font-size: 11.5px; gap: 5px; }
 .wb-botanical .wb-dock-switches button[aria-pressed="true"] { background: linear-gradient(#2c3e25,#1c281b); color: #f7f4de; border-color: #638251; }
-.wb-botanical:not([data-workspace="simple"]) .wb-dock-switches button[aria-label="Toggle assistant"] { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
-.wb-botanical[data-workspace="simple"] .wb-dock-switches button[aria-label="Toggle assistant"][aria-pressed="true"] {
+.wb-botanical:not([data-workspace="simple"], [data-workspace="djmixer"]) .wb-dock-switches button[aria-label="Toggle assistant"] { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.wb-botanical:is([data-workspace="simple"], [data-workspace="djmixer"]) .wb-dock-switches button[aria-label="Toggle assistant"][aria-pressed="true"] {
     background: linear-gradient(180deg, #43602d, #273c1a);
     border-color: #7ee058;
     color: #eef8e2;
@@ -125,6 +125,13 @@
     .wb-botanical .wb-hint [role="group"] button,.wb-botanical .wb-transport-controls button { min-height: 40px; }
     .wb-botanical .wb-dock-switches button { width: 40px; min-width: 40px; }
     .wb-botanical .wb-status { display: none; }
+}
+@media(max-width:1099px) {
+    .wb-botanical[data-workspace="djmixer"] .wb-dock-switches button[aria-label="Toggle assistant"] {
+        display: inline-flex;
+        min-width: 44px;
+        min-height: 44px;
+    }
 }
 .wb-botanical .wb-prompt { background: #1b2918; border-color: #425331; }
 .wb-botanical .wb-prompt input { color: #f2f1df; background: #101a10; border-color: #405235; }

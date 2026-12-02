@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "units": "m",
+  "anchorReference": "18 mm diameter cap and 22 mm collar, scaled to the supplied Garden-Industrial mixer reference.",
+  "overallSizeCm": { "width": 2.2, "depth": 2.2, "height": 0.55 },
+  "parts": [
+    {
+      "name": "Knob_Collar",
+      "shapeSource": "code",
+      "sizeMeters": [0.022, 0.022, 0.0015],
+      "pivotBlenderXYZ": [0, 0, 0],
+      "attachesTo": "floor",
+      "material": { "name": "Dark anodised metal", "hex": "#212a1e", "metallic": 0.45, "roughness": 0.41 }
+    },
+    {
+      "name": "Knob_Cap",
+      "shapeSource": "code",
+      "sizeMeters": [0.018, 0.018, 0.004],
+      "pivotBlenderXYZ": [0, 0, 0.0015],
+      "attachesTo": "Knob_Collar",
+      "material": { "name": "CNC brass", "hex": "#e3ad5f", "metallic": 1, "roughness": 0.3 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [-2.35619449, 2.35619449] }
+    }
+  ]
+}

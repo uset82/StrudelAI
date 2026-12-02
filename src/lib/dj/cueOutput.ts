@@ -14,6 +14,38 @@ export type DjCueOutput = {
     testTone: () => void;
 };
 
+export function createDjCueTestTone(context: AudioContext, destination: AudioNode) {
+    let oscillator: OscillatorNode | undefined;
+    let envelope: GainNode | undefined;
+    function stop() {
+        if (oscillator) {
+            oscillator.onended = null;
+            try { oscillator.stop(); } catch { /* Already stopped. */ }
+            oscillator.disconnect();
+        }
+        envelope?.disconnect();
+        oscillator = undefined;
+        envelope = undefined;
+    }
+    return {
+        stop,
+        play() {
+            stop();
+            oscillator = context.createOscillator();
+            envelope = context.createGain();
+            const time = context.currentTime;
+            oscillator.frequency.value = 660;
+            envelope.gain.setValueAtTime(0, time);
+            envelope.gain.linearRampToValueAtTime(0.045, time + 0.012);
+            envelope.gain.linearRampToValueAtTime(0, time + 0.2);
+            oscillator.connect(envelope).connect(destination);
+            oscillator.onended = stop;
+            oscillator.start(time);
+            oscillator.stop(time + 0.21);
+        },
+    };
+}
+
 export function supportsDjCueOutput() {
     return typeof document !== 'undefined' && globalThis.isSecureContext === true &&
         typeof (globalThis.navigator?.mediaDevices as MediaDevicesWithPicker | undefined)?.selectAudioOutput === 'function' &&
@@ -131,24 +163,13 @@ export async function openDjCueOutput(
     input.gain.value = 0.45;
     const streamOutput = context.createMediaStreamDestination();
     const tracks = streamOutput.stream.getTracks();
-    let tone: OscillatorNode | undefined;
-    let toneGain: GainNode | undefined;
+    const tone = createDjCueTestTone(context, streamOutput);
     let active = true;
-    const disposeTone = () => {
-        if (tone) {
-            tone.onended = null;
-            try { tone.stop(); } catch { /* Already stopped. */ }
-            tone.disconnect();
-        }
-        toneGain?.disconnect();
-        tone = undefined;
-        toneGain = undefined;
-    };
     const close = () => {
         if (!active) return;
         active = false;
         input.gain.value = 0;
-        disposeTone();
+        tone.stop();
         element.removeEventListener('error', lost);
         element.removeEventListener('ended', lost);
         mediaDevices.removeEventListener('devicechange', lost);
@@ -199,18 +220,7 @@ export async function openDjCueOutput(
         close,
         testTone() {
             if (!active || context.state !== 'running' || element.sinkId !== selected.deviceId) return;
-            disposeTone();
-            tone = context.createOscillator();
-            toneGain = context.createGain();
-            const time = context.currentTime;
-            tone.frequency.value = 660;
-            toneGain.gain.setValueAtTime(0, time);
-            toneGain.gain.linearRampToValueAtTime(0.045, time + 0.012);
-            toneGain.gain.linearRampToValueAtTime(0, time + 0.2);
-            tone.connect(toneGain).connect(streamOutput);
-            tone.onended = disposeTone;
-            tone.start(time);
-            tone.stop(time + 0.21);
+            tone.play();
         },
     };
 }

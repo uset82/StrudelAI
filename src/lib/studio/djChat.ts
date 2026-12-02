@@ -17,10 +17,13 @@ export type DjLocalActions = import('./browser-dj-session').DjBrowserPort & {
     perform(intent: DjTransitionIntent): boolean;
     stop(): void;
     listenPreview?(action: DjListenPreview): DjHardwareReply | Promise<DjHardwareReply>;
+    playPreview?(wav: Blob, onEnded?: () => void): Promise<DjPreviewPlaybackResult>;
+    stopPreview?(): void;
     setMixerEqFx?(action: DjMixerEqFx): DjHardwareReply | Promise<DjHardwareReply>;
     controlTurntable?(action: DjDeckControl): DjHardwareReply | Promise<DjHardwareReply>;
 };
-export type DjActionResult = { ok: boolean; message: string; audioUrl?: string; peakDbfs?: number | null };
+export type DjPreviewPlaybackResult = { ok: boolean; message: string };
+export type DjActionResult = DjPreviewPlaybackResult & { audioUrl?: string; wavBlob?: Blob; peakDbfs?: number | null };
 export type DjHardwareReply = DjActionResult | boolean | string | void;
 
 /** Explicit local chat verbs only. Remote clients do not dispatch chat strings. */
@@ -134,7 +137,7 @@ async function previewBundledDecks(port: DjLocalActions, action: DjListenPreview
     }
     const [deckA, deckB] = await Promise.all([readDeck('A'), readDeck('B')]);
     const rendered = await renderDjPreviewWav({ ...action, deckA, deckB, sampleRate });
-    return { ok: rendered.ok, message: rendered.ok ? 'Preview of the opening bars of the loaded recordings.' : rendered.message, audioUrl: rendered.audioUrl, peakDbfs: rendered.peakDbfs };
+    return { ok: rendered.ok, message: rendered.ok ? 'Preview of the opening bars of the loaded recordings.' : rendered.message, audioUrl: rendered.audioUrl, wavBlob: rendered.wavBlob, peakDbfs: rendered.peakDbfs };
 }
 
 /** Only a local user gesture should call this dispatcher. Remote plans never execute it. */

@@ -44,6 +44,8 @@ export type StudioChatPreview = {
     listening?: boolean;
     reviewOnly?: boolean;
     onListen?: () => void;
+    playAudio?: (onEnded: () => void) => Promise<{ ok: boolean; message: string }>;
+    stopAudio?: () => void;
     onApply?: () => void;
     onApproveForIde?: () => void;
     onDiscard?: () => void;
@@ -54,7 +56,7 @@ type DjPort = RefObject<DjLocalActions | null>;
 type LogExchange = (message: string | null, reply: string) => void;
 type SmartTransition = Extract<DjSmartAction, { type: 'dj_smart_transition' }>;
 type ListenAction = Extract<DjSmartAction, { type: 'dj_listen_preview' }>;
-type Review = { listen: ListenAction; transition?: SmartTransition; assets: string; detail: string; audioUrl?: string; peakDbfs?: number | null; pending: boolean };
+type Review = { listen: ListenAction; transition?: SmartTransition; assets: string; detail: string; audioUrl?: string; wavBlob?: Blob; peakDbfs?: number | null; pending: boolean };
 type EditReview = { action: Exclude<DjSmartAction, ListenAction | SmartTransition>; assets: string; detail: string; pending: boolean };
 type IdeStyleReview = {
     styleReviewId(action: SmartTransition): string | undefined;
@@ -82,6 +84,7 @@ export function useStudioDjChat(actions: DjPort, log: LogExchange, active = true
     const ticket = useRef(0);
     const invalidate = useCallback(() => ++ticket.current, []);
     const clearPreview = useCallback(() => { ticket.current++; setReview(null); setEdit(null); }, []);
+    const stopAudio = useCallback(() => actions.current?.stopPreview?.(), [actions]);
     useEffect(() => {
         const cleanup = !active ? window.setTimeout(clearPreview, 0) : undefined;
         return () => { window.clearTimeout(cleanup); invalidate(); };
@@ -107,7 +110,7 @@ export function useStudioDjChat(actions: DjPort, log: LogExchange, active = true
                 if (ticket.current === id) clearPreview();
                 return;
             }
-            setReview({ ...staged, pending: false, detail: result.message, audioUrl: result.audioUrl, peakDbfs: result.peakDbfs });
+            setReview({ ...staged, pending: false, detail: result.message, audioUrl: result.audioUrl, wavBlob: result.wavBlob, peakDbfs: result.peakDbfs });
             log(prompt, 'DJ: ' + result.message);
         } catch {
             if (ticket.current !== id) return;
@@ -200,6 +203,16 @@ export function useStudioDjChat(actions: DjPort, log: LogExchange, active = true
             ? `${review.transition?.bars ?? review.listen.bars}-bar ${review.listen.style.replaceAll('_', ' ')} · ${review.listen.from ?? 'A'} → ${review.listen.from === 'B' ? 'A' : 'B'}`
             : `Deck ${review.listen.target} · ${review.listen.bars} bars`,
         detail: review.detail, audioUrl: review.audioUrl, peakDbfs: review.peakDbfs,
+        playAudio: review.audioUrl ? async onEnded => {
+            const port = actions.current;
+            if (!port || deckSources(port) !== review.assets) {
+                return { ok: false, message: 'The decks changed. Prepare a new preview.' };
+            }
+            return review.wavBlob && port.playPreview
+                ? port.playPreview(review.wavBlob, onEnded)
+                : { ok: false, message: 'Preview playback is unavailable. Prepare it again.' };
+        } : undefined,
+        stopAudio,
         onListen: review.pending ? undefined : () => { void listen(review); },
         onApply: review.transition && !review.pending ? () => { void perform(); } : undefined,
         onApproveForIde: review.pending ? undefined : approveForIde,
@@ -237,17 +250,46 @@ type DockProps = {
 
 function Monitor({ preview }: { preview: StudioChatPreview }) {
     const audio = useRef<HTMLAudioElement>(null);
+    const playTicket = useRef(0);
+    const [playing, setPlaying] = useState(false);
+    const [outputStatus, setOutputStatus] = useState('');
+    const stopAudio = preview.stopAudio;
+    const stop = () => {
+        playTicket.current++;
+        stopAudio?.();
+        audio.current?.pause();
+        setPlaying(false);
+    };
+    useEffect(() => () => {
+        playTicket.current++;
+        stopAudio?.();
+    }, [stopAudio]);
+    const play = async () => {
+        if (!preview.playAudio) return;
+        if (playing) { stop(); return; }
+        const id = ++playTicket.current;
+        setPlaying(true);
+        setOutputStatus('');
+        const result = await preview.playAudio(() => {
+            if (playTicket.current === id) setPlaying(false);
+        }).catch(() => ({ ok: false, message: 'The selected output could not play the preview.' }));
+        if (playTicket.current !== id) return;
+        if (!result.ok) setPlaying(false);
+        setOutputStatus(result.message);
+    };
     const peak = typeof preview.peakDbfs === 'number' && Number.isFinite(preview.peakDbfs) ? preview.peakDbfs.toFixed(1) : '—';
-    return <section className={styles.monitor} aria-label={preview.reviewOnly ? 'Deck edit review' : 'Listen First'}>
+    return <section className={styles.monitor} aria-label={preview.reviewOnly ? 'Deck edit review' : 'Listen First'} data-dj-preview={preview.playAudio ? preview.audioUrl : undefined}>
         <div className={styles.monitorHeading}>{preview.reviewOnly ? <><Disc3/>Deck edit</> : <><Headphones aria-hidden="true"/>Listen First <span>{peak} dBFS</span></>}</div>
         <strong>{preview.label}</strong>
         {preview.detail && <p role="status">{preview.detail}</p>}
-        {preview.audioUrl && <audio ref={audio} controls preload="metadata" src={preview.audioUrl} aria-label="Listen to staged preview"/>}
+        {outputStatus && <p role="status">{outputStatus}</p>}
+        {preview.audioUrl && !preview.playAudio && <audio ref={audio} controls preload="metadata" src={preview.audioUrl} aria-label="Listen to staged preview"/>}
         <div className={styles.monitorButtons}>
             {!preview.audioUrl && preview.onListen && <button type="button" onClick={preview.onListen}>{preview.listening ? <Square/> : <Play/>}{preview.listening ? 'Stop preview' : 'Listen to preview'}</button>}
-            {preview.onApply && <button type="button" onClick={() => { audio.current?.pause(); preview.onApply?.(); }}><Check/>{preview.applyLabel ?? 'Apply'}</button>}
+            {preview.playAudio && <button type="button" onClick={() => { void play(); }}>{playing ? <Square/> : <Headphones/>}{playing ? 'Stop preview' : 'Play preview on selected output'}</button>}
+            {preview.onApply && <button type="button" onClick={() => { stop(); preview.onApply?.(); }}><Check/>{preview.applyLabel ?? 'Apply'}</button>}
             {preview.onApproveForIde && <button type="button" onClick={preview.onApproveForIde}>Approve for paired IDE</button>}
-            {preview.onDiscard && <button type="button" onClick={preview.onDiscard}>Discard</button>}
+            {preview.onDiscard && <button type="button" onClick={() => { stop(); preview.onDiscard?.(); }}>Discard</button>}
         </div>
     </section>;
 }
@@ -296,8 +338,10 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
     const lastMessage = messages.at(-1)?.body;
     useEffect(() => {
         const log = scroll.current;
-        if (log && follow.current) log.scrollTop = log.scrollHeight;
-    }, [messages.length, lastMessage, busy, preview?.label, preview?.audioUrl]);
+        if (log && follow.current && (mode !== 'dj' || messages.length > 0 || busy || preview?.label)) {
+            log.scrollTop = log.scrollHeight;
+        }
+    }, [mode, messages.length, lastMessage, busy, preview?.label, preview?.audioUrl]);
     useEffect(() => () => {
         const active = speech.current;
         if (active) { active.onend = active.onresult = active.onerror = null; active.abort(); }
@@ -370,10 +414,17 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
                 {busy && <p role="status" className={styles.busy}>Generating music…</p>}
             </div>
             {codeCard && <div className={styles.codeCard} data-code-card="">{codeCard}</div>}
-            {preview && !codeCard && <Monitor preview={preview}/>}
+            {preview && !codeCard && <Monitor key={preview.audioUrl ?? preview.label} preview={preview}/>}
             {arrangeCard && <div className={styles.arrangeCard} data-arrange-card="">{arrangeCard}</div>}
             {gardenCard && <div className={styles.gardenCard} data-garden-card="">{gardenCard}</div>}
             {children && <div className={styles.tools}>{children}</div>}
+            {mode === 'dj' && <section className={styles.djSuggestions} aria-label="Quick prompts">
+                <h3><CornerDownRight aria-hidden="true"/>Quick suggestions</h3>
+                {chips.map(chip => <button type="button" key={chip.id}
+                    onClick={() => { onDraftChange(chip.prompt); field.current?.focus(); }}>
+                    {chip.listenFirst && <Headphones aria-hidden="true"/>}{chip.label}
+                </button>)}
+            </section>}
         </div>
         <div className={styles.composeArea}>
             {quickSuggestions && quickSuggestions.length > 0 ? (
@@ -391,7 +442,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
                         ))}
                     </div>
                 </div>
-            ) : !isGardenMode && <div className={styles.chips} aria-label="Quick prompts">{chips.map(chip => <button type="button" key={chip.id}
+            ) : !isGardenMode && mode !== 'dj' && <div className={styles.chips} aria-label="Quick prompts">{chips.map(chip => <button type="button" key={chip.id}
                 onClick={() => { onDraftChange(chip.prompt); field.current?.focus(); }}>{chip.listenFirst && <Headphones/>}{chip.label}</button>)}</div>}
             {(micError || error) && <p className={styles.error} role="alert">{micError || error}</p>}
             <form className={styles.form} onSubmit={e => { e.preventDefault(); if (draft.trim() && !busy && onSend(draft.trim()) !== false) { follow.current = true; onDraftChange(''); } }}>

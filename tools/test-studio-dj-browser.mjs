@@ -247,28 +247,39 @@ try {
             if (!await run(`Boolean(${conversation})`)) await click(openChat, path + ' open chat for the loaded set');
             await click(byText('Load demo decks'), path + ' load recordings');
             await status('Extended on Deck A, Drama on Deck B');
+            const padA = hint => visible(`[data-deck="A"] [aria-label="Deck A pad 1 · ${hint}"]`);
+            const deckAButton = visible('[aria-label="A platter"]');
+            await click(`[...document.querySelectorAll('[data-deck="A"] button')].find(el => el.textContent.trim() === 'Hot Cue')`, path + ' select Hot Cue');
+            await click(padA('Set hot cue'), path + ' set a cue while stopped');
+            await waitFor(path + ' cue saved without starting the deck', () =>
+                run(`Boolean(${padA('Recall hot cue')}) && (${deckAButton}).getAttribute('aria-pressed') === 'false'`));
+            await click(padA('Recall hot cue'), path + ' recall the cue');
+            await waitFor(path + ' recalled cue reaches the mixer', async () => parseFloat(await peak()) > -65);
+            await click(deckAButton, path + ' pause after the cue');
+            await waitFor(path + ' pause after recalling cue leaves the master silent', async () => (await peak()) === 'Silent');
             const slider = visible('.dj-mixer [aria-label="crossfader"]');
             const crossfaderBefore = await run(`(${slider}).getAttribute('aria-valuenow')`);
             await sendCommand('listen first to an 8 bar bass swap from A to B', path);
             const monitor = visible('section[aria-label="Listen First"]');
-            const audio = `(${monitor})?.querySelector('audio')`;
-            await waitFor(path + ' offline WAV loaded', () => run(`Boolean((${audio})?.readyState >= 1)`), 30000);
+            await waitFor(path + ' offline WAV loaded', () => run(`Boolean((${monitor})?.dataset.djPreview)`), 30000);
             const measurement = await run(`(async () => {
-                const element = ${audio};
-                const bytes = await (await fetch(element.currentSrc)).arrayBuffer();
+                const element = ${monitor};
+                const bytes = await (await fetch(element.dataset.djPreview)).arrayBuffer();
                 const wav = new DataView(bytes);
                 let peak = 0;
                 for (let i = 44; i + 1 < bytes.byteLength; i += 2) peak = Math.max(peak, Math.abs(wav.getInt16(i, true)) / 32768);
-                return { peak, paused: element.paused, seconds: element.duration, channels: wav.getUint16(22, true),
+                return { peak, nativePlayer: !!element.querySelector('audio'), seconds: (bytes.byteLength - 44) / wav.getUint32(28, true), channels: wav.getUint16(22, true),
                     format: new TextDecoder().decode(bytes.slice(0, 4)) };
             })()`);
             assert.equal(measurement.format, 'RIFF');
             assert.equal(measurement.channels, 2);
-            assert.equal(measurement.paused, true);
+            assert.equal(measurement.nativePlayer, false, 'The staged preview must go through the DJ output router');
             assert.ok(measurement.peak > 0.005 && measurement.seconds > 6, path + ' must render audible music from the two recordings');
             assert.equal(await run(`(${slider}).getAttribute('aria-valuenow')`), crossfaderBefore);
             assert.equal(await peak(), 'Silent', path + ' monitor must leave the master silent');
             renderedPreviews[path] = measurement;
+            await click(byText('Play preview on selected output'), path + ' audition through output router');
+            await waitFor(path + ' preview is playing', () => run(`Boolean(${byText('Stop preview')})`));
             await click(`[...(${monitor}).querySelectorAll('button')].find(el=>/discard/i.test(el.textContent))`, path + ' discard monitor');
 
             const kill = visible('[aria-label="Channel B Low kill"]');
@@ -290,6 +301,29 @@ try {
             });
             await sendCommand('/dj stop', path);
             await waitFor(path + ' stopping decks silences the master', async () => (await peak()) === 'Silent');
+
+            if (path === '/#studio=dj') {
+                const effects = [
+                    ['Apply a low-pass filter sweep into deck B over four bars.', 'filter sweep',
+                        `Number(document.querySelector('[aria-label="Channel B filter"]').getAttribute('aria-valuenow')) < 0.48`,
+                        `Number(document.querySelector('[aria-label="Channel B filter"]').getAttribute('aria-valuenow')) === 0.5`],
+                    ['Apply a short echo out on deck A and return to dry.', 'echo',
+                        `document.querySelector('[aria-label="Deck A Dub Echo"]').getAttribute('aria-pressed') === 'true'`,
+                        `document.querySelector('[aria-label="Deck A Dub Echo"]').getAttribute('aria-pressed') === 'false'`],
+                ];
+                for (const [command, style, engaged, released] of effects) {
+                    await click(slider, 'reset crossfader for ' + style);
+                    await sendCommand(command, path);
+                    await click(perform, 'confirm ' + style);
+                    await waitFor(style + ' reaches the named channel while the mix is audible', async () =>
+                        await run(engaged) && parseFloat(await peak()) > -65);
+                    await waitFor(style + ' completes on Deck B', () =>
+                        run("document.body.textContent.includes('Transition complete. Deck B is on the master.')"));
+                    await waitFor(style + ' releases', () => run(released));
+                    await sendCommand('/dj stop', path);
+                    await waitFor(style + ' returns to silence', async () => (await peak()) === 'Silent');
+                }
+            }
         };
         for (const path of ['/#studio=dj', '/dj']) {
             // Fresh preferences on both entry points in this disposable browser profile.
@@ -447,6 +481,23 @@ try {
             await waitFor(`crossfader ${key}`, () => run(`${crossfader}.getAttribute('aria-valuenow') === '${expected}'`));
         };
         await crossfadeTo('Home', -1);
+        const samplerPad = (deck, voice) => `document.querySelector('[data-deck="${deck}"] [aria-label$="Play ${voice}"]')`;
+        for (const voice of ['Kick', 'Snare', 'Hi-hat', 'Clap']) {
+            const pad = samplerPad('A', voice);
+            if (voice === 'Clap') {
+                await run(`${pad}.focus()`);
+                await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+                await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+            } else {
+                await click(pad, `Play Deck A sampler ${voice}`);
+            }
+            await waitFor(`measurable ${voice} signal in the master`, async () => parseFloat(await peak()) > -60);
+            await waitFor(`one-shot ${voice} returned to silence`, async () => (await peak()) === 'Silent');
+        }
+        await click(samplerPad('B', 'Kick'), 'Play Deck B sampler while B is cut');
+        await waitFor('Deck B Kick active', () => run(`${samplerPad('B', 'Kick')}.dataset.djPadActive === 'true'`));
+        assert.equal(await peak(), 'Silent', 'Deck B sampler follows its crossfader and stays out of the master');
+        await waitFor('Deck B Kick ended', () => run(`${samplerPad('B', 'Kick')}.dataset.djPadActive === 'false'`));
         await click(`Array.from(document.querySelectorAll('button')).filter(b => b.textContent.trim() === 'Play')[1]`, 'deck B play');
         await waitFor('deck B moving while cut by crossfader', () => run(`!!${byText('Pause')}`));
         const disc = `document.querySelector('[aria-label="B platter"] .dj-record')`;
@@ -515,6 +566,11 @@ try {
         await delay(650);
         await click(byText('Preview transition'), 'review an eight-bar recording take');
         await click(byText('Confirm next bar'), 'approve the recorded eight-bar transition');
+        await click(samplerPad('A', 'Kick'), 'add a kick fill during the recorded transition');
+        await click(samplerPad('A', 'Snare'), 'layer a snare over the kick fill');
+        await waitFor('both sampler voices are active during the recorded transition', () => run(
+            `${samplerPad('A', 'Kick')}.dataset.djPadActive === 'true' && ${samplerPad('A', 'Snare')}.dataset.djPadActive === 'true'`,
+        ));
         await waitFor('phrase completes on deck B', () => run(`document.body.textContent.includes('Transition complete. Deck B is on the master.')`), 24000);
         await delay(saveListening ? 2_000 : 300);
         await click(byText('Stop recording'), 'finish the eight-bar WAV');

@@ -248,7 +248,7 @@ La vista DJ es una consola de mezcla profesional para dos pistas (**Deck A** y *
    - **EQ de 3 Bandas y Trim**: Control de Agudos (High), Medios (Mid) y Graves (Low) + ganancia por canal.
    - **Filtro de Color**: Barrido de filtro paso alto (HPF) y paso bajo (LPF).
    - **Crossfader y Pitch**: Deslizador de mezcla A ↔ B con ajuste de tono general.
-   - **Neural Mix**: Separación de stems para aislar o mutear Batería, Bajo y Melodía/Voz.
+   - **Sampler**: Los cuatro pads añaden bombo, caja, charles y palmas sobre la pista.
    - **Sync y Beat Match**: Sincronización automática de BPM y alineación de fase entre ambos platos.
    - **Echo Out y Cue**: Transición de salida con lavado de eco y pre-escucha con auriculares.`,
         feature_ssnn: `🧠 **SSNN (Spiking Neural Network Engine)**:
@@ -302,7 +302,7 @@ The DJ view is a dual-deck live performance mixing console powered by Web Audio 
    - **3-Band EQ & Trim**: High, Mid, Low frequency isolators + Trim/Gain control on each channel.
    - **Color Filter**: Smooth High-Pass / Low-Pass sweep knob.
    - **Crossfader & Pitch**: Smooth A/B deck blending with master pitch transpose.
-   - **Neural Mix**: Real-time stem separation to isolate or mute Drums, Bass, and Melody/Vocals independently.
+   - **Sampler**: Four pads add kick, snare, hi-hat, and clap over the playing track.
    - **Sync & Beat Match**: One-click tempo locking and phase alignment between Deck A and Deck B.
    - **Echo Out & Cue**: Dramatic echo-wash deck exits and headphone pre-cueing.`,
         feature_ssnn: `🧠 **SSNN (Spiking Neural Network Engine)**:
@@ -343,7 +343,7 @@ The live coding workspace where algorithmic music is generated and edited:
 La vue DJ est une console de mixage live à deux platines (**Deck A** et **Deck B**) :
 1. **Double Platines** : Jog wheels tactiles avec forme d'onde, boucles génératives ou import de fichiers audio (\`.mp3\`, \`.wav\`).
 2. **Pads de Performance** : Hot Cues, Boucles instantanées, Effets live (Reverb, Echo, Roll, Filtre) et Sampler.
-3. **Mixage** : Égaliseur 3 bandes, Filtre HPF/LPF, Crossfader, Neural Mix (isolation de stems) et synchronisation Beat Match.`,
+3. **Mixage** : Égaliseur 3 bandes, filtre HPF/LPF, crossfader, pads Sampler (grosse caisse, caisse claire, charleston et claquement de mains) et synchronisation Beat Match.`,
         feature_ssnn: "🧠 **Moteur SSNN** : Synthétiseur neuromorphique à impulsions (réseaux de neurones spiking) pour générer des rythmes et textures évolutives.",
         feature_arrange: "🎼 **Arrangement** : Ligne temporelle pour structurer votre morceau (Intro, Couplet, Drop, Outro).",
         feature_garden: "🌿 **Sound Garden** : Générateur d'ambiances sonores organiques et évolutives.",
@@ -364,7 +364,7 @@ La vue DJ est une console de mixage live à deux platines (**Deck A** et **Deck 
 Die DJ-Ansicht ist eine 2-Deck-Live-Mixing-Konsole:
 1. **Zwei Decks (Deck A & B)**: Jog-Wheels mit Wellenform, Strudel-Loops oder Audio-Uploads (\`.mp3\`, \`.wav\`).
 2. **Performance Pads**: Hot Cue, Loops, Live-FX (Reverb, Echo, Roll, Filter) und Sampler.
-3. **Mixer**: 3-Band-EQ, Filter, Crossfader, Neural Mix (Stem-Trennung) und Beat-Match-Sync.`,
+3. **Mixer**: 3-Band-EQ, Filter, Crossfader, Sampler-Pads für Kick, Snare, Hi-Hat und Clap sowie Beat-Match-Sync.`,
         feature_ssnn: "🧠 **SSNN Engine**: Neuromorpher Spiking-Neural-Network-Synthesizer für organische Rhythmen und Klangstrukturen.",
         feature_arrange: "🎼 **Arrangement Timeline**: Kompositionen über Takte strukturieren (Intro, Drop, Outro).",
         feature_garden: "🌿 **Sound Garden**: Generativer Ambient-Klanggarten mit organischen Texturen.",
@@ -385,7 +385,7 @@ Die DJ-Ansicht ist eine 2-Deck-Live-Mixing-Konsole:
 O modo DJ é uma mesa de mixagem ao vivo com dois decks (**Deck A** e **Deck B**):
 1. **Decks Duplos**: Jog wheels com visualização de forma de onda, loops integrados ou upload de áudio (\`.mp3\`, \`.wav\`).
 2. **Performance Pads**: Hot Cue, Loops de 1 a 8 tempos, FX (Reverb, Echo, Roll, Filtro) e Sampler.
-3. **Mixagem**: EQ de 3 bandas, filtro HPF/LPF, Crossfader, Neural Mix (isolamento de stems) e sincronização Beat Match.`,
+3. **Mixagem**: EQ de 3 bandas, filtro HPF/LPF, crossfader, pads do Sampler (bumbo, caixa, chimbal e palmas) e sincronização Beat Match.`,
         feature_ssnn: "🧠 **Motor SSNN**: Sintetizador neuromórfico bio-inspirado baseado em redes neurais de disparo (spikes).",
         feature_arrange: "🎼 **Linha de Arranjo**: Estruture suas músicas em seções (Intro, Verso, Drop, Outro).",
         feature_garden: "🌿 **Sound Garden**: Gerador de paisagens sonoras ambientes e orgânicas.",
@@ -406,7 +406,7 @@ O modo DJ é uma mesa de mixagem ao vivo com dois decks (**Deck A** e **Deck B**
 La vista DJ è una console di mixaggio live a due deck (**Deck A** e **Deck B**):
 1. **Doppio Deck**: Jog wheel animate con forme d'onda, loop generativi Strudel o caricamento di file audio (\`.mp3\`, \`.wav\`).
 2. **Performance Pad**: Hot Cue, Loop, FX dal vivo (Reverb, Echo, Roll, Filtro) e Sampler.
-3. **Mixer**: EQ a 3 bande, Filtro colore HPF/LPF, Crossfader, Neural Mix (isolamento stem) e sincronizzazione Beat Match.`,
+3. **Mixer**: EQ a 3 bande, filtro HPF/LPF, crossfader, pad Sampler (cassa, rullante, hi-hat e battito di mani) e sincronizzazione Beat Match.`,
         feature_ssnn: "🧠 **Motore SSNN**: Sintetizzatore neuromorfico basato su reti neurali a impulsi (spiking).",
         feature_arrange: "🎼 **Arrangement Timeline**: Struttura le tue tracce in sezioni musicali.",
         feature_garden: "🌿 **Sound Garden**: Generatore di paesaggi sonori ambientali e generativi.",
@@ -422,7 +422,7 @@ La vista DJ è una console di mixaggio live a due deck (**Deck A** e **Deck B**)
         identity: 'I am Aether Sonic, an AI music coding assistant for Strudel and Web Audio.',
         capabilities: 'I can generate Strudel patterns for drums, bass, melody, voice, and effects across multiple genres.',
         help: 'Ask me to build a track, remix your current code, change tempo, or add effects!',
-        feature_dj: 'The DJ Performance Mixer provides dual decks, vinyl jog wheels, 3-band EQ, performance pads (Hot Cue, Loop, FX, Sampler), Neural Mix stem isolation, and Beat Match sync.',
+        feature_dj: 'The DJ Performance Mixer provides dual decks, vinyl jog wheels, 3-band EQ, Hot Cue, Loop, FX, four percussion Sampler pads per deck, and Beat Match sync.',
         feature_ssnn: 'The SSNN engine uses Spiking Neural Networks and LIF neurons for bio-inspired rhythm and timbre synthesis.',
         feature_arrange: 'The Arrangement view lets you organize tracks across timelines (Intro, Drop, Outro).',
         feature_garden: 'Sound Garden generates ambient, organic generative soundscapes.',

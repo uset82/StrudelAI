@@ -1,0 +1,35 @@
+{
+  "version": "1.0.0",
+  "units": "m",
+  "anchorReference": "Compact 132 mm DJ platter. The orthographic indicator ring, vinyl and label are proportioned from the supplied Garden-Industrial mixer reference.",
+  "overallSizeCm": { "width": 13.2, "depth": 13.2, "height": 0.59 },
+  "parts": [
+    {
+      "name": "Platter_Rim",
+      "shapeSource": "code",
+      "sizeMeters": [0.132, 0.132, 0.0049],
+      "pivotBlenderXYZ": [0, 0, 0],
+      "attachesTo": "floor",
+      "material": { "name": "Anodised olive", "hex": "#1d2922", "metallic": 0.45, "roughness": 0.44 },
+      "inlayMaterial": { "name": "Satin brass", "hex": "#e3ad5f", "metallic": 1, "roughness": 0.34 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0, 6.283185307] }
+    },
+    {
+      "name": "Vinyl_Record",
+      "shapeSource": "code",
+      "sizeMeters": [0.113, 0.113, 0.0015],
+      "pivotBlenderXYZ": [0, 0, 0.0041],
+      "attachesTo": "Platter_Rim",
+      "material": { "name": "Grooved vinyl", "hex": "#151916", "metallic": 0, "roughness": 0.26 },
+      "mechanicalControl01": { "kind": "rotary_rad", "axis": "Z", "range": [0, 6.283185307] }
+    },
+    {
+      "name": "Centre_Label",
+      "shapeSource": "code",
+      "sizeMeters": [0.058, 0.058, 0.0003],
+      "pivotBlenderXYZ": [0, 0, 0.0056],
+      "attachesTo": "Vinyl_Record",
+      "material": { "name": "Olive-black label", "hex": "#0a100c", "metallic": 0, "roughness": 0.56 }
+    }
+  ]
+}

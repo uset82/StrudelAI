@@ -1,0 +1,152 @@
+.panel {
+    container: dj-pad-panel / inline-size;
+    display: grid;
+    gap: 7px;
+    width: 100%;
+    padding: 0.55rem;
+    border: 1px solid #131910;
+    border-radius: 7px;
+    background: linear-gradient(150deg, #20251d, #151a14 72%);
+    box-shadow: inset 0 1px 3px #070a06b3, 0 1px #a8ae8542;
+}
+
+.heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.caption {
+    color: #c8ccba;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+
+.modes {
+    display: flex;
+    max-width: 100%;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.modes .modeKey,
+.keys .modeKey {
+    --ok-pad-x: 5px;
+    --ok-font-size: 11px;
+    --ok-inset: 1px 1px 3px;
+    --ok-radius-outer: 4px;
+    --ok-radius-inner: 3px;
+    --ok-body: #404438;
+    --ok-body-deep: #272b22;
+    --ok-base: #151811;
+    --ok-softbox: .12;
+    --ok-strip: .08;
+    --ok-sheen: .02;
+    --ok-wall: 1px;
+    --ok-latch: 0 0 transparent;
+}
+
+.modes .modeKey[aria-pressed='true'] {
+    --ok-body: #515347;
+    --ok-body-deep: #2b2e25;
+    --ok-latch: 0 0 transparent;
+}
+
+.modes .modeKey::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    width: 11px;
+    height: 2px;
+    border-radius: 1px;
+    background: #23271f;
+    box-shadow: 0 1px #bac1ab26;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.modes .modeKey[aria-pressed='true']::after { background: var(--g3d-amber); }
+
+.keys {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+}
+
+@container dj-pad-panel (width < 188px) {
+    .keys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.keys .padKey {
+    --ok-h: clamp(44px, calc((100cqw - 12px) / 4), 51px);
+    --ok-gap: 2px;
+    --ok-pad-x: 4px;
+    --ok-inset: 1px 1px 3px;
+    --ok-radius-outer: 5px;
+    --ok-radius-inner: 4px;
+    /* Frosted elastomer pad faces catch more light than the smaller selector caps. */
+    --ok-body: #aaa99a;
+    --ok-body-deep: #898c7d;
+    --ok-label: #11160f;
+    --ok-base: #161a13;
+    --ok-softbox: .16;
+    --ok-sheen: .035;
+    --ok-strip: .14;
+    --ok-wall: 1px;
+    flex-direction: column;
+    overflow: hidden;
+    touch-action: none;
+}
+
+.keys .padKey:global(.optical-key--alive) {
+    --ok-body: #c2e2a5;
+    --ok-body-deep: #91c16d;
+}
+
+.keys .padKey[data-dj-pad-active='true']::after {
+    content: '';
+    position: absolute;
+    inset: 4px 23% auto;
+    height: 2px;
+    background: var(--g3d-chlorophyll);
+    border-radius: 1px;
+    pointer-events: none;
+}
+
+.keys .padKey:global(.is-selected)::after { background: var(--g3d-brass); }
+
+.keyNumber,
+.voiceName {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.keyNumber {
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.keyNumber:only-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.12;
+}
+
+.keyNumber:has(+ .voiceName) {
+    font: 650 16px/1.1 var(--g3d-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.voiceName {
+    font-size: 0.625rem;
+    color: var(--ok-label);
+    font-weight: 580;
+}
