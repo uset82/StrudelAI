@@ -12,6 +12,7 @@ import {
     isRepairPrompt,
 } from './genreTemplates';
 import type { MusicIntent } from './musicIntent';
+import { parseDrumRateEdit } from './stemRate';
 import { isStudioSoundId, STUDIO_SOUNDS, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 
 export type TrackValidationIssue = {
@@ -131,6 +132,13 @@ function isPlainRapOrHiphopPrompt(prompt: string) {
 
 function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate, prompt: string): TrackValidationIssue[] {
     const issues: TrackValidationIssue[] = [];
+
+    if (parseDrumRateEdit(prompt) !== null) {
+        if (!trackHasPattern(tracks.drums)) {
+            issues.push({ trackId: 'drums', reason: 'drum speed edits require a drums track' });
+        }
+        return issues;
+    }
 
     if (isDrumOnlyPrompt(prompt)) {
         if (!trackHasPattern(tracks.drums)) {

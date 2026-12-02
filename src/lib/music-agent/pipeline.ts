@@ -1042,10 +1042,11 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
     const generated = generateTracksFromPlans(brief, theory, sound, context, intent);
     const validation = toValidationReport(validateGeneratedTracks(generated.tracks, input.prompt, input.currentCode || undefined, intent));
     const review = reviewMusicQuality(brief, generated, validation);
-    // A rate edit changes the timing of an existing pattern. A replacement composition would lose it.
-    const refined = intent.drumRateEdit ? generated : refineGeneratedTracks(generated, brief, context, intent, validation, review);
+    // A rate edit or pure tempo edit preserves existing pattern structure verbatim.
+    const preserveExactTracks = Boolean(intent.drumRateEdit) || intent.kind === 'tempo_change';
+    const refined = preserveExactTracks ? generated : refineGeneratedTracks(generated, brief, context, intent, validation, review);
     let finalTracks = scrubUnsafeTracks(refined.tracks).tracks;
-    if (input.workstationContext && !intent.drumRateEdit) {
+    if (input.workstationContext && !preserveExactTracks) {
         const briefWithWorkstation = brief as BriefWithWorkstation;
         const sourceKey = briefWithWorkstation.sourceKey || brief.key;
         const targetKey = briefWithWorkstation.targetKey || brief.key;

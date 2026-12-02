@@ -214,24 +214,42 @@ function isComplaintPrompt(prompt: string) {
 }
 
 function isTempoPrompt(prompt: string) {
-    const bpm = parseRequestedBpm(prompt);
-    const namesArrangement = Boolean(detectGenre(prompt))
-        || /\b(?:beat|loop|song|drums?|bassline|track|riff|chords?|boom[- ]?bap|hip[- ]?hop|acid|house|techno|rock|jazz|funk|disco|trap|reggae|ambient|dnb|breakbeat)\b/i.test(prompt);
-    const requestsTempoOnly = /^(?:set|change|adjust|raise|lower)\s+(?:the\s+)?(?:tempo|bpm)\b/i.test(prompt);
+    const cleaned = prompt
+        .replace(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?/i, '')
+        .replace(/\s*(?:[, ]\s*please)?[.!?]*$/i, '')
+        .trim();
+    const bpm = parseRequestedBpm(cleaned);
+    const createsNew = /^(?:make|create|play|generate|give\s+me|build)\s+(?:a|an|some)\b/i.test(cleaned);
+    const namesArrangement = Boolean(detectGenre(cleaned))
+        || /\b(?:beat|beats|loop|song|drums?|bassline|track|riff|chords?|boom[- ]?bap|hip[- ]?hop|acid|house|techno|rock|jazz|funk|disco|trap|reggae|ambient|dnb|breakbeat)\b/i.test(cleaned);
+    const requestsTempoOnly = !createsNew && (
+        /^(?:set|change|adjust|raise|lower|up|bump|bring|make|speed\s+up|slow\s+down)\s+(?:(?:the|this|my|our)\s+)?(?:tempo|bpm|speed|song|track|music|beat|beats|it)\b/i.test(cleaned)
+        && bpm !== null
+    );
+    const wholeMixSubject = '(?:it|this|that|everything|the\\s+(?:song|track|music|mix|tempo|bpm))';
+    const degree = '(?:(?:go|play|sound)\\s+)?(?:(?:a\\s+(?:bit|little)|slightly|much|way|even|lot)\\s+)?';
     return (
         (bpm !== null && (!namesArrangement || requestsTempoOnly)) ||
-        /^(faster|slower|speed\s+up|slow\s+down)$/i.test(prompt.trim()) ||
-        /\b(make\s+it\s+faster|make\s+it\s+slower|increase\s+(?:the\s+)?tempo|decrease\s+(?:the\s+)?tempo|raise\s+(?:the\s+)?bpm|lower\s+(?:the\s+)?bpm)\b/i.test(prompt)
+        new RegExp(`^(?:(?:go|play)\\s+)?(?:(?:a\\s+(?:bit|little)|slightly|much|way)\\s+)?(faster|slower|quicker|speed\\s+(?:it\\s+)?up|slow\\s+(?:it\\s+)?down)$`, 'i').test(cleaned) ||
+        new RegExp(`^(?:make|turn|get)\\s+${wholeMixSubject}\\s+${degree}(faster|slower|quicker)$`, 'i').test(cleaned) ||
+        new RegExp(`^(?:speed\\s+up|slow\\s+down)\\s+${wholeMixSubject}$`, 'i').test(cleaned) ||
+        /\b(make\s+it\s+faster|make\s+it\s+slower|increase\s+(?:the\s+)?tempo|decrease\s+(?:the\s+)?tempo|raise\s+(?:the\s+)?(?:bpm|tempo)|lower\s+(?:the\s+)?(?:bpm|tempo)|(?:faster|slower|higher|lower)\s+(?:tempo|bpm)|(?:up|bump)\s+(?:the\s+)?(?:tempo|bpm))\b/i.test(cleaned) ||
+        /^(?:(?:hazlo|ponlo|ve|toca)\s+)?(?:un\s+poco\s+|mucho\s+)?m[aá]s\s+(?:r[aá]pido|lento)$|^(?:sube|baja)\s+(?:el\s+)?(?:tempo|bpm)$/i.test(cleaned)
     );
 }
 
 function getTempoTarget(prompt: string, currentBpm: number) {
     const explicit = parseRequestedBpm(prompt);
     if (explicit !== null) return explicit;
-    if (/\b(slower|slow\s+down|decrease|lower)\b/i.test(prompt)) {
-        return Math.max(40, currentBpm - 10);
+    const step = /\b(much|way|super|really|lot|mucho)\b/i.test(prompt)
+        ? 20
+        : /\b(a\s+bit|a\s+little|slightly|un\s+poco)\b/i.test(prompt)
+            ? 6
+            : 10;
+    if (/\b(slower|slow\s+(?:it\s+)?down|decrease|lower|lento|baja)\b/i.test(prompt)) {
+        return Math.max(40, currentBpm - step);
     }
-    return Math.min(240, currentBpm + 10);
+    return Math.min(240, currentBpm + step);
 }
 
 function drumTemplateForPrompt(prompt: string): GenreKey {
@@ -297,7 +315,7 @@ function stemFromPrompt(prompt: string): InstrumentType | null {
     if (/\b(vocal|voice|choir|singing)\b/.test(p)) return 'voice';
     if (/\b(guitar|riff|melody|lead|keys?|piano|rhodes|synth|chord|pad)\b/.test(p)) return 'melody';
     if (/\b(bass|sub|low end|bassline)\b/.test(p)) return 'bass';
-    if (/\b(drums?|beat|kick|snare|hat|fill|groove)\b/.test(p)) return 'drums';
+    if (/\b(drums?|beats?|kick|snare|hats?|hi-?hats?|fill|groove|rhythm|percussion)\b/.test(p)) return 'drums';
     if (/\b(fx|effects?|reverb|delay|atmosphere|texture)\b/.test(p)) return 'fx';
     return null;
 }

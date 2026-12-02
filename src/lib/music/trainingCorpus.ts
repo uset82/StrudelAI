@@ -404,6 +404,32 @@ const negativeExamples: StrudelTrainingExample[] = [
         negative: true,
         rejectionReason: 'Abstract concept collapsed to generic C-minor instead of cosmic ambient.',
     },
+    {
+        id: 'negative-014',
+        version: STRUDEL_CORPUS_VERSION,
+        userPrompt: 'make the beats faster',
+        intentTags: ['negative', 'drum-rate', 'tempo-change', 'scope-loss'],
+        expected: {
+            type: 'update_tracks',
+            thought: 'Rejected: cleared tonal tracks and returned a generic 120 BPM drum-only loop instead of speeding up the active beats.',
+            bpm: 120,
+            tracks: {
+                drums: "stack(s('RolandTR909_bd ~ ~ RolandTR909_bd ~ RolandTR909_bd ~ ~').gain(0.430).lpf(260), s('~ ~ RolandTR909_sd ~ ~ ~ RolandTR909_sd ~').gain(0.295).hpf(520), s('RolandTR909_hh*8').gain(0.090).hpf(6500), s('~ ~ ~ RolandTR909_oh ~ ~ ~ ~').gain(0.057).hpf(5200))",
+                bass: 'silence',
+                melody: 'silence',
+                voice: 'silence',
+                fx: 'silence',
+            },
+        },
+        bpm: 120,
+        key: 'N/A',
+        qualityNotes: [
+            'Never classify "make the beats faster" as a new drum-only track request',
+            'Preserve bass, melody, voice, and fx when changing drum speed or tempo',
+        ],
+        negative: true,
+        rejectionReason: 'Prompt asked to speed up the beats, but fell into the drum-only template, cleared all tonal tracks, and reset BPM to 120.',
+    },
 ];
 
 const awesomeStrudelSongExamples: StrudelTrainingExample[] = [

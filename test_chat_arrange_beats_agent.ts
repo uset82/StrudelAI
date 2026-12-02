@@ -338,7 +338,10 @@ test('POST /api/agent keeps drum-rate edits scoped even with a mismatched Playli
     };
     for (const { prompt, method } of [
         { prompt: 'make the drums faster', method: 'fast' },
+        { prompt: 'make the beats faster', method: 'fast' },
+        { prompt: 'speed up the beats', method: 'fast' },
         { prompt: 'slow down the drums', method: 'slow' },
+        { prompt: 'make the beats slower', method: 'slow' },
     ]) {
         const payload = await request(prompt, drums);
         assert.equal(payload.type, 'update_tracks');

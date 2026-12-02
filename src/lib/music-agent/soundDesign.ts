@@ -210,7 +210,7 @@ export function stemFromPrompt(prompt: string): StemId | null {
     const p = prompt.toLowerCase();
     if (/\b(vocal|voice|choir|singing)\b/.test(p)) return 'voice';
     if (/\b(guitar|riff|melody|lead|keys?|piano|rhodes|synth|chord|pad)\b/.test(p)) return 'melody';
-    if (/\b(drums?|beat|kick|snare|hat|fill|groove)\b/.test(p)) return 'drums';
+    if (/\b(drums?|beats?|kick|snare|hats?|hi-?hats?|fill|groove|rhythm|percussion)\b/.test(p)) return 'drums';
     if (/\b(bass|sub|low end|bassline)\b/.test(p)) return 'bass';
     if (/\b(fx|effects?|reverb|delay|atmosphere|texture)\b/.test(p)) return 'fx';
     return null;

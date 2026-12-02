@@ -235,10 +235,21 @@ const homeMix = {
 };
 const drumRatePrompt = 'make the drums faster';
 assert.deepEqual(homeEditTargets(drumRatePrompt, 'bass'), ['drums']);
+assert.deepEqual(homeEditTargets('make the beats faster', 'bass'), ['drums']);
 assert.equal(suggestedHomeEdit(drumRatePrompt, homeMix)?.pattern, `stack(${homeDrumPattern}).fast(2)`);
+assert.equal(suggestedHomeEdit('make the beats faster', homeMix)?.pattern, `stack(${homeDrumPattern}).fast(2)`);
+assert.equal(suggestedHomeEdit('speed up the beats', homeMix)?.pattern, `stack(${homeDrumPattern}).fast(2)`);
+assert.equal(suggestedHomeEdit('make the beats a bit faster', homeMix)?.pattern, `stack(${homeDrumPattern}).fast(2)`);
 assert.equal(suggestedHomeEdit('slow down the drums', homeMix)?.pattern, `stack(${homeDrumPattern}).slow(2)`);
+assert.equal(suggestedHomeEdit('make the beats slower', { ...homeMix, tracks: { ...homeMix.tracks, drums: `stack(${homeDrumPattern}).fast(2)` } })?.pattern, homeDrumPattern, 'opposite rate edit cleanly unwraps prior fast(2)');
 assert.equal(suggestedHomeEdit(drumRatePrompt, { ...homeMix, tracks: { ...homeMix.tracks, drums: 'silence' } }), null);
 assert.equal(suggestedHomeEdit('make it faster', homeMix), null, 'whole-mix speed stays a BPM edit');
+assert.equal(suggestedHomeEdit('make the song faster', homeMix), null, 'whole-song speed stays a BPM edit');
+assert.equal(isDrumOnlyPrompt('make the beats faster'), false, '"make the beats faster" must never clear tonal tracks');
+assert.equal(isDrumOnlyPrompt('make the beat faster'), false, '"make the beat faster" must never clear tonal tracks');
+assert.equal(isDrumOnlyPrompt('speed up the beats'), false, '"speed up the beats" must never clear tonal tracks');
+assert.equal(isDrumOnlyPrompt('make the beats harder'), false, '"make the beats harder" must remain an additive drum edit');
+assert.equal(isDrumOnlyPrompt('make a dusty 90 BPM beat'), false, 'indefinite beat creation prompt stays full-style');
 const drumOnlyPatch = { drums: homeDrumPattern, bass: null, melody: null, voice: null, fx: null };
 assert.equal(validateGeneratedTracks(drumOnlyPatch, drumRatePrompt).valid, true, 'a four-step beat with parallel hi-hats is valid');
 for (const drums of ['s("bd ~ sd ~ bd, hh*8")', 's("hh*8, bd ~ sd ~ bd")']) {
@@ -262,6 +273,25 @@ assert.equal(drumRatePipeline.validation.valid, true);
 assert.equal(drumRatePipeline.bpm, 90);
 assert.deepEqual(drumRatePipeline.tracks, { ...drumOnlyPatch, drums: `stack(${homeDrumPattern}).fast(2)` });
 assert.doesNotMatch(drumRatePipeline.thought, /fallback|low-pass|Playlist/i);
+
+const beatsFasterPipeline = buildLocalMusicAgentPipeline({ prompt: 'make the beats faster', context: drumEditContext,
+    workstationContext: { musicalKey: 'C minor', bars: 16, knobs: { filter: 0.9 } },
+});
+assert.equal(beatsFasterPipeline.validation.valid, true);
+assert.equal(beatsFasterPipeline.bpm, 90);
+assert.deepEqual(beatsFasterPipeline.tracks, { ...drumOnlyPatch, drums: `stack(${homeDrumPattern}).fast(2)` });
+assert.doesNotMatch(beatsFasterPipeline.thought, /Drum-only groove|Clearing tonal tracks|built-in generator/i);
+
+const songFasterPipeline = buildLocalMusicAgentPipeline({ prompt: 'make the song faster', context: drumEditContext,
+    workstationContext: { musicalKey: 'C minor', bars: 16, knobs: { filter: 0.9 } },
+});
+assert.equal(songFasterPipeline.bpm, 100);
+assert.equal(songFasterPipeline.tracks.drums, homeDrumPattern, 'whole-song tempo edit must keep exact drum code');
+assert.equal(songFasterPipeline.tracks.bass, homeBassPattern, 'whole-song tempo edit must keep exact bass code');
+
+const muchFasterPipeline = buildLocalMusicAgentPipeline({ prompt: 'make it much faster', context: drumEditContext });
+assert.equal(muchFasterPipeline.bpm, 110);
+assert.equal(muchFasterPipeline.tracks.bass, homeBassPattern);
 
 const repairedDrumsTurn = applyIntentTurn('thats horrible', fasterTurn.response);
 assert.equal(repairedDrumsTurn.intent.kind, 'repair_current_context');

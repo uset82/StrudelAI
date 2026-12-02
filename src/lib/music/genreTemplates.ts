@@ -1,5 +1,6 @@
 import { InstrumentType } from '@/types/sonic';
 import type { MusicContext, MusicIntent } from './musicIntent';
+import { parseDrumRateEdit } from './stemRate';
 
 export type TrackMap = Record<InstrumentType, string | null>;
 
@@ -1046,17 +1047,20 @@ export function isAdditiveDrumEditPrompt(prompt: string) {
     const p = prompt.toLowerCase();
     const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beats?)\b/.test(p);
     if (explicitOnly) return false;
-    const drumReference = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|kicks|snare|snares|hi-?hat|hats?|groove|grooves)\b/.test(p);
+    const drumReference = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|kicks|snare|snares|hi-?hat|hats?|groove|grooves|rhythm)\b/.test(p);
     const additiveVerb = /\b(?:add|more|extra|busier|densify|denser|fill|fills|change|fix|adjust|boost|tighten|punchier|louder|quieter|humanize|humanise|swing|lower|deeper|less)\b/.test(p);
+    const contextualComparator = /\b(?:make|keep|turn|get)\s+(?:the|my|our|this|these)\b/.test(p)
+        && /\b(?:faster|slower|quicker|harder|softer|heavier|lighter|crisper|brighter|darker|cleaner|simpler)\b/.test(p);
     const fullArrangementSignal = /\b(?:bassline|bass|guitar|riff|melody|chords?|song|full|complete)\b/.test(p);
-    return drumReference && additiveVerb && !fullArrangementSignal;
+    return drumReference && (additiveVerb || contextualComparator) && !fullArrangementSignal;
 }
 
 export function isDrumOnlyPrompt(prompt: string) {
+    if (parseDrumRateEdit(prompt)) return false;
     if (isAdditiveDrumEditPrompt(prompt)) return false;
     const p = prompt.toLowerCase();
-    const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beat|beats)\b/.test(p);
-    const drumIntent = /\b(?:drums?|drum\s+loop|beat|beats|percussion|kick|snare|hi-?hat|hats?)\b/.test(p);
+    const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beats?)\b|\b(?:drums?|percussion|beats?)\s+only\b/.test(p);
+    const drumIntent = /\b(?:drums?|drum\s+(?:loop|beats?|pattern|track)|percussion|kick|snare|hi-?hat|hats?)\b/.test(p);
     const fullArrangementSignals = /\b(?:bassline|bass|guitar|riff|melody|chords?|song|full|complete)\b/.test(p);
     const drumAndBassGenre = /\bdrum\s*(?:and|&)\s*bass\b/.test(p) && !/\b(?:dnb|jungle|breakbeat)\s+drums?\b/.test(p);
     return explicitOnly || (drumIntent && !fullArrangementSignals && !drumAndBassGenre && !isElectronicBeatPrompt(p));

@@ -39,7 +39,7 @@ export function homeAgentContext(score: WorkstationStoreState) {
 }
 
 const roleNames: Record<InstrumentType, RegExp> = {
-    drums: /\b(drums?|kick|snare|claps?|hats?|hi[- ]?hats?|shakers?|percussion|bater[ií]a)\b/i,
+    drums: /\b(drums?|beats?|grooves?|rhythm|kick|snare|claps?|hats?|hi[- ]?hats?|shakers?|percussion|bater[ií]a|ritmo)\b/i,
     bass: /\b(bass(?:line)?|sub|bajo)\b/i,
     melody: /\b(melod(?:y|[ií]a)|leads?|chords?|keys|piano|guitars?|guitarra|rhodes|arpeggios?|pads?|acordes)\b/i,
     voice: /\b(voice|vocals?|choir|recording|voz|voces)\b/i,
@@ -49,7 +49,7 @@ const roleNames: Record<InstrumentType, RegExp> = {
 export function homeEditTargets(prompt: string, selected: InstrumentType | null): InstrumentType[] {
     const text = prompt.trim();
     if (parseDrumRateEdit(text)) return ['drums'];
-    if (!/^(?:(?:please|can you|could you|please could you)\s+)?(?:add|apply|layer|echo|replace|change|humanize|brighten|deepen|make (?:the|my|this)|a[ñn]ade|agrega|cambia)\b/i.test(text)) return [];
+    if (!/^(?:(?:please|can you|could you|please could you)\s+)?(?:add|apply|layer|echo|replace|change|humanize|brighten|deepen|make (?:the|my|our|this|these)|a[ñn]ade|agrega|cambia)\b/i.test(text)) return [];
     if (/\b(?:new|another|full|whole|entire|una nueva)\s+(?:song|song section|mix|track|beat|take|canci[oó]n)\b/i.test(text)) return [];
     const requested = text.split(/\b(?:while |but |and )?(?:keep(?:ing)?|preserv(?:e|ing)|leave|without changing)\b/i)[0];
     const targets = (Object.keys(roleNames) as InstrumentType[]).filter(stem => roleNames[stem].test(requested));

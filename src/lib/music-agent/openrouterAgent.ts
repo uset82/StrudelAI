@@ -554,7 +554,7 @@ export async function runMusicAgentPipeline(params: {
     let usedBuiltInFallback = false;
     let providerFailure: ProviderFailureKind | null = null;
 
-    if (params.enableOpenRouter === false) {
+    if (params.enableOpenRouter === false || intent.kind === 'tempo_change') {
         finalResponse = applyIntentClears(localResponse, intent);
     } else {
         const refined = await refineWithOpenRouterAgent({
@@ -627,7 +627,7 @@ export async function runMusicAgentPipeline(params: {
         finalResponse = { ...finalResponse, tracks: scrubbed.tracks };
     }
 
-    if (params.workstationContext && finalResponse.type === 'update_tracks') {
+    if (params.workstationContext && finalResponse.type === 'update_tracks' && intent.kind !== 'tempo_change') {
         const localBrief = local.brief as typeof local.brief & { sourceKey?: string; targetKey?: string };
         const sourceKey = localBrief.sourceKey || localBrief.key;
         const targetKey = localBrief.targetKey || params.workstationContext.musicalKey || localBrief.key;
