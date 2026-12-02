@@ -321,12 +321,32 @@ export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hov
     const rearLayer = useRef<HTMLCanvasElement>(null), frontLayer = useRef<HTMLCanvasElement>(null);
     const schedule = useRef<(() => void) | null>(null);
     const [modelReady, setModelReady] = useState(false);
+    const [webglAvailable, setWebglAvailable] = useState(false);
+    const [botanicalStatus, setBotanicalStatus] = useState('checking');
     const onModelReady = useCallback(() => {
         setModelReady(true);
         if (host.current) {
             host.current.dataset.renderer = 'webgl';
             host.current.dataset.botanicalModel = 'loaded';
         }
+        setBotanicalStatus('loaded');
+    }, []);
+    const onModelFailure = useCallback(() => {
+        setModelReady(false);
+        if (host.current) {
+            host.current.dataset.renderer = 'canvas2d';
+            delete host.current.dataset.botanicalModel;
+        }
+        setBotanicalStatus('failed');
+    }, []);
+    useEffect(() => {
+        const probe = document.createElement('canvas');
+        let context: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+        try { context = probe.getContext('webgl2') ?? probe.getContext('webgl'); }
+        catch { context = null; }
+        setWebglAvailable(Boolean(context));
+        setBotanicalStatus(context ? 'loading' : 'unavailable');
+        context?.getExtension('WEBGL_lose_context')?.loseContext();
     }, []);
     const skeleton = useMemo(() => getGardenPlantSkeleton(seedKey), [seedKey]);
     const scene = useRef<Scene>({ seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton, flex: 0 });
@@ -392,11 +412,12 @@ export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hov
         };
     }, []);
 
-    return <div ref={host} data-garden-plant-scene="" aria-hidden="true" style={surfaceStyle}>
+    return <div ref={host} data-garden-plant-scene="" data-botanical-status={botanicalStatus} aria-hidden="true" style={surfaceStyle}>
         <canvas ref={rearLayer} data-chamber-wall="" style={{ ...lensStyle, zIndex: 0, display: modelReady ? 'none' : undefined }}/>
         <canvas ref={primary} style={{ ...surfaceStyle, zIndex: 1, display: modelReady ? 'none' : undefined }}/>
         <canvas ref={fallback} hidden style={{ ...surfaceStyle, display: modelReady ? 'none' : undefined }}/>
-        <GardenBotanicalGLB radii={radii} selectedBranch={selectedBranch} hoverBranch={hoverBranch} onReady={onModelReady}/>
+        {webglAvailable && <GardenBotanicalGLB radii={radii} selectedBranch={selectedBranch} hoverBranch={hoverBranch}
+            onReady={onModelReady} onFailure={onModelFailure}/>}
         <canvas ref={frontLayer} data-chamber-glass="" style={{ ...lensStyle, zIndex: 3, display: modelReady ? 'none' : undefined }}/>
     </div>;
 }

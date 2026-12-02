@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:3115/",
-  "testedAt": "2026-12-02T00:25:01.175Z",
+  "testedAt": "2026-12-02T01:00:36.531Z",
   "checks": {
     "coldLoadAndGlb21": {
       "contexts": 0,
@@ -46,7 +46,7 @@
       "GARDEN"
     ],
     "recordingExercised": true,
-    "stopAndTonearmPark": -0.07091173072231216,
+    "stopAndTonearmPark": -0.009244345570972163,
     "mobileResponsive": {
       "width": 390,
       "height": 844,
@@ -58,8 +58,8 @@
     "sampleRate": 48000,
     "sampleCount": 106496,
     "durationSec": 2.22,
-    "rmsDbfs": -24.84,
-    "peakDbfs": -7.41
+    "rmsDbfs": -23.99,
+    "peakDbfs": -7.5
   },
   "screenshots": [
     "01-home-3d-workstation-idle-1440x900.png",

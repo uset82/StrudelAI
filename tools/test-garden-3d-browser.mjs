@@ -66,8 +66,16 @@ function estimateBassMidi({ sampleRate, chunks }) {
     const pcm = chunks.flatMap(([left, right]) => left.map((value, index) => (value + right[index]) / 2));
     let loudest = 0;
     for (let i = 1; i < pcm.length; i++) if (Math.abs(pcm[i]) > Math.abs(pcm[loudest])) loudest = i;
-    const start = Math.max(0, loudest - Math.floor(sampleRate / 32));
-    const window = pcm.slice(start, start + sampleRate / 5).filter((_, index) => index % 4 === 0);
+    // Ignore the transient/previous-note overlap after a pointer switch. Garden
+    // notes settle to their pitch after the pluck attack; the earliest window
+    // can otherwise report the old note or a transient partial.
+    let start = Math.max(0, loudest + Math.floor(sampleRate / 12));
+    let steady = pcm.slice(start, start + sampleRate / 5);
+    if (steady.length < sampleRate / 16) {
+        start = Math.max(0, loudest - Math.floor(sampleRate / 32));
+        steady = pcm.slice(start, start + sampleRate / 5);
+    }
+    const window = steady.filter((_, index) => index % 4 === 0);
     const average = window.reduce((sum, value) => sum + value, 0) / window.length;
     let previous = 0, current = 0, strongest = 0, bestLag = 0;
     const rate = sampleRate / 4;
@@ -109,7 +117,9 @@ try {
         const cold = await qa.activity();
         assertCold(cold);
         const scene = await qa.waitForGarden3d();
-        if (scene?.botanicalModel === 'loaded') await qa.screenshot(join(output, 'garden-blender-glb-1440x900.png'));
+        assert.equal(scene?.botanicalModel, 'loaded', 'Garden must load the Blender botanical GLB');
+        assert.equal(scene?.botanicalCanvas, true, 'Blender model must render through the Garden WebGL canvas');
+        await qa.screenshot(join(output, 'garden-blender-glb-1440x900.png'));
         if (!scene) report.pending.push('R3F interaction and renderer contracts', 'AI Garden response and Apply to Arrange');
         const before = await instrumentCssState();
         if (sourceCssDiagnostic) {
@@ -124,7 +134,7 @@ try {
         } else if (before.transport === 'block') {
             report.checks.push({ name: 'Studio transport layout', status: 'fail', observed: 'display:block' });
         }
-        return { activity: cold, renderer: scene?.renderer ?? 'legacy baseline' };
+        return { activity: cold, renderer: scene?.renderer, botanicalModel: scene.botanicalModel, botanicalCanvas: scene.botanicalCanvas };
     });
 
     await run('12 audible pitch ring sectors', async () => {

@@ -57,7 +57,7 @@ export interface StrudelTurntableNodes {
 }
 
 const PAD_NODE_NAMES = ['Pad_Drums', 'Pad_Bass', 'Pad_Melody', 'Pad_Voice', 'Pad_FX'] as const;
-const LED_MAT_PREFIXES = ['Mat_LED_Emerald', 'Mat_LED_Amber'];
+const LED_MAT_PREFIXES = ['Mat_LED_Emerald', 'Mat_LED_Amber', 'Mat_Pad_Cap_Emerald', 'Mat_Pad_Cap_Amber'];
 
 /**
  * Loads `/models/StrudelAI.glb`, clones its scene cleanly per mount so multiple mounts
@@ -126,6 +126,7 @@ export function useStrudelTurntableGLTF() {
                         LED_MAT_PREFIXES.some((prefix) => mat.name.startsWith(prefix))
                     ) {
                         const clone = mat.clone();
+                        clone.userData = { ...clone.userData, isPadCap: mat.name.startsWith('Mat_Pad_Cap_') };
                         clonedMaterials.push(clone);
                         matsForPad.push(clone);
                         return clone;

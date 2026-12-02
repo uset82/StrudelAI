@@ -28,6 +28,7 @@ try {
     await qa.page.waitForTimeout(450);
     const [pcm] = await qa.page.evaluate(() => window.__gardenQaPcm.stop());
     assert.ok(pcm && pcmStats(pcm).rms > .001, 'Fallback has no audible signal');
+    assert.deepEqual(qa.collectConsoleErrors(), [], 'Fallback should not try to construct an unavailable WebGL renderer');
     await saveWav(join(output, 'fallback-c.wav'), pcm);
     await qa.screenshot(join(output, 'webgl-disabled-garden.png'));
     console.log(JSON.stringify({ renderer, ...pcmStats(pcm), errors: qa.collectConsoleErrors() }, null, 2));

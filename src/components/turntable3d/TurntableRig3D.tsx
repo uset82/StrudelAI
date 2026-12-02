@@ -171,113 +171,121 @@ function PadIconDecal({
     label,
     accent,
     muted,
+    solo,
     position,
 }: {
     stem: InstrumentType;
     label: string;
     accent: 'emerald' | 'amber';
     muted: boolean;
+    solo: boolean;
     position: [number, number, number];
 }) {
     const texture = useMemo(() => {
         if (typeof document === 'undefined') return null;
         const canvas = document.createElement('canvas');
         canvas.width = 384;
-        canvas.height = 192;
+        canvas.height = 208;
         const ctx = canvas.getContext('2d');
         if (ctx) {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             const iconColor = muted
-                ? '#6f7e73'
+                ? '#78887c'
                 : accent === 'emerald'
-                  ? '#d8f8c8'
-                  : '#f8e2b8';
-            const textColor = muted ? '#738277' : '#f4f7f2';
+                  ? '#edffdf'
+                  : '#fff0cf';
+            const textColor = muted ? '#7c8c80' : '#ffffff';
+
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+            ctx.shadowBlur = 9;
+            ctx.shadowOffsetY = 2;
             ctx.strokeStyle = iconColor;
             ctx.fillStyle = iconColor;
-            ctx.lineWidth = 4.5;
+            ctx.lineWidth = 5.6;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
 
             const cx = 192;
-            const cy = 62;
+            const cy = 66;
 
             if (stem === 'drums') {
-                // Snare drum cylinder + crossed drumsticks above
-                ctx.strokeRect(cx - 26, cy - 4, 52, 24);
+                ctx.strokeRect(cx - 30, cy - 4, 60, 27);
                 ctx.beginPath();
-                ctx.moveTo(cx - 26, cy + 8);
-                ctx.lineTo(cx + 26, cy + 8);
-                ctx.moveTo(cx - 22, cy - 22);
-                ctx.lineTo(cx + 18, cy - 6);
-                ctx.moveTo(cx + 22, cy - 22);
-                ctx.lineTo(cx - 18, cy - 6);
+                ctx.moveTo(cx - 30, cy + 9);
+                ctx.lineTo(cx + 30, cy + 9);
+                ctx.moveTo(cx - 26, cy - 26);
+                ctx.lineTo(cx + 20, cy - 7);
+                ctx.moveTo(cx + 26, cy - 26);
+                ctx.lineTo(cx - 20, cy - 7);
                 ctx.stroke();
             } else if (stem === 'bass') {
-                // Angled electric bass body + neck + tuning pegs
                 ctx.beginPath();
-                ctx.ellipse(cx - 12, cy + 8, 16, 11, -0.55, 0, Math.PI * 2);
+                ctx.ellipse(cx - 14, cy + 9, 19, 13, -0.55, 0, Math.PI * 2);
                 ctx.stroke();
                 ctx.beginPath();
                 ctx.moveTo(cx - 1, cy - 1);
-                ctx.lineTo(cx + 24, cy - 22);
-                ctx.moveTo(cx + 20, cy - 25);
-                ctx.lineTo(cx + 28, cy - 18);
+                ctx.lineTo(cx + 28, cy - 26);
+                ctx.moveTo(cx + 23, cy - 29);
+                ctx.lineTo(cx + 32, cy - 21);
                 ctx.stroke();
             } else if (stem === 'melody') {
-                // 5-bar symmetric harmonic audio waveform
-                const heights = [14, 28, 42, 26, 14];
+                const heights = [18, 34, 50, 32, 18];
                 heights.forEach((h, idx) => {
-                    const bx = cx - 24 + idx * 12;
+                    const bx = cx - 28 + idx * 14;
                     ctx.beginPath();
                     ctx.moveTo(bx, cy - h / 2);
                     ctx.lineTo(bx, cy + h / 2);
                     ctx.stroke();
                 });
             } else if (stem === 'voice') {
-                // Studio condenser microphone capsule + U-yoke + stand
                 ctx.beginPath();
-                ctx.roundRect(cx - 9, cy - 24, 18, 28, 9);
+                ctx.roundRect(cx - 11, cy - 27, 22, 32, 11);
                 ctx.stroke();
                 ctx.beginPath();
-                ctx.arc(cx, cy - 6, 17, 0, Math.PI);
-                ctx.moveTo(cx, cy + 11);
-                ctx.lineTo(cx, cy + 21);
-                ctx.moveTo(cx - 11, cy + 21);
-                ctx.lineTo(cx + 11, cy + 21);
+                ctx.arc(cx, cy - 6, 20, 0, Math.PI);
+                ctx.moveTo(cx, cy + 14);
+                ctx.lineTo(cx, cy + 25);
+                ctx.moveTo(cx - 13, cy + 25);
+                ctx.lineTo(cx + 13, cy + 25);
                 ctx.stroke();
             } else {
-                // 3 vertical FX mixer faders with staggered caps
-                const xs = [-18, 0, 18];
-                const caps = [-8, 8, -4];
+                const xs = [-22, 0, 22];
+                const caps = [-9, 9, -5];
                 xs.forEach((dx, i) => {
                     ctx.beginPath();
-                    ctx.moveTo(cx + dx, cy - 20);
-                    ctx.lineTo(cx + dx, cy + 20);
+                    ctx.moveTo(cx + dx, cy - 24);
+                    ctx.lineTo(cx + dx, cy + 24);
                     ctx.stroke();
-                    ctx.fillRect(cx + dx - 6, cy + caps[i] - 4, 12, 8);
+                    ctx.fillRect(cx + dx - 7, cy + caps[i] - 5, 14, 10);
                 });
             }
 
             ctx.fillStyle = textColor;
-            ctx.font = '700 34px "Segoe UI", "Inter", system-ui, sans-serif';
+            ctx.font = '800 38px "Segoe UI", "Inter", system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(label, cx, 138);
+            ctx.fillText(label, cx, 148);
+
+            if (solo || muted) {
+                ctx.shadowBlur = 0;
+                ctx.font = '700 20px "Segoe UI", monospace';
+                ctx.fillStyle = solo ? '#ffe082' : '#9aa89d';
+                ctx.fillText(solo ? '● SOLO' : 'MUTED', cx, 184);
+            }
         }
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = 4;
         tex.needsUpdate = true;
         return tex;
-    }, [accent, label, muted, stem]);
+    }, [accent, label, muted, solo, stem]);
 
     useEffect(() => () => { texture?.dispose(); }, [texture]);
     if (!texture) return null;
 
     return (
         <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-            <planeGeometry args={[0.098, 0.054]} />
+            <planeGeometry args={[0.100, 0.056]} />
             <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
         </mesh>
     );
@@ -334,7 +342,7 @@ function VinylAnisotropicSheen({ position }: { position: [number, number, number
 
     return (
         <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-            <planeGeometry args={[0.212, 0.212]} />
+            <planeGeometry args={[0.176, 0.176]} />
             <meshBasicMaterial
                 map={texture}
                 transparent
@@ -346,6 +354,8 @@ function VinylAnisotropicSheen({ position }: { position: [number, number, number
     );
 }
 
+const PITCH_HALF_TRAVEL = 0.031;
+const PAD_PRESS_TRAVEL = 0.0048;
 const KNOB_META: Array<{
     key: WorkstationKnobKey;
     nodeName:
@@ -356,16 +366,17 @@ const KNOB_META: Array<{
         | 'Knob_Reverb'
         | 'Knob_Room';
     label: string;
+    knobThreeXYZ: [number, number, number];
     ledThreeXYZ: [number, number, number];
     labelThreeXYZ: [number, number, number];
     formatValue: (v: number) => string;
 }> = [
-    { key: 'level', nodeName: 'Knob_Level', label: 'LEVEL', ledThreeXYZ: [-0.224, 0.0890, -0.044], labelThreeXYZ: [-0.224, 0.0886, -0.061], formatValue: (v) => `${Math.round(knobToLevelGain(v) * 100)}%` },
-    { key: 'filter', nodeName: 'Knob_Filter', label: 'FILTER', ledThreeXYZ: [-0.224, 0.0890, 0.018], labelThreeXYZ: [-0.224, 0.0886, 0.001], formatValue: (v) => `${knobToFilterHz(v)} Hz` },
-    { key: 'resonance', nodeName: 'Knob_Resonance', label: 'RESONANCE', ledThreeXYZ: [-0.224, 0.0890, 0.080], labelThreeXYZ: [-0.224, 0.0886, 0.063], formatValue: (v) => `Q ${(0.7 + v * 15.3).toFixed(1)}` },
-    { key: 'delay', nodeName: 'Knob_Delay', label: 'DELAY', ledThreeXYZ: [0.290, 0.0890, -0.044], labelThreeXYZ: [0.290, 0.0886, -0.061], formatValue: (v) => `${Math.round(v * 100)}%` },
-    { key: 'reverb', nodeName: 'Knob_Reverb', label: 'REVERB', ledThreeXYZ: [0.290, 0.0890, 0.018], labelThreeXYZ: [0.290, 0.0886, 0.001], formatValue: (v) => `${Math.round(v * 100)}%` },
-    { key: 'room', nodeName: 'Knob_Room', label: 'ROOM', ledThreeXYZ: [0.290, 0.0890, 0.080], labelThreeXYZ: [0.290, 0.0886, 0.063], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'level', nodeName: 'Knob_Level', label: 'LEVEL', knobThreeXYZ: [-0.284, 0.089, -0.052], ledThreeXYZ: [-0.224, 0.0890, -0.044], labelThreeXYZ: [-0.224, 0.0886, -0.061], formatValue: (v) => `${Math.round(knobToLevelGain(v) * 100)}%` },
+    { key: 'filter', nodeName: 'Knob_Filter', label: 'FILTER', knobThreeXYZ: [-0.284, 0.089, 0.010], ledThreeXYZ: [-0.224, 0.0890, 0.018], labelThreeXYZ: [-0.224, 0.0886, 0.001], formatValue: (v) => `${knobToFilterHz(v)} Hz` },
+    { key: 'resonance', nodeName: 'Knob_Resonance', label: 'RESONANCE', knobThreeXYZ: [-0.284, 0.089, 0.072], ledThreeXYZ: [-0.224, 0.0890, 0.080], labelThreeXYZ: [-0.224, 0.0886, 0.063], formatValue: (v) => `Q ${(0.7 + v * 15.3).toFixed(1)}` },
+    { key: 'delay', nodeName: 'Knob_Delay', label: 'DELAY', knobThreeXYZ: [0.232, 0.089, -0.052], ledThreeXYZ: [0.290, 0.0890, -0.044], labelThreeXYZ: [0.290, 0.0886, -0.061], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'reverb', nodeName: 'Knob_Reverb', label: 'REVERB', knobThreeXYZ: [0.232, 0.089, 0.010], ledThreeXYZ: [0.290, 0.0890, 0.018], labelThreeXYZ: [0.290, 0.0886, 0.001], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'room', nodeName: 'Knob_Room', label: 'ROOM', knobThreeXYZ: [0.232, 0.089, 0.072], ledThreeXYZ: [0.290, 0.0890, 0.080], labelThreeXYZ: [0.290, 0.0886, 0.063], formatValue: (v) => `${Math.round(v * 100)}%` },
 ];
 
 const PAD_META: Array<{
@@ -382,8 +393,6 @@ const PAD_META: Array<{
     { stem: 'fx', nodeName: 'Pad_FX', label: 'FX', accent: 'emerald', threeXYZ: [0.256, 0.086, 0.158] },
 ];
 
-const PITCH_HALF_TRAVEL = 0.031;
-const PAD_PRESS_TRAVEL = 0.0036;
 const TONEARM_REST_Y = 0.0;
 const TONEARM_OUTER_GROOVE_Y = -0.42;
 const TONEARM_INNER_GROOVE_Y = -0.56;
@@ -431,6 +440,9 @@ export function TurntableRig3D({
     const setKnob = useWorkstationStore((s) => s.setKnob);
     const setPitchRatio = useWorkstationStore((s) => s.setPitchRatio);
     const toggleStemMute = useWorkstationStore((s) => s.toggleStemMute);
+    const toggleStemSolo = useWorkstationStore((s) => s.toggleStemSolo);
+    const play = useWorkstationStore((s) => s.play);
+    const stop = useWorkstationStore((s) => s.stop);
 
     const oledAnchorRef = useRef<THREE.Group>(null);
     const padDecalRefs = useRef<Record<InstrumentType, THREE.Group | null>>({
@@ -488,6 +500,7 @@ export function TurntableRig3D({
     const dragRef = useRef<
         | { kind: 'knob'; key: WorkstationKnobKey; label: string; format: (v: number) => string; startY: number; startValue: number }
         | { kind: 'pitch'; startY: number; startRatio: number }
+        | { kind: 'vinyl'; startY: number; startX: number; basePitch: number; moved: boolean }
         | null
     >(null);
 
@@ -505,7 +518,7 @@ export function TurntableRig3D({
                 const next = Math.max(0, Math.min(1, drag.startValue + dy * sensitivity));
                 setKnob(drag.key, next);
                 onHudChange?.({ label: drag.label, value: drag.format(next) });
-            } else {
+            } else if (drag.kind === 'pitch') {
                 const sensitivity = event.shiftKey ? 0.00025 : 0.00095;
                 const next = Math.max(-0.08, Math.min(0.08, drag.startRatio + dy * sensitivity));
                 setPitchRatio(next);
@@ -514,10 +527,29 @@ export function TurntableRig3D({
                     label: 'PITCH',
                     value: `${snapped >= 0 ? '+' : ''}${(snapped * 100).toFixed(1)}%`,
                 });
+            } else if (drag.kind === 'vinyl') {
+                const dx = event.clientX - drag.startX;
+                if (Math.hypot(dx, dy) > 4) drag.moved = true;
+                platterAngleRef.current -= (dy * 0.022 + dx * 0.014);
+                const bend = Math.max(-0.08, Math.min(0.08, drag.basePitch + dy * 0.0008));
+                setPitchRatio(bend);
+                onHudChange?.({
+                    label: 'VINYL NUDGE',
+                    value: `${bend >= 0 ? '+' : ''}${(bend * 100).toFixed(1)}%`,
+                });
             }
         };
         const onUp = () => {
-            if (!dragRef.current) return;
+            const drag = dragRef.current;
+            if (!drag) return;
+            if (drag.kind === 'vinyl') {
+                setPitchRatio(drag.basePitch);
+                if (!drag.moved) {
+                    const st = useWorkstationStore.getState();
+                    if (st.isPlaying) stop();
+                    else play();
+                }
+            }
             dragRef.current = null;
             onHudChange?.(null);
             setCursor('auto');
@@ -531,7 +563,7 @@ export function TurntableRig3D({
             window.removeEventListener('pointercancel', onUp);
             setCursor('auto');
         };
-    }, [onHudChange, setKnob, setPitchRatio]);
+    }, [onHudChange, play, setKnob, setPitchRatio, stop]);
 
     const findInteractiveNode = useCallback((object: THREE.Object3D | null): string | null => {
         let cur: THREE.Object3D | null = object;
@@ -539,7 +571,11 @@ export function TurntableRig3D({
             if (
                 cur.name.startsWith('Knob_') ||
                 cur.name.startsWith('Pad_') ||
-                cur.name === 'Pitch_Fader'
+                cur.name === 'Pitch_Fader' ||
+                cur.name === 'Tonearm' ||
+                cur.name === 'Center_Weight' ||
+                cur.name === 'Vinyl_Record' ||
+                cur.name === 'Platter'
             ) {
                 return cur.name;
             }
@@ -560,12 +596,48 @@ export function TurntableRig3D({
                 const padMeta = PAD_META.find((p) => p.nodeName === hit);
                 if (!padMeta) return;
                 padPressSpringRef.current[padMeta.stem] = 1.0;
-                const willMute = !state.stemMuted[padMeta.stem];
-                toggleStemMute(padMeta.stem);
-                onHudChange?.({ label: padMeta.label, value: willMute ? 'MUTED' : 'ACTIVE' });
+                if (event.shiftKey || event.button === 2) {
+                    const willSolo = !state.stemSolo[padMeta.stem];
+                    toggleStemSolo(padMeta.stem);
+                    onHudChange?.({ label: padMeta.label, value: willSolo ? 'SOLOED ●' : 'UNSOLOED' });
+                } else {
+                    const willMute = !state.stemMuted[padMeta.stem];
+                    toggleStemMute(padMeta.stem);
+                    onHudChange?.({ label: padMeta.label, value: willMute ? 'MUTED' : 'ACTIVE ●' });
+                }
                 setTimeout(() => {
                     if (!dragRef.current) onHudChange?.(null);
-                }, 700);
+                }, 850);
+                return;
+            }
+
+            if (hit === 'Tonearm' || hit === 'Center_Weight') {
+                if (state.isPlaying) {
+                    stop();
+                    onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: 'STOPPED ■' });
+                } else {
+                    play();
+                    onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: 'NEEDLE DROPPED ▶' });
+                }
+                setTimeout(() => {
+                    if (!dragRef.current) onHudChange?.(null);
+                }, 900);
+                return;
+            }
+
+            if (hit === 'Vinyl_Record' || hit === 'Platter') {
+                dragRef.current = {
+                    kind: 'vinyl',
+                    startY: event.clientY,
+                    startX: event.clientX,
+                    basePitch: state.pitchRatio,
+                    moved: false,
+                };
+                onHudChange?.({
+                    label: 'VINYL 180G',
+                    value: state.isPlaying ? 'DRAG TO NUDGE / CLICK STOP' : 'CLICK TO SPIN ▶',
+                });
+                setCursor('grabbing');
                 return;
             }
 
@@ -599,7 +671,7 @@ export function TurntableRig3D({
                 setCursor('ns-resize');
             }
         },
-        [findInteractiveNode, onHudChange, toggleStemMute],
+        [findInteractiveNode, onHudChange, play, stop, toggleStemMute, toggleStemSolo],
     );
 
     const handleWheel = useCallback(
@@ -651,14 +723,38 @@ export function TurntableRig3D({
             const hit = findInteractiveNode(event.object);
             if (!hit) return;
             event.stopPropagation();
-            setCursor(hit.startsWith('Pad_') ? 'pointer' : 'ns-resize');
+            const state = useWorkstationStore.getState();
+            if (hit.startsWith('Pad_')) {
+                setCursor('pointer');
+                const p = PAD_META.find((m) => m.nodeName === hit);
+                if (p) {
+                    const status = state.stemSolo[p.stem] ? 'SOLO' : state.stemMuted[p.stem] ? 'MUTED' : 'ACTIVE';
+                    onHudChange?.({ label: p.label, value: `${status} · Click Mute · Shift+Click Solo` });
+                }
+            } else if (hit.startsWith('Knob_')) {
+                setCursor('ns-resize');
+                const k = KNOB_META.find((m) => m.nodeName === hit);
+                if (k) onHudChange?.({ label: k.label, value: `${k.formatValue(state.knobs[k.key])} · Drag / Scroll` });
+            } else if (hit === 'Pitch_Fader') {
+                setCursor('ns-resize');
+                onHudChange?.({ label: 'PITCH', value: `${state.pitchRatio >= 0 ? '+' : ''}${(state.pitchRatio * 100).toFixed(1)}% · Drag / Dbl-Click Reset` });
+            } else if (hit === 'Tonearm' || hit === 'Center_Weight') {
+                setCursor('pointer');
+                onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: state.isPlaying ? 'Click to Lift Arm ■' : 'Click to Drop Needle ▶' });
+            } else if (hit === 'Vinyl_Record' || hit === 'Platter') {
+                setCursor('grab');
+                onHudChange?.({ label: 'VINYL 180G', value: state.isPlaying ? 'Drag to Nudge Tempo · Click Stop' : 'Click to Spin ▶' });
+            }
         },
-        [findInteractiveNode],
+        [findInteractiveNode, onHudChange],
     );
 
     const handlePointerOut = useCallback(() => {
-        if (!dragRef.current) setCursor('auto');
-    }, []);
+        if (!dragRef.current) {
+            setCursor('auto');
+            onHudChange?.(null);
+        }
+    }, [onHudChange]);
 
     useFrame(({ camera, size }, rawDelta) => {
         const delta = Math.min(rawDelta, 0.05);
@@ -787,14 +883,16 @@ export function TurntableRig3D({
 
             const measured = state.isPlaying && !muted ? readStudioStemLevel(pad.stem) : null;
             const audioLift = measured
-                ? Math.min(2.8, Math.pow(10, measured.rmsDbfs / 20) * 5.6)
+                ? Math.min(2.8, Math.pow(10, measured.rmsDbfs / 20) * 5.8)
                 : 0;
-            const pressFlash = nextPress * 1.4;
-            const targetEmissive = muted ? 0.14 : (state.isPlaying ? 2.4 + audioLift + pressFlash : 2.15 + pressFlash);
+            const pressFlash = nextPress * 1.8;
+            const soloBoost = state.stemSolo[pad.stem] ? 0.9 : 0;
+            const skirtEmissive = muted ? 0.10 : (state.isPlaying ? 3.4 + audioLift + pressFlash + soloBoost : 2.9 + pressFlash + soloBoost);
+            const capEmissive = muted ? 0.04 : (state.isPlaying ? 0.76 + audioLift * 0.45 + pressFlash * 0.7 + soloBoost * 0.4 : 0.68 + pressFlash * 0.7 + soloBoost * 0.35);
             const mats = rigPadMats[pad.nodeName];
             if (mats) {
                 for (let m = 0; m < mats.length; m++) {
-                    mats[m].emissiveIntensity = targetEmissive;
+                    mats[m].emissiveIntensity = mats[m].userData?.isPadCap ? capEmissive : skirtEmissive;
                 }
             }
         }
@@ -844,13 +942,20 @@ export function TurntableRig3D({
                 rotation={[OLED_TILT_RAD, 0, 0]}
             />
 
-            {/* 6 Knob Labels & Real 5-Segment Hardware LED Bars */}
+            {/* 6 Knob Labels, Live Dynamic 270-deg Emerald Arc Rings & Real 5-Segment Hardware LED Bars */}
             {KNOB_META.map((meta) => {
                 const value = knobs[meta.key];
                 const litSegments = Math.max(0, Math.min(5, Math.round(value * 5)));
                 const [lx, ly, lz] = meta.ledThreeXYZ;
+                const [kx, ky, kz] = meta.knobThreeXYZ;
+                const arcSweep = Math.max(0.04, value * Math.PI * 1.5);
                 return (
                     <group key={meta.key}>
+                        {/* Live dynamic 270-deg sweep arc around knob base */}
+                        <mesh position={[kx, ky - 0.0002, kz]} rotation={[-Math.PI / 2, 0, Math.PI * 1.25 - arcSweep]} raycast={() => null}>
+                            <ringGeometry args={[0.0216, 0.0246, 28, 1, 0, arcSweep]} />
+                            <meshBasicMaterial color="#6ff74d" transparent opacity={0.92} side={THREE.DoubleSide} toneMapped={false} />
+                        </mesh>
                         <SilkscreenLabel
                             text={meta.label}
                             position={meta.labelThreeXYZ}
@@ -905,6 +1010,7 @@ export function TurntableRig3D({
                             label={pad.label}
                             accent={pad.accent}
                             muted={muted}
+                            solo={Boolean(stemSolo[pad.stem])}
                             position={[0, 0, 0]}
                         />
                     </group>

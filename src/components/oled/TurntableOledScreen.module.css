@@ -278,7 +278,39 @@
 .stemMute[aria-pressed="true"] { color: #1a1208; background: var(--grow-amber, #f6b765); border-color: #f8c885; }
 .stemReadout { color: #5d7a63; font: 8px/1 var(--font-geist-mono), monospace; }
 
-.arrange, .garden { display: grid; gap: 6px; padding: 7px; height: 100%; align-content: start; }
+.arrange { display: grid; gap: 6px; padding: 7px; height: 100%; align-content: start; }
+.garden {
+    display: grid;
+    grid-template-columns: 152px minmax(0, 1fr);
+    gap: 10px;
+    padding: 7px 10px;
+    height: 100%;
+    align-items: center;
+}
+.gardenRosette {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    max-height: 176px;
+    padding: 4px;
+    border: 1px solid #203429;
+    border-radius: 6px;
+    background: radial-gradient(circle at 50% 50%, #102018 0%, #070d0a 78%);
+}
+.gardenSvg { width: 100%; height: 100%; max-width: 142px; max-height: 142px; }
+.gardenControls { display: grid; gap: 8px; align-content: center; min-width: 0; }
+.seedBar { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.seedChip {
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1px solid #35503f;
+    border-radius: 999px;
+    background: #111d16;
+    color: #cfe58a;
+    font: 600 9.5px/1 var(--font-geist-mono), monospace;
+    cursor: pointer;
+}
+.seedChip:hover { border-color: #7ee058; background: #182a20; }
 .arrangeHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--grow-muted, #b9c8ba); }
 .arrangeHead strong { color: var(--grow-text, #eef2eb); }
 .arrangeHead svg { width: 12px; height: 12px; vertical-align: -2px; }

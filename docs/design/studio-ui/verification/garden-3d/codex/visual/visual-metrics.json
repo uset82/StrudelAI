@@ -2,8 +2,8 @@
   "captures": [
     {
       "viewport": "1672x941",
-      "renderer": "canvas2d",
-      "imageDiffPercent": 15.81,
+      "renderer": "webgl",
+      "imageDiffPercent": 15.73,
       "geometry": {
         "regions": {
           "browser": {
@@ -115,73 +115,73 @@
         },
         {
           "metric": "tuningCents center x (%)",
-          "measured": null,
+          "measured": 36.03749252392345,
           "expected": 36.961722488038276,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "tuningCents center y (% of width)",
-          "measured": null,
+          "measured": 20.324648624401913,
           "expected": 13.516746411483254,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center x (%)",
-          "measured": null,
+          "measured": 17.81922846889952,
           "expected": 21.5311004784689,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center y (% of width)",
-          "measured": null,
+          "measured": 28.50627990430622,
           "expected": 21.291866028708135,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center x (%)",
-          "measured": null,
+          "measured": 54.25575657894737,
           "expected": 50.95693779904306,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center y (% of width)",
-          "measured": null,
+          "measured": 28.50627990430622,
           "expected": 21.291866028708135,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center x (%)",
-          "measured": null,
+          "measured": 17.81922846889952,
           "expected": 21.05263157894737,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center y (% of width)",
-          "measured": null,
+          "measured": 35.051584928229666,
           "expected": 32.29665071770335,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "volumeDb center x (%)",
-          "measured": null,
+          "measured": 54.25575657894737,
           "expected": 51.495215311004785,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "volumeDb center y (% of width)",
-          "measured": null,
+          "measured": 35.051584928229666,
           "expected": 32.29665071770335,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "top bar height (px)",
@@ -216,7 +216,7 @@
     {
       "viewport": "1920x1080",
       "renderer": "webgl",
-      "imageDiffPercent": 15.06,
+      "imageDiffPercent": 14.92,
       "geometry": {
         "regions": {
           "browser": {
@@ -328,73 +328,73 @@
         },
         {
           "metric": "tuningCents center x (%)",
-          "measured": null,
+          "measured": 36.097005208333336,
           "expected": 36.961722488038276,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "tuningCents center y (% of width)",
-          "measured": null,
+          "measured": 17.699381510416668,
           "expected": 13.509564293304996,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center x (%)",
-          "measured": null,
+          "measured": 20.23193359375,
           "expected": 21.5311004784689,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "atonality center y (% of width)",
-          "measured": null,
+          "measured": 26.324055989583332,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center x (%)",
-          "measured": null,
+          "measured": 51.962076822916664,
           "expected": 50.95693779904306,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "effect center y (% of width)",
-          "measured": null,
+          "measured": 26.324055989583332,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center x (%)",
-          "measured": null,
+          "measured": 20.23193359375,
           "expected": 21.05263157894737,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "releaseSeconds center y (% of width)",
-          "measured": null,
+          "measured": 33.224283854166664,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "volumeDb center x (%)",
-          "measured": null,
+          "measured": 51.962076822916664,
           "expected": 51.495215311004785,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "volumeDb center y (% of width)",
-          "measured": null,
+          "measured": 33.224283854166664,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "top bar height (px)",
@@ -429,7 +429,7 @@
     {
       "viewport": "1440x900",
       "renderer": "webgl",
-      "imageDiffPercent": 15.69,
+      "imageDiffPercent": 15.56,
       "geometry": {
         "regions": {
           "browser": {
@@ -541,73 +541,73 @@
         },
         {
           "metric": "tuningCents center x (%)",
-          "measured": null,
+          "measured": 34.791666666666664,
           "expected": 36.961722488038276,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "tuningCents center y (% of width)",
-          "measured": null,
+          "measured": 23.30512152777778,
           "expected": 15.010626992561106,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center x (%)",
-          "measured": null,
+          "measured": 19.4580078125,
           "expected": 21.5311004784689,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center y (% of width)",
-          "measured": null,
+          "measured": 31.95095486111111,
           "expected": 23.645058448459086,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center x (%)",
-          "measured": null,
+          "measured": 50.125325520833336,
           "expected": 50.95693779904306,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "effect center y (% of width)",
-          "measured": null,
+          "measured": 31.95095486111111,
           "expected": 23.645058448459086,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center x (%)",
-          "measured": null,
+          "measured": 19.4580078125,
           "expected": 21.05263157894737,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center y (% of width)",
-          "measured": null,
+          "measured": 38.8671875,
           "expected": 35.86609989373007,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "volumeDb center x (%)",
-          "measured": null,
+          "measured": 50.125325520833336,
           "expected": 51.495215311004785,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "volumeDb center y (% of width)",
-          "measured": null,
+          "measured": 38.8671875,
           "expected": 35.86609989373007,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "top bar height (px)",
@@ -642,7 +642,7 @@
     {
       "viewport": "1280x720",
       "renderer": "webgl",
-      "imageDiffPercent": 15.29,
+      "imageDiffPercent": 15.23,
       "geometry": {
         "regions": {
           "browser": {
@@ -754,73 +754,73 @@
         },
         {
           "metric": "tuningCents center x (%)",
-          "measured": null,
+          "measured": 40.093994140625,
           "expected": 36.961722488038276,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "tuningCents center y (% of width)",
-          "measured": null,
+          "measured": 26.3055419921875,
           "expected": 13.509564293304994,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "atonality center x (%)",
-          "measured": null,
+          "measured": 22.080078125,
           "expected": 21.5311004784689,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "atonality center y (% of width)",
-          "measured": null,
+          "measured": 35.3985595703125,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center x (%)",
-          "measured": null,
+          "measured": 58.10791015625,
           "expected": 50.95693779904306,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "effect center y (% of width)",
-          "measured": null,
+          "measured": 35.3985595703125,
           "expected": 21.280552603613177,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "releaseSeconds center x (%)",
-          "measured": null,
+          "measured": 22.080078125,
           "expected": 21.05263157894737,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "pass"
         },
         {
           "metric": "releaseSeconds center y (% of width)",
-          "measured": null,
+          "measured": 42.6739501953125,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "volumeDb center x (%)",
-          "measured": null,
+          "measured": 58.10791015625,
           "expected": 51.495215311004785,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "volumeDb center y (% of width)",
-          "measured": null,
+          "measured": 42.6739501953125,
           "expected": 32.27948990435707,
           "tolerance": 1.5,
-          "result": "pending feature"
+          "result": "fail"
         },
         {
           "metric": "top bar height (px)",

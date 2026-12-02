@@ -110,4 +110,3 @@ export function GardenBotanicalGLB({ radii, selectedBranch, hoverBranch, onReady
     </CanvasErrorBoundary>;
 }
 
-useGLTF.preload('/models/garden/garden-plant.glb');

@@ -84,28 +84,83 @@ export function OledArrangeView() {
     </div>;
 }
 
-/** GARDEN: seed identity plus the two timbre knobs, then the full 3D garden. */
+const GARDEN_NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
+const GARDEN_KEY_MAP: Record<string, string> = {
+    C: 'C minor', 'C#': 'D minor', D: 'D minor', Eb: 'Eb major',
+    E: 'E minor', F: 'F minor', 'F#': 'G minor', G: 'G minor',
+    Ab: 'Ab major', A: 'A minor', Bb: 'Bb major', B: 'E minor',
+};
+
+/** GARDEN: 2-column botanical harmonic rosette + 4 live timbre controls + seed presets. */
 export function OledGardenView() {
     const knobs = useWorkstationStore(state => state.knobs);
     const setKnob = useWorkstationStore(state => state.setKnob);
     const code = useWorkstationStore(state => state.code);
+    const setCode = useWorkstationStore(state => state.setCode);
+    const musicalKey = useWorkstationStore(state => state.musicalKey);
+    const setMusicalKey = useWorkstationStore(state => state.setMusicalKey);
     const seed = /s\("([^"]+)"/.exec(code)?.[1] ?? 'subsoil';
+
+    const applyTimbreSeed = (synth: string) => {
+        const next = code.includes('.s("')
+            ? code.replace(/\.s\("[^"]+"\)/, `.s("${synth}")`)
+            : `${code}\n// seed: ${synth}`;
+        setCode(next);
+    };
+
     return <div className={styles.garden}>
-        <div className={styles.arrangeHead}>
-            <span><Dna aria-hidden="true"/> <strong>{seed}</strong> · harmonic seed</span>
-            <a className={styles.oledLink} href="#studio=garden" onPointerDown={stop} aria-label="Open full 3D Sound Garden">
-                Open Full 3D Sound Garden <ArrowUpRight aria-hidden="true"/>
-            </a>
+        <div className={styles.gardenRosette} aria-hidden="true">
+            <svg viewBox="0 0 140 140" className={styles.gardenSvg}>
+                <circle cx="70" cy="70" r="62" fill="#070f0b" stroke="#294033" strokeWidth="1.5"/>
+                <circle cx="70" cy="70" r="46" fill="none" stroke="#1b2c22" strokeWidth="1" strokeDasharray="2 2"/>
+                {GARDEN_NOTES.map((note, idx) => {
+                    const ang = -Math.PI / 2 + (idx / 12) * Math.PI * 2;
+                    const reach = 18 + (knobs.filter * 22) + ((idx % 3 === 0 ? knobs.resonance : knobs.reverb) * 14);
+                    const tx = 70 + Math.cos(ang) * reach;
+                    const ty = 70 + Math.sin(ang) * reach;
+                    const lx = 70 + Math.cos(ang) * 55;
+                    const ly = 70 + Math.sin(ang) * 55;
+                    const active = musicalKey.startsWith(note);
+                    return <g key={note} onClick={() => setMusicalKey(GARDEN_KEY_MAP[note] ?? 'C minor')} style={{ cursor: 'pointer' }}>
+                        <path
+                            d={`M 70 70 Q ${70 + Math.cos(ang + 0.22) * (reach * 0.6)} ${70 + Math.sin(ang + 0.22) * (reach * 0.6)} ${tx} ${ty}`}
+                            fill="none"
+                            stroke={active ? '#f5b85c' : '#6be84c'}
+                            strokeWidth={active ? '2.4' : '1.5'}
+                            strokeOpacity={active ? 1 : 0.78}
+                        />
+                        <circle cx={tx} cy={ty} r={active ? 3.2 : 2.1} fill={active ? '#ffd484' : '#8ef570'}/>
+                        <text x={lx} y={ly + 2.5} textAnchor="middle" fontSize="7" fill={active ? '#f5b85c' : '#7ea088'} fontFamily="monospace">{note}</text>
+                    </g>;
+                })}
+                <circle cx="70" cy="70" r="10" fill="#5a3d1e" stroke="#e2a850" strokeWidth="1.8"/>
+                <circle cx="67" cy="67" r="3" fill="#f5c97a" fillOpacity="0.65"/>
+            </svg>
         </div>
-        <div className={styles.knobRow}>
-            {(['filter', 'resonance'] as const).map(knob =>
-                <label key={knob} className={styles.knob}>
-                    <span>{knob}</span>
-                    <input type="range" min={0} max={100} value={Math.round(knobs[knob] * 100)} aria-label={`Garden ${knob}`}
-                        onPointerDown={stop} onChange={event => setKnob(knob, Number(event.target.value) / 100)}/>
-                    <output>{Math.round(knobs[knob] * 100)}</output>
-                </label>)}
+
+        <div className={styles.gardenControls}>
+            <div className={styles.arrangeHead}>
+                <span><Dna aria-hidden="true"/> <strong>{seed}</strong> · {musicalKey}</span>
+                <a className={styles.oledLink} href="#studio=garden" onPointerDown={stop} aria-label="Open full 3D Sound Garden">
+                    Open Full 3D Sound Garden <ArrowUpRight aria-hidden="true"/>
+                </a>
+            </div>
+            <div className={styles.knobRow}>
+                {(['filter', 'resonance', 'delay', 'reverb'] as const).map(knob =>
+                    <label key={knob} className={styles.knob}>
+                        <span>{knob}</span>
+                        <input type="range" min={0} max={100} value={Math.round(knobs[knob] * 100)} aria-label={`Garden ${knob}`}
+                            onPointerDown={stop} onChange={event => setKnob(knob, Number(event.target.value) / 100)}/>
+                        <output>{Math.round(knobs[knob] * 100)}%</output>
+                    </label>)}
+            </div>
+            <div className={styles.seedBar}>
+                <span className={styles.gardenHint}>Timbre seeds:</span>
+                {(['sawtooth', 'rhodes', 'triangle'] as const).map(timbre =>
+                    <button key={timbre} type="button" className={styles.seedChip} onPointerDown={stop} onClick={() => applyTimbreSeed(timbre)}>
+                        {timbre}
+                    </button>)}
+            </div>
         </div>
-        <p className={styles.gardenHint}>Growth, audition and Apply live in the garden workspace.</p>
     </div>;
 }
