@@ -206,8 +206,11 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             'music result exposes exact generated source');
         await capture('home-desktop-result');
         await click(action('See code'));
+        await waitFor(() => evaluate(`Boolean(document.querySelector('[data-testid="studio-presentation"] [data-testid="turntable-oled"] .cm-content'))`),
+            'See code keeps the source editor on the Home deck');
+        await click(action('Open in Studio'));
         await waitFor(() => evaluate(`(${active('code')}) && location.hash === '#studio=code' && ${editor}?.value === ${JSON.stringify(incoming)}`),
-            'See code opens the exact incoming source in the full editor');
+            'Open in Studio opens the exact incoming source in the full editor');
         await readDraft('Workspace draft', workspace);
         await readDraft('Incoming draft', incoming);
         await click(`${buttons}.find(el => el.textContent.trim() === 'Arrange')`);
@@ -263,7 +266,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         await answer('Make a round bass and kick at 96 BPM', {type:'update_tracks', bpm:96, thought:'Round bass and a kick.',
             tracks:{drums:'s("bd*4").gain(0.2)', bass:'note("c2 f2").s("sine").gain(0.25)', melody:'', voice:'', fx:''}});
         const resultSource = await evaluate(`${intro}.querySelector('[aria-label="Music result"] pre').textContent`);
-        await click(action('See code'));
+        await click(action('Open in Studio'));
         await waitFor(() => evaluate(`(${active('code')}) && ${editor}?.value === ${JSON.stringify(resultSource)}`), 'the generated tracks open exactly in Code');
         await click(action('Review tracks in rack'));
         await waitFor(() => evaluate(`(${codeTool('Channel rack')})?.getAttribute('aria-pressed') === 'true' && Boolean((${action('Apply all tracks')}))`),

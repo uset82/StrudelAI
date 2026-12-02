@@ -23,6 +23,7 @@ import { readGardenTrackPhrase } from '@/lib/studio/gardenPhraseCapture';
 import { captureGardenPhrase } from '@/lib/strudel/engine';
 import type { TrackMap } from '@/lib/music/genreTemplates';
 import { BUILT_IN_GENERATOR_NOTICE } from '@/lib/music-agent/providerFallback';
+import type { WorkstationContext } from '@/lib/music-agent/soundDesign';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
 import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement';
 import { isPureChatGreeting } from '@/lib/music/musicIntent';
@@ -67,6 +68,7 @@ export type HomeMusicResult = {
     thought?: string;
     notice?: string;
     prepareAudio?: () => Promise<void>;
+    workstationContext?: WorkstationContext;
 };
 type Variation = { preview: SonicSessionState; candidate: Take; auditioning: boolean };
 type PlaybackStatus = 'idle' | 'loading' | 'playing' | 'locked' | 'error';
@@ -870,7 +872,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
 
     const postMusicRequest = useCallback((
         prompt: string, currentCode: string, currentState: SonicSessionState | null,
-        signal: AbortSignal, generationMode?: 'preview',
+        signal: AbortSignal, generationMode?: 'preview', workstationContext?: WorkstationContext,
     ) => {
         const liveArrange = arrangementBridgeRef.current?.readContext();
         const arrangementContext = liveArrange
@@ -886,6 +888,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
                 frequencyData: frequencyDataRef.current,
                 generationMode,
+                ...(workstationContext ? { workstationContext } : {}),
                 ...(arrangementContext ? { arrangementContext } : {}),
             }),
         });
@@ -907,7 +910,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 reply('Your pattern is ready to play or open in Code.');
                 return { source: prompt, bpm };
             }
-            const response = await postMusicRequest(prompt, previous?.source ?? currentCodeRef.current, context, controller.signal);
+            const response = await postMusicRequest(prompt, previous?.source ?? currentCodeRef.current, context, controller.signal, undefined, previous?.workstationContext);
             const data = await response.json();
             if (controller.signal.aborted) return null;
             if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'The music request failed. Please retry.');

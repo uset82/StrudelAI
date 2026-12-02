@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { InstrumentType } from '@/types/sonic';
+import { hasStemPattern, printWorkstationScore, readWorkstationScore, SCORE_STEMS, silentTracks } from '@/lib/audio/workstationScore';
 
 export type OledTab = 'code' | 'mix' | 'arrange' | 'garden';
 
@@ -15,12 +16,15 @@ export type WorkstationKnobs = Record<WorkstationKnobKey, number>;
 
 export type WorkstationStemFlags = Record<InstrumentType, boolean>;
 export type WorkstationStemPatterns = Record<InstrumentType, string>;
+export type WorkstationStemGain = Record<InstrumentType, number>;
 
 export interface WorkstationTransportBridge {
     play: () => Promise<void>;
     stop: () => void;
     evaluateCode: (code: string) => Promise<void>;
     toggleRecord: () => Promise<void>;
+    refreshScore?: () => Promise<void>;
+    onStemGainChange?: () => void;
     onBpmChange?: (bpm: number) => void;
     onPitchChange?: (pitchRatio: number) => void;
     onKnobChange?: (knob: WorkstationKnobKey, value: number) => void;
@@ -28,13 +32,8 @@ export interface WorkstationTransportBridge {
     onStemSoloChange?: (stem: InstrumentType, solo: boolean, allSolo: WorkstationStemFlags) => void;
 }
 
-export const WORKSTATION_STEMS: readonly InstrumentType[] = [
-    'drums',
-    'bass',
-    'melody',
-    'voice',
-    'fx',
-] as const;
+export const WORKSTATION_STEMS: readonly InstrumentType[] = SCORE_STEMS;
+export const DEFAULT_STEM_GAIN: WorkstationStemGain = { drums: 1, bass: 1, melody: 1, voice: 1, fx: 1 };
 
 export const DEFAULT_WORKSTATION_KNOBS: WorkstationKnobs = {
     level: 0.78,
@@ -46,18 +45,18 @@ export const DEFAULT_WORKSTATION_KNOBS: WorkstationKnobs = {
 };
 
 export const DEFAULT_WORKSTATION_TRACKS: WorkstationStemPatterns = {
-    drums: 's("bd ~ sd [~ bd], hh*8").gain(0.85)',
+    drums: 's("aether_rock_kick ~ aether_rock_snare [~ aether_rock_kick], aether_rock_hat*8").gain(0.65)',
     bass: 'note("c2 ~ eb2 g1").s("sawtooth").lpf(680).gain(0.68)',
     melody: 'note("c4 eb4 g4 bb4").s("rhodes").room(0.4).gain(0.54)',
     voice: 'silence',
     fx: 'silence',
 };
 
-export const DEFAULT_WORKSTATION_CODE = `stack(
-  s("bd ~ sd [~ bd], hh*8").gain(0.85),
-  note("c2 ~ eb2 g1").s("sawtooth").lpf(680),
-  note("c4 eb4 g4 bb4").s("rhodes").room(0.4)
-)`;
+export const DEFAULT_WORKSTATION_CODE = printWorkstationScore(DEFAULT_WORKSTATION_TRACKS);
+const PAD_STARTERS = {
+    ...DEFAULT_WORKSTATION_TRACKS,
+    fx: 's("pink ~ ~ ~").attack(0.05).decay(0.22).sustain(0).hpf(3200).gain(0.19)',
+};
 
 export const WORKSTATION_KEYS = [
     'C minor',
@@ -132,16 +131,14 @@ export function effectiveWorkstationBpm(bpm: number, pitchRatio: number): number
 
 /** Format active 5-stem tracks into a clean stack(...) preview for the OLED editor. */
 export function formatWorkstationStack(tracks: Partial<WorkstationStemPatterns>): string {
-    const entries = WORKSTATION_STEMS
-        .map(stem => ({ stem, code: (tracks[stem] ?? '').trim() }))
-        .filter(({ code }) => code.length > 0 && code !== 'silence' && code !== 's("~")');
-    if (entries.length === 0) return DEFAULT_WORKSTATION_CODE;
-    if (entries.length === 1) return entries[0].code;
-    return `stack(\n${entries.map(({ code }) => `  ${code}`).join(',\n')}\n)`;
+    return printWorkstationScore(tracks);
 }
 
 export interface WorkstationStoreState {
     code: string;
+    appliedCode: string;
+    customCode: string;
+    selectedStem: InstrumentType | null;
     tracks: WorkstationStemPatterns;
     bpm: number;
     musicalKey: string;
@@ -156,6 +153,7 @@ export interface WorkstationStoreState {
     pitchRatio: number;
     stemMuted: WorkstationStemFlags;
     stemSolo: WorkstationStemFlags;
+    stemGain: WorkstationStemGain;
     validationError: string | null;
     audioError: string | null;
     activeTakeId: string | null;
@@ -167,6 +165,10 @@ export interface WorkstationStoreState {
     // Actions (shared contract across Antigravity 3D, ZCode OLED, and DeepSeek AI)
     setOledTab: (tab: OledTab) => void;
     setCode: (code: string) => void;
+    launchStem: (stem: InstrumentType, playbackOnly?: boolean) => Promise<void>;
+    setStemPattern: (stem: InstrumentType, pattern: string, play?: boolean) => Promise<void>;
+    applyStemEdits: (patterns: Partial<WorkstationStemPatterns>, options?: { play?: boolean; isolateIdlePad?: InstrumentType }) => Promise<void>;
+    setStemGain: (stem: InstrumentType, gain: number) => void;
     setTracks: (tracks: Partial<WorkstationStemPatterns>, syncCode?: boolean) => void;
     evaluateLiveCode: (code?: string) => Promise<void>;
     play: () => Promise<void>;
@@ -211,6 +213,9 @@ const INITIAL_STEM_FLAGS: WorkstationStemFlags = {
 
 export const useWorkstationStore = create<WorkstationStoreState>((set, get) => ({
     code: DEFAULT_WORKSTATION_CODE,
+    appliedCode: DEFAULT_WORKSTATION_CODE,
+    customCode: '',
+    selectedStem: null,
     tracks: { ...DEFAULT_WORKSTATION_TRACKS },
     bpm: 90,
     musicalKey: 'C minor',
@@ -225,6 +230,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     pitchRatio: 0,
     stemMuted: { ...INITIAL_STEM_FLAGS },
     stemSolo: { ...INITIAL_STEM_FLAGS },
+    stemGain: { ...DEFAULT_STEM_GAIN },
     validationError: null,
     audioError: null,
     activeTakeId: null,
@@ -237,6 +243,75 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
 
     setCode: (code) => set({ code, validationError: null }),
 
+    launchStem: async (stem, playbackOnly = false) => {
+        const state = get();
+        set({ selectedStem: stem, oledTab: 'code' });
+        if (stem === 'voice' && !playbackOnly) {
+            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('aether:workstation-voice-pad'));
+            return;
+        }
+        if ((state.isPlaying || state.isCueing) && hasStemPattern(state.tracks[stem])
+            && !state.stemMuted[stem] && (!Object.values(state.stemSolo).some(Boolean) || state.stemSolo[stem])) {
+            get().toggleStemMute(stem);
+            return;
+        }
+        const pattern = hasStemPattern(state.tracks[stem]) ? state.tracks[stem] : PAD_STARTERS[stem];
+        if (hasStemPattern(pattern)) await get().setStemPattern(stem, pattern, true);
+    },
+
+    setStemPattern: (stem, pattern, play = true) =>
+        get().applyStemEdits({ [stem]: pattern }, { play, isolateIdlePad: stem }),
+
+    applyStemEdits: async (patterns, { play = true, isolateIdlePad } = {}) => {
+        const state = get();
+        const idle = !state.isPlaying && !state.isCueing;
+        const edited = WORKSTATION_STEMS.filter(stem => typeof patterns[stem] === 'string');
+        if (!edited.length) return;
+        // The very first pad builds a new performance from the starter shown on Home.
+        // A saved/generated score keeps its patterns so its other pads can rejoin.
+        const newPadPerformance = idle && isolateIdlePad && !state.activeTakeId && state.appliedCode === DEFAULT_WORKSTATION_CODE;
+        const tracks = { ...(newPadPerformance ? silentTracks() : state.tracks) };
+        for (const stem of edited) tracks[stem] = patterns[stem]!;
+        const appliedCode = printWorkstationScore(tracks, state.customCode);
+        const stemMuted = { ...state.stemMuted };
+        const stemSolo = { ...state.stemSolo };
+        if (idle && isolateIdlePad && play) {
+            for (const role of WORKSTATION_STEMS) {
+                stemMuted[role] = role !== isolateIdlePad;
+                stemSolo[role] = false;
+            }
+        }
+        const soloing = Object.values(stemSolo).some(Boolean);
+        for (const stem of edited) {
+            stemMuted[stem] = false;
+            if (soloing) stemSolo[stem] = true;
+        }
+        set({
+            tracks, appliedCode, selectedStem: edited[0], stemMuted, stemSolo,
+            code: state.code === state.appliedCode ? appliedCode : state.code,
+            validationError: null, audioError: null,
+        });
+        if (play) {
+            const bridge = get().transportBridge;
+            if (bridge) await (bridge.refreshScore ?? bridge.play)();
+            const current = get();
+            if (current.tracks === tracks && (current.validationError || current.audioError)) {
+                set({
+                    tracks: state.tracks, appliedCode: state.appliedCode,
+                    code: current.code === appliedCode ? state.code : current.code,
+                    stemMuted: current.stemMuted === stemMuted ? state.stemMuted : current.stemMuted,
+                    stemSolo: current.stemSolo === stemSolo ? state.stemSolo : current.stemSolo,
+                });
+                bridge?.onStemGainChange?.();
+            }
+        }
+    },
+
+    setStemGain: (stem, gain) => {
+        set(state => ({ stemGain: { ...state.stemGain, [stem]: clampUnit(gain) } }));
+        get().transportBridge?.onStemGainChange?.();
+    },
+
     setTracks: (partial, syncCode = false) => set((state) => {
         const nextTracks: WorkstationStemPatterns = {
             ...state.tracks,
@@ -244,9 +319,11 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
                 Object.entries(partial).filter(([, value]) => typeof value === 'string'),
             ),
         };
+        const appliedCode = printWorkstationScore(nextTracks, state.customCode);
         return {
             tracks: nextTracks,
-            code: syncCode ? formatWorkstationStack(nextTracks) : state.code,
+            appliedCode,
+            code: syncCode && state.code === state.appliedCode ? appliedCode : state.code,
         };
     }),
 
@@ -352,6 +429,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
             pitchRatio: 0,
             stemMuted: resetMuted,
             stemSolo: resetSolo,
+            stemGain: { ...DEFAULT_STEM_GAIN },
             validationError: null,
             audioError: null,
         });
@@ -385,15 +463,19 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     setAudioError: (audioError) => set({ audioError }),
 
     applyGeneratedTake: (payload) => set((state) => {
-        const nextTracks = Object.fromEntries(
-            WORKSTATION_STEMS.map(stem => [stem, payload.tracks?.[stem] ?? 'silence']),
-        ) as WorkstationStemPatterns;
+        const parsed = payload.tracks
+            ? { tracks: { ...silentTracks(), ...payload.tracks }, customCode: '' }
+            : readWorkstationScore(payload.code);
+        const nextTracks = parsed.tracks;
+        const appliedCode = payload.code.trim() || printWorkstationScore(nextTracks);
         const nextBpm = typeof payload.bpm === 'number' ? clampBpm(payload.bpm) : state.bpm;
         const nextBars = typeof payload.bars === 'number' ? Math.max(4, Math.min(32, Math.round(payload.bars))) : state.bars;
         return {
             activeTakeId: payload.id ?? state.activeTakeId,
             activeTakeLabel: payload.label ?? state.activeTakeLabel,
-            code: payload.code.trim() || formatWorkstationStack(nextTracks),
+            code: state.code === state.appliedCode ? appliedCode : state.code,
+            appliedCode, customCode: parsed.customCode, selectedStem: null,
+            stemMuted: { ...INITIAL_STEM_FLAGS }, stemSolo: { ...INITIAL_STEM_FLAGS },
             tracks: nextTracks,
             bpm: nextBpm,
             musicalKey: payload.musicalKey?.trim() || state.musicalKey,

@@ -16,6 +16,7 @@ import {
     knobToRoomSize,
     useWorkstationStore,
 } from './src/store/useWorkstationStore';
+import { printWorkstationScore, readWorkstationScore, silentTracks } from './src/lib/audio/workstationScore';
 
 test('workstation knob DSP mappings stay monotonic, finite, and within studio headroom', () => {
     assert.equal(knobToFilterHz(0), 80);
@@ -49,7 +50,7 @@ test('workstation sandbox blocks unsafe JS identifiers while allowing clean Stru
     assert.equal(checkWorkstationCodeSandbox('eval("1+1")').ok, false);
 });
 
-test('buildWorkstationPlaybackCode routes active 5-stem tracks to Superdough orbits 11..15 and respects mute/solo & FX macros', () => {
+test('workstation keeps muted patterns scheduled on their own orbits so they can be restored live', () => {
     const baseFlags = { drums: false, bass: false, melody: false, voice: false, fx: false };
 
     const full = buildWorkstationPlaybackCode({
@@ -65,11 +66,53 @@ test('buildWorkstationPlaybackCode routes active 5-stem tracks to Superdough orb
     assert.equal(full.ok, true);
     if (!full.ok) return;
     assert.match(full.code, /\.orbit\(11\)/, 'Drums must route to orbit 11');
-    assert.doesNotMatch(full.code, /\.orbit\(12\)/, 'Muted bass stem must be omitted');
+    assert.match(full.code, /\.orbit\(12\)/, 'Muted bass stays scheduled behind its channel gain');
     assert.match(full.code, /\.orbit\(13\)/, 'Melody must route to orbit 13');
     assert.match(full.code, /\.delay\(0\.30\)/, 'Delay macro must apply delay send');
     assert.match(full.code, /\.room\(0\.42\)\.size\(0\.61\)/, 'Reverb & room macros must apply');
     assert.match(full.code, /\.speed\(1\.040\)/, 'Pitch fader must modulate speed');
+});
+
+test('editable role labels round trip nested patterns and a custom score without guessing instrument roles', () => {
+    const tracks = { ...silentTracks(), drums: 'stack(s("bd"), s("sd,hh"))', bass: 'note("c2 g2")' };
+    const customCode = 'note("d4 f4").room(0.2)';
+    const source = printWorkstationScore(tracks, customCode);
+    assert.deepEqual(readWorkstationScore(source), { tracks, customCode });
+    const freeform = 'stack(note("c2 g2"), s("bd")).slow(2)';
+    assert.deepEqual(readWorkstationScore(freeform), { tracks: silentTracks(), customCode: freeform });
+    assert.equal(printWorkstationScore(silentTracks()), 'silence');
+});
+
+test('the first pad launches one role, subsequent pads join or mute, and an unrun editor draft survives', async () => {
+    const initial = useWorkstationStore.getInitialState();
+    useWorkstationStore.setState(initial, true);
+    let starts = 0;
+    const store = useWorkstationStore.getState();
+    store.registerTransportBridge({
+        play: async () => { starts++; store.setIsPlaying(true); },
+        stop: () => store.setIsPlaying(false), evaluateCode: async () => {}, toggleRecord: async () => {},
+    });
+    try {
+        await store.launchStem('drums');
+        assert.equal(starts, 1);
+        assert.match(useWorkstationStore.getState().code, /\/\/ drums/);
+        assert.equal(useWorkstationStore.getState().tracks.bass, 'silence');
+        store.setCode('note("my unfinished draft');
+        await store.launchStem('bass');
+        const layered = useWorkstationStore.getState();
+        assert.equal(starts, 2);
+        assert.match(layered.appliedCode, /\/\/ bass/);
+        assert.equal(layered.code, 'note("my unfinished draft');
+        assert.ok(!layered.stemMuted.drums && !layered.stemMuted.bass);
+        await store.launchStem('bass');
+        assert.equal(useWorkstationStore.getState().stemMuted.bass, true);
+        assert.equal(useWorkstationStore.getState().stemMuted.drums, false);
+        store.setStemGain('bass', 0.35);
+        assert.equal(useWorkstationStore.getState().stemGain.bass, 0.35);
+        assert.equal(useWorkstationStore.getState().stemGain.drums, 1);
+    } finally {
+        useWorkstationStore.setState(initial, true);
+    }
 });
 
 test('useWorkstationStore clamps BPM, snaps pitch detent, toggles stems, and resets cleanly', () => {

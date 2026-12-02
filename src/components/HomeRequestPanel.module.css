@@ -192,6 +192,15 @@
 .actions button:disabled { opacity: 0.45; cursor: default; }
 .actions svg { width: 12px; height: 12px; }
 
+.soundOptions { min-width: 0; padding: 4px 12px; border-top: 1px solid var(--g3d-bark); }
+.suggestions, .proposal { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.proposal strong { font-size: 13px; color: var(--g3d-bone); }
+.proposal details { min-width: 0; color: var(--g3d-sage); font-size: 13px; }
+.proposal details[open] { flex-basis: 100%; }
+.proposal summary { padding-block: 8px; cursor: pointer; }
+.proposal pre { max-height: 8rem; overflow: auto; margin-block: 2px 8px; font-size: 12px; }
+.proposal > span, .soundOptions > p { color: var(--g3d-sage); margin-block: 2px; font-size: 12px; }
+
 .panel button:focus-visible, .log:focus-visible { outline: 2px solid var(--grow-amber, #f6b765); outline-offset: 2px; }
 .log:focus-visible { outline-offset: -4px; border-radius: var(--g3d-radius-panel); }
 

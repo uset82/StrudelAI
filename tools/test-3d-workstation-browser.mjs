@@ -474,8 +474,9 @@ try {
         await writeFile(join(outDir, 'rock-132bpm-workstation-master.wav'), Buffer.concat([wavHeader, pcmBytes]));
     }
 
-    // 6. Exercise the performance controls and the views in the Deck menu.
-    for (const stem of ['drums', 'bass', 'melody', 'voice', 'fx']) {
+    // Keyboard equivalents for the two audible stems in the generated fixture.
+    // Physical pads, empty roles and the microphone are exercised in test-home-playable-workstation.
+    for (const stem of ['drums', 'bass']) {
         await read(`(() => { const el = document.querySelector('[data-pad-stem="${stem}"]'); el.focus(); el.click(); return true; })()`);
         await delay(90);
         const mutedCheck = await read(`({
@@ -551,7 +552,7 @@ try {
     await submitHeldTake(canceledPrompt);
     await click(deckButton('Stop'), 'Stop the pending take');
     await read('window.qaReleaseHomeTake()');
-    await waitFor('the canceled result arrived', () => read(`document.querySelector('[aria-label="Music result"]')?.innerText.includes(${JSON.stringify(canceledPrompt)})`));
+    await waitFor('the canceled result arrived', () => read(`document.querySelector('[aria-label="New take ready"]')?.innerText.includes(${JSON.stringify(canceledPrompt)})`));
     assert.equal(await read(`${deckTransport}.dataset.state`), 'idle', 'A late result must stay paused after Stop');
     report.checks.stopCancelsPendingTake = true;
 

@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { hasStemPattern } from '@/lib/audio/workstationScore';
+import { useHomeVoiceSession } from '@/lib/studio/homeVoiceSession';
 import * as THREE from 'three';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
 import { GROW } from '@/lib/studio/growThemeTokens';
@@ -497,6 +499,7 @@ declare global {
             pitchOffsetZ: number;
             knobAnglesRad: Record<WorkstationKnobKey, number>;
             padTravelY: Record<InstrumentType, number>;
+            padCentersPx: Partial<Record<InstrumentType, readonly [number, number]>>;
         };
     }
 }
@@ -528,7 +531,7 @@ export function TurntableRig3D({
     const stemSolo = useWorkstationStore((s) => s.stemSolo);
     const setKnob = useWorkstationStore((s) => s.setKnob);
     const setPitchRatio = useWorkstationStore((s) => s.setPitchRatio);
-    const toggleStemMute = useWorkstationStore((s) => s.toggleStemMute);
+    const launchStem = useWorkstationStore((s) => s.launchStem);
     const toggleStemSolo = useWorkstationStore((s) => s.toggleStemSolo);
     const play = useWorkstationStore((s) => s.play);
     const stop = useWorkstationStore((s) => s.stop);
@@ -539,6 +542,8 @@ export function TurntableRig3D({
         [nodes.OLED_Frame, nodes.Chassis],
     );
     const oledProjection = useRef({ key: '', transform: '', corners: [] as Array<readonly [number, number]> });
+    const padProjection = useRef(new THREE.Vector3());
+    const padCentersPx = useRef<Partial<Record<InstrumentType, readonly [number, number]>>>({});
     const padDecalRefs = useRef<Record<InstrumentType, THREE.Group | null>>({
         drums: null,
         bass: null,
@@ -676,9 +681,9 @@ export function TurntableRig3D({
                     toggleStemSolo(padMeta.stem);
                     onHudChange?.({ label: padMeta.label, value: willSolo ? 'SOLOED ●' : 'UNSOLOED' });
                 } else {
-                    const willMute = !state.stemMuted[padMeta.stem];
-                    toggleStemMute(padMeta.stem);
-                    onHudChange?.({ label: padMeta.label, value: willMute ? 'MUTED' : 'ACTIVE ●' });
+                    void launchStem(padMeta.stem);
+                    const muted = useWorkstationStore.getState().stemMuted[padMeta.stem];
+                    onHudChange?.({ label: padMeta.label, value: padMeta.stem === 'voice' ? 'VOICE' : muted ? 'MUTED' : 'LAUNCH' });
                 }
                 setTimeout(() => {
                     if (!dragRef.current) onHudChange?.(null);
@@ -751,7 +756,7 @@ export function TurntableRig3D({
                 setCursor('ns-resize');
             }
         },
-        [findInteractiveNode, onHudChange, play, stop, toggleStemMute, toggleStemSolo],
+        [findInteractiveNode, launchStem, onHudChange, play, stop, toggleStemSolo],
     );
 
     const handleWheel = useCallback(
@@ -808,8 +813,10 @@ export function TurntableRig3D({
                 setCursor('pointer');
                 const p = PAD_META.find((m) => m.nodeName === hit);
                 if (p) {
-                    const status = state.stemSolo[p.stem] ? 'SOLO' : state.stemMuted[p.stem] ? 'MUTED' : 'ACTIVE';
-                    onHudChange?.({ label: p.label, value: `${status} · Click Mute · Shift+Click Solo` });
+                    const action = p.stem === 'voice' ? 'Voice recorder'
+                        : state.isPlaying && hasStemPattern(state.tracks[p.stem]) && !state.stemMuted[p.stem]
+                            ? 'Mute' : 'Launch';
+                    onHudChange?.({ label: p.label, value: `${action} · Shift+Click Solo` });
                 }
             } else if (hit.startsWith('Knob_')) {
                 setCursor('ns-resize');
@@ -981,6 +988,8 @@ export function TurntableRig3D({
             if (padNode) {
                 padNode.position.y = baseY + travel * cosDeck;
                 padNode.position.z = baseZ + travel * sinDeck;
+                const hit = padNode.getWorldPosition(padProjection.current).project(camera);
+                padCentersPx.current[pad.stem] = [(hit.x + 1) * size.width / 2, (1 - hit.y) * size.height / 2];
             }
             const decalGrp = padDecalRefs.current[pad.stem];
             if (decalGrp) {
@@ -988,14 +997,16 @@ export function TurntableRig3D({
                 decalGrp.position.z = pad.decalThreeXYZ[2] + travel * sinDeck;
             }
 
-            const measured = state.isPlaying && !muted ? readStudioStemLevel(pad.stem) : null;
+            const playing = state.isPlaying && !muted && state.stemGain[pad.stem] > 0 && hasStemPattern(state.tracks[pad.stem]);
+            const capturing = pad.stem === 'voice' && useHomeVoiceSession.getState().phase === 'recording';
+            const measured = playing ? readStudioStemLevel(pad.stem) : null;
             const audioLift = measured
                 ? Math.min(2.8, Math.pow(10, measured.rmsDbfs / 20) * 5.8)
                 : 0;
             const pressFlash = nextPress * 1.8;
             const soloBoost = state.stemSolo[pad.stem] ? 0.9 : 0;
-            const skirtEmissive = muted ? 0.08 : (state.isPlaying ? 3.5 + audioLift + pressFlash + soloBoost : 3.0 + pressFlash + soloBoost);
-            const capEmissive = muted ? 0.02 : (state.isPlaying ? 0.32 + audioLift * 0.28 + pressFlash * 0.45 + soloBoost * 0.25 : 0.24 + pressFlash * 0.45 + soloBoost * 0.22);
+            const skirtEmissive = (playing || capturing ? 3.5 + audioLift + soloBoost : 0.12) + pressFlash;
+            const capEmissive = (playing || capturing ? 0.32 + audioLift * 0.28 + soloBoost * 0.25 : 0.04) + pressFlash * 0.45;
             const mats = rigPadMats[pad.nodeName];
             if (mats) {
                 for (let m = 0; m < mats.length; m++) {
@@ -1026,6 +1037,7 @@ export function TurntableRig3D({
                 pitchOffsetZ,
                 knobAnglesRad,
                 padTravelY,
+                padCentersPx: padCentersPx.current,
             };
         }
     });

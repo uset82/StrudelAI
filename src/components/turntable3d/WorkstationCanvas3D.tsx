@@ -5,6 +5,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { GROW } from '@/lib/studio/growThemeTokens';
+import { hasStemPattern } from '@/lib/audio/workstationScore';
 import {
     knobToFilterHz,
     knobToLevelGain,
@@ -20,6 +21,7 @@ import {
     type HardwareHudStatus,
     type OledCss3dTransform,
 } from './TurntableRig3D';
+import '@/styles/optical-key.css';
 import styles from './WorkstationCanvas3D.module.css';
 
 function detectWebGLSupport(): boolean {
@@ -72,12 +74,12 @@ function StaticStudioCameraRig({ compact }: { compact: boolean }) {
     return <PerspectiveCamera ref={camRef} makeDefault position={[0, posY, posZ]} fov={fov} near={0.05} far={20} />;
 }
 
-const ACCESSIBLE_PADS: Array<{ stem: InstrumentType; label: string; accent: 'emerald' | 'amber' }> = [
-    { stem: 'drums', label: 'DRUMS', accent: 'emerald' },
-    { stem: 'bass', label: 'BASS', accent: 'amber' },
-    { stem: 'melody', label: 'MELODY', accent: 'emerald' },
-    { stem: 'voice', label: 'VOICE', accent: 'amber' },
-    { stem: 'fx', label: 'FX', accent: 'emerald' },
+const ACCESSIBLE_PADS: Array<{ stem: InstrumentType; label: string }> = [
+    { stem: 'drums', label: 'DRUMS' },
+    { stem: 'bass', label: 'BASS' },
+    { stem: 'melody', label: 'MELODY' },
+    { stem: 'voice', label: 'VOICE' },
+    { stem: 'fx', label: 'FX' },
 ];
 
 const ACCESSIBLE_KNOBS: Array<{
@@ -95,7 +97,11 @@ const ACCESSIBLE_KNOBS: Array<{
 
 function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallback?: boolean }) {
     const stemMuted = useWorkstationStore((s) => s.stemMuted);
-    const toggleStemMute = useWorkstationStore((s) => s.toggleStemMute);
+    const launchStem = useWorkstationStore((s) => s.launchStem);
+    const toggleStemSolo = useWorkstationStore((s) => s.toggleStemSolo);
+    const isPlaying = useWorkstationStore((s) => s.isPlaying);
+    const tracks = useWorkstationStore((s) => s.tracks);
+    const stemSolo = useWorkstationStore((s) => s.stemSolo);
     const knobs = useWorkstationStore((s) => s.knobs);
     const setKnob = useWorkstationStore((s) => s.setKnob);
     const pitchRatio = useWorkstationStore((s) => s.pitchRatio);
@@ -111,17 +117,20 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
         >
             <div className={styles.padGroup} role="group" aria-label="Stem performance pads">
                 {ACCESSIBLE_PADS.map((pad) => {
-                    const active = !stemMuted[pad.stem];
+                    const active = isPlaying && hasStemPattern(tracks[pad.stem]) && !stemMuted[pad.stem]
+                        && (!Object.values(stemSolo).some(Boolean) || stemSolo[pad.stem]);
                     return (
                         <button
                             key={pad.stem}
                             type="button"
-                            className={styles.padBtn}
-                            data-accent={pad.accent}
+                            className={`${styles.padBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}`}
                             data-pad-stem={pad.stem}
                             aria-pressed={active}
-                            aria-label={`${pad.label} stem ${active ? 'active' : 'muted'}`}
-                            onClick={() => toggleStemMute(pad.stem)}
+                            aria-label={pad.stem === 'voice' ? 'Voice recorder' : `${active ? 'Mute' : 'Launch'} ${pad.label}`}
+                            onClick={event => {
+                                if (event.shiftKey) toggleStemSolo(pad.stem);
+                                else void launchStem(pad.stem);
+                            }}
                         >
                             {pad.label}
                         </button>
@@ -315,20 +324,6 @@ export function WorkstationCanvas3D() {
                                 />
                             </Suspense>
                         </Canvas>
-                        {!isCompact && (
-                            <div ref={oledViewportRef} className={styles.oledCss3dViewport}>
-                                <div ref={oledPlaneRef} className={styles.oledCss3dPlane}>
-                                    <div
-                                        className={styles.oledHtmlWrapper}
-                                        style={{ width: OLED_HTML_WIDTH, height: OLED_HTML_HEIGHT }}
-                                        onPointerDown={(e) => e.stopPropagation()}
-                                        data-testid="workstation-oled-glass"
-                                    >
-                                        <TurntableOledScreen />
-                                    </div>
-                                </div>
-                            </div>
-                        )}
 
                         {activeHud && (
                             <div className={styles.liveControlHud} role="status" aria-live="polite">
@@ -338,13 +333,16 @@ export function WorkstationCanvas3D() {
                         )}
                     </div>
 
-                    {isCompact && (
-                        <div className={styles.mobileOledDock}>
-                            <TurntableOledScreen compact />
-                        </div>
-                    )}
-
                     <KeyboardAccessibleControls />
+                    <div ref={oledViewportRef} className={styles.oledCss3dViewport}>
+                        <div ref={oledPlaneRef} className={styles.oledCss3dPlane}>
+                            <div className={styles.oledHtmlWrapper}
+                                style={{ width: OLED_HTML_WIDTH, height: OLED_HTML_HEIGHT }}
+                                data-testid="workstation-oled-glass">
+                                <TurntableOledScreen compact={isCompact}/>
+                            </div>
+                        </div>
+                    </div>
                 </CanvasErrorBoundary>
             ) : fallbackPanel}
         </div>

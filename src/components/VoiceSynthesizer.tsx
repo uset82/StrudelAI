@@ -17,9 +17,10 @@ import {
     renderProcessedAudio,
     renderVoiceBuffer,
     downloadBlob,
-    VOICE_FILE_LIMIT,
-    VOICE_SECONDS_LIMIT,
+
+
 } from '../lib/voice-synthesizer/audioExport';
+import { captureMicrophone } from '../lib/voice-synthesizer/captureMicrophone';
 import styles from './VoiceLab.module.css';
 
 type Props = {
@@ -215,9 +216,8 @@ export function VoiceSynthesizer({
     const spectralCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const wavesurferRef = useRef<import('wavesurfer.js').default | null>(null);
     const clipAnalysisRef = useRef<Map<string, ClipVisualAnalysis>>(new Map());
-    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-    const mediaStreamRef = useRef<MediaStream | null>(null);
-    const audioChunksRef = useRef<Blob[]>([]);
+    const captureAbort = useRef<AbortController | null>(null);
+    const finishCapture = useRef<(() => void) | null>(null);
     const recordingTimerRef = useRef<number | null>(null);
     const previewContext = useRef<AudioContext | null>(null);
     const previewSource = useRef<AudioBufferSourceNode | null>(null);
@@ -247,18 +247,11 @@ export function VoiceSynthesizer({
     }, []);
 
     const releaseRecorder = useCallback(() => {
-        const recorder = mediaRecorderRef.current;
-        mediaRecorderRef.current = null;
-        if (recorder) {
-            recorder.ondataavailable = null;
-            recorder.onstop = null;
-            if (recorder.state !== 'inactive') recorder.stop();
-        }
-        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
-        mediaStreamRef.current = null;
+        captureAbort.current?.abort();
+        captureAbort.current = null;
+        finishCapture.current = null;
         if (recordingTimerRef.current !== null) window.clearInterval(recordingTimerRef.current);
         recordingTimerRef.current = null;
-        audioChunksRef.current = [];
     }, []);
 
     useEffect(() => {
@@ -457,72 +450,40 @@ export function VoiceSynthesizer({
 
     // ── Microphone Recording (Strictly Explicit Gesture Only) ────────────────
     const startRecording = async () => {
-        if (isRequestingMic || mediaRecorderRef.current) return;
+        if (captureAbort.current) return;
+        const abort = new AbortController();
+        captureAbort.current = abort;
         const generation = viewGeneration.current;
         setErrorMsg(null);
         setIsRequestingMic(true);
-        audioChunksRef.current = [];
         setRecordingTime(0);
-
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (generation !== viewGeneration.current) {
-                stream.getTracks().forEach((track) => track.stop());
-                return;
-            }
-            mediaStreamRef.current = stream;
-            const recorder = new MediaRecorder(stream);
-            let size = 0;
-
-            recorder.ondataavailable = (e) => {
-                if (e.data && e.data.size > 0) {
-                    size += e.data.size;
-                    if (size <= VOICE_FILE_LIMIT) audioChunksRef.current.push(e.data);
-                    else if (recorder.state !== 'inactive') recorder.stop();
-                }
-            };
-
-            recorder.onstop = () => {
-                const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType });
-                releaseRecorder();
-                if (generation !== viewGeneration.current) return;
-                setIsRecording(false);
-                if (size > VOICE_FILE_LIMIT) {
-                    setErrorMsg('Recording exceeded 12 MiB. Record a shorter clip.');
-                    return;
-                }
-                void addLocalClip(audioBlob, 'recorded', `recorded_voice_${clips.length + 1}`, generation);
-            };
-
-            mediaRecorderRef.current = recorder;
-            recorder.start(250);
+            const capture = await captureMicrophone(abort.signal);
+            if (abort.signal.aborted) { await capture.result; return; }
+            finishCapture.current = capture.stop;
+            setIsRequestingMic(false);
             setIsRecording(true);
-
             const started = performance.now();
             recordingTimerRef.current = window.setInterval(() => {
-                const seconds = Math.floor((performance.now() - started) / 1000);
-                setRecordingTime(seconds);
-                if (seconds >= VOICE_SECONDS_LIMIT - 1 && recorder.state === 'recording') recorder.stop();
+                setRecordingTime(Math.floor((performance.now() - started) / 1000));
             }, 1000);
-        } catch {
-            if (generation !== viewGeneration.current) return;
-            releaseRecorder();
-            setErrorMsg('Microphone access denied or unavailable. You can still import a local audio file.');
+            const audioBlob = await capture.result;
+            if (!abort.signal.aborted) {
+                void addLocalClip(audioBlob, 'recorded', `recorded_voice_${clips.length + 1}`, generation);
+            }
+        } catch (error) {
+            if (!abort.signal.aborted) setErrorMsg(error instanceof Error && error.name !== 'NotAllowedError'
+                ? error.message : 'Microphone access denied or unavailable. You can still import a local audio file.');
         } finally {
-            if (generation === viewGeneration.current) setIsRequestingMic(false);
+            if (captureAbort.current === abort) {
+                releaseRecorder();
+                setIsRequestingMic(false);
+                setIsRecording(false);
+            }
         }
     };
 
-    const stopRecording = () => {
-        if (mediaRecorderRef.current && isRecording) {
-            mediaRecorderRef.current.stop();
-            setIsRecording(false);
-        }
-        if (recordingTimerRef.current) {
-            clearInterval(recordingTimerRef.current);
-            recordingTimerRef.current = null;
-        }
-    };
+    const stopRecording = () => finishCapture.current?.();
 
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.currentTarget.files?.[0];
@@ -712,24 +673,12 @@ export function VoiceSynthesizer({
         setErrorMsg(null);
 
         try {
-            const [{ registerSound, onTriggerSample }, wav] = await Promise.all([
-                import('superdough'),
+            const [{ registerLocalVoiceSample }, wav] = await Promise.all([
+                import('../lib/voice-synthesizer/registerLocalSample'),
                 renderProcessedAudio(selectedClip.blob, effects),
             ]);
             if (generation !== viewGeneration.current) return;
-            const url = URL.createObjectURL(wav);
-            const bank = [url];
-            try {
-                registerSound(
-                    name,
-                    (time: number, value: Record<string, unknown>, onended: () => void) =>
-                        onTriggerSample(time, value, onended, bank, (key: string) => key),
-                    { type: 'sample', samples: bank, tag: 'Voice Lab (local)' },
-                );
-            } catch (error) {
-                URL.revokeObjectURL(url);
-                throw error;
-            }
+            const url = registerLocalVoiceSample(name, wav);
             const prior = registered.current.get(name);
             if (prior) URL.revokeObjectURL(prior);
             registered.current.set(name, url);

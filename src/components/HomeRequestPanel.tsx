@@ -4,6 +4,9 @@ import { useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
 import { ArrowUpRight, Code2, Mic, RotateCcw, Sparkles } from 'lucide-react';
 import type { StudioChatMessage } from './StudioChatDock';
 import { HomeDeckTransport } from './HomeDeckTransport';
+import type { useHomeSoundChat } from '@/hooks/useHomeSoundChat';
+import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
+import '@/styles/optical-key.css';
 import {
     HOME_BUILTIN_NOTICE, HOME_EXAMPLE_PROMPT, homeRequestState, type HomeResult,
 } from './homeGardenContracts';
@@ -18,6 +21,8 @@ export interface HomeRequestPanelProps {
     onSubmitRequest: (prompt: string) => void;
     /** Receives the exact source string; no trimming or reformatting. */
     onSeeCode: (source: string, result: HomeResult) => void;
+    onOpenStudioCode?: (source: string, result: HomeResult) => void;
+    soundChat?: ReturnType<typeof useHomeSoundChat>;
     onRetry?: () => void;
     busy?: boolean;
     error?: string | null;
@@ -33,7 +38,7 @@ export interface HomeRequestPanelProps {
  * The Home conversation and its recessed prompt composer, with the shared deck transport.
  */
 export function HomeRequestPanel({
-    messages, draft, onDraftChange, onSubmitRequest, onSeeCode, onRetry,
+    messages, draft, onDraftChange, onSubmitRequest, onSeeCode, onOpenStudioCode, onRetry, soundChat,
     busy, error, result, usedBuiltInGenerator, examplePrompt = HOME_EXAMPLE_PROMPT,
     inputId = 'home-music-request', className,
 }: HomeRequestPanelProps) {
@@ -97,8 +102,28 @@ export function HomeRequestPanel({
                 <button type="button" onClick={() => onSeeCode(result.source, result)} disabled={busy}>
                     <Code2 aria-hidden="true"/>See code
                 </button>
+                {onOpenStudioCode && <button type="button" className="optical-key optical-key--tab" onClick={() => onOpenStudioCode(result.source, result)}>Open in Studio</button>}
             </div>
         </section>}
+
+        {soundChat && <div className={styles.soundOptions}>
+            {soundChat.proposal ? <section aria-label="Sound preview" className={styles.proposal}>
+                <strong>{soundChat.proposal.prompt}</strong>
+                <details><summary>Preview code</summary><pre>{soundChat.proposal.edits.map(edit =>
+                    `// ${CHANNEL_NAMES[edit.stem]}\n${edit.pattern}`).join('\n\n')}</pre></details>
+                {soundChat.stale ? <>
+                    <span role="status">The score changed since this preview.</span>
+                    <button type="button" className="optical-key optical-key--tab" disabled={busy} onClick={() => void soundChat.submit(soundChat.proposal!.prompt)}>Refresh preview</button>
+                </> : <>
+                    <button type="button" className={`optical-key optical-key--tab${soundChat.listening ? ' optical-key--alive' : ''}`} aria-pressed={soundChat.listening} onClick={() => void soundChat.hear()}>{soundChat.listening ? 'Stop preview' : 'Hear sound'}</button>
+                    <button type="button" className="optical-key optical-key--commit" onClick={() => void soundChat.apply()}>Apply to mix</button>
+                </>}
+                <button type="button" className="optical-key optical-key--tab" onClick={soundChat.discard}>Discard</button>
+            </section> : <div className={styles.suggestions} role="group" aria-label="Add sounds to this mix">
+                {soundChat.suggestions.map(prompt => <button type="button" key={prompt} className="optical-key optical-key--tab" disabled={busy} onClick={() => onSubmitRequest(prompt)}>{prompt}</button>)}
+            </div>}
+            {soundChat.status && <p role="status">{soundChat.status}</p>}
+        </div>}
 
         <form className={styles.composer} onSubmit={onSubmit}>
             <label htmlFor={inputId}>Music request</label>

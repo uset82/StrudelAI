@@ -1,6 +1,7 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { leaveHomeVoice, pressHomeVoicePad } from '@/lib/studio/homeVoiceSession';
 import { ChevronDown, Circle, Download, Play, Square } from 'lucide-react';
 import {
     WORKSTATION_BAR_OPTIONS, WORKSTATION_KEYS, useWorkstationStore, type OledTab,
@@ -88,6 +89,15 @@ function DeckMenu({ id, isCueing }: { id: string; isCueing: boolean }) {
 
 export function HomeDeckTransport() {
     const deckMenuId = useId();
+    useEffect(() => {
+        window.addEventListener('aether:workstation-voice-pad', pressHomeVoicePad);
+        window.addEventListener('pagehide', leaveHomeVoice);
+        return () => {
+            window.removeEventListener('aether:workstation-voice-pad', pressHomeVoicePad);
+            window.removeEventListener('pagehide', leaveHomeVoice);
+            leaveHomeVoice();
+        };
+    }, []);
     const isPlaying = useWorkstationStore(state => state.isPlaying);
     const isCueing = useWorkstationStore(state => state.isCueing);
     const play = useWorkstationStore(state => state.play);

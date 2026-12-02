@@ -1,4 +1,5 @@
 import { getStudioMasterOutput, getStudioStemOutput, peekStudioMasterOutput, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import * as superdough from 'superdough';
 import {
     knobToDelaySend,
     knobToFilterHz,
@@ -7,8 +8,10 @@ import {
     knobToReverbSend,
     knobToRoomSize,
     WORKSTATION_STEMS,
+    DEFAULT_STEM_GAIN,
     type WorkstationKnobs,
     type WorkstationStemFlags,
+    type WorkstationStemGain,
     type WorkstationStemPatterns,
 } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
@@ -156,16 +159,24 @@ export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
 export function applyWorkstationStemMutes(
     stemMuted: WorkstationStemFlags,
     stemSolo: WorkstationStemFlags,
+    stemGain: WorkstationStemGain = DEFAULT_STEM_GAIN,
+    create = false,
 ): boolean {
     if (typeof window === 'undefined') return false;
     const hasSolo = WORKSTATION_STEMS.some(stem => stemSolo[stem]);
+    const ensureOutput = Reflect.get(superdough, 'ensureWorkstationOrbitOutput') as
+        ((orbit: number) => GainNode | null) | undefined;
     let touched = false;
     for (const stem of WORKSTATION_STEMS) {
-        const orbitGain = getStudioStemOutput(stem);
+        const orbitGain = getStudioStemOutput(stem)
+            ?? (create ? ensureOutput?.(STUDIO_ORBITS[stem]) : null);
         if (!orbitGain || orbitGain.context.state === 'closed') continue;
         const audible = !stemMuted[stem] && (!hasSolo || stemSolo[stem]);
         const now = orbitGain.context.currentTime;
-        orbitGain.gain.setTargetAtTime(audible ? 1 : 0, now, 0.012);
+        const gain = audible ? stemGain[stem] : 0;
+        orbitGain.gain.cancelScheduledValues(now);
+        if (create) orbitGain.gain.setValueAtTime(gain, now);
+        else orbitGain.gain.setTargetAtTime(gain, now, 0.012);
         touched = true;
     }
     return touched;
@@ -244,6 +255,7 @@ function appendGlobalFxTail(expr: string, knobs: WorkstationKnobs, pitchRatio: n
  */
 export function buildWorkstationPlaybackCode(params: {
     code: string;
+    customCode?: string;
     tracks: WorkstationStemPatterns;
     useTracks: boolean;
     knobs: WorkstationKnobs;
@@ -251,18 +263,19 @@ export function buildWorkstationPlaybackCode(params: {
     stemMuted: WorkstationStemFlags;
     stemSolo: WorkstationStemFlags;
 }): { ok: true; code: string } | { ok: false; error: string } {
-    const { code, tracks, useTracks, knobs, pitchRatio, stemMuted, stemSolo } = params;
-    const hasSolo = WORKSTATION_STEMS.some(stem => stemSolo[stem]);
-
+    const { code, tracks, useTracks, knobs, pitchRatio } = params;
     if (useTracks) {
         const layers: string[] = [];
+        if (params.customCode && !isSilentStem(params.customCode)) {
+            const guard = checkWorkstationCodeSandbox(params.customCode);
+            if (!guard.ok) return guard;
+            layers.push(params.customCode.trim().replace(/;+$/, ''));
+        }
         for (const stem of WORKSTATION_STEMS) {
             const raw = tracks[stem];
             if (isSilentStem(raw)) continue;
             const guard = checkWorkstationCodeSandbox(raw);
             if (!guard.ok) return guard;
-            const audible = !stemMuted[stem] && (!hasSolo || stemSolo[stem]);
-            if (!audible) continue;
             const orbit = STUDIO_ORBITS[stem];
             const clean = raw.trim().replace(/^expr:\s*/, '').replace(/;+$/, '');
             layers.push(`(${clean}).orbit(${orbit})`);
@@ -277,8 +290,6 @@ export function buildWorkstationPlaybackCode(params: {
     const guard = checkWorkstationCodeSandbox(code);
     if (!guard.ok) return guard;
     const clean = code.trim().replace(/^expr:\s*/, '').replace(/;+$/, '');
-    const allMuted = WORKSTATION_STEMS.every(stem => stemMuted[stem]);
-    if (allMuted) return { ok: true, code: 'silence' };
     return { ok: true, code: appendGlobalFxTail(clean, knobs, pitchRatio) };
 }
 

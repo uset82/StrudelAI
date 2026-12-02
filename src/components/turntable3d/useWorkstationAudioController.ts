@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { getAudioContext } from '@strudel/webaudio';
+import { readWorkstationScore } from '@/lib/audio/workstationScore';
 import {
     prepareStudioSamples,
     setTempoBpm,
@@ -25,7 +26,6 @@ import {
     type WorkstationStemPatterns,
 } from '@/store/useWorkstationStore';
 import type { HomeMusicResult } from '@/hooks/useSonicSocket';
-import type { InstrumentType } from '@/types/sonic';
 
 type WorkstationTake = HomeMusicResult & { id: string; label: string };
 
@@ -49,7 +49,6 @@ export function useWorkstationAudioController({
 }: UseWorkstationAudioControllerOptions) {
     const generationRef = useRef(0);
     const hasLayerRef = useRef(false);
-    const customEditedCodeRef = useRef(false);
     const reevalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Keep volatile props in refs so the transport bridge effect never tears down
@@ -92,7 +91,6 @@ export function useWorkstationAudioController({
                 if (typeof pat === 'string') tracks[stem] = pat;
             }
         }
-        customEditedCodeRef.current = false;
         useWorkstationStore.getState().applyGeneratedTake({
             id: take.id,
             label: take.label,
@@ -130,20 +128,13 @@ export function useWorkstationAudioController({
             if (!canStart()) return;
 
             const store = useWorkstationStore.getState();
-            const isDirectOverride = typeof overrideCode === 'string';
-            if (isDirectOverride) {
-                customEditedCodeRef.current = true;
-            }
-
-            const hasValidTracks = WORKSTATION_STEMS.some((stem) => {
-                const pat = store.tracks[stem]?.trim();
-                return Boolean(pat && pat !== 'silence' && pat !== 's("~")');
-            });
-
+            const score = overrideCode !== undefined && overrideCode !== store.appliedCode
+                ? readWorkstationScore(overrideCode) : store;
             const compiled = buildWorkstationPlaybackCode({
-                code: isDirectOverride ? overrideCode : store.code,
-                tracks: store.tracks,
-                useTracks: hasValidTracks && !customEditedCodeRef.current,
+                code: overrideCode ?? store.appliedCode,
+                customCode: score.customCode,
+                tracks: score.tracks,
+                useTracks: true,
                 knobs: store.knobs,
                 pitchRatio: store.pitchRatio,
                 stemMuted: store.stemMuted,
@@ -156,10 +147,6 @@ export function useWorkstationAudioController({
             }
             store.setValidationError(null);
 
-            ensureWorkstationMasterBus(store.knobs);
-            applyWorkstationBusParams(store.knobs);
-            applyWorkstationStemMutes(store.stemMuted, store.stemSolo);
-
             const activeResult = resultRef.current;
             if (activeResult?.prepareAudio) {
                 await activeResult.prepareAudio();
@@ -168,16 +155,23 @@ export function useWorkstationAudioController({
             await prepareStudioSamples(compiled.code);
             if (!canStart()) return;
 
-            const { bpm, pitchRatio } = useWorkstationStore.getState();
+            const { bpm, pitchRatio, knobs, stemMuted, stemSolo, stemGain } = useWorkstationStore.getState();
+            ensureWorkstationMasterBus(knobs);
+            applyWorkstationBusParams(knobs);
+            applyWorkstationStemMutes(stemMuted, stemSolo, stemGain, true);
             setTempoBpm(effectiveWorkstationBpm(bpm, pitchRatio));
             hasLayerRef.current = true;
             await updateAudioLayer('presentation', compiled.code, { transportStart: {
                 canStart,
                 committed: () => {
                     if (!canStart()) return;
-                    // Re-assert stem mutes once orbits spin up.
                     const current = useWorkstationStore.getState();
-                    applyWorkstationStemMutes(current.stemMuted, current.stemSolo);
+                    if (overrideCode !== undefined) {
+                        useWorkstationStore.setState({
+                            appliedCode: overrideCode, tracks: score.tracks, customCode: score.customCode,
+                        });
+                    }
+                    applyWorkstationStemMutes(current.stemMuted, current.stemSolo, current.stemGain);
                     current.setIsPlaying(true);
                     current.setAudioError(null);
                     onAudioErrorRef.current?.('');
@@ -206,43 +200,45 @@ export function useWorkstationAudioController({
             await evaluateActiveWorkstation(id, audioReady, overrideCode);
         } catch (problem) {
             if (id !== generationRef.current) return;
-            stop();
+            // updateAudioLayer restores the last committed layer on evaluation failure.
             const message =
                 problem instanceof Error
                     ? problem.message
                     : 'Check your audio output and press Play again.';
-            useWorkstationStore.getState().setAudioError(message);
+            const state = useWorkstationStore.getState();
+            if (overrideCode !== undefined) state.setValidationError(message);
+            else state.setAudioError(message);
             onAudioErrorRef.current?.(message);
         } finally {
             const state = useWorkstationStore.getState();
             if (id === generationRef.current && state.isCueing) state.setIsCueing(false);
         }
-    }, [evaluateActiveWorkstation, stop]);
+    }, [evaluateActiveWorkstation]);
 
     const play = useCallback(async () => {
         const state = useWorkstationStore.getState();
-        if (state.isCueing) return;
+        cancelPendingReeval();
         const id = ++generationRef.current;
         if (!state.isPlaying) state.setIsCueing(true);
-        await startPlayback(id, unlockInGesture());
-    }, [startPlayback, unlockInGesture]);
+        await startPlayback(id, state.isPlaying ? undefined : unlockInGesture());
+    }, [cancelPendingReeval, startPlayback, unlockInGesture]);
 
     const beginTakeCue = useCallback(() => {
-        releasePresentationLayer();
-        const id = generationRef.current;
-        useWorkstationStore.setState({ isCueing: true, isPlaying: false, audioError: null });
+        cancelPendingReeval();
+        const id = ++generationRef.current;
+        useWorkstationStore.setState({ isCueing: true, audioError: null });
         onAudioErrorRef.current?.('');
         const audioReady = unlockInGesture();
         return (take?: WorkstationTake) => {
             if (id !== generationRef.current) return;
             if (!take) {
-                stop();
+                useWorkstationStore.getState().setIsCueing(false);
                 return;
             }
             loadTake(take);
             void startPlayback(id, audioReady);
         };
-    }, [loadTake, releasePresentationLayer, startPlayback, stop, unlockInGesture]);
+    }, [cancelPendingReeval, loadTake, startPlayback, unlockInGesture]);
 
     const toggleRecord = useCallback(async () => {
         const store = useWorkstationStore.getState();
@@ -266,12 +262,19 @@ export function useWorkstationAudioController({
 
     // Mount bridge ONCE for the lifetime of Home (never resets when unlock/result update)
     useEffect(() => {
+        const updateMix = () => {
+            const state = useWorkstationStore.getState();
+            if (state.isPlaying || state.isCueing) {
+                applyWorkstationStemMutes(state.stemMuted, state.stemSolo, state.stemGain);
+            }
+        };
         useWorkstationStore.getState().registerTransportBridge({
             play,
+            refreshScore: play,
             stop,
             evaluateCode: async (code: string) => {
-                const { isCueing, isPlaying } = useWorkstationStore.getState();
-                if (isCueing) return;
+                const { isPlaying } = useWorkstationStore.getState();
+                cancelPendingReeval();
                 await startPlayback(++generationRef.current, isPlaying ? undefined : unlockInGesture(), code);
             },
             toggleRecord,
@@ -297,22 +300,17 @@ export function useWorkstationAudioController({
                     scheduleStrudelMacroReeval();
                 }
             },
-            onStemMuteChange: (_stem: InstrumentType, _muted, allMuted) => {
-                const state = useWorkstationStore.getState();
-                if (!state.isPlaying) return;
-                const appliedDirect = applyWorkstationStemMutes(allMuted, state.stemSolo);
-                if (!appliedDirect) scheduleStrudelMacroReeval();
-            },
-            onStemSoloChange: (_stem: InstrumentType, _solo, allSolo) => {
-                const state = useWorkstationStore.getState();
-                if (!state.isPlaying) return;
-                const appliedDirect = applyWorkstationStemMutes(state.stemMuted, allSolo);
-                if (!appliedDirect) scheduleStrudelMacroReeval();
-            },
+            onStemMuteChange: updateMix,
+            onStemSoloChange: updateMix,
+            onStemGainChange: updateMix,
         });
 
         return () => {
             useWorkstationStore.getState().registerTransportBridge(null);
+            if (hasLayerRef.current) {
+                const clear = { drums: false, bass: false, melody: false, voice: false, fx: false };
+                applyWorkstationStemMutes(clear, clear);
+            }
             stop();
             if (isWorkstationRecording()) {
                 void stopWorkstationRecording();
@@ -320,7 +318,7 @@ export function useWorkstationAudioController({
             useWorkstationStore.getState().setIsRecording(false);
         };
     }, [
-        play,
+        cancelPendingReeval, play,
         scheduleStrudelMacroReeval,
         startPlayback,
         stop,

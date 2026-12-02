@@ -1,17 +1,17 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { ArrowUpRight, Dna, Pause, Volume2 } from 'lucide-react';
+import { ArrowUpRight, Dna } from 'lucide-react';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
-import { knobToFilterHz, knobToLevelGain, useWorkstationStore } from '@/store/useWorkstationStore';
+import { useWorkstationStore } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
 import styles from './TurntableOledScreen.module.css';
 
 const STEMS: Array<{ id: InstrumentType; label: string; track: InstrumentType }> = [
-    { id: 'drums', label: 'Drs', track: 'drums' },
-    { id: 'bass', label: 'Bas', track: 'bass' },
-    { id: 'melody', label: 'Mel', track: 'melody' },
-    { id: 'voice', label: 'Vox', track: 'voice' },
+    { id: 'drums', label: 'Drums', track: 'drums' },
+    { id: 'bass', label: 'Bass', track: 'bass' },
+    { id: 'melody', label: 'Melody', track: 'melody' },
+    { id: 'voice', label: 'Voice', track: 'voice' },
     { id: 'fx', label: 'FX', track: 'fx' },
 ];
 
@@ -23,39 +23,46 @@ export function OledMixView() {
     const stemSolo = useWorkstationStore(state => state.stemSolo);
     const toggleStemMute = useWorkstationStore(state => state.toggleStemMute);
     const toggleStemSolo = useWorkstationStore(state => state.toggleStemSolo);
-    const knobs = useWorkstationStore(state => state.knobs);
+    const stemGain = useWorkstationStore(state => state.stemGain);
+    const setStemGain = useWorkstationStore(state => state.setStemGain);
+    const playing = useWorkstationStore(state => state.isPlaying);
     const fills = useRef<Array<HTMLSpanElement | null>>([]);
 
     useEffect(() => {
         let frame = 0;
-        const tick = () => {
+        let last = -100;
+        const tick = (time: number) => {
+            if (time - last < 50) { frame = requestAnimationFrame(tick); return; }
+            last = time;
             fills.current.forEach((bar, index) => {
                 if (!bar) return;
                 const stem = STEMS[index];
-                const measured = stemMuted[stem.id] ? null : readStudioStemLevel(stem.track);
+                const measured = playing ? readStudioStemLevel(stem.track) : null;
                 // rmsDbfs → linear, boosted so a healthy stem fills the column.
                 const level = measured ? Math.min(1, 10 ** (measured.rmsDbfs / 20) * 2.4) : 0;
                 bar.style.transform = `scaleY(${level.toFixed(3)})`;
             });
-            frame = requestAnimationFrame(tick);
+            if (playing) frame = requestAnimationFrame(tick);
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);
-    }, [stemMuted]);
+    }, [playing]);
 
     return <div className={styles.mixGrid} role="group" aria-label="Stem mixer">
         {STEMS.map((stem, index) => <div key={stem.id} className={styles.stem} data-muted={stemMuted[stem.id] || undefined} data-solo={stemSolo[stem.id] || undefined}>
             <span className={styles.stemName}>{stem.label}</span>
-            <span className={styles.stemMeter}><span ref={node => { fills.current[index] = node; }} className={styles.stemFill}/></span>
+            <div className={styles.faderWell}>
+                <input type="range" className={styles.channelFader} aria-label={`${stem.label} gain`} min={0} max={100}
+                    value={Math.round(stemGain[stem.id] * 100)} onChange={event => setStemGain(stem.id, Number(event.target.value) / 100)}/>
+                <span className={styles.stemMeter} aria-hidden="true"><span ref={node => { fills.current[index] = node; }} className={styles.stemFill}/></span>
+            </div>
             <span className={styles.stemPills}>
                 <button type="button" className={styles.stemMute} aria-pressed={stemMuted[stem.id]}
-                    aria-label={`Mute ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemMute(stem.id)}>
-                    {stemMuted[stem.id] ? <Pause aria-hidden="true"/> : <Volume2 aria-hidden="true"/>}
-                </button>
+                    aria-label={`Mute ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemMute(stem.id)}>Mute</button>
                 <button type="button" className={styles.stemSolo} aria-pressed={stemSolo[stem.id]}
-                    aria-label={`Solo ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemSolo(stem.id)}>S</button>
+                    aria-label={`Solo ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemSolo(stem.id)}>Solo</button>
             </span>
-            <span className={styles.stemReadout}>{(20 * Math.log10(Math.max(0.001, knobToLevelGain(knobs.level)))).toFixed(1)} dB · {Math.round(knobToFilterHz(knobs.filter))} Hz</span>
+            <output className={styles.stemReadout}>{stemGain[stem.id] > 0 ? (20 * Math.log10(stemGain[stem.id])).toFixed(1) : '−∞'} dB</output>
         </div>)}
     </div>;
 }

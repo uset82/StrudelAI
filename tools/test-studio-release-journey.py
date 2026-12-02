@@ -103,6 +103,8 @@ def run(origin, evidence):
             result.get_by_role("button", name="Stop", exact=True).click()
             progress("Home result produced audible output.")
             result.get_by_role("button", name="See code", exact=True).click()
+            page.locator('[data-testid="studio-presentation"] .cm-content:visible').first.wait_for()
+            result.get_by_role("button", name="Open in Studio", exact=True).click()
             editor = page.get_by_label("Strudel code editor", exact=True)
             editor.wait_for()
             got = editor.input_value()

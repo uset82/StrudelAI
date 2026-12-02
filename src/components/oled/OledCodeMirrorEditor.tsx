@@ -1,14 +1,18 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, placeholder as cmPlaceholder } from '@codemirror/view';
+import { Decoration, EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, placeholder as cmPlaceholder } from '@codemirror/view';
+import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { linter, lintKeymap } from '@codemirror/lint';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { javascript } from '@codemirror/lang-javascript';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { GROW } from '@/lib/studio/growThemeTokens';
 import { useWorkstationStore } from '@/store/useWorkstationStore';
+import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
+import { inspectStrudel, strudelCompletions } from './strudelCodeAssist';
 import styles from './TurntableOledScreen.module.css';
 
 const strudelHighlight = HighlightStyle.define([
@@ -21,9 +25,9 @@ const strudelHighlight = HighlightStyle.define([
 ]);
 
 const oledTheme = EditorView.theme({
-    '&': { color: GROW.text, backgroundColor: '#060c09', fontSize: '12.5px', height: '100%' },
+    '&': { color: GROW.text, backgroundColor: '#060c09', fontSize: '16px', height: '100%' },
     '.cm-scroller': {
-        font: '12.5px/1.52 var(--font-geist-mono), Consolas, monospace',
+        font: 'inherit', fontFamily: 'var(--font-geist-mono), Consolas, monospace', lineHeight: '1.5',
         fontVariantNumeric: 'tabular-nums',
         scrollbarWidth: 'none',
         msOverflowStyle: 'none',
@@ -47,19 +51,30 @@ const oledTheme = EditorView.theme({
 
 /** Wrapper class publishes the validation state for the gutter edge. */
 const invalidCompartment = new Compartment();
+const stemCompartment = new Compartment();
+
+export function runOledCode() {
+    const store = useWorkstationStore.getState();
+    const issue = inspectStrudel(store.code)[0];
+    if (!store.code.trim() || issue) {
+        store.setValidationError(issue?.message ?? 'Enter a Strudel pattern to play.');
+        return;
+    }
+    void store.evaluateLiveCode();
+}
 
 /**
  * The smoked-glass code surface. Genuine CodeMirror 6 with a Strudel-tuned
  * theme; keystrokes stay inside so DAW-wide Space/L/F5 shortcuts never fire
  * while a musician is typing.
  */
-export function OledCodeMirrorEditor() {
+export function OledCodeMirrorEditor({ editorRef: view }: { editorRef: RefObject<EditorView | null> }) {
     const host = useRef<HTMLDivElement>(null);
-    const view = useRef<EditorView | null>(null);
     const code = useWorkstationStore(state => state.code);
+    const selectedStem = useWorkstationStore(state => state.selectedStem);
+    const tracks = useWorkstationStore(state => state.tracks);
     const validationError = useWorkstationStore(state => state.validationError);
     const setCode = useWorkstationStore(state => state.setCode);
-    const evaluate = useWorkstationStore(state => state.evaluateLiveCode);
 
     useEffect(() => {
         const element = host.current;
@@ -73,14 +88,25 @@ export function OledCodeMirrorEditor() {
                 history(),
                 cmPlaceholder('stack(s("bd ~ ~ bd"), note("c2 ~ eb2"))'),
                 javascript(),
+                closeBrackets(),
+                autocompletion({ override: [strudelCompletions], tooltipClass: () => styles.completion }),
+                linter(editor => inspectStrudel(editor.state.doc.toString()).map(issue => ({
+                    ...issue, severity: 'error',
+                    actions: issue.fix ? [{ name: issue.fix.label, apply(view, from, to) {
+                        view.dispatch({ changes: { from, to, insert: issue.fix!.replacement }, userEvent: 'input.fix' });
+                    } }] : [],
+                })), { delay: 220 }),
                 syntaxHighlighting(strudelHighlight),
                 keymap.of([
-                    { key: 'Mod-Enter', run: () => { void evaluate(); return true; } },
+                    { key: 'Mod-Enter', run: () => { runOledCode(); return true; } },
+                    ...closeBracketsKeymap, ...completionKeymap, ...lintKeymap,
                     ...historyKeymap,
                     ...defaultKeymap,
                     indentWithTab,
                 ]),
                 invalidCompartment.of(EditorView.editorAttributes.of({ class: '' })),
+                stemCompartment.of([]),
+                EditorView.contentAttributes.of({ 'aria-label': 'Strudel code editor', 'spellcheck': 'false' }),
                 oledTheme,
                 EditorView.updateListener.of(update => {
                     if (update.docChanged) setCode(update.state.doc.toString());
@@ -100,7 +126,7 @@ export function OledCodeMirrorEditor() {
         const current = editor.state.doc.toString();
         if (current === code) return;
         editor.dispatch({ changes: { from: 0, to: current.length, insert: code } });
-    }, [code]);
+    }, [code, view]);
 
     useEffect(() => {
         view.current?.dispatch({
@@ -108,7 +134,20 @@ export function OledCodeMirrorEditor() {
                 EditorView.editorAttributes.of({ class: validationError ? styles.invalidDoc : '' }),
             ),
         });
-    }, [validationError]);
+    }, [validationError, view]);
+
+    useEffect(() => {
+        const editor = view.current;
+        if (!editor) return;
+        const doc = editor.state.doc;
+        const selectedPattern = selectedStem && tracks[selectedStem];
+        const index = selectedPattern && selectedPattern !== 'silence' ? code.indexOf(selectedPattern) : -1;
+        const section = selectedStem && parseCodeStemSections(code).find(part => part.track === selectedStem);
+        const line = index >= 0 ? doc.lineAt(index) : section ? doc.line(section.bodyStartLine + 1) : null;
+        editor.dispatch({ effects: stemCompartment.reconfigure(line ? EditorView.decorations.of(
+            Decoration.set([Decoration.line({ class: styles.selectedStem, attributes: { 'data-stem': selectedStem ?? '' } }).range(line.from)]),
+        ) : []) });
+    }, [code, selectedStem, tracks, view]);
 
     return <div ref={host} className={styles.editor}
         onKeyDown={event => event.stopPropagation()}

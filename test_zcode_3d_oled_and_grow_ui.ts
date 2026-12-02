@@ -75,7 +75,8 @@ test('ZC3D-5 · the display and off-glass deck controls share the workstation st
     for (const action of ['play', 'stop', 'toggleRecord', 'setBpm', 'setMusicalKey', 'setBars', 'setOledTab']) {
         assert.match(controls, new RegExp(`\\.(?:${action})\\b`));
     }
-    assert.match(screen, /state\.evaluateLiveCode/);
+    assert.match(screen, /runOledCode/);
+    assert.match(screen, /Back to code/);
     assert.doesNotMatch(screen, /styles\.(?:rail|transport)\b/);
     assert.match(controls, /WORKSTATION_KEYS/);
     assert.match(controls, /WORKSTATION_BAR_OPTIONS/);
@@ -106,7 +107,7 @@ test('ZC3D-6 · meters move with transforms only, bottoms anchored', () => {
 test('ZC3D-7 · pointer and key events stay on the glass', () => {
     const screen = read('src/components/oled/TurntableOledScreen.tsx');
     assert.match(screen, /onPointerDown=\{swallow\}/);
-    assert.match(screen, /onKeyDown=\{swallow\}/);
+    assert.match(screen, /swallow\(event\)/);
     const editor = read('src/components/oled/OledCodeMirrorEditor.tsx');
     assert.match(editor, /onKeyDown=\{event => event\.stopPropagation\(\)\}/);
     assert.match(editor, /Mod-Enter/);
@@ -116,12 +117,12 @@ test('ZC3D-7 · pointer and key events stay on the glass', () => {
 test('ZC3D-8 · diagnostics are wired and non-blocking', () => {
     const screen = read('src/components/oled/TurntableOledScreen.tsx');
     assert.match(screen, /validationError/);
-    assert.match(screen, /Format \/ Reset/);
-    // The editor renders the store's verdict; the screen owns validation.
+    assert.match(screen, /Quick fix/);
+    assert.doesNotMatch(screen, /resetControls\(/);
     const editor = read('src/components/oled/OledCodeMirrorEditor.tsx');
     assert.match(editor, /validationError/);
     assert.match(editor, /invalidDoc/);
-    assert.match(screen, /validateStrudelDraft\(code\)/);
+    assert.match(screen, /inspectStrudel\(code\)/);
 });
 
 test('ZC3D-9 · phone targets reach 44 px and scroll stays horizontal-free', () => {
