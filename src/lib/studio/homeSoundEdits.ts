@@ -1,5 +1,6 @@
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import type { WorkstationStoreState } from '@/store/useWorkstationStore';
+import { changeDrumRate, parseDrumRateEdit } from '@/lib/music/stemRate';
 import { createDefaultTracks } from './defaultTracks';
 
 const suggestions = {
@@ -47,6 +48,7 @@ const roleNames: Record<InstrumentType, RegExp> = {
 
 export function homeEditTargets(prompt: string, selected: InstrumentType | null): InstrumentType[] {
     const text = prompt.trim();
+    if (parseDrumRateEdit(text)) return ['drums'];
     if (!/^(?:(?:please|can you|could you|please could you)\s+)?(?:add|apply|layer|echo|replace|change|humanize|brighten|deepen|make (?:the|my|this)|a[ñn]ade|agrega|cambia)\b/i.test(text)) return [];
     if (/\b(?:new|another|full|whole|entire|una nueva)\s+(?:song|song section|mix|track|beat|take|canci[oó]n)\b/i.test(text)) return [];
     const requested = text.split(/\b(?:while |but |and )?(?:keep(?:ing)?|preserv(?:e|ing)|leave|without changing)\b/i)[0];
@@ -65,6 +67,11 @@ export function makeHomeStemEdit(stem: InstrumentType, source: string, previous:
 }
 
 export function suggestedHomeEdit(prompt: string, score: HomeScore): HomeStemEdit | null {
+    const drumRate = parseDrumRateEdit(prompt);
+    if (drumRate) {
+        const pattern = changeDrumRate(score.tracks.drums, drumRate);
+        return pattern ? makeHomeStemEdit('drums', pattern, score.tracks.drums, false) : null;
+    }
     const tonic = /^([a-g][#b]?)/i.exec(score.musicalKey)?.[1].toLowerCase() ?? 'c';
     if (prompt === suggestions.hats) return makeHomeStemEdit('drums', 's("~ hh [hh ~] hh").gain(0.26)', score.tracks.drums, true);
     if (prompt === suggestions.bass) return makeHomeStemEdit('bass',

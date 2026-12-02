@@ -10,6 +10,7 @@ import {
 import { isStudioSoundId, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting } from '@/lib/music/musicIntent';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
+import { changeDrumRate } from '@/lib/music/stemRate';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { GENRE_STYLE_TRAITS } from './styleTraits';
 import { cleanStrudelCode } from '@/lib/music/codeExtractor';
@@ -651,6 +652,17 @@ function genreTracks(brief: MusicBrief): TrackMap {
 }
 
 export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, sound: SoundPlan, context: MusicContext, intent: MusicIntent): GeneratedTrackSet {
+    if (intent.drumRateEdit) {
+        const drums = changeDrumRate(context.tracks.drums, intent.drumRateEdit);
+        return {
+            bpm: context.currentBpm,
+            tracks: { ...emptyTracks(), drums },
+            thought: drums
+                ? (intent.drumRateEdit === 'faster' ? 'Doubled the drum pattern rate.' : 'Halved the drum pattern rate.')
+                : 'Add a drum loop before changing its speed.',
+        };
+    }
+
     if (brief.requestedScope === 'tempo_only') {
         return {
             bpm: brief.bpm,
@@ -1030,9 +1042,10 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
     const generated = generateTracksFromPlans(brief, theory, sound, context, intent);
     const validation = toValidationReport(validateGeneratedTracks(generated.tracks, input.prompt, input.currentCode || undefined, intent));
     const review = reviewMusicQuality(brief, generated, validation);
-    const refined = refineGeneratedTracks(generated, brief, context, intent, validation, review);
+    // A rate edit changes the timing of an existing pattern. A replacement composition would lose it.
+    const refined = intent.drumRateEdit ? generated : refineGeneratedTracks(generated, brief, context, intent, validation, review);
     let finalTracks = scrubUnsafeTracks(refined.tracks).tracks;
-    if (input.workstationContext) {
+    if (input.workstationContext && !intent.drumRateEdit) {
         const briefWithWorkstation = brief as BriefWithWorkstation;
         const sourceKey = briefWithWorkstation.sourceKey || brief.key;
         const targetKey = briefWithWorkstation.targetKey || brief.key;

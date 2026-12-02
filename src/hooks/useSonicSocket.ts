@@ -872,9 +872,10 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
 
     const postMusicRequest = useCallback((
         prompt: string, currentCode: string, currentState: SonicSessionState | null,
-        signal: AbortSignal, generationMode?: 'preview', workstationContext?: WorkstationContext,
+        signal: AbortSignal,
+        options?: { generationMode?: 'preview'; workstationContext?: WorkstationContext; home?: boolean },
     ) => {
-        const liveArrange = arrangementBridgeRef.current?.readContext();
+        const liveArrange = options?.home ? undefined : arrangementBridgeRef.current?.readContext();
         const arrangementContext = liveArrange
             ? buildArrangementContextSnapshot(liveArrange.arrangement, liveArrange.activeView, liveArrange.transportMode)
             : undefined;
@@ -887,8 +888,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 currentCode,
                 currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
                 frequencyData: frequencyDataRef.current,
-                generationMode,
-                ...(workstationContext ? { workstationContext } : {}),
+                generationMode: options?.generationMode,
+                ...(options?.workstationContext ? { workstationContext: options.workstationContext } : {}),
                 ...(arrangementContext ? { arrangementContext } : {}),
             }),
         });
@@ -910,7 +911,9 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 reply('Your pattern is ready to play or open in Code.');
                 return { source: prompt, bpm };
             }
-            const response = await postMusicRequest(prompt, previous?.source ?? currentCodeRef.current, context, controller.signal, undefined, previous?.workstationContext);
+            const response = await postMusicRequest(prompt, previous?.source ?? currentCodeRef.current, context, controller.signal, {
+                home: true, workstationContext: previous?.workstationContext,
+            });
             const data = await response.json();
             if (controller.signal.aborted) return null;
             if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'The music request failed. Please retry.');
@@ -1127,7 +1130,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         activeRequestRef.current = controller;
         setIsThinking(true);
         try {
-            const response = await postMusicRequest(trimmed, currentCodeRef.current, stateRef.current, controller.signal, 'preview');
+            const response = await postMusicRequest(trimmed, currentCodeRef.current, stateRef.current, controller.signal, { generationMode: 'preview' });
 
             const data = await response.json();
             if (controller.signal.aborted) return;

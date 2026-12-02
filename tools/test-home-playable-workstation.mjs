@@ -71,6 +71,14 @@ async function checkSound(label, audible, silent) {
 try {
     await page.addInitScript(() => {
         window.testMicCalls = 0;
+        window.testMicAudioBytes = 0;
+        const startRecorder = MediaRecorder.prototype.start;
+        MediaRecorder.prototype.start = function (...args) {
+            if (this.stream.getAudioTracks().includes(window.testMicTrack)) {
+                this.addEventListener('dataavailable', event => { window.testMicAudioBytes += event.data.size; });
+            }
+            return startRecorder.apply(this, args);
+        };
         navigator.mediaDevices.getUserMedia = async () => {
             if (++window.testMicCalls === 1) throw new DOMException('Permission denied', 'NotAllowedError');
             const ctx = new AudioContext();
@@ -126,11 +134,31 @@ try {
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await oled.getByRole('button', { name: /back to code/i }).click();
+    const previousCode = await editor.innerText();
+    const previousBass = previousCode.match(/\/\/ bass\n[^\n]*/)?.[0];
+    assert.ok(previousBass);
+    const prompt = page.getByRole('textbox', { name: 'Music request' });
+    await prompt.fill('make the drums faster');
+    await prompt.press('Enter');
+    const preview = page.getByRole('region', { name: 'Sound preview' });
+    await preview.getByText('Preview code').click();
+    assert.match(await preview.locator('pre').innerText(), /^\/\/ Drums\n.*\.fast\(2\)$/s);
+    const conversation = page.getByRole('log', { name: 'Conversation' });
+    assert.match(await conversation.innerText(), /Preview the Drums change below/);
+    assert.doesNotMatch(await conversation.innerText(), /low-pass|Playlist|step count/i);
+    assert.equal(await editor.innerText(), previousCode);
+    await preview.getByRole('button', { name: 'Apply to mix' }).click();
+    await editor.getByText(/\.fast\(2\)/).waitFor();
+    assert.match(await editor.innerText(), /\.fast\(2\)/);
+    assert.ok((await editor.innerText()).includes(previousBass));
+    assert.match(await oled.innerText(), /90 BPM/);
+    await checkSound('Faster drums, same bass', ['drums', 'bass'], []);
     await tapPad('voice');
     await oled.getByRole('alert').filter({ hasText: /microphone/i }).waitFor();
     await oled.getByRole('button', { name: 'Retry microphone' }).click();
     await oled.getByRole('button', { name: 'Stop voice recording' }).waitFor();
     await page.waitForTimeout(1200);
+    await page.waitForFunction(() => window.testMicAudioBytes > 0);
     await tapPad('voice');
     const file = oled.getByRole('link', { name: 'Download WAV' });
     await file.waitFor();

@@ -315,6 +315,46 @@ test('the local pipeline keeps the tonal context for a contextual drum edit', ()
     assert.notEqual(pipeline.tracks.drums, recordingContext.tracks.drums);
 });
 
+test('POST /api/agent keeps drum-rate edits scoped even with a mismatched Playlist', { timeout: 30_000 }, async () => {
+    const { POST } = await import('./src/app/api/agent/route');
+    const drums = 's("aether_rock_kick ~ aether_rock_snare [~ aether_rock_kick], aether_rock_hat*8").gain(0.65)';
+    const bass = 'note("c2 ~ eb2 g1").s("sawtooth").lpf(680).gain(0.68)';
+    const request = async (prompt: string, drumPattern: string) => {
+        const response = await POST(new Request('http://localhost/api/agent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                prompt,
+                currentState: session(90, { drums: drumPattern, bass, melody: '' }),
+                arrangementContext: {
+                    activeView: 'arrange', transportMode: 'SONG', arrangementBpm: 120,
+                    timeSignature: { beats: 4, noteValue: 4 }, totalBars: 8, loopStart: 0, loopEnd: 8, lanes: [],
+                },
+                frequencyData: { peakDbfs: -0.4, lowEnergy: 0.5 },
+            }),
+        }));
+        assert.equal(response.status, 200);
+        return response.json();
+    };
+    for (const { prompt, method } of [
+        { prompt: 'make the drums faster', method: 'fast' },
+        { prompt: 'slow down the drums', method: 'slow' },
+    ]) {
+        const payload = await request(prompt, drums);
+        assert.equal(payload.type, 'update_tracks');
+        assert.equal(payload.bpm, 90);
+        assert.deepEqual(payload.tracks, {
+            drums: `stack(${drums}).${method}(2)`, bass: null, melody: null, voice: null, fx: null,
+        });
+        assert.equal(payload.rhythmReport, undefined);
+        assert.equal(payload.arrangementPatch, undefined);
+        assert.doesNotMatch(payload.thought, /fallback|low-pass|Playlist/i);
+    }
+    const empty = await request('make the drums faster', 'silence');
+    assert.equal(empty.type, 'chat');
+    assert.match(empty.message, /add a drum loop/i);
+});
+
 test('POST /api/agent returns an optional Arrange patch and rhythm report without breaking the legacy shape', { timeout: 30_000 }, async () => {
     const { POST } = await import('./src/app/api/agent/route');
     const state = session(132, {

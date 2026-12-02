@@ -15,6 +15,7 @@ import {
 import { buildMusicContext, isPureChatGreeting, routeMusicIntent } from './src/lib/music/musicIntent';
 import { STRUDEL_TRAINING_CORPUS, formatTrainingExamplesForPrompt, getRelevantTrainingExamples } from './src/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from './src/lib/music/strudelValidation';
+import { homeEditTargets, suggestedHomeEdit } from './src/lib/studio/homeSoundEdits';
 import { buildStrudelCode, buildArrangementCode, formatStrudelDisplayCode } from './src/lib/strudel/engine';
 import { createDefaultArrangement } from './src/lib/arrangement/sessionSync';
 import { proposeLastBassBar } from './src/lib/studio/chatDraft';
@@ -225,6 +226,42 @@ assert.equal(fasterTurn.response.bpm, doubleTapTurn.response.bpm + 10, 'faster s
 assert.equal(fasterTurn.response.tracks.drums, doubleTapTurn.response.tracks.drums, 'faster should preserve drum code');
 assert.equal(fasterTurn.response.tracks.bass, 'silence', 'faster should preserve drum-only bass silence');
 assert.equal(fasterTurn.response.tracks.melody, 'silence', 'faster should preserve drum-only melody silence');
+
+const homeDrumPattern = 's("aether_rock_kick ~ aether_rock_snare [~ aether_rock_kick], aether_rock_hat*8").gain(0.65)';
+const homeBassPattern = 'note("c2 ~ eb2 g1").s("sawtooth").lpf(680).gain(0.68)';
+const homeMix = {
+    code: '', appliedCode: '', activeTakeId: null, bpm: 90, musicalKey: 'C minor', bars: 16,
+    tracks: { drums: homeDrumPattern, bass: homeBassPattern, melody: 'silence', voice: 'silence', fx: 'silence' },
+};
+const drumRatePrompt = 'make the drums faster';
+assert.deepEqual(homeEditTargets(drumRatePrompt, 'bass'), ['drums']);
+assert.equal(suggestedHomeEdit(drumRatePrompt, homeMix)?.pattern, `stack(${homeDrumPattern}).fast(2)`);
+assert.equal(suggestedHomeEdit('slow down the drums', homeMix)?.pattern, `stack(${homeDrumPattern}).slow(2)`);
+assert.equal(suggestedHomeEdit(drumRatePrompt, { ...homeMix, tracks: { ...homeMix.tracks, drums: 'silence' } }), null);
+assert.equal(suggestedHomeEdit('make it faster', homeMix), null, 'whole-mix speed stays a BPM edit');
+const drumOnlyPatch = { drums: homeDrumPattern, bass: null, melody: null, voice: null, fx: null };
+assert.equal(validateGeneratedTracks(drumOnlyPatch, drumRatePrompt).valid, true, 'a four-step beat with parallel hi-hats is valid');
+for (const drums of ['s("bd ~ sd ~ bd, hh*8")', 's("hh*8, bd ~ sd ~ bd")']) {
+    assert.ok(validateGeneratedTracks({ ...drumOnlyPatch, drums }, drumRatePrompt).issues.some(issue => /non-standard step count of 5/i.test(issue.reason)));
+}
+assert.equal(validateGeneratedTracks({ ...drumOnlyPatch, drums: 's("bd(3,8) ~ sd [~ bd], hh*8")' }, drumRatePrompt).valid, true);
+
+const drumEditContext = buildMusicContext({ currentState: {
+    bpm: 90, isPlaying: true, tracks: {
+        drums: { id: 'drums', name: 'Drums', pattern: homeDrumPattern, volume: 1, muted: false, solo: false },
+        bass: { id: 'bass', name: 'Bass', pattern: homeBassPattern, volume: 0.6, muted: false, solo: false },
+        melody: { id: 'melody', name: 'Melody', pattern: 'silence', volume: 1, muted: false, solo: false },
+        voice: { id: 'voice', name: 'Voice', pattern: 'silence', volume: 1, muted: false, solo: false },
+        fx: { id: 'fx', name: 'FX', pattern: 'silence', volume: 1, muted: false, solo: false },
+    },
+} });
+const drumRatePipeline = buildLocalMusicAgentPipeline({ prompt: drumRatePrompt, context: drumEditContext,
+    workstationContext: { musicalKey: 'C minor', bars: 16, knobs: { filter: 0.9 } },
+});
+assert.equal(drumRatePipeline.validation.valid, true);
+assert.equal(drumRatePipeline.bpm, 90);
+assert.deepEqual(drumRatePipeline.tracks, { ...drumOnlyPatch, drums: `stack(${homeDrumPattern}).fast(2)` });
+assert.doesNotMatch(drumRatePipeline.thought, /fallback|low-pass|Playlist/i);
 
 const repairedDrumsTurn = applyIntentTurn('thats horrible', fasterTurn.response);
 assert.equal(repairedDrumsTurn.intent.kind, 'repair_current_context');

@@ -365,6 +365,28 @@ function validateIntentRequirements(tracks: TrackMap, prompt: string, intent: Mu
 
 const STANDARD_STEP_COUNTS = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32]);
 
+/** Commas stack simultaneous sequences. Commas inside groups and Euclidean rhythms belong to their enclosing layer. */
+export function getMiniNotationLayers(pattern: string): string[] {
+    const layers: string[] = [];
+    let start = 0;
+    let depth = 0;
+
+    for (let index = 0; index < pattern.length; index++) {
+        const char = pattern[index];
+        if ('[<({'.includes(char)) {
+            depth++;
+        } else if (']>)}'.includes(char)) {
+            depth = Math.max(0, depth - 1);
+        } else if (char === ',' && depth === 0) {
+            layers.push(pattern.slice(start, index));
+            start = index + 1;
+        }
+    }
+
+    layers.push(pattern.slice(start));
+    return layers;
+}
+
 function getPatternStepCount(pattern: string): number {
     let collapsed = pattern;
     let prev = '';
@@ -444,8 +466,9 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
 
             const patterns = extractMiniNotationPatterns(code);
             for (const pattern of patterns) {
-                const steps = getPatternStepCount(pattern);
-                if (steps > 0 && !STANDARD_STEP_COUNTS.has(steps)) {
+                const steps = getMiniNotationLayers(pattern).map(getPatternStepCount)
+                    .find((count) => count > 0 && !STANDARD_STEP_COUNTS.has(count));
+                if (steps !== undefined) {
                     issues.push({
                         trackId,
                         reason: `${trackId} pattern has non-standard step count of ${steps} (pattern: "${pattern}"). Standard loop patterns must have 1, 2, 3, 4, 6, 8, 12, 16, 24, or 32 steps per cycle.`,

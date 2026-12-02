@@ -9,6 +9,7 @@ import {
     isHumanizePrompt,
     isRepairPrompt,
 } from './genreTemplates';
+import { parseDrumRateEdit, type DrumRateEdit } from './stemRate';
 
 export type MusicIntentKind =
     | 'create_full_style'
@@ -27,6 +28,7 @@ export type MusicIntent = {
     referenceStyle: string | null;
     currentBpm: number;
     nextBpm: number | null;
+    drumRateEdit?: DrumRateEdit;
     isDrumOnly: boolean;
     reason: string;
 };
@@ -312,6 +314,21 @@ function isStemRefinementPrompt(prompt: string) {
 export function routeMusicIntent(prompt: string, context: MusicContext): MusicIntent {
     const normalized = normalizePrompt(prompt);
     const activeOrAllTracks = context.activeTracks.length > 0 ? context.activeTracks : TRACK_IDS;
+    const drumRateEdit = parseDrumRateEdit(normalized);
+
+    if (drumRateEdit) {
+        return buildIntent({
+            kind: 'modify_current_track',
+            targetTracks: ['drums'],
+            preserveTracks: NON_DRUM_TRACKS,
+            clearTracks: [],
+            templateId: null,
+            referenceStyle: null,
+            nextBpm: context.currentBpm,
+            drumRateEdit,
+            reason: 'Change the drum pattern rate at the current session tempo.',
+        }, context);
+    }
 
     if (isTempoPrompt(normalized)) {
         return buildIntent({

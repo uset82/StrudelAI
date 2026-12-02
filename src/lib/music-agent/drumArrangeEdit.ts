@@ -194,7 +194,7 @@ export function applyArrangeChatResponse(input: {
     arrangement?: ArrangementContext | null;
     frequency?: FrequencySnapshot | null;
 }): ArrangeAwareResponse {
-    if (input.response.type !== 'update_tracks') return input.response;
+    if (input.response.type !== 'update_tracks' || input.intent.drumRateEdit) return input.response;
     const arrangement = input.arrangement ? normalizeArrangementContext(input.arrangement) : null;
     const isDrumEdit = input.intent.kind === 'modify_current_track'
         && input.intent.targetTracks.length === 1

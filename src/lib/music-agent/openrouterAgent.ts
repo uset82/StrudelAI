@@ -533,6 +533,22 @@ export async function runMusicAgentPipeline(params: {
     const local = buildLocalMusicAgentPipeline({ ...params, context, intent });
     const localResponse = toAgentUpdateResponse(local);
 
+    if (intent.drumRateEdit) {
+        const drums = local.tracks.drums;
+        const checked = drums && local.validation.valid
+            ? await validateStrudelCode(drums, { userPrompt: params.prompt, enableAudioValidation: false }).catch(() => null)
+            : null;
+        const response: AgentUpdateResponse = checked?.approved ? localResponse : {
+            type: 'chat',
+            message: context.activeTracks.includes('drums')
+                ? 'Check the drum code before changing its speed.'
+                : 'Add a drum loop before changing its speed.',
+            bpm: context.currentBpm,
+            tracks: { ...localResponse.tracks, drums: null },
+        };
+        return params.includeDebug ? withDebugMetadata(response, local, local.source) : response;
+    }
+
     let finalResponse: AgentUpdateResponse;
     let finalSource: MusicAgentResponseSource = local.source;
     let usedBuiltInFallback = false;

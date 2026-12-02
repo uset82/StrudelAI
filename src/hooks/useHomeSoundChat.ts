@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
+import { parseDrumRateEdit } from '@/lib/music/stemRate';
 import { cleanHomePattern, homeAgentContext, homeEditTargets, homeScoreMatches, homeSoundSuggestions, makeHomeStemEdit, suggestedHomeEdit, type HomeStemEdit } from '@/lib/studio/homeSoundEdits';
 import { checkWorkstationCodeSandbox } from '@/lib/audio/workstationMasterBus';
 import { updateAudioLayer, setTempoBpm } from '@/lib/strudel/engine';
@@ -78,6 +79,10 @@ export function useHomeSoundChat({ request, log, unlock }: HomeSoundChatOptions)
         if (local) {
             log(prompt, `Preview the ${CHANNEL_NAMES[local.stem]} change below.`);
             setProposal({ prompt, base, edits: [local] });
+            return true;
+        }
+        if (parseDrumRateEdit(prompt)) {
+            log(prompt, 'Start a drum loop with the Drums pad, then ask to change its speed.');
             return true;
         }
         if (targets.includes('voice') && /\b(?:my (?:voice|recording)|vocal (?:take|recording))\b/i.test(prompt) && !cleanHomePattern(base.tracks.voice)) {

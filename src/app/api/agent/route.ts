@@ -851,6 +851,7 @@ export async function POST(req: Request) {
             }
             : null;
         const withArrange = <T extends { type: string }>(response: T) => {
+            if (intent.drumRateEdit) return response;
             const arranged = applyArrangeChatResponse({
                 response: response as unknown as Parameters<typeof applyArrangeChatResponse>[0]['response'],
                 prompt, intent, context, arrangement, frequency,
@@ -946,7 +947,7 @@ export async function POST(req: Request) {
 
         if (request === 'voice') return jsonWithCors({ type: 'voice_command', ...buildVoiceRequest(prompt) });
 
-        if (generationMode === 'preview' || process.env.MUSIC_AGENT_PIPELINE !== 'legacy') {
+        if (intent.drumRateEdit || generationMode === 'preview' || process.env.MUSIC_AGENT_PIPELINE !== 'legacy') {
             const musicAgentResponse = await runMusicAgentPipeline({
                 prompt,
                 currentCode,
