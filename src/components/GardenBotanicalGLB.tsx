@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo } from 'react';
+import { Component, Suspense, useEffect, useMemo, type ReactNode } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
@@ -11,6 +11,17 @@ type BranchProps = {
     hoverBranch?: number | null;
     onReady: () => void;
 };
+
+class CanvasErrorBoundary extends Component<{
+    children: ReactNode;
+    fallback: ReactNode;
+    onFailure: () => void;
+}, { failed: boolean }> {
+    state = { failed: false };
+    static getDerivedStateFromError() { return { failed: true }; }
+    componentDidCatch() { this.props.onFailure(); }
+    render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 
 const pitchOrder = ['C', 'CSharp', 'D', 'DSharp', 'E', 'F', 'FSharp', 'G', 'GSharp', 'A', 'ASharp', 'B'];
 
@@ -73,14 +84,14 @@ function BotanicalBranches({ radii, selectedBranch, hoverBranch, onReady }: Bran
 
 function readyFallback() { return null; }
 
-export function GardenBotanicalGLB({ radii, selectedBranch, hoverBranch, onReady }: BranchProps) {
-    return <Canvas
+export function GardenBotanicalGLB({ radii, selectedBranch, hoverBranch, onReady, onFailure }: BranchProps & { onFailure: () => void }) {
+    return <CanvasErrorBoundary fallback={<span data-garden-webgl-fallback=""/>} onFailure={onFailure}>
+    <Canvas
         data-garden-botanical-renderer=""
         dpr={[1, 1.5]}
         frameloop="demand"
         gl={{ alpha: true, antialias: true, powerPreference: 'low-power' }}
         camera={{ position: [0, 0, 8], fov: 34, near: 0.1, far: 32 }}
-        fallback={<span data-garden-webgl-fallback=""/>}
         onCreated={({ gl }) => {
             gl.setClearColor(0x000000, 0);
             gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -95,7 +106,8 @@ export function GardenBotanicalGLB({ radii, selectedBranch, hoverBranch, onReady
         <Suspense fallback={readyFallback()}>
             <BotanicalBranches radii={radii} selectedBranch={selectedBranch} hoverBranch={hoverBranch} onReady={onReady}/>
         </Suspense>
-    </Canvas>;
+    </Canvas>
+    </CanvasErrorBoundary>;
 }
 
 useGLTF.preload('/models/garden/garden-plant.glb');
