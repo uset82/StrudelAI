@@ -82,16 +82,15 @@ export function layoutLeaves(seedKey: string, options: LeafLayoutOptions = {}): 
                 if (rng() > density * keep) return;
                 const at = Math.min(visible, slot);
                 const p = skeletonToWorld(pointOnTwig(twig, at));
-                // The lower hemisphere shows hanging roots through the glass. Sparse small
-                // basal leaves keep a played low branch visible without covering the root fan.
-                if (p.y < -9 && rng() > (twig.order === 0 ? 0.42 : 0.10)) return;
+                // Keep lower-hemisphere branches visibly leafy when grown while still letting the root fan show through.
+                if (p.y < -9 && rng() > (twig.order === 0 ? 0.78 : 0.48)) return;
                 const side = (slotIndex + twigIndex) % 2 === 0 ? 1 : -1;
                 const spread = (0.55 + rng() * 0.45 + asymmetry * (rng() - 0.5) * 0.8) * side;
                 const tip = slot >= 0.99;
                 // Leaves droop towards the floor (−y) as release grows; less on the upper side.
                 const outward = tangentAngle(twig, at) + (tip ? (rng() - 0.5) * 0.4 : spread);
                 const drooped = outward + droop * 0.3 * Math.sin(-Math.PI / 2 - outward);
-                const scale = (twig.order === 0 ? 8.2 : twig.order === 1 ? 6.6 : 3.6) * (p.y < -9 ? 0.57 : 1);
+                const scale = (twig.order === 0 ? 8.2 : twig.order === 1 ? 6.6 : 3.6) * (p.y < -9 ? 0.80 : 1);
                 leaves.push({
                     branch,
                     x: p.x, y: p.y, z: p.z + 0.4,

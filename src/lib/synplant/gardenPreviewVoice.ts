@@ -279,7 +279,7 @@ export function scheduleGardenPhraseVoice(ctx: AudioContext, output: AudioNode, 
         }
     }
     const peak = bounds(number('gain', 0.8), 0, 4) * bounds(number('velocity', 1), 0, 2)
-        * bounds(number('postgain', 1), 0, 4) * bounds(trim, 0.25, 6) * (sample || drumVoice ? 0.8 : 0.3);
+        * bounds(number('postgain', 1), 0, 4) * bounds(trim, 0.25, 6) * (sample || drumVoice ? 0.88 : 0.55);
 
     const lowpass = ctx.createBiquadFilter();
     lowpass.type = 'lowpass';

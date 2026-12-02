@@ -40,6 +40,13 @@ export function readGardenSession(projectId?: string): GardenSession | null {
         const { snapshot } = parsed.data;
         if (snapshot.slotSeeds.Original.trackId !== snapshot.target.trackId ||
             (snapshot.selectedSlot !== 'Original' && !snapshot.candidates)) return null;
+        // Rescue sessions stuck below -20 dB from the legacy -60..+6 dB linear slider curve.
+        for (const slot of ['Original', 'A', 'B', 'C'] as const) {
+            const vol = snapshot.slotSeeds[slot].controls?.volumeDb;
+            if (typeof vol === 'number' && vol < -20 && vol !== -60) {
+                snapshot.slotSeeds[slot].controls = { ...snapshot.slotSeeds[slot].controls, volumeDb: 0 };
+            }
+        }
         return parsed.data;
     } catch { return null; }
 }

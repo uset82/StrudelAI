@@ -3,10 +3,11 @@
 
 import { memo, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Color, DoubleSide, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Vector3, type Texture } from 'three';
+import { Color, DoubleSide, InstancedBufferAttribute, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3, type Texture } from 'three';
 import { layoutLeaves } from '@/lib/synplant/botanical/leafLayout';
 import { buildLeafGeometry, buildPlantRoots, buildPlantWoodFull, buildTendrilsFull, layoutMoss, leafInstanceData } from '@/lib/synplant/botanical/plantMeshes';
 import type { BotanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
+import { subscribeLiveGrowth } from '@/lib/synplant/liveGrowthBus';
 import type { GardenSpecimen } from './useGardenSpecimen';
 import { buildMossTuft } from '@/lib/synplant/botanical/plantMeshes';
 import { applyLeafReveal, applyWoodReveal, createGrowthUniforms } from '../materials/growthReveal';
@@ -45,6 +46,13 @@ export const BotanicalPlant = memo(function BotanicalPlant({ seedKey, radii, lea
         invalidate();
     }, [radiiKey, uniforms, invalidate]);
 
+    useLayoutEffect(() => subscribeLiveGrowth(liveRadii => {
+        for (let i = 0; i < 12; i++) {
+            uniforms.uGrowth.value[i] = Math.max(0, Math.min(1, liveRadii[i] ?? 0));
+        }
+        invalidate();
+    }), [uniforms, invalidate]);
+
     const wood = useMemo(() => buildPlantWoodFull(seedKey), [seedKey]);
     const tendrils = useMemo(() => buildTendrilsFull(seedKey, traits.tendrilCurl), [seedKey, traits.tendrilCurl]);
     const roots = useMemo(() => buildPlantRoots(seedKey, traits.rootDepth), [seedKey, traits.rootDepth]);
@@ -56,12 +64,11 @@ export const BotanicalPlant = memo(function BotanicalPlant({ seedKey, radii, lea
     const rootMaterial = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }), []);
 
     const leafMaterial = useMemo(() => {
-        const material = new MeshPhysicalMaterial({
+        const material = new MeshStandardMaterial({
             map: specimen?.bladeColor ?? leafTexture, normalMap: specimen?.bladeNormal,
-            side: DoubleSide, roughness: 0.34, clearcoat: 0.22, clearcoatRoughness: 0.29, metalness: 0,
-            sheen: 0.28, sheenColor: new Color('#abc263'), sheenRoughness: 0.48,
+            side: DoubleSide, roughness: 0.31, metalness: 0.02, envMapIntensity: 1.3,
             // Self-illumination stands in for leaf translucency against the glowing chamber (grow-subsoil: no plastic leaves).
-            emissive: new Color('#1d2806'), emissiveIntensity: 0.36,
+            emissive: new Color('#1f2b07'), emissiveIntensity: 0.38,
         });
         applyLeafReveal(material, uniforms);
         return material;

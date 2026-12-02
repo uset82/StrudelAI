@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Sprout } from 'lucide-react';
+import { subscribeLiveGrowth } from '@/lib/synplant/liveGrowthBus';
 import { GARDEN_SEED_SIZE, getGardenPlantSkeleton, hitGardenPlantBranch, nearestGardenTwig } from '@/lib/synplant/plantGeometry';
 import { GardenPlantScene } from './GardenPlantScene';
 import {
     GARDEN_BRANCH_LABELS, GARDEN_CENTER, GARDEN_PLANT_LIMIT, GARDEN_RING_HIT_INNER_RATIO,
-    GARDEN_RING_HIT_RATIO, GARDEN_TRAVEL_RATIO, GARDEN_VIEW, branchAngle, branchFromPoint, clamp01, growthPercent,
+    GARDEN_RING_HIT_RATIO, GARDEN_VIEW, branchAngle, branchFromPoint, clamp01, growthPercent,
     sectorLabelPosition, sectorPath, type GardenGesture, type GardenPointerType,
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
@@ -56,6 +57,8 @@ function pointInBulb(svg: SVGSVGElement, event: { clientX: number; clientY: numb
 
 const WHEEL_MIN = 36;
 const WHEEL_TRAVEL = 23;
+/** Snappy live drag span in 200-unit view space (~54% faster branch response per pixel of hand travel). */
+const LIVE_DRAG_TRAVEL = 26;
 function wheelPoint(radius: number, degrees: number) {
     const radians = degrees * Math.PI / 180;
     return { x: 100 + radius * Math.cos(radians), y: 100 + radius * Math.sin(radians) };
@@ -96,6 +99,7 @@ export function GardenRadialControl({
     const [dragging, setDragging] = useState(false);
     const drag = useRef<(() => void) | null>(null);
     const wheelDrag = useRef<(() => void) | null>(null);
+    const bulbRef = useRef<HTMLDivElement>(null);
     const ringRef = useRef<SVGSVGElement>(null);
     const wheelInput = useRef<HTMLInputElement>(null);
     const currentArc = useRef<SVGPathElement>(null);
@@ -146,12 +150,17 @@ export function GardenRadialControl({
         const { x, y, scale } = pointInBulb(svg, event);
         const distance = Math.hypot(x, y);
         if (distance <= GARDEN_SEED_SIZE || distance >= GARDEN_PLANT_LIMIT + 3) return null;
-        const direct = hitGardenPlantBranch(skeleton, lengths, x, y, (event.pointerType === 'touch' ? 12 : 8) * scale);
+        const sector = branchFromPoint(x, y, count);
+        // Prefer the clicked sector's own branch when un-grown or within reach so stray side-shoots
+        // from an adjacent pitch sector do not hijack clicks aimed at this sector.
+        if ((lengths[sector] ?? 0) < 0.25) return sector;
+        const sectorOnly = lengths.map((len, idx) => (idx === sector ? len : 0));
+        if (hitGardenPlantBranch(skeleton, sectorOnly, x, y, (event.pointerType === 'touch' ? 16 : 13) * scale) === sector) {
+            return sector;
+        }
+        const direct = hitGardenPlantBranch(skeleton, lengths, x, y, (event.pointerType === 'touch' ? 10 : 6) * scale);
         if (direct !== null) return direct;
-        const nearby = nearestGardenTwig(skeleton, lengths, x, y, 14 * scale);
-        if (nearby !== null) return nearby.branch;
-        // Clicking open glass or a leaf/short sprout grows the sector directly under the pointer.
-        return branchFromPoint(x, y, count);
+        return sector;
     };
     const senseBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || wheelSounding.current || event.buttons || event.pointerType === 'touch' || !event.isPrimary) return;
@@ -193,7 +202,9 @@ export function GardenRadialControl({
         const owner = event.pointerId;
         const pointer: GardenPointerType = event.pointerType === 'touch' || event.pointerType === 'pen' ? event.pointerType : 'mouse';
         const start = { x: event.clientX, y: event.clientY };
-        const scale = GARDEN_VIEW / svg.getBoundingClientRect().width;
+        const startBulb = pointInBulb(svg, event);
+        const startDist = Math.hypot(startBulb.x, startBulb.y);
+        const scale = startBulb.scale;
         const angle = branchAngle(index, count);
         const startGrowth = lengths[index];
         let moved = false;
@@ -217,8 +228,11 @@ export function GardenRadialControl({
             const dy = e.clientY - start.y;
             if (!moved && Math.hypot(dx, dy) < (pointer === 'touch' ? 6 : 2)) return;
             moved = true;
-            const projected = (dx * Math.cos(angle) + dy * Math.sin(angle)) * scale;
-            const next = Math.round(clamp01(startGrowth + projected / (GARDEN_TRAVEL_RATIO * GARDEN_VIEW)) * 1000) / 1000;
+            const axial = (dx * Math.cos(angle) + dy * Math.sin(angle)) * scale;
+            const radialDelta = Math.hypot(startBulb.x + dx * scale, startBulb.y + dy * scale) - startDist;
+            // Preserve exact axial projection while boosting drags along curved off-axis branches.
+            const travel = radialDelta * axial > 0 && Math.abs(radialDelta) > Math.abs(axial) ? radialDelta : axial;
+            const next = Math.round(clamp01(startGrowth + travel / LIVE_DRAG_TRAVEL) * 1000) / 1000;
             if (next === current) return;
             current = next;
             emit('move', e.shiftKey);
@@ -339,8 +353,15 @@ export function GardenRadialControl({
     const arcEnd = wheelPoint(wheelRadius, 74);
     const handle = wheelPoint(wheelRadius, 55);
     const arc = `M${arcStart.x} ${arcStart.y} A${wheelRadius} ${wheelRadius} 0 0 1 ${arcEnd.x} ${arcEnd.y}`;
+    useLayoutEffect(() => subscribeLiveGrowth((liveRadii, activeBranch) => {
+        const el = bulbRef.current;
+        if (!el) return;
+        el.setAttribute('data-radii', JSON.stringify(liveRadii));
+        el.setAttribute('data-growth', growthPercent(liveRadii[activeBranch] ?? 0));
+    }), []);
+
     return <>
-        <div id={id} className={`garden-map ${styles.bulb} ${className ?? ''}`} role="group"
+        <div ref={bulbRef} id={id} className={`garden-map ${styles.bulb} ${className ?? ''}`} role="group"
             aria-label={`Grow: seed and ${count} pitch branches`} aria-disabled={disabled || undefined}
             data-growth={growthPercent(lengths[branch])} data-listening={listening || undefined}
             data-selected-branch={branch} data-hover-branch={hoverBranch ?? undefined}

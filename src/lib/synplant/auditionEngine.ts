@@ -243,13 +243,13 @@ export class GardenAuditionEngine {
             }
             const ctx = new Ctor();
             const masterGain = ctx.createGain();
-            masterGain.gain.value = 0.72;
+            masterGain.gain.value = 1.25;
             const compressor = ctx.createDynamicsCompressor();
-            compressor.threshold.value = -10;
-            compressor.knee.value = 12;
-            compressor.ratio.value = 6;
-            compressor.attack.value = 0.003;
-            compressor.release.value = 0.08;
+            compressor.threshold.value = -3;
+            compressor.knee.value = 6;
+            compressor.ratio.value = 8;
+            compressor.attack.value = 0.002;
+            compressor.release.value = 0.06;
             masterGain.connect(compressor);
             compressor.connect(ctx.destination);
             this.ctx = ctx;
@@ -736,7 +736,7 @@ export class GardenAuditionEngine {
         formant.Q.value = 3.0;
         formant.gain.value = genome.trackId === 'voice' || genome.trackId === 'fx' ? 8 : 2.5;
 
-        const peakGain = clamp(options.targetGain ?? computeMatchedAuditionGain(genome), 0.15, 0.65);
+        const peakGain = clamp(options.targetGain ?? computeMatchedAuditionGain(genome), 0.22, 0.88);
         const attackSec = plucked ? clamp(timbre.attack, 0.002, 0.012) : clamp(timbre.attack, 0.008, 0.08);
         const releaseSec = this.patchRelease ?? 0.05;
         const holdEnd = Math.max(now + attackSec + 0.04, now + durationSec - 0.05);
@@ -960,7 +960,7 @@ export class GardenAuditionEngine {
         formant.Q.value = 3.0;
         formant.gain.value = genome.trackId === 'voice' || genome.trackId === 'fx' ? 7.5 : 2.5 + genome.spice * 3;
 
-        const matchedPeak = clamp(computeMatchedAuditionGain(genome) * clamp(velocity, 0.25, 1.15), 0.08, 0.70);
+        const matchedPeak = clamp(computeMatchedAuditionGain(genome) * clamp(velocity, 0.25, 1.15), 0.14, 0.88);
         const att = clamp(timbre.attack, 0.003, Math.min(0.06, dur * 0.35));
         const rel = Math.min(0.035, dur * 0.25);
         const end = startTime + dur + (this.patchRelease ?? 0);

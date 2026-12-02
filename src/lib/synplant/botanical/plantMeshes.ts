@@ -283,7 +283,7 @@ export interface MossClump { x: number; y: number; z: number; scale: number; ton
 export function layoutMoss(seedKey: string, amount = 1): MossClump[] {
     const random = seededRandom(`${seedKey}/moss`);
     const clumps: MossClump[] = [];
-    const count = Math.round(580 * amount);
+    const count = Math.round(360 * amount);
     for (let i = 0; i < count; i++) {
         // A mossy mound hugging the lower wall: dense at the bottom, thinning up the sides.
         const spread = Math.pow(random(), 1.4);

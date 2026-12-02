@@ -26,7 +26,7 @@ const controls: ControlDefinition[] = [
     { key: 'atonality', label: 'Atonality', position: 'upperLeft', min: 0, max: 1, step: .01, neutral: 0, display: percent },
     { key: 'effect', label: 'Effect', position: 'upperRight', min: 0, max: 1, step: .01, neutral: 0, display: percent },
     { key: 'releaseSeconds', label: 'Release', position: 'lowerLeft', min: .02, max: 4, step: .01, neutral: .05, display: value => value < 1 ? Math.round(value * 1000) + ' ms' : value.toFixed(2) + ' s' },
-    { key: 'volumeDb', label: 'Volume', position: 'lowerRight', min: -60, max: 6, step: .5, neutral: 0, display: value => value === -60 ? 'Mute' : signed(value) + ' dB' },
+    { key: 'volumeDb', label: 'Volume', position: 'lowerRight', min: -24, max: 6, step: .5, neutral: 0, display: value => value === -60 ? 'Mute' : signed(value) + ' dB' },
 ];
 
 const startAngle = -125;

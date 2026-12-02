@@ -42,6 +42,7 @@ import { GardenRadialControl } from './GardenRadialControl';
 import { GardenToneControls } from './GardenToneControls';
 import { GardenInstrumentStage, type GardenInstrumentVisual } from './garden3d/GardenInstrumentStage';
 import { botanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
+import { publishLiveGrowth } from '@/lib/synplant/liveGrowthBus';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import { gardenWheelRestPosition } from '@/lib/synplant/gardenFilterWheel';
 import { GardenComparisonBar } from './GardenComparisonBar';
@@ -394,6 +395,8 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const activeTrackRef = useRef(activeTrack);
     const selectedSlotRef = useRef<GardenSlot>(selectedSlot);
     const stateRef = useRef(state);
+    const instrumentVisualRef = useRef<GardenInstrumentVisual>(instrumentVisual);
+    instrumentVisualRef.current = instrumentVisual;
     parentRef.current = parent;
     bulbGrowthRef.current = bulbGrowth;
     activeTrackRef.current = activeTrack;
@@ -792,7 +795,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const applyBranchRadiusState = useCallback((
         idx: number,
         radius: number,
-        options?: { deferHeavy?: boolean; baselineRadius?: number },
+        options?: { deferHeavy?: boolean; liveOnly?: boolean; baselineRadius?: number },
     ): TrackGenome => {
         const safeIdx = ((idx % 12) + 12) % 12;
         const g = Math.round(clamp(radius, 0, 1) * 1000) / 1000;
@@ -805,13 +808,12 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         const baseline = options?.baselineRadius ?? snap.slotRadii.Original[safeIdx];
         nextRadii[safeIdx] = g;
         const updatedSlotRadii = { ...snap.slotRadii, [slot]: nextRadii };
+        bulbGrowthRef.current = nextRadii;
 
-        if (options?.deferHeavy) {
-            // Hot path during pointermove: update only the live growth uniform + active branch genome
-            // and keep `liveSnapshotRef.current` stable until release so waveform synthesis,
-            // localStorage serialization, and global store publishes do not block drag frames.
+        if (options?.deferHeavy || options?.liveOnly) {
             snap.selectedBranch = safeIdx;
             snap.slotRadii = updatedSlotRadii;
+            publishLiveGrowth(nextRadii, safeIdx);
         } else {
             let nextCandidates = snap.candidates;
             if (nextCandidates && slot !== 'Original') {
@@ -834,17 +836,18 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             };
         }
 
-        setSelectedBranch(safeIdx);
-        bulbGrowthRef.current = nextRadii;
-        setBulbGrowth(nextRadii);
-        setBulbBranches(prev => {
-            if (prev.length === 12) {
-                const next = prev.slice();
-                next[safeIdx] = evolved;
-                return next;
-            }
-            return makeBulbBranches(slotSeed, nextRadii);
-        });
+        if (!options?.liveOnly) {
+            setSelectedBranch(safeIdx);
+            setBulbGrowth(nextRadii);
+            setBulbBranches(prev => {
+                if (prev.length === 12) {
+                    const next = prev.slice();
+                    next[safeIdx] = evolved;
+                    return next;
+                }
+                return makeBulbBranches(slotSeed, nextRadii);
+            });
+        }
 
         if (engineRef.current?.getStatus().phrasePlaying) {
             engineRef.current.setPatchControls(slotSeed.controls ?? EMPTY_PATCH_CONTROLS, safeIdx, g);
@@ -1024,7 +1027,10 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             nextRaw: gesture.radius, fine: isFine,
         });
         if (gesture.type === 'move') {
-            const evolved = applyBranchRadiusState(safeBranch, radius, { deferHeavy: true });
+            const evolved = applyBranchRadiusState(safeBranch, radius, {
+                deferHeavy: true,
+                liveOnly: instrumentVisualRef.current === 'r3f',
+            });
             dragRef.current = { ...active, lastRawRadius: gesture.radius, effectiveRadius: radius };
             engine.updateHold(evolved, { branch: safeBranch, radius, noteName, slot: activeGrowSlot });
         } else if (gesture.type === 'end') {

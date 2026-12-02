@@ -536,7 +536,7 @@ export function computeMatchedAuditionGain(genome: TrackGenome): number {
     const fmFactor = 1 / (1 + timbre.fmDepth * 0.20);
     const delayFactor = 1 / (1 + clamp(genome.delay, 0, 0.9) * 0.12);
 
-    return roundTo(clamp(0.44 * waveFactor * filterFactor * resonanceFactor * fmFactor * delayFactor, 0.18, 0.72), 4);
+    return roundTo(clamp(0.64 * waveFactor * filterFactor * resonanceFactor * fmFactor * delayFactor, 0.28, 0.88), 4);
 }
 
 /**
