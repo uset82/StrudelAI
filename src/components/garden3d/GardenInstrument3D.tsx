@@ -61,7 +61,10 @@ function detectWebGL(): boolean {
     if (typeof document === 'undefined') return false;
     try {
         const probe = document.createElement('canvas');
-        return Boolean(probe.getContext('webgl2') || probe.getContext('webgl'));
+        const ctx = probe.getContext('webgl2') || probe.getContext('webgl');
+        const ok = Boolean(ctx);
+        ctx?.getExtension('WEBGL_lose_context')?.loseContext();
+        return ok;
     } catch {
         return false;
     }
@@ -75,15 +78,11 @@ function SceneProbe({ onReady, onLost, specimen, quality }: {
     onLost?: () => void;
 }) {
     const gl = useThree(state => state.gl);
+    const invalidate = useThree(state => state.invalidate);
+
     useEffect(() => {
-        let frame = 0;
-        let handle = 0;
-        const tick = () => {
-            frame += 1;
-            if (frame < 3) {
-                handle = requestAnimationFrame(tick);
-                return;
-            }
+        invalidate();
+        const handle = requestAnimationFrame(() => {
             const info = gl.info;
             window.__garden3d = {
                 ready: true,
@@ -93,8 +92,11 @@ function SceneProbe({ onReady, onLost, specimen, quality }: {
                 info: { calls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures },
             };
             onReady?.();
-        };
-        handle = requestAnimationFrame(tick);
+        });
+        return () => { cancelAnimationFrame(handle); };
+    }, [gl, invalidate, onReady, specimen, quality]);
+
+    useEffect(() => {
         const canvas = gl.domElement;
         const lost = () => {
             window.__garden3d = { ready: false, renderer: 'fallback' };
@@ -102,11 +104,11 @@ function SceneProbe({ onReady, onLost, specimen, quality }: {
         };
         canvas.addEventListener('webglcontextlost', lost);
         return () => {
-            cancelAnimationFrame(handle);
             canvas.removeEventListener('webglcontextlost', lost);
             delete window.__garden3d;
         };
-    }, [gl, onReady, onLost, specimen, quality]);
+    }, [gl, onLost]);
+
     return null;
 }
 

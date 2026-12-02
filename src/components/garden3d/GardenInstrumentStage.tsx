@@ -9,7 +9,37 @@ import { toneValue01 } from '../GardenToneControls';
 import type { GardenStageMapping } from './scene/ObliqueCamera';
 import styles from './GardenInstrumentStage.module.css';
 
-const GardenInstrument3D = dynamic(() => import('./GardenInstrument3D'), { ssr: false });
+const loadGarden3D = () => import('./GardenInstrument3D');
+const GardenInstrument3D = dynamic(loadGarden3D, { ssr: false });
+
+let assetsPreloaded = false;
+function preloadGardenAssets() {
+    if (assetsPreloaded) return;
+    assetsPreloaded = true;
+    void loadGarden3D();
+    if (typeof fetch === 'function') {
+        void fetch('/models/garden/garden-specimen.glb').catch(() => {});
+        void fetch('/models/garden/garden-hardware.glb').catch(() => {});
+    }
+}
+
+let cachedWebGLSupport: boolean | null = null;
+function probeWebGLSupport(): boolean {
+    if (typeof document === 'undefined') return false;
+    if (cachedWebGLSupport !== null) return cachedWebGLSupport;
+    try {
+        const probe = document.createElement('canvas');
+        const ctx = probe.getContext('webgl2') || probe.getContext('webgl');
+        cachedWebGLSupport = Boolean(ctx);
+        ctx?.getExtension('WEBGL_lose_context')?.loseContext();
+        return cachedWebGLSupport;
+    } catch {
+        cachedWebGLSupport = false;
+        return false;
+    }
+}
+
+export type GardenInstrumentVisual = 'booting' | 'r3f' | 'svg';
 
 /** Knob art radius in world units (value arc outer edge), used to fit each 3D knob to its DOM dial. */
 const KNOB_ART_RADIUS = 16;
@@ -43,11 +73,19 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
     selectedSector: number;
     controls: GardenPatchControls;
     traits: BotanicalTraits;
-    onVisualChange: (visual: 'svg' | 'r3f') => void;
+    onVisualChange: (visual: GardenInstrumentVisual) => void;
 }) {
     const hostRef = useRef<HTMLDivElement>(null);
     const [layout, setLayout] = useState<StageLayout | null>(null);
     const [ready, setReady] = useState(false);
+    const [webglLost, setWebglLost] = useState(false);
+    const webglSupported = probeWebGLSupport() && !webglLost;
+
+    useEffect(() => {
+        if (active && webglSupported) {
+            preloadGardenAssets();
+        }
+    }, [active, webglSupported]);
 
     useLayoutEffect(() => {
         if (!active) return;
@@ -87,6 +125,8 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
             cancelAnimationFrame(frameHandle);
             frameHandle = requestAnimationFrame(measure);
         };
+        // Measure synchronously on mount so GardenInstrument3D starts mounting on frame 1
+        measure();
         schedule();
         const observer = new ResizeObserver(schedule);
         observer.observe(host);
@@ -98,14 +138,22 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
             cancelAnimationFrame(frameHandle);
             observer.disconnect();
             window.removeEventListener('resize', schedule);
+            setReady(false);
         };
     }, [active]);
 
-    const handleReady = useCallback(() => setReady(true), []);
-    const handleLost = useCallback(() => setReady(false), []);
-    const live = active && ready && layout !== null;
-    useEffect(() => { onVisualChange(live ? 'r3f' : 'svg'); }, [live, onVisualChange]);
-    useEffect(() => () => onVisualChange('svg'), [onVisualChange]);
+    const handleReady = useCallback(() => {
+        setWebglLost(false);
+        setReady(true);
+    }, []);
+    const handleLost = useCallback(() => {
+        setReady(false);
+        setWebglLost(true);
+    }, []);
+    const live = active && ready && layout !== null && webglSupported;
+    const visualMode: GardenInstrumentVisual = !webglSupported ? 'svg' : live ? 'r3f' : 'booting';
+    useLayoutEffect(() => { onVisualChange(visualMode); }, [visualMode, onVisualChange]);
+    useEffect(() => () => onVisualChange(probeWebGLSupport() ? 'booting' : 'svg'), [onVisualChange]);
 
     const knobs = layout?.knobs.map(knob => ({
         id: knob.id,
@@ -117,7 +165,7 @@ export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, 
 
     return (
         <div ref={hostRef} className={styles.stage} data-garden-3d-stage={live ? 'r3f' : 'waiting'} aria-hidden="true">
-            {active && layout && (
+            {active && layout && webglSupported && (
                 <GardenInstrument3D
                     className={styles.canvas}
                     mapping={layout.mapping}

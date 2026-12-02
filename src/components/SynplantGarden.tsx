@@ -8,7 +8,7 @@ import { useGardenStore, type GardenActionResult, type GardenSlotView, type Gard
 import { renderGenomeWaveform } from '@/lib/synplant/botanical/waveform';
 import { MiniWaveform } from './garden3d/panels/MiniWaveform';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { InstrumentType, SonicSessionState } from '@/types/sonic';
 import {
     TrackGenome,
@@ -40,7 +40,7 @@ import {
 } from '@/lib/synplant/auditionEngine';
 import { GardenRadialControl } from './GardenRadialControl';
 import { GardenToneControls } from './GardenToneControls';
-import { GardenInstrumentStage } from './garden3d/GardenInstrumentStage';
+import { GardenInstrumentStage, type GardenInstrumentVisual } from './garden3d/GardenInstrumentStage';
 import { botanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import { gardenWheelRestPosition } from '@/lib/synplant/gardenFilterWheel';
@@ -324,8 +324,8 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
     const [selectedSlot, setSelectedSlot] = useState<GardenSlot>(initial.selectedSlot);
     /** False while the Studio pane is hidden. The 3D canvas unmounts so it costs no GPU off-screen. */
     const [paneVisible, setPaneVisible] = useState(false);
-    /** 'r3f' once the 3D instrument has rendered; the 2D renderer stays as the fallback. */
-    const [instrumentVisual, setInstrumentVisual] = useState<'svg' | 'r3f'>('svg');
+    /** 'r3f' once the 3D instrument has rendered; 'booting' avoids flashing the legacy 2D scene while R3F mounts. */
+    const [instrumentVisual, setInstrumentVisual] = useState<GardenInstrumentVisual>('booting');
     const [modWheelOverride, setModWheelOverride] = useState<number | null>(saved?.wheel ?? null);
     const [comparisonView, setComparisonView] = useState<GardenComparisonView>(initial.candidates ? 'ready' : 'empty');
     const [candidatesState, setCandidatesState] = useState<GardenCandidates | null>(initial.candidates);
@@ -472,7 +472,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
 
     // Silence audition immediately if the enclosing Studio workspace pane becomes hidden. The same
     // observer tells the 3D instrument stage when to mount: the canvas only lives while Garden shows.
-    useEffect(() => {
+    useLayoutEffect(() => {
         const root = rootRef.current;
         if (!root || typeof MutationObserver === 'undefined') return;
         const pane = root.closest('.wb-pane');
@@ -482,6 +482,8 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
             setPaneVisible(!hidden);
             return hidden;
         };
+        // Check synchronously before paint so direct #studio=garden loads mount 3D immediately
+        check();
         const observer = new MutationObserver(() => {
             if (check()) stopAuditionNow(true);
         });
@@ -1747,7 +1749,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                             onSeed={() => switchPage('dna')}
                                         />
                                         <GardenToneControls value={activeSlotSeed.controls ?? {}} onChange={changePatchControl}
-                                            onPrepare={handleTonePrepare} onAudition={handleToneAudition} onTap={handleToneTap} visual={instrumentVisual}/>
+                                            onPrepare={handleTonePrepare} onAudition={handleToneAudition} onTap={handleToneTap} visual={instrumentVisual === 'r3f' ? 'r3f' : 'svg'}/>
                                     </div>
                                 </div>
 

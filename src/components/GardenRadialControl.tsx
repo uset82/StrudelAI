@@ -20,7 +20,7 @@ export interface GardenRadialControlProps {
      * instrument behind it. The plant host keeps `[data-garden-plant-scene][data-renderer="webgl"]`,
      * and hover/press/drag state is published to useGardenStore.visual.
      */
-    visual?: 'svg' | 'r3f';
+    visual?: 'svg' | 'r3f' | 'booting';
     branch?: number;
     radius?: number;
     radii?: readonly number[];
@@ -339,9 +339,11 @@ export function GardenRadialControl({
             data-selected-branch={branch} data-hover-branch={hoverBranch ?? undefined}
             data-plant-seed={plantSeed} data-radii={JSON.stringify(lengths)} data-dragging={dragging || undefined}
             data-visual={visual}>
-            {threeD
+            {visual === 'r3f'
                 ? <div className={styles.sceneHost} data-garden-plant-scene="" data-renderer="webgl" data-engine="r3f" aria-hidden="true"/>
-                : <GardenPlantScene key={plantSeed} seedKey={plantSeed} radii={lengths} selectedBranch={branch} hoverBranch={hoverBranch} sounding={!!listening}/>}
+                : visual === 'booting'
+                    ? <div className={styles.sceneHost} data-garden-plant-booting="" aria-hidden="true"/>
+                    : <GardenPlantScene key={plantSeed} seedKey={plantSeed} radii={lengths} selectedBranch={branch} hoverBranch={hoverBranch} sounding={!!listening}/>}
             <svg viewBox="0 0 200 200" className={styles.surface} aria-hidden="true">
                 <path ref={currentArc} data-proximity-arc="" className={styles.proximityArc}/>
                 <circle data-grow-surface="" className={styles.dragSurface} cx="100" cy="100" r={GARDEN_PLANT_LIMIT + 4}
@@ -360,10 +362,12 @@ export function GardenRadialControl({
                 onPointerDown={() => { if (!drag.current) silenceProximity(); }}>
                 <defs>
                     <linearGradient id={scaleId} x2="0.7" y2="1">
-                        <stop stopColor="#66736f"/><stop offset=".42" stopColor="#424c4a"/><stop offset="1" stopColor="#303b3c"/>
+                        {visual === 'booting'
+                            ? <><stop stopColor="#263529"/><stop offset=".48" stopColor="#172219"/><stop offset="1" stopColor="#0f1711"/></>
+                            : <><stop stopColor="#66736f"/><stop offset=".42" stopColor="#424c4a"/><stop offset="1" stopColor="#303b3c"/></>}
                     </linearGradient>
                 </defs>
-                <circle cx="100" cy="100" r="98" className={styles.rim}/>
+                <circle cx="100" cy="100" r="98" className={styles.rim} style={visual === 'booting' ? { stroke: '#c89b52', strokeWidth: 2.2, fill: '#0c130f' } : undefined}/>
                 {sectors.map((sector, i) => {
                     const x = sector.label.left * 2;
                     const y = sector.label.top * 2;
