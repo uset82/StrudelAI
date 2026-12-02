@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { AudioWaveform, Code2, ExternalLink, Layers, LayoutGrid, Settings2 } from 'lucide-react';
+import { ExternalLink, Settings2 } from 'lucide-react';
 import { GrooveMark } from './StudioChatDock';
 import styles from './HomeWorkstationChrome.module.css';
 
@@ -21,15 +21,8 @@ export interface HomeWorkstationChromeProps {
     className?: string;
 }
 
-const CARDS = [
-    { title: 'Prompt → Beat', detail: 'Transform natural language into musical patterns.', view: 'code' as const, icon: AudioWaveform },
-    { title: 'Live Strudel Code', detail: 'Generate, edit, and perform music through live coding.', view: 'code' as const, icon: Code2 },
-    { title: '16-Bar Arrange DAW', detail: 'Arrange musical sections, instruments, and patterns.', view: 'arrange' as const, icon: LayoutGrid },
-    { title: '3D Sound Garden', detail: 'Explore and interact with music in a spatial 3D environment.', view: 'garden' as const, icon: Layers },
-];
-
 /**
- * Home's full composition: nav, hero, deck slot, composer, footer.
+ * Home's full composition: nav, hero, deck slot, and composer.
  *
  * Pure layout and wiring. The deck canvas, the OLED and the composer are
  * slots, so the three of them can change owner without this file moving. The
@@ -67,31 +60,9 @@ export function HomeWorkstationChrome({
 
         <div className={styles.deck}>{deck}{oled}</div>
 
-        {children}
-        {composer}
-
-        <ul className={styles.footer}>
-            {CARDS.map(card => {
-                const Icon = card.icon;
-                return <li key={card.title}>
-                    <button type="button" className={styles.card} onClick={() => onOpenView(card.view)}>
-                        <span className={styles.cardIcon} aria-hidden="true"><Icon /></span>
-                        <span className={styles.cardBody}>
-                            <strong>{card.title} <span aria-hidden="true">→</span></strong>
-                            <small>{card.detail}</small>
-                        </span>
-                    </button>
-                </li>;
-            })}
-            <li>
-                <div className={`${styles.card} ${styles.what}`}>
-                    <span className={styles.cardBody}>
-                        <strong>What Is Strudel?</strong>
-                        <p className={styles.whatCopy}>Strudel brings TidalCycles-style live-coded musical patterns to the browser.</p>
-                        <small><code>s(&quot;bd sd hh*8&quot;)</code> <code>note(&quot;c2 eb2 g2&quot;)</code></small>
-                    </span>
-                </div>
-            </li>
-        </ul>
+        <div className={styles.requestArea}>
+            {children}
+            {composer}
+        </div>
     </div>;
 }

@@ -15,6 +15,8 @@ const OWNED = [
     'src/components/HomeWorkstationChrome.module.css',
     'src/components/HomeRequestPanel.tsx',
     'src/components/HomeRequestPanel.module.css',
+    'src/components/HomeDeckTransport.tsx',
+    'src/components/HomeDeckTransport.module.css',
     'src/components/StudioChatDock.tsx',
     'src/components/StudioChatDock.module.css',
 ];
@@ -48,34 +50,36 @@ test('ZC3D-3 · every starter pill points at real showcase data', () => {
     }
 });
 
-test('ZC3D-4 · the hero keeps the mandated composition and every suite action', () => {
+test('ZC3D-4 · Home gives the composer room while retaining its header and request actions', () => {
     const chrome = read('src/components/HomeWorkstationChrome.tsx');
     assert.match(chrome, /Turn a sentence into live <em>Strudel<\/em> music\./);
     assert.match(chrome, /Describe your musical idea\. Watch AI transform it into live code, expressive sounds, and interactive music\./);
     assert.match(chrome, /LIVE ALGORITHMIC MUSIC STUDIO/);
     assert.match(chrome, /aria-current="page"/);
     for (const card of ['Prompt → Beat', 'Live Strudel Code', '16-Bar Arrange DAW', '3D Sound Garden', 'What Is Strudel?']) {
-        assert.ok(chrome.includes(card), card);
+        assert.ok(!chrome.includes(card), card);
     }
-    assert.match(chrome, /&quot;bd sd hh\*8&quot;/);
 
     const panel = read('src/components/HomeRequestPanel.tsx');
     assert.match(panel, /inputId = 'home-music-request'/);
     assert.match(panel, /aria-label="Send"/);
     assert.match(panel, /\bUse example\b/);
     assert.match(panel, /\bSee code\b/);
-    assert.match(panel, /WORKSTATION_STARTER_PILLS/);
+    assert.doesNotMatch(panel, /WORKSTATION_STARTER_PILLS|Starter grooves/);
     assert.match(panel, /HOME_EXAMPLE_PROMPT/);
 });
 
-test('ZC3D-5 · the OLED uses the store contract and real analyser data', () => {
+test('ZC3D-5 · the display and off-glass deck controls share the workstation store', () => {
     const screen = read('src/components/oled/TurntableOledScreen.tsx');
-    for (const action of ['play', 'stop', 'toggleRecord', 'setBpm', 'setMusicalKey', 'setBars', 'setOledTab', 'evaluateLiveCode']) {
-        assert.ok(screen.includes(`state.${action}`), action);
+    const controls = read('src/components/HomeDeckTransport.tsx');
+    for (const action of ['play', 'stop', 'toggleRecord', 'setBpm', 'setMusicalKey', 'setBars', 'setOledTab']) {
+        assert.match(controls, new RegExp(`\\.(?:${action})\\b`));
     }
-    assert.match(screen, /WORKSTATION_KEYS/);
-    assert.match(screen, /WORKSTATION_BAR_OPTIONS/);
-    for (const tab of ['CODE', 'MIX', 'ARRANGE', 'GARDEN']) assert.ok(screen.includes(`label: '${tab}'`), tab);
+    assert.match(screen, /state\.evaluateLiveCode/);
+    assert.doesNotMatch(screen, /styles\.(?:rail|transport)\b/);
+    assert.match(controls, /WORKSTATION_KEYS/);
+    assert.match(controls, /WORKSTATION_BAR_OPTIONS/);
+    for (const tab of ['Code', 'Mix', 'Arrange', 'Garden']) assert.ok(controls.includes(`label: '${tab}'`), tab);
 
     const meters = read('src/components/oled/OledSpectrumAndMeters.tsx');
     assert.match(meters, /getStudioMasterAnalyser/);

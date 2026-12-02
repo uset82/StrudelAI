@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef } from 'react';
+import { getAudioContext } from '@strudel/webaudio';
 import {
     prepareStudioSamples,
     setTempoBpm,
@@ -26,8 +27,10 @@ import {
 import type { HomeMusicResult } from '@/hooks/useSonicSocket';
 import type { InstrumentType } from '@/types/sonic';
 
+type WorkstationTake = HomeMusicResult & { id: string; label: string };
+
 interface UseWorkstationAudioControllerOptions {
-    result?: (HomeMusicResult & { id: string; prompt: string; label: string }) | null;
+    result?: WorkstationTake | null;
     unlock: () => Promise<boolean>;
     onAudioError?: (message: string) => void;
 }
@@ -37,7 +40,7 @@ interface UseWorkstationAudioControllerOptions {
  * to the real Strudel audio engine + zipper-free Web Audio master bus + MediaRecorder.
  *
  * ZERO COLD AUDIO INVARIANT: Never touches AudioContext on mount or state sync;
- * audio unlock happens strictly inside explicit user actions (`play`, `evaluateCode`, `toggleRecord`).
+ * audio unlock happens strictly inside explicit user actions.
  */
 export function useWorkstationAudioController({
     result,
@@ -51,14 +54,26 @@ export function useWorkstationAudioController({
 
     // Keep volatile props in refs so the transport bridge effect never tears down
     // active playback when `unlock` or `result` identity updates on re-render.
-    const resultRef = useRef(result);
+    const resultRef = useRef<WorkstationTake | null>(null);
     const unlockRef = useRef(unlock);
     const onAudioErrorRef = useRef(onAudioError);
     useEffect(() => {
-        resultRef.current = result;
         unlockRef.current = unlock;
         onAudioErrorRef.current = onAudioError;
-    }, [onAudioError, result, unlock]);
+    }, [onAudioError, unlock]);
+
+    const unlockInGesture = useCallback(async () => {
+        try {
+            // Request resume before init loads worklets or the music request starts.
+            const context: AudioContext = getAudioContext();
+            if (context.state !== 'running' && context.state !== 'closed') {
+                void context.resume().catch(() => {});
+            }
+            return await unlockRef.current();
+        } catch {
+            return false;
+        }
+    }, []);
 
     const cancelPendingReeval = useCallback(() => {
         if (reevalTimerRef.current) {
@@ -67,29 +82,33 @@ export function useWorkstationAudioController({
         }
     }, []);
 
-    // Sync newly generated Home AI results cleanly into the 3D OLED + 5-stem store
-    useEffect(() => {
-        if (!result) return;
+    const loadTake = useCallback((take: WorkstationTake) => {
+        if (resultRef.current === take) return;
+        resultRef.current = take;
         const tracks: Partial<WorkstationStemPatterns> = {};
-        if (result.state?.tracks) {
+        if (take.state?.tracks) {
             for (const stem of WORKSTATION_STEMS) {
-                const pat = result.state.tracks[stem]?.pattern;
+                const pat = take.state.tracks[stem]?.pattern;
                 if (typeof pat === 'string') tracks[stem] = pat;
             }
         }
         customEditedCodeRef.current = false;
         useWorkstationStore.getState().applyGeneratedTake({
-            id: result.id,
-            label: result.label,
-            code: result.displayCode || result.source || formatWorkstationStack(tracks),
+            id: take.id,
+            label: take.label,
+            code: take.displayCode || take.source || formatWorkstationStack(tracks),
             tracks: Object.keys(tracks).length > 0 ? tracks : undefined,
-            bpm: result.bpm,
-            musicalKey: result.musicalKey ?? result.state?.scale ?? undefined,
-            bars: result.bars,
-            thought: result.thought ?? null,
-            notice: result.notice ?? null,
+            bpm: take.bpm,
+            musicalKey: take.musicalKey ?? take.state?.scale ?? undefined,
+            bars: take.bars,
+            thought: take.thought ?? null,
+            notice: take.notice ?? null,
         });
-    }, [result]);
+    }, []);
+
+    useEffect(() => {
+        if (result) loadTake(result);
+    }, [loadTake, result]);
 
     const releasePresentationLayer = useCallback(() => {
         generationRef.current++;
@@ -101,7 +120,15 @@ export function useWorkstationAudioController({
     }, [cancelPendingReeval]);
 
     const evaluateActiveWorkstation = useCallback(
-        async (overrideCode?: string, ensureUnlocked = false) => {
+        async (id: number, audioReady?: Promise<boolean>, overrideCode?: string) => {
+            const canStart = () => id === generationRef.current;
+            if (audioReady) {
+                const unlocked = await audioReady;
+                if (!canStart()) return;
+                if (!unlocked) throw new Error('Check your audio output and press Play again.');
+            }
+            if (!canStart()) return;
+
             const store = useWorkstationStore.getState();
             const isDirectOverride = typeof overrideCode === 'string';
             if (isDirectOverride) {
@@ -129,19 +156,6 @@ export function useWorkstationAudioController({
             }
             store.setValidationError(null);
 
-            const id = ++generationRef.current;
-
-            if (ensureUnlocked) {
-                const unlocked = await unlockRef.current();
-                if (id !== generationRef.current) return;
-                if (!unlocked) {
-                    const msg = 'Check your audio output and press Play again.';
-                    store.setAudioError(msg);
-                    onAudioErrorRef.current?.(msg);
-                    throw new Error(msg);
-                }
-            }
-
             ensureWorkstationMasterBus(store.knobs);
             applyWorkstationBusParams(store.knobs);
             applyWorkstationStemMutes(store.stemMuted, store.stemSolo);
@@ -149,21 +163,26 @@ export function useWorkstationAudioController({
             const activeResult = resultRef.current;
             if (activeResult?.prepareAudio) {
                 await activeResult.prepareAudio();
-                if (id !== generationRef.current) return;
+                if (!canStart()) return;
             }
             await prepareStudioSamples(compiled.code);
-            if (id !== generationRef.current) return;
+            if (!canStart()) return;
 
-            setTempoBpm(effectiveWorkstationBpm(store.bpm, store.pitchRatio));
+            const { bpm, pitchRatio } = useWorkstationStore.getState();
+            setTempoBpm(effectiveWorkstationBpm(bpm, pitchRatio));
             hasLayerRef.current = true;
-            await updateAudioLayer('presentation', compiled.code);
-            if (id !== generationRef.current) return;
-
-            // Re-assert stem mutes once orbits spin up
-            applyWorkstationStemMutes(store.stemMuted, store.stemSolo);
-            store.setIsPlaying(true);
-            store.setAudioError(null);
-            onAudioErrorRef.current?.('');
+            await updateAudioLayer('presentation', compiled.code, { transportStart: {
+                canStart,
+                committed: () => {
+                    if (!canStart()) return;
+                    // Re-assert stem mutes once orbits spin up.
+                    const current = useWorkstationStore.getState();
+                    applyWorkstationStemMutes(current.stemMuted, current.stemSolo);
+                    current.setIsPlaying(true);
+                    current.setAudioError(null);
+                    onAudioErrorRef.current?.('');
+                },
+            }});
         },
         [],
     );
@@ -173,29 +192,57 @@ export function useWorkstationAudioController({
         if (!store.isPlaying) return;
         cancelPendingReeval();
         reevalTimerRef.current = setTimeout(() => {
-            void evaluateActiveWorkstation(undefined, false).catch(() => {});
+            void evaluateActiveWorkstation(++generationRef.current).catch(() => {});
         }, 140);
     }, [cancelPendingReeval, evaluateActiveWorkstation]);
 
-    const play = useCallback(async () => {
+    const stop = useCallback(() => {
+        releasePresentationLayer();
+        useWorkstationStore.setState({ isPlaying: false, isCueing: false });
+    }, [releasePresentationLayer]);
+
+    const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string) => {
         try {
-            await evaluateActiveWorkstation(undefined, true);
+            await evaluateActiveWorkstation(id, audioReady, overrideCode);
         } catch (problem) {
-            releasePresentationLayer();
+            if (id !== generationRef.current) return;
+            stop();
             const message =
                 problem instanceof Error
                     ? problem.message
                     : 'Check your audio output and press Play again.';
-            useWorkstationStore.getState().setIsPlaying(false);
             useWorkstationStore.getState().setAudioError(message);
             onAudioErrorRef.current?.(message);
+        } finally {
+            const state = useWorkstationStore.getState();
+            if (id === generationRef.current && state.isCueing) state.setIsCueing(false);
         }
-    }, [evaluateActiveWorkstation, releasePresentationLayer]);
+    }, [evaluateActiveWorkstation, stop]);
 
-    const stop = useCallback(() => {
+    const play = useCallback(async () => {
+        const state = useWorkstationStore.getState();
+        if (state.isCueing) return;
+        const id = ++generationRef.current;
+        if (!state.isPlaying) state.setIsCueing(true);
+        await startPlayback(id, unlockInGesture());
+    }, [startPlayback, unlockInGesture]);
+
+    const beginTakeCue = useCallback(() => {
         releasePresentationLayer();
-        useWorkstationStore.getState().setIsPlaying(false);
-    }, [releasePresentationLayer]);
+        const id = generationRef.current;
+        useWorkstationStore.setState({ isCueing: true, isPlaying: false, audioError: null });
+        onAudioErrorRef.current?.('');
+        const audioReady = unlockInGesture();
+        return (take?: WorkstationTake) => {
+            if (id !== generationRef.current) return;
+            if (!take) {
+                stop();
+                return;
+            }
+            loadTake(take);
+            void startPlayback(id, audioReady);
+        };
+    }, [loadTake, releasePresentationLayer, startPlayback, stop, unlockInGesture]);
 
     const toggleRecord = useCallback(async () => {
         const store = useWorkstationStore.getState();
@@ -206,21 +253,14 @@ export function useWorkstationAudioController({
             return;
         }
 
-        const unlocked = await unlockRef.current();
-        if (!unlocked) {
-            const msg = 'Enable audio output before recording.';
-            store.setAudioError(msg);
-            onAudioErrorRef.current?.(msg);
-            return;
-        }
-
-        if (!store.isPlaying) {
-            await play();
-        }
-        const started = startWorkstationRecording(useWorkstationStore.getState().knobs);
-        store.setIsRecording(started);
+        if (store.isCueing) return;
+        if (!store.isPlaying) await play();
+        const current = useWorkstationStore.getState();
+        if (!current.isPlaying) return;
+        const started = startWorkstationRecording(current.knobs);
+        current.setIsRecording(started);
         if (!started) {
-            store.setAudioError('Audio recording is not supported in this browser.');
+            current.setAudioError('Audio recording is not supported in this browser.');
         }
     }, [play]);
 
@@ -230,8 +270,9 @@ export function useWorkstationAudioController({
             play,
             stop,
             evaluateCode: async (code: string) => {
-                const isRunning = useWorkstationStore.getState().isPlaying;
-                await evaluateActiveWorkstation(code, !isRunning);
+                const { isCueing, isPlaying } = useWorkstationStore.getState();
+                if (isCueing) return;
+                await startPlayback(++generationRef.current, isPlaying ? undefined : unlockInGesture(), code);
             },
             toggleRecord,
             onBpmChange: (bpm: number) => {
@@ -272,21 +313,20 @@ export function useWorkstationAudioController({
 
         return () => {
             useWorkstationStore.getState().registerTransportBridge(null);
-            releasePresentationLayer();
+            stop();
             if (isWorkstationRecording()) {
                 void stopWorkstationRecording();
             }
-            useWorkstationStore.getState().setIsPlaying(false);
             useWorkstationStore.getState().setIsRecording(false);
         };
     }, [
-        evaluateActiveWorkstation,
         play,
-        releasePresentationLayer,
         scheduleStrudelMacroReeval,
+        startPlayback,
         stop,
         toggleRecord,
+        unlockInGesture,
     ]);
 
-    return { play, stop, toggleRecord };
+    return { beginTakeCue, stop };
 }

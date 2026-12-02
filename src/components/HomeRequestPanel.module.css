@@ -1,43 +1,34 @@
 /*
- * Home composer. One strip: starter pills, recessed request bar, example and
- * the brass generate key. Grow palette; no cold blue.
+ * Home conversation, recessed request field, and brass generate key.
  */
 
 .panel {
     display: grid;
-    gap: 6px;
-    width: min(100%, 960px);
+    width: min(100%, 1120px);
     margin-inline: auto;
     position: relative;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-panel);
+    background: linear-gradient(180deg, var(--g3d-loam), var(--g3d-subsoil));
+    box-shadow: var(--g3d-shadow-panel);
 }
 
-/* Starter pills read as tactile hardware capsule chips with instrument icons. */
-.pills { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 32px;
-    padding: 0 13px;
-    border: 1px solid rgba(223, 208, 176, 0.24);
-    border-radius: 999px;
-    color: #d6e1d7;
-    background: linear-gradient(180deg, #1b2821, #121b16);
-    box-shadow: inset 0 1px 0 rgba(247, 239, 224, 0.1), 0 4px 12px rgba(0, 0, 0, 0.3);
-    font: 580 11.5px/1 var(--font-ui, "Segoe UI", sans-serif);
-    cursor: pointer;
+.panel:has(.composer:focus-within) {
+    border-color: color-mix(in srgb, var(--g3d-brass) 68%, var(--g3d-seam));
 }
-.pill svg { width: 13px; height: 13px; color: var(--grow-emerald, #7ee058); flex: none; }
-.pill:first-child {
-    border-color: rgba(126, 224, 88, 0.56);
-    background: linear-gradient(180deg, #1d3122, #122016);
-    color: #e9f5e6;
-    box-shadow: inset 0 1px 0 rgba(196, 227, 138, 0.22), 0 0 14px rgba(126, 224, 88, 0.14);
-}
-.pill:hover { color: var(--grow-text, #eef2eb); border-color: #dfd0b0; }
-.pill:active { transform: translateY(1px) scale(0.985); }
 
-.composer { display: grid; gap: 4px; position: relative; }
+.panel > :is(.composer, .result, .alert):not(:first-child) {
+    border-block-start: 1px solid var(--g3d-bark);
+}
+
+.composer {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    align-items: end;
+    gap: 8px;
+    padding: 8px 10px 11px 14px;
+}
 .composer > label, .hint, .status {
     position: absolute;
     width: 1px;
@@ -47,57 +38,31 @@
     margin: 0;
 }
 
-/* Single-row horizontal prompt bar + sculpted Champagne-Gold Generate CTA */
-.composerLine {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 10px;
-}
-
-/* Recessed luxury smoked-glass capsule bar */
-.bar {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    align-items: center;
-    gap: 8px;
-    min-height: 48px;
-    padding: 3px 8px 3px 14px;
-    border: 1px solid rgba(223, 208, 176, 0.36);
-    border-radius: 10px;
-    background: linear-gradient(180deg, #0b130f, #0f1813);
-    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.72), 0 6px 20px rgba(0, 0, 0, 0.35);
-}
 .sparkle {
     display: grid;
     place-items: center;
+    align-self: start;
+    padding-top: 10px;
     color: #e8be78;
 }
 .sparkle svg { width: 16px; height: 16px; }
-.bar textarea {
+.composer textarea {
     min-width: 0;
-    min-height: 40px;
-    max-height: 76px;
-    padding: 10px 0;
+    padding: 8px 0;
     border: 0;
     resize: none;
     color: var(--grow-text, #eef2eb);
     background: transparent;
     font: 14px/1.35 var(--font-ui, "Segoe UI", sans-serif);
-    scrollbar-width: none;
+    scrollbar-width: thin;
 }
-.bar textarea::-webkit-scrollbar { display: none; }
-.bar textarea::placeholder { color: #8ba190; }
-.bar textarea:focus-visible { outline: none; }
-.bar:focus-within {
-    border-color: #dfd0b0;
-    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(223, 208, 176, 0.35), 0 6px 20px rgba(0, 0, 0, 0.4);
-}
+.composer textarea::placeholder { color: var(--g3d-lichen-text); }
+.composer textarea:focus-visible { outline: none; }
 .mic {
     display: grid;
     place-items: center;
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     border: 0;
     border-left: 1px solid rgba(223, 208, 176, 0.16);
     padding-left: 6px;
@@ -109,7 +74,7 @@
 .mic:hover { color: var(--grow-text, #eef2eb); }
 
 .example {
-    min-height: 34px;
+    min-height: 44px;
     padding: 0 10px;
     border: 1px solid rgba(223, 208, 176, 0.24);
     border-radius: 6px;
@@ -142,24 +107,45 @@
 .generate:not(:disabled):hover { background: linear-gradient(180deg, #fae8ce 0%, #e3be86 54%, #c99d5e 100%); }
 .generate:not(:disabled):active { transform: translateY(1px) scale(0.985); }
 
-/* ---------- ultra-compact conversation + single-line result strip (NEVER shrinks the 3D turntable!) ---------- */
+/* ---------- conversation and result ---------- */
 
 .log {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    max-height: min(200px, 22dvh);
+    padding: 12px 14px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--g3d-seam) transparent;
 }
-.log article { padding-left: 7px; border-left: 2px solid #3e5344; }
-.log article[data-role="user"] { border-color: #dfd0b0; margin-left: 24%; }
-.log article strong { font-size: 10px; color: var(--grow-muted, #b9c8ba); }
-.log article p { margin: 1px 0; font-size: 11px; color: var(--grow-text, #eef2eb); }
+.log article {
+    flex: none;
+    min-width: 0;
+    max-width: min(88%, 76ch);
+    padding: 7px 11px;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 5px 12px 12px;
+    background: var(--g3d-lichen);
+    color: var(--g3d-sage);
+}
+.log article[data-role="user"] {
+    align-self: flex-end;
+    border-color: color-mix(in srgb, var(--g3d-brass-deep) 62%, var(--g3d-loam));
+    border-radius: 12px 5px 12px 12px;
+    background: color-mix(in srgb, var(--g3d-brass-shadow) 55%, var(--g3d-loam));
+    color: var(--g3d-amber);
+}
+.log article[data-role="error"] { color: var(--g3d-rust); }
+.log article strong { display: block; font-size: 12px; }
+.log article p { margin: 2px 0 0; font-size: 14px; color: var(--g3d-bone); white-space: pre-wrap; }
 
 .alert {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 4px 10px; border: 1px solid #8a4a3c; border-radius: 6px;
-    color: #f7d9cf; background: #2a1712; font-size: 11px;
+    padding: 6px 14px;
+    color: var(--g3d-rust); font-size: 11px;
 }
 .alert button { min-height: 26px; color: #ffd9c9; text-decoration: underline; }
 
@@ -170,11 +156,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px 12px;
-    padding: 5px 12px;
-    border: 1px solid rgba(234, 184, 100, 0.30);
-    border-left: 3px solid var(--grow-emerald, #7ee058);
-    border-radius: 8px;
-    background: linear-gradient(180deg, rgba(24, 37, 30, 0.94), rgba(15, 24, 19, 0.96));
+    padding: 8px 14px;
 }
 .resultHead { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
 .resultHead strong { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
@@ -209,16 +191,18 @@
 }
 .actions button:disabled { opacity: 0.45; cursor: default; }
 .actions svg { width: 12px; height: 12px; }
-.playAction { color: #0b1410; background: var(--grow-emerald, #7ee058); border-color: #a4ee85; }
 
-.panel :is(button, textarea):focus-visible { outline: 2px solid var(--grow-amber, #f6b765); outline-offset: 2px; }
+.panel button:focus-visible, .log:focus-visible { outline: 2px solid var(--grow-amber, #f6b765); outline-offset: 2px; }
+.log:focus-visible { outline-offset: -4px; border-radius: var(--g3d-radius-panel); }
 
 @media (max-width: 640px) {
-    .composerLine { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-    .example { min-height: 44px; }
-    .generate { width: 100%; min-height: 46px; }
+    .composer { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+    .composer textarea { grid-column: 2 / -1; height: calc(2lh + 16px); }
+    .mic { grid-column: 3; }
+    .example { grid-column: 4; }
+    .generate { grid-column: 1 / -1; min-height: 46px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .pill, .generate, .bar { transition: none; }
+    .generate { transition: none; }
 }

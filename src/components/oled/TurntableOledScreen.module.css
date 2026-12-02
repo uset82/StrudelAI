@@ -1,12 +1,12 @@
 /*
  * Smoked-glass OLED. Grow palette only; the only moving parts are transforms.
- * Sits at a fixed widescreen ratio so it can be scaled inside Drei's <Html>
- * and still read correctly as the mobile fallback panel.
+ * The desktop projection supplies the glass dimensions. The widescreen ratio
+ * is used when the display is rendered as a separate responsive panel.
  */
 
 .screen {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     width: 100%;
     aspect-ratio: 16 / 9;
     min-height: 0;
@@ -80,45 +80,10 @@
 .headroom i { font-style: normal; }
 .headroom i[data-heavy] { color: var(--grow-amber, #f6b765); }
 
-/* ---------- body: rail + pane ---------- */
-
-.body { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 0; }
-
-.rail {
-    display: grid;
-    align-content: start;
-    gap: 5px;
-    padding: 7px 6px;
-    border-right: 1px solid #203127;
-    background: #08100c;
-}
-.tab {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 6px;
-    min-width: 82px;
-    min-height: 36px;
-    padding: 0 8px;
-    border: 1px solid #23352b;
-    border-radius: 4px;
-    color: var(--grow-muted, #b9c8ba);
-    background: linear-gradient(180deg, #131e18, #0d1611);
-    font: 650 9px/1 var(--font-geist-mono), monospace;
-    letter-spacing: 0.06em;
-    cursor: pointer;
-}
-.tab svg { width: 12px; height: 12px; flex: none; }
-.tab:hover { color: var(--grow-text, #eef2eb); border-color: #3f5c4a; background: #18261f; }
-.tab[aria-pressed="true"] {
-    color: #0b160e;
-    background: linear-gradient(180deg, #8ceb66, #66c943);
-    border-color: #b4f598;
-    box-shadow: 0 0 12px rgba(126, 224, 88, 0.38);
-}
-.tab:focus-visible { outline: 2px solid var(--grow-amber, #f6b765); outline-offset: -2px; }
+/* ---------- display content ---------- */
 
 .pane { min-width: 0; min-height: 0; overflow: hidden; }
+.pane:not([data-pane="code"]) { overflow-y: auto; }
 
 /* 2-column panoramic layout on hardware OLED: CodeMirror left + 16-band spectrum & L/R right */
 .codePane {
@@ -337,7 +302,7 @@
 .knob output { color: var(--grow-amber, #f6b765); font: 9px/1 var(--font-geist-mono), monospace; }
 .gardenHint { margin: 0; color: #5d7a63; font-size: 9px; }
 
-/* ---------- diagnostics + transport ---------- */
+/* ---------- diagnostics ---------- */
 
 .diagnostics {
     display: flex; align-items: center; gap: 8px;
@@ -354,70 +319,17 @@
 }
 .diagnostics svg { width: 11px; height: 11px; }
 
-.transport {
-    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-    padding: 5px 10px;
-    border-top: 1px solid #22352a;
-    background: linear-gradient(180deg, #14201a, #0d1511);
-    box-shadow: inset 0 1px 0 rgba(223, 208, 176, 0.12);
-}
-.transport button, .take {
-    display: grid; place-items: center;
-    min-width: 40px; min-height: 29px;
-    border: 1px solid #354b3d; border-radius: 4px;
-    color: var(--grow-text, #eef2eb); background: #131e18;
-    cursor: pointer; text-decoration: none;
-}
-.transport svg { width: 12px; height: 12px; }
-.transport .play {
-    min-width: 44px;
-    color: #09130c;
-    background: linear-gradient(180deg, #8beb65, #5fc43d);
-    border-color: #b4f598;
-    box-shadow: 0 0 12px rgba(126, 224, 88, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.38);
-}
-.transport .play:hover { background: linear-gradient(180deg, #9af078, #6ad147); }
-.transport .play[aria-pressed="true"] {
-    color: #09130c;
-    background: linear-gradient(180deg, #9cf278, #72d650);
-    border-color: #c6f9ae;
-    box-shadow: 0 0 16px rgba(126, 224, 88, 0.56);
-}
-.record { color: #f6b765; }
-.record[aria-pressed="true"] { color: #1c0d0a; background: #f0846f; border-color: #f6a795; }
-.take { color: var(--grow-amber, #f6b765); border-color: #6b5a38; }
-.transport button:not(.play):hover { background: #1c2b22; border-color: #4f6d59; }
-.transport :is(button, input, select):focus-visible { outline: 2px solid var(--grow-amber, #f6b765); outline-offset: 1px; }
-
-.field { display: flex; align-items: center; gap: 4px; margin-left: 4px; color: #7c9684; font: 650 8px/1 var(--font-geist-mono), monospace; letter-spacing: 0.08em; }
-.field input, .field select {
-    min-height: 27px;
-    border: 1px solid #354b3d; border-radius: 3px;
-    background: #070d0a; color: var(--grow-text, #eef2eb);
-    font: 600 10px/1 var(--font-geist-mono), monospace;
-    padding: 0 6px; font-variant-numeric: tabular-nums;
-}
-.field input { width: 48px; }
-.stepper { display: grid; gap: 1px; }
-.stepper button { min-width: 20px; min-height: 13px; font-size: 9px; padding: 0; }
-
 @media (max-width: 560px) {
     .status { gap: 6px; padding: 4px 6px; }
     .statusLabel { display: none; }
-    .rail { padding: 4px 3px; }
-    .tab { min-width: 44px; min-height: 44px; justify-content: center; padding: 0 4px; }
-    .tab span { display: none; }
     .codePane { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
     .meters { border-left: 0; border-top: 1px solid #203127; }
     .spectrum, .stereoColumn { height: 30px; }
     .outputBlock { display: none; }
-    .transport { gap: 4px; }
-    .transport > button, .take { min-height: 44px; }
-    .field input, .field select { min-height: 44px; }
-    .stepper button { min-height: 21px; }
+    .diagnostics button { min-height: 44px; }
     .knob input { height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .tab, .transport button, .oledLink { transition: none; }
+    .oledLink { transition: none; }
 }

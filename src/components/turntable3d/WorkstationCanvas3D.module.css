@@ -52,6 +52,7 @@
     pointer-events: none;
     overflow: visible;
     z-index: 4;
+    visibility: hidden;
     opacity: 0;
     transition: opacity 150ms ease;
 }
@@ -68,14 +69,16 @@
 .oledHtmlWrapper {
     pointer-events: auto;
     user-select: text;
+    overflow: hidden;
+    border-radius: 5px;
 }
 
-/* Lock OLED HTML flush inside the 2.92:1 Champagne Silver-Gold 3D bezel */
+/* The projected rectangle follows the modeled glass and clips its contents. */
 .oledHtmlWrapper > section {
     width: 100% !important;
     height: 100% !important;
     aspect-ratio: auto !important;
-    border-radius: 5px;
+    border-radius: inherit;
     box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.72);
 }
 

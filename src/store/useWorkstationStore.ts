@@ -147,6 +147,7 @@ export interface WorkstationStoreState {
     musicalKey: string;
     bars: number;
     oledTab: OledTab;
+    isCueing: boolean;
     isPlaying: boolean;
     isRecording: boolean;
     recordedBlobUrl: string | null;
@@ -179,6 +180,7 @@ export interface WorkstationStoreState {
     setKnob: (knob: WorkstationKnobKey, value: number) => void;
     setPitchRatio: (ratio: number) => void;
     resetControls: () => void;
+    setIsCueing: (cueing: boolean) => void;
     setIsPlaying: (playing: boolean) => void;
     setIsRecording: (recording: boolean) => void;
     setRecordedBlobUrl: (url: string | null) => void;
@@ -214,6 +216,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     musicalKey: 'C minor',
     bars: 16,
     oledTab: 'code',
+    isCueing: false,
     isPlaying: false,
     isRecording: false,
     recordedBlobUrl: null,
@@ -273,7 +276,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
         if (bridge) {
             bridge.stop();
         }
-        set({ isPlaying: false });
+        set({ isPlaying: false, isCueing: false });
     },
 
     toggleRecord: async () => {
@@ -364,6 +367,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
         }
     },
 
+    setIsCueing: (isCueing) => set({ isCueing }),
     setIsPlaying: (isPlaying) => set({ isPlaying }),
     setIsRecording: (isRecording) => set({ isRecording }),
     setRecordedBlobUrl: (recordedBlobUrl) => set((state) => {
@@ -381,14 +385,9 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     setAudioError: (audioError) => set({ audioError }),
 
     applyGeneratedTake: (payload) => set((state) => {
-        const nextTracks: WorkstationStemPatterns = payload.tracks
-            ? {
-                ...state.tracks,
-                ...Object.fromEntries(
-                    Object.entries(payload.tracks).filter(([, value]) => typeof value === 'string'),
-                ),
-            }
-            : state.tracks;
+        const nextTracks = Object.fromEntries(
+            WORKSTATION_STEMS.map(stem => [stem, payload.tracks?.[stem] ?? 'silence']),
+        ) as WorkstationStemPatterns;
         const nextBpm = typeof payload.bpm === 'number' ? clampBpm(payload.bpm) : state.bpm;
         const nextBars = typeof payload.bars === 'number' ? Math.max(4, Math.min(32, Math.round(payload.bars))) : state.bars;
         return {

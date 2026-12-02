@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const base = new URL(process.argv[2] ?? 'http://127.0.0.1:3000');
 assert.ok(base.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname), 'Loopback HTTP only.');
-const outDir = resolve('docs/design/studio-ui/verification/turntable-3d/zcode');
+const outDir = resolve(process.env.STRUDEL_QA_EVIDENCE_DIR ?? 'docs/design/studio-ui/verification/turntable-3d/zcode');
 await mkdir(outDir, { recursive: true });
 
 const FORBIDDEN_RGB = [
@@ -113,7 +113,7 @@ try {
     assert.equal(await read(`document.querySelectorAll('#home-music-request').length`), 1);
     assert.ok(await read(`Boolean(${button('Send')})`), 'Send exists');
     assert.ok(await read(`Boolean(${button('Open Studio')})`), 'Open Studio still exists');
-    // Plain-DOM fallback mounts at once; the in-canvas <Html> OLED needs a projected frame.
+    // Wait for the projected or compact display.
     await waitFor('OLED present', () => read(`document.querySelectorAll('[data-testid="turntable-oled"]').length > 0`), 20_000);
 
     for (const [width, height] of [[1440, 900], [1280, 720], [390, 844]]) {
@@ -131,6 +131,10 @@ try {
                 }
             }
             const box = selector => { const el = document.querySelector(selector); if (!el?.getClientRects().length) return null; const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
+            const deckControls = Object.fromEntries([...root.querySelectorAll('[data-testid="home-deck-transport"] > button')].map(el => {
+                const rect = el.getBoundingClientRect();
+                return [el.textContent.trim().toLowerCase(), [Math.round(rect.width), Math.round(rect.height)]];
+            }));
             return {
                 coldHits: [...new Set(hits)],
                 send: box('button[aria-label="Send"]'),
@@ -138,16 +142,23 @@ try {
                 request: box('#home-music-request'),
                 hero: box('h1'),
                 oled: box('[data-testid="turntable-oled"]'),
+                deckControls,
                 horizontal: document.documentElement.scrollWidth - innerWidth,
-                cards: document.querySelectorAll('[data-testid="studio-presentation"] li').length,
+                displays: document.querySelectorAll('[data-testid="turntable-oled"]').length,
+                inDisplayTransport: Boolean(root.querySelector('[data-testid="turntable-oled"] :is([aria-label="Play"],[aria-label="Stop"],[aria-label$=" view"])')),
             };
         })()`);
         assert.deepEqual(layout.coldHits, [], `${width}: cold-blue computed colours remain`);
         assert.ok(layout.hero && layout.hero[1] > 20, `${width}: hero is rendered`);
-        assert.equal(layout.cards, 5, `${width}: five footer cards`);
+        assert.equal(layout.displays, 1, `${width}: one LCD`);
+        assert.equal(layout.inDisplayTransport, false, `${width}: transport and view controls are off the glass`);
         assert.ok(layout.horizontal <= 1, `${width}: no page-level horizontal scroll (${layout.horizontal})`);
         assert.ok(layout.send[0] >= 44 && layout.send[1] >= 44, `${width}: Send is ${layout.send.join('x')}`);
         assert.ok(layout.request[1] >= 40, `${width}: request bar is ${layout.request?.join('x')}`);
+        for (const target of ['play', 'stop', 'deck']) {
+            const size = layout.deckControls[target];
+            assert.ok(size?.every(axis => axis >= 44), `${width}: ${target} is ${size?.join('x')}`);
+        }
         if (width === 390) {
             assert.ok(layout.open[0] >= 44 && layout.open[1] >= 44, `phone Open Studio/settings is ${layout.open?.join('x')}`);
         }
@@ -178,7 +189,7 @@ try {
     await shoot('oled-editor-typing.png');
 
     await writeFile(join(outDir, 'browser-run.json'), JSON.stringify(report, null, 2));
-    console.log(`ZCode Home/OLED QA passed: hero + 5 cards, 0 cold-blue computed colours, 44 px actions, 0 h-scroll, Space contained. Evidence in ${outDir}`);
+    console.log(`Home/OLED QA passed: one screen, off-glass Deck controls, 44 px actions, 0 h-scroll, Space contained. Evidence in ${outDir}`);
 } finally {
     socket?.close();
     if (browser.exitCode === null && !browser.killed) {

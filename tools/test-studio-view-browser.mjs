@@ -163,11 +163,13 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
                 };
             })()`);
             await write(requestField, prompt);
+            const soundStarts = await evaluate('window.qaStudioToneStarts + window.qaViewActivity.bufferStarts');
             await click(action('Send'));
             await waitFor(() => evaluate(`Boolean((${action('See code')}) && !(${action('See code')}).disabled)`),
                 'generated music has an enabled See code action');
             assert.deepEqual(await evaluate('window.qaHomeRequests'), [prompt], 'one user submission sends one request');
-            assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'typing and generating leave audio idle');
+            await waitFor(() => evaluate(`window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > ${soundStarts}`),
+                'Generate Music starts the new Home take', 30000);
         };
         await viewport(1440, 900);
         for (const param of ['room', 'roomId']) {
@@ -228,10 +230,8 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             'fallback notice beside the playable result');
         assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Home fits phone width');
         await capture('home-phone-local-result');
-        await click(action('Play'));
-        await waitFor(() => evaluate('window.qaStudioToneStarts + window.qaViewActivity.bufferStarts > 0'), 'Play starts Home result audio', 30000);
         await click(action('Stop'));
-        await waitFor(() => evaluate(`(${action('Stop')})?.disabled || (${action('Play')})?.getAttribute('aria-pressed') === 'false'`), 'Home playback stops');
+        await waitFor(() => evaluate(`(${action('Stop')})?.disabled === true`), 'Home playback stops');
         assert.deepEqual(await evaluate('window.qaHomeRequests'), [prompt], 'playback never requests another model generation');
         await readyAt(root + '#studio=code', active('code'), 'explicit Code link reopens the drafts');
         await readDraft('Workspace draft', workspace);

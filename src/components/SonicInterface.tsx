@@ -6,7 +6,6 @@ import { useSonicSocket, type HomeMusicResult } from '@/hooks/useSonicSocket';
 import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
 import { HomeWorkstationChrome } from './HomeWorkstationChrome';
 import { useWorkstationAudioController } from './turntable3d/useWorkstationAudioController';
-import { useWorkstationStore } from '@/store/useWorkstationStore';
 
 const WorkstationCanvas3D = dynamic(
     () => import('./turntable3d/WorkstationCanvas3D').then(mod => mod.WorkstationCanvas3D),
@@ -168,17 +167,19 @@ function writeLocal(key: string, value: string | null) {
 }
 
 type HomeTake = HomeMusicResult & { id: string; prompt: string; label: string };
+type BeginHomeCue = () => (take?: HomeTake) => void;
 
-function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, ...panel }: {
+function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, onSubmit, onRetry, onSeeCode, ...panel }: {
     result?: HomeTake;
     results: HomeTake[];
     onSelect: (index: number) => void;
     onOpenStudio: () => void;
     unlock: () => Promise<boolean>;
-} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSubmitRequest' | 'onSeeCode' | 'onRetry' | 'error' | 'busy'>) {
+    onSubmit: (prompt: string, beginCue: BeginHomeCue) => void;
+    onRetry: (beginCue: BeginHomeCue) => void;
+} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy'>) {
     const [audioError, setAudioError] = useState('');
-    const isWorkstationPlaying = useWorkstationStore(state => state.isPlaying);
-    const { play, stop } = useWorkstationAudioController({
+    const { beginTakeCue, stop } = useWorkstationAudioController({
         result,
         unlock,
         onAudioError: setAudioError,
@@ -186,13 +187,13 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, .
     return <main className="wb-home" data-testid="studio-presentation">
         <link rel="icon" href={GROOVE_ICON}/>
         <HomeWorkstationChrome
-            onOpenStudio={onOpenStudio}
-            onOpenView={view => { window.location.hash = `studio=${view}`; }}
+            onOpenStudio={() => { stop(); onOpenStudio(); }}
+            onOpenView={view => { stop(); window.location.hash = `studio=${view}`; }}
             deck={<WorkstationCanvas3D/>}
             composer={<HomeRequestPanel {...panel} result={result && {
                 id: result.id, label: result.label, source: result.source, bpm: result.bpm, notice: result.notice,
-            }} playing={isWorkstationPlaying}
-                onPlay={() => void play()} onStop={() => stop()}/>}>
+            }} onSubmitRequest={prompt => onSubmit(prompt, beginTakeCue)} onRetry={() => onRetry(beginTakeCue)}
+                onSeeCode={(source, take) => { stop(); onSeeCode(source, take); }}/>}>
             {results.length > 1 && <label className="wb-home-takes">Take <select value={result ? results.indexOf(result) : 0} onChange={e => {
                 setAudioError(''); stop(); onSelect(Number(e.target.value));
             }}>{results.map((take, i) => <option key={take.id} value={i}>{i + 1}. {take.prompt}</option>)}</select></label>}
@@ -1353,27 +1354,31 @@ export default function SonicInterface() {
         setDrawer(null);
         setPresentation(true);
     };
-    const submitHome = async (prompt: string) => {
+    const submitHome = async (prompt: string, beginCue: BeginHomeCue) => {
         if (!prompt.trim() || pendingHome.current || isThinking) return;
         setHomeError('');
         if (/^\/view(?:\s|$)/i.test(prompt.trim())) { void sendCommand(prompt); return; }
         pendingHome.current = true;
         lastHomeRequest.current = prompt;
+        const finishCue = beginCue();
+        let take: HomeTake | undefined;
         try {
             const result = await sendHomeRequest(prompt, homeTakes[selectedTake]);
             if (result) {
-                const take = { ...result, id: crypto.randomUUID(), prompt, label: prompt };
+                const received = { ...result, id: crypto.randomUUID(), prompt, label: prompt };
+                take = received;
                 setSelectedTake(homeTakes.length);
-                setHomeTakes(previous => [...previous, take]);
+                setHomeTakes(previous => [...previous, received]);
             }
         } catch (problem) {
             setHomeError(problem instanceof Error ? problem.message : 'Unable to generate music. Try again.');
         } finally {
             pendingHome.current = false;
+            finishCue(take);
         }
     };
     if (presentation) return <StudioPresentation unlock={startSession} messages={chatMessages}
-        draft={promptDraft} onDraftChange={setPromptDraft} onSubmitRequest={submitHome} onRetry={() => void submitHome(lastHomeRequest.current)}
+        draft={promptDraft} onDraftChange={setPromptDraft} onSubmit={submitHome} onRetry={beginCue => void submitHome(lastHomeRequest.current, beginCue)}
         busy={isThinking} error={homeError} results={homeTakes} result={homeTakes[selectedTake]} onSelect={setSelectedTake}
         onOpenStudio={() => setViewMode('arrangement')} onSeeCode={(source, result) => {
         saveDrafts(openHomeTake(drafts, editorSource, source, result.bpm));

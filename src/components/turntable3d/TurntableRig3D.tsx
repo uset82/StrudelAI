@@ -21,21 +21,89 @@ const DECK_TILT_RAD = 9.6 * DEG2RAD;
 const OLED_TILT_RAD = -38.22 * DEG2RAD;
 export const OLED_HTML_WIDTH = 860;
 export const OLED_HTML_HEIGHT = 270;
-const OLED_WORLD_WIDTH = 0.618;
-const OLED_WORLD_HEIGHT = 0.194;
 const CSS3D_METER_SCALE = 400;
 
-const _oledLocalPxToMeters = new THREE.Matrix4().compose(
-    new THREE.Vector3(-OLED_WORLD_WIDTH * 0.5, OLED_WORLD_HEIGHT * 0.5, 0),
-    new THREE.Quaternion(),
-    new THREE.Vector3(OLED_WORLD_WIDTH / OLED_HTML_WIDTH, -OLED_WORLD_HEIGHT / OLED_HTML_HEIGHT, 1),
-);
 const _oledMetersToCss = new THREE.Matrix4().makeScale(
     CSS3D_METER_SCALE,
     -CSS3D_METER_SCALE,
     CSS3D_METER_SCALE,
 );
 const _oledCombinedMat = new THREE.Matrix4();
+
+function readOledFace(display: THREE.Object3D | undefined) {
+    if (!(display instanceof THREE.Mesh)) throw new Error('Turntable model is missing the LCD glass mesh.');
+    const { position, uv } = display.geometry.attributes;
+    if (!position || !uv || position.count !== uv.count) throw new Error('LCD glass is missing positions or UVs.');
+    const corners = Array.from({ length: 4 }, () => new THREE.Vector3());
+    let found = 0;
+
+    // The glass mesh's top-origin UVs identify the LCD corners in DOM order.
+    for (let index = 0; index < uv.count; index += 1) {
+        const u = uv.getX(index);
+        const v = uv.getY(index);
+        if ((u !== 0 && u !== 1) || (v !== 0 && v !== 1)) continue;
+        const corner = u + 2 * v;
+        corners[corner].fromBufferAttribute(position, index);
+        found |= 1 << corner;
+    }
+    if (found !== 0b1111) throw new Error('LCD glass is missing its four UV corners.');
+
+    const [topLeft, topRight, bottomLeft] = corners;
+    const right = topRight.clone().sub(topLeft).divideScalar(OLED_HTML_WIDTH);
+    const down = bottomLeft.clone().sub(topLeft).divideScalar(OLED_HTML_HEIGHT);
+    const normal = down.clone().cross(right).normalize();
+    const pixelsToGlass = new THREE.Matrix4().makeBasis(right, down, normal).setPosition(topLeft);
+    return { display, pixelsToGlass };
+}
+
+/** Find the visible part of the glass where the bezel or chassis passes in front of it. */
+function fitVisibleOled(
+    face: ReturnType<typeof readOledFace>,
+    camera: THREE.Camera,
+    occluders: THREE.Object3D[],
+) {
+    const glassToWorld = face.display.matrixWorld.clone().multiply(face.pixelsToGlass);
+    const origin = camera.getWorldPosition(new THREE.Vector3());
+    const raycaster = new THREE.Raycaster();
+    const hits: THREE.Intersection[] = [];
+    const direction = new THREE.Vector3();
+    const glassPoint = new THREE.Vector3();
+    for (const part of occluders) part.updateWorldMatrix(true, true);
+
+    function isVisible(x: number, y: number) {
+        const target = glassPoint.set(x * OLED_HTML_WIDTH, y * OLED_HTML_HEIGHT, 0).applyMatrix4(glassToWorld);
+        direction.subVectors(target, origin);
+        raycaster.far = direction.length() - 0.00001;
+        raycaster.set(origin, direction.normalize());
+        hits.length = 0;
+        raycaster.intersectObjects(occluders, true, hits);
+        return hits.length === 0;
+    }
+
+    function visibleEdge(edge: number, sample: (offset: number) => boolean) {
+        if (sample(edge)) return edge;
+        let blocked = edge;
+        let visible = 0.5;
+        for (let step = 0; step < 12; step += 1) {
+            const middle = (visible + blocked) * 0.5;
+            if (sample(middle)) visible = middle;
+            else blocked = middle;
+        }
+        return visible;
+    }
+
+    // Sample both sides of the opening and its center. The tiny radius at each
+    // corner is clipped in CSS instead of shrinking the entire rectangular face.
+    const crossSection = [0.025, 0.5, 0.975];
+    const top = Math.max(...crossSection.map(x => visibleEdge(0, y => isVisible(x, y))));
+    const bottom = Math.min(...crossSection.map(x => visibleEdge(1, y => isVisible(x, y))));
+    const heights = crossSection.map(y => THREE.MathUtils.lerp(top, bottom, y));
+    const left = Math.max(...heights.map(y => visibleEdge(0, x => isVisible(x, y))));
+    const right = Math.min(...heights.map(y => visibleEdge(1, x => isVisible(x, y))));
+
+    return new THREE.Matrix4().makeScale(right - left, bottom - top, 1)
+        .setPosition(left * OLED_HTML_WIDTH, top * OLED_HTML_HEIGHT, 0);
+}
 
 function eps(value: number): number {
     return Math.abs(value) < 1e-10 ? 0 : value;
@@ -425,6 +493,7 @@ declare global {
             nodeCount: number;
             platterAngleRad: number;
             tonearmAngleRad: number;
+            oledCornersPx: ReadonlyArray<readonly [number, number]>;
             pitchOffsetZ: number;
             knobAnglesRad: Record<WorkstationKnobKey, number>;
             padTravelY: Record<InstrumentType, number>;
@@ -464,7 +533,12 @@ export function TurntableRig3D({
     const play = useWorkstationStore((s) => s.play);
     const stop = useWorkstationStore((s) => s.stop);
 
-    const oledAnchorRef = useRef<THREE.Group>(null);
+    const oledFace = useMemo(() => readOledFace(nodes.OLED_Display), [nodes.OLED_Display]);
+    const oledOccluders = useMemo(
+        () => [nodes.OLED_Frame, nodes.Chassis].filter((node): node is THREE.Object3D => !!node),
+        [nodes.OLED_Frame, nodes.Chassis],
+    );
+    const oledProjection = useRef({ key: '', transform: '', corners: [] as Array<readonly [number, number]> });
     const padDecalRefs = useRef<Record<InstrumentType, THREE.Group | null>>({
         drums: null,
         bass: null,
@@ -495,13 +569,6 @@ export function TurntableRig3D({
             pitchBaseZ: nodes.Pitch_Fader?.position.z ?? 0.097,
             padBaseYZ: pads,
             vinylSheenPos: [-0.02926, 0.12542, 0.04744] as [number, number, number],
-            oledCenter: nodes.OLED_Display
-                ? ([
-                      nodes.OLED_Display.position.x,
-                      nodes.OLED_Display.position.y + 0.0042,
-                      nodes.OLED_Display.position.z + 0.0012,
-                  ] as [number, number, number])
-                : ([0, 0.2009, -0.1701] as [number, number, number]),
         };
     }, [nodes]);
 
@@ -555,14 +622,14 @@ export function TurntableRig3D({
                 });
             }
         };
-        const onUp = () => {
+        const onUp = (event: PointerEvent) => {
             const drag = dragRef.current;
             if (!drag) return;
             if (drag.kind === 'vinyl') {
                 setPitchRatio(drag.basePitch);
-                if (!drag.moved) {
+                if (!drag.moved && event.type === 'pointerup') {
                     const st = useWorkstationStore.getState();
-                    if (st.isPlaying) stop();
+                    if (st.isPlaying || st.isCueing) stop();
                     else play();
                 }
             }
@@ -620,7 +687,7 @@ export function TurntableRig3D({
             }
 
             if (hit === 'Tonearm' || hit === 'Center_Weight') {
-                if (state.isPlaying) {
+                if (state.isPlaying || state.isCueing) {
                     stop();
                     onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: 'STOPPED ■' });
                 } else {
@@ -634,6 +701,11 @@ export function TurntableRig3D({
             }
 
             if (hit === 'Vinyl_Record' || hit === 'Platter') {
+                if (state.isCueing) {
+                    stop();
+                    onHudChange?.(null);
+                    return;
+                }
                 dragRef.current = {
                     kind: 'vinyl',
                     startY: event.clientY,
@@ -748,10 +820,10 @@ export function TurntableRig3D({
                 onHudChange?.({ label: 'PITCH', value: `${state.pitchRatio >= 0 ? '+' : ''}${(state.pitchRatio * 100).toFixed(1)}% · Drag / Dbl-Click Reset` });
             } else if (hit === 'Tonearm' || hit === 'Center_Weight') {
                 setCursor('pointer');
-                onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: state.isPlaying ? 'Click to Lift Arm ■' : 'Click to Drop Needle ▶' });
+                onHudChange?.({ label: hit === 'Tonearm' ? 'TONEARM' : 'SPINDLE', value: state.isCueing ? 'Click to Stop ■' : state.isPlaying ? 'Click to Lift Arm ■' : 'Click to Drop Needle ▶' });
             } else if (hit === 'Vinyl_Record' || hit === 'Platter') {
-                setCursor('grab');
-                onHudChange?.({ label: 'VINYL 180G', value: state.isPlaying ? 'Drag to Nudge Tempo · Click Stop' : 'Click to Spin ▶' });
+                setCursor(state.isCueing ? 'pointer' : 'grab');
+                onHudChange?.({ label: 'VINYL 180G', value: state.isCueing ? 'Click to Stop ■' : state.isPlaying ? 'Drag to Nudge Tempo · Click Stop' : 'Click to Spin ▶' });
             }
         },
         [findInteractiveNode, onHudChange],
@@ -774,29 +846,43 @@ export function TurntableRig3D({
             strobeMaterials: rigStrobeMats,
         } = rigHandlesRef.current;
 
-        // 0. Exact single-matrix CSS3D projection of main-tree React 19 <TurntableOledScreen /> onto OLED_Display
-        const anchor = oledAnchorRef.current;
-        if (anchor && size.width > 0 && size.height > 0) {
+        // Project the interactive DOM onto the same glass vertices as the renderer.
+        if (size.width > 0 && size.height > 0) {
+            const { display, pixelsToGlass } = oledFace;
             camera.updateMatrixWorld();
-            anchor.updateWorldMatrix(true, false);
+            display.updateWorldMatrix(true, false);
             const widthHalf = size.width * 0.5;
             const heightHalf = size.height * 0.5;
             const fov = camera.projectionMatrix.elements[5] * heightHalf;
             _oledCombinedMat
                 .copy(_oledMetersToCss)
                 .multiply(camera.matrixWorldInverse)
-                .multiply(anchor.matrixWorld)
-                .multiply(_oledLocalPxToMeters);
-            onOledTransform({
-                planeTransform: `translate(${widthHalf}px,${heightHalf}px) perspective(${fov}px) translateZ(${fov}px) ${formatMatrix3d(_oledCombinedMat)}`,
-            });
+                .multiply(display.matrixWorld)
+                .multiply(pixelsToGlass);
+            const prefix = `translate(${widthHalf}px,${heightHalf}px) perspective(${fov}px) translateZ(${fov}px)`;
+            const key = `${prefix} ${formatMatrix3d(_oledCombinedMat)}`;
+            if (oledProjection.current.key !== key) {
+                const crop = fitVisibleOled(oledFace, camera, oledOccluders);
+                const croppedToWorld = display.matrixWorld.clone().multiply(pixelsToGlass).multiply(crop);
+                const corners = [[0, 0], [OLED_HTML_WIDTH, 0], [0, OLED_HTML_HEIGHT], [OLED_HTML_WIDTH, OLED_HTML_HEIGHT]];
+                oledProjection.current = {
+                    key,
+                    transform: `${prefix} ${formatMatrix3d(_oledCombinedMat.multiply(crop))}`,
+                    corners: corners.map(([column, row]) => {
+                        const { x, y } = new THREE.Vector3(column, row, 0).applyMatrix4(croppedToWorld).project(camera);
+                        return [(x + 1) * widthHalf, (1 - y) * heightHalf];
+                    }),
+                };
+            }
+            onOledTransform({ planeTransform: oledProjection.current.transform });
         }
 
         // 1. Direct-drive platter / vinyl / center-weight inertial spin around tilted +9.6 deg normal
-        const targetOmega = state.isPlaying
+        const motorRunning = state.isPlaying || state.isCueing;
+        const targetOmega = motorRunning
             ? (33.33 / 60) * Math.PI * 2 * (effBpm / 120) * (reducedMotion ? 0.25 : 1)
             : 0;
-        const accel = state.isPlaying ? 5.2 : 2.8;
+        const accel = motorRunning ? 5.2 : 2.8;
         spinVelocityRef.current += (targetOmega - spinVelocityRef.current) * Math.min(1, delta * accel);
         if (Math.abs(spinVelocityRef.current) > 0.0004) {
             platterAngleRef.current -= spinVelocityRef.current * delta;
@@ -936,6 +1022,7 @@ export function TurntableRig3D({
                 nodeCount: Object.keys(rigNodes).length,
                 platterAngleRad: platterAngleRef.current,
                 tonearmAngleRad: tonearmAngleRef.current,
+                oledCornersPx: oledProjection.current.corners,
                 pitchOffsetZ,
                 knobAnglesRad,
                 padTravelY,
@@ -959,14 +1046,6 @@ export function TurntableRig3D({
 
             {/* Stationary Anisotropic "Bowtie / V" Light Sheen across the 180g Vinyl Micro-Grooves */}
             <VinylAnisotropicSheen position={basePositions.vinylSheenPos} />
-
-            {/* 3D Anchor locked flush to OLED_Display plane for live CSS3D HTML projection */}
-            <group
-                ref={oledAnchorRef}
-                name="OLED_CSS3D_Anchor"
-                position={basePositions.oledCenter}
-                rotation={[OLED_TILT_RAD, 0, 0]}
-            />
 
             {/* Embossed Warm 18k Gold Hex Emblem + StrudelAI Wordmark on Top 38.22-deg OLED Bezel */}
             <OledBezelBrandDecal

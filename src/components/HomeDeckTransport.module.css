@@ -1,0 +1,82 @@
+.toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px 14px 10px;
+    border-bottom: 1px solid var(--g3d-bark);
+}
+
+.menu {
+    position: fixed;
+    inset: 0;
+    width: min(21rem, calc(100vw - 28px));
+    max-height: min(28rem, calc(100dvh - 28px));
+    margin: auto;
+    overflow-y: auto;
+    padding: 12px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-panel);
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    color-scheme: dark;
+    box-shadow: var(--g3d-shadow-panel);
+}
+
+@supports (position-area: block-end span-inline-start) {
+    .menu {
+        inset: auto;
+        position-area: block-end span-inline-start;
+        position-try-fallbacks: flip-block;
+        justify-self: end;
+        margin: 8px 0;
+    }
+}
+
+.group {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+.group + .group { margin-top: 12px; }
+.group legend {
+    padding: 0;
+    margin-bottom: 6px;
+    color: var(--g3d-sage);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.views, .settings {
+    display: grid;
+    gap: 6px;
+}
+.views { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.settings { grid-template-columns: minmax(66px, 0.85fr) minmax(0, 1.35fr) minmax(62px, 0.8fr); }
+.field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--g3d-sage);
+}
+.field :is(input, select) {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 7px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-control);
+    background: var(--g3d-subsoil);
+    color: var(--g3d-bone);
+    font: 13px/1.2 var(--font-geist-mono), monospace;
+    font-variant-numeric: tabular-nums;
+}
+.field :is(input, select):focus-visible {
+    outline: 2px solid var(--g3d-amber);
+    outline-offset: 1px;
+}
+
+.recording { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }

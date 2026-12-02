@@ -193,13 +193,17 @@ export function WorkstationCanvas3D() {
     const [activeHud, setActiveHud] = useState<HardwareHudStatus | null>(null);
     const oledViewportRef = useRef<HTMLDivElement>(null);
     const oledPlaneRef = useRef<HTMLDivElement>(null);
+    const renderedGlass = useRef<{ plane: HTMLDivElement; transform: string } | null>(null);
 
     const applyOledTransform = useCallback((next: OledCss3dTransform) => {
         const vpEl = oledViewportRef.current;
         const planeEl = oledPlaneRef.current;
         if (!vpEl || !planeEl) return;
+        if (renderedGlass.current?.plane === planeEl && renderedGlass.current.transform === next.planeTransform) return;
         planeEl.style.transform = next.planeTransform;
+        vpEl.style.visibility = 'visible';
         vpEl.style.opacity = '1';
+        renderedGlass.current = { plane: planeEl, transform: next.planeTransform };
     }, []);
 
     useEffect(() => {
@@ -222,15 +226,11 @@ export function WorkstationCanvas3D() {
         </div>
     );
 
-    if (webglReady === false) {
-        return <div className={styles.stage}>{fallbackPanel}</div>;
-    }
-
     return (
-        <div className={styles.stage} data-testid="workstation-3d-stage">
-            <div className={styles.canvasShell} onContextMenu={(e) => e.preventDefault()}>
-                {webglReady === true ? (
-                    <CanvasErrorBoundary fallback={fallbackPanel}>
+        <div className={styles.stage} data-testid={webglReady ? 'workstation-3d-stage' : undefined}>
+            {webglReady ? (
+                <CanvasErrorBoundary fallback={fallbackPanel}>
+                    <div className={styles.canvasShell} onContextMenu={(e) => e.preventDefault()}>
                         <Canvas
                             dpr={[1, 2]}
                             gl={{
@@ -315,42 +315,38 @@ export function WorkstationCanvas3D() {
                                 />
                             </Suspense>
                         </Canvas>
-                    </CanvasErrorBoundary>
-                ) : (
-                    <div className={styles.fallbackShell} aria-busy="true">
-                        <TurntableOledScreen compact={isCompact} />
-                    </div>
-                )}
-
-                {webglReady === true && !isCompact && (
-                    <div ref={oledViewportRef} className={styles.oledCss3dViewport}>
-                        <div ref={oledPlaneRef} className={styles.oledCss3dPlane}>
-                            <div
-                                className={styles.oledHtmlWrapper}
-                                style={{ width: OLED_HTML_WIDTH, height: OLED_HTML_HEIGHT }}
-                                onPointerDown={(e) => e.stopPropagation()}
-                            >
-                                <TurntableOledScreen />
+                        {!isCompact && (
+                            <div ref={oledViewportRef} className={styles.oledCss3dViewport}>
+                                <div ref={oledPlaneRef} className={styles.oledCss3dPlane}>
+                                    <div
+                                        className={styles.oledHtmlWrapper}
+                                        style={{ width: OLED_HTML_WIDTH, height: OLED_HTML_HEIGHT }}
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                        data-testid="workstation-oled-glass"
+                                    >
+                                        <TurntableOledScreen />
+                                    </div>
+                                </div>
                             </div>
+                        )}
+
+                        {activeHud && (
+                            <div className={styles.liveControlHud} role="status" aria-live="polite">
+                                <span>{activeHud.label}</span>
+                                <strong>{activeHud.value}</strong>
+                            </div>
+                        )}
+                    </div>
+
+                    {isCompact && (
+                        <div className={styles.mobileOledDock}>
+                            <TurntableOledScreen compact />
                         </div>
-                    </div>
-                )}
+                    )}
 
-                {activeHud && (
-                    <div className={styles.liveControlHud} role="status" aria-live="polite">
-                        <span>{activeHud.label}</span>
-                        <strong>{activeHud.value}</strong>
-                    </div>
-                )}
-            </div>
-
-            {isCompact && (
-                <div className={styles.mobileOledDock}>
-                    <TurntableOledScreen compact />
-                </div>
-            )}
-
-            <KeyboardAccessibleControls />
+                    <KeyboardAccessibleControls />
+                </CanvasErrorBoundary>
+            ) : fallbackPanel}
         </div>
     );
 }
