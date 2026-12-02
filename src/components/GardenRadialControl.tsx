@@ -36,6 +36,7 @@ export interface GardenRadialControlProps {
     onWheelAudition?: (active: boolean) => void;
     wheelNeutral?: number;
     onPlayNote?: (branch: number) => void;
+    onSectorHover?: (branch: number | null) => void;
     disabled?: boolean;
     onGesture: (gesture: GardenGesture) => void;
     onSelect?: (branch: number) => void;
@@ -66,7 +67,7 @@ function wheelPoint(radius: number, degrees: number) {
 
 export function GardenRadialControl({
     branch = 0, radius = 0, radii, branchLabels = GARDEN_BRANCH_LABELS, fine, listening,
-    plantSeed = 'Garden', modWheel, onModWheelChange, onPlayNote, disabled, onGesture,
+    plantSeed = 'Garden', modWheel, onModWheelChange, onPlayNote, onSectorHover, disabled, onGesture,
     proximityEnabled = false, onProximityChange, onWheelAudition, wheelNeutral = 0,
     onSelect, onFineChange, onSeed, id, className, visual = 'svg',
 }: GardenRadialControlProps) {
@@ -74,13 +75,20 @@ export function GardenRadialControl({
     const setVisual = useGardenStore(state => state.setVisual);
     const [fineToggle, setFineToggle] = useState(false);
     const [hoverBranch, setHoverBranch] = useState<number | null>(null);
+    const [hoverSector, setHoverSector] = useState<number | null>(null);
+    const hoveredSector = useRef<number | null>(null);
     const hover = useRef<number | null>(null);
     const hoverVoice = useRef<number | null>(null);
     const dwell = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const onProximity = useRef(onProximityChange);
+    const onSectorHoverRef = useRef(onSectorHover);
     const onWheel = useRef(onWheelAudition);
     const wheelSounding = useRef(false);
-    useEffect(() => { onProximity.current = onProximityChange; onWheel.current = onWheelAudition; }, [onProximityChange, onWheelAudition]);
+    useEffect(() => {
+        onProximity.current = onProximityChange;
+        onSectorHoverRef.current = onSectorHover;
+        onWheel.current = onWheelAudition;
+    }, [onProximityChange, onSectorHover, onWheelAudition]);
     const silenceProximity = useCallback(() => {
         clearTimeout(dwell.current);
         dwell.current = undefined;
@@ -89,6 +97,18 @@ export function GardenRadialControl({
         hover.current = null;
         setHoverBranch(null);
     }, []);
+    const updateSectorHover = useCallback((next: number | null) => {
+        if (hoveredSector.current === next) return;
+        hoveredSector.current = next;
+        setHoverSector(next);
+        if (threeD) {
+            setVisual({ hoverSector: next, ...(next === null ? { pressedSector: null } : {}) });
+        }
+        if (next !== null) {
+            silenceProximity();
+        }
+        onSectorHoverRef.current?.(next);
+    }, [silenceProximity, setVisual, threeD]);
     const auditionWheel = useCallback((active: boolean) => {
         if (active === wheelSounding.current) return;
         wheelSounding.current = active;
@@ -117,7 +137,14 @@ export function GardenRadialControl({
         label: sectorLabelPosition(i, count, 84),
     })), [count]);
     useEffect(() => {
-        const cleanup = () => { drag.current?.(); wheelDrag.current?.(); sliderPointer.current = null; silenceProximity(); auditionWheel(false); };
+        const cleanup = () => {
+            drag.current?.();
+            wheelDrag.current?.();
+            sliderPointer.current = null;
+            silenceProximity();
+            updateSectorHover(null);
+            auditionWheel(false);
+        };
         const visibility = () => { if (document.hidden) cleanup(); };
         const key = () => { if (!drag.current && !wheelDrag.current) silenceProximity(); };
         window.addEventListener('blur', cleanup);
@@ -131,7 +158,7 @@ export function GardenRadialControl({
             document.removeEventListener('visibilitychange', visibility);
             cleanup();
         };
-    }, [plantSeed, disabled, auditionWheel, silenceProximity]);
+    }, [plantSeed, disabled, auditionWheel, silenceProximity, updateSectorHover]);
     useEffect(() => {
         if (proximityEnabled) return;
         clearTimeout(dwell.current);
@@ -187,7 +214,7 @@ export function GardenRadialControl({
             // Direct pitch-to-pitch changes preserve a single continuous voice.
             hoverVoice.current = next;
             onProximity.current?.(next);
-        }, 48);
+        }, 12);
     };
     const startBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || wheelSounding.current || !event.isPrimary || event.button !== 0) return;
@@ -341,13 +368,34 @@ export function GardenRadialControl({
         if (!threeD) return;
         return () => setVisual({ hoverSector: null, pressedSector: null, hoverBranch: null, draggingBranch: null });
     }, [threeD, setVisual]);
-    const sectorPointer = threeD ? (i: number) => ({
-        onPointerEnter: () => setVisual({ hoverSector: i }),
-        onPointerLeave: () => setVisual({ hoverSector: null, pressedSector: null }),
-        onPointerDown: () => setVisual({ pressedSector: i }),
-        onPointerUp: () => setVisual({ pressedSector: null }),
-        onPointerCancel: () => setVisual({ pressedSector: null }),
-    }) : () => ({});
+    const senseRing = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (disabled || drag.current || wheelSounding.current || wheelDrag.current) return;
+        if (event.pointerType === 'touch' || event.buttons || !event.isPrimary) return;
+        const svg = ringRef.current;
+        if (!svg) return;
+        const { x, y } = pointInBulb(svg, event);
+        const dist = Math.hypot(x, y);
+        const inner = GARDEN_RING_HIT_INNER_RATIO * GARDEN_VIEW;
+        const outer = GARDEN_RING_HIT_RATIO * GARDEN_VIEW;
+        if (dist >= inner && dist <= outer) {
+            updateSectorHover(branchFromPoint(x, y, count));
+        } else if (hoveredSector.current !== null) {
+            updateSectorHover(null);
+        }
+    };
+    const sectorPointer = (i: number) => ({
+        onPointerEnter: (event: ReactPointerEvent<SVGGElement>) => {
+            if (disabled || drag.current || wheelSounding.current || wheelDrag.current) return;
+            if (event.pointerType === 'touch' || event.buttons || !event.isPrimary) return;
+            updateSectorHover(i);
+        },
+        onPointerLeave: () => {
+            if (threeD) setVisual({ pressedSector: null });
+        },
+        onPointerDown: () => { if (threeD) setVisual({ pressedSector: i }); },
+        onPointerUp: () => { if (threeD) setVisual({ pressedSector: null }); },
+        onPointerCancel: () => { if (threeD) setVisual({ pressedSector: null }); },
+    });
     const wheelRadius = WHEEL_MIN + WHEEL_TRAVEL * value;
     const arcStart = wheelPoint(wheelRadius, 35);
     const arcEnd = wheelPoint(wheelRadius, 74);
@@ -365,8 +413,11 @@ export function GardenRadialControl({
             aria-label={`Grow: seed and ${count} pitch branches`} aria-disabled={disabled || undefined}
             data-growth={growthPercent(lengths[branch])} data-listening={listening || undefined}
             data-selected-branch={branch} data-hover-branch={hoverBranch ?? undefined}
+            data-hover-sector={hoverSector ?? undefined}
             data-plant-seed={plantSeed} data-radii={JSON.stringify(lengths)} data-dragging={dragging || undefined}
-            data-visual={visual}>
+            data-visual={visual}
+            onPointerMove={senseRing}
+            onPointerLeave={() => { if (!drag.current) { silenceProximity(); updateSectorHover(null); } }}>
             {visual === 'r3f'
                 ? <div className={styles.sceneHost} data-garden-plant-scene="" data-renderer="webgl" data-engine="r3f" aria-hidden="true"/>
                 : visual === 'booting'
@@ -375,7 +426,7 @@ export function GardenRadialControl({
             <svg viewBox="0 0 200 200" className={styles.surface} aria-hidden="true">
                 <path ref={currentArc} data-proximity-arc="" className={styles.proximityArc}/>
                 <circle data-grow-surface="" className={styles.dragSurface} cx="100" cy="100" r={GARDEN_PLANT_LIMIT + 4}
-                    onPointerDown={startBranch} onPointerMove={senseBranch}
+                    onPointerDown={startBranch} onPointerEnter={() => updateSectorHover(null)} onPointerMove={senseBranch}
                     onPointerLeave={() => { if (!drag.current) silenceProximity(); }}/>
                 <g data-filter-wheel-handle="" className={styles.wheelArc} onPointerDown={startWheel}
                     onDoubleClick={() => { if (!disabled) setWheel(wheelNeutral); }}
@@ -401,7 +452,7 @@ export function GardenRadialControl({
                     const y = sector.label.top * 2;
                     return <g key={i} className={styles.sector} role="button" tabIndex={disabled ? -1 : (i === branch ? 0 : -1)}
                         aria-label={`${branchLabels[i]}, play at ${growthPercent(lengths[i])} growth`} aria-pressed={i === branch}
-                        data-branch={i} data-tip-hover={i === hoverBranch || undefined}
+                        data-branch={i} data-tip-hover={i === hoverBranch || undefined} data-sector-hover={i === hoverSector || undefined}
                         onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)} {...sectorPointer(i)}>
                         <path className={styles.sectorHit} d={sector.hit}/>
                         <rect className={styles.sectorHit} x={x - 14.5} y={y - 14.5} width="29" height="29"/>

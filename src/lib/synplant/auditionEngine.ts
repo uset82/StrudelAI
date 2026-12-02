@@ -9,7 +9,7 @@ import {
     computePhraseEventFingerprint,
     gardenTimbreForGenome,
 } from './growVariations';
-import { loadGardenSample, resolveGardenSample } from './gardenSamples';
+import { getCachedGardenSample, loadGardenSample, resolveGardenSample } from './gardenSamples';
 import { GardenPatchBus, scheduleGardenPhraseVoice } from './gardenPreviewVoice';
 import { GardenFilterWheel } from './gardenFilterWheel';
 import { resolveGardenPatchControls, type GardenPatchControls } from './gardenPatchControls';
@@ -143,6 +143,9 @@ export class GardenAuditionEngine {
 
     private oneShotCleanup: (() => void) | null = null;
     private oneShotTimer: ReturnType<typeof setTimeout> | null = null;
+    private sectorHitCleanups = new Set<() => void>();
+    private openHatCleanups = new Set<() => void>();
+    private prewarmedKits = new Set<string>();
 
     private phraseRunning = false;
     private phrase: ComparisonPhrase | null = null;
@@ -313,6 +316,7 @@ export class GardenAuditionEngine {
         this.filterWheel.clearVoices();
         this.patchBus?.dispose();
         this.patchBus = null;
+        this.prewarmedKits.clear();
         // Create/resume the replacement inside the click, while user activation is available.
         if (this.ctx && this.ctx.state !== 'closed') void this.ctx.close().catch(() => {});
         this.ctx = null;
@@ -320,6 +324,63 @@ export class GardenAuditionEngine {
         this.compressor = null;
         this.noiseBuffer = null;
         return this.unlock();
+    }
+
+    /**
+     * Silently unlocks Web Audio on pointer hover only when the browser has already seen a user gesture
+     * (`userActivation.hasBeenActive`). Never creates an AudioContext on cold load and never raises
+     * a blocking error alert if autoplay stays suspended.
+     */
+    async unlockQuiet(): Promise<boolean> {
+        if (this.ctx && this.ctx.state === 'running' && this.patchBus) return true;
+        if (typeof window === 'undefined') return false;
+        const activated = typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive);
+        if (!activated && !this.ctx) return false;
+        const { ctx } = this.ensureContextSync();
+        if (!ctx || !this.patchBus) return false;
+        if (ctx.state === 'running') {
+            this.emit({ audioState: 'running', unlockError: null });
+            return true;
+        }
+        try {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                ctx.resume(),
+                new Promise<void>(resolve => { timer = setTimeout(resolve, 600); }),
+            ]);
+            if (timer !== undefined) clearTimeout(timer);
+            if (this.ctx === ctx && (ctx.state as AudioContextState) === 'running') {
+                this.emit({ audioState: 'running', unlockError: null });
+                return true;
+            }
+        } catch {
+            // Stay silent on hover if autoplay policy still requires an explicit click.
+        }
+        return false;
+    }
+
+    /**
+     * Lazily decode and cache all 12 ring articulations for the active drum kit once audio is running,
+     * so gliding across C..B fires decoded WAV hits synchronously with ~2 ms latency.
+     */
+    prewarmDrumKit(genome: TrackGenome) {
+        const ctx = this.ctx;
+        if (!ctx || ctx.state !== 'running') return;
+        if (genome.trackId !== 'drums' || !isDrumKitId(genome.drumKit)) return;
+        const takeOffset = Math.max(0, Math.trunc(genome.drumTake ?? 0));
+        const cacheKey = `${genome.drumKit}:${takeOffset}`;
+        if (this.prewarmedKits.has(cacheKey)) return;
+        this.prewarmedKits.add(cacheKey);
+        const kit = getDrumKit(genome.drumKit);
+        const seen = new Set<string>();
+        for (const art of DRUM_BRANCH_ARTICULATIONS) {
+            const token = kit.tokens[art.slot];
+            const take = art.take + takeOffset;
+            const key = `${token}:${take}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            void loadGardenSample(ctx, token, take);
+        }
     }
 
     private applyGenomeToHold(graph: ActiveHoldGraph, genome: TrackGenome, noteName: string, immediate = false) {
@@ -546,6 +607,12 @@ export class GardenAuditionEngine {
         }
     }
 
+    private stopSectorHits() {
+        for (const cleanup of Array.from(this.sectorHitCleanups)) cleanup();
+        this.sectorHitCleanups.clear();
+        this.openHatCleanups.clear();
+    }
+
     private stopOneShot() {
         if (this.oneShotTimer !== null) {
             clearTimeout(this.oneShotTimer);
@@ -554,6 +621,7 @@ export class GardenAuditionEngine {
         const cleanup = this.oneShotCleanup;
         this.oneShotCleanup = null;
         if (cleanup) cleanup();
+        this.stopSectorHits();
     }
 
     /** Begin continuous branch audition on pointer/touch down. */
@@ -700,79 +768,40 @@ export class GardenAuditionEngine {
         return startTime + hitDur;
     }
 
-    /** Play a single real recorded drum kit articulation when tapping a ring sector (C..B) on a Drum patch. */
-    private async playDrumArticulationHit(
+    /** Schedule a real recorded drum articulation synchronously once its AudioBuffer is available. */
+    private schedulePolyphonicDrumHit(
+        ctx: AudioContext,
         genome: TrackGenome,
-        branch: number,
+        safeBranch: number,
+        art: (typeof DRUM_BRANCH_ARTICULATIONS)[number],
+        sample: Awaited<ReturnType<typeof loadGardenSample>>,
         options: {
             noteName?: string;
             growth?: number;
             sourceLabel?: string;
             slot?: GrowSlotId;
         },
-        token: number,
-    ): Promise<AuditionResult> {
-        const ctx = this.ctx;
-        const patchBus = this.patchBus;
-        if (!ctx || !patchBus) return { ok: false };
-
+    ) {
+        if (!this.patchBus || this.ctx !== ctx) return;
         const kit = getDrumKit(genome.drumKit);
-        const safeBranch = ((Math.round(branch) % 12) + 12) % 12;
-        const art = DRUM_BRANCH_ARTICULATIONS[safeBranch];
-        const sampleToken = kit.tokens[art.slot];
-        const takeIndex = art.take + (genome.drumTake ?? 0);
         const label = options.sourceLabel ?? `${kit.shortLabel} · ${art.label}`;
 
-        const abort = new AbortController();
-        let cleaned = false;
-        let releaseWheel: (() => void) | null = null;
-        let unbindPitch: (() => void) | null = null;
-        const activeSources: AudioScheduledSourceNode[] = [];
-        const activeNodes: AudioNode[] = [];
-        let busGain: GainNode | null = null;
-
-        const cleanup = () => {
-            if (cleaned) return;
-            cleaned = true;
-            abort.abort();
-            releaseWheel?.();
-            unbindPitch?.();
-            const now = ctx.currentTime;
-            if (busGain) {
-                try {
-                    busGain.gain.cancelScheduledValues(now);
-                    busGain.gain.setValueAtTime(Math.max(0.0001, busGain.gain.value), now);
-                    busGain.gain.linearRampToValueAtTime(0, now + 0.012);
-                } catch {}
-            }
-            for (const src of activeSources) {
-                try { src.stop(now + 0.018); } catch {}
-            }
-            setTimeout(() => {
-                for (const node of activeNodes) {
-                    try { node.disconnect(); } catch {}
-                }
-            }, 40);
-        };
-
-        this.oneShotCleanup = cleanup;
-        this.selectPatch(genome, options.slot, safeBranch, options.growth, true);
-        this.emit({
-            audioState: 'running',
-            listening: true,
-            soundingSlot: options.slot ?? null,
-            sourceLabel: label,
-            unlockError: null,
-            activeBranch: safeBranch,
-            activeNote: options.noteName ?? art.label,
-        });
-
-        const sample = await loadGardenSample(ctx, sampleToken, takeIndex, undefined, abort.signal);
-        if (cleaned || abort.signal.aborted || token !== this.sessionToken || this.ctx !== ctx || !this.patchBus) {
-            return { ok: true };
+        // Closed hat chokes any ringing open hat just like a physical drum kit.
+        if (art.slot === 'hh') {
+            for (const choke of Array.from(this.openHatCleanups)) choke();
+            this.openHatCleanups.clear();
         }
 
-        const now = ctx.currentTime + 0.008;
+        // Cap overlapping hover/tap drum voices to prevent clipping during fast circular sweeps.
+        while (this.sectorHitCleanups.size >= 10) {
+            const oldest = this.sectorHitCleanups.values().next().value;
+            if (!oldest) break;
+            oldest();
+        }
+
+        this.selectPatch(genome, options.slot, safeBranch, options.growth, true);
+
+        const now = ctx.currentTime + 0.002;
         const timbre = resolveTimbreGenes(genome);
         const cutoff = clamp(genomeCutoffHz(genome), 420, 15500);
 
@@ -780,27 +809,30 @@ export class GardenAuditionEngine {
         filter.type = 'lowpass';
         filter.frequency.setValueAtTime(cutoff, now);
         filter.Q.setValueAtTime(clamp(timbre.resonance * 0.35, 0.7, 4.5), now);
-        releaseWheel = this.filterWheel.attach(filter);
+        const releaseWheel = this.filterWheel.attach(filter);
 
-        busGain = ctx.createGain();
+        const busGain = ctx.createGain();
         const isHat = art.slot === 'hh' || art.slot === 'oh' || art.slot === 'rd';
-        busGain.gain.setValueAtTime(clamp(genome.gain * (isHat ? 0.65 : 1.02), 0.35, 1.18), now);
+        busGain.gain.setValueAtTime(clamp(genome.gain * (isHat ? 0.68 : 1.04), 0.38, 1.18), now);
         busGain.connect(filter);
         filter.connect(this.patchBus.input);
-        activeNodes.push(busGain, filter);
 
-        let endTime = now + 0.32;
+        const activeSources: AudioScheduledSourceNode[] = [];
+        const activeNodes: AudioNode[] = [busGain, filter];
+        let unbindPitch: (() => void) | null = null;
+        let endTime = now + 0.30;
+
         if (sample?.buffer) {
             const source = ctx.createBufferSource();
             source.buffer = sample.buffer;
             source.playbackRate.setValueAtTime(sample.playbackRate, now);
-            const rawDur = clamp(sample.buffer.duration / Math.max(0.25, sample.playbackRate), 0.08, 2.2);
+            const rawDur = clamp(sample.buffer.duration / Math.max(0.25, sample.playbackRate), 0.07, 1.85);
             const dur = this.patchRelease !== undefined && this.patchRelease < rawDur
-                ? Math.max(0.06, this.patchRelease)
+                ? Math.max(0.05, this.patchRelease)
                 : rawDur;
             const env = ctx.createGain();
             env.gain.setValueAtTime(1, now);
-            const fadeStart = Math.max(now + 0.02, now + dur - 0.018);
+            const fadeStart = Math.max(now + 0.016, now + dur - 0.016);
             env.gain.setValueAtTime(1, fadeStart);
             env.gain.linearRampToValueAtTime(0, now + dur);
             source.connect(env);
@@ -815,18 +847,147 @@ export class GardenAuditionEngine {
             endTime = this.scheduleSyntheticDrumFallbackHit(ctx, busGain, now, art.slot, 0.95, cutoff, activeSources, activeNodes);
         }
 
-        this.oneShotTimer = setTimeout(() => {
-            if (this.oneShotCleanup === cleanup) {
-                cleanup();
-                this.oneShotCleanup = null;
-                this.oneShotTimer = null;
-                if (!this.holdGraph && !this.phraseRunning) {
-                    this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeBranch: null, activeNote: null });
-                }
+        let cleaned = false;
+        let finishTimer: ReturnType<typeof setTimeout> | null = null;
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            if (finishTimer !== null) {
+                clearTimeout(finishTimer);
+                finishTimer = null;
             }
-        }, Math.max(90, Math.ceil((endTime - ctx.currentTime + 0.05) * 1000)));
+            this.sectorHitCleanups.delete(cleanup);
+            this.openHatCleanups.delete(cleanup);
+            releaseWheel();
+            unbindPitch?.();
+            const t = ctx.currentTime;
+            try {
+                busGain.gain.cancelScheduledValues(t);
+                busGain.gain.setValueAtTime(Math.max(0.0001, busGain.gain.value), t);
+                busGain.gain.linearRampToValueAtTime(0, t + 0.012);
+            } catch {}
+            for (const src of activeSources) {
+                try { src.stop(t + 0.018); } catch {}
+            }
+            setTimeout(() => {
+                for (const node of activeNodes) {
+                    try { node.disconnect(); } catch {}
+                }
+            }, 35);
+            if (!this.sectorHitCleanups.size && !this.oneShotCleanup && !this.holdGraph && !this.phraseRunning && this.status.listening) {
+                this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeBranch: null, activeNote: null });
+            }
+        };
 
+        this.sectorHitCleanups.add(cleanup);
+        if (art.slot === 'oh') this.openHatCleanups.add(cleanup);
+
+        this.emit({
+            audioState: 'running',
+            listening: true,
+            soundingSlot: options.slot ?? null,
+            sourceLabel: label,
+            unlockError: null,
+            activeBranch: safeBranch,
+            activeNote: options.noteName ?? art.label,
+        });
+
+        finishTimer = setTimeout(() => {
+            finishTimer = null;
+            cleanup();
+        }, Math.max(80, Math.ceil((endTime - ctx.currentTime + 0.04) * 1000)));
+    }
+
+    /** Play a single real recorded drum kit articulation when tapping or gliding over a ring sector (C..B). */
+    private async playDrumArticulationHit(
+        genome: TrackGenome,
+        branch: number,
+        options: {
+            noteName?: string;
+            growth?: number;
+            sourceLabel?: string;
+            slot?: GrowSlotId;
+            polyphonic?: boolean;
+        },
+        token: number,
+    ): Promise<AuditionResult> {
+        const ctx = this.ctx;
+        const patchBus = this.patchBus;
+        if (!ctx || !patchBus) return { ok: false };
+
+        this.prewarmDrumKit(genome);
+
+        const kit = getDrumKit(genome.drumKit);
+        const safeBranch = ((Math.round(branch) % 12) + 12) % 12;
+        const art = DRUM_BRANCH_ARTICULATIONS[safeBranch];
+        const sampleToken = kit.tokens[art.slot];
+        const takeIndex = art.take + (genome.drumTake ?? 0);
+
+        // Zero-latency synchronous fast-path when the WAV buffer is already prewarmed/cached.
+        const cached = getCachedGardenSample(ctx, sampleToken, takeIndex);
+        if (cached) {
+            this.schedulePolyphonicDrumHit(ctx, genome, safeBranch, art, cached, options);
+            return { ok: true };
+        }
+
+        const abort = new AbortController();
+        const cancelPending = () => { abort.abort(); this.sectorHitCleanups.delete(cancelPending); };
+        this.sectorHitCleanups.add(cancelPending);
+
+        const sample = await loadGardenSample(ctx, sampleToken, takeIndex, undefined, abort.signal);
+        this.sectorHitCleanups.delete(cancelPending);
+        if (abort.signal.aborted || this.ctx !== ctx || !this.patchBus) return { ok: true };
+        if (!options.polyphonic && token !== this.sessionToken) return { ok: true };
+
+        this.schedulePolyphonicDrumHit(ctx, genome, safeBranch, art, sample, options);
         return { ok: true };
+    }
+
+    /**
+     * Ultra-sensitive outer-ring hover trigger (0 ms dwell).
+     * - Drums: polyphonic zero-latency real WAV kit articulations with automatic prewarming & hi-hat choke.
+     * - Pitched tracks: crisp immediate chromatic audition note with smooth click-free transition.
+     */
+    async triggerSectorHover(
+        genome: TrackGenome,
+        options: {
+            branch: number;
+            growth?: number;
+            noteName?: string;
+            slot?: GrowSlotId;
+            sourceLabel?: string;
+            allowSilentUnlock?: boolean;
+        },
+    ): Promise<AuditionResult> {
+        if (this.phraseRunning) return { ok: false };
+        if (!this.ctx || this.ctx.state !== 'running' || !this.patchBus) {
+            if (!options.allowSilentUnlock) return { ok: false };
+            const ready = await this.unlockQuiet();
+            if (!ready || !this.ctx || !this.patchBus) return { ok: false };
+        }
+
+        if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit)) {
+            this.stopHold(true);
+            if (this.oneShotCleanup) {
+                const cleanup = this.oneShotCleanup;
+                this.oneShotCleanup = null;
+                if (this.oneShotTimer !== null) {
+                    clearTimeout(this.oneShotTimer);
+                    this.oneShotTimer = null;
+                }
+                cleanup();
+            }
+            return this.playDrumArticulationHit(genome, options.branch, { ...options, polyphonic: true }, this.sessionToken);
+        }
+
+        return this.auditionOnce(genome, {
+            noteName: options.noteName ?? branchNoteName(options.branch, genome.trackId),
+            branch: options.branch,
+            growth: options.growth,
+            durationMs: 340,
+            slot: options.slot,
+            sourceLabel: options.sourceLabel,
+        });
     }
 
     /**
@@ -1047,7 +1208,7 @@ export class GardenAuditionEngine {
         }
 
         if (genome.trackId === 'drums' && isDrumKitId(genome.drumKit) && options.branch !== undefined) {
-            return this.playDrumArticulationHit(genome, options.branch, options, token);
+            return this.playDrumArticulationHit(genome, options.branch, { ...options, polyphonic: true }, token);
         }
 
         const ctx = this.ctx;
@@ -1878,6 +2039,7 @@ export class GardenAuditionEngine {
         this.filterWheel.clearVoices();
         this.patchBus?.dispose();
         this.patchBus = null;
+        this.prewarmedKits.clear();
         if (this.ctx && this.ctx.state !== 'closed') {
             void this.ctx.close().catch(() => {});
         }

@@ -54,7 +54,8 @@
     dominant-baseline: central;
     pointer-events: none;
 }
-.sector:hover .sectorFace { fill: #5b6965; }
+.sector:hover .sectorFace, .sector[data-sector-hover] .sectorFace { fill: #5b6965; }
+.sector[data-sector-hover] .noteLabel { fill: #fff6dc; }
 .sector[aria-pressed="true"] .sectorFace { fill: #625840; }
 .sector[aria-pressed="true"] .sectorSeam, .sector[aria-pressed="true"] .tick {
     stroke: var(--studio-amber, #efb661);
@@ -125,6 +126,7 @@
 .ring3d .sector:focus-visible .sectorSeam { stroke: #aee078; stroke-width: 2.4; }
 .ring3d .noteLabel { fill: #ece4cf; paint-order: stroke; stroke: rgba(4, 8, 5, 0.55); stroke-width: 1.4px; }
 .ring3d .sector[aria-pressed="true"] .noteLabel { fill: #fff3dc; stroke: rgba(70, 38, 8, 0.55); }
+.ring3d .sector[data-sector-hover] .noteLabel { fill: #fff8e2; stroke: rgba(112, 74, 16, 0.78); font-size: 10.2px; }
 .bulb[data-visual="r3f"] .arcLine { stroke: rgba(230, 166, 82, 0.55); }
 .bulb[data-visual="r3f"] .arcKnob { fill: #e6a652; stroke: #3a2a12; }
 .bulb[data-visual="r3f"] + .controls .wheelControl input { accent-color: var(--g3d-brass, #e6a652); }

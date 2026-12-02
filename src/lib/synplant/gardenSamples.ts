@@ -11,6 +11,21 @@ interface GardenSample {
 type DecodedGardenSample = GardenSample & { buffer: AudioBuffer };
 type Decoder = Pick<BaseAudioContext, 'decodeAudioData' | 'state'>;
 const decoded = new WeakMap<Decoder, Map<string, Promise<AudioBuffer>>>();
+const readyBuffers = new WeakMap<Decoder, Map<string, AudioBuffer>>();
+
+/** Zero-latency synchronous lookup for an already-decoded sample buffer on this AudioContext. */
+export function getCachedGardenSample(
+    ctx: Decoder,
+    sound: string,
+    sampleIndex?: number,
+    note?: string | number,
+): DecodedGardenSample | null {
+    if (ctx.state === 'closed') return null;
+    const sample = resolveGardenSample(sound, sampleIndex, note);
+    if (!sample) return null;
+    const buffer = readyBuffers.get(ctx)?.get(sample.url);
+    return buffer ? { ...sample, buffer } : null;
+}
 
 function sampleRequest(sound: string, index?: number) {
     const match = /^([a-z][a-z\d_-]*)(?::(-?\d+))?$/i.exec(sound.trim());
@@ -82,6 +97,12 @@ export async function loadGardenSample(ctx: Decoder, sound: string, sampleIndex?
                     return fetchDecode(sample.fallbackUrl);
                 }
                 throw err;
+            }).then(buf => {
+                let ready = readyBuffers.get(ctx);
+                if (!ready) { ready = new Map(); readyBuffers.set(ctx, ready); }
+                ready.set(key, buf);
+                if (ready.size > 128) ready.delete(ready.keys().next().value!);
+                return buf;
             });
             cache.set(key, loading);
             const held = loading;

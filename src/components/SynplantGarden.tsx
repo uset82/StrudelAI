@@ -898,6 +898,43 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         else void engine.startHold(genome, options);
     }, [getEngine]);
 
+    const handleSectorHover = useCallback((branch: number | null) => {
+        if (branch === null) return;
+        if (dragRef.current || wheelHoldRef.current) return;
+        const existing = engineRef.current;
+        if (existing?.getStatus().phrasePlaying) return;
+        const alreadyRunning = existing?.getStatus().audioState === 'running';
+        const userActivated = typeof navigator !== 'undefined' && Boolean(navigator.userActivation?.hasBeenActive);
+        if (!alreadyRunning && !userActivated) return;
+
+        const snap = liveSnapshotRef.current;
+        const slot = selectedSlotRef.current;
+        const growth = snap.slotRadii[slot][branch] ?? 0;
+        const genome = evolveBranchGenome(snap.slotSeeds[slot], branch, growth);
+        const isDrumKit = activeTrackRef.current === 'drums' && isDrumKitId(genome.drumKit);
+        const noteName = branchNoteName(branch, activeTrackRef.current);
+        const kit = isDrumKit ? getDrumKit(genome.drumKit) : null;
+        const art = isDrumKit ? DRUM_BRANCH_ARTICULATIONS[((branch % 12) + 12) % 12] : null;
+        const label = kit && art ? `${kit.shortLabel} · ${art.label}` : `${NOTE_RING[branch]} sector (${noteName})`;
+        hoverRef.current = null;
+        void getEngine().triggerSectorHover(genome, {
+            branch,
+            growth,
+            noteName: art?.label ?? noteName,
+            slot: slotToGrowId(slot),
+            sourceLabel: label,
+            allowSilentUnlock: userActivated,
+        }).then(res => {
+            if (res.ok) {
+                showStatus(
+                    kit && art
+                        ? `${kit.shortLabel} · ${art.label} (${NOTE_RING[branch]})`
+                        : `${NOTE_RING[branch]} (${noteName}) · ${Math.round(growth * 100)}% growth`,
+                );
+            }
+        });
+    }, [getEngine, showStatus]);
+
     const handleProximity = useCallback((branch: number | null) => {
         const engine = engineRef.current;
         if (!engine || dragRef.current || wheelHoldRef.current) return;
@@ -911,8 +948,15 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         const status = engine.getStatus();
         if (status.audioState !== 'running' || status.phrasePlaying) return;
         hoverRef.current = branch;
+        const snap = liveSnapshotRef.current;
+        const slot = snap.selectedSlot;
+        const seed = snap.slotSeeds[slot];
+        if (snap.target.trackId === 'drums' && isDrumKitId(seed.drumKit)) {
+            handleSectorHover(branch);
+            return;
+        }
         holdAtBranch(branch, last !== null && status.listening);
-    }, [holdAtBranch]);
+    }, [handleSectorHover, holdAtBranch]);
 
     const handleWheelAudition = useCallback((active: boolean, allowUnlock = false) => {
         const engine = engineRef.current;
@@ -1565,6 +1609,12 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         wheelPositionRef.current = page === 'grow' ? modWheel : 0;
         engineRef.current?.setFilterWheel(wheelPositionRef.current);
     }, [auditionStatus.audioState, page, modWheel]);
+    useEffect(() => {
+        if (auditionStatus.audioState !== 'running') return;
+        if (activeTrack === 'drums' && isDrumKitId(activeSlotSeed.drumKit)) {
+            engineRef.current?.prewarmDrumKit(activeSlotSeed);
+        }
+    }, [auditionStatus.audioState, activeTrack, activeSlotSeed]);
     const selectedGrowth = bulbGrowth[selectedBranch] ?? 0;
     const selectedNoteName = branchNoteName(selectedBranch, activeTrack);
     const currentTrackPattern = state?.tracks?.[activeTrack]?.pattern || 'silence';
@@ -1790,6 +1840,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                             proximityEnabled={auditionStatus.audioState === 'running' && !auditionStatus.phrasePlaying}
                                             onProximityChange={handleProximity}
                                             onPlayNote={playRingNote}
+                                            onSectorHover={handleSectorHover}
                                             branch={selectedBranch}
                                             radius={selectedGrowth}
                                             radii={bulbGrowth}
