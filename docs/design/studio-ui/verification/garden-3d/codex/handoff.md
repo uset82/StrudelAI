@@ -62,3 +62,11 @@ Garden visual QA passed at 1672×941, 1920×1080, 1440×900, 1280×720 and 390×
 Run the focused browser checks with `node tools/test-garden-3d-browser.mjs http://127.0.0.1:3163 --headed --tone-only`.
 
 The focused suite passed all six layouts, pointer and keyboard input on every dial, Reset, and touch drag at 390×844. The captured Tuning tap had one audible onset. TypeScript, targeted ESLint, and six Garden geometry and GLB checks passed. [Browser results](tone-controls-results.json)
+
+## Machined brass and Tuning focus
+
+The live 3D scene draws the outer bezel with a rounded crown, deep shoulder and recessed tooling groove. The inner ring has a rolled edge around the chamber glass. The FreeCAD and STEP models share the Blender profiles, and the exported mesh uses smooth normals and concentric UVs for a satin finish. `NEWCHANGES/GROW.glb` supplied the shape reference.
+
+All five dials have a satin cap, dark knurling and a short index mark. Pointer gestures clear the separate focus halo. Keyboard focus is visible and returns after switching from mouse input to arrow keys. At 1144×1013, the 70 px Tuning target clears the projected outer bezel by 9.7 px. [Live Garden detail](machined-brass-1144x1013.png)
+
+Blender's four-angle review and the FreeCAD and GLB contracts passed. The five standard visual viewports passed, and the headed Garden regression verified all twelve audible pitch sectors, all five dials, Reset, touch drag and the playable no-WebGL fallback. The hardware GLB is 483,536 bytes and loads without decoder extensions.

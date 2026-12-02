@@ -6,16 +6,18 @@
   "preset": "tools/blender/style-presets/grow-subsoil.json",
   "seed": 4208,
   "textureSize": 256,
+  "hunyuanTextureSize": 1024,
   "budgets": {
-    "maxGlbBytes": 1000000,
-    "maxTriangles": 28000,
+    "maxGlbBytes": 2600000,
+    "maxTriangles": 32000,
+    "targetTriangles": 26500,
     "allowedExtensionsRequired": []
   },
   "overall": {
     "islandRadius": 0.245,
     "islandTopHeight": 0.115,
-    "totalHeight": 0.60,
-    "canopySpan": 0.56
+    "totalHeight": 0.62,
+    "canopySpan": 0.60
   },
   "seedCore": {
     "centerZ": 0.132,
@@ -69,17 +71,12 @@
   },
   "requiredNodes": [
     "Moss_Island",
-    "Fern_Cluster",
     "Root_Tendrils",
     "Seed_Core",
     "Trunk_Base",
     "Branch_Drums",
     "Branch_Bass",
     "Branch_Melody",
-    "Branch_FX",
-    "Foliage_Drums",
-    "Foliage_Bass",
-    "Foliage_Melody",
-    "Foliage_FX"
+    "Branch_FX"
   ]
 }

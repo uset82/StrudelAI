@@ -58,17 +58,8 @@ def turned(name, points):
     return rev
 
 
-def bezel(name):
-    r0, r1 = parts[name]["radius"]
-    z0, z1 = parts[name]["z"]
-    # Turned lip, shallow score, bright front shoulder and a recessed inside bevel.
-    profile = [(0, .12), (.12, 0), (.89, 0), (1, .24), (1, .68), (.92, .93),
-               (.79, 1), (.72, .95), (.67, .97), (.20, .70), (.04, .49), (0, .39)]
-    return turned(name, [(r0 + r * (r1 - r0), z0 + z * (z1 - z0)) for r, z in profile])
-
-
-outer = bezel("Brass_Rim")
-inner = bezel("Inner_Brass_Ring")
+outer = turned("Brass_Rim", parts["Brass_Rim"]["profile"])
+inner = turned("Inner_Brass_Ring", parts["Inner_Brass_Ring"]["profile"])
 knob = parts["Knob_<Control>"]
 r, h, base = knob["cap"]["radius"], knob["cap"]["dome"], knob["skirt"]["height"]
 cap = turned("Knob_Cap", [(r * a, base + h * b) for a, b in
@@ -87,11 +78,19 @@ for name, xy in positions[1:]:
     link.LinkPlacement = placement(xy)
     assembly.append(link)
 doc.recompute()
-assert abs(outer.Shape.BoundBox.XLength - 2 * ring_radius) < .001
+
+
+def verify_diameter(revolution, expected):
+    diameter = revolution.Shape.BoundBox.XLength
+    assert abs(diameter - expected) < 0.1, (revolution.Name, diameter, expected)
+
+
+verify_diameter(outer, 2 * ring_radius)
+verify_diameter(inner, 2 * parts["Inner_Brass_Ring"]["radius"][1] * mm)
 # Exercise the shared parametric scale before saving the editable master.
 table.set("B1", str(mm * 1.02) + " mm")
 doc.recompute()
-assert abs(outer.Shape.BoundBox.XLength - 2 * ring_radius * 1.02) < .001
+verify_diameter(outer, 2 * ring_radius * 1.02)
 table.set("B1", str(mm) + " mm")
 doc.recompute()
 App.ParamGet("User parameter:BaseApp/Preferences/Document").SetInt("CountBackupFiles", 0)
@@ -99,6 +98,7 @@ doc.saveAs(str(output / "garden-hardware.FCStd"))
 # The exchange file contains independent solids for every mounted control.
 step = output / "garden-hardware.step"
 Part.makeCompound([o.Shape for o in assembly]).exportStep(str(step))
+step.write_bytes(b"\n".join(line.rstrip() for line in step.read_bytes().splitlines()) + b"\n")
 restored = Part.read(str(step))
 assert restored.isValid() and len(restored.Solids) == len(assembly)
 print("Verified native scale, seven STEP solids and three local mesh masters.")

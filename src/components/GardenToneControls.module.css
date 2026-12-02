@@ -108,29 +108,13 @@
     pointer-events: auto;
 }
 
-.dial::after {
-    position: absolute;
-    inset: 0;
-    border: 1px solid transparent;
-    border-radius: inherit;
-    content: '';
-    pointer-events: none;
-    transition: border-color var(--g3d-fast, 120ms);
-}
-
-.dial:has(.range:hover)::after { border-color: var(--g3d-lichen-text, #8fa293); }
-.dial:has(.range:active)::after { border-color: var(--g3d-brass, #e6a652); }
-.dial:has(.range:focus-visible)::after {
-    outline: 2px solid var(--g3d-amber, #f6b765);
-    outline-offset: 2px;
-}
-
 .travel, .amount { fill: none; stroke-width: 2.1; stroke-linecap: round; }
-.travel { stroke: var(--g3d-bark, #35483e); }
-.amount { stroke: #bdc578; }
-.skirt { fill: #181b12; stroke: #776139; stroke-width: .75; }
-.face { stroke: #e8c983; stroke-width: .85; }
-.mark { stroke: #382810; stroke-width: 1.8; stroke-linecap: round; }
+.travel { stroke: #303b25; }
+.amount { stroke: #849a53; }
+.skirt { fill: #13160d; stroke: #3e3622; stroke-width: .75; }
+.knurl { fill: none; stroke: #625336; stroke-width: 2.1; stroke-dasharray: .55 1.35; }
+.face { stroke: #e6c075; stroke-width: .85; }
+.mark { stroke: #302217; stroke-width: 1.55; stroke-linecap: round; }
 
 .value {
     color: #f0d797;
@@ -144,6 +128,15 @@
 .controls3d .dial svg { visibility: hidden; }
 
 @container grow-well (min-width: 480px) {
+    .dial:has(.range:focus-visible:not([data-pointer-focus]))::after {
+        position: absolute;
+        inset: 1px;
+        border-radius: inherit;
+        outline: 2px solid var(--g3d-amber, #f6b765);
+        content: '';
+        pointer-events: none;
+    }
+
     .control[data-tone-position="top"] :is(.label, .value) {
         position: absolute;
         top: 50%;
@@ -192,7 +185,7 @@
         min-height: 44px;
     }
     .dial { display: contents; }
-    .dial svg, .dial::after { display: none; }
+    .dial svg { display: none; }
     .range {
         position: static;
         opacity: 1;
@@ -206,8 +199,4 @@
         accent-color: var(--g3d-amber, #f6b765);
     }
     .value { grid-row: 1; grid-column: 2; justify-self: end; font-size: 11px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .dial::after { transition: none; }
 }

@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser } from './garden3d-browser.mjs';
+import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser, rimTopOverhang } from './garden3d-browser.mjs';
 
 const output = join(evidenceRoot, 'visual');
 const gardenOnly = process.argv.includes('--garden-only');
@@ -90,7 +90,7 @@ try {
         const scene = await qa.waitForGarden3d();
         if (!scene) await qa.page.locator('#garden-radial-control').waitFor();
         assertCold(await qa.activity());
-        const geometry = await qa.page.evaluate(legacyColors => {
+        const geometry = await qa.page.evaluate(({ legacyColors, rimTopOverhang }) => {
             const selectors = { browser: '.wb-browser', instrument: '.garden-map-well', library: '.garden-library',
                 chat: '.wb-assistant', topbar: '.wb-transport', tray: '#garden-comparison-bar' };
             const regions = Object.fromEntries(Object.entries(selectors).map(([name, selector]) => {
@@ -102,7 +102,7 @@ try {
                 .map(el => el.getBoundingClientRect()).filter(rect => rect.width > 1 && rect.height > 1);
             const ring = document.querySelector('#garden-radial-control')?.getBoundingClientRect();
             const tuning = document.querySelector('[data-tone-control="tuningCents"] [data-tone-dial]')?.getBoundingClientRect();
-            const tuningGap = ring && tuning?.width ? ring.top - tuning.bottom - ring.width * 0.0125 : null;
+            const tuningGap = ring && tuning?.width ? ring.top - tuning.bottom - ring.width * rimTopOverhang : null;
             const legacy = new Set();
             for (const el of document.querySelectorAll('.garden-instrument *, .wb-transport *, .studio-chat-dock *')) {
                 if (!el.getClientRects().length) continue;
@@ -119,7 +119,7 @@ try {
                 toneCount: controls.length,
                 hasLibraryTrigger: Boolean(document.querySelector('[aria-label="Open patch library"]')?.getClientRects().length),
                 legacy: [...legacy] };
-        }, forbidden.map(normalizeRgb));
+        }, { legacyColors: forbidden.map(normalizeRgb), rimTopOverhang });
         const name = width + 'x' + height;
         const path = join(output, name + '.png');
         await qa.screenshot(path);

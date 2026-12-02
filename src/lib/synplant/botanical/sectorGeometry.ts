@@ -8,12 +8,12 @@ import { GARDEN_RING_INNER_RATIO, GARDEN_RING_OUTER_RATIO, GARDEN_SEAM, GARDEN_V
 export const GARDEN_RING = {
     /** Glass chamber radius (the plant is clamped to r ≤ 64). */
     chamber: 63.8,
-    innerRing: { inner: 63.8, outer: 67.6 },
+    innerRing: { inner: 64.6, outer: 67.9 },
     sectorInner: GARDEN_RING_INNER_RATIO * GARDEN_VIEW, // 68
     sectorOuter: GARDEN_RING_OUTER_RATIO * GARDEN_VIEW, // 96
     /** Seam between neighbouring sectors, in degrees (same as the SVG ring). */
     seamDegrees: GARDEN_SEAM,
-    rim: { inner: 96.3, outer: 102.4 },
+    rim: { inner: 96.4, outer: 103.2 },
 } as const;
 
 export const GARDEN_SECTOR_COUNT = GARDEN_BRANCH_LABELS.length; // 12

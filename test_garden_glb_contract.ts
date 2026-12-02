@@ -15,7 +15,9 @@ function readGlb(buffer: Buffer) {
     const jsonLength = buffer.readUInt32LE(12);
     assert.equal(buffer.toString('ascii', 16, 20), 'JSON', 'JSON chunk type');
     return JSON.parse(buffer.toString('utf8', 20, 20 + jsonLength).trim()) as {
-        nodes: Array<{ name?: string }>;
+        nodes: Array<{ name?: string; mesh?: number }>;
+        meshes: Array<{ primitives: Array<{ attributes: Record<string, number> }> }>;
+        accessors: Array<{ min?: number[]; max?: number[] }>;
         materials: Array<{ name?: string; pbrMetallicRoughness?: unknown }>;
         buffers?: Array<{ uri?: string; byteLength: number }>;
         images?: Array<{ uri?: string; bufferView?: number }>;
@@ -24,13 +26,32 @@ function readGlb(buffer: Buffer) {
 }
 
 test('Live Garden bundles expose their CAD and botanical prototypes under 1 MB', async () => {
-    const [hardwareBytes, specimenBytes] = await Promise.all([
+    const [hardwareBytes, specimenBytes, dimensions] = await Promise.all([
         readFile(resolve(root, 'public/models/garden/garden-hardware.glb')),
         readFile(resolve(root, 'public/models/garden/garden-specimen.glb')),
+        readFile(resolve(root, 'docs/design/garden-3d/parts.json'), 'utf8'),
     ]);
     const hardware = readGlb(hardwareBytes);
     const specimen = readGlb(specimenBytes);
     assert.deepEqual(hardware.nodes.map(node => node.name).sort(), ['Brass_Rim', 'Inner_Brass_Ring', 'Knob_Cap']);
+    const { parts, units } = JSON.parse(dimensions) as {
+        parts: Array<{ name: string; radius?: [number, number]; z?: [number, number] }>;
+        units: { metresPerUnit: number };
+    };
+    for (const name of ['Brass_Rim', 'Inner_Brass_Ring']) {
+        const mesh = hardware.nodes.find(node => node.name === name)?.mesh;
+        assert.ok(typeof mesh === 'number', name);
+        const { attributes } = hardware.meshes[mesh].primitives[0];
+        for (const attribute of ['NORMAL', 'TEXCOORD_0', 'COLOR_0']) {
+            assert.equal(typeof attributes[attribute], 'number', `${name} is missing ${attribute}`);
+        }
+        const { min, max } = hardware.accessors[attributes.POSITION];
+        const profile = parts.find(part => part.name === name);
+        assert.ok(min && max && profile?.radius && profile.z);
+        const scale = units.metresPerUnit;
+        assert.ok(Math.abs(max[0] - profile.radius[1] * scale) < 0.00001, `${name} outside radius differs from CAD`);
+        assert.ok(Math.abs(max[1] - min[1] - (profile.z[1] - profile.z[0]) * scale) < 0.00001, `${name} axial relief differs from CAD`);
+    }
     assert.deepEqual(specimen.nodes.map(node => node.name).sort(), ['Leaf_Lanceolate', 'Leaf_Ovate', 'Leaf_Serrated', 'Seed_Pod']);
     assert.ok(specimen.images?.length === 2 && specimen.images.every(image => !image.uri && image.bufferView !== undefined));
     for (const glb of [hardware, specimen]) {

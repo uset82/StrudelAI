@@ -160,7 +160,7 @@ function getOrBuildRigCache(root: THREE.Object3D): CachedTreeRig {
         if (!(obj instanceof THREE.Mesh)) return;
         const mat = obj.material;
         if (!(mat instanceof THREE.MeshStandardMaterial)) return;
-        if (obj.name.startsWith('Foliage_') && stem) {
+        if ((obj.name.startsWith('Foliage_') || obj.name.startsWith('Branch_')) && stem) {
             foliageMats[stem] = mat;
         } else if (obj.name === 'Seed_Core') {
             coreMat = mat;
@@ -188,26 +188,20 @@ function updateBotanicalVisuals(
         if (mat) {
             const isSel = activeSelected === stem;
             const isHov = hoveredStem === stem;
-            const baseEmissive = isSel ? 0.62 : isHov ? 0.44 : 0.22;
-            mat.emissiveIntensity = baseEmissive + lvl * 1.15;
-        }
-        const parts = handles.branchGroups[stem];
-        if (parts && !reducedMotion) {
-            const sign = stem === 'drums' || stem === 'melody' ? 1 : -1;
-            const sway = Math.sin(t * 0.9 + (stem === 'bass' ? 1.4 : stem === 'fx' ? 2.6 : 0)) * 0.012;
-            const kick = lvl * 0.032 * sign;
-            for (const obj of parts) {
-                obj.rotation.z = sway + kick;
-            }
+            // Subtle bioluminescent lift preserves Hunyuan's painted PBR textures without washing them out
+            const baseEmissive = isSel ? 0.22 : isHov ? 0.14 : 0.05;
+            mat.emissiveIntensity = baseEmissive + lvl * 0.42;
         }
     }
     const corePulse = 0.5 + 0.5 * Math.sin(t * 1.9);
     const coreEnergy = Math.min(1, totalEnergy * 0.45);
     if (handles.coreMat) {
-        handles.coreMat.emissiveIntensity = 1.65 + (reducedMotion ? 0 : corePulse * 0.35) + coreEnergy * 1.65;
+        handles.coreMat.emissiveIntensity = 1.9 + (reducedMotion ? 0 : corePulse * 0.4) + coreEnergy * 1.8;
     }
     if (!reducedMotion) {
-        root.rotation.y = Math.sin(t * 0.28) * 0.14;
+        // Gentle whole-tree alive sway keeps watertight Hunyuan trunk seams 100% seamless
+        root.rotation.y = Math.sin(t * 0.30) * 0.16;
+        root.rotation.z = Math.sin(t * 0.55) * 0.012 + Math.min(0.018, totalEnergy * 0.008);
     }
 }
 
@@ -229,14 +223,14 @@ function BotanicalTreeRig({
     const smoothLevels = useRef<Record<LivingStemId, number>>({ drums: 0, bass: 0, melody: 0, fx: 0 });
     const lastTelemetryPush = useRef(0);
 
-    // Clone scene + foliage/core materials so per-stem emissive modulation never mutates the global GLTF cache
+    // Clone scene + per-stem materials so per-stem emissive modulation never mutates the global GLTF cache
     const clonedScene = useMemo(() => {
         const scene = gltf.scene.clone(true);
         scene.traverse((obj) => {
             if (!(obj instanceof THREE.Mesh)) return;
             const mat = obj.material;
             if (!(mat instanceof THREE.MeshStandardMaterial)) return;
-            if (obj.name.startsWith('Foliage_') || obj.name === 'Fern_Cluster') {
+            if (obj.name.startsWith('Foliage_') || obj.name.startsWith('Branch_') || obj.name === 'Fern_Cluster') {
                 const unique = mat.clone();
                 unique.side = THREE.DoubleSide;
                 obj.material = unique;

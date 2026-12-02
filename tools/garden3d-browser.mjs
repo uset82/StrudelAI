@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +10,10 @@ import { observeViewActivity } from './test-studio-view-browser.mjs';
 export const defaultOrigin = 'http://127.0.0.1:3163';
 export const evidenceRoot = process.env.GARDEN_QA_EVIDENCE ?? 'docs/design/studio-ui/verification/garden-3d/codex';
 export const gardenViewports = [[1672, 941], [1920, 1080], [1440, 900], [1280, 720], [390, 844]];
+const dimensions = JSON.parse(readFileSync(new URL('../docs/design/garden-3d/parts.json', import.meta.url), 'utf8'));
+const rimProfile = dimensions.parts.find(part => part.name === 'Brass_Rim').profile;
+// The upper edge projects beyond the SVG box under the Garden camera's oblique shear.
+export const rimTopOverhang = Math.max(...rimProfile.map(([radius, height]) => radius + 0.27 * height)) / dimensions.units.frame - 0.5;
 
 export function loopbackOrigin(input) {
     const url = new URL(input);

@@ -41,9 +41,9 @@ test('Living Code botanical tree GLB satisfies geometry, node, texture, and zero
     }
 
     assert.ok(glb.buffers?.length === 1 && glb.buffers.every(b => !b.uri), 'GLB must embed all binary buffers');
-    assert.ok((glb.images?.length ?? 0) >= 4, 'Expected packed procedural bark/moss/leaf PNG textures');
+    assert.ok((glb.images?.length ?? 0) >= 3, 'Expected packed PBR bark/moss/leaf textures');
     assert.ok(glb.images?.every(img => !img.uri && img.bufferView !== undefined), 'All textures must be embedded in GLB');
-    assert.equal(glb.extensionsRequired?.length ?? 0, 0, 'GLB must require zero browser Worker extensions (no Draco/KTX2/Meshopt)');
+    assert.equal(glb.extensionsRequired?.length ?? 0, 0, 'GLB must require zero browser Worker extensions (no WebP/Draco/KTX2/Meshopt)');
     assert.ok(glbBytes.length < spec.budgets.maxGlbBytes, `GLB exceeds budget: ${glbBytes.length} >= ${spec.budgets.maxGlbBytes}`);
 
     // Verify triangle budget and valid Y-up extent

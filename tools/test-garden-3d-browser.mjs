@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser, pcmStats, saveWav } from './garden3d-browser.mjs';
+import { assertCold, evidenceRoot, gardenViewports, launchGardenBrowser, pcmStats, rimTopOverhang, saveWav } from './garden3d-browser.mjs';
 
 const args = process.argv.slice(2);
 const sourceCssDiagnostic = args.includes('--diagnostic-source-css');
@@ -174,8 +174,7 @@ async function checkToneLayout() {
             assert.equal(knob.cornerHit, false, knob.key + ' captures its empty corner at ' + name);
         }
         const tuning = layout.knobs.find(knob => knob.key === 'tuningCents');
-        // The rendered rim extends past the 200-unit radial control's DOM box.
-        const tuningGap = tuning.face.width > 0 ? layout.ring.top - tuning.face.bottom - layout.ring.width * .0125 : null;
+        const tuningGap = tuning.face.width > 0 ? layout.ring.top - tuning.face.bottom - layout.ring.width * rimTopOverhang : null;
         if (width === annotatedViewport.width) {
             assert.ok(tuningGap >= 7.5, 'Tuning needs an 8px visible gap to the brass rim at ' + name + ', found ' + tuningGap);
         }

@@ -168,7 +168,7 @@ export default function GardenInstrument3D(props: GardenInstrument3DProps) {
         <div className={props.className} data-garden-3d="r3f" aria-hidden="true">
             <Canvas
                 frameloop="demand"
-                dpr={quality === 'low' ? 1 : [1, 1.75]}
+                dpr={quality === 'low' ? 1 : [1.25, 1.75]}
                 gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
                 onCreated={({ gl }) => {
                     gl.toneMapping = ACESFilmicToneMapping;

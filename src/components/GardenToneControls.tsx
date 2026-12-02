@@ -89,6 +89,7 @@ function ToneControl({ definition, stored, onChange, onPrepare, onAudition, onTa
 
     function begin(event: PointerEvent<HTMLInputElement>) {
         if (!event.isPrimary || event.button !== 0 || drag.current) return;
+        event.currentTarget.setAttribute('data-pointer-focus', '');
         const rotary = Boolean(dial.current?.getClientRects().length);
         if (rotary) {
             event.preventDefault();
@@ -151,17 +152,20 @@ function ToneControl({ definition, stored, onChange, onPrepare, onAudition, onTa
             <div ref={dial} className={styles.dial} data-tone-dial="">
                 <svg viewBox="0 0 64 64" aria-hidden="true">
                     <defs>
-                        <radialGradient id={id + '-brass'} cx="31%" cy="24%" r="82%">
-                            <stop stopColor="#f9df95"/>
-                            <stop offset=".52" stopColor="#b99044"/>
-                            <stop offset="1" stopColor="#62401c"/>
-                        </radialGradient>
+                        <linearGradient id={id + '-brass'} x1="10%" x2="72%" y1="13%" y2="94%">
+                            <stop stopColor="#d0a159"/>
+                            <stop offset=".28" stopColor="#f6d989"/>
+                            <stop offset=".45" stopColor="#ad7632"/>
+                            <stop offset=".7" stopColor="#dfb563"/>
+                            <stop offset="1" stopColor="#86602f"/>
+                        </linearGradient>
                     </defs>
                     <path className={styles.travel} d={arc(1)}/>
                     {progress > 0 && <path className={styles.amount} d={arc(progress)}/>}
-                    <circle className={styles.skirt} cx="32" cy="33" r="22"/>
-                    <circle className={styles.face} cx="32" cy="32" r="19" fill={`url(#${id}-brass)`}/>
-                    <path className={styles.mark} d="M32 16v8" transform={`rotate(${indicatorAngle} 32 32)`}/>
+                    <circle className={styles.skirt} cx="32" cy="33" r="22.5"/>
+                    <circle className={styles.knurl} cx="32" cy="33" r="21"/>
+                    <circle className={styles.face} cx="32" cy="31" r="19" fill={`url(#${id}-brass)`}/>
+                    <path className={styles.mark} d="M32 16v6" transform={`rotate(${indicatorAngle} 32 31)`}/>
                 </svg>
                 <input id={id} className={styles.range} type="range" min={min} max={max} step={step}
                     value={value} aria-valuetext={displayValue === 'Patch' ? 'Patch default' : displayValue}
@@ -169,8 +173,12 @@ function ToneControl({ definition, stored, onChange, onPrepare, onAudition, onTa
                     onPointerDown={begin} onPointerMove={move} onPointerUp={finish}
                     onPointerCancel={finish} onLostPointerCapture={finish}
                     onDoubleClick={() => { if (dial.current?.getClientRects().length) onChange(key); }}
-                    onBlur={event => cancel(event.currentTarget)}
+                    onBlur={event => {
+                        event.currentTarget.removeAttribute('data-pointer-focus');
+                        cancel(event.currentTarget);
+                    }}
                     onKeyDown={event => {
+                        event.currentTarget.removeAttribute('data-pointer-focus');
                         if (event.key === 'Escape') cancel(event.currentTarget);
                         if (sliderKeys.has(event.key)) {
                             if (!keys.current.size && !drag.current) onAudition(true);
