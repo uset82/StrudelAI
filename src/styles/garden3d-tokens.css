@@ -30,8 +30,8 @@
   --g3d-lichen-text: #8fa293;
   --g3d-rust: #f29789;
 
-  --g3d-font: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif;
-  --g3d-mono: var(--font-geist-mono), Consolas, monospace;
+  --g3d-font: var(--font-geist-sans, "Segoe UI"), "Segoe UI", system-ui, sans-serif;
+  --g3d-mono: var(--font-geist-mono, Consolas), Consolas, monospace;
 
   --g3d-radius-panel: 14px;
   --g3d-radius-card: 11px;

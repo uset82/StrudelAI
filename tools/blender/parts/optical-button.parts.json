@@ -1,0 +1,190 @@
+{
+  "version": "1.0.0",
+  "units": "m",
+  "anchorReference": "Studio transport key = 3.6 cm square (0.036 m), the physical size of the 44 px CSS minimum target at 12.2 px/cm",
+  "overallSizeCm": {
+    "width": 3.6,
+    "depth": 3.6,
+    "height": 0.3312
+  },
+  "parts": [
+    {
+      "name": "ButtonBase",
+      "shapeSource": "code",
+      "sizeMeters": [
+        0.036,
+        0.036,
+        0.00216
+      ],
+      "pivotBlenderXYZ": [
+        0,
+        0,
+        0
+      ],
+      "attachesTo": "floor",
+      "material": {
+        "name": "Mat_Optical_Edge",
+        "hex": "#1d2922",
+        "metallic": 0,
+        "roughness": 0.05
+      }
+    },
+    {
+      "name": "ButtonFace",
+      "shapeSource": "code",
+      "sizeMeters": [
+        0.02952,
+        0.02952,
+        0.001452
+      ],
+      "pivotBlenderXYZ": [
+        0,
+        0,
+        0.00216
+      ],
+      "attachesTo": "ButtonBase",
+      "material": {
+        "name": "Mat_Optical_Body",
+        "hex": "#1d2922",
+        "metallic": 0,
+        "roughness": 0.12
+      },
+      "mechanicalControl01": {
+        "kind": "press_m",
+        "axis": "Z",
+        "range": [
+          0,
+          0.001
+        ]
+      }
+    },
+    {
+      "name": "ButtonLabel",
+      "shapeSource": "code",
+      "sizeMeters": [
+        0.018,
+        0.0024,
+        0.00003
+      ],
+      "pivotBlenderXYZ": [
+        0,
+        0,
+        0.003312
+      ],
+      "attachesTo": "ButtonFace",
+      "material": {
+        "name": "Mat_Bone_Print",
+        "hex": "#eef2eb",
+        "metallic": 0,
+        "roughness": 0.6
+      }
+    }
+  ],
+  "optical": {
+    "note": "Ratios are of the key width W. Change a ratio here, not in build_optical_button.py.",
+    "widthMeters": 0.036,
+    "thicknessRatio": 0.06,
+    "innerWidthRatio": 0.82,
+    "outerCornerRatio": 0.07,
+    "innerCornerRatio": 0.22,
+    "filletRatio": 0.14,
+    "riseRatio": 0.028,
+    "domeRatio": 0.004,
+    "microBevelRatio": 0.015,
+    "skirtMeters": 0.0003,
+    "labelSizeRatio": 0.093,
+    "labelMaxWidthRatio": 0.62,
+    "labelLiftMeters": 0.00004,
+    "camera": {
+      "lensMm": 90,
+      "sensorMm": 36,
+      "tiltDeg": 17,
+      "rollDeg": 12,
+      "coverage": 0.72
+    },
+    "studio": {
+      "distanceMeters": 0.38,
+      "viewTransform": "AgX",
+      "backgroundHex": "#0c130f",
+      "lights": {
+        "softbox": {
+          "sizeMeters": [
+            0.3,
+            0.2
+          ],
+          "direction": [
+            -0.5,
+            0.42,
+            0.76
+          ],
+          "watts": 20,
+          "frame": "picture"
+        },
+        "strip": {
+          "sizeMeters": [
+            0.02,
+            0.36
+          ],
+          "direction": [
+            0.78,
+            0.28,
+            0.32
+          ],
+          "watts": 8,
+          "frame": "key"
+        },
+        "fill": {
+          "sizeMeters": [
+            0.3,
+            0.3
+          ],
+          "direction": "camera",
+          "watts": 0.5,
+          "glossy": false
+        },
+        "veil": {
+          "type": "gradient",
+          "sizeMeters": [
+            0.5,
+            0.5
+          ],
+          "direction": [
+            -0.55,
+            0.5,
+            0.67
+          ],
+          "watts": 0.8,
+          "frame": "picture"
+        }
+      }
+    },
+    "material": {
+      "bodyRoughness": 0.16,
+      "bodyTransmission": 0,
+      "coatRoughness": 0.04,
+      "edgeRoughness": 0.05,
+      "edgeLighten": 0.28,
+      "edgeIor": 1.52,
+      "dispersionIorOffset": 0.012,
+      "bodyLuminance": 0.006,
+      "bodyScaleMin": 0.03
+    },
+    "roles": {
+      "neutral": {
+        "label": "Patches",
+        "hex": "#1d2922",
+        "backgroundHex": "#0c130f"
+      },
+      "commit": {
+        "label": "Plant seed",
+        "hex": "#b9823d",
+        "backgroundHex": "#0c130f"
+      },
+      "alive": {
+        "label": "Audition",
+        "hex": "#4f9a32",
+        "backgroundHex": "#0c130f"
+      }
+    }
+  }
+}

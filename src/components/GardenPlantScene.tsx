@@ -340,13 +340,22 @@ export function GardenPlantScene({ seedKey, radii, selectedBranch, sounding, hov
         setBotanicalStatus('failed');
     }, []);
     useEffect(() => {
-        const probe = document.createElement('canvas');
-        let context: WebGLRenderingContext | WebGL2RenderingContext | null = null;
-        try { context = probe.getContext('webgl2') ?? probe.getContext('webgl'); }
-        catch { context = null; }
-        setWebglAvailable(Boolean(context));
-        setBotanicalStatus(context ? 'loading' : 'unavailable');
-        context?.getExtension('WEBGL_lose_context')?.loseContext();
+        // The full instrument owns WebGL when the stage is present. Its first frame
+        // replaces this inexpensive canvas, including on a slow network.
+        const frame = requestAnimationFrame(() => {
+            if (host.current?.parentElement?.closest('.garden-bulb-frame')?.querySelector('[data-garden-3d-stage]')) {
+                setBotanicalStatus('fallback');
+                return;
+            }
+            const probe = document.createElement('canvas');
+            let context: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+            try { context = probe.getContext('webgl2') ?? probe.getContext('webgl'); }
+            catch { context = null; }
+            setWebglAvailable(Boolean(context));
+            setBotanicalStatus(context ? 'loading' : 'unavailable');
+            context?.getExtension('WEBGL_lose_context')?.loseContext();
+        });
+        return () => cancelAnimationFrame(frame);
     }, []);
     const skeleton = useMemo(() => getGardenPlantSkeleton(seedKey), [seedKey]);
     const scene = useRef<Scene>({ seedKey, radii, selectedBranch, sounding, hoverBranch, skeleton, flex: 0 });

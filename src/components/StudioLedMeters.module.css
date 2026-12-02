@@ -46,3 +46,10 @@
     .segment { transition: none; }
     .peak { display: none; }
 }
+.meter { width:clamp(70px,5.8vw,108px); height:36px; grid-template-columns:1fr; grid-template-rows:1fr 1fr; gap:3px; padding:5px 2px; border:0; box-shadow:none; background:transparent; }
+.row { display:grid; grid-template-columns:9px repeat(12,minmax(0,1fr)); gap:1px; align-items:center; }
+.row::before { content:'L'; font:600 9px/1 monospace; color:#cfdbc0; }
+.row:nth-child(2)::before { content:'R'; }
+.segment,.segment:nth-child(-n+3) { width:100%; height:8px; background:#b2db44; opacity:.26; border-radius:0; }
+.segment:nth-last-child(-n+3) { background:#e4ab33; }
+.peak { display:none; }

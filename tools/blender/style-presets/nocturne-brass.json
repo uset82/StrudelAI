@@ -1,0 +1,22 @@
+{
+  "id": "nocturne-brass",
+  "label": "Nocturne brass",
+  "intent": "Low-key luxury macro: black lacquer, narrow strip key, brass rim. Use for hero close-ups, mechanism reveals and exploded-view stills.",
+  "repoSafe": true,
+  "palette": { "background": "#080a09", "key": "#fff3df", "fill": "#b9c2b6", "rim": "#ffbe6b", "accent": "#d89d46" },
+  "world": { "hex": "#080a09", "strength": 0.32 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#fff3df", "watts": 88, "sizeScale": 0.75, "azimuth": -35, "elevation": 60, "distance": 1.9 },
+    { "role": "fill", "hex": "#b9c2b6", "watts": 12, "sizeScale": 1.1, "azimuth": 70, "elevation": 15, "distance": 2.2 },
+    { "role": "rim", "hex": "#ffbe6b", "watts": 58, "sizeScale": 0.45, "azimuth": 185, "elevation": 38, "distance": 2.0 }
+  ],
+  "camera": { "type": "PERSP", "lens": 100, "azimuth": 26, "elevation": 12, "distanceScale": 2.4, "fstop": 2.4 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 96, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.05, "res": [1600, 1000] },
+  "materials": [
+    { "name": "black lacquer", "hex": "#0b0d0c", "metallic": 0.0, "roughness": 0.14, "coat": 0.8 },
+    { "name": "brushed brass", "hex": "#b98a44", "metallic": 1.0, "roughness": 0.32 },
+    { "name": "polished gold", "hex": "#d8a44f", "metallic": 1.0, "roughness": 0.12 }
+  ],
+  "avoid": ["even fill light that flattens the form", "roughness below 0.1 on large flats (clips white)", "hazy atmosphere"]
+}

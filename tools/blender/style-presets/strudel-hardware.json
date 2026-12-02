@@ -1,0 +1,23 @@
+{
+  "id": "strudel-hardware",
+  "label": "Strudel hardware",
+  "intent": "StrudelAI product-surface look: subsoil recess, forest-anodised aluminium, CNC brass where the hand commits, chlorophyll only where sound is alive. Use for every render that appears inside Home, Studio, Garden or OLED.",
+  "repoSafe": true,
+  "palette": { "background": "#0c130f", "key": "#ffe9c4", "fill": "#b9c8ba", "rim": "#f6b765", "accent": "#e6a652" },
+  "world": { "hex": "#0c130f", "strength": 0.42 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#ffe9c4", "watts": 72, "sizeScale": 1.2, "azimuth": -45, "elevation": 48, "distance": 2.0 },
+    { "role": "fill", "hex": "#b9c8ba", "watts": 28, "sizeScale": 1.35, "azimuth": 50, "elevation": 24, "distance": 2.2 },
+    { "role": "rim", "hex": "#f6b765", "watts": 48, "sizeScale": 0.7, "azimuth": 168, "elevation": 40, "distance": 2.3 }
+  ],
+  "camera": { "type": "PERSP", "lens": 65, "azimuth": 32, "elevation": 17, "distanceScale": 2.6, "fstop": 3.5 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.12, "res": [1600, 1000] },
+  "materials": [
+    { "name": "CNC brass", "hex": "#e3ad5f", "metallic": 1.0, "roughness": 0.3, "coat": 0.15 },
+    { "name": "forest aluminium", "hex": "#1d2922", "metallic": 0.45, "roughness": 0.44 },
+    { "name": "subsoil glass", "hex": "#0b120e", "metallic": 0.0, "roughness": 0.12 },
+    { "name": "chlorophyll glow", "hex": "#12210f", "metallic": 0.0, "roughness": 0.3, "emissiveHex": "#7ee058", "emissiveStrength": 1.8 }
+  ],
+  "avoid": ["any blue, cyan or purple hue", "brass on secondary or destructive controls", "lit chlorophyll on an idle state", "mirror roughness below 0.1 on large brass flats"]
+}

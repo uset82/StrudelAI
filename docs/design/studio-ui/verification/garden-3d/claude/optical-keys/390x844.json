@@ -1,0 +1,78 @@
+{
+ "viewport": "390x844",
+ "pages": {
+  "grow": {
+   "buttons": 23,
+   "optical": 23,
+   "under44": [],
+   "cold": [],
+   "pageOverflow": 0,
+   "panelOverflow": null,
+   "headerHeight": 131,
+   "ring": {
+    "cx": 190,
+    "cy": 469,
+    "r": 177
+   },
+   "coldStart": {
+    "audioContexts": 0,
+    "workers": 0
+   }
+  },
+  "dna": {
+   "buttons": 11,
+   "optical": 11,
+   "under44": [],
+   "cold": [],
+   "pageOverflow": 0,
+   "panelOverflow": 0,
+   "headerHeight": 131,
+   "ring": {
+    "cx": 190,
+    "cy": 469,
+    "r": 177
+   },
+   "coldStart": {
+    "audioContexts": 0,
+    "workers": 0
+   }
+  },
+  "genopatch": {
+   "buttons": 6,
+   "optical": 6,
+   "under44": [],
+   "cold": [],
+   "pageOverflow": 0,
+   "panelOverflow": 0,
+   "headerHeight": 131,
+   "ring": {
+    "cx": 190,
+    "cy": 469,
+    "r": 177
+   },
+   "coldStart": {
+    "audioContexts": 0,
+    "workers": 0
+   }
+  },
+  "perform": {
+   "buttons": 13,
+   "optical": 13,
+   "under44": [],
+   "cold": [],
+   "pageOverflow": 0,
+   "panelOverflow": 0,
+   "headerHeight": 131,
+   "ring": {
+    "cx": 190,
+    "cy": 469,
+    "r": 177
+   },
+   "coldStart": {
+    "audioContexts": 0,
+    "workers": 0
+   }
+  }
+ },
+ "errors": []
+}

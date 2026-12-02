@@ -35,55 +35,40 @@
     min-width: 0;
 }
 
+/* Each slot is a two-line optical key (src/styles/optical-key.css); this file sets its type and its selection mark. */
 .slot {
-    display: grid;
-    align-content: center;
-    gap: 1px;
     min-width: 0;
     min-height: 44px;
-    padding: 5px 8px;
-    border: 1px solid var(--studio-border, #2c373d);
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--studio-raised, #4e585e) 82%, var(--studio-well, #263138));
-    color: var(--studio-text, #edf0ed);
-    text-align: left;
-    cursor: pointer;
-    box-shadow: inset 0 1px #87929a4d;
-    transition: background 120ms ease, border-color 120ms ease;
-}
-.slot:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--studio-raised, #4e585e) 100%, var(--studio-well, #263138));
-}
-.slot:disabled {
-    cursor: default;
-    color: var(--studio-muted, #cad1d1);
-    opacity: 0.45;
-    box-shadow: none;
 }
 
 .slotLabel {
-    font: 600 13px/1.15 var(--font-ui, "Segoe UI", sans-serif);
+    max-width: 100%;
+    font: 500 13px/1.15 var(--font-ui, "Segoe UI", sans-serif);
     letter-spacing: 0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 .slotCaption {
+    max-width: 100%;
     font: 400 11px/1.2 var(--font-ui, "Segoe UI", sans-serif);
-    color: var(--studio-muted, #cad1d1);
+    color: var(--g3d-sage, #b9c8ba);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* Selected: amber edge and a persistent underline. */
-.slot[aria-pressed="true"] {
-    border-color: var(--studio-amber, #f6b765);
-    background: color-mix(in srgb, var(--studio-amber, #f6b765) 20%, #4b5257);
-    color: #ffeccd;
-    box-shadow: inset 0 -3px var(--studio-amber, #f6b765);
+/* Selected: the key latches and carries a persistent 3 px amber underline inside its face, so the
+   choice still reads in grayscale. Scoped so it outranks the generic optical latch (2 px brass). */
+.selector .row .slot[aria-pressed="true"] {
+    --ok-latch: inset 0 -3px var(--studio-amber, #f6b765);
+    --ok-label: #ffeccd;
 }
-.slot[aria-pressed="true"] .slotCaption { color: #f0dcbb; }
+.selector .row .slot[aria-pressed="true"]:disabled {
+    --ok-latch: 0 0 0 0 transparent;
+    --ok-label: color-mix(in oklab, var(--g3d-bone) 55%, var(--g3d-canopy));
+}
+.slot[aria-pressed="true"]:not(:disabled) .slotCaption { color: #f0dcbb; }
 
 /* Focus: its own outline, outside the button, so it never merges with selection.
    The extra class beats the workstation's global :focus-visible, which would
@@ -99,7 +84,10 @@
 
 /* Phone: the row keeps its four slots but gives the labels room. */
 @media (max-width: 460px) {
-    .slot { padding: 5px 6px; }
+    .row .slot {
+        --ok-pad-x: 6px;
+        --ok-pad-y: 5px;
+    }
     .slotCaption { display: none; }
     .row { grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr)); }
 }

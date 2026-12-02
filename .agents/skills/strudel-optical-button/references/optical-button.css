@@ -1,0 +1,285 @@
+/*
+ * Optical key: the 2D translation of the optical-button product spec.
+ *
+ * One element, two layers. The element is the outer base (clearer tint, micro-bevel, near
+ * wall). ::before is the inner face: the smoked body, one broad highlight from the upper-left
+ * softbox, a narrow band from the lateral strip light, and a faint sheen. Nothing moves on
+ * hover; the highlight brightens. A press travels down by 1 px and swaps the specular for an
+ * inset shade.
+ *
+ * Every colour is a --g3d-* token (src/styles/garden3d-tokens.css). To adopt the recipe in a
+ * CSS Module, copy the rules and keep the class names or re-map them in one place.
+ */
+
+.optical-key {
+  /* Geometry. UI keys are wide, so proportions are taken from the key's own height. */
+  --ok-h: 44px;
+  --ok-inset: calc(var(--ok-h) * 0.075);         /* base band: the face is 85% of the height */
+  --ok-radius-outer: calc(var(--ok-h) * 0.15);   /* restrained outer corners */
+  --ok-radius-inner: calc(var(--ok-h) * 0.31);   /* much broader inner corners */
+  --ok-wall: 3px;                                /* near wall, the thickness seen under the key */
+
+  /* Materials (secondary role by default: forest-olive smoked glass). */
+  --ok-body: var(--g3d-moss);
+  --ok-body-deep: var(--g3d-loam);
+  --ok-base: var(--g3d-lichen);
+  --ok-wall-color: var(--g3d-subsoil);
+  --ok-text: var(--g3d-bone);
+
+  /* Light. Upper-left softbox, lateral strip, faint sheen; values are alpha, 0-1. */
+  --ok-softbox: 0.26;
+  --ok-strip: 0.2;
+  --ok-sheen: 0.07;
+  --ok-press-shadow: 0 0 0 0 transparent;
+
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--ok-h);
+  min-width: var(--ok-h);
+  padding: 0 calc(var(--ok-h) * 0.5);
+  border: 0;
+  border-radius: var(--ok-radius-outer);
+  font: 500 0.8125rem/1 var(--g3d-font);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  color: var(--ok-text);
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transform: translateY(0);
+
+  /* Outer base: clearer than the face, darkening toward the near wall. */
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--ok-base) 94%, white) 0%,
+    var(--ok-base) 48%,
+    color-mix(in oklab, var(--ok-base) 70%, black) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(238, 242, 235, 0.13), /* micro-bevel: lit top edge */
+    inset 1px 0 0 rgba(238, 242, 235, 0.07), /* lit left edge; light comes from the upper left */
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6), /* dark near edge */
+    inset -1px 0 0 rgba(0, 0, 0, 0.35),
+    0 var(--ok-wall) 0 0 var(--ok-wall-color), /* near wall */
+    0 calc(var(--ok-wall) + 1px) 0 0 rgba(0, 0, 0, 0.5);
+  transition:
+    transform var(--g3d-fast) var(--g3d-ease-snappy),
+    box-shadow var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+/* Inner face: the pillow. Painted under the label, over the base. */
+.optical-key::before {
+  content: "";
+  position: absolute;
+  inset: var(--ok-inset);
+  z-index: -1;
+  border-radius: var(--ok-radius-inner);
+  pointer-events: none;
+  background:
+    radial-gradient(60% 60% at 34% 22%, rgba(255, 255, 255, var(--ok-sheen)), transparent 70%),
+    radial-gradient(
+      120% 100% at 12% -20%,
+      rgba(255, 255, 255, var(--ok-softbox)) 0%,
+      rgba(255, 255, 255, calc(var(--ok-softbox) * 0.3)) 36%,
+      transparent 62%
+    ),
+    linear-gradient(180deg, transparent 44%, rgba(0, 0, 0, 0.32) 100%),
+    linear-gradient(180deg, var(--ok-body) 0%, var(--ok-body-deep) 100%);
+  box-shadow:
+    inset -1px -1px 0 0 rgba(255, 255, 255, var(--ok-strip)), /* strip light: right and near edge */
+    inset -2px -2px 4px -3px rgba(255, 255, 255, calc(var(--ok-strip) * 0.35)),
+    inset 1.5px 1.5px 0 0 rgba(255, 255, 255, calc(var(--ok-softbox) * 0.9)), /* softbox: upper-left fillet */
+    inset 3px 3px 7px -3px rgba(255, 255, 255, calc(var(--ok-softbox) * 0.55)),
+    0 0 0 1px rgba(0, 0, 0, 0.45), /* the seam the face sits in */
+    var(--ok-press-shadow);
+}
+
+/* States. The .is-* classes mirror the pseudo-classes so a screenshot can hold a state. */
+.optical-key:hover,
+.optical-key.is-hover {
+  --ok-softbox: 0.34;
+}
+
+.optical-key:active,
+.optical-key.is-active {
+  --ok-softbox: 0.08;
+  --ok-strip: 0.08;
+  --ok-press-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  --ok-wall: 1px;
+  transform: translateY(1px) scale(0.985);
+}
+
+.optical-key:focus-visible,
+.optical-key.is-focus {
+  outline: 2px solid var(--g3d-brass);
+  outline-offset: 2px;
+}
+
+.optical-key:disabled,
+.optical-key.is-disabled,
+.optical-key[aria-disabled="true"] {
+  --ok-softbox: 0.05;
+  --ok-strip: 0.04;
+  --ok-sheen: 0;
+  --ok-body: var(--g3d-canopy);
+  --ok-body-deep: var(--g3d-loam);
+  --ok-base: var(--g3d-moss);
+  color: color-mix(in oklab, var(--ok-text) 55%, var(--ok-body));
+  cursor: not-allowed;
+}
+
+/* Roles: one material language. Brass only where the hand commits, green only while alive. */
+.optical-key--commit {
+  --ok-body: var(--g3d-brass-shadow);                                /* deep amber glass */
+  --ok-body-deep: color-mix(in oklab, var(--g3d-brass-shadow) 55%, black);
+  --ok-base: var(--g3d-brass-deep);                                  /* brass micro-bevel */
+  --ok-wall-color: color-mix(in oklab, var(--g3d-brass-shadow) 60%, black);
+  --ok-softbox: 0.24;
+}
+
+.optical-key--alive {
+  --ok-body: color-mix(in oklab, var(--g3d-chlorophyll-deep) 60%, black);
+  --ok-body-deep: color-mix(in oklab, var(--g3d-chlorophyll-deep) 30%, black);
+  --ok-base: var(--g3d-chlorophyll-deep);
+  --ok-strip: 0.26;
+}
+
+/* Sizes. 44 px is the floor at every breakpoint. */
+.optical-key--hero {
+  --ok-h: 56px;
+  font-size: 0.9375rem;
+}
+
+.optical-key--square {
+  width: var(--ok-h);
+  padding: 0;
+}
+
+/* Optional: a faint ghost of the label under the glass coat. Wrap the label in a span. */
+.optical-key__label {
+  display: inline-block;
+  -webkit-box-reflect: below 2px linear-gradient(to bottom, transparent 78%, rgba(0, 0, 0, 0.14));
+}
+
+/*
+ * Command row: the recessed well that holds a prompt, with the commit key at its end.
+ */
+.command-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 14px;
+  background: var(--g3d-subsoil);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.5),
+    0 0 0 1px var(--g3d-seam);
+  transition: box-shadow var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+.command-row:focus-within {
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.5),
+    0 0 0 2px var(--g3d-chlorophyll-deep);
+}
+
+.command-row__prompt {
+  font: 500 0.875rem/1 var(--g3d-mono);
+  color: var(--g3d-brass);
+}
+
+.command-row__input {
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--g3d-bone);
+  font: 400 0.875rem/1.3 var(--g3d-font);
+  outline: none;
+}
+
+.command-row__input::placeholder {
+  color: var(--g3d-lichen-text);
+}
+
+/*
+ * Command option: one row of a palette or menu. Flat glass, brass marks the selection.
+ */
+.command-option {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--g3d-moss) 55%, transparent),
+    color-mix(in oklab, var(--g3d-loam) 55%, transparent)
+  );
+  box-shadow: inset 0 1px 0 rgba(238, 242, 235, 0.04);
+  color: var(--g3d-sage);
+  font: 400 0.8125rem/1.2 var(--g3d-font);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--g3d-fast) var(--g3d-ease-snappy),
+    color var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+.command-option:hover,
+.command-option.is-hover {
+  color: var(--g3d-bone);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--g3d-lichen) 70%, transparent),
+    color-mix(in oklab, var(--g3d-moss) 60%, transparent)
+  );
+}
+
+.command-option[aria-selected="true"],
+.command-option.is-selected {
+  color: var(--g3d-bone);
+  box-shadow:
+    inset 2px 0 0 0 var(--g3d-brass),
+    inset 0 -2px 0 0 var(--g3d-brass-deep);
+}
+
+.command-option:focus-visible {
+  outline: 2px solid var(--g3d-brass);
+  outline-offset: -2px;
+}
+
+.command-option__key {
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--g3d-subsoil);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 0 rgba(0, 0, 0, 0.4);
+  color: var(--g3d-lichen-text);
+  font: 500 0.6875rem/1 var(--g3d-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .optical-key,
+  .command-row,
+  .command-option {
+    transition: none;
+  }
+}

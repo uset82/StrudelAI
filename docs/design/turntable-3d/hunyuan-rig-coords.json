@@ -1,0 +1,237 @@
+{
+  "sourceModel": "20261202184009_667c30bc.glb (Hunyuan3D 50k 8-View Split Rigged in Blender 4.5)",
+  "deckTiltDeg": 9.6,
+  "oledTiltDeg": 38.22,
+  "oledWorldWidth": 0.618,
+  "oledWorldHeight": 0.194,
+  "oledCenterThreeXYZ": [
+    0.0,
+    0.19678,
+    -0.1713
+  ],
+  "brandDecalThreeXYZ": [
+    0.0,
+    0.28403,
+    -0.24153
+  ],
+  "vinylCenterThreeXYZ": [
+    -0.02926,
+    0.12542,
+    0.04744
+  ],
+  "vinylDiameter": 0.228,
+  "pitchLabelThreeXYZ": [
+    0.18885,
+    0.10549,
+    0.04153
+  ],
+  "knobs": [
+    {
+      "key": "level",
+      "nodeName": "Knob_Level",
+      "label": "LEVEL",
+      "knobThreeXYZ": [
+        -0.28872,
+        0.10602,
+        0.01182
+      ],
+      "ledThreeXYZ": [
+        -0.22472,
+        0.10917,
+        0.01982
+      ],
+      "labelThreeXYZ": [
+        -0.22472,
+        0.11221,
+        0.00182
+      ]
+    },
+    {
+      "key": "filter",
+      "nodeName": "Knob_Filter",
+      "label": "FILTER",
+      "knobThreeXYZ": [
+        -0.28035,
+        0.09514,
+        0.07613
+      ],
+      "ledThreeXYZ": [
+        -0.21635,
+        0.09829,
+        0.08413
+      ],
+      "labelThreeXYZ": [
+        -0.21635,
+        0.10133,
+        0.06613
+      ]
+    },
+    {
+      "key": "resonance",
+      "nodeName": "Knob_Resonance",
+      "label": "RESONANCE",
+      "knobThreeXYZ": [
+        -0.27948,
+        0.08498,
+        0.1362
+      ],
+      "ledThreeXYZ": [
+        -0.21548,
+        0.08813,
+        0.1442
+      ],
+      "labelThreeXYZ": [
+        -0.21548,
+        0.09117,
+        0.1262
+      ]
+    },
+    {
+      "key": "delay",
+      "nodeName": "Knob_Delay",
+      "label": "DELAY",
+      "knobThreeXYZ": [
+        0.25048,
+        0.10875,
+        -0.00432
+      ],
+      "ledThreeXYZ": [
+        0.30648,
+        0.1119,
+        0.00368
+      ],
+      "labelThreeXYZ": [
+        0.30648,
+        0.11494,
+        -0.01432
+      ]
+    },
+    {
+      "key": "reverb",
+      "nodeName": "Knob_Reverb",
+      "label": "REVERB",
+      "knobThreeXYZ": [
+        0.25048,
+        0.09644,
+        0.06845
+      ],
+      "ledThreeXYZ": [
+        0.30648,
+        0.09959,
+        0.07645
+      ],
+      "labelThreeXYZ": [
+        0.30648,
+        0.10263,
+        0.05845
+      ]
+    },
+    {
+      "key": "room",
+      "nodeName": "Knob_Room",
+      "label": "ROOM",
+      "knobThreeXYZ": [
+        0.25281,
+        0.08504,
+        0.13586
+      ],
+      "ledThreeXYZ": [
+        0.30881,
+        0.08819,
+        0.14386
+      ],
+      "labelThreeXYZ": [
+        0.30881,
+        0.09123,
+        0.12586
+      ]
+    }
+  ],
+  "pads": [
+    {
+      "stem": "drums",
+      "nodeName": "Pad_Drums",
+      "label": "DRUMS",
+      "accent": "emerald",
+      "threeXYZ": [
+        -0.22718,
+        0.06857,
+        0.22735
+      ],
+      "decalThreeXYZ": [
+        -0.22718,
+        0.07714,
+        0.2288
+      ],
+      "topLocalHeight": 0.00729
+    },
+    {
+      "stem": "bass",
+      "nodeName": "Pad_Bass",
+      "label": "BASS",
+      "accent": "amber",
+      "threeXYZ": [
+        -0.11178,
+        0.06857,
+        0.22735
+      ],
+      "decalThreeXYZ": [
+        -0.11178,
+        0.07714,
+        0.2288
+      ],
+      "topLocalHeight": 0.00729
+    },
+    {
+      "stem": "melody",
+      "nodeName": "Pad_Melody",
+      "label": "MELODY",
+      "accent": "emerald",
+      "threeXYZ": [
+        0.00337,
+        0.06857,
+        0.22735
+      ],
+      "decalThreeXYZ": [
+        0.00337,
+        0.07714,
+        0.2288
+      ],
+      "topLocalHeight": 0.00729
+    },
+    {
+      "stem": "voice",
+      "nodeName": "Pad_Voice",
+      "label": "VOICE",
+      "accent": "amber",
+      "threeXYZ": [
+        0.11661,
+        0.06857,
+        0.22735
+      ],
+      "decalThreeXYZ": [
+        0.11661,
+        0.07714,
+        0.2288
+      ],
+      "topLocalHeight": 0.00729
+    },
+    {
+      "stem": "fx",
+      "nodeName": "Pad_FX",
+      "label": "FX",
+      "accent": "emerald",
+      "threeXYZ": [
+        0.23227,
+        0.06857,
+        0.22735
+      ],
+      "decalThreeXYZ": [
+        0.23227,
+        0.07714,
+        0.2288
+      ],
+      "topLocalHeight": 0.00729
+    }
+  ]
+}

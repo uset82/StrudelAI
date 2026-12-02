@@ -1,71 +1,279 @@
 {
-  "version": "3.0.0",
+  "version": "6.0.0-hunyuan-rigged",
   "units": "meters",
   "coordinateSystem": {
-    "blender": { "right": "+X", "back": "+Y", "up": "+Z" },
-    "threejsGltf": { "right": "+X", "up": "+Y", "front": "+Z" },
+    "blender": {
+      "right": "+X",
+      "back": "+Y",
+      "up": "+Z"
+    },
+    "threejsGltf": {
+      "right": "+X",
+      "up": "+Y",
+      "front": "+Z"
+    },
     "conversionNote": "Blender (x, y, z) exports to glTF/Three.js (x, z, -y)"
   },
   "overallDimensions": {
-    "width": 0.70,
-    "depth": 0.48,
-    "height": 0.288,
+    "width": 0.7,
+    "depth": 0.529,
+    "height": 0.296,
     "deckTopZ": 0.086,
-    "oledTiltFromVerticalDeg": 36
+    "oledTiltFromVerticalDeg": 38.22
   },
   "materials": {
-    "Mat_Chassis_Olive": { "hex": "#18241d", "metallic": 0.42, "roughness": 0.39 },
-    "Mat_Chassis_Recess": { "hex": "#0a110d", "metallic": 0.25, "roughness": 0.56 },
-    "Mat_Brass_CNC": { "hex": "#d89d46", "metallic": 0.86, "roughness": 0.28, "note": "Warm Brushed 18k Champagne-Gold" },
-    "Mat_Champagne_Rim": { "hex": "#d89d46", "metallic": 0.82, "roughness": 0.34 },
-    "Mat_Brass_Aged": { "hex": "#7a5422", "metallic": 0.80, "roughness": 0.40 },
-    "Mat_Vinyl_180g": { "hex": "#070a08", "metallic": 0.08, "roughness": 0.36, "clearcoat": 0.35, "clearcoatRoughness": 0.26 },
-    "Mat_OLED_Glass": { "hex": "#020604", "metallic": 0.0, "roughness": 0.38, "clearcoat": 0.08 },
-    "Mat_LED_Emerald": { "hex": "#64eb46", "emissiveHex": "#5ef03e", "emissiveStrength": 4.2 },
-    "Mat_LED_Amber": { "hex": "#f5ad42", "emissiveHex": "#ffad36", "emissiveStrength": 3.9 }
+    "Mat_Chassis_Olive": {
+      "hex": "#18241d",
+      "metallic": 0.42,
+      "roughness": 0.39
+    },
+    "Mat_Chassis_Recess": {
+      "hex": "#0a110d",
+      "metallic": 0.25,
+      "roughness": 0.56
+    },
+    "Mat_Brass_CNC": {
+      "hex": "#d89d46",
+      "metallic": 0.86,
+      "roughness": 0.28,
+      "note": "Warm Brushed 18k Champagne-Gold"
+    },
+    "Mat_Champagne_Rim": {
+      "hex": "#d89d46",
+      "metallic": 0.82,
+      "roughness": 0.34
+    },
+    "Mat_Brass_Aged": {
+      "hex": "#7a5422",
+      "metallic": 0.8,
+      "roughness": 0.4
+    },
+    "Mat_Vinyl_180g": {
+      "hex": "#070a08",
+      "metallic": 0.08,
+      "roughness": 0.36,
+      "clearcoat": 0.35,
+      "clearcoatRoughness": 0.26
+    },
+    "Mat_OLED_Glass": {
+      "hex": "#020604",
+      "metallic": 0.0,
+      "roughness": 0.38,
+      "clearcoat": 0.08
+    },
+    "Mat_LED_Emerald": {
+      "hex": "#64eb46",
+      "emissiveHex": "#5ef03e",
+      "emissiveStrength": 4.2
+    },
+    "Mat_LED_Amber": {
+      "hex": "#f5ad42",
+      "emissiveHex": "#ffad36",
+      "emissiveStrength": 3.9
+    }
   },
   "oledDisplay": {
     "nodeName": "OLED_Display",
-    "width": 0.632,
-    "height": 0.216,
+    "width": 0.618,
+    "height": 0.194,
     "aspectRatio": 2.9259,
-    "tiltFromVerticalDeg": 36,
-    "blenderCenter": [0.0, 0.156, 0.184],
-    "threejsCenter": [0.0, 0.184, -0.156],
-    "threejsRotationEulerRad": [-0.628319, 0.0, 0.0],
-    "htmlPixelResolution": { "width": 848, "height": 290 }
+    "tiltFromVerticalDeg": 38.22,
+    "blenderCenter": [
+      0.0,
+      0.17303,
+      0.19541
+    ],
+    "threejsCenter": [
+      0.0,
+      0.19541,
+      -0.17303
+    ],
+    "threejsRotationEulerRad": [
+      -0.628319,
+      0.0,
+      0.0
+    ],
+    "htmlPixelResolution": {
+      "width": 848,
+      "height": 290
+    }
   },
   "turntable": {
-    "spindleBlenderXY": [-0.016, -0.015],
+    "spindleBlenderXY": [
+      -0.02926,
+      -0.04367
+    ],
     "platterRadius": 0.098,
     "vinylRadius": 0.088,
     "centerWeightRadius": 0.028,
-    "tonearmGimbalBlenderXYZ": [0.106, 0.036, 0.090],
+    "tonearmGimbalBlenderXYZ": [
+      0.14673,
+      0.01882,
+      0.1192
+    ],
     "tonearmRestAngleRad": 0.0,
     "tonearmOuterGrooveAngleRad": -0.42,
     "tonearmInnerGrooveAngleRad": -0.58,
     "tonearmCueLiftRad": 0.06
   },
   "knobs": [
-    { "nodeName": "Knob_Level", "label": "LEVEL", "blenderXYZ": [-0.284, 0.052, 0.087], "ledCenterBlenderXYZ": [-0.224, 0.044, 0.0875], "side": "left" },
-    { "nodeName": "Knob_Filter", "label": "FILTER", "blenderXYZ": [-0.284, -0.010, 0.087], "ledCenterBlenderXYZ": [-0.224, -0.018, 0.0875], "side": "left" },
-    { "nodeName": "Knob_Resonance", "label": "RESONANCE", "blenderXYZ": [-0.284, -0.072, 0.087], "ledCenterBlenderXYZ": [-0.224, -0.080, 0.0875], "side": "left" },
-    { "nodeName": "Knob_Delay", "label": "DELAY", "blenderXYZ": [0.232, 0.052, 0.087], "ledCenterBlenderXYZ": [0.290, 0.044, 0.0875], "side": "right" },
-    { "nodeName": "Knob_Reverb", "label": "REVERB", "blenderXYZ": [0.232, -0.010, 0.087], "ledCenterBlenderXYZ": [0.290, -0.018, 0.0875], "side": "right" },
-    { "nodeName": "Knob_Room", "label": "ROOM", "blenderXYZ": [0.232, -0.072, 0.087], "ledCenterBlenderXYZ": [0.290, -0.080, 0.0875], "side": "right" }
+    {
+      "nodeName": "Knob_Level",
+      "label": "LEVEL",
+      "blenderXYZ": [
+        -0.284,
+        0.052,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        -0.224,
+        0.044,
+        0.0875
+      ],
+      "side": "left"
+    },
+    {
+      "nodeName": "Knob_Filter",
+      "label": "FILTER",
+      "blenderXYZ": [
+        -0.284,
+        -0.01,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        -0.224,
+        -0.018,
+        0.0875
+      ],
+      "side": "left"
+    },
+    {
+      "nodeName": "Knob_Resonance",
+      "label": "RESONANCE",
+      "blenderXYZ": [
+        -0.284,
+        -0.072,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        -0.224,
+        -0.08,
+        0.0875
+      ],
+      "side": "left"
+    },
+    {
+      "nodeName": "Knob_Delay",
+      "label": "DELAY",
+      "blenderXYZ": [
+        0.232,
+        0.052,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        0.29,
+        0.044,
+        0.0875
+      ],
+      "side": "right"
+    },
+    {
+      "nodeName": "Knob_Reverb",
+      "label": "REVERB",
+      "blenderXYZ": [
+        0.232,
+        -0.01,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        0.29,
+        -0.018,
+        0.0875
+      ],
+      "side": "right"
+    },
+    {
+      "nodeName": "Knob_Room",
+      "label": "ROOM",
+      "blenderXYZ": [
+        0.232,
+        -0.072,
+        0.087
+      ],
+      "ledCenterBlenderXYZ": [
+        0.29,
+        -0.08,
+        0.0875
+      ],
+      "side": "right"
+    }
   ],
   "pitchFader": {
     "nodeName": "Pitch_Fader",
-    "blenderXYZ": [0.164, -0.050, 0.089],
+    "blenderXYZ": [
+      0.164,
+      -0.05,
+      0.089
+    ],
     "slotLength": 0.078,
     "travelHalfRange": 0.031
   },
   "performancePads": [
-    { "nodeName": "Pad_Drums", "label": "DRUMS", "stem": "drums", "accent": "emerald", "blenderXYZ": [-0.256, -0.158, 0.086] },
-    { "nodeName": "Pad_Bass", "label": "BASS", "stem": "bass", "accent": "amber", "blenderXYZ": [-0.128, -0.158, 0.086] },
-    { "nodeName": "Pad_Melody", "label": "MELODY", "stem": "melody", "accent": "emerald", "blenderXYZ": [0.0, -0.158, 0.086] },
-    { "nodeName": "Pad_Voice", "label": "VOICE", "stem": "voice", "accent": "amber", "blenderXYZ": [0.128, -0.158, 0.086] },
-    { "nodeName": "Pad_FX", "label": "FX", "stem": "fx", "accent": "emerald", "blenderXYZ": [0.256, -0.158, 0.086] }
+    {
+      "nodeName": "Pad_Drums",
+      "label": "DRUMS",
+      "stem": "drums",
+      "accent": "emerald",
+      "blenderXYZ": [
+        -0.256,
+        -0.158,
+        0.086
+      ]
+    },
+    {
+      "nodeName": "Pad_Bass",
+      "label": "BASS",
+      "stem": "bass",
+      "accent": "amber",
+      "blenderXYZ": [
+        -0.128,
+        -0.158,
+        0.086
+      ]
+    },
+    {
+      "nodeName": "Pad_Melody",
+      "label": "MELODY",
+      "stem": "melody",
+      "accent": "emerald",
+      "blenderXYZ": [
+        0.0,
+        -0.158,
+        0.086
+      ]
+    },
+    {
+      "nodeName": "Pad_Voice",
+      "label": "VOICE",
+      "stem": "voice",
+      "accent": "amber",
+      "blenderXYZ": [
+        0.128,
+        -0.158,
+        0.086
+      ]
+    },
+    {
+      "nodeName": "Pad_FX",
+      "label": "FX",
+      "stem": "fx",
+      "accent": "emerald",
+      "blenderXYZ": [
+        0.256,
+        -0.158,
+        0.086
+      ]
+    }
   ],
   "validationRender": {
     "width": 1920,
@@ -80,16 +288,84 @@
     "worldStrength": 0.08,
     "camera": {
       "type": "ORTHO",
-      "position": [0.66, -1.68, 1.20],
-      "target": [0.0, 0.025, 0.135],
+      "position": [
+        0.66,
+        -1.68,
+        1.2
+      ],
+      "target": [
+        0.0,
+        0.025,
+        0.135
+      ],
       "orthoScale": 1.06,
       "lensMm": 50.0
     },
     "lights": [
-      { "name": "Validation_Key_Warm", "position": [-0.72, -0.88, 1.30], "target": [0.0, 0.02, 0.11], "powerWatts": 26, "sizeMeters": 0.92, "color": "#ffe3b0" },
-      { "name": "Validation_Fill_Neutral", "position": [0.98, -0.28, 0.76], "target": [0.0, 0.02, 0.13], "powerWatts": 16, "sizeMeters": 0.78, "color": "#d9e9dd" },
-      { "name": "Validation_Rim_Olive", "position": [-0.38, 0.88, 1.18], "target": [0.0, 0.08, 0.14], "powerWatts": 28, "sizeMeters": 0.80, "color": "#d6efbd" },
-      { "name": "Validation_Front_Softbox", "position": [-0.12, -1.10, 0.52], "target": [0.0, -0.04, 0.08], "powerWatts": 6, "sizeMeters": 0.65, "color": "#ffd49a" }
+      {
+        "name": "Validation_Key_Warm",
+        "position": [
+          -0.72,
+          -0.88,
+          1.3
+        ],
+        "target": [
+          0.0,
+          0.02,
+          0.11
+        ],
+        "powerWatts": 26,
+        "sizeMeters": 0.92,
+        "color": "#ffe3b0"
+      },
+      {
+        "name": "Validation_Fill_Neutral",
+        "position": [
+          0.98,
+          -0.28,
+          0.76
+        ],
+        "target": [
+          0.0,
+          0.02,
+          0.13
+        ],
+        "powerWatts": 16,
+        "sizeMeters": 0.78,
+        "color": "#d9e9dd"
+      },
+      {
+        "name": "Validation_Rim_Olive",
+        "position": [
+          -0.38,
+          0.88,
+          1.18
+        ],
+        "target": [
+          0.0,
+          0.08,
+          0.14
+        ],
+        "powerWatts": 28,
+        "sizeMeters": 0.8,
+        "color": "#d6efbd"
+      },
+      {
+        "name": "Validation_Front_Softbox",
+        "position": [
+          -0.12,
+          -1.1,
+          0.52
+        ],
+        "target": [
+          0.0,
+          -0.04,
+          0.08
+        ],
+        "powerWatts": 6,
+        "sizeMeters": 0.65,
+        "color": "#ffd49a"
+      }
     ]
   },
   "requiredGltfNodes": [

@@ -36,9 +36,9 @@ export const GARDEN3D = {
 export type Garden3dTone = keyof typeof GARDEN3D;
 
 export const GARDEN3D_TYPE = {
-    family: 'var(--font-geist-sans), "Segoe UI", system-ui, sans-serif',
+    family: 'var(--font-geist-sans, "Segoe UI"), "Segoe UI", system-ui, sans-serif',
     /** Mono is reserved for real code (DNA source, Strudel snippets). Readouts use tabular figures. */
-    mono: 'var(--font-geist-mono), Consolas, monospace',
+    mono: 'var(--font-geist-mono, Consolas), Consolas, monospace',
     scale: {
         display: { size: 24, weight: 600, line: 1.2, tracking: -0.01 }, // "Synplant Garden"
         title: { size: 18, weight: 600, line: 1.25, tracking: -0.005 }, // "Bass patches", "Strudel chat"
@@ -84,19 +84,19 @@ export const GARDEN3D_LAYOUT = {
  * Garden instrument share one hardware family.
  */
 export const GARDEN3D_MATERIALS = {
-    brass: { color: '#e3ad5f', metalness: 1, roughness: 0.3, anisotropy: 0.55, clearcoat: 0.15 },
-    brassSelected: { color: '#e8a54e', metalness: 0.9, roughness: 0.32, emissive: '#5a3510', emissiveIntensity: 0.45 },
-    olive: { color: '#1d2922', metalness: 0.45, roughness: 0.44 },
-    sector: { color: '#253328', metalness: 0.38, roughness: 0.52 },
-    sectorHover: { color: '#2f4033', metalness: 0.38, roughness: 0.48 },
-    recess: { color: '#0b120e', metalness: 0.3, roughness: 0.62 },
-    knurl: { color: '#141d18', metalness: 0.28, roughness: 0.52 },
-    leaf: { color: '#5fae3c', sheen: '#aee078', translucency: '#9be05d' },
-    leafDeep: { color: '#2f6b24' },
-    vein: { color: '#c9e98a' },
-    seed: { color: '#a8772f', metalness: 0.35, roughness: 0.38, clearcoat: 0.6 },
-    root: { color: '#8a6a3a' },
-    moss: { color: '#3c6b2a' },
+    brass: { color: '#d89d46', metalness: 1, roughness: 0.3, anisotropy: 0.35, envMapIntensity: 1.45 },
+    brassRim: { color: '#d89d46', metalness: 1, roughness: 0.26, envMapIntensity: 2.1 },
+    brassSelected: { color: '#dca857', metalness: 0.6, roughness: 0.36, emissive: '#6a3f12', emissiveIntensity: 0.55 },
+    olive: { color: '#141c16', metalness: 0.4, roughness: 0.5 },
+    sector: { color: '#2c3b23', metalness: 0.5, roughness: 0.42, clearcoat: 0.4 },
+    sectorHover: { color: '#34462a', metalness: 0.5, roughness: 0.42 },
+    recess: { color: '#0b120d', metalness: 0.2, roughness: 0.7 },
+    knurl: { color: '#1a1a0c', metalness: 0.35, roughness: 0.5 },
+    leaf: { color: '#7fc24c', deep: '#265a1e' },
+    vein: { color: '#d6f0a0' },
+    seed: { color: '#ad7d33', metalness: 0.35, roughness: 0.36, clearcoat: 0.6 },
+    root: { color: '#b88c46', tip: '#6b4a1f' },
+    moss: { color: '#26481c', dry: '#55652a' },
     glassTint: '#0b140f',
     glow: GROW.emerald,
 } as const;

@@ -17,11 +17,12 @@ import type { InstrumentType } from '@/types/sonic';
 import { useStrudelTurntableGLTF } from './useStrudelTurntableGLTF';
 
 const DEG2RAD = Math.PI / 180;
-const OLED_TILT_RAD = -36 * DEG2RAD;
-export const OLED_HTML_WIDTH = 848;
-export const OLED_HTML_HEIGHT = 290;
-const OLED_WORLD_WIDTH = 0.624;
-const OLED_WORLD_HEIGHT = 0.212;
+const DECK_TILT_RAD = 9.6 * DEG2RAD;
+const OLED_TILT_RAD = -38.22 * DEG2RAD;
+export const OLED_HTML_WIDTH = 860;
+export const OLED_HTML_HEIGHT = 270;
+const OLED_WORLD_WIDTH = 0.618;
+const OLED_WORLD_HEIGHT = 0.194;
 const CSS3D_METER_SCALE = 400;
 
 const _oledLocalPxToMeters = new THREE.Matrix4().compose(
@@ -284,8 +285,8 @@ function PadIconDecal({
     if (!texture) return null;
 
     return (
-        <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-            <planeGeometry args={[0.100, 0.056]} />
+        <mesh position={position} rotation={[-Math.PI / 2 + DECK_TILT_RAD, 0, 0]} raycast={() => null}>
+            <planeGeometry args={[0.096, 0.056]} />
             <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
         </mesh>
     );
@@ -341,8 +342,8 @@ function VinylAnisotropicSheen({ position }: { position: [number, number, number
     if (!texture) return null;
 
     return (
-        <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-            <planeGeometry args={[0.176, 0.176]} />
+        <mesh position={position} rotation={[-Math.PI / 2 + DECK_TILT_RAD, 0, 0]} raycast={() => null}>
+            <planeGeometry args={[0.228, 0.228]} />
             <meshBasicMaterial
                 map={texture}
                 transparent
@@ -355,7 +356,25 @@ function VinylAnisotropicSheen({ position }: { position: [number, number, number
 }
 
 const PITCH_HALF_TRAVEL = 0.031;
-const PAD_PRESS_TRAVEL = 0.0048;
+const PAD_PRESS_TRAVEL = 0.0072;
+const INTERACTIVE_NODE_SET = new Set<string>([
+    'Knob_Level',
+    'Knob_Filter',
+    'Knob_Resonance',
+    'Knob_Delay',
+    'Knob_Reverb',
+    'Knob_Room',
+    'Pad_Drums',
+    'Pad_Bass',
+    'Pad_Melody',
+    'Pad_Voice',
+    'Pad_FX',
+    'Pitch_Fader',
+    'Tonearm',
+    'Center_Weight',
+    'Vinyl_Record',
+    'Platter',
+]);
 const KNOB_META: Array<{
     key: WorkstationKnobKey;
     nodeName:
@@ -371,12 +390,12 @@ const KNOB_META: Array<{
     labelThreeXYZ: [number, number, number];
     formatValue: (v: number) => string;
 }> = [
-    { key: 'level', nodeName: 'Knob_Level', label: 'LEVEL', knobThreeXYZ: [-0.284, 0.089, -0.052], ledThreeXYZ: [-0.224, 0.0890, -0.044], labelThreeXYZ: [-0.224, 0.0886, -0.061], formatValue: (v) => `${Math.round(knobToLevelGain(v) * 100)}%` },
-    { key: 'filter', nodeName: 'Knob_Filter', label: 'FILTER', knobThreeXYZ: [-0.284, 0.089, 0.010], ledThreeXYZ: [-0.224, 0.0890, 0.018], labelThreeXYZ: [-0.224, 0.0886, 0.001], formatValue: (v) => `${knobToFilterHz(v)} Hz` },
-    { key: 'resonance', nodeName: 'Knob_Resonance', label: 'RESONANCE', knobThreeXYZ: [-0.284, 0.089, 0.072], ledThreeXYZ: [-0.224, 0.0890, 0.080], labelThreeXYZ: [-0.224, 0.0886, 0.063], formatValue: (v) => `Q ${(0.7 + v * 15.3).toFixed(1)}` },
-    { key: 'delay', nodeName: 'Knob_Delay', label: 'DELAY', knobThreeXYZ: [0.232, 0.089, -0.052], ledThreeXYZ: [0.290, 0.0890, -0.044], labelThreeXYZ: [0.290, 0.0886, -0.061], formatValue: (v) => `${Math.round(v * 100)}%` },
-    { key: 'reverb', nodeName: 'Knob_Reverb', label: 'REVERB', knobThreeXYZ: [0.232, 0.089, 0.010], ledThreeXYZ: [0.290, 0.0890, 0.018], labelThreeXYZ: [0.290, 0.0886, 0.001], formatValue: (v) => `${Math.round(v * 100)}%` },
-    { key: 'room', nodeName: 'Knob_Room', label: 'ROOM', knobThreeXYZ: [0.232, 0.089, 0.072], ledThreeXYZ: [0.290, 0.0890, 0.080], labelThreeXYZ: [0.290, 0.0886, 0.063], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'level', nodeName: 'Knob_Level', label: 'LEVEL', knobThreeXYZ: [-0.28872, 0.10602, 0.01182], ledThreeXYZ: [-0.22472, 0.10917, 0.01982], labelThreeXYZ: [-0.22472, 0.11221, 0.00182], formatValue: (v) => `${Math.round(knobToLevelGain(v) * 100)}%` },
+    { key: 'filter', nodeName: 'Knob_Filter', label: 'FILTER', knobThreeXYZ: [-0.28035, 0.09514, 0.07613], ledThreeXYZ: [-0.21635, 0.09829, 0.08413], labelThreeXYZ: [-0.21635, 0.10133, 0.06613], formatValue: (v) => `${knobToFilterHz(v)} Hz` },
+    { key: 'resonance', nodeName: 'Knob_Resonance', label: 'RESONANCE', knobThreeXYZ: [-0.27948, 0.08498, 0.1362], ledThreeXYZ: [-0.21548, 0.08813, 0.1442], labelThreeXYZ: [-0.21548, 0.09117, 0.1262], formatValue: (v) => `Q ${(0.7 + v * 15.3).toFixed(1)}` },
+    { key: 'delay', nodeName: 'Knob_Delay', label: 'DELAY', knobThreeXYZ: [0.25048, 0.10875, -0.00432], ledThreeXYZ: [0.30648, 0.1119, 0.00368], labelThreeXYZ: [0.30648, 0.11494, -0.01432], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'reverb', nodeName: 'Knob_Reverb', label: 'REVERB', knobThreeXYZ: [0.25048, 0.09644, 0.06845], ledThreeXYZ: [0.30648, 0.09959, 0.07645], labelThreeXYZ: [0.30648, 0.10263, 0.05845], formatValue: (v) => `${Math.round(v * 100)}%` },
+    { key: 'room', nodeName: 'Knob_Room', label: 'ROOM', knobThreeXYZ: [0.25281, 0.08504, 0.13586], ledThreeXYZ: [0.30881, 0.08819, 0.14386], labelThreeXYZ: [0.30881, 0.09123, 0.12586], formatValue: (v) => `${Math.round(v * 100)}%` },
 ];
 
 const PAD_META: Array<{
@@ -385,12 +404,13 @@ const PAD_META: Array<{
     label: string;
     accent: 'emerald' | 'amber';
     threeXYZ: [number, number, number];
+    decalThreeXYZ: [number, number, number];
 }> = [
-    { stem: 'drums', nodeName: 'Pad_Drums', label: 'DRUMS', accent: 'emerald', threeXYZ: [-0.256, 0.086, 0.158] },
-    { stem: 'bass', nodeName: 'Pad_Bass', label: 'BASS', accent: 'amber', threeXYZ: [-0.128, 0.086, 0.158] },
-    { stem: 'melody', nodeName: 'Pad_Melody', label: 'MELODY', accent: 'emerald', threeXYZ: [0.0, 0.086, 0.158] },
-    { stem: 'voice', nodeName: 'Pad_Voice', label: 'VOICE', accent: 'amber', threeXYZ: [0.128, 0.086, 0.158] },
-    { stem: 'fx', nodeName: 'Pad_FX', label: 'FX', accent: 'emerald', threeXYZ: [0.256, 0.086, 0.158] },
+    { stem: 'drums', nodeName: 'Pad_Drums', label: 'DRUMS', accent: 'emerald', threeXYZ: [-0.22718, 0.06857, 0.22735], decalThreeXYZ: [-0.22718, 0.07714, 0.2288] },
+    { stem: 'bass', nodeName: 'Pad_Bass', label: 'BASS', accent: 'amber', threeXYZ: [-0.11178, 0.06857, 0.22735], decalThreeXYZ: [-0.11178, 0.07714, 0.2288] },
+    { stem: 'melody', nodeName: 'Pad_Melody', label: 'MELODY', accent: 'emerald', threeXYZ: [0.00337, 0.06857, 0.22735], decalThreeXYZ: [0.00337, 0.07714, 0.2288] },
+    { stem: 'voice', nodeName: 'Pad_Voice', label: 'VOICE', accent: 'amber', threeXYZ: [0.11661, 0.06857, 0.22735], decalThreeXYZ: [0.11661, 0.07714, 0.2288] },
+    { stem: 'fx', nodeName: 'Pad_FX', label: 'FX', accent: 'emerald', threeXYZ: [0.23227, 0.06857, 0.22735], decalThreeXYZ: [0.23227, 0.07714, 0.2288] },
 ];
 
 const TONEARM_REST_Y = 0.0;
@@ -465,27 +485,23 @@ export function TurntableRig3D({
     const beatTimeRef = useRef(0);
 
     const basePositions = useMemo(() => {
-        const pads: Partial<Record<InstrumentType, number>> = {};
+        const pads: Partial<Record<InstrumentType, [number, number]>> = {};
         for (const pad of PAD_META) {
-            pads[pad.stem] = nodes[pad.nodeName]?.position.y ?? 0.079;
+            const pNode = nodes[pad.nodeName];
+            pads[pad.stem] = pNode ? [pNode.position.y, pNode.position.z] : [pad.threeXYZ[1], pad.threeXYZ[2]];
         }
         return {
-            pitchBaseZ: nodes.Pitch_Fader?.position.z ?? 0.054,
-            padBaseY: pads,
-            vinylSheenPos: nodes.Vinyl_Record
-                ? ([
-                      nodes.Vinyl_Record.position.x,
-                      nodes.Vinyl_Record.position.y + 0.0041,
-                      nodes.Vinyl_Record.position.z,
-                  ] as [number, number, number])
-                : ([-0.016, 0.0991, 0.014] as [number, number, number]),
+            pitchBaseY: nodes.Pitch_Fader?.position.y ?? 0.095,
+            pitchBaseZ: nodes.Pitch_Fader?.position.z ?? 0.097,
+            padBaseYZ: pads,
+            vinylSheenPos: [-0.02926, 0.12542, 0.04744] as [number, number, number],
             oledCenter: nodes.OLED_Display
                 ? ([
                       nodes.OLED_Display.position.x,
-                      nodes.OLED_Display.position.y + 0.0012,
-                      nodes.OLED_Display.position.z + 0.0026,
+                      nodes.OLED_Display.position.y + 0.0042,
+                      nodes.OLED_Display.position.z + 0.0012,
                   ] as [number, number, number])
-                : ([0, 0.1892, -0.1394] as [number, number, number]),
+                : ([0, 0.2009, -0.1701] as [number, number, number]),
         };
     }, [nodes]);
 
@@ -568,15 +584,7 @@ export function TurntableRig3D({
     const findInteractiveNode = useCallback((object: THREE.Object3D | null): string | null => {
         let cur: THREE.Object3D | null = object;
         while (cur) {
-            if (
-                cur.name.startsWith('Knob_') ||
-                cur.name.startsWith('Pad_') ||
-                cur.name === 'Pitch_Fader' ||
-                cur.name === 'Tonearm' ||
-                cur.name === 'Center_Weight' ||
-                cur.name === 'Vinyl_Record' ||
-                cur.name === 'Platter'
-            ) {
+            if (INTERACTIVE_NODE_SET.has(cur.name)) {
                 return cur.name;
             }
             cur = cur.parent;
@@ -784,7 +792,7 @@ export function TurntableRig3D({
             });
         }
 
-        // 1. Direct-drive platter / vinyl / center-weight inertial spin
+        // 1. Direct-drive platter / vinyl / center-weight inertial spin around tilted +9.6 deg normal
         const targetOmega = state.isPlaying
             ? (33.33 / 60) * Math.PI * 2 * (effBpm / 120) * (reducedMotion ? 0.25 : 1)
             : 0;
@@ -793,10 +801,13 @@ export function TurntableRig3D({
         if (Math.abs(spinVelocityRef.current) > 0.0004) {
             platterAngleRef.current -= spinVelocityRef.current * delta;
         }
-        if (rigNodes.Platter) rigNodes.Platter.rotation.y = platterAngleRef.current;
-        if (rigNodes.Vinyl_Record) rigNodes.Vinyl_Record.rotation.y = platterAngleRef.current;
-        if (rigNodes.Center_Weight) rigNodes.Center_Weight.rotation.y = platterAngleRef.current;
-        if (rigNodes.Strobe_LED_Ring) rigNodes.Strobe_LED_Ring.rotation.y = platterAngleRef.current;
+        for (const spinNode of [rigNodes.Platter, rigNodes.Vinyl_Record, rigNodes.Center_Weight, rigNodes.Strobe_LED_Ring]) {
+            if (spinNode) {
+                spinNode.rotation.order = 'XYZ';
+                spinNode.rotation.x = DECK_TILT_RAD;
+                spinNode.rotation.y = platterAngleRef.current;
+            }
+        }
 
         // 2. Beat-synced strobe emerald LED ring intensity
         if (state.isPlaying) {
@@ -809,7 +820,7 @@ export function TurntableRig3D({
             rigStrobeMats[i].emissiveIntensity = beatPulse;
         }
 
-        // 3. Articulated S-shaped Champagne Silver-Gold Tonearm cue lift & groove tracking
+        // 3. Articulated S-shaped Hunyuan Brass Tonearm cue lift & groove tracking on +9.6 deg tilted deck
         if (state.isPlaying) {
             grooveDriftRef.current = (grooveDriftRef.current + delta * 0.0045) % 1;
         } else {
@@ -824,11 +835,12 @@ export function TurntableRig3D({
         tonearmAngleRef.current += (targetArmY - tonearmAngleRef.current) * Math.min(1, delta * 4.5);
 
         if (rigNodes.Tonearm) {
+            rigNodes.Tonearm.rotation.order = 'XYZ';
+            rigNodes.Tonearm.rotation.x = DECK_TILT_RAD + tonearmLiftRef.current;
             rigNodes.Tonearm.rotation.y = tonearmAngleRef.current;
-            rigNodes.Tonearm.rotation.x = tonearmLiftRef.current;
         }
 
-        // 4. 6 Rotary Encoders (-135 deg .. +135 deg around local Y; 0.5 points 12 o'clock)
+        // 4. 6 Rotary Encoders (-135 deg .. +135 deg around local +9.6 deg tilted axis; 0.5 points 12 o'clock)
         const knobAnglesRad: Record<WorkstationKnobKey, number> = {
             level: 0,
             filter: 0,
@@ -843,16 +855,21 @@ export function TurntableRig3D({
             const angle = Math.PI + (0.5 - val) * (270 * DEG2RAD);
             knobAnglesRad[meta.key] = angle;
             const node = rigNodes[meta.nodeName];
-            if (node) node.rotation.y = angle;
+            if (node) {
+                node.rotation.order = 'XYZ';
+                node.rotation.x = DECK_TILT_RAD;
+                node.rotation.y = angle;
+            }
         }
 
-        // 5. Pitch Fader smooth Z-axis slide
+        // 5. Pitch Fader smooth slide strictly along the +9.6 deg tilted deck slope
         const pitchOffsetZ = -(state.pitchRatio / 0.08) * PITCH_HALF_TRAVEL;
         if (rigNodes.Pitch_Fader) {
-            rigNodes.Pitch_Fader.position.z = basePositions.pitchBaseZ + pitchOffsetZ;
+            rigNodes.Pitch_Fader.position.z = basePositions.pitchBaseZ + pitchOffsetZ * Math.cos(DECK_TILT_RAD);
+            rigNodes.Pitch_Fader.position.y = basePositions.pitchBaseY - pitchOffsetZ * Math.sin(DECK_TILT_RAD);
         }
 
-        // 6. 5 Mechanical Stem Pads (-3.6mm crisp key travel + synced icon decal + real per-stem audio LED glow)
+        // 6. 5 Mechanical Stem Pads (-4.8mm crisp key travel along +9.6 deg deck normal + real per-stem audio LED glow)
         const hasSolo = PAD_META.some((p) => state.stemSolo[p.stem]);
         const padTravelY: Record<InstrumentType, number> = {
             drums: 0,
@@ -861,6 +878,8 @@ export function TurntableRig3D({
             voice: 0,
             fx: 0,
         };
+        const cosDeck = Math.cos(DECK_TILT_RAD);
+        const sinDeck = Math.sin(DECK_TILT_RAD);
         for (let i = 0; i < PAD_META.length; i++) {
             const pad = PAD_META[i];
             const press = padPressSpringRef.current[pad.stem];
@@ -871,14 +890,16 @@ export function TurntableRig3D({
             const travel = -(nextPress * PAD_PRESS_TRAVEL + (muted ? 0.0012 : 0));
             padTravelY[pad.stem] = travel;
 
-            const baseY = basePositions.padBaseY[pad.stem] ?? 0.086;
+            const [baseY, baseZ] = basePositions.padBaseYZ[pad.stem] ?? [pad.threeXYZ[1], pad.threeXYZ[2]];
             const padNode = rigNodes[pad.nodeName];
             if (padNode) {
-                padNode.position.y = baseY + travel;
+                padNode.position.y = baseY + travel * cosDeck;
+                padNode.position.z = baseZ + travel * sinDeck;
             }
             const decalGrp = padDecalRefs.current[pad.stem];
             if (decalGrp) {
-                decalGrp.position.y = baseY + 0.0166 + travel;
+                decalGrp.position.y = pad.decalThreeXYZ[1] + travel * cosDeck;
+                decalGrp.position.z = pad.decalThreeXYZ[2] + travel * sinDeck;
             }
 
             const measured = state.isPlaying && !muted ? readStudioStemLevel(pad.stem) : null;
@@ -887,12 +908,23 @@ export function TurntableRig3D({
                 : 0;
             const pressFlash = nextPress * 1.8;
             const soloBoost = state.stemSolo[pad.stem] ? 0.9 : 0;
-            const skirtEmissive = muted ? 0.10 : (state.isPlaying ? 3.4 + audioLift + pressFlash + soloBoost : 2.9 + pressFlash + soloBoost);
-            const capEmissive = muted ? 0.04 : (state.isPlaying ? 0.76 + audioLift * 0.45 + pressFlash * 0.7 + soloBoost * 0.4 : 0.68 + pressFlash * 0.7 + soloBoost * 0.35);
+            const skirtEmissive = muted ? 0.08 : (state.isPlaying ? 3.5 + audioLift + pressFlash + soloBoost : 3.0 + pressFlash + soloBoost);
+            const capEmissive = muted ? 0.02 : (state.isPlaying ? 0.32 + audioLift * 0.28 + pressFlash * 0.45 + soloBoost * 0.25 : 0.24 + pressFlash * 0.45 + soloBoost * 0.22);
             const mats = rigPadMats[pad.nodeName];
             if (mats) {
                 for (let m = 0; m < mats.length; m++) {
-                    mats[m].emissiveIntensity = mats[m].userData?.isPadCap ? capEmissive : skirtEmissive;
+                    const mat = mats[m];
+                    mat.emissiveIntensity = mat.userData?.isPadCap ? capEmissive : skirtEmissive;
+                    const baseColor = mat.userData?.baseColor as THREE.Color | undefined;
+                    if (baseColor) {
+                        if (muted) {
+                            mat.color.copy(baseColor).multiplyScalar(0.32);
+                        } else if (nextPress > 0.05) {
+                            mat.color.copy(baseColor).multiplyScalar(1 + nextPress * 0.45);
+                        } else {
+                            mat.color.copy(baseColor);
+                        }
+                    }
                 }
             }
         }
@@ -936,13 +968,13 @@ export function TurntableRig3D({
                 rotation={[OLED_TILT_RAD, 0, 0]}
             />
 
-            {/* Embossed Warm 18k Gold Hex Emblem + StrudelAI Wordmark on Top 36-deg OLED Bezel */}
+            {/* Embossed Warm 18k Gold Hex Emblem + StrudelAI Wordmark on Top 38.22-deg OLED Bezel */}
             <OledBezelBrandDecal
-                position={[0, 0.2806, -0.2238]}
+                position={[0, 0.2895, -0.2335]}
                 rotation={[OLED_TILT_RAD, 0, 0]}
             />
 
-            {/* 6 Knob Labels, Live Dynamic 270-deg Emerald Arc Rings & Real 5-Segment Hardware LED Bars */}
+            {/* 6 Knob Labels, Live Dynamic 270-deg Emerald Arc Rings & Real 5-Segment Hardware LED Bars (tilted +9.6 deg) */}
             {KNOB_META.map((meta) => {
                 const value = knobs[meta.key];
                 const litSegments = Math.max(0, Math.min(5, Math.round(value * 5)));
@@ -951,35 +983,39 @@ export function TurntableRig3D({
                 const arcSweep = Math.max(0.04, value * Math.PI * 1.5);
                 return (
                     <group key={meta.key}>
-                        {/* Live dynamic 270-deg sweep arc around knob base */}
-                        <mesh position={[kx, ky - 0.0002, kz]} rotation={[-Math.PI / 2, 0, Math.PI * 1.25 - arcSweep]} raycast={() => null}>
-                            <ringGeometry args={[0.0216, 0.0246, 28, 1, 0, arcSweep]} />
-                            <meshBasicMaterial color="#6ff74d" transparent opacity={0.92} side={THREE.DoubleSide} toneMapped={false} />
-                        </mesh>
+                        {/* Live dynamic 270-deg sweep arc flush on +9.6 deg sloped deck around knob base */}
+                        <group position={[kx, ky + 0.0020, kz]} rotation={[DECK_TILT_RAD, 0, 0]}>
+                            <mesh rotation={[-Math.PI / 2, 0, Math.PI * 1.25 - arcSweep]} raycast={() => null}>
+                                <ringGeometry args={[0.0205, 0.0230, 28, 1, 0, arcSweep]} />
+                                <meshBasicMaterial color="#60ea48" transparent opacity={0.86} side={THREE.DoubleSide} toneMapped={false} />
+                            </mesh>
+                        </group>
                         <SilkscreenLabel
                             text={meta.label}
                             position={meta.labelThreeXYZ}
-                            rotation={[-Math.PI / 2, 0, 0]}
+                            rotation={[-Math.PI / 2 + DECK_TILT_RAD, 0, 0]}
                             width={0.072}
                             height={0.016}
                             color="#cfd8cf"
                         />
-                        {[0, 1, 2, 3, 4].map((seg) => {
-                            const isLit = seg < litSegments;
-                            const segColor = seg === 4 ? '#f3b861' : GROW.emerald;
-                            const sx = lx - 0.016 + seg * 0.008;
-                            return (
-                                <mesh key={seg} position={[sx, ly, lz]}>
-                                    <boxGeometry args={[0.0060, 0.0022, 0.0046]} />
-                                    <meshStandardMaterial
-                                        color={isLit ? segColor : '#16231c'}
-                                        emissive={isLit ? segColor : '#000000'}
-                                        emissiveIntensity={isLit ? 2.8 : 0}
-                                        roughness={0.25}
-                                    />
-                                </mesh>
-                            );
-                        })}
+                        <group position={[lx, ly, lz]} rotation={[DECK_TILT_RAD, 0, 0]}>
+                            {[0, 1, 2, 3, 4].map((seg) => {
+                                const isLit = seg < litSegments;
+                                const segColor = seg === 4 ? '#f3b861' : GROW.emerald;
+                                const sx = -0.016 + seg * 0.008;
+                                return (
+                                    <mesh key={seg} position={[sx, 0, 0]}>
+                                        <boxGeometry args={[0.0060, 0.0022, 0.0046]} />
+                                        <meshStandardMaterial
+                                            color={isLit ? segColor : '#16231c'}
+                                            emissive={isLit ? segColor : '#000000'}
+                                            emissiveIntensity={isLit ? 2.8 : 0}
+                                            roughness={0.25}
+                                        />
+                                    </mesh>
+                                );
+                            })}
+                        </group>
                     </group>
                 );
             })}
@@ -987,14 +1023,14 @@ export function TurntableRig3D({
             {/* PITCH Fader Etched Label */}
             <SilkscreenLabel
                 text="PITCH"
-                position={[0.164, 0.0886, -0.002]}
-                rotation={[-Math.PI / 2, 0, 0]}
+                position={[0.196, 0.1072, 0.032]}
+                rotation={[-Math.PI / 2 + DECK_TILT_RAD, 0, 0]}
                 width={0.056}
                 height={0.014}
                 color="#cfd8cf"
             />
 
-            {/* 5 Performance Pad Custom Vector Instrument Icons + Labels (move down with key travel!) */}
+            {/* 5 Performance Pad Custom Vector Instrument Icons + Labels (move down along +9.6 deg deck normal!) */}
             {PAD_META.map((pad) => {
                 const muted = stemMuted[pad.stem] || (hasSolo && !stemSolo[pad.stem]);
                 return (
@@ -1003,7 +1039,7 @@ export function TurntableRig3D({
                         ref={(el) => {
                             padDecalRefs.current[pad.stem] = el;
                         }}
-                        position={[pad.threeXYZ[0], pad.threeXYZ[1] + 0.0166, pad.threeXYZ[2]]}
+                        position={pad.decalThreeXYZ}
                     >
                         <PadIconDecal
                             stem={pad.stem}

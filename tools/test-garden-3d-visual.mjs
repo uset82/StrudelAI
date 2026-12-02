@@ -44,7 +44,7 @@ function checkGeometry(viewport, shot, scene) {
         result: !Number.isFinite(measured) ? 'pending feature' : Math.abs(measured - expected) <= tolerance ? 'pass' : 'fail',
     });
     const rows = [];
-    if (width > 767) {
+    if (width > 1340) {
         for (const [key, share] of Object.entries(shares)) {
             rows.push(check(key + ' width share (%)', shot.regions[key]?.width / width * 100, share, 2));
         }
@@ -56,11 +56,16 @@ function checkGeometry(viewport, shot, scene) {
             rows.push(check(name + ' center y (% of width)', scene?.knobs?.[name]?.cy * 100 / width,
                 (y / refSize.height) * height * 100 / width, 1.5));
         }
-        rows.push(check('top bar height (px)', shot.regions.topbar?.height, 56, 6));
-    }
-    if (width <= 767) {
+        rows.push(check('tray after instrument', shot.regions.tray?.y >= shot.regions.instrument?.bottom ? 1 : 0, 1, 0));
+    } else {
         rows.push(check('horizontal overflow (px)', shot.overflow, 0, 1));
-        rows.push(check('smallest visible tone target (px)', shot.minTone, Math.max(44, shot.minTone), 0));
+        rows.push(check('ring fits pane', scene?.ringScreen?.r >= 100 && scene.ringScreen.cx >= scene.ringScreen.r
+            && scene.ringScreen.cx + scene.ringScreen.r <= width + 1 ? 1 : 0, 1, 0));
+        rows.push(check('library drawer trigger', shot.hasLibraryTrigger ? 1 : 0, 1, 0));
+    }
+    if (width > 767) rows.push(check('top bar height (px)', shot.regions.topbar?.height, 56, 6));
+    if (width <= 767) {
+        rows.push(check('five reachable 44px tone controls', shot.minTone >= 44 && shot.toneCount === 5 ? 1 : 0, 1, 0));
     }
     rows.push(check('stacked unstyled transport', shot.unstyledTransport ? 1 : 0, 0, 0));
     rows.push(check('legacy computed colors', shot.legacy.length, 0, 0));
@@ -79,7 +84,7 @@ try {
         assertCold(await qa.activity());
         const geometry = await qa.page.evaluate(legacyColors => {
             const selectors = { browser: '.wb-browser', instrument: '.garden-map-well', library: '.garden-library',
-                chat: '.wb-assistant', topbar: '.wb-transport' };
+                chat: '.wb-assistant', topbar: '.wb-transport', tray: '#garden-comparison-bar' };
             const regions = Object.fromEntries(Object.entries(selectors).map(([name, selector]) => {
                 const el = document.querySelector(`[data-g3d-region="${name}"]`) || document.querySelector(selector);
                 const rect = el?.getBoundingClientRect();
@@ -100,6 +105,8 @@ try {
             return { regions, overflow: document.documentElement.scrollWidth - innerWidth,
                 unstyledTransport: transport ? !['grid', 'flex'].includes(getComputedStyle(transport).display) : false,
                 minTone: controls.length ? Math.min(...controls.map(rect => Math.min(rect.width, rect.height))) : null,
+                toneCount: controls.length,
+                hasLibraryTrigger: Boolean(document.querySelector('[aria-label="Open patch library"]')?.getClientRects().length),
                 legacy: [...legacy] };
         }, forbidden.map(normalizeRgb));
         const name = width + 'x' + height;

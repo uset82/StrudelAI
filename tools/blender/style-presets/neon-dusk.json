@@ -1,0 +1,22 @@
+{
+  "id": "neon-dusk",
+  "label": "Neon dusk",
+  "intent": "Magenta key, amber fill, violet-black set. Use for music visuals, DJ hardware and event key art where colour energy matters more than product truth. Not for Home, Garden or OLED chrome.",
+  "repoSafe": false,
+  "palette": { "background": "#1a0f1f", "key": "#ff5f9e", "fill": "#ffb15e", "rim": "#ff8a5c", "accent": "#ffd166" },
+  "world": { "hex": "#1a0f1f", "strength": 0.5 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#ff5f9e", "watts": 86, "sizeScale": 0.9, "azimuth": -55, "elevation": 35, "distance": 2.1 },
+    { "role": "fill", "hex": "#ffb15e", "watts": 44, "sizeScale": 1.2, "azimuth": 60, "elevation": 20, "distance": 2.3 },
+    { "role": "rim", "hex": "#ff8a5c", "watts": 60, "sizeScale": 0.55, "azimuth": 175, "elevation": 30, "distance": 2.2 }
+  ],
+  "camera": { "type": "PERSP", "lens": 28, "azimuth": 32, "elevation": 10, "distanceScale": 3.0, "fstop": 2.2 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.1, "res": [1600, 1000] },
+  "materials": [
+    { "name": "gunmetal", "hex": "#2a2b30", "metallic": 0.85, "roughness": 0.3 },
+    { "name": "neon magenta", "hex": "#3a1020", "metallic": 0.0, "roughness": 0.3, "emissiveHex": "#ff5f9e", "emissiveStrength": 4.0 },
+    { "name": "neon amber", "hex": "#3a2410", "metallic": 0.0, "roughness": 0.3, "emissiveHex": "#ffb15e", "emissiveStrength": 3.0 }
+  ],
+  "avoid": ["cyan key on StrudelAI product chrome", "more than two accent hues", "clipped emissive cores with no falloff"]
+}

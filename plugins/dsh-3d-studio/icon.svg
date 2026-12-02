@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="brass-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f3c079"/>
+      <stop offset="1" stop-color="#d99a4c"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 7 28 12.5 18 18 8 12.5Z" fill="url(#brass-face)"/>
+  <path d="M8 12.5 18 18v11L8 23.5Z" fill="#a06a33"/>
+  <path d="M28 12.5 18 18v11l10-5.5Z" fill="#6b4a1f"/>
+</svg>

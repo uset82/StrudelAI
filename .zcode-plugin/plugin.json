@@ -1,6 +1,8 @@
 {
   "name": "strudel-ai-studio",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "skillsDir": ".agents/skills",
-  "mcpConfig": ".mcp.json"
+  "mcpConfig": ".mcp.json",
+  "description": "StrudelAI studio plugin: repo design skills (strudel-visual-style, strudel-optical-button, blender-3d-workflow, blender-3d-director, webdesigner, fl-studio-daw-ui, frontend-skill, transitions-dev), agent role cards, and the Blender tooling under tools/blender.",
+  "agentsDir": ".agents/agents"
 }

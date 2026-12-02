@@ -1,7 +1,7 @@
 {
-  "version": "4.0.0",
+  "version": "5.0.0",
   "units": "m",
-  "anchorReference": "Studio Unibody Turntable-Synthesizer Console width = 70.0 cm (0.700 m), 12-inch LP platter well = 25.4 cm",
+  "anchorReference": "8-View Orthographic & Hunyuan Studio Reference (01_top..08_bottom): Unibody Forest-Olive & Satin-Brass Turntable-Synthesizer Console width = 70.0 cm (0.700 m), clean front lip, rear I/O bay (DC, USB-C, MIDI IN/OUT, L/R TRS + dual 6-slot vents), smoked optical pads with bottom light-bars",
   "overallSizeCm": {
     "width": 70.0,
     "depth": 48.0,

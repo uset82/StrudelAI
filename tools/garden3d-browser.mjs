@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 import { observeViewActivity } from './test-studio-view-browser.mjs';
 
 export const defaultOrigin = 'http://127.0.0.1:3163';
-export const evidenceRoot = 'docs/design/studio-ui/verification/garden-3d/codex';
+export const evidenceRoot = process.env.GARDEN_QA_EVIDENCE ?? 'docs/design/studio-ui/verification/garden-3d/codex';
 export const gardenViewports = [[1672, 941], [1920, 1080], [1440, 900], [1280, 720], [390, 844]];
 
 export function loopbackOrigin(input) {
@@ -48,6 +48,9 @@ function observePcm() {
         clocks() {
             return contexts.filter(context => context.state !== 'closed').map(context => context.currentTime);
         },
+        recordingReady() {
+            return [...taps.values()].some(tap => tap.ready);
+        },
     };
     AudioNode.prototype.connect = function (destination, ...args) {
         const result = nativeConnect.call(this, destination, ...args);
@@ -56,19 +59,49 @@ function observePcm() {
         let tap = taps.get(ctx);
         if (!tap) {
             const input = ctx.createGain();
-            const process = ctx.createScriptProcessor(1024, 2, 2);
-            tap = { input, sampleRate: ctx.sampleRate, chunks: [] };
+            tap = { input, sampleRate: ctx.sampleRate, chunks: [], ready: false };
             taps.set(ctx, tap);
-            nativeConnect.call(input, process);
-            // ScriptProcessor output is zero-initialized. The original output remains audible.
-            nativeConnect.call(process, destination);
-            process.onaudioprocess = ({ inputBuffer }) => {
-                if (!armed || tap.chunks.length >= 1500) return;
-                tap.chunks.push([
-                    Array.from(inputBuffer.getChannelData(0)),
-                    Array.from(inputBuffer.getChannelData(1)),
-                ]);
-            };
+            // Retain native PCM even if a software WebGL frame blocks the main thread.
+            const source = `
+                class GardenQaCapture extends AudioWorkletProcessor {
+                    constructor() {
+                        super();
+                        this.pcm = new Float32Array(4096);
+                        this.offset = 0;
+                    }
+                    process([input]) {
+                        const [left, right = left] = input;
+                        if (!left) return true;
+                        for (let i = 0; i < left.length; i++) {
+                            this.pcm[this.offset++] = left[i];
+                            this.pcm[this.offset++] = right[i];
+                            if (this.offset === this.pcm.length) {
+                                this.port.postMessage(this.pcm, [this.pcm.buffer]);
+                                this.pcm = new Float32Array(4096);
+                                this.offset = 0;
+                            }
+                        }
+                        return true;
+                    }
+                }
+                registerProcessor('garden-qa-capture', GardenQaCapture);
+            `;
+            const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+            void ctx.audioWorklet.addModule(url).then(() => {
+                const processor = new AudioWorkletNode(ctx, 'garden-qa-capture', { channelCount: 2 });
+                processor.port.onmessage = ({ data }) => {
+                    if (!armed || tap.chunks.length >= 1500) return;
+                    const left = [], right = [];
+                    for (let i = 0; i < data.length; i += 2) {
+                        left.push(data[i]);
+                        right.push(data[i + 1]);
+                    }
+                    tap.chunks.push([left, right]);
+                };
+                nativeConnect.call(input, processor);
+                nativeConnect.call(processor, destination);
+                tap.ready = true;
+            }).catch(() => {}).finally(() => URL.revokeObjectURL(url));
         }
         nativeConnect.call(this, tap.input, args[0] ?? 0, 0);
         return result;
@@ -134,7 +167,7 @@ export async function launchGardenBrowser({ origin = defaultOrigin, headed = fal
         return url;
     }
     async function waitForGarden3d({ timeout = 12_000 } = {}) {
-        try { await page.waitForFunction(() => window.__garden3d?.ready
+        try { await page.waitForFunction(() => (window.__garden3d?.ready && window.__garden3d.specimen === 'blender')
             || (document.querySelector('[data-garden-plant-scene][data-renderer]')
                 && ['loaded', 'failed', 'unavailable'].includes(document.querySelector('[data-garden-plant-scene]')?.dataset.botanicalStatus ?? '')
                 && document.querySelector('#garden-radial-control')), undefined, { timeout }); }
@@ -143,7 +176,11 @@ export async function launchGardenBrowser({ origin = defaultOrigin, headed = fal
             return null;
         }
         return page.evaluate(() => {
-            if (window.__garden3d?.ready) return structuredClone(window.__garden3d);
+            if (window.__garden3d?.ready) return structuredClone({
+                ...window.__garden3dLayout, ...window.__garden3d,
+                botanicalModel: window.__garden3d.specimen === 'blender' ? 'loaded' : null,
+                botanicalCanvas: Boolean(document.querySelector('[data-garden-3d="r3f"] canvas')),
+            });
             const box = element => {
                 if (!element) return null;
                 const rect = element.getBoundingClientRect();

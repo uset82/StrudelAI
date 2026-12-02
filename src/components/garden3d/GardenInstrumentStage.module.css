@@ -1,0 +1,11 @@
+/* The 3D instrument layer sits behind the Garden DOM (hit areas, labels and controls stay on top). */
+.stage {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+}
+.canvas {
+    position: absolute;
+    inset: 0;
+}

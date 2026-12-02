@@ -15,3 +15,5 @@ Whenever creating, modifying, rigging, lighting, or exporting any 3D asset in th
    - Open and visually inspect `front.png`, `side.png`, `top.png`, and `three_quarter.png`, list concrete errors in `cm`/`mm` (`0 mm` floating gap tolerance), and iterate **at most 3 rounds per part** before stopping to show the user.
 5. **StrudelAI WebGL Export Invariants:**
    - Export `.glb` with `export_yup=True`, `export_apply=False`, named nodes kept, packed textures (`img.pack()`, `<= 1024 px`), and **zero Draco / KTX2 / Meshopt** (no cold-load Web Workers). Verify with `test_*_glb_contract.ts`.
+6. **Direction & Style Layer (`blender-3d-director`):**
+   - Load `.agents/skills/blender-3d-director/SKILL.md` beside this rule. Use `tools/blender/style-presets/*.json` (`strudel-hardware` for in-app surfaces, `grow-subsoil` for Garden) and run `tools/blender/blender_studio.py report` for facts plus `node tools/blender/contact_sheet.mjs` for the one sheet you actually open every round.

@@ -26,3 +26,13 @@ description: Garden 3D Blender 4.5 asset specialist. Use to script deterministic
 **Acceptance criteria**
 - `test_garden_glb_contract.ts` passes: node names, size budget, materials.
 - Two consecutive builds produce identical node lists and sizes within 1 %.
+
+**Commands and model choice.**
+- **Claude Code commands** (in `.claude/commands/`; other tools follow the same files):
+  - `/blender-part <asset>/<part>` runs the build loop.
+  - `/blender-ship <asset> [web|engine|roblox|print]` runs delivery.
+  - `/glass-button` renders optical keys with `tools/blender/build_optical_button.py`.
+- **Which model:**
+  - Opus 5.5 by default.
+  - Fable 5.2 for long whole-scene jobs that lead Opus agents.
+  - Sonnet 5.5 for simple parts and variants.

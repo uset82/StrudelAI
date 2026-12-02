@@ -10,8 +10,17 @@ import {
     sectorLabelPosition, sectorPath, type GardenGesture, type GardenPointerType,
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
+import '@/styles/optical-key.css';
+import { useGardenStore } from '@/store/useGardenStore';
 
 export interface GardenRadialControlProps {
+    /**
+     * 'svg' (default) paints the ring and plant in 2D.
+     * 'r3f' keeps every hit area, label, focus ring and test hook, but leaves the painting to the 3D
+     * instrument behind it. The plant host keeps `[data-garden-plant-scene][data-renderer="webgl"]`,
+     * and hover/press/drag state is published to useGardenStore.visual.
+     */
+    visual?: 'svg' | 'r3f';
     branch?: number;
     radius?: number;
     radii?: readonly number[];
@@ -56,8 +65,10 @@ export function GardenRadialControl({
     branch = 0, radius = 0, radii, branchLabels = GARDEN_BRANCH_LABELS, fine, listening,
     plantSeed = 'Garden', modWheel, onModWheelChange, onPlayNote, disabled, onGesture,
     proximityEnabled = false, onProximityChange, onWheelAudition, wheelNeutral = 0,
-    onSelect, onFineChange, onSeed, id, className,
+    onSelect, onFineChange, onSeed, id, className, visual = 'svg',
 }: GardenRadialControlProps) {
+    const threeD = visual === 'r3f';
+    const setVisual = useGardenStore(state => state.setVisual);
     const [fineToggle, setFineToggle] = useState(false);
     const [hoverBranch, setHoverBranch] = useState<number | null>(null);
     const hover = useRef<number | null>(null);
@@ -300,6 +311,22 @@ export function GardenRadialControl({
         sliderPointer.current = null;
         auditionWheel(false);
     };
+    // Publish proximity and drag to the 3D instrument (r3f mode only; cleared on unmount).
+    useEffect(() => {
+        if (!threeD) return;
+        setVisual({ hoverBranch: hoverBranch, draggingBranch: dragging ? branch : null });
+    }, [threeD, hoverBranch, dragging, branch, setVisual]);
+    useEffect(() => {
+        if (!threeD) return;
+        return () => setVisual({ hoverSector: null, pressedSector: null, hoverBranch: null, draggingBranch: null });
+    }, [threeD, setVisual]);
+    const sectorPointer = threeD ? (i: number) => ({
+        onPointerEnter: () => setVisual({ hoverSector: i }),
+        onPointerLeave: () => setVisual({ hoverSector: null, pressedSector: null }),
+        onPointerDown: () => setVisual({ pressedSector: i }),
+        onPointerUp: () => setVisual({ pressedSector: null }),
+        onPointerCancel: () => setVisual({ pressedSector: null }),
+    }) : () => ({});
     const wheelRadius = WHEEL_MIN + WHEEL_TRAVEL * value;
     const arcStart = wheelPoint(wheelRadius, 35);
     const arcEnd = wheelPoint(wheelRadius, 74);
@@ -310,8 +337,11 @@ export function GardenRadialControl({
             aria-label={`Grow: seed and ${count} pitch branches`} aria-disabled={disabled || undefined}
             data-growth={growthPercent(lengths[branch])} data-listening={listening || undefined}
             data-selected-branch={branch} data-hover-branch={hoverBranch ?? undefined}
-            data-plant-seed={plantSeed} data-radii={JSON.stringify(lengths)} data-dragging={dragging || undefined}>
-            <GardenPlantScene key={plantSeed} seedKey={plantSeed} radii={lengths} selectedBranch={branch} hoverBranch={hoverBranch} sounding={!!listening}/>
+            data-plant-seed={plantSeed} data-radii={JSON.stringify(lengths)} data-dragging={dragging || undefined}
+            data-visual={visual}>
+            {threeD
+                ? <div className={styles.sceneHost} data-garden-plant-scene="" data-renderer="webgl" data-engine="r3f" aria-hidden="true"/>
+                : <GardenPlantScene key={plantSeed} seedKey={plantSeed} radii={lengths} selectedBranch={branch} hoverBranch={hoverBranch} sounding={!!listening}/>}
             <svg viewBox="0 0 200 200" className={styles.surface} aria-hidden="true">
                 <path ref={currentArc} data-proximity-arc="" className={styles.proximityArc}/>
                 <circle data-grow-surface="" className={styles.dragSurface} cx="100" cy="100" r={GARDEN_PLANT_LIMIT + 4}
@@ -326,7 +356,7 @@ export function GardenRadialControl({
                     <circle className={styles.arcKnob} cx={handle.x} cy={handle.y} r="2.1"/>
                 </g>
             </svg>
-            <svg ref={ringRef} viewBox="0 0 200 200" className={styles.ring} onFocus={silenceProximity}
+            <svg ref={ringRef} viewBox="0 0 200 200" className={threeD ? `${styles.ring} ${styles.ring3d}` : styles.ring} onFocus={silenceProximity}
                 onPointerDown={() => { if (!drag.current) silenceProximity(); }}>
                 <defs>
                     <linearGradient id={scaleId} x2="0.7" y2="1">
@@ -340,7 +370,7 @@ export function GardenRadialControl({
                     return <g key={i} className={styles.sector} role="button" tabIndex={disabled ? -1 : (i === branch ? 0 : -1)}
                         aria-label={`${branchLabels[i]}, play at ${growthPercent(lengths[i])} growth`} aria-pressed={i === branch}
                         data-branch={i} data-tip-hover={i === hoverBranch || undefined}
-                        onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)}>
+                        onClick={() => playSector(i)} onKeyDown={e => onSectorKeyDown(e, i)} {...sectorPointer(i)}>
                         <path className={styles.sectorHit} d={sector.hit}/>
                         <rect className={styles.sectorHit} x={x - 14.5} y={y - 14.5} width="29" height="29"/>
                         <path className={styles.sectorFace} d={sector.face} fill={`url(#${scaleId})`}/>
@@ -352,7 +382,7 @@ export function GardenRadialControl({
             </svg>
         </div>
         <div className={styles.controls} data-grow-controls="">
-            {onSeed && <button type="button" className={styles.chip} onClick={onSeed} disabled={disabled}
+            {onSeed && <button type="button" className={`${styles.chip} optical-key optical-key--tab`} onClick={onSeed} disabled={disabled}
                 aria-label="Edit parent seed DNA"><Sprout size={14}/>Seed</button>}
             <label className={styles.wheelControl}>
                 <span>Mod wheel <b>· Filter +</b></span>
@@ -377,7 +407,7 @@ export function GardenRadialControl({
                     onChange={e => setWheel(Number(e.currentTarget.value) / 100)}/>
                 <output>{Math.round(value * 100)}%</output>
             </label>
-            {fine === undefined && <button type="button" className={styles.chip} aria-pressed={fineToggle}
+            {fine === undefined && <button type="button" className={`${styles.chip} optical-key optical-key--tab`} aria-pressed={fineToggle}
                 aria-label="Fine growth steps" disabled={disabled} onClick={() => {
                     setFineToggle(!fineToggle);
                     onFineChange?.(!fineToggle);

@@ -68,3 +68,7 @@ scratch/
 
 # Local Netlify folder
 .netlify
+
+# Large raw/intermediate 3D generator exports (>10 MB)
+NEWCHANGES/**/20261202171738_f871a9b3.glb
+NEWCHANGES/**/StrudelAI_Hunyuan_Under150MB.glb

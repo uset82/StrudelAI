@@ -1,0 +1,22 @@
+{
+  "id": "daylight-archviz",
+  "label": "Daylight archviz",
+  "intent": "Physical sun and open sky for buildings, streets and interiors. Broad shadows, cool-neutral bounce, believable scale. Pair with a street or building generator.",
+  "repoSafe": false,
+  "palette": { "background": "#b9c7cf", "key": "#fff3dd", "fill": "#cfdae2", "rim": "#ffffff", "accent": "#8f9a8c" },
+  "world": { "hex": "#b9c7cf", "strength": 1.6 },
+  "backdrop": "none",
+  "lights": [
+    { "role": "key", "hex": "#fff3dd", "watts": 220, "sizeScale": 2.5, "azimuth": -50, "elevation": 62, "distance": 3.0 },
+    { "role": "fill", "hex": "#cfdae2", "watts": 38, "sizeScale": 2.0, "azimuth": 60, "elevation": 18, "distance": 2.8 },
+    { "role": "rim", "hex": "#ffffff", "watts": 18, "sizeScale": 1.0, "azimuth": 180, "elevation": 40, "distance": 3.2 }
+  ],
+  "camera": { "type": "PERSP", "lens": 24, "azimuth": 40, "elevation": 18, "distanceScale": 3.4, "fstop": 8.0 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "exposure": 0.0, "res": [1600, 1000] },
+  "materials": [
+    { "name": "concrete", "hex": "#b8b5ac", "metallic": 0.0, "roughness": 0.85 },
+    { "name": "painted steel", "hex": "#4d5a55", "metallic": 0.6, "roughness": 0.4 },
+    { "name": "asphalt", "hex": "#2f3331", "metallic": 0.0, "roughness": 0.9 }
+  ],
+  "avoid": ["night lighting on a daylight scene", "narrow lens below 20mm (scale distortion)", "floating props without ground contact"]
+}

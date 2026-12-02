@@ -96,18 +96,18 @@ def create_radial_brushed_gold_image(size: int = 128) -> bpy.types.Image:
 
 
 def create_brushed_olive_image(size: int = 128) -> bpy.types.Image:
-    """Procedural horizontal brushed dark forest-olive anodized aluminum texture."""
+    """Procedural horizontal brushed forest-olive anodized aluminum texture (01_top..08_bottom)."""
     img = bpy.data.images.new("Tex_Anodized_Olive", width=size, height=size, alpha=False)
     pixels = [0.0] * (size * size * 4)
     for y in range(size):
-        row_grain = 0.91 + 0.09 * math.sin(y * 1.9 + math.cos(y * 0.37) * 2.1)
+        row_grain = 0.92 + 0.08 * math.sin(y * 2.1 + math.cos(y * 0.41) * 1.9)
         for x in range(size):
-            micro = 0.96 + 0.04 * math.sin(x * 0.25 + y * 3.1)
+            micro = 0.97 + 0.03 * math.sin(x * 0.22 + y * 3.3)
             g_val = row_grain * micro
             idx = (y * size + x) * 4
-            pixels[idx + 0] = 0.096 * g_val
-            pixels[idx + 1] = 0.144 * g_val
-            pixels[idx + 2] = 0.114 * g_val
+            pixels[idx + 0] = 0.118 * g_val
+            pixels[idx + 1] = 0.170 * g_val
+            pixels[idx + 2] = 0.128 * g_val
             pixels[idx + 3] = 1.0
     img.pixels.foreach_set(pixels)
     img.pack()
@@ -115,7 +115,7 @@ def create_brushed_olive_image(size: int = 128) -> bpy.types.Image:
 
 
 def create_backlit_pad_image(name: str, is_emerald: bool, size: int = 96) -> bpy.types.Image:
-    """Rich high-contrast subsurface silicone pad: deep translucent core -> vivid neon edge & front bloom!"""
+    """Smoked matte dark-olive optical pad cap with subtle lower-edge light-pipe bloom (01_top / 02_front)."""
     img = bpy.data.images.new(name, width=size, height=size, alpha=False)
     pixels = [0.0] * (size * size * 4)
     for y in range(size):
@@ -124,18 +124,18 @@ def create_backlit_pad_image(name: str, is_emerald: bool, size: int = 96) -> bpy
             u = x / max(1, size - 1)
             dx = abs(u - 0.5) * 2.0
             dy = abs(v - 0.5) * 2.0
-            edge = max(dx, dy) ** 3.2
-            front_glow = (1.0 - v) ** 2.1
-            glow = min(1.0, 0.08 + 0.52 * front_glow + 0.45 * edge)
+            edge = max(dx, dy) ** 4.2
+            front_glow = (1.0 - v) ** 2.8
+            glow = min(1.0, 0.04 + 0.34 * front_glow + 0.24 * edge)
             idx = (y * size + x) * 4
             if is_emerald:
-                pixels[idx + 0] = 0.04 + 0.16 * glow
-                pixels[idx + 1] = 0.11 + 0.58 * glow
-                pixels[idx + 2] = 0.06 + 0.14 * glow
+                pixels[idx + 0] = 0.075 + 0.10 * glow
+                pixels[idx + 1] = 0.125 + 0.34 * glow
+                pixels[idx + 2] = 0.088 + 0.09 * glow
             else:
-                pixels[idx + 0] = 0.12 + 0.64 * glow
-                pixels[idx + 1] = 0.07 + 0.36 * glow
-                pixels[idx + 2] = 0.03 + 0.08 * glow
+                pixels[idx + 0] = 0.125 + 0.38 * glow
+                pixels[idx + 1] = 0.102 + 0.22 * glow
+                pixels[idx + 2] = 0.068 + 0.05 * glow
             pixels[idx + 3] = 1.0
     img.pixels.foreach_set(pixels)
     img.pack()
@@ -183,64 +183,64 @@ def make_pbr_material(
 def create_materials():
     spun_gold_img = create_radial_brushed_gold_image(128)
     olive_img = create_brushed_olive_image(128)
-    pad_em_img = create_backlit_pad_image("Tex_Pad_Emerald_Subsurface", is_emerald=True, size=96)
-    pad_am_img = create_backlit_pad_image("Tex_Pad_Amber_Subsurface", is_emerald=False, size=96)
+    pad_em_img = create_backlit_pad_image("Tex_Pad_Emerald_Subsurface", is_emerald=True, size=64)
+    pad_am_img = create_backlit_pad_image("Tex_Pad_Amber_Subsurface", is_emerald=False, size=64)
 
     return {
         "chassis": make_pbr_material(
             "Mat_Chassis_Olive",
-            "#18241d",
-            metallic=0.42,
-            roughness=0.39,
-            clearcoat=0.10,
+            "#1c2a21",
+            metallic=0.38,
+            roughness=0.42,
+            clearcoat=0.08,
             specular_ior=0.50,
             base_image=olive_img,
         ),
         "chassis_dark": make_pbr_material(
-            "Mat_Chassis_Recess", "#0a110d", metallic=0.25, roughness=0.56
+            "Mat_Chassis_Recess", "#0b120e", metallic=0.24, roughness=0.58
         ),
         "module_bay": make_pbr_material(
-            "Mat_Module_Bay", "#111b15", metallic=0.30, roughness=0.45
+            "Mat_Module_Bay", "#152119", metallic=0.32, roughness=0.46
         ),
-        # Internally backlit translucent silicone pads (driven dynamically per-stem in R3F too!)
+        # Smoked matte dark-olive optical pad caps (01_top / 02_front + strudel-optical-button)
         "pad_emerald_cap": make_pbr_material(
             "Mat_Pad_Cap_Emerald",
-            "#1b4726",
-            metallic=0.08,
-            roughness=0.34,
-            clearcoat=0.28,
-            clearcoat_roughness=0.20,
+            "#1b2b21",
+            metallic=0.06,
+            roughness=0.44,
+            clearcoat=0.18,
+            clearcoat_roughness=0.28,
             emission_hex="#4be336",
-            emission_strength=0.72,
+            emission_strength=0.26,
             base_image=pad_em_img,
             emissive_from_base_image=True,
         ),
         "pad_amber_cap": make_pbr_material(
             "Mat_Pad_Cap_Amber",
-            "#473014",
-            metallic=0.10,
-            roughness=0.34,
-            clearcoat=0.28,
-            clearcoat_roughness=0.20,
+            "#282218",
+            metallic=0.08,
+            roughness=0.44,
+            clearcoat=0.18,
+            clearcoat_roughness=0.28,
             emission_hex="#f5a433",
-            emission_strength=0.68,
+            emission_strength=0.24,
             base_image=pad_am_img,
             emissive_from_base_image=True,
         ),
         "brass": make_pbr_material(
             "Mat_Brass_CNC",
-            "#d89d46",
-            metallic=0.86,
-            roughness=0.28,
-            specular_ior=0.55,
+            "#d6a152",
+            metallic=0.84,
+            roughness=0.30,
+            specular_ior=0.54,
             base_image=spun_gold_img,
         ),
         "champagne_rim": make_pbr_material(
             "Mat_Champagne_Rim",
-            "#d89d46",
-            metallic=0.82,
+            "#d6a152",
+            metallic=0.80,
             roughness=0.34,
-            specular_ior=0.56,
+            specular_ior=0.54,
         ),
         "brass_dark": make_pbr_material(
             "Mat_Brass_Aged", "#7a5422", metallic=0.80, roughness=0.40
@@ -529,7 +529,7 @@ def add_side_wedge_cheek(bm, x_center, thickness, profile_yz, mat_idx=0):
 
 def add_allen_bolt(bm, center=(0, 0, 0), rot_euler=(0, 0, 0), outer_mat=2, socket_mat=3, scale=1.0):
     tmp = bmesh.new()
-    add_cylinder(tmp, 0.0058 * scale, 0.0050 * scale, 0.0030 * scale, segments=20, center=(0, 0, 0.0015 * scale), mat_idx=outer_mat)
+    add_cylinder(tmp, 0.0058 * scale, 0.0050 * scale, 0.0030 * scale, segments=14, center=(0, 0, 0.0015 * scale), mat_idx=outer_mat)
     add_cylinder(tmp, 0.0026 * scale, 0.0026 * scale, 0.0014 * scale, segments=6, center=(0, 0, 0.0028 * scale), mat_idx=socket_mat, smooth=False)
     xform = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
     bmesh.ops.transform(tmp, matrix=xform, verts=tmp.verts)
@@ -602,127 +602,143 @@ def build_chassis(mats, spec, col):
 
     deck_z = spec["overallDimensions"]["deckTopZ"]  # 0.086 m
 
-    # 1. Smoothly Filleted Unibody Base Plinth + Main Body (16mm circular corner radius!)
-    add_rounded_prism(bm, 0.682, 0.412, 0.012, corner_r=0.015, chamfer=0.0025, corner_segs=6, center=(0.0, 0.002, 0.034), mat_idx=1)
-    add_rounded_prism(bm, 0.700, 0.426, 0.048, corner_r=0.017, chamfer=0.0045, corner_segs=6, center=(0.0, 0.002, 0.062), mat_idx=0)
+    # 1. Smoothly Filleted Unibody Base Plinth + Main Forest-Olive Body (02_front & 08_bottom, 0.0mm foot gap at z=0.032)
+    add_rounded_prism(bm, 0.686, 0.464, 0.008, corner_r=0.015, chamfer=0.0020, corner_segs=6, center=(0.0, 0.028, 0.036), mat_idx=1)
+    add_rounded_prism(bm, 0.700, 0.476, 0.048, corner_r=0.016, chamfer=0.0040, corner_segs=6, center=(0.0, 0.028, 0.062), mat_idx=0)
 
-    # 2. Continuous Unibody Sloped Side Cheeks
+    # 2. Continuous Unibody Side Cheeks + Flush Vertical Rear Wall + Thin Brass Piping + 4 Side Hex Bolts (05_left & 06_right)
     cheek_profile = [
         (-0.204, 0.038),
-        (0.256, 0.038),
-        (0.256, 0.266),
-        (0.232, 0.286),
+        (0.264, 0.038),
+        (0.264, 0.284),
+        (0.236, 0.292),
         (0.084, deck_z + 0.001),
         (-0.204, deck_z + 0.001),
     ]
     for sx in (-1.0, 1.0):
         add_side_wedge_cheek(bm, x_center=sx * 0.343, thickness=0.012, profile_yz=cheek_profile, mat_idx=0)
+        # Subtle brass piping along side cheek deck edge
+        add_beveled_box_clean(
+            bm, (0.0022, 0.292, 0.0022), center=(sx * 0.3485, -0.060, deck_z + 0.0008), mat_idx=4, bevel_width=0.0004, bevel_segs=1
+        )
+        # 4 Recessed Satin-Brass Side Hex Bolts matching 05_left.png & 06_right.png
+        side_rot = (0.0, math.pi * 0.5 if sx > 0 else -math.pi * 0.5, 0.0)
+        for by, bz in [(0.244, 0.274), (0.090, 0.091), (0.244, 0.048), (-0.192, 0.048)]:
+            add_allen_bolt(bm, center=(sx * 0.3492, by, bz), rot_euler=side_rot, outer_mat=2, socket_mat=3, scale=0.88)
 
-    # 3. Rounded Warm 18k Gold Perimeter Frame + Waist Bridge Bar
+    # 3. Sleek Thin Satin-Brass Top Perimeter Piping + Waist Seam (01_top.png & 02_front.png — clean architectural lip!)
     add_rounded_frame(
-        bm, width=0.692, depth=0.294, rail_w=0.0046, thickness=0.0030, corner_r=0.014, corner_segs=6, center=(0.0, -0.062, deck_z + 0.0004), mat_idx=4
+        bm, width=0.694, depth=0.296, rail_w=0.0026, thickness=0.0022, corner_r=0.014, corner_segs=6, center=(0.0, -0.062, deck_z + 0.0004), mat_idx=4
     )
-    add_beveled_box_clean(bm, (0.692, 0.011, 0.0055), center=(0.0, 0.084, deck_z + 0.0022), mat_idx=0, bevel_width=0.0015, bevel_segs=2)
-    add_beveled_box_clean(bm, (0.686, 0.0038, 0.0034), center=(0.0, 0.080, deck_z + 0.0032), mat_idx=4, bevel_width=0.0006, bevel_segs=1)
+    add_beveled_box_clean(bm, (0.692, 0.009, 0.0042), center=(0.0, 0.084, deck_z + 0.0016), mat_idx=0, bevel_width=0.0012, bevel_segs=2)
+    add_beveled_box_clean(bm, (0.688, 0.0024, 0.0024), center=(0.0, 0.080, deck_z + 0.0024), mat_idx=4, bevel_width=0.0004, bevel_segs=1)
 
-    # 4. DETAILED FRONT FASCIA PANEL (facing user at y = -0.211, z = 0.061)
-    # Continuous lower-front 18k gold inlay lip + recessed front I/O studio bay
-    add_beveled_box_clean(bm, (0.668, 0.0038, 0.0030), center=(0.0, -0.2115, 0.040), mat_idx=4, bevel_width=0.0006, bevel_segs=1)
-    add_beveled_box_clean(bm, (0.540, 0.006, 0.024), center=(0.0, -0.210, 0.061), mat_idx=1, bevel_width=0.0015, bevel_segs=1)
+    # 4. FULL STUDIO REAR I/O PANEL (07_rear.png: Dual 6-slot vertical vents + DC / USB-C / MIDI IN-OUT / L-R TRS + 4 corner bolts)
+    # Full-height flush vertical rear enclosure plate bridging Chassis & OLED hood seamlessly (05_left & 07_rear)
+    add_beveled_box_clean(bm, (0.688, 0.022, 0.244), center=(0.0, 0.254, 0.160), mat_idx=0, bevel_width=0.004, bevel_segs=2)
+    rear_y = 0.2652
+    rear_rot = (-math.pi * 0.5, 0.0, 0.0)
+    for bx, bz in [(-0.324, 0.048), (0.324, 0.048), (-0.324, 0.266), (0.324, 0.266)]:
+        add_allen_bolt(bm, center=(bx, rear_y, bz), rot_euler=rear_rot, outer_mat=2, socket_mat=3, scale=0.92)
+    # Left & Right 6-slot vertical CNC cooling vents
+    for vx_base in (-0.252, 0.198):
+        for s_idx in range(6):
+            vx = vx_base + s_idx * 0.0108
+            add_beveled_box_clean(bm, (0.0042, 0.0040, 0.040), center=(vx, rear_y - 0.0008, 0.072), mat_idx=1, bevel_width=0.0004, bevel_segs=1)
+    # Recessed Rear I/O Bay + 2 Mounting Screws
+    add_rounded_prism(
+        bm, 0.344, 0.048, 0.0050, corner_r=0.007, chamfer=0.0012, corner_segs=4,
+        center=(0.0, rear_y - 0.0006, 0.072), rot_euler=rear_rot, mat_idx=1
+    )
     add_rounded_frame(
-        bm, width=0.544, depth=0.026, rail_w=0.0020, thickness=0.0026, corner_r=0.004, corner_segs=4,
-        center=(0.0, -0.2118, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=2
+        bm, width=0.348, depth=0.052, rail_w=0.0018, thickness=0.0020, corner_r=0.007, corner_segs=4,
+        center=(0.0, rear_y + 0.0006, 0.072), rot_euler=rear_rot, mat_idx=3
     )
-    # Front-left: Power pilot emerald jewel + 4 CNC ventilation slots + Allen bolt
-    add_allen_bolt(bm, center=(-0.302, -0.211, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), outer_mat=2, socket_mat=3, scale=0.90)
-    add_cylinder(bm, 0.0055, 0.0050, 0.0035, segments=20, center=(-0.242, -0.212, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=2)
-    add_cylinder(bm, 0.0030, 0.0028, 0.0042, segments=16, center=(-0.242, -0.2128, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=6)
-    for slot_i in range(4):
-        sz_off = 0.054 + slot_i * 0.0046
-        add_beveled_box_clean(bm, (0.044, 0.0035, 0.0018), center=(-0.195, -0.212, sz_off), mat_idx=3, bevel_width=0.0002, bevel_segs=1)
-    # Front-center: Brushed 18k gold nameplate bar + Cue Curve micro-switch
-    add_beveled_box_clean(bm, (0.092, 0.0028, 0.011), center=(0.0, -0.2122, 0.061), mat_idx=2, bevel_width=0.0008, bevel_segs=1)
-    add_beveled_box_clean(bm, (0.084, 0.0030, 0.007), center=(0.0, -0.2128, 0.061), mat_idx=1, bevel_width=0.0004, bevel_segs=1)
-    # Front-right: Studio 1/4" PHONES jack + 1/8" AUX jack + Cue Level mini rotary knob + Allen bolt!
-    add_cylinder(bm, 0.0076, 0.0072, 0.0045, segments=6, center=(0.188, -0.2125, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=4, smooth=False)
-    add_cylinder(bm, 0.0042, 0.0042, 0.0060, segments=20, center=(0.188, -0.2132, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=1)
-    add_cylinder(bm, 0.0052, 0.0050, 0.0042, segments=20, center=(0.216, -0.2125, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=2)
-    add_cylinder(bm, 0.0026, 0.0026, 0.0055, segments=16, center=(0.216, -0.2132, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=1)
-    # Mini Cue Level front rotary pot
-    add_cylinder(bm, 0.0065, 0.0060, 0.0075, segments=24, center=(0.244, -0.2145, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), mat_idx=2)
-    add_allen_bolt(bm, center=(0.302, -0.211, 0.061), rot_euler=(math.pi * 0.5, 0.0, 0.0), outer_mat=2, socket_mat=3, scale=0.90)
+    for io_bx in (-0.156, 0.156):
+        add_allen_bolt(bm, center=(io_bx, rear_y + 0.0005, 0.072), rot_euler=rear_rot, outer_mat=2, socket_mat=3, scale=0.68)
+    # DC IN barrel socket
+    add_cylinder(bm, 0.0075, 0.0072, 0.0032, segments=24, center=(-0.124, rear_y + 0.0008, 0.072), rot_euler=rear_rot, mat_idx=1)
+    add_cylinder(bm, 0.0020, 0.0020, 0.0040, segments=14, center=(-0.124, rear_y + 0.0012, 0.072), rot_euler=rear_rot, mat_idx=2)
+    # USB-C port with brass collar
+    add_rounded_frame(bm, width=0.018, depth=0.0075, rail_w=0.0015, thickness=0.0026, corner_r=0.003, corner_segs=3, center=(-0.076, rear_y + 0.0010, 0.070), rot_euler=rear_rot, mat_idx=2)
+    add_beveled_box_clean(bm, (0.011, 0.0024, 0.0016), center=(-0.076, rear_y + 0.0012, 0.070), mat_idx=1, bevel_width=0.0002, bevel_segs=1)
+    # MIDI IN & MIDI OUT 5-pin DIN sockets
+    for mx in (-0.024, 0.026):
+        add_cylinder(bm, 0.0115, 0.0110, 0.0032, segments=28, center=(mx, rear_y + 0.0008, 0.072), rot_euler=rear_rot, mat_idx=1)
+        add_ring_annulus(bm, 0.0096, 0.0116, -0.001, 0.0018, segments=28, center=(mx, rear_y + 0.0010, 0.072), rot_euler=rear_rot, mat_idx=3)
+        for p_i in range(5):
+            pa = math.radians(180 + (p_i - 2) * 36)
+            add_cylinder(bm, 0.0011, 0.0011, 0.0025, segments=8, center=(mx + math.cos(pa) * 0.0058, rear_y + 0.0018, 0.072 + math.sin(pa) * 0.0058), rot_euler=rear_rot, mat_idx=2)
+    # L/MONO & R 1/4" Gold-Ringed Balanced TRS Jacks
+    for tx_out in (0.080, 0.122):
+        add_ring_annulus(bm, 0.0044, 0.0076, -0.001, 0.0024, segments=24, center=(tx_out, rear_y + 0.0010, 0.072), rot_euler=rear_rot, mat_idx=2)
+        add_cylinder(bm, 0.0042, 0.0042, 0.0040, segments=18, center=(tx_out, rear_y + 0.0008, 0.072), rot_euler=rear_rot, mat_idx=1)
 
-    # Seam line separating upper turntable/knob deck from front 5-pad performance bay
-    add_beveled_box_clean(bm, (0.674, 0.0028, 0.0018), center=(0.0, -0.114, deck_z + 0.0004), mat_idx=1, bevel_width=0.0003, bevel_segs=1)
-    add_beveled_box_clean(bm, (0.672, 0.0015, 0.0016), center=(0.0, -0.1125, deck_z + 0.0006), mat_idx=2, bevel_width=0.0002, bevel_segs=1)
+    # 4b. BOTTOM BASEPLATE PERIMETER HEX SCREWS (08_bottom.png: 8 perimeter brass screws)
+    bot_rot = (math.pi, 0.0, 0.0)
+    for bx, by in [
+        (-0.326, -0.194), (0.326, -0.194), (-0.326, 0.238), (0.326, 0.238),
+        (0.0, -0.194), (0.0, 0.238), (-0.326, 0.022), (0.326, 0.022),
+    ]:
+        add_allen_bolt(bm, center=(bx, by, 0.0322), rot_euler=bot_rot, outer_mat=2, socket_mat=3, scale=0.85)
 
-    # 5. 6 Rounded Control Module Bays (5mm corner fillet!) + 270-deg Glowing Emerald Collars
+    # Subtle seam line separating upper turntable/knob deck from front 5-pad performance bay (01_top.png)
+    add_beveled_box_clean(bm, (0.680, 0.0022, 0.0014), center=(0.0, -0.114, deck_z + 0.0003), mat_idx=1, bevel_width=0.0003, bevel_segs=1)
+
+    # 5. 6 Precision Chamfered Rectangular Knob Sub-Panels + 270-deg Glowing Emerald Collars (01_top.png)
     for knob in spec["knobs"]:
         kx, ky, kz = knob["blenderXYZ"]
         lx, ly, _ = knob["ledCenterBlenderXYZ"]
         card_cx = (kx + lx) * 0.5 + 0.004
-        add_rounded_prism(bm, 0.144, 0.055, 0.0024, corner_r=0.0055, chamfer=0.0006, corner_segs=4, center=(card_cx, ky, deck_z + 0.0002), mat_idx=5)
+        add_rounded_prism(bm, 0.144, 0.056, 0.0028, corner_r=0.0048, chamfer=0.0008, corner_segs=4, center=(card_cx, ky, deck_z + 0.0004), mat_idx=5)
         add_rounded_frame(
-            bm, width=0.146, depth=0.056, rail_w=0.0016, thickness=0.0015, corner_r=0.0055, corner_segs=4, center=(card_cx, ky, deck_z + 0.0007), mat_idx=3
+            bm, width=0.146, depth=0.057, rail_w=0.0012, thickness=0.0012, corner_r=0.0048, corner_segs=4, center=(card_cx, ky, deck_z + 0.0006), mat_idx=1
         )
-        add_cylinder(bm, 0.0255, 0.0245, 0.0026, segments=36, center=(kx, ky, deck_z + 0.0004), mat_idx=1)
+        add_cylinder(bm, 0.0252, 0.0242, 0.0026, segments=36, center=(kx, ky, deck_z + 0.0005), mat_idx=1)
         add_ring_annulus(
-            bm, 0.0216, 0.0244, deck_z + 0.0005, deck_z + 0.0024, segments=32, center=(kx, ky, 0.0), mat_idx=6, arc_frac=0.75, start_ang=-math.pi * 0.25
+            bm, 0.0218, 0.0242, deck_z + 0.0007, deck_z + 0.0024, segments=32, center=(kx, ky, 0.0), mat_idx=6, arc_frac=0.75, start_ang=-math.pi * 0.25
         )
-        add_beveled_box_clean(bm, (0.045, 0.0095, 0.0025), center=(lx, ly, deck_z + 0.0006), mat_idx=1, bevel_width=0.0006, bevel_segs=1)
+        add_beveled_box_clean(bm, (0.045, 0.0092, 0.0024), center=(lx, ly, deck_z + 0.0007), mat_idx=1, bevel_width=0.0005, bevel_segs=1)
 
-    # 6. Center Platter Recessed Well + Technics-Style Turntable Deck Details (0.0mm overlap with waist & pads!)
+    # 6. Clean Architectural Center Platter Recessed Well (01_top.png & 02_front.png — zero clutter towers!)
     cx, cy = spec["turntable"]["spindleBlenderXY"]
-    platter_well_r = spec["turntable"]["platterRadius"] + 0.008
-    add_cylinder(bm, platter_well_r, platter_well_r - 0.002, 0.004, segments=56, center=(cx, cy, deck_z), mat_idx=1)
-    add_ring_annulus(bm, platter_well_r - 0.0045, platter_well_r + 0.0005, deck_z - 0.0002, deck_z + 0.0028, segments=56, center=(cx, cy, 0.0), mat_idx=2)
+    platter_well_r = spec["turntable"]["platterRadius"] + 0.0075
+    add_cylinder(bm, platter_well_r, platter_well_r - 0.002, 0.0038, segments=64, center=(cx, cy, deck_z), mat_idx=1)
+    add_ring_annulus(bm, platter_well_r - 0.0035, platter_well_r + 0.0005, deck_z - 0.0002, deck_z + 0.0022, segments=64, center=(cx, cy, 0.0), mat_idx=2)
 
-    # 6a. Quartz Strobe Illuminator Prism Tower (7 o'clock of platter)
-    add_beveled_box_clean(bm, (0.014, 0.018, 0.011), center=(cx - 0.098, cy - 0.058, deck_z + 0.0055), rot_euler=(0, 0, -0.55), mat_idx=2, bevel_width=0.0014, bevel_segs=2)
-    add_beveled_box_clean(bm, (0.004, 0.012, 0.0055), center=(cx - 0.092, cy - 0.054, deck_z + 0.0065), rot_euler=(0, 0, -0.55), mat_idx=6, bevel_width=0.0005, bevel_segs=1)
-
-    # 6b. Recessed 45-RPM Brushed Gold Adapter Puck (10 o'clock of platter)
-    add_cylinder(bm, 0.0165, 0.0160, 0.0032, segments=32, center=(cx - 0.096, cy + 0.060, deck_z + 0.0016), mat_idx=2)
-    add_ring_annulus(bm, 0.0040, 0.0110, deck_z + 0.0030, deck_z + 0.0046, segments=28, center=(cx - 0.096, cy + 0.060, 0.0), mat_idx=4)
-
-    # 6c. Pop-Up Warm Stylus Target Lamp Cylinder (5 o'clock near vinyl rim)
-    add_cylinder(bm, 0.0070, 0.0065, 0.012, segments=24, center=(cx + 0.092, cy - 0.066, deck_z + 0.0060), mat_idx=2)
-    add_beveled_box_clean(bm, (0.0042, 0.0065, 0.0048), center=(cx + 0.087, cy - 0.062, deck_z + 0.0090), rot_euler=(0, 0, 0.65), mat_idx=7, bevel_width=0.0005, bevel_segs=1)
-
-    # 7. Precision Pitch Fader Slot + 9 Calibration Ticks
+    # 7. Precision Pitch Fader Slot + 11 Crisp Left-Side Calibration Ticks (01_top.png)
     px, py, _ = spec["pitchFader"]["blenderXYZ"]
-    add_rounded_prism(bm, 0.024, 0.088, 0.0036, corner_r=0.003, chamfer=0.0006, corner_segs=3, center=(px, py, deck_z + 0.0003), mat_idx=1)
-    add_beveled_box_clean(bm, (0.0055, 0.074, 0.0046), center=(px, py, deck_z + 0.0006), mat_idx=1, bevel_width=0.0004, bevel_segs=1)
-    for i in range(-4, 5):
-        ty = py + i * 0.0084
-        tick_w = 0.0082 if i == 0 else 0.0052
-        add_beveled_box_clean(bm, (tick_w, 0.0013, 0.0016), center=(px - 0.018, ty, deck_z + 0.0014), mat_idx=4 if i == 0 else 2, bevel_width=0.0002, bevel_segs=1)
+    add_rounded_prism(bm, 0.020, 0.088, 0.0034, corner_r=0.0028, chamfer=0.0005, corner_segs=3, center=(px, py, deck_z + 0.0003), mat_idx=1)
+    add_beveled_box_clean(bm, (0.0050, 0.076, 0.0044), center=(px, py, deck_z + 0.0006), mat_idx=1, bevel_width=0.0004, bevel_segs=1)
+    for i in range(-5, 6):
+        ty = py + i * 0.0070
+        tick_w = 0.0076 if i == 0 else 0.0048
+        add_beveled_box_clean(bm, (tick_w, 0.0011, 0.0015), center=(px - 0.016, ty, deck_z + 0.0013), mat_idx=4 if i == 0 else 2, bevel_width=0.0002, bevel_segs=1)
 
-    # 8. 5 Rounded Switch Wells (9.5mm fillet!) for Plush Silicone Performance Pads
+    # 8. 5 Precision Recessed Switch Wells for Smoked Optical Performance Pads (01_top.png & 02_front.png)
     for pad in spec["performancePads"]:
         pdx, pdy, pdz = pad["blenderXYZ"]
-        add_rounded_prism(bm, 0.120, 0.072, 0.0055, corner_r=0.0095, chamfer=0.0012, corner_segs=5, center=(pdx, pdy, pdz - 0.0012), mat_idx=1)
+        add_rounded_prism(bm, 0.120, 0.072, 0.0052, corner_r=0.0088, chamfer=0.0010, corner_segs=5, center=(pdx, pdy, pdz - 0.0012), mat_idx=1)
         add_rounded_frame(
-            bm, width=0.122, depth=0.074, rail_w=0.0020, thickness=0.0018, corner_r=0.0095, corner_segs=5, center=(pdx, pdy, pdz + 0.0005), mat_idx=3
+            bm, width=0.1215, depth=0.0735, rail_w=0.0015, thickness=0.0014, corner_r=0.0088, corner_segs=5, center=(pdx, pdy, pdz + 0.0004), mat_idx=1
         )
 
-    # 9. Tonearm Gimbal Stepped Plinth + Anti-Skate Dial + Rest Cradle
+    # 9. Tonearm Gimbal Stepped Dark-Olive & Brass Plinth + Anti-Skate Stub + Rest Cradle (01_top.png & 04_front_right_45.png)
     tx, ty, tz = spec["turntable"]["tonearmGimbalBlenderXYZ"]
-    add_cylinder(bm, 0.032, 0.030, 0.006, segments=48, center=(tx, ty, tz - 0.001), mat_idx=1)
-    add_ring_annulus(bm, 0.0285, 0.0328, tz - 0.002, tz + 0.0024, segments=48, center=(tx, ty, 0.0), mat_idx=2)
-    add_cylinder(bm, 0.0068, 0.0060, 0.0065, segments=20, center=(tx + 0.025, ty - 0.016, tz + 0.0032), mat_idx=4)
-    # Armrest post + curved cradle
-    add_cylinder(bm, 0.0032, 0.0028, 0.017, segments=16, center=(tx - 0.010, ty - 0.090, tz + 0.008), mat_idx=2)
-    add_beveled_box_clean(bm, (0.010, 0.005, 0.004), center=(tx - 0.010, ty - 0.090, tz + 0.017), mat_idx=4, bevel_width=0.0006, bevel_segs=1)
+    add_cylinder(bm, 0.032, 0.030, 0.0055, segments=48, center=(tx, ty, tz - 0.001), mat_idx=1)
+    add_ring_annulus(bm, 0.0290, 0.0325, tz - 0.0018, tz + 0.0020, segments=48, center=(tx, ty, 0.0), mat_idx=2)
+    add_cylinder(bm, 0.0062, 0.0056, 0.0060, segments=20, center=(tx + 0.024, ty - 0.015, tz + 0.0030), mat_idx=4)
+    add_cylinder(bm, 0.0028, 0.0025, 0.016, segments=16, center=(tx - 0.010, ty - 0.088, tz + 0.0075), mat_idx=2)
+    add_beveled_box_clean(bm, (0.0095, 0.0048, 0.0038), center=(tx - 0.010, ty - 0.088, tz + 0.0165), mat_idx=4, bevel_width=0.0005, bevel_segs=1)
 
-    # 10. 6 Machined Warm-Gold Allen Bolts on Deck
+    # 10. 6 Recessed Satin-Brass Hex Bolts on Top Deck Perimeter (01_top.png)
     deck_bolts = [
-        (-0.328, 0.084, deck_z + 0.0042), (0.328, 0.084, deck_z + 0.0042),
-        (-0.328, -0.114, deck_z + 0.0008), (0.328, -0.114, deck_z + 0.0008),
-        (-0.328, -0.194, deck_z + 0.0008), (0.328, -0.194, deck_z + 0.0008),
+        (-0.330, 0.084, deck_z + 0.0036), (0.330, 0.084, deck_z + 0.0036),
+        (-0.330, -0.114, deck_z + 0.0008), (0.330, -0.114, deck_z + 0.0008),
+        (-0.330, -0.194, deck_z + 0.0008), (0.330, -0.194, deck_z + 0.0008),
     ]
     for bx, by, bz in deck_bolts:
-        add_allen_bolt(bm, center=(bx, by, bz), outer_mat=2, socket_mat=3, scale=1.05)
+        add_allen_bolt(bm, center=(bx, by, bz), outer_mat=2, socket_mat=3, scale=0.95)
 
     return finalize_mesh_object("Chassis", bm, mat_list, location=(0, 0, 0), collection=col, uv_mode="box")
 
@@ -731,31 +747,32 @@ def build_brass_feet(mats, col):
     bm = bmesh.new()
     mat_list = [mats["brass"], mats["brass_dark"], mats["rubber"], mats["champagne_rim"]]
     positions = [
-        (-0.296, 0.172),
-        (0.296, 0.172),
-        (-0.296, -0.172),
-        (0.296, -0.172),
+        (-0.288, 0.184),
+        (0.288, 0.184),
+        (-0.288, -0.152),
+        (0.288, -0.152),
     ]
-    foot_r = 0.036
-    flute_count = 32
+    foot_r = 0.038
+    flute_count = 28
     for fx, fy in positions:
-        add_cylinder(bm, foot_r - 0.002, foot_r - 0.001, 0.003, segments=32, center=(fx, fy, 0.0015), mat_idx=2)
-        add_cylinder(bm, foot_r - 0.001, foot_r + 0.0008, 0.003, segments=32, center=(fx, fy, 0.0045), mat_idx=3)
-        add_cylinder(bm, foot_r, foot_r, 0.022, segments=36, center=(fx, fy, 0.017), mat_idx=0)
+        # Inset black neoprene anti-vibration bottom ring + pad (08_bottom.png)
+        add_cylinder(bm, foot_r - 0.008, foot_r - 0.008, 0.0032, segments=28, center=(fx, fy, 0.0016), mat_idx=2)
+        add_ring_annulus(bm, foot_r - 0.008, foot_r - 0.001, 0.0012, 0.0055, segments=28, center=(fx, fy, 0.0), mat_idx=3)
+        add_cylinder(bm, foot_r, foot_r, 0.023, segments=28, center=(fx, fy, 0.0170), mat_idx=0)
         for k in range(flute_count):
             ang = (k / flute_count) * math.tau
             kx = fx + math.cos(ang) * (foot_r + 0.0004)
             ky = fy + math.sin(ang) * (foot_r + 0.0004)
             add_beveled_box_clean(
                 bm,
-                (0.0015, 0.0019, 0.020),
-                center=(kx, ky, 0.017),
+                (0.0014, 0.0018, 0.021),
+                center=(kx, ky, 0.0170),
                 rot_euler=(0, 0, ang),
                 mat_idx=3 if k % 2 == 0 else 1,
                 bevel_width=0.0,
                 bevel_segs=1,
             )
-        add_cylinder(bm, foot_r - 0.003, foot_r - 0.002, 0.005, segments=32, center=(fx, fy, 0.030), mat_idx=1)
+        add_cylinder(bm, foot_r - 0.002, foot_r - 0.002, 0.0050, segments=24, center=(fx, fy, 0.0305), mat_idx=1)
 
     return finalize_mesh_object("Brass_Feet", bm, mat_list, location=(0, 0, 0), collection=col, uv_mode="box")
 
@@ -772,11 +789,11 @@ def build_oled_assembly(mats, spec, col):
 
     outer_w = 0.696
     outer_h = disp_h + 0.048
-    shell_depth = 0.044
+    shell_depth = 0.028
     normal_back = Vector((0.0, math.cos(tilt_rad), -math.sin(tilt_rad)))
     top_dir = Vector((0.0, math.sin(tilt_rad), math.cos(tilt_rad)))
 
-    # Filleted Rounded Unibody Console Bridge Housing (14mm rounded outer corners!)
+    # Filleted Rounded Unibody Console Bridge Housing (flush with side cheeks & vertical rear wall!)
     shell_center = Vector((cx, cy, cz)) + normal_back * (shell_depth * 0.5 + 0.003)
     add_rounded_prism(
         bm_frame,
@@ -784,7 +801,7 @@ def build_oled_assembly(mats, spec, col):
         outer_h,
         shell_depth,
         corner_r=0.015,
-        chamfer=0.005,
+        chamfer=0.0040,
         corner_segs=6,
         center=shell_center,
         rot_euler=(math.pi * 0.5 + rot_x, 0.0, 0.0),
@@ -792,20 +809,20 @@ def build_oled_assembly(mats, spec, col):
     )
     add_beveled_box_clean(
         bm_frame,
-        (outer_w - 0.012, 0.058, 0.136),
-        center=(0.0, 0.225, 0.110),
+        (outer_w - 0.014, 0.068, 0.160),
+        center=(0.0, 0.226, 0.122),
         mat_idx=0,
-        bevel_width=0.006,
+        bevel_width=0.004,
         bevel_segs=2,
     )
 
-    # Rounded Outer Warm-Gold Frame around Angled OLED Bridge
+    # Sleek Thin Satin-Brass Chamfered Frame around Angled OLED Bridge (01_top.png & 02_front.png)
     add_rounded_frame(
         bm_frame,
-        width=outer_w - 0.008,
-        depth=outer_h - 0.008,
-        rail_w=0.0050,
-        thickness=0.0038,
+        width=outer_w - 0.006,
+        depth=outer_h - 0.006,
+        rail_w=0.0028,
+        thickness=0.0028,
         corner_r=0.013,
         corner_segs=6,
         center=Vector((cx, cy, cz)) + normal_back * 0.001,
@@ -813,14 +830,14 @@ def build_oled_assembly(mats, spec, col):
         mat_idx=4,
     )
 
-    # Rounded Inner Dark Bezel + Fine Warm-Gold Lip around OLED Glass
+    # Rounded Inner Dark Bezel + Fine Satin-Brass Lip around OLED Glass
     add_rounded_prism(
         bm_frame,
-        disp_w + 0.016,
-        disp_h + 0.014,
-        0.007,
+        disp_w + 0.015,
+        disp_h + 0.013,
+        0.0065,
         corner_r=0.007,
-        chamfer=0.0015,
+        chamfer=0.0014,
         corner_segs=5,
         center=Vector((cx, cy, cz)) + normal_back * 0.0032,
         rot_euler=(math.pi * 0.5 + rot_x, 0.0, 0.0),
@@ -828,10 +845,10 @@ def build_oled_assembly(mats, spec, col):
     )
     add_rounded_frame(
         bm_frame,
-        width=disp_w + 0.007,
-        depth=disp_h + 0.007,
-        rail_w=0.0022,
-        thickness=0.0024,
+        width=disp_w + 0.006,
+        depth=disp_h + 0.006,
+        rail_w=0.0016,
+        thickness=0.0020,
         corner_r=0.006,
         corner_segs=5,
         center=Vector((cx, cy, cz)) + normal_back * 0.0008,
@@ -843,14 +860,14 @@ def build_oled_assembly(mats, spec, col):
     bolt_h = outer_h * 0.5 - 0.015
     for sx in (-1, 1):
         for sh in (-1, 1):
-            bpos = Vector((cx + sx * bolt_x, cy, cz)) + top_dir * (sh * bolt_h) - normal_back * 0.0014
+            bpos = Vector((cx + sx * bolt_x, cy, cz)) + top_dir * (sh * bolt_h) - normal_back * 0.0012
             add_allen_bolt(
                 bm_frame,
                 center=bpos,
                 rot_euler=(math.pi * 0.5 + rot_x, 0.0, 0.0),
                 outer_mat=2,
                 socket_mat=3,
-                scale=1.08,
+                scale=0.98,
             )
 
     oled_frame = finalize_mesh_object("OLED_Frame", bm_frame, mat_list, location=(0, 0, 0), collection=col, uv_mode="box")
@@ -883,14 +900,14 @@ def build_turntable_assembly(mats, spec, col):
     cx, cy = spec["turntable"]["spindleBlenderXY"]
     platter_r = spec["turntable"]["platterRadius"]
     vinyl_r = spec["turntable"]["vinylRadius"]
-    weight_r = spec["turntable"]["centerWeightRadius"]
+    weight_r = spec["turntable"]["centerWeightRadius"] + 0.003
     deck_z = spec["overallDimensions"]["deckTopZ"]
 
-    # 1. Platter — Multi-bevel 18k Gold Lip + Angled Dark Strobe Skirt + Gold Inner Mat Collar
+    # 1. Platter — Beveled Satin-Brass Outer Lip + Angled Dark Strobe Skirt + Brass Inner Collar (01_top & 02_front)
     bm_platter = bmesh.new()
-    add_cylinder(bm_platter, platter_r + 0.0048, platter_r + 0.0016, 0.0055, segments=64, center=(0, 0, 0.0028), mat_idx=0)
-    add_cylinder(bm_platter, platter_r + 0.0016, platter_r - 0.0075, 0.0105, segments=64, center=(0, 0, 0.0102), mat_idx=1)
-    add_ring_annulus(bm_platter, vinyl_r - 0.001, platter_r - 0.0068, 0.0142, 0.0162, segments=64, mat_idx=3)
+    add_cylinder(bm_platter, platter_r + 0.0046, platter_r + 0.0018, 0.0046, segments=52, center=(0, 0, 0.0023), mat_idx=0)
+    add_cylinder(bm_platter, platter_r + 0.0018, platter_r - 0.0078, 0.0114, segments=52, center=(0, 0, 0.0100), mat_idx=1)
+    add_ring_annulus(bm_platter, vinyl_r - 0.001, platter_r - 0.0072, 0.0144, 0.0162, segments=52, mat_idx=3)
     platter = finalize_mesh_object(
         "Platter",
         bm_platter,
@@ -900,13 +917,14 @@ def build_turntable_assembly(mats, spec, col):
         uv_mode="box",
     )
 
-    # 2. Strobe_LED_Ring — 2 staggered concentric rows of 64 quartz strobe dots
+    # 2. Strobe_LED_Ring — 3 staggered concentric rows of 54 quartz emerald micro-dots (01_top & 03_front_left_45)
     bm_strobe = bmesh.new()
     rows = [
-        (platter_r - 0.0005, 0.0080, 0.0015, 0.0),
-        (platter_r - 0.0040, 0.0120, 0.0016, 0.5),
+        (platter_r + 0.0002, 0.0066, 0.00130, 0.0),
+        (platter_r - 0.0028, 0.0098, 0.00140, 0.33),
+        (platter_r - 0.0058, 0.0130, 0.00130, 0.66),
     ]
-    dot_count = 64
+    dot_count = 54
     for row_r, row_z, dot_r, phase in rows:
         for i in range(dot_count):
             ang = ((i + phase) / dot_count) * math.tau
@@ -916,8 +934,8 @@ def build_turntable_assembly(mats, spec, col):
                 bm_strobe,
                 dot_r,
                 dot_r * 0.88,
-                0.0018,
-                segments=6,
+                0.0016,
+                segments=5,
                 center=(dx, dy, row_z),
                 rot_euler=(0.0, math.pi * 0.36, ang),
                 mat_idx=0,
@@ -926,13 +944,13 @@ def build_turntable_assembly(mats, spec, col):
         "Strobe_LED_Ring", bm_strobe, [mats["led_emerald"]], location=(cx, cy, deck_z + 0.0015), collection=col, uv_mode=None
     )
 
-    # 3. Vinyl_Record — Deep Obsidian 180g LP with 12 micro-groove bands + Gold Center Label Ring
+    # 3. Vinyl_Record — Deep Obsidian 180g LP with 12 micro-groove bands + Satin-Brass Label Ring
     bm_vinyl = bmesh.new()
-    add_cylinder(bm_vinyl, vinyl_r, vinyl_r, 0.0034, segments=64, center=(0, 0, 0.0017), mat_idx=0)
+    add_cylinder(bm_vinyl, vinyl_r, vinyl_r, 0.0034, segments=56, center=(0, 0, 0.0017), mat_idx=0)
     for g in range(12):
-        r_outer = 0.033 + g * 0.0043
+        r_outer = 0.035 + g * 0.0042
         r_inner = r_outer - 0.0015
-        segs = 56
+        segs = 44
         z_base = 0.00342
         z_top = 0.00378
         ring_in, ring_out = [], []
@@ -947,8 +965,7 @@ def build_turntable_assembly(mats, spec, col):
             f.material_index = 1 if g % 2 == 0 else 0
             f.smooth = True
 
-    add_ring_annulus(bm_vinyl, 0.0325, 0.0352, 0.0034, 0.0039, segments=48, mat_idx=2)
-    add_beveled_box_clean(bm_vinyl, (0.013, 0.0018, 0.0008), center=(0.041, 0.0, 0.0037), mat_idx=2, bevel_width=0.0002, bevel_segs=1)
+    add_ring_annulus(bm_vinyl, 0.0315, 0.0342, 0.0034, 0.0039, segments=48, mat_idx=2)
     vinyl = finalize_mesh_object(
         "Vinyl_Record",
         bm_vinyl,
@@ -958,13 +975,13 @@ def build_turntable_assembly(mats, spec, col):
         uv_mode=None,
     )
 
-    # 4. Center_Weight — Lathe-turned Spun 18k Gold Stabilizer Puck + Spindle Pin
+    # 4. Center_Weight — Wide Lathe-Turned Satin-Brass Stabilizer Puck + Tall Spindle Pin (01_top & 02_front)
     bm_weight = bmesh.new()
-    add_cylinder(bm_weight, weight_r, weight_r - 0.0012, 0.0070, segments=64, center=(0, 0, 0.0035), mat_idx=0)
-    add_ring_annulus(bm_weight, weight_r - 0.0035, weight_r - 0.0010, 0.0068, 0.0082, segments=64, mat_idx=2)
-    add_cylinder(bm_weight, weight_r - 0.0035, weight_r - 0.0075, 0.0028, segments=64, center=(0, 0, 0.0085), mat_idx=0)
-    add_cylinder(bm_weight, 0.0062, 0.0062, 0.0030, segments=28, center=(0, 0, 0.0105), mat_idx=1)
-    add_cylinder(bm_weight, 0.0038, 0.0032, 0.014, segments=28, center=(0, 0, 0.0170), mat_idx=2)
+    add_cylinder(bm_weight, weight_r, weight_r - 0.0010, 0.0076, segments=48, center=(0, 0, 0.0038), mat_idx=0)
+    add_ring_annulus(bm_weight, weight_r - 0.0032, weight_r - 0.0008, 0.0074, 0.0086, segments=48, mat_idx=2)
+    add_cylinder(bm_weight, weight_r - 0.0032, weight_r - 0.0060, 0.0024, segments=48, center=(0, 0, 0.0088), mat_idx=0)
+    add_cylinder(bm_weight, 0.0052, 0.0050, 0.0028, segments=24, center=(0, 0, 0.0106), mat_idx=1)
+    add_cylinder(bm_weight, 0.0034, 0.0030, 0.0155, segments=24, center=(0, 0, 0.0178), mat_idx=2)
     weight = finalize_mesh_object(
         "Center_Weight",
         bm_weight,
@@ -974,20 +991,20 @@ def build_turntable_assembly(mats, spec, col):
         uv_mode="radial",
     )
 
-    # 5. Tonearm — Gimbal + Cue Lever + Graduated Counterweight + S-Arm + Slotted Headshell + Diamond Stylus Tip
+    # 5. Tonearm — U-Yoke Gimbal + Stepped Cylindrical Counterweight + S-Arm + 4-Hole Perforated DJ Headshell (01_top & 06_right)
     tx, ty, tz = spec["turntable"]["tonearmGimbalBlenderXYZ"]
     bm_arm = bmesh.new()
     # 0=brass, 1=brass_dark, 2=chassis_dark, 3=champagne_rim, 4=led_emerald
-    add_cylinder(bm_arm, 0.0165, 0.0145, 0.022, segments=36, center=(0, 0, 0.011), mat_idx=0)
-    add_ring_annulus(bm_arm, 0.0155, 0.0202, 0.019, 0.024, segments=36, mat_idx=3)
-    add_cylinder(bm_arm, 0.0135, 0.0135, 0.018, segments=32, center=(0, 0, 0.028), rot_euler=(0.0, math.pi * 0.5, 0.0), mat_idx=3)
-    add_cylinder(bm_arm, 0.009, 0.009, 0.022, segments=24, center=(0, 0, 0.028), rot_euler=(0.0, math.pi * 0.5, 0.0), mat_idx=1)
+    add_cylinder(bm_arm, 0.0160, 0.0145, 0.022, segments=36, center=(0, 0, 0.011), mat_idx=0)
+    add_ring_annulus(bm_arm, 0.0152, 0.0198, 0.019, 0.0235, segments=36, mat_idx=3)
+    add_beveled_box_clean(bm_arm, (0.026, 0.018, 0.016), center=(0, 0, 0.028), mat_idx=0, bevel_width=0.0025, bevel_segs=2)
+    add_cylinder(bm_arm, 0.009, 0.009, 0.028, segments=24, center=(0, 0, 0.028), rot_euler=(0.0, math.pi * 0.5, 0.0), mat_idx=1)
 
-    # Cueing lever + rear counterweight with tracking-force dial ring
-    add_cylinder(bm_arm, 0.0014, 0.0014, 0.022, segments=12, center=(0.017, -0.012, 0.019), rot_euler=(0.35, 0.45, -0.4), mat_idx=3)
-    add_cylinder(bm_arm, 0.0040, 0.0040, 0.042, segments=20, center=(0.004, 0.022, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=1)
-    add_cylinder(bm_arm, 0.0142, 0.0142, 0.022, segments=36, center=(0.006, 0.036, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=0)
-    add_cylinder(bm_arm, 0.0150, 0.0150, 0.0042, segments=36, center=(0.005, 0.026, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=3)
+    # Cueing lever + rear stepped brass counterweight
+    add_cylinder(bm_arm, 0.0014, 0.0014, 0.020, segments=12, center=(0.016, -0.011, 0.019), rot_euler=(0.35, 0.45, -0.4), mat_idx=3)
+    add_cylinder(bm_arm, 0.0042, 0.0042, 0.044, segments=20, center=(0.004, 0.023, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=1)
+    add_cylinder(bm_arm, 0.0148, 0.0144, 0.023, segments=36, center=(0.006, 0.037, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=0)
+    add_cylinder(bm_arm, 0.0156, 0.0156, 0.0040, segments=36, center=(0.005, 0.026, 0.028), rot_euler=(math.pi * 0.5, 0.0, -0.10), mat_idx=3)
 
     pts = [
         Vector((0.000, 0.000, 0.028)),
@@ -1003,26 +1020,26 @@ def build_turntable_assembly(mats, spec, col):
         seg = p1 - p0
         mid = (p0 + p1) * 0.5
         quat = Vector((0, 0, 1)).rotation_difference(seg.normalized())
-        add_cylinder(bm_arm, 0.0041, 0.0037, seg.length + 0.0024, segments=20, center=mid, rot_euler=quat.to_euler(), mat_idx=0)
+        add_cylinder(bm_arm, 0.0040, 0.0036, seg.length + 0.0024, segments=20, center=mid, rot_euler=quat.to_euler(), mat_idx=0)
 
-    # SME locking collar + Slotted Warm-Gold Headshell + Cartridge + Glowing Stylus Tip
+    # SME locking collar + 4-Hole Perforated Satin-Brass DJ Headshell + Cartridge + Finger Lift
     add_cylinder(bm_arm, 0.0054, 0.0052, 0.0065, segments=20, center=(-0.015, -0.116, 0.0205), rot_euler=(math.pi * 0.5, 0.0, -0.36), mat_idx=3)
+    hs_rot = Euler((0.0, 0.0, -0.36), "XYZ").to_matrix()
+    hs_center = Vector((-0.021, -0.128, 0.0205))
     add_rounded_prism(
-        bm_arm, 0.016, 0.032, 0.0068, corner_r=0.003, chamfer=0.001, corner_segs=4,
-        center=(-0.021, -0.127, 0.0205), rot_euler=(0.0, 0.0, -0.36), mat_idx=0
+        bm_arm, 0.017, 0.034, 0.0064, corner_r=0.0028, chamfer=0.0010, corner_segs=4,
+        center=hs_center, rot_euler=(0.0, 0.0, -0.36), mat_idx=0
     )
+    for hx_off in (-0.0036, 0.0036):
+        for hy_off in (-0.0055, 0.0045):
+            h_pos = hs_center + hs_rot @ Vector((hx_off, hy_off, 0.0028))
+            add_cylinder(bm_arm, 0.0018, 0.0016, 0.0020, segments=14, center=h_pos, mat_idx=2)
     add_beveled_box_clean(
-        bm_arm, (0.0022, 0.016, 0.002), center=(-0.024, -0.126, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
+        bm_arm, (0.011, 0.020, 0.0072), center=(-0.021, -0.128, 0.0145), rot_euler=(0.0, 0.0, -0.36), mat_idx=2, bevel_width=0.0008, bevel_segs=1
     )
+    add_cylinder(bm_arm, 0.0016, 0.0009, 0.0032, segments=12, center=(-0.024, -0.136, 0.0115), mat_idx=4)
     add_beveled_box_clean(
-        bm_arm, (0.0022, 0.016, 0.002), center=(-0.018, -0.128, 0.0238), rot_euler=(0.0, 0.0, -0.36), mat_idx=1, bevel_width=0.0003, bevel_segs=1
-    )
-    add_beveled_box_clean(
-        bm_arm, (0.011, 0.020, 0.0075), center=(-0.021, -0.127, 0.0145), rot_euler=(0.0, 0.0, -0.36), mat_idx=2, bevel_width=0.0008, bevel_segs=1
-    )
-    add_cylinder(bm_arm, 0.0018, 0.0010, 0.0035, segments=12, center=(-0.024, -0.135, 0.0115), mat_idx=4)
-    add_beveled_box_clean(
-        bm_arm, (0.014, 0.0025, 0.0025), center=(-0.009, -0.122, 0.022), rot_euler=(0.0, 0.0, -0.22), mat_idx=3, bevel_width=0.0004, bevel_segs=1
+        bm_arm, (0.013, 0.0022, 0.0022), center=(-0.009, -0.122, 0.022), rot_euler=(0.0, 0.0, -0.22), mat_idx=3, bevel_width=0.0004, bevel_segs=1
     )
 
     tonearm = finalize_mesh_object(
@@ -1043,9 +1060,9 @@ def build_rotary_encoders(mats, spec, col):
         kx, ky, kz = k["blenderXYZ"]
         bm = bmesh.new()
         # 0=knob_grip (dark matte), 1=brass (spun warm gold), 2=brass_dark, 3=pointer_ivory, 4=champagne_rim
-        add_cylinder(bm, 0.0210, 0.0186, 0.0195, segments=36, center=(0, 0, 0.0098), mat_idx=0)
-        for r in range(22):
-            ang = (r / 22.0) * math.tau
+        add_cylinder(bm, 0.0210, 0.0186, 0.0195, segments=30, center=(0, 0, 0.0098), mat_idx=0)
+        for r in range(18):
+            ang = (r / 18.0) * math.tau
             add_beveled_box_clean(
                 bm,
                 (0.0012, 0.0016, 0.0165),
@@ -1056,8 +1073,8 @@ def build_rotary_encoders(mats, spec, col):
                 bevel_segs=1,
             )
         # Warm Spun-Gold Top Cap + Subtle Chamfer Lip + Crisp Pointer Notch
-        add_cylinder(bm, 0.0185, 0.0176, 0.0046, segments=40, center=(0, 0, 0.0218), mat_idx=1)
-        add_ring_annulus(bm, 0.0168, 0.0183, 0.0234, 0.0244, segments=40, mat_idx=4)
+        add_cylinder(bm, 0.0185, 0.0176, 0.0046, segments=32, center=(0, 0, 0.0218), mat_idx=1)
+        add_ring_annulus(bm, 0.0168, 0.0183, 0.0234, 0.0244, segments=32, mat_idx=4)
         add_beveled_box_clean(bm, (0.0024, 0.0112, 0.0020), center=(0.0, -0.0086, 0.0244), mat_idx=3, bevel_width=0.0003, bevel_segs=1)
 
         obj = finalize_mesh_object(
@@ -1089,7 +1106,7 @@ def build_pitch_fader(mats, spec, col):
 
 
 def build_performance_pads(mats, spec, col):
-    """Smoothly filleted (8.5mm corner radius) subsurface-backlit silicone MPC pads."""
+    """Smoked matte dark-olive optical pads over vivid bottom acrylic light-pipes (01_top / 02_front)."""
     pads = []
     for p in spec["performancePads"]:
         name = p["nodeName"]
@@ -1097,14 +1114,14 @@ def build_performance_pads(mats, spec, col):
         is_emerald = p["accent"] == "emerald"
         led_mat = mats["led_emerald"] if is_emerald else mats["led_amber"]
         cap_mat = mats["pad_emerald_cap"] if is_emerald else mats["pad_amber_cap"]
-        rim_mat = mats["led_emerald_soft"] if is_emerald else mats["champagne_rim"]
+        rim_mat = mats["module_bay"]
 
         bm = bmesh.new()
-        # 0=cap_mat (subsurface backlit!), 1=led_mat (neon skirt!), 2=rim_mat (top rounded border!)
-        add_rounded_prism(bm, 0.116, 0.068, 0.0072, corner_r=0.0088, chamfer=0.0018, corner_segs=5, center=(0, 0, 0.0036), mat_idx=1)
-        add_rounded_prism(bm, 0.111, 0.063, 0.0112, corner_r=0.0082, chamfer=0.0024, corner_segs=5, center=(0, 0, 0.0104), mat_idx=0)
+        # 0=cap_mat (smoked dark-olive optical cap!), 1=led_mat (glowing bottom light-bar!), 2=rim_mat (subtle smoked bevel!)
+        add_rounded_prism(bm, 0.115, 0.067, 0.0046, corner_r=0.0084, chamfer=0.0012, corner_segs=5, center=(0, 0, 0.0023), mat_idx=1)
+        add_rounded_prism(bm, 0.112, 0.064, 0.0118, corner_r=0.0080, chamfer=0.0020, corner_segs=5, center=(0, 0, 0.0102), mat_idx=0)
         add_rounded_frame(
-            bm, width=0.107, depth=0.059, rail_w=0.0018, thickness=0.0012, corner_r=0.0076, corner_segs=5, center=(0, 0, 0.0160), mat_idx=2
+            bm, width=0.109, depth=0.061, rail_w=0.0014, thickness=0.0008, corner_r=0.0076, corner_segs=5, center=(0, 0, 0.0161), mat_idx=2
         )
 
         obj = finalize_mesh_object(
@@ -1287,7 +1304,7 @@ def main():
     )
 
     size_kb = os.path.getsize(output_glb) / 1024.0
-    print(f"[StrudelAI v4 Blender Export] Wrote {output_glb} ({size_kb:.1f} KB, {len(model_objects)} contract nodes)")
+    print(f"[StrudelAI v5 Blender Export] Wrote {output_glb} ({size_kb:.1f} KB, {len(model_objects)} contract nodes)")
 
 
 if __name__ == "__main__":

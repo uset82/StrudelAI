@@ -87,18 +87,11 @@
     color: var(--studio-text, #edf0ed);
 }
 .controls .chip {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    gap: 4px;
     min-width: 44px;
     min-height: 44px;
-    padding-inline: 7px;
-    background: #36423f;
-    border: 1px solid #53615c;
-    font: 600 12px var(--font-ui, sans-serif);
+    --ok-pad-x: 8px;
+    --ok-gap: 4px;
 }
-.chip[aria-pressed="true"] { border-color: #c7a56e; color: #f4d397; }
 .wheelControl {
     display: grid;
     grid-template-columns: minmax(56px, 1fr) auto;
@@ -121,3 +114,18 @@
 @media (prefers-reduced-motion: reduce) {
     .sectorFace { transition: none; }
 }
+
+/* r3f mode: the 3D instrument paints the ring and plant. The DOM keeps hit areas, labels, focus and test hooks. */
+.sceneHost { position: absolute; inset: 0; pointer-events: none; }
+.bulb[data-visual="r3f"] { background: none; }
+.ring3d .rim, .ring3d .sectorFace, .ring3d .tick { fill: transparent; stroke: transparent; }
+.ring3d .sectorSeam { stroke: transparent; }
+.ring3d .sector:hover .sectorFace, .ring3d .sector[aria-pressed="true"] .sectorFace { fill: transparent; }
+.ring3d .sector[aria-pressed="true"] .sectorSeam, .ring3d .sector[aria-pressed="true"] .tick { stroke: transparent; }
+.ring3d .sector:focus-visible .sectorSeam { stroke: #aee078; stroke-width: 2.4; }
+.ring3d .noteLabel { fill: #ece4cf; paint-order: stroke; stroke: rgba(4, 8, 5, 0.55); stroke-width: 1.4px; }
+.ring3d .sector[aria-pressed="true"] .noteLabel { fill: #fff3dc; stroke: rgba(70, 38, 8, 0.55); }
+.bulb[data-visual="r3f"] .arcLine { stroke: rgba(230, 166, 82, 0.55); }
+.bulb[data-visual="r3f"] .arcKnob { fill: #e6a652; stroke: #3a2a12; }
+.bulb[data-visual="r3f"] + .controls .wheelControl input { accent-color: var(--g3d-brass, #e6a652); }
+.ring3d .noteLabel { font-size: 9.6px; letter-spacing: 0.02em; }

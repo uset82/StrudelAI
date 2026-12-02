@@ -1,0 +1,22 @@
+{
+  "id": "studio-paper",
+  "label": "Studio paper",
+  "intent": "High-key e-commerce look on warm paper. Best for light hardware, white plastic, packaging and catalog stills where shadow noise must stay low.",
+  "repoSafe": true,
+  "palette": { "background": "#e7e3da", "key": "#ffffff", "fill": "#f4f2ea", "rim": "#ffffff", "accent": "#8a7a5c" },
+  "world": { "hex": "#dfe0d9", "strength": 0.9 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#ffffff", "watts": 108, "sizeScale": 1.6, "azimuth": -40, "elevation": 48, "distance": 2.2 },
+    { "role": "fill", "hex": "#f4f2ea", "watts": 52, "sizeScale": 1.8, "azimuth": 60, "elevation": 30, "distance": 2.4 },
+    { "role": "rim", "hex": "#ffffff", "watts": 26, "sizeScale": 1.0, "azimuth": 175, "elevation": 50, "distance": 2.6 }
+  ],
+  "camera": { "type": "PERSP", "lens": 100, "azimuth": 30, "elevation": 20, "distanceScale": 2.9, "fstop": 5.6 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.0, "res": [1600, 1000] },
+  "materials": [
+    { "name": "soft-touch white", "hex": "#e9e7e1", "metallic": 0.0, "roughness": 0.55 },
+    { "name": "clear anodised", "hex": "#c8c9c4", "metallic": 0.8, "roughness": 0.35 },
+    { "name": "kraft paper", "hex": "#c9b391", "metallic": 0.0, "roughness": 0.85 }
+  ],
+  "avoid": ["blown highlights above 245/255", "grey cast on white plastic", "hard contact shadow"]
+}

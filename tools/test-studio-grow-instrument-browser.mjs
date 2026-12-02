@@ -233,7 +233,8 @@ async function openGrow(width, height) {
         if (button) button.click();
         else if (select) { select.value = 'bass'; select.dispatchEvent(new Event('change', { bubbles: true })); }
     });
-    await until('bass plant', () => read(() => document.querySelector('.garden-seed header')?.textContent.includes('Bass')));
+    await until('bass plant', () => read(() => document.querySelector('.garden-name')?.textContent.includes('Bass')));
+    await read(() => { document.querySelector('.garden-extra').open = true; });
     for (const [label, value, button] of [['Garden seed name', 'subsoil', 'Plant seed'],
         ['Grow variation prompt', 'Give this bass more bite', 'Grow 3']]) {
         await read((label, value) => {
@@ -241,7 +242,10 @@ async function openGrow(width, height) {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
             el.dispatchEvent(new Event('input', { bubbles: true }));
         }, label, value);
-        await read(label => [...document.querySelectorAll('.garden-instrument button')].find(el => el.textContent.trim() === label).click(), button);
+        await read((label, input) => {
+            const form = document.querySelector('input[aria-label="' + input + '"]').closest('form');
+            [...form.querySelectorAll('button')].find(el => el.textContent.trim() === label).click();
+        }, button, label);
     }
     const slots = await read(() => [...document.querySelectorAll('[data-slot]')].map(el => el.dataset.slot));
     assert.deepEqual(slots, ['Original', 'A', 'B', 'C']);

@@ -1,0 +1,12 @@
+{
+  "units": "m",
+  "metresPerGardenUnit": 0.0015,
+  "leafLength": 0.025,
+  "halfWidthPerLength": [0.32, 0.205, 0.27],
+  "profiles": ["Leaf_Ovate", "Leaf_Lanceolate", "Leaf_Serrated"],
+  "leafOrigin": "petiole at (0,0,0), blade along +X, adaxial face towards glTF +Z",
+  "seedRadius": 0.0144,
+  "seedHeight": 0.0354,
+  "seedOrigin": "centre of bulb on glTF +Y polar axis",
+  "textureSize": 256
+}

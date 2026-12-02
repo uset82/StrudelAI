@@ -155,3 +155,36 @@ Each generated track goes through a 7-step pipeline:
 - **Render, Inspect & Fix Loop (Max 3 Rounds):** After every Blender change, run:
   `"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe" --background --python tools/blender/blender_inspect_and_render.py -- --input <model.glb> --out-dir scratch/blender-qa [--explode 0.08]`
   Open the `768 px` EEVEE `front.png`, `side.png`, `top.png`, and `three_quarter.png` renders, list what is wrong in `cm`/`mm`, fix in at most 3 rounds per part, and verify `.glb` exports (`img.pack()`, no Draco/KTX2/Meshopt Workers) with `test_*_glb_contract.ts`.
+
+## Blender 3D Director (Skill + Shared Tools, for every agent)
+
+- **Skill:** `.agents/skills/blender-3d-director/SKILL.md` with `references/art-direction.md`, `references/prompt-library.md`, `references/qa-and-ship.md`. Load it beside `blender-3d-workflow` for any 3D task: it owns art direction, the build → contact-sheet → fix loop, animation gates and delivery proof.
+- **Style catalog:** `tools/blender/style-presets/*.json` (11 presets). In-app product surfaces use `strudel-hardware` (Home / Studio / OLED) or `grow-subsoil` (Garden); `strudel-visual-style` owns the palette and the zero-cold-blue rule.
+- **Shared engine (no plugin needed):**
+  - `blender -b -noaudio --python tools/blender/blender_studio.py -- report --input <asset> --out-dir scratch/3d-qa/<asset> [--parts parts.json] [--res 768] [--views front,side,top,three_quarter|none] [--explode 0.08]`
+  - `blender -b -noaudio --python tools/blender/blender_studio.py -- style --input <asset> --preset-json tools/blender/style-presets/strudel-hardware.json --save <out.blend> --preview <out.png>`
+  - `node tools/blender/contact_sheet.mjs --out <contact.png> --cell 640 front=<front.png> side=<side.png> top=<top.png> quarter=<three_quarter.png>`
+  - `node -e "import('./plugins/dsh-3d-studio/lib/glb.js').then(m => console.log(JSON.stringify(m.auditGlb(process.argv[1]), null, 2)))" <file.glb>` for the GLB contract audit.
+- **DeepSeek Harness:** the `@local/dsh-3d-studio` bundle (source `plugins/dsh-3d-studio`) adds `blender_run`, `blender_inspect`, `blender_style`, `blender_parts`. Reinstall with **Plugins** > **Add plugin** or `plugin_manager` `install_bundle`.
+- **Rule:** one part per script, numbers before geometry, open the contact sheet every round, max 3 fix rounds per part.
+
+## Shared Skills, Commands and Button Style (every agent)
+
+- **One copy of each skill.** `.agents/skills/<name>/SKILL.md` is the canonical skill for Claude, Codex, Antigravity, ZCode and DeepSeek.
+  - Claude Code reaches the same files through generated bridges in `.claude/skills/`. Never edit a bridge.
+  - After adding or renaming a skill, run `node tools/agent-skills/sync-claude-skills.mjs`. `--check` exits 1 when a bridge is missing or stale.
+- **Buttons and commands.** Any new or restyled button, key, pad, toggle, pill, tab, chip, command input or menu row loads `strudel-optical-button` together with `strudel-visual-style`.
+  - The role decides the colour: brass only on commit actions, green only while something is alive.
+  - CSS comes from the skill's `references/optical-button.css`. Product renders and GLBs come from `tools/blender/build_optical_button.py`.
+  - Its §8 checklist is part of acceptance.
+- **Command recipes.** `.claude/commands/glass-button.md`, `blender-part.md` and `blender-ship.md` are plain Markdown.
+  - Claude Code runs them as `/glass-button`, `/blender-part` and `/blender-ship`.
+  - Every other agent follows the same steps by reading the file.
+  - They cover: one optical key (CSS, render, GLB or generator prompt); the course loop for one Blender part (One Rule, numbers first, one part per script, render, inspect, at most 3 fix rounds); and verified GLB, FBX or STL delivery.
+- **Which Claude for 3D work:**
+
+  | Model | Use it for |
+  |---|---|
+  | Opus 5.5 | almost everything |
+  | Fable 5.2 | long jobs, whole scenes, leading Opus agents |
+  | Sonnet 5.5 | simple parts and variants |

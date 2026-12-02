@@ -1,0 +1,130 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
+import type { BotanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
+import { toneValue01 } from '../GardenToneControls';
+import type { GardenStageMapping } from './scene/ObliqueCamera';
+import styles from './GardenInstrumentStage.module.css';
+
+const GardenInstrument3D = dynamic(() => import('./GardenInstrument3D'), { ssr: false });
+
+/** Knob art radius in world units (value arc outer edge), used to fit each 3D knob to its DOM dial. */
+const KNOB_ART_RADIUS = 16;
+
+interface StageLayout {
+    mapping: GardenStageMapping;
+    knobs: Array<{ id: string; x: number; y: number; scale: number }>;
+}
+
+declare global {
+    interface Window {
+        __garden3dLayout?: {
+            ringScreen: { cx: number; cy: number; r: number };
+            knobs: Record<string, { cx: number; cy: number }>;
+        };
+    }
+}
+
+/**
+ * Mounts the photoreal 3D instrument behind the live Garden DOM and keeps the two aligned.
+ * - `#garden-radial-control` (200-unit frame) sets the camera mapping.
+ * - Each `[data-tone-control] [data-tone-dial]` sets a knob position and scale.
+ * - `onVisualChange('r3f')` fires only after the scene has rendered. If WebGL is missing or lost,
+ *   the caller keeps the 2D renderer ('svg').
+ */
+export function GardenInstrumentStage({ active, seedKey, radii, selectedSector, controls, traits, onVisualChange }: {
+    active: boolean;
+    seedKey: string;
+    radii: readonly number[];
+    selectedSector: number;
+    controls: GardenPatchControls;
+    traits: BotanicalTraits;
+    onVisualChange: (visual: 'svg' | 'r3f') => void;
+}) {
+    const hostRef = useRef<HTMLDivElement>(null);
+    const [layout, setLayout] = useState<StageLayout | null>(null);
+    const [ready, setReady] = useState(false);
+
+    useLayoutEffect(() => {
+        if (!active) return;
+        const host = hostRef.current;
+        const frame = host?.parentElement;
+        if (!host || !frame) return;
+        let frameHandle = 0;
+        const measure = () => {
+            const ring = frame.querySelector<HTMLElement>('#garden-radial-control');
+            const h = host.getBoundingClientRect();
+            if (!ring || h.width < 2 || h.height < 2) return;
+            const r = ring.getBoundingClientRect();
+            if (r.width < 2) return;
+            const unitPx = r.width / 200;
+            const ringX = r.left + r.width / 2;
+            const ringY = r.top + r.height / 2;
+            const knobs: StageLayout['knobs'] = [];
+            const knobScreens: Record<string, { cx: number; cy: number }> = {};
+            frame.querySelectorAll<HTMLElement>('[data-tone-control]').forEach(control => {
+                const dial = control.querySelector<HTMLElement>('[data-tone-dial]');
+                const id = control.getAttribute('data-tone-control');
+                if (!dial || !id || dial.getClientRects().length === 0) return; // dials are hidden on phones
+                const d = dial.getBoundingClientRect();
+                const cx = d.left + d.width / 2;
+                const cy = d.top + d.height / 2;
+                const radiusUnits = (Math.min(d.width, d.height) / 2) / unitPx;
+                knobs.push({ id, x: (cx - ringX) / unitPx, y: -(cy - ringY) / unitPx, scale: Math.min(1.32, Math.max(0.45, radiusUnits / KNOB_ART_RADIUS * 1.07)) });
+                knobScreens[id] = { cx, cy };
+            });
+            window.__garden3dLayout = { ringScreen: { cx: ringX, cy: ringY, r: r.width / 2 }, knobs: knobScreens };
+            const next: StageLayout = { mapping: { centre: { x: (ringX - h.left) / h.width, y: (ringY - h.top) / h.height }, unitPx }, knobs };
+            setLayout(previous => previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+        };
+        const schedule = () => {
+            cancelAnimationFrame(frameHandle);
+            frameHandle = requestAnimationFrame(measure);
+        };
+        schedule();
+        const observer = new ResizeObserver(schedule);
+        observer.observe(host);
+        const ring = frame.querySelector('#garden-radial-control');
+        if (ring) observer.observe(ring);
+        window.addEventListener('resize', schedule);
+        return () => {
+            cancelAnimationFrame(frameHandle);
+            observer.disconnect();
+            window.removeEventListener('resize', schedule);
+        };
+    }, [active]);
+
+    const handleReady = useCallback(() => setReady(true), []);
+    const handleLost = useCallback(() => setReady(false), []);
+    const live = active && ready && layout !== null;
+    useEffect(() => { onVisualChange(live ? 'r3f' : 'svg'); }, [live, onVisualChange]);
+    useEffect(() => () => onVisualChange('svg'), [onVisualChange]);
+
+    const knobs = layout?.knobs.map(knob => ({
+        id: knob.id,
+        x: knob.x,
+        y: knob.y,
+        scale: knob.scale,
+        value01: toneValue01(knob.id as keyof GardenPatchControls, controls[knob.id as keyof GardenPatchControls]),
+    })) ?? [];
+
+    return (
+        <div ref={hostRef} className={styles.stage} data-garden-3d-stage={live ? 'r3f' : 'waiting'} aria-hidden="true">
+            {active && layout && (
+                <GardenInstrument3D
+                    className={styles.canvas}
+                    mapping={layout.mapping}
+                    seedKey={seedKey}
+                    radii={radii}
+                    selectedSector={selectedSector}
+                    knobs={knobs}
+                    traits={traits}
+                    onReady={handleReady}
+                    onLost={handleLost}
+                />
+            )}
+        </div>
+    );
+}

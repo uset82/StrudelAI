@@ -10,7 +10,7 @@ const output = join(evidenceRoot, sourceCssDiagnostic ? 'source-css-diagnostic' 
 await mkdir(output, { recursive: true });
 const report = { sourceCssDiagnostic, checks: [], pending: [] };
 const viewport = { width: 1440, height: 900 };
-const qa = await launchGardenBrowser({ origin });
+const qa = await launchGardenBrowser({ origin, headed: args.includes('--headed') });
 const { page } = qa;
 let interpretationRequests = 0;
 await qa.context.route('**/api/garden/interpret', route => {
@@ -64,32 +64,30 @@ async function instrumentCssState() {
 
 function estimateBassMidi({ sampleRate, chunks }) {
     const pcm = chunks.flatMap(([left, right]) => left.map((value, index) => (value + right[index]) / 2));
-    let loudest = 0;
-    for (let i = 1; i < pcm.length; i++) if (Math.abs(pcm[i]) > Math.abs(pcm[loudest])) loudest = i;
-    // Ignore the transient/previous-note overlap after a pointer switch. Garden
-    // notes settle to their pitch after the pluck attack; the earliest window
-    // can otherwise report the old note or a transient partial.
-    let start = Math.max(0, loudest + Math.floor(sampleRate / 12));
-    let steady = pcm.slice(start, start + sampleRate / 5);
-    if (steady.length < sampleRate / 16) {
-        start = Math.max(0, loudest - Math.floor(sampleRate / 32));
-        steady = pcm.slice(start, start + sampleRate / 5);
-    }
-    const window = steady.filter((_, index) => index % 4 === 0);
-    const average = window.reduce((sum, value) => sum + value, 0) / window.length;
-    let previous = 0, current = 0, strongest = 0, bestLag = 0;
+    const peak = pcm.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+    const onset = pcm.findIndex(value => Math.abs(value) >= peak * .15);
+    if (peak < .001 || onset < 0) return null;
+    const start = onset + Math.floor(sampleRate * .035);
+    const steady = pcm.slice(start, start + Math.floor(sampleRate * .16)).filter((_, index) => index % 4 === 0);
+    if (steady.length < sampleRate / 64) return null;
+    const window = steady.map((value, index) => value * (.5 - .5 * Math.cos(2 * Math.PI * index / (steady.length - 1))));
     const rate = sampleRate / 4;
-    for (let lag = Math.floor(rate / 160); lag <= Math.floor(rate / 55); lag++) {
-        let next = 0;
-        for (let index = lag; index < window.length; index++) next += (window[index] - average) * (window[index - lag] - average);
-        if (current > strongest && current > previous && current >= next) {
-            bestLag = lag - 1;
-            strongest = current;
+    let bestMidi = null, strongest = 0;
+    // Search the bass fundamental range, ignoring brighter harmonics and the pluck attack.
+    for (let midi = 34; midi <= 49; midi += .125) {
+        const omega = 2 * Math.PI * 440 * 2 ** ((midi - 69) / 12) / rate;
+        let real = 0, imaginary = 0;
+        for (let index = 0; index < window.length; index++) {
+            real += window[index] * Math.cos(omega * index);
+            imaginary += window[index] * Math.sin(omega * index);
         }
-        previous = current;
-        current = next;
+        const energy = real * real + imaginary * imaginary;
+        if (energy > strongest) {
+            strongest = energy;
+            bestMidi = midi;
+        }
     }
-    return bestLag ? 69 + 12 * Math.log2(rate / (440 * bestLag)) : null;
+    return bestMidi;
 }
 
 // Observe the exported hook on the real dev bundle. The additional subscription lives
@@ -158,6 +156,14 @@ try {
     });
 
     await run('12 audible pitch ring sectors', async () => {
+        await page.getByRole('button', { name: 'Enable Garden audio', exact: true }).click();
+        await page.waitForFunction(() => window.__gardenQaPcm.recordingReady());
+        // The showcase deliberately has tuning and atonality offsets. Neutralize them
+        // with the real controls before comparing PCM pitch to chromatic labels.
+        for (const label of ['Tuning', 'Atonality', 'Effect', 'Release']) {
+            const reset = page.getByRole('button', { name: 'Reset ' + label, exact: true });
+            if (await reset.count()) await reset.click();
+        }
         const audible = [];
         const covered = [];
         for (let index = 0; index < 12; index++) {
@@ -186,8 +192,12 @@ try {
     });
 
     await run('Audition Original and three grown variations', async () => {
-        await page.getByRole('textbox', { name: 'Grow variation prompt' }).fill('Give this bass more sub punch and make it warmer');
-        await page.getByRole('button', { name: 'Grow 3', exact: true }).click();
+        const chat = page.locator('#studio-chat');
+        const input = chat.getByRole('textbox', { name: 'Chat command input' });
+        await input.fill('Give this bass more sub punch and make it warmer');
+        await input.press('Enter');
+        await chat.getByText('Three bass variations ready.', { exact: true }).waitFor({ timeout: 15000 });
+        await page.locator('button[data-slot="A"][aria-pressed="true"]').waitFor({ timeout: 5000 });
         const slots = [];
         for (const slot of ['Original', 'A', 'B', 'C']) {
             await page.locator(`button[data-slot="${slot}"]`).click();
@@ -201,6 +211,7 @@ try {
             });
             slots.push({ slot, ...stats });
         }
+        assert.equal(interpretationRequests, 1);
         return { slots, interpretationRequests };
     });
 
@@ -283,6 +294,27 @@ try {
         return { values };
     });
 
+    await run('Garden chat only adds an arrangement clip on Apply and one Undo removes it', async () => {
+        const chat = page.locator('#studio-chat');
+        const navigation = page.getByRole('navigation', { name: 'Studio workspaces' });
+        const navigate = label => navigation.getByRole('button', { name: label, exact: true }).click();
+        const clip = page.locator('[data-clip-id="garden-clip-bass"]');
+        await page.locator('button[data-slot="A"]').click({ timeout: 20000 });
+        await navigate('Arrange');
+        assert.equal(await clip.count(), 0);
+        await navigate('Garden');
+        await chat.getByRole('button', { name: 'Apply to Arrange', exact: true }).click({ timeout: 20000 });
+        await chat.getByText(/Applied to Bass at bar/).waitFor({ timeout: 10000 });
+        await navigate('Arrange');
+        await clip.waitFor({ timeout: 10000 });
+        await page.keyboard.press('Control+z');
+        await clip.waitFor({ state: 'detached', timeout: 10000 });
+        await navigate('Garden');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.locator('button[data-slot="A"][aria-pressed="true"]').waitFor({ timeout: 10000 });
+        return { undo: true, restoredSlot: 'A' };
+    });
+
     await run('WebGL-disabled Garden plays through the fallback', async () => {
         const fallback = await launchGardenBrowser({ origin, disableWebGL: true });
         try {
@@ -292,6 +324,8 @@ try {
             await scene.waitFor();
             const renderer = await scene.getAttribute('data-renderer');
             assert.ok(renderer === 'canvas2d' || renderer === 'fallback', 'Expected fallback, got ' + renderer);
+            await fallback.page.getByRole('button', { name: 'Enable Garden audio', exact: true }).click();
+            await fallback.page.waitForFunction(() => window.__gardenQaPcm.recordingReady());
             await fallback.page.evaluate(() => window.__gardenQaPcm.start());
             await fallback.page.locator('#garden-radial-control [role="button"][data-branch="0"]').focus();
             await fallback.page.keyboard.press('Enter');

@@ -12,9 +12,10 @@
     gap: 8px;
     min-width: 0;
     padding: 8px 10px 9px;
-    border: 1px solid var(--studio-border, #2c373d);
-    border-radius: 4px;
-    background: var(--studio-panel, #404c54);
+    border: 1px solid var(--g3d-bark, #2b3a30);
+    border-radius: 12px;
+    background: linear-gradient(180deg, var(--g3d-canopy, #18231d), var(--g3d-loam, #101814));
+    box-shadow: inset 0 1px 0 rgba(238, 242, 235, 0.05);
 }
 
 .transport {
@@ -25,48 +26,13 @@
     flex-wrap: wrap;
 }
 
+/*
+ * Play, Capture and Apply are optical keys (src/styles/optical-key.css): Play and Capture turn
+ * green only while the phrase runs or is being captured, Apply is the brass commit key. This file
+ * only places them.
+ */
 .play,
-.capture,
-.apply {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 11px;
-    border: 1px solid var(--studio-border, #2c373d);
-    border-radius: 3px;
-    background: color-mix(in srgb, var(--studio-raised, #4e585e) 88%, var(--studio-well, #263138));
-    color: var(--studio-text, #edf0ed);
-    font: 600 12px/1 var(--font-ui, "Segoe UI", sans-serif);
-    letter-spacing: 0.01em;
-    cursor: pointer;
-    box-shadow: inset 0 1px #87929a4d;
-    transition: background 120ms ease, border-color 120ms ease;
-}
-.play svg,
-.capture svg { width: 14px; height: 14px; }
-
-.play:hover:not(:disabled),
-.capture:hover:not(:disabled),
-.apply:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--studio-raised, #4e585e) 100%, var(--studio-well, #263138));
-}
-
-/* Green is the signal token: it appears only while the phrase is actually running. */
-.play[aria-pressed="true"] {
-    border-color: color-mix(in srgb, var(--studio-green, #aee078) 62%, var(--studio-border, #2c373d));
-    background: color-mix(in srgb, var(--studio-green, #aee078) 20%, #414c53);
-    color: #eaf7d8;
-}
-
-.play:disabled,
-.capture:disabled,
-.apply:disabled {
-    cursor: default;
-    opacity: 0.42;
-    box-shadow: none;
-}
+.capture { flex: none; }
 
 .source {
     display: grid;
@@ -80,39 +46,22 @@
     font: 600 10px/1.2 var(--font-ui, "Segoe UI", sans-serif);
     text-transform: uppercase;
     letter-spacing: 0.09em;
-    color: var(--studio-muted, #cad1d1);
+    color: var(--g3d-lichen-text, #8fa293);
 }
 .sourceValue {
     font: 400 12px/1.3 var(--font-ui, "Segoe UI", sans-serif);
-    color: var(--studio-text, #edf0ed);
+    color: var(--g3d-bone, #eef2eb);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* Apply stands apart: same row, own edge, amber only when it is the real next step. */
-.apply {
-    margin-left: auto;
-    border-color: color-mix(in srgb, var(--studio-edge, #727c81) 55%, var(--studio-border, #2c373d));
-}
-.apply:not(:disabled) {
-    border-color: color-mix(in srgb, var(--studio-amber, #f6b765) 52%, #4a5257);
-    background: color-mix(in srgb, var(--studio-amber, #f6b765) 16%, #4b5257);
-    color: #ffeccd;
-}
-
-.play:focus-visible,
-.capture:focus-visible,
-.apply:focus-visible {
-    outline: 2px solid var(--studio-amber, #f6b765);
-    outline-offset: 2px;
-}
+/* Apply stands apart: same row, own edge. */
+.apply { margin-left: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-    .play,
-    .capture,
-    .apply { transition: none; }
+    .bar { transition: none; }
 }
 
 /* Phone: Play and Apply keep the first line, the phrase drops below. */
@@ -122,4 +71,9 @@
     .play span,
     .capture span { font-size: 11px; }
     .source { order: 3; flex-basis: 100%; }
+}
+.source[data-has-phrase="false"] { display: none; }
+@media (min-width: 768px) {
+    .transport { justify-content: flex-end; }
+    .apply { margin-left: 0; }
 }

@@ -11,6 +11,7 @@ All agents working on StrudelAI (`Antigravity`, `ZCode`, `DeepSeek`) must load a
 | **FL Studio / DAW Hardware UI** | `.agents/skills/fl-studio-daw-ui/SKILL.md` | GPU-composited `transform: scaleY(...)` / `scaleX(...)` audio meters (never animate CSS `height`), zero decorative hover jumps, zero `BorderBeam`/`ThinkingOrb`, strict DAW ergonomics. |
 | **Transitions & Tactile Motion** | `.agents/skills/transitions-dev/SKILL.md` | `--ease-snappy`, `--ease-spring`, tactile `:active` press states (`scale(0.985)`), mandatory `prefers-reduced-motion: reduce` fallback. |
 | **Blender 4.5 + AI 3D Workflow** | `.agents/skills/blender-3d-workflow/SKILL.md` + `tools/blender/blender_inspect_and_render.py` | **Mandatory for ALL agents (`AG`, `CX`, `CL`, `ZC`, `DS`)** doing 3D modeling, PBR materials, rigging, lighting, animation, or GLB export: Ruler-vs-Generator decision rule, `parts.json` before geometry, `anymachine` `0..1` mechanical pivots, `768 px` EEVEE multi-view render inspection, max 3 fix rounds. |
+| **Blender 3D Director & Style** | `.agents/skills/blender-3d-director/SKILL.md` + `tools/blender/style-presets/*.json` + `tools/blender/blender_studio.py` | Art direction for any 3D render (`strudel-hardware`, `grow-subsoil`, studio/noir/clay/archviz), the `blender_run → blender_inspect → contact sheet → fix` loop (max 3 rounds), animation gates, GLB/FBX/STL contract proof, and the QA/handoff checklists. |
 
 ## 2. Music Generation, Validation & Audio QA Skills
 

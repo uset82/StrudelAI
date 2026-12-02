@@ -34,12 +34,7 @@
 }
 
 .control .reset {
-    display: grid;
-    place-items: center;
-    min-width: 20px;
-    min-height: 22px;
-    padding: 0;
-    color: var(--studio-muted, #cad1d1);
+    --ok-icon: 12px;
 }
 
 .dial {
@@ -71,7 +66,7 @@
     stroke-width: 2;
 }
 
-@container grow-well (max-width: 532px) {
+@container grow-well (max-width: 479px) {
     .controls {
         position: static;
         height: auto;
@@ -95,7 +90,6 @@
         justify-items: start;
     }
 
-    .control .reset { min-width: 44px; min-height: 44px; }
     .label { min-height: 26px; }
     .dial { display: none; }
     .range {
@@ -108,4 +102,56 @@
         accent-color: var(--studio-amber, #f6b765);
     }
     .value { grid-row: 1; grid-column: 2; justify-self: end; }
+}
+
+/* r3f mode: the brass 3D knob renders behind the dial; the dial keeps its drag area, the range input stays. */
+.controls3d .dial svg { opacity: 0; }
+.controls3d .label { letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: var(--g3d-bone, #eef2eb); }
+.controls3d .value { color: var(--g3d-bone, #eef2eb); font-variant-numeric: tabular-nums; }
+.controls3d .control[data-tone-control="tuningCents"] .value { color: var(--g3d-sprout, #aee078); }
+/* Reference layout: the Tuning readout sits beside its knob, clear of the brass bezel (wide wells only). */
+@container grow-well (min-width: 480px) {
+    /* Keep the dial's measured center fixed when the reset becomes available. */
+    .controls .control .reset:global(.optical-key) {
+        position: absolute;
+        inset-block-start: calc(50% - 22px);
+        inset-inline-start: calc(100% + 4px);
+    }
+    .control:is([data-tone-position="upperRight"], [data-tone-position="lowerRight"]) .reset {
+        inset-inline: auto calc(100% + 4px);
+    }
+    .controls3d .control[data-tone-position="top"] .value {
+        position: absolute;
+        left: 100%;
+        top: calc(50% + 4px);
+        margin-left: 4px;
+        white-space: nowrap;
+        font-size: 13px;
+    }
+}
+@container grow-well (min-width: 480px) {
+    .controls { height: calc(var(--garden-ring-size) + 64px); }
+    .control[data-tone-position="top"] { left: calc(50% + min(1.2cqw, 18px)); }
+    .control:is([data-tone-position="upperLeft"],[data-tone-position="upperRight"]) { top: 29%; }
+    .control:is([data-tone-position="lowerLeft"],[data-tone-position="lowerRight"]) { top: 66%; }
+    .controls .control .reset:global(.optical-key) {
+        inset: 0 auto auto calc(50% + 32px); width: 20px; min-width: 20px; height: 20px;
+        min-height: 20px; aspect-ratio: 1; padding: 0; border: 0; background: none; box-shadow: none;
+    }
+    .controls .control .reset:global(.optical-key)::before,
+    .controls .control .reset:global(.optical-key)::after { display: none; }
+}
+@container grow-well (max-width: 479px) {
+    .controls .control { background: #1d2c19; }
+}
+@container grow-well (min-width: 480px) {
+    .controls .control { grid-template-rows: auto 66px auto; }
+    .controls .control .dial { height: 66px; }
+    .control[data-tone-position="upperLeft"], .control[data-tone-position="lowerLeft"] { left: 2%; }
+    .control[data-tone-position="upperRight"], .control[data-tone-position="lowerRight"] { right: 0; }
+    .control[data-tone-position="top"] { top: -8px; }
+    .control:is([data-tone-position="upperLeft"],[data-tone-position="upperRight"]) { top: 26%; }
+    .control:is([data-tone-position="lowerLeft"],[data-tone-position="lowerRight"]) { top: 63.5%; }
+    .controls3d .label { font-size: 13px; letter-spacing: .018em; }
+    .controls3d .value { color: #f2dc92; font-size: 14px; }
 }

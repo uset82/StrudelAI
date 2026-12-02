@@ -126,7 +126,11 @@ export function useStrudelTurntableGLTF() {
                         LED_MAT_PREFIXES.some((prefix) => mat.name.startsWith(prefix))
                     ) {
                         const clone = mat.clone();
-                        clone.userData = { ...clone.userData, isPadCap: mat.name.startsWith('Mat_Pad_Cap_') };
+                        clone.userData = {
+                            ...clone.userData,
+                            isPadCap: mat.name.startsWith('Mat_Pad_Cap_'),
+                            baseColor: clone.color.clone(),
+                        };
                         clonedMaterials.push(clone);
                         matsForPad.push(clone);
                         return clone;

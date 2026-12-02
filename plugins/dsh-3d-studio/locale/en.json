@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Blender 3D studio",
+    "description": "Builds, measures and lights 3D assets with this repository's Blender 4.5 engine. Adds four tools: blender_run (headless Python build), blender_inspect (scene facts, four-view EEVEE renders, one contact sheet, GLB contract audit), blender_style (art-direction presets for lighting, camera, grade and backdrop), and blender_parts (parts.json validation before geometry). Outputs land in scratch/3d-qa. Requires Blender 4.5 at the repository's configured path; disabling the bundle removes the tools but leaves the shared engine in tools/blender untouched."
+  }
+}

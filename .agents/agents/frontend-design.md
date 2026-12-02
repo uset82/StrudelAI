@@ -29,3 +29,10 @@ description: Garden 3D high-fidelity frontend engineer. Use to implement the app
 **Acceptance criteria**
 - The UI matches the approved mock at 1672×941, 1920×1080, 1440×900, 1280×720 and 390×844 (VisualQA report attached).
 - Existing UI contract suites stay green: `test_zcode_3d_oled_and_grow_ui.ts` and `test_workbuddy_home_garden.ts`.
+
+**Buttons and command rows.** Any new or restyled button, key, pad, toggle, pill, tab, chip, command input or menu row follows `.agents/skills/strudel-optical-button/SKILL.md` and `strudel-visual-style`:
+- The role decides the colour: brass only on commit, green only while alive.
+- The CSS comes from the skill's `references/optical-button.css`.
+- The skill's §8 checklist is part of acceptance.
+
+In Claude Code, run `/glass-button`.

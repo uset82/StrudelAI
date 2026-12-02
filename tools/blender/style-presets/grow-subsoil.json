@@ -1,0 +1,22 @@
+{
+  "id": "grow-subsoil",
+  "label": "Grow subsoil",
+  "intent": "StrudelAI Garden-native look: forest subsoil background, amber rim, humid highlights. Use for the botanical instrument, Grow panels and any asset mounted on Home or Garden.",
+  "repoSafe": true,
+  "palette": { "background": "#0c130f", "key": "#ffe9c4", "fill": "#b9c8ba", "rim": "#f6b765", "accent": "#7ee058" },
+  "world": { "hex": "#0c130f", "strength": 0.38 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#ffe9c4", "watts": 62, "sizeScale": 1.35, "azimuth": -52, "elevation": 46, "distance": 2.1 },
+    { "role": "fill", "hex": "#cfe0c8", "watts": 20, "sizeScale": 1.5, "azimuth": 58, "elevation": 20, "distance": 2.3 },
+    { "role": "rim", "hex": "#ffb766", "watts": 52, "sizeScale": 0.65, "azimuth": 168, "elevation": 34, "distance": 2.2 }
+  ],
+  "camera": { "type": "PERSP", "lens": 50, "azimuth": 38, "elevation": 18, "distanceScale": 2.4, "fstop": 2.8 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.15, "res": [1600, 1000] },
+  "materials": [
+    { "name": "leaf subsurface", "hex": "#4f7a3d", "metallic": 0.0, "roughness": 0.45, "subsurface": 0.35 },
+    { "name": "peat moss", "hex": "#22301f", "metallic": 0.0, "roughness": 0.92 },
+    { "name": "wet terracotta", "hex": "#8a5a3c", "metallic": 0.0, "roughness": 0.6 }
+  ],
+  "avoid": ["cold cyan rim", "pure black background", "plastic-looking leaves without translucency"]
+}

@@ -43,6 +43,7 @@ export interface GardenSlotView {
     /** "Your current sound", "triangle · 420 Hz", or "Not grown yet". */
     caption: string;
     candidateId: string | null;
+    waveform?: Float32Array;
     /** Seed passed to `getGardenPlantSkeleton()` for this slot's plant. */
     plantSeed: string;
     /** 12 growth values (0..1), indexed by pitch class (C = 0, clockwise from 12 o'clock). */
@@ -121,9 +122,24 @@ export interface GardenActions {
     setControl(key: keyof GardenPatchControls, value?: number): void;
 }
 
+/**
+ * Low-frequency pointer state the DOM hit layer publishes for the 3D instrument (hover and press).
+ * Only the R3F subtree subscribes, so pointer movement never re-renders SynplantGarden.
+ */
+export interface GardenVisualState {
+    hoverSector: number | null;
+    pressedSector: number | null;
+    /** Plant branch under the pointer (proximity), or null. */
+    hoverBranch: number | null;
+    /** Branch being dragged, or null. */
+    draggingBranch: number | null;
+}
+
 export interface GardenStoreState {
     /** Null until SynplantGarden mounts. */
     view: GardenView | null;
+    visual: GardenVisualState;
+    setVisual(patch: Partial<GardenVisualState>): void;
     transient: GardenTransient;
     actions: GardenActions | null;
     quality: GardenQuality;
@@ -150,6 +166,13 @@ export function createGardenTransient(): GardenTransient {
 
 export const useGardenStore = create<GardenStoreState>()(set => ({
     view: null,
+    visual: { hoverSector: null, pressedSector: null, hoverBranch: null, draggingBranch: null },
+    setVisual: patch => set(state => {
+        const next = { ...state.visual, ...patch };
+        const same = next.hoverSector === state.visual.hoverSector && next.pressedSector === state.visual.pressedSector
+            && next.hoverBranch === state.visual.hoverBranch && next.draggingBranch === state.visual.draggingBranch;
+        return same ? state : { visual: next };
+    }),
     transient: createGardenTransient(),
     actions: null,
     quality: 'auto',

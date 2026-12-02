@@ -1,0 +1,17 @@
+# Blender 3D Studio for DeepSeek Harness.
+#
+# Registers four Host tools around the repository's shared Blender engine
+# (tools/blender/blender_studio.py + tools/blender/contact_sheet.mjs), so an
+# agent can build, measure, light and audit 3D assets without hand-writing
+# shell commands. The engine is a normal repo file, so Codex, Claude Code,
+# ZCode and Antigravity get the same behaviour from their shell.
+#
+# Paths resolve from this plugin's directory at runtime, so the bundle keeps
+# working when the checkout moves. Override `blenderPath` for a non-default
+# Blender install, `outRoot` to move QA renders, or `timeoutMs` for long builds.
+
+- insert:
+    - id: blender-3d-studio
+      name: '@local/dsh-3d-studio'
+      config:
+        outRoot: 'scratch/3d-qa'

@@ -6,10 +6,14 @@ import {
     type GardenComparisonView, type GardenVariationId,
 } from './homeGardenContracts';
 import type { GardenCandidates } from '../lib/studio/gardenComparison';
+import { MiniWaveform } from './garden3d/panels/MiniWaveform';
+import type { GardenView } from '@/store/useGardenStore';
 import styles from './GardenVariationSelector.module.css';
+import '@/styles/optical-key.css';
 
 export interface GardenVariationSelectorProps {
     /** Facts owned by Codex and DeepSeek; this component only presents them. */
+    slots?: GardenView['slots'];
     view: GardenComparisonView;
     selected: GardenVariationId;
     onSelect: (id: GardenVariationId) => void;
@@ -31,7 +35,7 @@ export interface GardenVariationSelectorProps {
  * the choice.
  */
 export function GardenVariationSelector({
-    view, selected, onSelect, candidates, disabled, showStatus = true, id, className,
+    view, selected, onSelect, candidates, slots: views, disabled, showStatus = true, id, className,
 }: GardenVariationSelectorProps) {
     const copy = variationStatusCopy(view);
     const row = useRef<HTMLDivElement | null>(null);
@@ -68,19 +72,21 @@ export function GardenVariationSelector({
     return <section id={id} className={`${styles.selector}${className ? ` ${className}` : ''}`}
         aria-label={`Compare ${GARDEN_COMPARISON_FIXTURE.trackLabel} sounds`}>
         {showStatus && <p className={styles.status} role="status" data-view={view}>
-            <strong>{copy.title}</strong>
+            <strong>{view === 'empty' ? 'Variations' : copy.title}</strong>
             <span>{copy.detail}</span>
         </p>}
         <div className={styles.row} role="group" aria-label="Sound version" ref={row} onKeyDown={onKeyDown}>
             {slots.map(slot =>
                 <button key={slot.id} type="button" data-slot={slot.id}
-                    className={styles.slot}
+                    className={`${styles.slot} optical-key optical-key--stack`}
                     aria-pressed={slot.id === selected}
                     disabled={!slot.usable}
                     tabIndex={slot.id === selected && slot.usable ? 0 : -1}
                     onClick={() => { if (slot.usable) onSelect(slot.id); }}>
                     <span className={styles.slotLabel}>{slot.label}</span>
-                    <span className={styles.slotCaption}>{slot.caption}</span>
+                    {views?.[slot.id].waveform && <MiniWaveform label={'Waveform for ' + slot.id} data={views[slot.id].waveform ?? null}
+                        width={54} height={17} tone={selected === slot.id ? 'amber' : 'emerald'}/>}
+                    <span className={styles.slotCaption}>{views?.[slot.id].available && slot.id !== 'Original' ? views[slot.id].label : slot.caption}</span>
                 </button>)}
         </div>
     </section>;

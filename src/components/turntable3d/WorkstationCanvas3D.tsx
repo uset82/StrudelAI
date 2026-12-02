@@ -57,15 +57,15 @@ function StaticStudioCameraRig({ compact }: { compact: boolean }) {
     const camRef = useRef<THREE.PerspectiveCamera | null>(null);
     const { size } = useThree();
     const aspect = size.width / Math.max(1, size.height);
-    const posY = compact || aspect < 1.15 ? 0.62 : aspect < 1.65 ? 0.54 : 0.495;
-    const posZ = compact || aspect < 1.15 ? 0.98 : aspect < 1.65 ? 0.82 : 0.735;
+    const posY = compact || aspect < 1.15 ? 0.65 : aspect < 1.65 ? 0.57 : 0.525;
+    const posZ = compact || aspect < 1.15 ? 1.04 : aspect < 1.65 ? 0.87 : 0.785;
     const fov = compact || aspect < 1.15 ? 32.5 : aspect < 1.65 ? 32.8 : 33.4;
 
     useEffect(() => {
         const cam = camRef.current;
         if (!cam) return;
         cam.aspect = size.width / Math.max(1, size.height);
-        cam.lookAt(0, 0.118, -0.002);
+        cam.lookAt(0, 0.132, -0.002);
         cam.updateProjectionMatrix();
     }, [fov, posY, posZ, size.height, size.width]);
 
@@ -228,7 +228,7 @@ export function WorkstationCanvas3D() {
 
     return (
         <div className={styles.stage} data-testid="workstation-3d-stage">
-            <div className={styles.canvasShell}>
+            <div className={styles.canvasShell} onContextMenu={(e) => e.preventDefault()}>
                 {webglReady === true ? (
                     <CanvasErrorBoundary fallback={fallbackPanel}>
                         <Canvas

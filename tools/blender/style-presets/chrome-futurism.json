@@ -1,0 +1,22 @@
+{
+  "id": "chrome-futurism",
+  "label": "Chrome futurism",
+  "intent": "Polished chrome on graphite with long gradient reflections. Use for concept hardware, automotive forms and speculative product reveals. Not for Home, Garden or OLED chrome.",
+  "repoSafe": false,
+  "palette": { "background": "#14191c", "key": "#ffffff", "fill": "#cfe0ea", "rim": "#ffffff", "accent": "#9fd3e8" },
+  "world": { "hex": "#14191c", "strength": 0.85 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#ffffff", "watts": 96, "sizeScale": 0.9, "azimuth": -55, "elevation": 40, "distance": 2.0 },
+    { "role": "fill", "hex": "#cfe0ea", "watts": 36, "sizeScale": 1.4, "azimuth": 55, "elevation": 22, "distance": 2.3 },
+    { "role": "rim", "hex": "#ffffff", "watts": 68, "sizeScale": 0.5, "azimuth": 180, "elevation": 30, "distance": 2.1 }
+  ],
+  "camera": { "type": "PERSP", "lens": 35, "azimuth": 30, "elevation": 8, "distanceScale": 3.2, "fstop": 5.6 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.0, "res": [1600, 1000] },
+  "materials": [
+    { "name": "hard chrome", "hex": "#dfe6e8", "metallic": 1.0, "roughness": 0.04 },
+    { "name": "graphite satin", "hex": "#23292d", "metallic": 0.4, "roughness": 0.42 },
+    { "name": "black glass", "hex": "#0b0f11", "metallic": 0.0, "roughness": 0.06 }
+  ],
+  "avoid": ["cold blue key on Home, Garden or OLED surfaces", "flat grey background", "roughness above 0.2 on the hero metal"]
+}

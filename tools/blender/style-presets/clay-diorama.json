@@ -1,0 +1,22 @@
+{
+  "id": "clay-diorama",
+  "label": "Clay diorama",
+  "intent": "Soft high-key clay render for concepts, toys, cutaway diagrams and playful explainers. Geometry reads through form and occlusion, not specularity.",
+  "repoSafe": true,
+  "palette": { "background": "#e9e1d3", "key": "#fff6e8", "fill": "#efe6d6", "rim": "#ffffff", "accent": "#c98d6b" },
+  "world": { "hex": "#efe9de", "strength": 1.0 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#fff6e8", "watts": 118, "sizeScale": 2.0, "azimuth": -40, "elevation": 50, "distance": 2.4 },
+    { "role": "fill", "hex": "#efe6d6", "watts": 58, "sizeScale": 2.2, "azimuth": 60, "elevation": 25, "distance": 2.6 },
+    { "role": "rim", "hex": "#ffffff", "watts": 22, "sizeScale": 1.4, "azimuth": 172, "elevation": 45, "distance": 2.8 }
+  ],
+  "camera": { "type": "PERSP", "lens": 60, "azimuth": 40, "elevation": 22, "distanceScale": 3.0, "fstop": 8.0 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "exposure": 0.1, "res": [1600, 1000] },
+  "materials": [
+    { "name": "clay terracotta", "hex": "#c98d6b", "metallic": 0.0, "roughness": 0.78 },
+    { "name": "clay sage", "hex": "#9aa88a", "metallic": 0.0, "roughness": 0.8 },
+    { "name": "clay cream", "hex": "#e3d6bd", "metallic": 0.0, "roughness": 0.75 }
+  ],
+  "avoid": ["metal or glass materials", "high contrast grade", "sharp un-beveled edges"]
+}

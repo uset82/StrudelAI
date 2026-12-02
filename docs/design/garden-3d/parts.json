@@ -1,0 +1,30 @@
+{
+  "$comment": "Numbers before geometry (blender-3d-workflow §2). Garden 3D botanical synthesizer. Scene units are the radial control's 200-unit frame (centre 0,0, y up; DOM hit layer = homeGardenContracts.ts). Physical scale: 1 unit = 1.5 mm, so the rim is about 0.305 m wide. Measured parts are generated in code from these numbers (src/lib/synplant/botanical/sectorGeometry.ts) so they stay locked to the DOM hit layer under the oblique camera. The organic parts are seeded procedural generators (Workflow 3). The oblique camera shear is screen_y = y + 0.27 * z.",
+  "units": { "scene": "garden-unit", "metresPerUnit": 0.0015, "frame": 200, "camera": "orthographic + oblique shear 0.27 (projectGardenPoint)" },
+  "reference": { "image": "assets/references/garden-target.webp", "size": [1672, 941], "ringCentrePx": [612, 465], "ringOuterRadiusPx": 212, "pxPerUnitAt1672": 2.09 },
+  "parts": [
+    { "name": "Instrument_Backplate", "shape": "disc", "radius": 104, "z": [-7, -6], "parent": null, "material": { "hex": "#141c16", "metalness": 0.4, "roughness": 0.5 } },
+    { "name": "Brass_Rim", "shape": "lathe bezel", "radius": [96.4, 101.6], "z": [-3.5, 2.4], "parent": "Instrument_Backplate", "gap_mm": 0, "material": { "hex": "#d89d46", "metalness": 1, "roughness": 0.28, "finish": "spun (concentric anisotropy)" } },
+    { "name": "Sector_Band", "shape": "annulus", "radius": [66, 97], "z": [-2, -1.6], "parent": "Instrument_Backplate", "material": { "hex": "#0f1611", "metalness": 0.3, "roughness": 0.6 }, "note": "dark groove visible through the 0.9° seams" },
+    { "name": "Sector_<Note>", "count": 12, "notes": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"], "shape": "extruded annular sector", "radius": [68, 96], "slotDegrees": 30, "seamDegrees": 0.9, "order": "C at 12 o'clock, clockwise", "extrude": 2.2, "bevel": 0.6, "z": [-1.6, 1.2], "pivot": [0, 0, 0], "parent": "Sector_Band", "gap_mm": 0,
+      "rig": { "param": "press", "range01": [0, 1], "travel_z": [0, -1.0] },
+      "material": { "idle": { "hex": "#2c3b23", "metalness": 0.5, "roughness": 0.42, "clearcoat": 0.4 }, "hover": { "hex": "#34462a" }, "selected": { "hex": "#c99a52", "metalness": 0.85, "roughness": 0.32, "emissive": "#4a2c0c" } },
+      "label": "DOM overlay (crisp text, aria) at r = 82" },
+    { "name": "Inner_Brass_Ring", "shape": "lathe ring", "radius": [64.6, 67.4], "z": [-1.4, 1.6], "parent": "Sector_Band", "gap_mm": 0, "material": { "hex": "#d89d46", "metalness": 1, "roughness": 0.3 } },
+    { "name": "Chamber_Wall", "shape": "open cylinder", "radius": 64.6, "z": [-12, 0], "parent": "Inner_Brass_Ring", "material": { "hex": "#0b120d", "metalness": 0.2, "roughness": 0.7 } },
+    { "name": "Chamber_Floor", "shape": "disc", "radius": 64.6, "z": -12, "material": { "unlit radial gradient": ["#2c4a16", "#13230c", "#060a06"] }, "note": "reference chamber glow #4a670e / #1b2f02" },
+    { "name": "Chamber_Glass", "shape": "disc", "radius": 64.6, "z": 1.6, "material": { "fresnel": "rim alpha 0.30, streak top-left", "depthWrite": false }, "raycast": false },
+    { "name": "Seed_Pod", "shape": "ridged sphere", "radius": 7.2, "centre": [0, 0, 5], "parent": "Chamber_Floor", "material": { "hex": "#ad7d33", "highlight": "#e7c482", "metalness": 0.35, "roughness": 0.36, "clearcoat": 0.6 }, "rig": { "param": "pulse", "range01": [0, 1], "scale": [1, 1.06] } },
+    { "name": "Plant_Wood", "generator": "getGardenPlantSkeleton(seed) + tapered sweep", "parent": "Seed_Pod", "rig": { "param": "growth[12]", "range01": [0, 1], "reveal": "twigProgress" }, "material": { "base": "#8a6a3a", "tip": "#5fae3c" } },
+    { "name": "Plant_Leaves", "generator": "layoutLeaves(seed, radii) instanced", "length": [3.3, 5.2], "material": { "hex": "#5fae3c", "deep": "#2f6b24", "vein": "#c9e98a" } },
+    { "name": "Plant_Roots", "generator": "seeded roots below the seed", "material": { "hex": "#8a6a3a" } },
+    { "name": "Plant_Moss", "generator": "instanced clumps on the chamber floor (y < -38)", "material": { "hex": "#3c6b2a", "dry": "#847929" } },
+    { "name": "Knob_<Control>", "count": 5, "controls": ["tuningCents", "atonality", "releaseSeconds", "effect", "volumeDb"],
+      "centresInRingRadii": { "tuningCents": [0, 1.13], "atonality": [-1.2, 0.5], "releaseSeconds": [-1.23, -0.35], "effect": [1.13, 0.52], "volumeDb": [1.18, -0.35] },
+      "skirt": { "radius": [11.6, 12.4], "height": 7, "material": { "hex": "#1a1a0c", "metalness": 0.35, "roughness": 0.5, "normal": "knurl" } },
+      "cap": { "radius": 10.6, "dome": 3.4, "material": { "hex": "#d89d46", "metalness": 1, "roughness": 0.3, "finish": "spun" } },
+      "arc": { "radius": [14.6, 15.8], "z": 0.2, "colour": "#7ee058", "track": "#2b3a30" },
+      "pivot": "knob axis (0,0,1) through its centre",
+      "rig": { "param": "value", "range01": [0, 1], "rotation_deg": [-125, 125] } }
+  ]
+}

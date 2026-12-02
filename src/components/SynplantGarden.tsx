@@ -1,6 +1,12 @@
 'use client';
 
 import './instruments.css';
+import '@/styles/optical-key.css';
+import './garden-console.css';
+import { readGardenSession, writeGardenSession, subsoilStarter } from '@/lib/studio/gardenSession';
+import { useGardenStore, type GardenActionResult, type GardenSlotView, type GardenVariationRequestOptions } from '@/store/useGardenStore';
+import { renderGenomeWaveform } from '@/lib/synplant/botanical/waveform';
+import { MiniWaveform } from './garden3d/panels/MiniWaveform';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InstrumentType, SonicSessionState } from '@/types/sonic';
@@ -14,6 +20,7 @@ import {
     breedGenomes,
     genomeToPattern,
     summarizeGenome,
+    resolveTimbreGenes,
     defaultFx,
     normalizeSeedKey,
     stepBranchRadius,
@@ -33,6 +40,8 @@ import {
 } from '@/lib/synplant/auditionEngine';
 import { GardenRadialControl } from './GardenRadialControl';
 import { GardenToneControls } from './GardenToneControls';
+import { GardenInstrumentStage } from './garden3d/GardenInstrumentStage';
+import { botanicalTraits } from '@/lib/synplant/botanical/botanicalGenome';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import { gardenWheelRestPosition } from '@/lib/synplant/gardenFilterWheel';
 import { GardenComparisonBar } from './GardenComparisonBar';
@@ -50,7 +59,7 @@ import type {
     GardenTarget,
     GardenVariationRequest,
 } from '@/lib/studio/gardenComparison';
-import { editGardenOriginalControls } from '@/lib/studio/gardenSoundEdit';
+import { editGardenOriginalControls, editGardenSound } from '@/lib/studio/gardenSoundEdit';
 import {
     ComparisonPhrase,
     GrowSlotId,
@@ -144,6 +153,8 @@ interface SynplantGardenProps {
     state: SonicSessionState | null;
     onApplyPattern: (trackId: InstrumentType, pattern: string, play?: boolean) => void;
     patches: React.ReactNode;
+    projectId?: string;
+    onArrangePattern?: (trackId: InstrumentType, pattern: string) => GardenActionResult;
 }
 
 type GardenPage = 'patches' | 'grow' | 'dna' | 'genopatch' | 'perform';
@@ -289,37 +300,35 @@ function miniPattern(g: TrackGenome) {
     return g.notes.length > 56 ? `${g.notes.slice(0, 56)}...` : g.notes;
 }
 
-export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGardenProps) {
+export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projectId, patches }: SynplantGardenProps) {
     const comparisonPort = useGardenComparison();
-
-    const initialGarden = useMemo(() => {
-        const seedName = 'subsoil';
-        const seeded = seededGenome('bass', seedName, 'wild');
-        const initialGrowth = NOTE_RING.map(() => 0.25);
-        return {
-            seedName,
-            seeded,
-            forest: makeForest(seeded, 'wild'),
-            bulbBranches: makeBulbBranches(seeded, initialGrowth),
-            bulbGrowth: initialGrowth,
-        };
-    }, []);
+    const [saved] = useState(() => readGardenSession(projectId));
+    const [initial] = useState(() => saved?.snapshot ?? subsoilStarter());
+    const initialSeed = initial.slotSeeds.Original;
+    const initialRadii = initial.slotRadii[initial.selectedSlot];
+    const [slotNames, setSlotNames] = useState<string[] | null>(saved?.names ?? null);
+    const pendingOptions = useRef<GardenVariationRequestOptions | undefined>(undefined);
+    const [fine, setFine] = useState(false);
 
     const [page, setPage] = useState<GardenPage>('grow');
-    const [activeTrack, setActiveTrack] = useState<InstrumentType>('bass');
-    const [targetDrumSample, setTargetDrumSample] = useState<string>('sd');
-    const [seedInput, setSeedInput] = useState(initialGarden.seedName);
-    const [depth, setDepth] = useState<MutationDepth>('wild');
-    const [parent, setParent] = useState<TrackGenome>(initialGarden.seeded);
-    const [forest, setForest] = useState<TrackGenome[]>(initialGarden.forest);
-    const [selectedForestId, setSelectedForestId] = useState<string | null>(() => initialGarden.forest[0] ? gardenGenomeFavoriteKey(initialGarden.forest[0]) : null);
-    const [bulbBranches, setBulbBranches] = useState<TrackGenome[]>(initialGarden.bulbBranches);
-    const [bulbGrowth, setBulbGrowth] = useState<number[]>(initialGarden.bulbGrowth);
-    const [selectedBranch, setSelectedBranch] = useState(0);
-    const [selectedSlot, setSelectedSlot] = useState<GardenSlot>('Original');
-    const [modWheelOverride, setModWheelOverride] = useState<number | null>(null);
-    const [comparisonView, setComparisonView] = useState<GardenComparisonView>('empty');
-    const [candidatesState, setCandidatesState] = useState<GardenCandidates | null>(null);
+    const [activeTrack, setActiveTrack] = useState<InstrumentType>(initial.target.trackId);
+    const [targetDrumSample, setTargetDrumSample] = useState<string>(initial.target.drumVoice ?? 'sd');
+    const [seedInput, setSeedInput] = useState(initial.seed);
+    const [depth, setDepth] = useState<MutationDepth>(initial.depth);
+    const [parent, setParent] = useState<TrackGenome>(initialSeed);
+    const [forest, setForest] = useState<TrackGenome[]>(() => saved?.forest ?? makeForest(initialSeed, initial.depth));
+    const [selectedForestId, setSelectedForestId] = useState<string | null>(() => saved?.forestKey ?? (forest[0] ? gardenGenomeFavoriteKey(forest[0]) : null));
+    const [bulbBranches, setBulbBranches] = useState<TrackGenome[]>(() => makeBulbBranches(initial.slotSeeds[initial.selectedSlot], initialRadii));
+    const [bulbGrowth, setBulbGrowth] = useState<number[]>(initialRadii);
+    const [selectedBranch, setSelectedBranch] = useState(initial.selectedBranch);
+    const [selectedSlot, setSelectedSlot] = useState<GardenSlot>(initial.selectedSlot);
+    /** False while the Studio pane is hidden. The 3D canvas unmounts so it costs no GPU off-screen. */
+    const [paneVisible, setPaneVisible] = useState(false);
+    /** 'r3f' once the 3D instrument has rendered; the 2D renderer stays as the fallback. */
+    const [instrumentVisual, setInstrumentVisual] = useState<'svg' | 'r3f'>('svg');
+    const [modWheelOverride, setModWheelOverride] = useState<number | null>(saved?.wheel ?? null);
+    const [comparisonView, setComparisonView] = useState<GardenComparisonView>(initial.candidates ? 'ready' : 'empty');
+    const [candidatesState, setCandidatesState] = useState<GardenCandidates | null>(initial.candidates);
     const [growPrompt, setGrowPrompt] = useState('Give this bass more bite');
     const [capturedPhrase, setCapturedPhrase] = useState<ComparisonPhrase | null>(null);
     const [isCapturingPhrase, setIsCapturingPhrase] = useState(false);
@@ -371,42 +380,10 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const shiftHeldRef = useRef(false);
     const fineToggleRef = useRef(false);
     const seedCounterRef = useRef(1);
-    const growReqSeqRef = useRef(1);
+    const growReqSeqRef = useRef(Date.now());
 
     // Synchronous instrument snapshot for Codex's `GardenInstrumentPort.inspect()` and `grow()`.
-    const liveSnapshotRef = useRef<{
-        seed: string;
-        depth: MutationDepth;
-        plantRevision: number;
-        target: GardenTarget;
-        selectedBranch: number;
-        selectedSlot: GardenSlot;
-        candidates: GardenCandidates | null;
-        slotSeeds: Record<GardenSlot, TrackGenome>;
-        slotRadii: Record<GardenSlot, number[]>;
-        grownTrackPattern: string | null;
-    }>({
-        seed: initialGarden.seedName,
-        depth: 'wild',
-        plantRevision: 1,
-        target: { trackId: 'bass' },
-        selectedBranch: 0,
-        selectedSlot: 'Original',
-        candidates: null,
-        slotSeeds: {
-            Original: initialGarden.seeded,
-            A: initialGarden.seeded,
-            B: initialGarden.seeded,
-            C: initialGarden.seeded,
-        },
-        slotRadii: {
-            Original: initialGarden.bulbGrowth.slice(),
-            A: initialGarden.bulbGrowth.slice(),
-            B: initialGarden.bulbGrowth.slice(),
-            C: initialGarden.bulbGrowth.slice(),
-        },
-        grownTrackPattern: null,
-    });
+    const liveSnapshotRef = useRef(initial);
 
     // Keep latest refs so pointer/gesture callbacks never read stale closures.
     const parentRef = useRef(parent);
@@ -493,19 +470,27 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         };
     }, [stopAuditionNow]);
 
-    // Silence audition immediately if the enclosing Studio workspace pane becomes hidden.
+    // Silence audition immediately if the enclosing Studio workspace pane becomes hidden. The same
+    // observer tells the 3D instrument stage when to mount: the canvas only lives while Garden shows.
     useEffect(() => {
         const root = rootRef.current;
         if (!root || typeof MutationObserver === 'undefined') return;
         const pane = root.closest('.wb-pane');
         if (!pane) return;
+        const check = () => {
+            const hidden = pane.hasAttribute('hidden') || root.getClientRects().length === 0;
+            setPaneVisible(!hidden);
+            return hidden;
+        };
         const observer = new MutationObserver(() => {
-            if (pane.hasAttribute('hidden') || root.getClientRects().length === 0) {
-                stopAuditionNow(true);
-            }
+            if (check()) stopAuditionNow(true);
         });
         observer.observe(pane, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] });
-        return () => observer.disconnect();
+        const initial = requestAnimationFrame(check);
+        return () => {
+            cancelAnimationFrame(initial);
+            observer.disconnect();
+        };
     }, [stopAuditionNow]);
 
     // Dispose preview AudioContext and any in-flight phrase capture cleanly on unmount.
@@ -515,6 +500,38 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         engineRef.current?.dispose();
         engineRef.current = null;
         genopatchBufferRef.current = null;
+    }, []);
+
+    const growFamily = useCallback((request: GardenVariationRequest, options?: GardenVariationRequestOptions): GardenCandidates => {
+        const snap = liveSnapshotRef.current;
+        const family = growCandidateFamily(snap.slotSeeds.Original, {
+            prompt: request.intent, trackId: request.target.trackId, drumVoice: classifyDrumSampleToken(request.target.drumVoice),
+            requestId: request.requestId, plantRevision: request.plantRevision, biasOverrides: options?.biasOverrides,
+        }, snap.slotRadii.Original);
+        for (const slot of ['A', 'B', 'C'] as const) {
+            if (options?.controls) family.slots[slot].seedGenome = { ...family.slots[slot].seedGenome,
+                controls: { ...family.slots[slot].seedGenome.controls, ...options.controls } };
+        }
+        const candidates = {
+            A: toStudioGardenCandidate(family.slots.A, snap.selectedBranch),
+            B: toStudioGardenCandidate(family.slots.B, snap.selectedBranch),
+            C: toStudioGardenCandidate(family.slots.C, snap.selectedBranch),
+        };
+        const slotSeeds = { Original: snap.slotSeeds.Original, A: family.slots.A.seedGenome,
+            B: family.slots.B.seedGenome, C: family.slots.C.seedGenome };
+        const slotRadii = { Original: snap.slotRadii.Original, A: family.slots.A.radii.slice(),
+            B: family.slots.B.radii.slice(), C: family.slots.C.radii.slice() };
+        liveSnapshotRef.current = { ...snap, candidates, slotSeeds, slotRadii,
+            grownTrackPattern: stateRef.current?.tracks?.[request.target.trackId]?.pattern ?? '' };
+        setBulbGrowth(slotRadii[snap.selectedSlot]);
+        setBulbBranches(makeBulbBranches(slotSeeds[snap.selectedSlot], slotRadii[snap.selectedSlot]));
+        setCandidatesState(candidates);
+        setSlotNames(options?.names ?? null);
+        setComparisonView('ready');
+        setReviewFallbackDraft(null);
+        setGrowPrompt(request.intent);
+        setActionStatus('Three variations grown for “' + request.intent + '”');
+        return candidates;
     }, []);
 
     // Register synchronous `GardenInstrumentPort` with Codex's `GardenComparisonContext` when present.
@@ -535,52 +552,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                     candidates: snap.candidates,
                 };
             },
-            grow: (request: GardenVariationRequest): GardenCandidates => {
-                const snap = liveSnapshotRef.current;
-                const origSeed = snap.slotSeeds.Original;
-                const family = growCandidateFamily(
-                    origSeed,
-                    {
-                        prompt: request.intent,
-                        trackId: request.target.trackId,
-                        drumVoice: classifyDrumSampleToken(request.target.drumVoice),
-                        requestId: request.requestId,
-                        plantRevision: request.plantRevision,
-                    },
-                    snap.slotRadii.Original,
-                );
-                const nextCandidates: GardenCandidates = {
-                    A: toStudioGardenCandidate(family.slots.A, snap.selectedBranch),
-                    B: toStudioGardenCandidate(family.slots.B, snap.selectedBranch),
-                    C: toStudioGardenCandidate(family.slots.C, snap.selectedBranch),
-                };
-                const trackPat = stateRef.current?.tracks?.[request.target.trackId]?.pattern ?? '';
-                liveSnapshotRef.current = {
-                    ...snap,
-                    candidates: nextCandidates,
-                    slotSeeds: {
-                        Original: origSeed,
-                        A: family.slots.A.seedGenome,
-                        B: family.slots.B.seedGenome,
-                        C: family.slots.C.seedGenome,
-                    },
-                    slotRadii: {
-                        Original: snap.slotRadii.Original.slice(),
-                        A: family.slots.A.radii.slice(),
-                        B: family.slots.B.radii.slice(),
-                        C: family.slots.C.radii.slice(),
-                    },
-                    grownTrackPattern: trackPat,
-                };
-                setCandidatesState(nextCandidates);
-                setComparisonView('ready');
-                setReviewFallbackDraft(null);
-                setGrowPrompt(request.intent);
-                setActionStatus(`Three variations grown for "${request.intent}"`);
-                return nextCandidates;
-            },
+            grow: request => growFamily(request, pendingOptions.current),
         });
-    }, [comparisonPort]);
+    }, [comparisonPort, growFamily]);
 
     // Detect external track edits after variations were grown so the comparison bar shows honest stale state.
     useEffect(() => {
@@ -1112,69 +1086,29 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         showStatus(`Drum target set to "${sampleToken}"`);
     }, [showStatus, stopAuditionNow]);
 
-    const handleGrowThreeVariations = useCallback((rawIntent?: string) => {
+    const handleGrowThreeVariations = useCallback((rawIntent?: string, options?: GardenVariationRequestOptions): GardenActionResult => {
         const intent = (rawIntent ?? growPrompt).trim() || `Give this ${activeTrack} more bite`;
-        setReviewFallbackDraft(null);
-        if (comparisonPort) {
-            const inspected = comparisonPort.inspect();
-            if (inspected) {
-                const receipt = comparisonPort.requestVariations({
-                    version: 1,
-                    roomId: inspected.roomId,
-                    requestId: `grow_${inspected.plantRevision}_${growReqSeqRef.current++}`,
-                    projectRevision: inspected.projectRevision,
-                    plantRevision: inspected.plantRevision,
-                    target: inspected.target,
-                    intent,
-                });
-                const view = comparisonViewFromReceipt(receipt);
-                setComparisonView(view);
-                if (receipt.status === 'rejected') {
-                    showStatus(`Could not grow variations (${receipt.reason}).`);
-                }
-                return;
-            }
-        }
-        // Standalone local fallback when no GardenComparisonContext provider wraps SynplantGarden
         const snap = liveSnapshotRef.current;
-        const origSeed = snap.slotSeeds.Original;
-        const family = growCandidateFamily(
-            origSeed,
-            {
-                prompt: intent,
-                trackId: activeTrack,
-                drumVoice: activeTrack === 'drums' ? classifyDrumSampleToken(targetDrumSample) : undefined,
-                requestId: `local_${growReqSeqRef.current++}`,
-                plantRevision: snap.plantRevision,
-            },
-            snap.slotRadii.Original,
-        );
-        const nextCandidates: GardenCandidates = {
-            A: toStudioGardenCandidate(family.slots.A, snap.selectedBranch),
-            B: toStudioGardenCandidate(family.slots.B, snap.selectedBranch),
-            C: toStudioGardenCandidate(family.slots.C, snap.selectedBranch),
+        const inspected = comparisonPort?.inspect();
+        const request: GardenVariationRequest = {
+            version: 1, roomId: inspected?.roomId ?? 'local', requestId: `grow_${snap.plantRevision}_${growReqSeqRef.current++}`,
+            projectRevision: inspected?.projectRevision ?? 0, plantRevision: snap.plantRevision, target: snap.target, intent,
         };
-        liveSnapshotRef.current = {
-            ...snap,
-            candidates: nextCandidates,
-            slotSeeds: {
-                Original: origSeed,
-                A: family.slots.A.seedGenome,
-                B: family.slots.B.seedGenome,
-                C: family.slots.C.seedGenome,
-            },
-            slotRadii: {
-                Original: snap.slotRadii.Original.slice(),
-                A: family.slots.A.radii.slice(),
-                B: family.slots.B.radii.slice(),
-                C: family.slots.C.radii.slice(),
-            },
-            grownTrackPattern: stateRef.current?.tracks?.[activeTrack]?.pattern ?? '',
-        };
-        setCandidatesState(nextCandidates);
-        setComparisonView('ready');
-        showStatus(`Three variations grown for "${intent}"`);
-    }, [activeTrack, comparisonPort, growPrompt, showStatus, targetDrumSample]);
+        if (!comparisonPort) {
+            growFamily(request, options);
+            return { ok: true, message: 'Three variations ready.' };
+        }
+        if (!inspected) return { ok: false, message: 'Open Grow to request variations.' };
+        pendingOptions.current = options;
+        try {
+            const receipt = comparisonPort.requestVariations(request);
+            setComparisonView(comparisonViewFromReceipt(receipt));
+            if (receipt.status === 'ready') return { ok: true, message: 'Three variations ready.' };
+            const message = `Could not grow variations (${receipt.reason}).`;
+            showStatus(message);
+            return { ok: false, message };
+        } finally { pendingOptions.current = undefined; }
+    }, [activeTrack, comparisonPort, growFamily, growPrompt, showStatus]);
 
     const resolvedPhraseSource = useMemo(() => {
         const currentTarget: GardenTarget = activeTrack === 'drums'
@@ -1314,12 +1248,13 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
         }
     }, [activeTrack, comparisonPort, isCapturingPhrase, showStatus, targetDrumSample]);
 
-    const handleApplySelectedSound = useCallback(() => {
+    const handleApplySelectedSound = useCallback((): GardenActionResult => {
+        const report = (ok: boolean, message: string) => { showStatus(message); return { ok, message }; };
         const snap = liveSnapshotRef.current;
         const slot = snap.selectedSlot;
         if (slot === 'Original') {
             const seed = snap.slotSeeds.Original;
-            if (!seed.controls || !Object.keys(seed.controls).length) return;
+            if (!seed.controls || !Object.keys(seed.controls).length) return report(false, 'Choose a sound control to apply.');
             const controls = seed.controls;
             const branch = snap.selectedBranch;
             const controlPoint = { seed: seed.seedKey ?? seed.id, branch, growth: snap.slotRadii.Original[branch] };
@@ -1334,30 +1269,27 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                     controls,
                     controlPoint,
                 });
-                showStatus(result?.status === 'applied'
+                return report(result?.status === 'applied', result?.status === 'applied'
                     ? `Applied Original controls to ${TRACK_LABELS[activeTrack]}`
                     : result?.reason ?? 'Open Grow to apply these controls.');
-                return;
             }
             const result = editGardenOriginalControls(stateRef.current?.tracks?.[activeTrack]?.pattern ?? '',
                 snap.target, controls, controlPoint);
             if (result.status === 'edited') {
                 onApplyPattern(activeTrack, result.source);
-                showStatus(`Applied Original controls to ${TRACK_LABELS[activeTrack]}`);
+                return report(true, `Applied Original controls to ${TRACK_LABELS[activeTrack]}`);
             } else {
-                showStatus(result.reason);
+                return report(false, result.reason);
             }
-            return;
         }
-        if (!snap.candidates?.[slot]) return;
+        if (!snap.candidates?.[slot]) return report(false, 'Grow this variation first.');
         const chosen = snap.candidates[slot];
         stopAuditionNow(false);
 
         if (comparisonPort) {
             const inspected = comparisonPort.inspect();
             if (!inspected) {
-                showStatus('Open Grow to apply the selected sound.');
-                return;
+                return report(false, 'Open Grow to apply the selected sound.');
             }
             const res = comparisonPort.apply({
                 roomId: inspected.roomId,
@@ -1371,15 +1303,15 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                 setReviewFallbackDraft(null);
                 const updatedTrackPat = stateRef.current?.tracks?.[activeTrack]?.pattern ?? snap.grownTrackPattern;
                 liveSnapshotRef.current = { ...liveSnapshotRef.current, grownTrackPattern: updatedTrackPat };
-                showStatus(`Applied ${slot} sound to ${TRACK_LABELS[activeTrack]} (notes preserved)`);
+                return report(true, `Applied ${slot} sound to ${TRACK_LABELS[activeTrack]} (notes preserved)`);
             } else if (res.status === 'stale' || res.status === 'unavailable') {
                 setComparisonView('stale');
-                showStatus(res.reason);
+                return report(false, res.reason);
             } else if (res.status === 'review') {
                 setReviewFallbackDraft(res.draft?.referenceSource ?? null);
-                showStatus(res.reason);
+                return report(false, res.reason);
             }
-            return;
+            return report(false, 'The sound could not be applied.');
         }
 
         // Standalone timbre-only fallback when no GardenComparisonContext wraps SynplantGarden
@@ -1407,13 +1339,13 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
             setReviewFallbackDraft(null);
             onApplyPattern(activeTrack, edited.nextPattern);
             liveSnapshotRef.current = { ...liveSnapshotRef.current, grownTrackPattern: edited.nextPattern };
-            showStatus(edited.message);
+            return report(true, edited.message);
         } else if (edited.status === 'stale') {
             setComparisonView('stale');
-            showStatus(edited.message);
+            return report(false, edited.message);
         } else {
             setReviewFallbackDraft(edited.reviewDraft);
-            showStatus(edited.message);
+            return report(false, edited.message);
         }
     }, [activeTrack, comparisonPort, growPrompt, onApplyPattern, showStatus, stopAuditionNow, targetDrumSample]);
 
@@ -1549,6 +1481,12 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
     const activeSlotSeed = liveSnapshotRef.current.slotSeeds[selectedSlot] ?? parent;
     const parentSummary = useMemo(() => summarizeGenome(activeSlotSeed), [activeSlotSeed]);
+    // One seed key for the DOM hit layer and the 3D plant, so both always show the same skeleton.
+    const gardenPlantSeed = selectedSlot === 'Original'
+        ? `${activeTrack}:${activeSlotSeed.seedKey ?? activeSlotSeed.id}`
+        : candidatesState?.[selectedSlot]?.id ?? activeSlotSeed.id;
+    // Botanical DNA: the active slot's genome and tone controls shape the leaves, roots, moss and tendrils.
+    const plantTraits = useMemo(() => botanicalTraits(activeSlotSeed, activeSlotSeed.controls ?? {}), [activeSlotSeed]);
     const selectedGenome = bulbBranches[selectedBranch] ?? activeSlotSeed;
     const selectedSummary = useMemo(() => summarizeGenome(selectedGenome), [selectedGenome]);
     const phraseCutoff = resolvedPhraseSource.phrase?.events.find(event =>
@@ -1577,6 +1515,82 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
     const meters = useMemo(() => featureMeters(genopatchFeatures), [genopatchFeatures]);
     const libraryGenomes = library === 'variants' ? forest : favorites;
     const librarySelection = libraryGenomes.find(genome => gardenGenomeFavoriteKey(genome) === selectedForestId) ?? libraryGenomes[0];
+    const isAuditioning = (label: string) => auditionStatus.listening && auditionStatus.sourceLabel === label;
+    const auditionKey = (label: string) => `optical-key optical-key--tab${isAuditioning(label) ? ' optical-key--alive' : ''}`;
+    const branchAuditionLabel = `${NOTE_RING[selectedBranch]} branch`;
+    const patchAuditionLabel = librarySelection ? `${librarySelection.synth} patch` : '';
+    const sampleAuditionLabel = genopatchFileName ? `Original: ${genopatchFileName}` : 'Original sample';
+
+    const snapshot = liveSnapshotRef.current;
+    useEffect(() => {
+        writeGardenSession(projectId, { snapshot, names: slotNames, wheel: modWheelOverride, forest, forestKey: selectedForestId });
+    }, [projectId, snapshot, slotNames, modWheelOverride, forest, selectedForestId]);
+
+    const slotViews = useMemo(() => {
+        function viewFor(slot: GardenSlot): GardenSlotView {
+            const seed = snapshot.slotSeeds[slot];
+            const radii = snapshot.slotRadii[slot];
+            const genome = evolveBranchGenome(seed, snapshot.selectedBranch, radii[snapshot.selectedBranch]);
+            const summary = summarizeGenome(genome);
+            const candidate = slot !== 'Original' ? snapshot.candidates?.[slot] : undefined;
+            const available = slot === 'Original' || Boolean(candidate);
+            return { slot, available, candidateId: candidate?.id ?? null, radii,
+                plantSeed: candidate?.id ?? `${seed.trackId}:${seed.seedKey ?? seed.id}`,
+                label: slot === 'Original' ? 'Original' : slotNames?.['ABC'.indexOf(slot)] ?? `${summary.vibe} ${summary.synth}`,
+                caption: slot === 'Original' ? 'Your current sound' : available ? `${summary.synth} · ${summary.cutoffHz} Hz` : 'Not grown yet',
+                timbre: available ? { ...summary, ...resolveTimbreGenes(genome) } : null,
+                waveform: available ? renderGenomeWaveform(genome, { branch: snapshot.selectedBranch }) : undefined };
+        }
+        return { Original: viewFor('Original'), A: viewFor('A'), B: viewFor('B'), C: viewFor('C') };
+    }, [snapshot, slotNames]);
+    useEffect(() => {
+        useGardenStore.getState().publishView({ page, track: activeTrack, seedKey: snapshot.seed, depth,
+            selectedBranch, selectedSlot, soundingSlot: activeSoundingSlot || null, comparison: comparisonView,
+            slots: slotViews, controls: activeSlotSeed.controls ?? {}, modWheel, fine,
+            listening: auditionStatus.listening, phrasePlaying: auditionStatus.phrasePlaying,
+            audioState: auditionStatus.audioState, bpm: state?.bpm ?? null, musicalKey: state?.scale ?? null });
+    }, [page, activeTrack, snapshot, depth, selectedBranch, selectedSlot, activeSoundingSlot, comparisonView,
+        slotViews, activeSlotSeed, modWheel, fine, auditionStatus, state?.bpm, state?.scale]);
+
+    const plantCurrent = useCallback(() => {
+        const snap = liveSnapshotRef.current;
+        const slot = snap.selectedSlot;
+        plantSeedGenome(snap.slotSeeds[slot], snap.target.trackId, snap.slotRadii[slot][snap.selectedBranch]);
+    }, [plantSeedGenome]);
+
+    useEffect(() => {
+        useGardenStore.getState().registerActions({
+            playNote: playRingNote, selectSlot: handleSelectVariationSlot,
+            auditionSlot(slot) {
+                if (slot !== 'Original' && !liveSnapshotRef.current.candidates?.[slot]) return;
+                handleSelectVariationSlot(slot);
+                if (resolvedPhraseSource.phrase) handlePlayComparisonPhrase(); else handlePlayReferenceSound();
+            },
+            requestVariations: async (prompt, options) => handleGrowThreeVariations(prompt, options),
+            applySound: async () => handleApplySelectedSound(),
+            applyToArrange: async () => {
+                const snap = liveSnapshotRef.current;
+                const slot = snap.selectedSlot;
+                const seed = snap.slotSeeds[slot];
+                const current = stateRef.current?.tracks[snap.target.trackId]?.pattern ?? '';
+                const branch = snap.selectedBranch;
+                const point = { seed: seed.seedKey ?? seed.id, branch, growth: snap.slotRadii[slot][branch] };
+                if (!onArrangePattern) return { ok: false, message: 'Open the Studio arrangement first.' };
+                if (slot !== 'Original' && (!snap.candidates || comparisonView !== 'ready' || current !== snap.grownTrackPattern))
+                    return { ok: false, message: 'This track has changed. Grow new variations first.' };
+                const source = current.trim() || genomeToPattern(seed);
+                // A new, empty lane starts with this actual patch. An existing lane retains its phrase.
+                const edit = slot !== 'Original' && snap.candidates
+                    ? editGardenSound(source, snap.target, snap.candidates[slot].timbre)
+                    : editGardenOriginalControls(source, snap.target, seed.controls ?? {}, point);
+                return edit.status === 'edited' ? onArrangePattern(snap.target.trackId, edit.source) : { ok: false, message: edit.reason };
+            },
+            plantSelected: plantCurrent, setControl: changePatchControl,
+        });
+        return () => useGardenStore.getState().registerActions(null);
+    }, [playRingNote, handleSelectVariationSlot, resolvedPhraseSource.phrase, handlePlayComparisonPhrase,
+        handlePlayReferenceSound, handleGrowThreeVariations, handleApplySelectedSound, comparisonView,
+        onArrangePattern, plantCurrent, changePatchControl]);
 
     const toggleFx = useCallback((tag: GenomeFx) => {
         const next = activeFx.includes(tag)
@@ -1587,120 +1601,6 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
     return (
         <div ref={rootRef} className="instrument garden-instrument h-full min-h-0 w-full overflow-hidden" data-garden-page={page} data-garden-listening={auditionStatus.listening ? 'true' : 'false'}>
-            <style jsx global>{`
-                .garden-mobile-track { display: none; }
-                .garden-grow > .garden-seed { align-self: start; }
-                .garden-grow .garden-map-well {
-                    display: grid;
-                    grid-template-columns: minmax(0, 1fr);
-                    flex: none;
-                    height: auto;
-                    min-height: 0;
-                    padding: 6px 8px;
-                    container: grow-well / inline-size;
-                }
-                .garden-bulb-frame {
-                    width: min(100%, 740px);
-                    justify-self: center;
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    padding: 73px 0 0;
-                    --grow-bulb-diameter: min(calc(100% - 152px), clamp(316px, calc(100dvh - 557px), 480px));
-                }
-                .garden-bulb-frame > #garden-radial-control {
-                    width: var(--grow-bulb-diameter);
-                    max-width: none;
-                    height: auto;
-                    aspect-ratio: 1;
-                }
-                .garden-bulb-frame > #garden-comparison-bar { align-self: stretch; margin-top: 6px; }
-                .garden-library-open, .garden-library-close, .garden-library-scrim { display: none !important; }
-                @container grow-well (max-width: 532px) {
-                    .garden-map-well .garden-bulb-frame { padding: 0; }
-                    .garden-map-well .garden-bulb-frame > #garden-radial-control { width: min(100%, 360px); }
-                }
-                @media (min-width: 768px) and (max-height: 760px) {
-                    .garden-grow .garden-map-well { place-items: start center; }
-                    .garden-grow .garden-bulb-frame {
-                        padding-top: 8px;
-                        --grow-bulb-diameter: min(calc(100% - 152px), clamp(300px, calc(100dvh - 420px), 440px));
-                    }
-                }
-                @media (min-width: 768px) and (max-width: 1340px) {
-                    .garden-grow .garden-library-open, .garden-grow .garden-library-close {
-                        display: inline-flex !important; align-items: center; justify-content: center;
-                        min-width: 44px; min-height: 44px;
-                    }
-                    .garden-grow .garden-library[data-open="false"] { display: none; }
-                    .garden-grow .garden-library[data-open="true"] {
-                        position: fixed; z-index: 81; top: 0; right: 0; bottom: 0;
-                        width: min(360px, calc(100% - 24px)); border-radius: 0;
-                        height: 100dvh; min-height: 0; overflow: hidden;
-                        box-shadow: -12px 0 40px #0008;
-                    }
-                    .garden-library .garden-library-list { min-height: 0; overflow-y: auto; }
-                    .garden-grow .garden-library-scrim {
-                        display: block !important; position: fixed; inset: 0; background: #0008;
-                        width: 100%; height: 100%; z-index: 80; border: 0; border-radius: 0;
-                    }
-                }
-                .garden-seed-tools {
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 8px;
-                    align-items: center;
-                    padding: 8px;
-                    border-block: 1px solid var(--instrument-edge);
-                }
-                .garden-seed-tools .garden-seed-controls { padding: 0; gap: 4px; }
-                .garden-seed-tools > form { flex: 1 1 220px; padding: 0; }
-                @media (max-width: 767px) {
-                    [data-garden-page="grow"] .garden-workflow-header { position: relative; padding: 4px 8px; }
-                    [data-garden-page="grow"] .garden-name p,
-                    [data-garden-page="grow"] .garden-track-buttons { display: none; }
-                    [data-garden-page="grow"] .garden-name > div:first-child { width: 32px; height: 32px; }
-                    [data-garden-page="grow"] .garden-mobile-track {
-                        display: block; width: 96px; min-height: 44px; padding: 0 8px; color: var(--instrument-text);
-                    }
-                    [data-garden-page="grow"] .garden-workflow-row { margin-top: 2px; gap: 2px; }
-                    [data-garden-page="grow"] .garden-workflow-row nav { width: 100%; padding: 0; gap: 0; }
-                    [data-garden-page="grow"] .garden-workflow-row nav button {
-                        flex: 1 0 auto; justify-content: center; min-height: 44px; padding-inline: 4px;
-                    }
-                    [data-garden-page="grow"] .garden-workflow-row nav svg { display: none; }
-                    [data-garden-page="grow"] .garden-workflow-row [role="status"] {
-                        flex: 1 1 0%; width: auto; padding: 2px 4px; border: 0;
-                    }
-                    [data-garden-page="grow"] .garden-workflow-row button:disabled { display: none; }
-                    [data-garden-page="grow"] .garden-workflow-row button[aria-label="Stop Garden audition"] {
-                        position: absolute; top: 4px; right: 108px; height: 44px; width: 44px;
-                        justify-content: center; padding: 0; gap: 0; font-size: 0;
-                    }
-                    [data-garden-page="grow"] main { padding: 4px; }
-                    [data-garden-page="grow"] .garden-seed > .garden-section-header { padding: 3px 8px; }
-                    [data-garden-page="grow"] .garden-seed > .garden-section-header small { display: none; }
-                    [data-garden-page="grow"] .garden-seed-heading { min-width: 0; flex: 1; }
-                    [data-garden-page="grow"] .garden-seed-heading h4 { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
-                    .garden-grow .garden-library-open, .garden-grow .garden-library-close {
-                        display: inline-flex !important; align-items: center; justify-content: center;
-                        min-width: 44px; min-height: 44px;
-                    }
-                    .garden-grow .garden-library[data-open="false"] { display: none; }
-                    .garden-grow .garden-library[data-open="true"] {
-                        position: fixed; z-index: 81; top: 0; right: 0; bottom: 0;
-                        width: min(350px, calc(100% - 24px)); border-radius: 0;
-                        height: 100dvh; min-height: 0; overflow: hidden;
-                        box-shadow: -12px 0 40px #0008;
-                    }
-                    .garden-library .garden-library-list { min-height: 0; overflow-y: auto; }
-                    .garden-grow .garden-library-scrim {
-                        display: block !important; position: fixed; inset: 0; background: #0008;
-                        width: 100%; height: 100%; z-index: 80; border: 0; border-radius: 0;
-                    }
-                }
-            `}</style>
             <div className="flex h-full min-h-0 flex-col">
                 <header className="garden-workflow-header shrink-0 border-b border-white/10 bg-[#10151c] px-4 py-3 max-sm:px-3">
                     <div className="garden-heading flex flex-wrap items-center justify-between gap-3">
@@ -1713,38 +1613,31 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                 <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
                                     {page === 'patches'
                                         ? 'Reproducible track patches'
-                                        : `${parent.seedKey ?? 'seed'} · ${parentSummary.vibe} ${parentSummary.synth} · ${parentSummary.cutoffHz} Hz`}
+                                        : `${TRACK_LABELS[activeTrack]} · ${parent.seedKey ?? 'seed'} · ${parentSummary.vibe} ${parentSummary.synth} · ${parentSummary.cutoffHz} Hz`}
                                 </p>
                             </div>
                         </div>
 
-                        {page === 'grow' && <select className="garden-mobile-track" aria-label="Garden target track"
+                        <div className="garden-heading-actions">
+                        {page !== 'patches' && <select className="garden-mobile-track" aria-label="Garden target track"
                             value={activeTrack} onChange={event => switchTrack(event.currentTarget.value as InstrumentType)}>
                             {TRACKS.map(track => <option key={track} value={track}>{TRACK_LABELS[track]}</option>)}
                         </select>}
-                        {page !== 'patches' && <div className="garden-track-buttons flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar">
-                            {TRACKS.map(t => {
-                                const active = activeTrack === t;
-                                return (
-                                    <button
-                                        key={t}
-                                        type="button"
-                                        onClick={() => switchTrack(t)}
-                                        className={`h-8 shrink-0 rounded-md px-3 text-xs font-semibold uppercase tracking-[0.08em] transition-colors ${active
-                                            ? 'bg-cyan-300 text-slate-950'
-                                            : 'text-slate-500 hover:bg-white/[0.04] hover:text-slate-200'
-                                            }`}
-                                        aria-pressed={active}
-                                    >
-                                        {TRACK_LABELS[t]}
+                                    <button type="button" className="garden-library-open optical-key optical-key--square" ref={libraryButtonRef}
+                                        aria-label="Open patch library" aria-expanded={libraryOpen} aria-controls="garden-patch-library"
+                                        onClick={() => { stopAuditionNow(true); setLibraryOpen(true); }}><PanelRight size={17}/></button>
+                                    <button type="button" onClick={() => void handleRetryAudio()}
+                                        aria-label={auditionStatus.audioState === 'idle' ? 'Enable Garden audio' : undefined}
+                                        disabled={auditionStatus.audioState !== 'idle'}
+                                        className="garden-audio-state optical-key optical-key--tab shrink-0"><i aria-hidden="true"/>
+                                        {auditionStatus.audioState === 'running' ? 'Audio ready'
+                                            : auditionStatus.audioState === 'blocked' ? 'Audio unavailable' : 'Enable audio'}
                                     </button>
-                                );
-                            })}
-                        </div>}
+                        </div>
                     </div>
 
                     <div className="garden-workflow-row mt-3 flex flex-wrap items-center gap-3">
-                        <nav className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/25 p-1 studio-scrollbar" aria-label="Garden workflow">
+                        <nav className="optical-key-group max-w-full overflow-x-auto studio-scrollbar" aria-label="Garden workflow">
                             {PAGE_TABS.map(tab => {
                                 const active = page === tab.id;
                                 return (
@@ -1752,10 +1645,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         key={tab.id}
                                         type="button"
                                         onClick={() => switchPage(tab.id)}
-                                        className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors ${active
-                                            ? 'bg-slate-100 text-slate-950'
-                                            : 'text-slate-500 hover:bg-white/[0.04] hover:text-slate-200'
-                                            }`}
+                                        className="optical-key optical-key--tab shrink-0"
                                         aria-pressed={active}
                                     >
                                         {tab.icon}
@@ -1765,7 +1655,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                             })}
                         </nav>
 
-                        <div role="status" aria-live="polite" className="min-w-0 flex-1 truncate rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-md:w-full max-md:flex-none">
+                        <div role="status" aria-live="polite" title={actionStatus} className="garden-action-status min-w-0 flex-1 truncate rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-md:w-full max-md:flex-none">
                             {page === 'patches' ? 'Local patch planning · no model or sample upload required' : actionStatus}
                         </div>
 
@@ -1773,10 +1663,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                             type="button"
                             onClick={() => stopAuditionNow(false)}
                             disabled={!auditionStatus.listening}
-                            className={`flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors ${auditionStatus.listening
-                                ? 'border-emerald-300/45 bg-emerald-300/15 text-emerald-100'
-                                : 'border-white/10 bg-white/[0.02] text-slate-500 opacity-50'
-                                }`}
+                            className={`optical-key optical-key--tab shrink-0${auditionStatus.listening ? ' optical-key--alive' : ''}`}
                             aria-label="Stop Garden audition"
                         >
                             <Square className="h-3 w-3 fill-current" />
@@ -1793,9 +1680,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                             <button
                                 type="button"
                                 onClick={() => void handleRetryAudio()}
-                                className="flex h-8 items-center gap-1.5 rounded border border-rose-200/50 bg-rose-300/20 px-3 text-xs font-semibold text-white hover:bg-rose-300/30"
+                                className="optical-key optical-key--tab"
                             >
-                                <RefreshCw className="h-3.5 w-3.5" />
+                                <RefreshCw />
                                 Retry audio
                             </button>
                         </div>
@@ -1816,31 +1703,21 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                 data-phrase-beat={auditionStatus.phraseBeat.toFixed(2)}
                                 data-phrase-fingerprint={auditionStatus.phraseFingerprint ?? ''}
                             >
-                                <header className="garden-section-header flex-wrap">
-                                    <div className="garden-seed-heading">
-                                        <small>Parent seed · {selectedSlot}</small>
-                                        <h4>{TRACK_LABELS[activeTrack]} / {activeSlotSeed.seedKey ?? 'seed'} · {parentSummary.vibe} {parentSummary.synth}</h4>
-                                    </div>
-                                    <div className="flex items-center gap-1">
-                                    <button type="button" className="garden-library-open" ref={libraryButtonRef}
-                                        aria-label="Open patch library" aria-expanded={libraryOpen} aria-controls="garden-patch-library"
-                                        onClick={() => { stopAuditionNow(true); setLibraryOpen(true); }}><PanelRight size={17}/></button>
-                                    <button type="button" onClick={() => void handleRetryAudio()}
-                                        disabled={auditionStatus.audioState !== 'idle'}
-                                        className="w-32 shrink-0 px-2 text-xs font-semibold disabled:opacity-70">
-                                        {auditionStatus.audioState === 'running' ? 'Audio ready'
-                                            : auditionStatus.audioState === 'blocked' ? 'Audio unavailable' : 'Enable Garden audio'}
-                                    </button>
-                                    </div>
-                                </header>
-
-                                <div className="garden-map-well">
-                                    <div className="garden-bulb-frame">
+                                <div className="garden-map-well" data-g3d-region="instrument">
+                                    <div className="garden-bulb-frame" style={{ position: 'relative' }}>
+                                        <GardenInstrumentStage
+                                            active={page === 'grow' && paneVisible}
+                                            seedKey={gardenPlantSeed}
+                                            radii={bulbGrowth}
+                                            selectedSector={selectedBranch}
+                                            controls={activeSlotSeed.controls ?? {}}
+                                            traits={plantTraits}
+                                            onVisualChange={setInstrumentVisual}
+                                        />
                                         <GardenRadialControl
                                             id="garden-radial-control"
-                                            plantSeed={selectedSlot === 'Original'
-                                                ? `${activeTrack}:${activeSlotSeed.seedKey ?? activeSlotSeed.id}`
-                                                : candidatesState?.[selectedSlot]?.id ?? activeSlotSeed.id}
+                                            visual={instrumentVisual}
+                                            plantSeed={gardenPlantSeed}
                                             modWheel={modWheel}
                                             wheelNeutral={wheelRest}
                                             onModWheelChange={changeModWheel}
@@ -1855,11 +1732,119 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                             listening={auditionStatus.listening}
                                             onGesture={handleRadialGesture}
                                             onSelect={selectBranch}
-                                            onFineChange={(next) => { fineToggleRef.current = next; }}
+                                            onFineChange={(next) => { fineToggleRef.current = next; setFine(next); }}
                                             onSeed={() => switchPage('dna')}
                                         />
-                                        <GardenComparisonBar
+                                        <GardenToneControls value={activeSlotSeed.controls ?? {}} onChange={changePatchControl} onAudition={handleWheelAudition} visual={instrumentVisual}/>
+                                    </div>
+                                </div>
+
+                            </section>
+
+                            {libraryOpen && <button type="button" className="garden-library-scrim"
+                                onClick={closeLibrary} aria-label="Close patch library overlay"/>}
+                            <aside className="garden-library" id="garden-patch-library" data-g3d-region="library" data-open={libraryOpen} aria-label="Mutation library">
+                                <header className="garden-section-header">
+                                    <div><small>Mutation library</small><h4>{TRACK_LABELS[activeTrack]} patches</h4></div>
+                                    <button type="button" className="optical-key optical-key--tab" onClick={() => { setLibrary('variants'); growForestAction(parent, depth); }}><Sprout size={16} />Grow Forest</button>
+                                    <button type="button" className="garden-library-close optical-key optical-key--square" ref={libraryCloseRef}
+                                        onClick={closeLibrary} aria-label="Close patch library"><X size={16}/></button>
+                                </header>
+                                <div className="garden-depth" role="group" aria-label="Mutation depth">
+                                    <div className="optical-key-group optical-key-group--fill flex-1">
+                                        {(Object.keys(DEPTH_META) as MutationDepth[]).map(d => (
+                                            <button
+                                                key={d}
+                                                type="button"
+                                                className="optical-key optical-key--tab"
+                                                aria-pressed={depth === d}
+                                                onClick={() => { setLibrary('variants'); changeDepth(d); }}
+                                                title={DEPTH_META[d].description}
+                                            >
+                                                {DEPTH_META[d].label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="garden-library-tabs pb-2" role="group" aria-label="Patch collection">
+                                    <div className="optical-key-group optical-key-group--fill flex-1">
+                                        <button type="button" className="optical-key optical-key--tab" aria-pressed={library === 'variants'} onClick={() => setLibrary('variants')}>Variants <span>{forest.length}</span></button>
+                                        <button type="button" className="optical-key optical-key--tab" aria-pressed={library === 'favorites'} onClick={() => setLibrary('favorites')}>Favorites <span>{favorites.length}</span></button>
+                                    </div>
+                                </div>
+                                <div className="garden-library-list studio-scrollbar">
+                                    {libraryGenomes.map((g, index) => {
+                                        const info = summarizeGenome(g);
+                                        return (
+                                            <div className="garden-patch-row" key={gardenGenomeFavoriteKey(g)} data-selected={librarySelection === g}>
+                                                <button type="button" className="garden-row-play" aria-label={`Audition ${info.vibe} ${info.synth}`}
+                                                    onClick={() => { selectForestVariant(g); auditionGenomePreview(g, `${g.synth} patch`); }}>
+                                                    <Play size={14} aria-hidden="true" />
+                                                </button>
+                                                <button
+                                                    className="garden-patch-select optical-key optical-key--tab"
+                                                    type="button"
+                                                    onClick={() => selectForestVariant(g)}
+                                                    aria-pressed={librarySelection === g}
+                                                >
+
+                                                    <strong>{info.vibe} {info.synth}</strong>
+                                                    <code>{miniPattern(g)}</code>
+                                                    <MiniWaveform width={62} height={19} data={renderGenomeWaveform(g)} label={`Waveform of ${info.synth}`}/>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="garden-star optical-key optical-key--square"
+                                                    aria-label={`${isFavorite(g) ? 'Remove' : 'Save'} favorite ${index + 1}`}
+                                                    aria-pressed={isFavorite(g)}
+                                                    onClick={() => toggleFavorite(g)}
+                                                >
+                                                    <Star size={15} />
+                                                </button>
+                                            </div>
+                                        );
+                                    })}
+                                    {libraryGenomes.length === 0 && <p className="garden-empty">Star a variant to save it here.</p>}
+                                </div>
+                                {librarySelection && (
+                                    <div className="garden-library-footer">
+                                        <div><small>Selected patch</small><h4>{summarizeGenome(librarySelection).vibe} {librarySelection.synth}</h4></div>
+                                        <div className="garden-actions">
+                                            <button
+                                                type="button"
+                                                className={auditionKey(patchAuditionLabel)}
+                                                onClick={() => auditionGenomePreview(librarySelection, patchAuditionLabel)}
+                                            >
+                                                Audition
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="optical-key optical-key--tab"
+                                                aria-pressed={breedPick?.id === librarySelection.id}
+                                                onClick={() => handleBreed(librarySelection)}
+                                            >
+                                                {breedPick ? 'Breed' : 'Mark'}
+                                            </button>
+                                            <button type="button" className="optical-key optical-key--tab" onClick={() => plantSeedGenome(librarySelection, librarySelection.trackId ?? activeTrack, 0)}>Plant</button>
+                                            <button
+                                                type="button"
+                                                className="garden-apply optical-key optical-key--tab optical-key--commit"
+                                                title="Replace the track pattern with this patch"
+                                                onClick={() => {
+                                                    applyGenome(activeTrack, librarySelection);
+                                                    showStatus(`Selected patch applied to ${TRACK_LABELS[activeTrack]}`);
+                                                }}
+                                            >
+                                                Apply patch
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </aside>
+                            <GardenComparisonBar
                                     id="garden-comparison-bar"
+                                    slots={slotViews}
+                                    onPlant={plantCurrent}
                                     view={comparisonView}
                                     selected={selectedSlot}
                                     onSelect={handleSelectVariationSlot}
@@ -1876,10 +1861,23 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                     canApplyOriginal={Boolean(Object.keys(activeSlotSeed.controls ?? {}).length)}
                                     applyDisabled={selectedSlot !== 'Original' && (comparisonView === 'stale' || comparisonView === 'pending')}
                                         />
-                                        <GardenToneControls value={activeSlotSeed.controls ?? {}} onChange={changePatchControl} onAudition={handleWheelAudition}/>
-                                    </div>
-                                </div>
-
+                            <details className="garden-extra"><summary>Seed and branch tools</summary>
+                        {<div className="garden-track-buttons optical-key-group max-w-full overflow-x-auto studio-scrollbar">
+                            {TRACKS.map(t => {
+                                const active = activeTrack === t;
+                                return (
+                                    <button
+                                        key={t}
+                                        type="button"
+                                        onClick={() => switchTrack(t)}
+                                        className="optical-key optical-key--tab shrink-0"
+                                        aria-pressed={active}
+                                    >
+                                        {TRACK_LABELS[t]}
+                                    </button>
+                                );
+                            })}
+                        </div>}
                                 <div className="garden-seed-tools">
                                     <div className="garden-section-header garden-seed-controls flex flex-wrap items-center gap-1.5">
                                         {activeTrack === 'drums' && (
@@ -1898,7 +1896,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                             </label>
                                         )}
                                         <form
-                                            className="flex items-center gap-1"
+                                            className="command-row command-row--bare min-w-0 grow basis-56"
                                             onSubmit={(event) => {
                                                 event.preventDefault();
                                                 plantNamedSeed(seedInput);
@@ -1910,32 +1908,33 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                 onChange={(event) => setSeedInput(event.currentTarget.value)}
                                                 aria-label="Garden seed name"
                                                 maxLength={40}
-                                                className="h-8 w-24 rounded border border-white/15 bg-black/35 px-2 font-mono text-xs text-white"
+                                                className="command-row__input command-row__input--seed"
                                                 placeholder="seed name"
                                             />
-                                            <button type="submit">Plant seed</button>
+                                            <button type="submit" className="optical-key optical-key--tab optical-key--commit">Plant seed</button>
                                         </form>
-                                        <button type="button" onClick={newSeed}><Shuffle size={14} />New Seed</button>
+                                        <button type="button" className="optical-key optical-key--tab" onClick={newSeed}><Shuffle size={14} />New Seed</button>
                                     </div>
                                     <form
-                                        className="flex flex-wrap items-center gap-1.5 px-1"
+                                        className="command-row mx-1"
                                         onSubmit={(event) => {
                                             event.preventDefault();
                                             handleGrowThreeVariations();
                                         }}
                                     >
+                                        <span className="command-row__prompt" aria-hidden="true">›</span>
                                         <input
                                             type="text"
                                             value={growPrompt}
                                             onChange={(event) => setGrowPrompt(event.currentTarget.value)}
                                             aria-label="Grow variation prompt"
                                             maxLength={200}
-                                            className="h-9 min-w-[180px] flex-1 rounded border border-[#2c373d] bg-[#263138] px-2.5 text-xs text-[#edf0ed]"
+                                            className="command-row__input"
                                             placeholder={`e.g. Give this ${activeTrack} more bite`}
                                         />
                                         <button
                                             type="submit"
-                                            className="h-9 shrink-0 rounded border border-[#727c81] bg-[#4e585e] px-3 text-xs font-semibold text-[#edf0ed]"
+                                            className="optical-key optical-key--tab optical-key--commit"
                                         >
                                             Grow 3
                                         </button>
@@ -1958,23 +1957,25 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                     <div className="garden-actions">
                                         <button
                                             type="button"
-                                            onClick={() => auditionGenomePreview(selectedGenome, `${NOTE_RING[selectedBranch]} branch`, { noteName: selectedNoteName, durationMs: 420 })}
+                                            className={auditionKey(branchAuditionLabel)}
+                                            onClick={() => auditionGenomePreview(selectedGenome, branchAuditionLabel, { noteName: selectedNoteName, durationMs: 420 })}
                                             aria-label="Audition selected branch"
                                         >
                                             <Volume2 size={14} />Audition
                                         </button>
                                         <button
                                             type="button"
+                                            className="optical-key optical-key--tab"
                                             onClick={() => toggleFavorite(selectedGenome)}
                                             aria-pressed={isFavorite(selectedGenome)}
                                             aria-label="Save branch favorite"
                                         >
                                             <Star size={14} />{isFavorite(selectedGenome) ? 'Saved' : 'Favorite'}
                                         </button>
-                                        <button type="button" onClick={replantSelectedBranch}>Replant</button>
+                                        <button type="button" className="optical-key optical-key--tab" onClick={replantSelectedBranch}>Replant</button>
                                         <button
                                             type="button"
-                                            className="garden-apply"
+                                            className="garden-apply optical-key optical-key--tab optical-key--commit"
                                             title="Replace the track pattern with this branch"
                                             onClick={() => {
                                                 applyGenome(activeTrack, selectedGenome);
@@ -2012,101 +2013,12 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                     />
                                     <output>{selectedGrowth.toFixed(2)}</output>
                                 </label>
-                            </section>
-
-                            {libraryOpen && <button type="button" className="garden-library-scrim"
-                                onClick={closeLibrary} aria-label="Close patch library overlay"/>}
-                            <aside className="garden-library" id="garden-patch-library" data-open={libraryOpen} aria-label="Mutation library">
-                                <header className="garden-section-header">
-                                    <div><small>Mutation library</small><h4>{TRACK_LABELS[activeTrack]} patches</h4></div>
-                                    <button type="button" onClick={() => { setLibrary('variants'); growForestAction(parent, depth); }}><Shuffle size={14} />Grow Forest</button>
-                                    <button type="button" className="garden-library-close" ref={libraryCloseRef}
-                                        onClick={closeLibrary} aria-label="Close patch library"><X size={16}/></button>
-                                </header>
-                                <div className="garden-depth" role="group" aria-label="Mutation depth">
-                                    {(Object.keys(DEPTH_META) as MutationDepth[]).map(d => (
-                                        <button
-                                            key={d}
-                                            type="button"
-                                            aria-pressed={depth === d}
-                                            onClick={() => { setLibrary('variants'); changeDepth(d); }}
-                                            title={DEPTH_META[d].description}
-                                        >
-                                            {DEPTH_META[d].label}
-                                        </button>
-                                    ))}
-                                </div>
-                                <div className="garden-library-tabs" role="group" aria-label="Patch collection">
-                                    <button type="button" aria-pressed={library === 'variants'} onClick={() => setLibrary('variants')}>Variants <span>{forest.length}</span></button>
-                                    <button type="button" aria-pressed={library === 'favorites'} onClick={() => setLibrary('favorites')}>Favorites <span>{favorites.length}</span></button>
-                                </div>
-                                <div className="garden-library-list studio-scrollbar">
-                                    {libraryGenomes.map((g, index) => {
-                                        const info = summarizeGenome(g);
-                                        return (
-                                            <div className="garden-patch-row" key={gardenGenomeFavoriteKey(g)} data-selected={librarySelection === g}>
-                                                <button
-                                                    className="garden-patch-select"
-                                                    type="button"
-                                                    onClick={() => selectForestVariant(g)}
-                                                    aria-pressed={librarySelection === g}
-                                                >
-                                                    <span>{String(index + 1).padStart(2, '0')}</span>
-                                                    <strong>{info.vibe} {info.synth}</strong>
-                                                    <code>{miniPattern(g)}</code>
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="garden-star"
-                                                    aria-label={`${isFavorite(g) ? 'Remove' : 'Save'} favorite ${index + 1}`}
-                                                    aria-pressed={isFavorite(g)}
-                                                    onClick={() => toggleFavorite(g)}
-                                                >
-                                                    <Star size={15} />
-                                                </button>
-                                            </div>
-                                        );
-                                    })}
-                                    {libraryGenomes.length === 0 && <p className="garden-empty">Star a variant to save it here.</p>}
-                                </div>
-                                {librarySelection && (
-                                    <div className="garden-library-footer">
-                                        <div><small>Selected patch</small><h4>{summarizeGenome(librarySelection).vibe} {librarySelection.synth}</h4></div>
-                                        <div className="garden-actions">
-                                            <button
-                                                type="button"
-                                                onClick={() => auditionGenomePreview(librarySelection, `${librarySelection.synth} patch`)}
-                                            >
-                                                Audition
-                                            </button>
-                                            <button
-                                                type="button"
-                                                aria-pressed={breedPick?.id === librarySelection.id}
-                                                onClick={() => handleBreed(librarySelection)}
-                                            >
-                                                {breedPick ? 'Breed' : 'Mark'}
-                                            </button>
-                                            <button type="button" onClick={() => plantSeedGenome(librarySelection, librarySelection.trackId ?? activeTrack, 0)}>Plant</button>
-                                            <button
-                                                type="button"
-                                                className="garden-apply"
-                                                title="Replace the track pattern with this patch"
-                                                onClick={() => {
-                                                    applyGenome(activeTrack, librarySelection);
-                                                    showStatus(`Selected patch applied to ${TRACK_LABELS[activeTrack]}`);
-                                                }}
-                                            >
-                                                Apply patch
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                            </aside>
+                            </details>
                         </div>
                     )}
 
                     {page === 'dna' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 gap-3 overflow-y-auto lg:grid-cols-[minmax(320px,0.9fr)_1.1fr]">
+                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                             <section className="rounded-lg border border-white/10 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                                     <div>
@@ -2119,15 +2031,15 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         <button
                                             type="button"
                                             onClick={() => auditionGenomePreview(parent, 'Seed DNA', { noteName: defaultTestNoteForTrack(activeTrack), durationMs: 560 })}
-                                            className="flex h-9 items-center gap-1.5 rounded-md border border-emerald-300/35 bg-emerald-300/12 px-3 text-xs font-semibold text-emerald-100 transition-colors hover:border-emerald-200/55"
+                                            className={auditionKey('Seed DNA')}
                                         >
-                                            <Volume2 className="h-3.5 w-3.5" />
+                                            <Volume2 />
                                             Audition DNA
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => { applyGenome(activeTrack, parent); showStatus(`Seed DNA applied to ${TRACK_LABELS[activeTrack]}`); }}
-                                            className="h-9 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
+                                            className="optical-key optical-key--tab optical-key--commit"
                                         >
                                             Apply DNA
                                         </button>
@@ -2176,7 +2088,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
                                 <div className="mt-4">
                                     <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-fuchsia-300">FX genes</div>
-                                    <div className="flex flex-wrap gap-2">
+                                    <div className="optical-key-group optical-key-group--wrap" role="group" aria-label="FX genes">
                                         {FX_OPTIONS.map(opt => {
                                             const enabled = activeFx.includes(opt.id);
                                             return (
@@ -2185,10 +2097,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                     type="button"
                                                     onClick={() => toggleFx(opt.id)}
                                                     aria-pressed={enabled}
-                                                    className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${enabled
-                                                        ? 'border-cyan-300/55 bg-cyan-300/12 text-cyan-100'
-                                                        : 'border-white/10 bg-white/[0.03] text-slate-500 hover:border-cyan-300/35 hover:text-cyan-100'
-                                                        }`}
+                                                    className="optical-key optical-key--tab"
                                                 >
                                                     {opt.label}
                                                 </button>
@@ -2225,14 +2134,14 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
 
                                 <div className="mt-4 rounded-lg border border-white/8 bg-black/24 p-3">
                                     <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300">Seed Strudel source</div>
-                                    <div className="studio-scrollbar max-h-24 overflow-y-auto font-mono text-xs leading-5 text-slate-300">
+                                    <div className="studio-scrollbar max-h-24 overflow-y-auto font-mono text-xs leading-5 text-slate-300 [overflow-wrap:anywhere]">
                                         {genomeToPattern(parent).replace(/^expr:/, '')}
                                     </div>
                                 </div>
 
                                 <div className="mt-3 rounded-lg border border-white/8 bg-black/24 p-3">
                                     <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">Current {TRACK_LABELS[activeTrack]} track pattern</div>
-                                    <div className="studio-scrollbar max-h-24 overflow-y-auto font-mono text-xs leading-5 text-slate-500">
+                                    <div className="studio-scrollbar max-h-24 overflow-y-auto font-mono text-xs leading-5 text-slate-500 [overflow-wrap:anywhere]">
                                         {activePatternPreview}
                                     </div>
                                 </div>
@@ -2241,7 +2150,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                     )}
 
                     {page === 'genopatch' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 gap-3 overflow-y-auto xl:grid-cols-[minmax(300px,0.78fr)_1.22fr]">
+                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
                             <section className="rounded-lg border border-white/10 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
                                     <Upload className="h-4 w-4" />
@@ -2271,7 +2180,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                 <button
                                     type="button"
                                     onClick={() => fileInputRef.current?.click()}
-                                    className="mt-3 h-9 w-full rounded-md border border-white/10 bg-white/[0.03] text-sm font-semibold text-slate-300 transition-colors hover:border-cyan-300/35 hover:text-cyan-100"
+                                    className="optical-key mt-3 w-full"
                                 >
                                     Browse Audio
                                 </button>
@@ -2291,10 +2200,10 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         <button
                                             type="button"
                                             onClick={auditionOriginalSample}
-                                            className="flex h-9 items-center gap-1.5 rounded-md border border-emerald-300/45 bg-emerald-300/15 px-3 text-xs font-semibold text-emerald-100 hover:bg-emerald-300/25"
+                                            className={auditionKey(sampleAuditionLabel)}
                                             aria-label="Audition original sample"
                                         >
-                                            <Play className="h-3.5 w-3.5 fill-current" />
+                                            <Play className="fill-current" />
                                             Audition Original
                                         </button>
                                         <label className="ml-auto flex items-center gap-2 text-xs text-slate-300">
@@ -2370,7 +2279,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                             <button
                                                                 type="button"
                                                                 onClick={() => toggleFavorite(candidate.genome)}
-                                                                className={`rounded p-1 transition-colors ${fav ? 'text-amber-300' : 'text-slate-600 hover:text-amber-200'}`}
+                                                                className="optical-key optical-key--square shrink-0"
                                                                 title={fav ? 'Saved' : 'Save'}
                                                                 aria-label={`Save ${candidate.label} favorite`}
                                                                 aria-pressed={fav}
@@ -2388,9 +2297,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                                     plucked: isPlucked,
                                                                     durationMs: 620,
                                                                 })}
-                                                                className="flex items-center justify-center gap-1 rounded-md border border-emerald-300/35 bg-emerald-300/12 py-2 text-[11px] font-semibold text-emerald-100 transition-colors hover:border-emerald-200/55"
+                                                                className={`${auditionKey(candidate.label)} optical-key--fit`}
                                                             >
-                                                                <Volume2 className="h-3.5 w-3.5" />
+                                                                <Volume2 />
                                                                 Audition ({genopatchTestNote})
                                                             </button>
                                                             <button
@@ -2401,7 +2310,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                                     setPage('grow');
                                                                     showStatus(`${candidate.label} planted as Grow seed (track unchanged)`);
                                                                 }}
-                                                                className="rounded-md border border-fuchsia-300/35 bg-fuchsia-300/12 py-2 text-[11px] font-semibold text-fuchsia-100 transition-colors hover:border-fuchsia-200/55"
+                                                                className="optical-key optical-key--tab optical-key--fit"
                                                             >
                                                                 Plant in Grow
                                                             </button>
@@ -2412,14 +2321,14 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                                     applyGenome(activeTrack, candidate.genome);
                                                                     setGenopatchStatus(`${candidate.label} applied to ${TRACK_LABELS[activeTrack]}`);
                                                                 }}
-                                                                className="rounded-md border border-cyan-300/30 bg-cyan-300/10 py-2 text-[11px] font-semibold text-cyan-100 transition-colors hover:border-cyan-200/50"
+                                                                className="optical-key optical-key--tab optical-key--fit optical-key--commit"
                                                             >
                                                                 Apply to {TRACK_LABELS[activeTrack]}
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => toggleFavorite(candidate.genome)}
-                                                                className="rounded-md border border-amber-300/25 bg-amber-300/10 py-2 text-[11px] font-semibold text-amber-100 transition-colors hover:border-amber-200/50"
+                                                                className={`optical-key optical-key--tab optical-key--fit${fav ? ' is-selected' : ''}`}
                                                             >
                                                                 {fav ? 'Saved' : 'Save'}
                                                             </button>
@@ -2435,7 +2344,7 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                     )}
 
                     {page === 'perform' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 gap-3 overflow-y-auto xl:grid-cols-[1fr_0.9fr]">
+                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
                             <section className="rounded-lg border border-fuchsia-300/20 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-fuchsia-200">
                                     <Zap className="h-4 w-4" />
@@ -2448,13 +2357,13 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                             type="button"
                                             onClick={() => onApplyPattern('fx', `expr:${preset.pattern}`, true)}
                                             title={preset.description}
-                                            className="rounded-lg border border-fuchsia-300/25 bg-black/24 p-3 text-left transition-colors hover:border-fuchsia-200/50 hover:bg-fuchsia-300/10"
+                                            className="optical-key optical-key--stack optical-key--tile"
                                         >
-                                            <div className="flex items-center gap-2 text-sm font-semibold text-fuchsia-100">
+                                            <span className="flex items-center gap-2 text-sm">
                                                 {preset.icon}
                                                 {preset.label}
-                                            </div>
-                                            <div className="mt-1 text-xs text-fuchsia-200/55">{preset.description}</div>
+                                            </span>
+                                            <span className="mt-1 text-xs text-[color:var(--g3d-sage)]">{preset.description}</span>
                                         </button>
                                     ))}
                                 </div>
@@ -2470,9 +2379,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         type="button"
                                         onClick={() => startTransitionSweep('main', 8, state?.bpm || 128)}
                                         title="Start HPF sweep"
-                                        className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-orange-300/35 bg-orange-300/12 text-sm font-semibold text-orange-100 transition-colors hover:border-orange-200/60"
+                                        className="optical-key optical-key--hero optical-key--commit w-full"
                                     >
-                                        <ArrowUp className="h-4 w-4" />
+                                        <ArrowUp />
                                         Sweep Out
                                     </button>
                                 ) : (
@@ -2480,9 +2389,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                         type="button"
                                         onClick={() => cancelTransitionSweep()}
                                         title="Release the filter"
-                                        className="flex h-11 w-full animate-pulse items-center justify-center gap-2 rounded-lg border border-red-300/55 bg-red-400/25 text-sm font-bold text-red-50 transition-colors hover:border-red-200/70"
+                                        className="optical-key optical-key--hero optical-key--alive w-full"
                                     >
-                                        <ArrowDown className="h-4 w-4" />
+                                        <ArrowDown />
                                         Drop It
                                     </button>
                                 )}
@@ -2501,13 +2410,11 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                     type="button"
                                     onClick={generateRealAudio}
                                     disabled={aiGenerating}
-                                    className={`mt-4 flex h-10 w-full items-center justify-center gap-2 rounded-lg border text-sm font-semibold transition-colors ${aiGenerating
-                                        ? 'cursor-wait border-violet-300/50 bg-violet-300/15 text-violet-100'
-                                        : 'border-violet-300/30 bg-violet-300/10 text-violet-200 hover:border-violet-200/50 hover:bg-violet-300/15'
-                                        }`}
+                                    aria-busy={aiGenerating}
+                                    className="optical-key mt-4 w-full"
                                     title="Generate real instrument audio using MusicGen AI"
                                 >
-                                    <Wand2 className="h-4 w-4" />
+                                    <Wand2 />
                                     {aiGenerating ? 'Generating' : 'Real Audio'}
                                 </button>
 
@@ -2538,13 +2445,10 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                                                 plantSeedGenome(g, g.trackId, 0);
                                                 setPage('grow');
                                             }}
-                                            className={`shrink-0 rounded-md border px-2.5 py-1.5 text-left transition-colors ${isActive
-                                                ? 'border-cyan-300/55 bg-cyan-300/12 text-cyan-100'
-                                                : 'border-white/10 bg-white/[0.03] text-slate-400 hover:border-cyan-300/35 hover:text-cyan-100'
-                                                }`}
+                                            className={`optical-key optical-key--stack shrink-0${isActive ? ' is-selected' : ''}`}
                                         >
-                                            <div className="text-xs font-semibold">{summary.vibe} {summary.synth}</div>
-                                            <div className="mt-0.5 text-[9px] uppercase tracking-[0.12em] text-slate-600">{TRACK_LABELS[g.trackId]}</div>
+                                            <span className="text-xs">{summary.vibe} {summary.synth}</span>
+                                            <span className="mt-0.5 text-[10px] text-[color:var(--g3d-sage)]">{TRACK_LABELS[g.trackId]}</span>
                                         </button>
                                     );
                                 })}
@@ -2552,9 +2456,9 @@ export function SynplantGarden({ state, onApplyPattern, patches }: SynplantGarde
                             <button
                                 type="button"
                                 onClick={() => { setFavorites([]); saveFavorites([]); }}
-                                className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2 text-xs font-semibold text-slate-500 transition-colors hover:border-rose-300/30 hover:text-rose-300"
+                                className="optical-key optical-key--tab shrink-0"
                             >
-                                <Save className="h-3.5 w-3.5" />
+                                <Save />
                                 Clear
                             </button>
                         </div>

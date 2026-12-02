@@ -4,6 +4,7 @@ import { useId, useRef, type PointerEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import type { GardenPatchControls } from '@/lib/synplant/gardenPatchControls';
 import styles from './GardenToneControls.module.css';
+import '@/styles/optical-key.css';
 
 type Control = keyof GardenPatchControls;
 type ControlDefinition = {
@@ -69,11 +70,11 @@ function ToneControl({ definition, stored, onChange, onAudition }: {
         <div className={styles.control} data-tone-position={position} data-tone-control={key}>
             <div className={styles.label}>
                 <label htmlFor={id}>{label}</label>
-                {stored !== undefined && <button type="button" className={styles.reset} onClick={() => onChange(key)} aria-label={`Reset ${label}`}>
+                {stored !== undefined && <button type="button" className={`${styles.reset} optical-key optical-key--square`} onClick={() => onChange(key)} aria-label={`Reset ${label}`}>
                     <RotateCcw size={12} aria-hidden="true" />
                 </button>}
             </div>
-            <div className={styles.dial} onPointerDown={event => {
+            <div className={styles.dial} data-tone-dial="" onPointerDown={event => {
                 if (event.button !== 0 || drag.current) return;
                 event.preventDefault();
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -114,12 +115,27 @@ function ToneControl({ definition, stored, onChange, onAudition }: {
     );
 }
 
-export function GardenToneControls({ value, onChange, onAudition }: {
+/** Ranges shared with the 3D knobs, so a knob's angle comes from the same min/max/neutral as its slider. */
+export const GARDEN_TONE_DEFINITIONS: ReadonlyArray<{ key: Control; min: number; max: number; neutral: number }> =
+    controls.map(({ key, min, max, neutral }) => ({ key, min, max, neutral }));
+
+/** 0..1 knob position of a stored value (missing values sit at the control's neutral position). */
+export function toneValue01(key: Control, stored: number | undefined): number {
+    const definition = GARDEN_TONE_DEFINITIONS.find(entry => entry.key === key);
+    if (!definition) return 0;
+    const value = stored ?? definition.neutral;
+    return Math.max(0, Math.min(1, (value - definition.min) / (definition.max - definition.min)));
+}
+
+export function GardenToneControls({ value, onChange, onAudition, visual = 'svg' }: {
     value: GardenPatchControls;
     onChange: (key: Control, value?: number) => void;
     onAudition: (active: boolean) => void;
+    /** 'r3f' hides the 2D dial art (the 3D knob renders behind it); hit area, input and labels stay. */
+    visual?: 'svg' | 'r3f';
 }) {
-    return <div className={styles.controls} role="group" aria-label="Patch sound controls">
+    return <div className={visual === 'r3f' ? `${styles.controls} ${styles.controls3d}` : styles.controls} data-visual={visual}
+        role="group" aria-label="Patch sound controls">
         {controls.map(definition => <ToneControl key={definition.key} definition={definition}
             stored={value[definition.key]} onChange={onChange} onAudition={onAudition}/>)}
     </div>;

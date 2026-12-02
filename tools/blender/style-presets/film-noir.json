@@ -1,0 +1,22 @@
+{
+  "id": "film-noir",
+  "label": "Film noir",
+  "intent": "One hard key, deep falloff, graphic shadow shapes. Use for moody stills, title cards and dramatic mechanism reveals where silhouette is the point.",
+  "repoSafe": false,
+  "palette": { "background": "#050505", "key": "#fff2d8", "fill": "#1a1a1a", "rim": "#ffffff", "accent": "#b8b2a4" },
+  "world": { "hex": "#050505", "strength": 0.12 },
+  "backdrop": "none",
+  "lights": [
+    { "role": "key", "hex": "#fff2d8", "watts": 140, "sizeScale": 0.3, "azimuth": -62, "elevation": 58, "distance": 1.8 },
+    { "role": "fill", "hex": "#1a1a1a", "watts": 4, "sizeScale": 1.0, "azimuth": 70, "elevation": 20, "distance": 2.6 },
+    { "role": "rim", "hex": "#ffffff", "watts": 40, "sizeScale": 0.3, "azimuth": 170, "elevation": 40, "distance": 2.2 }
+  ],
+  "camera": { "type": "PERSP", "lens": 45, "azimuth": 45, "elevation": 10, "distanceScale": 2.8, "fstop": 2.8 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 96, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": -0.2, "res": [1600, 1000] },
+  "materials": [
+    { "name": "matte black", "hex": "#0a0a0a", "metallic": 0.0, "roughness": 0.7 },
+    { "name": "gunmetal", "hex": "#2a2c2b", "metallic": 0.8, "roughness": 0.35 },
+    { "name": "bone white", "hex": "#d8d2c4", "metallic": 0.0, "roughness": 0.5 }
+  ],
+  "avoid": ["fill light that reveals the shadow side", "colour accents beyond a single warm note", "dust or fog cards"]
+}

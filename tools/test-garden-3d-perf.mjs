@@ -75,15 +75,15 @@ try {
                     last = now;
                     if (now - first < 5000) requestAnimationFrame(frame);
                     else resolve({ samples, frames, info: window.__garden3d?.info ?? window.__gardenQaGl?.snapshot(),
-                        quality: window.__garden3d?.quality ?? document.querySelector('[data-garden-plant-scene]')?.dataset.renderer ?? 'unreported' });
+                        perFrame: Boolean(window.__garden3d?.info), quality: window.__garden3d?.quality ?? document.querySelector('[data-garden-plant-scene]')?.dataset.renderer ?? 'unreported' });
                 };
                 requestAnimationFrame(frame);
             }));
             await gesture?.();
-            const { samples: intervals, frames, info: measured, quality } = await samples;
+            const { samples: intervals, frames, info: measured, quality, perFrame } = await samples;
             const sorted = [...intervals].sort((a, b) => a - b);
             const triangleLimit = quality === 'high' ? 250000 : 120000;
-            const info = measured && { ...measured, calls: measured.calls / frames, triangles: measured.triangles / frames,
+            const info = measured && { ...measured, calls: measured.calls / (perFrame ? 1 : frames), triangles: measured.triangles / (perFrame ? 1 : frames),
                 frames, totalCalls: measured.calls, totalTriangles: measured.triangles };
             const result = { fps: intervals.length * 1000 / intervals.reduce((a, b) => a + b, 0),
                 p95FrameMs: sorted[Math.floor(sorted.length * .95)], info, quality,

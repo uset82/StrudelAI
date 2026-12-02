@@ -1,0 +1,22 @@
+{
+  "id": "oled-tech",
+  "label": "Oled tech",
+  "intent": "Dark hardware reveal with an emissive screen and thin strip highlights. Use for the Studio workstation, OLED frames, firmware screens and any product with a lit display.",
+  "repoSafe": true,
+  "palette": { "background": "#07090a", "key": "#f2f0ea", "fill": "#c9d2c9", "rim": "#ffd59a", "accent": "#8fe3c8" },
+  "world": { "hex": "#07090a", "strength": 0.28 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#f2f0ea", "watts": 54, "sizeScale": 0.6, "azimuth": -40, "elevation": 55, "distance": 1.9 },
+    { "role": "fill", "hex": "#c9d2c9", "watts": 14, "sizeScale": 1.2, "azimuth": 65, "elevation": 18, "distance": 2.2 },
+    { "role": "rim", "hex": "#ffd59a", "watts": 44, "sizeScale": 0.4, "azimuth": 178, "elevation": 42, "distance": 2.0 }
+  ],
+  "camera": { "type": "PERSP", "lens": 85, "azimuth": 30, "elevation": 14, "distanceScale": 2.5, "fstop": 4.0 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": -0.05, "res": [1600, 1000] },
+  "materials": [
+    { "name": "matte black shell", "hex": "#101312", "metallic": 0.0, "roughness": 0.58 },
+    { "name": "screen emission", "hex": "#0d1210", "metallic": 0.0, "roughness": 0.05, "emissiveHex": "#8fe3c8", "emissiveStrength": 2.5 },
+    { "name": "brass bezel", "hex": "#c9a15a", "metallic": 0.9, "roughness": 0.26 }
+  ],
+  "avoid": ["blue-lit screen", "visible noise in the emissive falloff", "rim light stronger than the screen"]
+}

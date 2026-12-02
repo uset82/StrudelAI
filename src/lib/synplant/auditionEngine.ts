@@ -656,7 +656,9 @@ export class GardenAuditionEngine {
 
         const ctx = this.ctx;
         this.selectPatch(genome, options.slot, options.branch, options.growth, true);
-        const now = ctx.currentTime;
+        const noiseBuffer = this.ensureNoiseBuffer(ctx);
+        // Schedule after preparing the cold noise buffer and leave time to connect the voice.
+        const now = ctx.currentTime + 0.04;
         const timbre = resolveTimbreGenes(genome);
         const noteName = options.noteName ?? defaultTestNoteForTrack(genome.trackId);
         const baseHz = noteNameToHz(noteName);
@@ -690,7 +692,7 @@ export class GardenAuditionEngine {
             fmGain.gain.exponentialRampToValueAtTime(Math.max(1, baseHz * 0.04), now + Math.min(durationSec * 0.65, Math.max(0.06, timbre.decay * 0.5)));
         }
 
-        noiseSource.buffer = this.ensureNoiseBuffer(ctx);
+        noiseSource.buffer = noiseBuffer;
         noiseSource.loop = true;
         // Brief pluck transient burst on plucked bass so attack is unmistakably tactile!
         const noisePeak = genome.synth === 'pink' ? 0.35 : plucked ? 0.22 : genome.trackId === 'drums' ? 0.26 : 0.04;
@@ -814,7 +816,7 @@ export class GardenAuditionEngine {
                     this.emit({ listening: false, soundingSlot: null, sourceLabel: null, activeNote: null });
                 }
             }
-        }, Math.ceil((endTime - now + 0.04) * 1000));
+        }, Math.ceil((endTime - ctx.currentTime + 0.04) * 1000));
 
         return { ok: true };
     }

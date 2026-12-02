@@ -9,6 +9,14 @@ Mandatory operational playbook for **Antigravity (`AG`)**, **Codex (`CX`)**, **C
 
 ---
 
+## Quick Start (verify, then route)
+
+- **Verify first, every session:** `blender -b --python tools/blender/blender_doctor.py` prints one `BLENDER_DOCTOR` JSON line (engines, GPU, add-ons, route availability) and exits non-zero if a required capability is missing. Field table: `references/setup-and-tooling.md`.
+- **Measurable references:** `blender -b --python tools/blender/blender_reference_sheets.py -- <model.glb> <out_dir> --name label` renders front / side / top / three-quarter orthographic views on a true white plate with `Standard` colour management and writes `views.json` with pixels-per-metre and bounds in cm. Measure parts on these sheets before writing `parts.json`.
+- **Turntable:** `blender -b <scene.blend> --python tools/blender/blender_turntable.py -- <out_dir> --frames 240 --fps 30 [--engine final] [--mp4 out.mp4]` rotates the whole model about its base centre with a fixed camera and eased start/stop.
+- **Routing card:** section 4 of `references/setup-and-tooling.md` maps a request to one of the seven workflows in one read. Art direction with no named object is a **stop and ask**, not a guess.
+
+---
 ## 0. Workspace Blender Setup (Configure Once, Use Everywhere)
 
 - **Windows Blender 4.5 Binary (Route 2 — Headless Background Default):**

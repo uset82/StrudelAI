@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, ChevronDown, ChevronRight, FileMusic, Folder, FolderOpen, ListMusic, MoreHorizontal, SlidersHorizontal, Waves, X } from 'lucide-react';
+import { AudioLines, ChevronDown, ChevronRight, FileMusic, Folder, FolderOpen, ListMusic, MoreHorizontal, SlidersHorizontal, Waves, X, Mic, Drum, Guitar, Keyboard, Music2 } from 'lucide-react';
 import type { ArrangementState, InstrumentType } from '@/types/sonic';
 import type { ProjectBrowserAction, ProjectBrowserExtensionProps } from './studioChromeTypes';
 import styles from './MainFrontUI.module.css';
@@ -58,7 +58,7 @@ function ChannelMeter({ laneId, readChannelLevel }: { laneId: string; readChanne
         return () => { alive = false; cancelAnimationFrame(frame); };
     }, [laneId, readChannelLevel]);
 
-    return <span ref={meter} className={styles.meter} aria-hidden="true">
+    return <span ref={meter} className={styles.meter} aria-hidden="true" title="No active channel level">
         {Array.from({ length: 5 }, (_, index) =>
             <i key={index} ref={node => { bars.current[index] = node; }} className={styles.meterBar}/>)}
     </span>;
@@ -102,30 +102,30 @@ export function ProjectBrowser({
     const [openGroups, setOpenGroups] = useState({ tracks: true, templates: true, styles: false });
     const group = (id: keyof typeof openGroups, name: string, count: number, children: React.ReactNode) => <div className="wb-browser-group">
         <button className="wb-folder" aria-expanded={openGroups[id]} onClick={() => setOpenGroups(prev => ({ ...prev, [id]: !prev[id] }))}>
-            {openGroups[id] ? <ChevronDown/> : <ChevronRight/>}{openGroups[id] ? <FolderOpen/> : <Folder/>}<span>{name}</span><small>{count}</small>
+            {openGroups[id] ? <ChevronDown/> : <ChevronRight/>}<span>{name}</span><small className="sr-only">{count}</small>
         </button>
         {openGroups[id] && <div className="wb-browser-items">{children}</div>}
     </div>;
     const lanes = arrangement.groups.flatMap(group => group.lanes);
+    const channelIcons = { drums: Drum, bass: Guitar, voice: Mic, melody: Guitar, fx: AudioLines, audio: Waves, synth: Keyboard };
     const channelMenu = (laneId: string) => channelActions?.(laneId) ?? [];
     return <>
         <div className="wb-dock-title"><span><ListMusic/>Browser</span><button aria-label="Close browser" onClick={onClose}><X/></button></div>
         <div className="wb-browser-scroll">
-            <h3>Current project</h3>
+            <h3>Project</h3>
             <div className="wb-project-file">
-                <FileMusic/><strong>{projectName}</strong>
+                <Folder/><strong>{projectName}</strong>
                 {projectActions.length > 0 && <ActionMenu label="Project actions" actions={projectActions}/>}
             </div>
-            {group('tracks', 'Channels', lanes.length, lanes.map(lane => <div key={lane.id} className={styles.channelRow}>
-                <button className="wb-channel-open" onClick={() => onTrack(lane.type === 'audio' || lane.type === 'synth' ? 'melody' : lane.type)}>
-                    <i className={'wb-role wb-role-' + lane.type}/>
+            {group('tracks', 'Channels', lanes.length, lanes.map(lane => { const Icon = channelIcons[lane.type] ?? Music2; return <div key={lane.id} className={styles.channelRow}>
+                <button className={'wb-channel-open wb-role-' + lane.type} onClick={() => onTrack(lane.type === 'audio' || lane.type === 'synth' ? 'melody' : lane.type)}>
+                    <Icon aria-hidden="true"/>
                     <span className={styles.channelName}>{lane.name}</span>
                     <ChannelMeter laneId={lane.id} readChannelLevel={readChannelLevel}/>
                 </button>
                 {channelMenu(lane.id).length > 0 && <ActionMenu label={`${lane.name} actions`} actions={channelMenu(lane.id)}/>}
-            </div>))}
-            <h3>Library</h3>
-            {group('templates', 'Templates', templates.length, templates.map(row => <button key={row.name} onClick={() => onChoose(row.prompt)}><FileMusic/><span>{row.name}</span></button>))}
+            </div>;}))}
+            {group('templates', 'Library', templates.length, templates.map(row => <button key={row.name} onClick={() => onChoose(row.prompt)}><Folder/><span>{row.name}</span></button>))}
             {group('styles', 'Quick styles', quickStyles.length, quickStyles.map(([name, prompt]) => <button key={name} onClick={() => onChoose(prompt)}><AudioLines/><span>{name}</span></button>))}
         </div>
     </>;

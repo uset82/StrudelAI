@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, ChevronDown, MessageSquareText, RotateCcw, X } from 'lucide-react';
+import { AudioLines, Check, Settings, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import type { StudioSettingsPopoverProps } from './studioChromeTypes';
 import styles from './StudioSettingsPopover.module.css';
 
@@ -47,7 +47,7 @@ export function StudioSettingsPopover({
         <button ref={trigger} type="button" className={styles.trigger}
             aria-label="Studio settings" aria-expanded={open} aria-haspopup="dialog"
             onClick={() => setOpen(current => !current)}>
-            <ChevronDown aria-hidden="true"/>
+            <Settings aria-hidden="true"/>
         </button>
         {open && <div className={styles.menu} role="dialog" aria-label="Studio settings">
             <header className={styles.head}>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AudioLines, Check, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
+import { AudioLines, Guitar, UserRound, Check, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
 import { STUDIO_QUICK_PROMPTS } from '@/lib/dj/djQuickPrompts';
 import { dispatchDjSmartAction, parseDjSmartActions, type DjLocalActions } from '@/lib/studio/djChat';
 import { transitionPreview, type DjSmartAction } from '@/lib/studio/djSmartMixPlan';
@@ -329,7 +329,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
         try { speech.current?.stop(); } catch { /* Recognition can finish before pointer release. */ }
     }
     const chips = STUDIO_QUICK_PROMPTS.filter(chip => chip.mode === mode);
-    return <div className={styles.dock} data-studio-chat-dock={mode}>
+    return <div className={styles.dock} data-studio-chat-dock={mode} data-garden={instrument ? 'true' : undefined}>
         <header className={styles.header}>
             <span className={styles.iconTile}><MessageSquare/></span>
             <h2>Strudel chat</h2>
@@ -343,17 +343,24 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
             </details>}
         </header>
         {(typeof bpm === 'number' || scale || instrument) && <div className={styles.pills}>
-            {typeof bpm === 'number' && <span className={styles.pill}>{Math.round(bpm)} BPM</span>}
+            {typeof bpm === 'number' && <span className={styles.pill}><AudioLines/>{Math.round(bpm)} BPM</span>}
             {scale && <span className={styles.pill}>{scale}</span>}
-            {instrument && <span className={styles.pill} data-instrument="">{instrument}</span>}
+            {instrument && <span className={styles.pill} data-instrument=""><Guitar/>{instrument}</span>}
         </div>}
-        <Telemetry mode={mode} bpm={bpm} scale={scale} djActions={djActions}/>
+        {mode === 'dj' && <Telemetry mode={mode} bpm={bpm} scale={scale} djActions={djActions}/>}
         <div className={styles.scroll} ref={scroll} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 30; }}>
-            {!messages.length && <div className={styles.welcome}><strong>{mode === 'dj' ? 'What’s your next mix?' : 'What are we making?'}</strong>
+            {!messages.length && !instrument && <div className={styles.welcome}><strong>{mode === 'dj' ? 'What’s your next mix?' : 'What are we making?'}</strong>
                 <p>{mode === 'dj' ? 'Prepare a transition, cue a deck, or write a Strudel pattern.' : 'Describe a sound, paste Strudel code, or edit a track.'}</p></div>}
+            {instrument && !messages.some(message => message.role === 'assistant' || message.role === 'user') && <div className={styles.gardenWelcome}>
+                <button type="button" className={styles.suggestion} onClick={() => { onDraftChange('Give this ' + instrument + ' more punch and make it warmer.'); field.current?.focus(); }}>
+                    Give this {instrument} more punch and make it warmer.
+                </button>
+                <div><span className={styles.agentMark}><GrooveMark size={24}/></span><strong>StrudelAI</strong></div>
+                <p>Describe how you want this sound to change. I can grow three variations for you to audition.</p>
+            </div>}
             <div role="log" aria-label="Studio conversation" aria-live="polite" className={styles.log}>
                 {messages.map((message, index) => <article key={index} data-role={message.role}>
-                    <span className={styles.avatar} aria-hidden="true">{message.role === 'user' ? 'You' : 'S'}</span>
+                    <span className={styles.avatar} aria-hidden="true">{message.role === 'user' ? <UserRound/> : <GrooveMark size={22}/>}</span>
                     <strong>{message.role === 'dj' && <Disc3/>}{message.label}</strong><p>{message.body}</p></article>)}
                 {busy && <p role="status" className={styles.busy}>Generating music…</p>}
             </div>
@@ -363,8 +370,8 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
             {children && <div className={styles.tools}>{children}</div>}
         </div>
         <div className={styles.composeArea}>
-            <div className={styles.chips} aria-label="Quick prompts">{chips.map(chip => <button type="button" key={chip.id}
-                onClick={() => { onDraftChange(chip.prompt); field.current?.focus(); }}>{chip.listenFirst && <Headphones/>}{chip.label}</button>)}</div>
+            {!instrument && <div className={styles.chips} aria-label="Quick prompts">{chips.map(chip => <button type="button" key={chip.id}
+                onClick={() => { onDraftChange(chip.prompt); field.current?.focus(); }}>{chip.listenFirst && <Headphones/>}{chip.label}</button>)}</div>}
             {(micError || error) && <p className={styles.error} role="alert">{micError || error}</p>}
             <form className={styles.form} onSubmit={e => { e.preventDefault(); if (draft.trim() && !busy && onSend(draft.trim()) !== false) { follow.current = true; onDraftChange(''); } }}>
                 <input name="music-prompt" ref={field} id={inputId} aria-label="Chat command input" value={draft}

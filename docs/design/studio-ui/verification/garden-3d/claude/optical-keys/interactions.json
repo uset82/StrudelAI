@@ -1,0 +1,48 @@
+{
+  "grow": {
+    "buttons": 23,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  },
+  "fine": {
+    "selected": "true",
+    "focus": true,
+    "outline": "2px",
+    "offset": "2px",
+    "transition": "0s",
+    "transform": "matrix(1, 0, 0, 1, 0, 0)",
+    "alive": false
+  },
+  "library": {
+    "buttons": 29,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  },
+  "DNA": {
+    "buttons": 11,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  },
+  "dnaAudition": "alive during preview, olive after release",
+  "Genopatch": {
+    "buttons": 6,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  },
+  "genopatchCandidates": {
+    "buttons": 27,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  },
+  "Perform": {
+    "buttons": 13,
+    "small": [],
+    "missing": [],
+    "pageOverflow": 0
+  }
+}

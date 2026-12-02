@@ -1,0 +1,22 @@
+{
+  "id": "studio-night",
+  "label": "Studio night",
+  "intent": "Default product shot: warm charcoal sweep, one large soft key, brass-friendly rim. Use for hardware, instruments and anything that should read as a premium object.",
+  "repoSafe": true,
+  "palette": { "background": "#101312", "key": "#fff1d8", "fill": "#dde4da", "rim": "#ffc98a", "accent": "#d89d46" },
+  "world": { "hex": "#101312", "strength": 0.55 },
+  "backdrop": "sweep",
+  "lights": [
+    { "role": "key", "hex": "#fff1d8", "watts": 78, "sizeScale": 1.15, "azimuth": -48, "elevation": 52, "distance": 2.0 },
+    { "role": "fill", "hex": "#dde4da", "watts": 30, "sizeScale": 1.3, "azimuth": 55, "elevation": 25, "distance": 2.2 },
+    { "role": "rim", "hex": "#ffc98a", "watts": 46, "sizeScale": 0.7, "azimuth": 170, "elevation": 42, "distance": 2.4 }
+  ],
+  "camera": { "type": "PERSP", "lens": 85, "azimuth": 34, "elevation": 16, "distanceScale": 2.7, "fstop": 4.0 },
+  "render": { "engine": "BLENDER_EEVEE_NEXT", "samples": 64, "viewTransform": "AgX", "look": "AgX - Medium High Contrast", "exposure": 0.1, "res": [1600, 1000] },
+  "materials": [
+    { "name": "satin brass", "hex": "#c9a15a", "metallic": 0.9, "roughness": 0.28, "coat": 0.25 },
+    { "name": "matte elastomer", "hex": "#171a19", "metallic": 0.0, "roughness": 0.62 },
+    { "name": "smoked glass", "hex": "#2b3330", "metallic": 0.0, "roughness": 0.08, "transmission": 0.85 }
+  ],
+  "avoid": ["flat frontal light", "pure #ffffff backdrop", "specular clipping on the key-side chamfer"]
+}

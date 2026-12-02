@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>StrudelAI — Garden 3D Design System</title>
+<link rel="stylesheet" href="../../../src/styles/garden3d-tokens.css">
+<style>
+  body { margin: 0; background: var(--g3d-loam); color: var(--g3d-bone); font: 15px/1.4 var(--g3d-font); -webkit-font-smoothing: antialiased; }
+  main { max-width: 1320px; margin: 0 auto; padding: 40px 40px 64px; }
+  h1 { font-size: 28px; font-weight: 650; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 18px; font-weight: 600; margin: 40px 0 14px; }
+  p.lede { color: var(--g3d-sage); max-width: 70ch; margin: 0; }
+  section { border-top: 1px solid rgba(174,224,120,.1); }
+  .grid { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .swatch { width: 236px; display: grid; grid-template-columns: 40px 1fr; grid-template-rows: auto auto; column-gap: 10px; padding: 8px; border: 1px solid var(--g3d-bark); border-radius: 10px; background: var(--g3d-canopy); }
+  .swatch i { grid-row: span 2; width: 40px; height: 40px; border-radius: 8px; border: 1px solid rgba(255,255,255,.08); }
+  .swatch b { font-size: 13px; font-weight: 600; } .swatch code { font: 12px var(--g3d-mono); color: var(--g3d-sage); }
+  .type > div { display: flex; gap: 18px; align-items: baseline; padding: 6px 0; } .type small { width: 150px; color: var(--g3d-sage); font-size: 12px; }
+  .panel { padding: 16px; border-radius: var(--g3d-radius-panel); border: var(--g3d-hairline); background: linear-gradient(180deg, rgba(26,37,30,.94), rgba(18,27,21,.96)); box-shadow: var(--g3d-shadow-panel); }
+  .btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: var(--g3d-radius-control); border: 1px solid var(--g3d-bark); background: #141e18; color: var(--g3d-bone); font: 500 15px var(--g3d-font); }
+  .btn.is-hover { background: var(--g3d-lichen); } .btn.is-pressed { box-shadow: var(--g3d-shadow-pressed); transform: scale(.985); } .btn.is-disabled { opacity: .45; } .btn.is-focus { box-shadow: var(--g3d-focus); }
+  .btn.primary { border-color: transparent; background: linear-gradient(#f4bc6e, #d79443); color: #2b1806; font-weight: 600; } .btn.primary.is-hover { background: linear-gradient(#f8c983, #e2a152); }
+  .btn.forest { border-color: rgba(126,224,88,.55); background: rgba(126,224,88,.07); }
+  .seg { display: inline-flex; gap: 5px; } .seg span { min-width: 84px; height: 34px; display: grid; place-items: center; border-radius: var(--g3d-radius-segment); border: 1px solid var(--g3d-bark); background: #131c17; }
+  .seg span.on { background: linear-gradient(#e6a855, #c3863a); border-color: #f4c07a; color: #2b1806; font-weight: 600; }
+  .tabs { display: inline-flex; gap: 3px; padding: 3px; border-radius: 9px; border: 1px solid var(--g3d-bark); background: #0e1611; } .tabs span { padding: 7px 16px; border-radius: 7px; } .tabs span.on { background: linear-gradient(#a6e26c, #72c445); color: #10200a; font-weight: 600; box-shadow: inset 0 0 0 1px rgba(230,166,82,.8); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--g3d-bark); background: #121b15; font-size: 14px; } .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--g3d-chlorophyll); box-shadow: 0 0 6px rgba(126,224,88,.8); }
+  .nav { display: inline-flex; gap: 22px; padding: 12px 16px; border-radius: 10px; background: #0f1713; } .nav span { position: relative; color: #d3dbd0; } .nav span.on { color: var(--g3d-bone); font-weight: 600; } .nav span.on::after { content: ""; position: absolute; left: -4px; right: -4px; bottom: -10px; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--g3d-chlorophyll), var(--g3d-amber)); }
+  .meter { display: inline-flex; gap: 2px; } .meter i { width: 7px; height: 10px; border-radius: 1px; background: #1c271d; } .meter i.on { background: var(--g3d-chlorophyll); } .meter i.hot { background: var(--g3d-amber); }
+  .readouts { display: inline-flex; border: 1px solid var(--g3d-bark); border-radius: 8px; background: #0c130f; } .readouts span { padding: 4px 12px; border-right: 1px solid var(--g3d-bark); } .readouts span:last-child { border: 0; } .readouts small { display: block; font-size: 10.5px; letter-spacing: .08em; color: var(--g3d-sage); font-weight: 600; } .readouts b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .wave path { fill: none; stroke: var(--g3d-chlorophyll); stroke-width: 1.6; stroke-linejoin: round; } .wave.amber path { stroke: var(--g3d-amber); }
+  .row { position: relative; width: 300px; display: flex; align-items: center; gap: 11px; padding: 8px 10px; border-radius: 9px; } .row.is-hover { background: var(--g3d-lichen); } .row.is-selected { border: 1px solid rgba(174,224,120,.55); background: linear-gradient(90deg, rgba(126,224,88,.12), rgba(126,224,88,.03)); }
+  .play-dot { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--g3d-bark); color: var(--g3d-chlorophyll); font-size: 11px; } .row-text { flex: 1; display: flex; flex-direction: column; } .row-text small { color: var(--g3d-sage); font-size: 13px; } .star { color: var(--g3d-sage); } .state-tag { position: absolute; right: -70px; font-size: 12px; color: var(--g3d-lichen-text); }
+  .slot { position: relative; width: 230px; height: 54px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--g3d-bark); background: #121b15; } .slot.on { border: 1.5px solid var(--g3d-amber); background: rgba(230,166,82,.12); } .slot small { display: block; color: var(--g3d-sage); font-size: 13px; } .slot .base { flex: 1; border-top: 1px dashed rgba(185,200,186,.3); }
+  .bubble { max-width: 320px; padding: 12px 18px; border-radius: 14px; border: 1px solid rgba(174,224,120,.12); background: linear-gradient(#34452f, #2b3a27); }
+  .card { width: 384px; padding: 16px; border-radius: 12px; border: 1px solid rgba(174,224,120,.14); background: rgba(14,21,17,.9); } .card header { display: flex; align-items: center; gap: 14px; } .card small { display: block; font-size: 12px; letter-spacing: .08em; color: var(--g3d-sage); font-weight: 600; } .card .actions { display: flex; gap: 10px; margin-top: 14px; }
+  .knob { position: relative; width: 120px; text-align: center; } .knob svg { display: block; margin: 0 auto; } .knob b { display: block; letter-spacing: .06em; font-size: 14px; } .knob span { color: var(--g3d-sprout); }
+  .sector { display: inline-grid; place-items: center; width: 64px; height: 44px; border-radius: 6px; font-weight: 600; font-size: 20px; color: #ece4cf; background: #2c3b23; } .sector.hover { background: #34462a; } .sector.on { background: linear-gradient(#e6b464, #c99a52); color: #fff3dc; }
+  .note { color: var(--g3d-sage); font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body><main>
+<h1>StrudelAI — Garden 3D Design System</h1>
+<p class="lede">Living sheet for the Garden 3D rebuild. Tokens are linked from <code>src/styles/garden3d-tokens.css</code>, so the app and this sheet share one source. Waveforms are computed from real genomes. The 3D instrument is shown live at <code>/garden-lab</code> (dev only). Figma MCP is not authorised here, so this sheet is the documented fallback.</p>
+
+<section><h2>Palette</h2><div class="grid"><div class="swatch"><i style="background:#0c130f"></i><b>--g3d-subsoil</b><code>#0c130f</code></div>
+<div class="swatch"><i style="background:#101814"></i><b>--g3d-loam</b><code>#101814</code></div>
+<div class="swatch"><i style="background:#18231d"></i><b>--g3d-canopy</b><code>#18231d</code></div>
+<div class="swatch"><i style="background:#1d2922"></i><b>--g3d-moss</b><code>#1d2922</code></div>
+<div class="swatch"><i style="background:#223029"></i><b>--g3d-lichen</b><code>#223029</code></div>
+<div class="swatch"><i style="background:#2b3a30"></i><b>--g3d-bark</b><code>#2b3a30</code></div>
+<div class="swatch"><i style="background:#35483e"></i><b>--g3d-seam</b><code>#35483e</code></div>
+<div class="swatch"><i style="background:#e6a652"></i><b>--g3d-brass</b><code>#e6a652</code></div>
+<div class="swatch"><i style="background:#f6b765"></i><b>--g3d-amber</b><code>#f6b765</code></div>
+<div class="swatch"><i style="background:#b9823d"></i><b>--g3d-brass-deep</b><code>#b9823d</code></div>
+<div class="swatch"><i style="background:#6b4a1f"></i><b>--g3d-brass-shadow</b><code>#6b4a1f</code></div>
+<div class="swatch"><i style="background:#7ee058"></i><b>--g3d-chlorophyll</b><code>#7ee058</code></div>
+<div class="swatch"><i style="background:#aee078"></i><b>--g3d-sprout</b><code>#aee078</code></div>
+<div class="swatch"><i style="background:#4f9a32"></i><b>--g3d-chlorophyll-deep</b><code>#4f9a32</code></div>
+<div class="swatch"><i style="background:#eef2eb"></i><b>--g3d-bone</b><code>#eef2eb</code></div>
+<div class="swatch"><i style="background:#b9c8ba"></i><b>--g3d-sage</b><code>#b9c8ba</code></div>
+<div class="swatch"><i style="background:#8fa293"></i><b>--g3d-lichen-text</b><code>#8fa293</code></div>
+<div class="swatch"><i style="background:#f29789"></i><b>--g3d-rust</b><code>#f29789</code></div></div></section>
+
+<section><h2>Typography (Geist; tabular figures for readouts)</h2><div class="type">
+<div><small>Display 24/600</small><span style="font-size:24px;font-weight:600">Synplant Garden</span></div>
+<div><small>Title 18/600</small><span style="font-size:18px;font-weight:600">Bass patches</span></div>
+<div><small>Body 15/500</small><span style="font-size:15px;font-weight:500">Give this bass more sub punch and make it warmer.</span></div>
+<div><small>Small 13</small><span style="font-size:13px;color:var(--g3d-sage)">c1 eb1 bb1 bb2</span></div>
+<div><small>Caps 12.5/600 (reference only)</small><span style="font-size:12.5px;font-weight:600;letter-spacing:.1em;color:var(--g3d-sage)">PROJECT · CHANNELS · TUNING</span></div>
+<div><small>Readout 17/600</small><span style="font-size:17px;font-weight:600;font-variant-numeric:tabular-nums">01 : 01 · 120 · +333 ct</span></div>
+</div></section>
+
+<section><h2>Navigation and transport</h2><div class="grid">
+<div class="nav"><span>Home</span><span>Arrange</span><span>Code</span><span class="on">Garden</span><span>DJ</span><span>SSNN</span></div>
+<span class="pill">PAT <b style="background:var(--g3d-chlorophyll);color:#10200a;padding:2px 7px;border-radius:5px">SONG</b></span>
+<span class="readouts"><span><small>BAR · BEAT</small><b>01 : 01</b></span><span><small>BPM</small><b>120</b></span><span><small>KEY</small><b>C minor</b></span></span>
+<span class="meter"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="hot"></i><i></i><i></i></span>
+<span class="pill"><i class="dot"></i>Audio ready</span>
+</div><p class="note">Meters read the real studio analyser (transform-only animation). They are dimmed when the signal cannot be attributed.</p></section>
+
+<section><h2>Buttons and selectors (idle · hover · pressed · disabled · focus)</h2><div class="grid">
+<span class="btn">Audition</span><span class="btn is-hover">Audition</span><span class="btn is-pressed">Audition</span><span class="btn is-disabled">Audition</span><span class="btn is-focus">Audition</span>
+<span class="btn primary">Apply sound</span><span class="btn primary is-hover">Apply sound</span><span class="btn forest">Grow Forest</span>
+</div><div class="grid" style="margin-top:14px">
+<span class="tabs"><span>Patches</span><span class="on">Grow</span><span>DNA</span><span>Genopatch</span><span>Perform</span></span>
+<span class="seg"><span>Gentle</span><span>Wild</span><span class="on">Chaos</span></span>
+<span class="pill">120 BPM</span><span class="pill">C minor</span><span class="pill">Bass</span>
+</div></section>
+
+<section><h2>Instrument controls (3D look, DOM interaction)</h2><div class="grid">
+<span class="sector">C</span><span class="sector hover">D</span><span class="sector on">C#</span>
+<div class="knob"><b>ATONALITY</b><svg viewBox="0 0 80 80" width="80" height="80"><path d="M13.0 58.9 A33 33 0 1 1 67.0 58.9" fill="none" stroke="#26331f" stroke-width="3"/><path d="M13.0 58.9 A33 33 0 0 1 38.6 7.0" fill="none" stroke="#7ee058" stroke-width="3"/><circle cx="40" cy="40" r="22" fill="#1a1a0c"/><circle cx="40" cy="38" r="18" fill="url(#brass)"/><defs><radialGradient id="brass" cx="35%" cy="30%"><stop offset="0" stop-color="#f7d394"/><stop offset=".6" stop-color="#d89d46"/><stop offset="1" stop-color="#7a5220"/></radialGradient></defs></svg><span>49%</span></div><div class="knob"><b>RELEASE</b><svg viewBox="0 0 80 80" width="80" height="80"><path d="M13.0 58.9 A33 33 0 1 1 67.0 58.9" fill="none" stroke="#26331f" stroke-width="3"/><path d="M13.0 58.9 A33 33 0 1 1 71.0 28.6" fill="none" stroke="#7ee058" stroke-width="3"/><circle cx="40" cy="40" r="22" fill="#1a1a0c"/><circle cx="40" cy="38" r="18" fill="url(#brass)"/><defs><radialGradient id="brass" cx="35%" cy="30%"><stop offset="0" stop-color="#f7d394"/><stop offset=".6" stop-color="#d89d46"/><stop offset="1" stop-color="#7a5220"/></radialGradient></defs></svg><span>3.12 s</span></div><div class="knob"><b>TUNING</b><svg viewBox="0 0 80 80" width="80" height="80"><path d="M13.0 58.9 A33 33 0 1 1 67.0 58.9" fill="none" stroke="#26331f" stroke-width="3"/><path d="M13.0 58.9 A33 33 0 1 1 70.9 28.4" fill="none" stroke="#7ee058" stroke-width="3"/><circle cx="40" cy="40" r="22" fill="#1a1a0c"/><circle cx="40" cy="38" r="18" fill="url(#brass)"/><defs><radialGradient id="brass" cx="35%" cy="30%"><stop offset="0" stop-color="#f7d394"/><stop offset=".6" stop-color="#d89d46"/><stop offset="1" stop-color="#7a5220"/></radialGradient></defs></svg><span>+333 ct</span></div>
+</div><p class="note">Sectors: olive idle, lifted hover, brass selected, 1 unit of press travel. Knobs: −125°…+125° travel, value arc in chlorophyll, readout below. Both render in R3F under DOM hit areas that keep every existing test hook.</p></section>
+
+<section><h2>Mutation library rows</h2><div class="panel" style="display:inline-block"><div class="row is-selected"><span class="play-dot">▶</span><span class="row-text"><b>Fierce square</b><small>c1 c2 bb2 bb1</small></span><svg class="wave " viewBox="0 0 64 22" width="64" height="22" aria-hidden="true"><path d="M2.00 15.78 L2.95 11.83 L3.90 6.35 L4.86 2.71 L5.81 2.00 L6.76 3.15 L7.71 4.35 L8.67 4.60 L9.62 4.10 L10.57 3.61 L11.52 3.53 L12.48 3.70 L13.43 3.72 L14.38 3.47 L15.33 3.17 L16.29 3.08 L17.24 3.26 L18.19 3.49 L19.14 3.60 L20.10 3.56 L21.05 3.52 L22.00 3.60 L22.95 3.87 L23.90 4.12 L24.86 6.98 L25.81 12.47 L26.76 16.65 L27.71 18.03 L28.67 17.31 L29.62 15.98 L30.57 15.42 L31.52 15.91 L32.48 16.66 L33.43 16.94 L34.38 16.81 L35.33 16.82 L36.29 17.24 L37.24 17.75 L38.19 18.05 L39.14 18.11 L40.10 18.03 L41.05 18.08 L42.00 18.29 L42.95 18.55 L43.90 18.68 L44.86 18.67 L45.81 18.60 L46.76 18.59 L47.71 18.63 L48.67 18.67 L49.62 18.62 L50.57 18.49 L51.52 18.35 L52.48 18.23 L53.43 18.12 L54.38 17.99 L55.33 17.81 L56.29 17.51 L57.24 14.15 L58.19 8.64 L59.14 4.59 L60.10 3.46 L61.05 4.43 L62.00 5.67"/></svg><span class="star">☆</span><em class="state-tag">selected</em></div>
+<div class="row is-hover"><span class="play-dot">▶</span><span class="row-text"><b>Warm triangle</b><small>c1 eb1 bb1 bb2</small></span><svg class="wave " viewBox="0 0 64 22" width="64" height="22" aria-hidden="true"><path d="M2.00 10.82 L2.95 10.14 L3.90 9.46 L4.86 8.78 L5.81 8.10 L6.76 7.42 L7.71 6.75 L8.67 6.08 L9.62 5.43 L10.57 4.80 L11.52 4.18 L12.48 3.58 L13.43 3.01 L14.38 2.48 L15.33 2.00 L16.29 2.43 L17.24 2.94 L18.19 3.43 L19.14 3.87 L20.10 4.29 L21.05 4.78 L22.00 5.33 L22.95 5.90 L23.90 6.45 L24.86 6.99 L25.81 7.52 L26.76 8.10 L27.71 8.69 L28.67 9.29 L29.62 9.87 L30.57 10.46 L31.52 11.04 L32.48 11.64 L33.43 12.24 L34.38 12.84 L35.33 13.42 L36.29 14.00 L37.24 14.58 L38.19 15.16 L39.14 15.73 L40.10 16.29 L41.05 16.84 L42.00 17.37 L42.95 17.90 L43.90 18.41 L44.86 18.90 L45.81 19.39 L46.76 19.87 L47.71 19.89 L48.67 19.31 L49.62 18.73 L50.57 18.22 L51.52 17.72 L52.48 17.18 L53.43 16.56 L54.38 15.90 L55.33 15.23 L56.29 14.57 L57.24 13.93 L58.19 13.27 L59.14 12.58 L60.10 11.87 L61.05 11.19 L62.00 10.52"/></svg><span class="star">☆</span><em class="state-tag">hover</em></div>
+<div class="row "><span class="play-dot">▶</span><span class="row-text"><b>Chaos square</b><small>c1 bb2 bb2 bb2</small></span><svg class="wave " viewBox="0 0 64 22" width="64" height="22" aria-hidden="true"><path d="M2.00 7.74 L2.95 2.69 L3.90 2.63 L4.86 4.58 L5.81 5.53 L6.76 4.70 L7.71 3.24 L8.67 2.52 L9.62 2.88 L10.57 3.52 L11.52 3.62 L12.48 3.02 L13.43 2.29 L14.38 2.05 L15.33 2.32 L16.29 2.64 L17.24 2.69 L18.19 2.50 L19.14 2.48 L20.10 2.96 L21.05 3.16 L22.00 2.00 L22.95 12.23 L23.90 17.74 L24.86 15.83 L25.81 15.18 L26.76 14.03 L27.71 14.98 L28.67 16.85 L29.62 17.53 L30.57 16.88 L31.52 16.12 L32.48 16.27 L33.43 17.29 L34.38 18.26 L35.33 18.41 L36.29 17.95 L37.24 17.86 L38.19 18.36 L39.14 18.65 L40.10 19.17 L41.05 19.17 L42.00 19.16 L42.95 18.94 L43.90 19.29 L44.86 19.56 L45.81 19.54 L46.76 19.39 L47.71 19.23 L48.67 19.12 L49.62 19.12 L50.57 19.10 L51.52 19.00 L52.48 18.87 L53.43 18.81 L54.38 18.86 L55.33 19.48 L56.29 3.35 L57.24 3.72 L58.19 5.13 L59.14 6.73 L60.10 7.03 L61.05 5.86 L62.00 4.31"/></svg><span class="star">☆</span><em class="state-tag">idle</em></div></div></section>
+
+<section><h2>Variation slots</h2><div class="grid">
+<div class="slot on"><span class="play-dot" style="background:linear-gradient(#f2bb6c,#cf8f40);color:#2b1806;border:0">▶</span><span style="flex:1"><b>Original</b><small>Your current sound</small></span><svg class="wave amber" viewBox="0 0 50 22" width="50" height="22" aria-hidden="true"><path d="M2.00 15.07 L2.73 6.78 L3.46 2.00 L4.19 3.55 L4.92 6.12 L5.65 6.43 L6.38 5.08 L7.11 3.82 L7.84 3.57 L8.57 4.07 L9.30 4.55 L10.03 4.47 L10.76 3.95 L11.49 3.48 L12.22 3.44 L12.95 3.74 L13.68 3.98 L14.41 3.94 L15.14 3.76 L15.87 3.68 L16.60 3.79 L17.33 4.06 L18.06 4.26 L18.79 4.33 L19.52 4.42 L20.25 4.49 L20.98 4.76 L21.71 4.99 L22.44 5.22 L23.17 5.46 L23.90 5.41 L24.63 8.20 L25.37 16.87 L26.10 19.77 L26.83 17.48 L27.56 15.30 L28.29 15.62 L29.02 17.02 L29.75 18.14 L30.48 18.16 L31.21 17.62 L31.94 17.26 L32.67 17.48 L33.40 18.09 L34.13 18.48 L34.86 18.44 L35.59 18.17 L36.32 18.00 L37.05 18.11 L37.78 18.33 L38.51 18.39 L39.24 18.23 L39.97 18.01 L40.70 17.86 L41.43 17.80 L42.16 17.76 L42.89 17.65 L43.62 17.43 L44.35 17.16 L45.08 16.96 L45.81 16.85 L46.54 16.62 L47.27 15.21 L48.00 6.66"/></svg></div>
+<div class="slot"><span style="width:110px"><b>A</b><small>Not grown yet</small></span><span class="base"></span></div>
+</div><p class="note">Ungrown slots show a dashed baseline. There is no invented waveform for a sound that does not exist yet.</p></section>
+
+<section><h2>Strudel chat</h2><div class="grid" style="align-items:flex-start">
+<div class="bubble">Give this bass more sub punch and make it warmer.</div>
+<div class="card"><header><span class="play-dot" style="width:36px;height:36px;background:radial-gradient(circle at 35% 30%,#a3e874,#5fbf3c);color:#0f2109;border:0">▶</span><span style="flex:1"><b style="font-size:19px">Warm Sub Square</b><small>BASS · C MINOR · 120 BPM</small></span><svg class="wave " viewBox="0 0 110 34" width="110" height="34" aria-hidden="true"><path d="M2.00 26.17 L3.34 22.86 L4.68 17.27 L6.03 11.33 L7.37 6.43 L8.71 3.31 L10.05 2.02 L11.39 2.00 L12.73 2.64 L14.08 3.41 L15.42 4.09 L16.76 4.58 L18.10 4.93 L19.44 5.14 L20.78 5.14 L22.13 4.94 L23.47 4.55 L24.81 4.08 L26.15 3.68 L27.49 3.43 L28.84 3.35 L30.18 3.41 L31.52 3.52 L32.86 3.62 L34.20 3.72 L35.54 3.81 L36.89 3.95 L38.23 4.10 L39.57 4.31 L40.91 4.51 L42.25 4.73 L43.59 4.91 L44.94 5.14 L46.28 5.37 L47.62 5.65 L48.96 5.95 L50.30 6.26 L51.65 6.61 L52.99 6.89 L54.33 8.80 L55.67 13.64 L57.01 19.65 L58.35 25.12 L59.70 29.09 L61.04 31.13 L62.38 31.66 L63.72 31.23 L65.06 30.49 L66.41 29.77 L67.75 29.23 L69.09 28.84 L70.43 28.60 L71.77 28.54 L73.11 28.68 L74.46 29.04 L75.80 29.52 L77.14 30.00 L78.48 30.37 L79.82 30.56 L81.16 30.59 L82.51 30.53 L83.85 30.46 L85.19 30.39 L86.53 30.35 L87.87 30.27 L89.22 30.16 L90.56 30.01 L91.90 29.84 L93.24 29.67 L94.58 29.49 L95.92 29.32 L97.27 29.11 L98.61 28.88 L99.95 28.62 L101.29 28.31 L102.63 28.03 L103.97 27.69 L105.32 27.41 L106.66 25.45 L108.00 20.55"/></svg></header>
+<div class="actions"><span class="btn" style="flex:1;justify-content:center">Audition</span><span class="btn primary" style="flex:1.2;justify-content:center">Apply to Arrange</span></div>
+<p class="note" style="margin:10px 0 0">Source label: "AI · &lt;model&gt;" or "Local interpreter — AI unavailable".</p></div>
+</div></section>
+
+<section><h2>3D materials (parts.json)</h2><div class="grid"><div class="swatch"><i style="background:#d89d46"></i><b>brass</b><code>#d89d46 · metal 1 · rough 0.3</code></div>
+<div class="swatch"><i style="background:#d89d46"></i><b>brassRim</b><code>#d89d46 · metal 1 · rough 0.26</code></div>
+<div class="swatch"><i style="background:#dca857"></i><b>brassSelected</b><code>#dca857 · metal 0.6 · rough 0.36</code></div>
+<div class="swatch"><i style="background:#141c16"></i><b>olive</b><code>#141c16 · metal 0.4 · rough 0.5</code></div>
+<div class="swatch"><i style="background:#2c3b23"></i><b>sector</b><code>#2c3b23 · metal 0.5 · rough 0.42</code></div>
+<div class="swatch"><i style="background:#34462a"></i><b>sectorHover</b><code>#34462a · metal 0.5 · rough 0.42</code></div>
+<div class="swatch"><i style="background:#0b120d"></i><b>recess</b><code>#0b120d · metal 0.2 · rough 0.7</code></div>
+<div class="swatch"><i style="background:#1a1a0c"></i><b>knurl</b><code>#1a1a0c · metal 0.35 · rough 0.5</code></div>
+<div class="swatch"><i style="background:#7fc24c"></i><b>leaf</b><code>#7fc24c</code></div>
+<div class="swatch"><i style="background:#d6f0a0"></i><b>vein</b><code>#d6f0a0</code></div>
+<div class="swatch"><i style="background:#ad7d33"></i><b>seed</b><code>#ad7d33 · metal 0.35 · rough 0.36</code></div>
+<div class="swatch"><i style="background:#b88c46"></i><b>root</b><code>#b88c46</code></div>
+<div class="swatch"><i style="background:#26481c"></i><b>moss</b><code>#26481c</code></div></div></section>
+</main></body></html>

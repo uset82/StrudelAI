@@ -1,0 +1,419 @@
+/*
+ * Optical key: the one button style of StrudelAI.
+ *
+ * App copy of the shared skill `.agents/skills/strudel-optical-button` (references/optical-button.css),
+ * same class names. A key is a small manufactured object: a deep smoked-glass face (::before) set in
+ * a clearer base (the element), lit by one broad highlight from the upper left and one narrow band on
+ * the right, with everything else dark. Brass only where the hand commits or marks a selection;
+ * green only while something is alive.
+ *
+ * Use:  import '@/styles/optical-key.css';   (it brings the --g3d-* tokens)
+ *   <button className="optical-key">Patches</button>
+ *   <button className="optical-key optical-key--commit">Plant seed</button>
+ *   <button className="optical-key optical-key--tab" aria-pressed={on}>Wild</button>
+ *
+ * Additions to the skill's reference, for real screens:
+ * - `--tab`: compact padding for tabs, segmented choices and toolbars (still 44 px tall).
+ * - `--stack`: a two-line key (label + caption), for slots, shelves and preset tiles.
+ * - Latched: `aria-pressed="true"`, `aria-selected="true"`, `aria-current="page"` or `.is-selected`
+ *   lifts the face one step and draws a 2 px brass underline inside it. It reads in grayscale.
+ * - `.optical-key-group`: the recessed well that holds a row of keys.
+ *
+ * How it is built: roles and states change only the --ok-* custom properties (low specificity,
+ * so source order decides). One "paint" rule turns those properties into pixels. It repeats the
+ * class to win over older surface rules that style bare buttons (for example
+ * `.garden-actions button`, `.garden-grow button:focus-visible`) without !important. It never sets
+ * width or margin, so layout utilities (w-full, mt-3, ml-auto, flex-1) keep working.
+ */
+@import "./garden3d-tokens.css";
+
+/* 1. Tunables ----------------------------------------------------------------------------- */
+
+.optical-key {
+    /* Geometry. UI keys are wide, so proportions come from the key's own height. */
+    --ok-h: 44px;
+    --ok-pad-x: calc(var(--ok-h) * 0.5);
+    --ok-pad-y: 0px;
+    --ok-inset: calc(var(--ok-h) * 0.075);       /* base band: the face is 85% of the height */
+    --ok-radius-outer: calc(var(--ok-h) * 0.15); /* restrained outer corners */
+    --ok-radius-inner: calc(var(--ok-h) * 0.31); /* much broader inner corners */
+    --ok-wall: 3px;                              /* near wall: the thickness seen under the key */
+    --ok-gap: 8px;
+    --ok-icon: 14px;
+    --ok-font-size: 0.8125rem;
+    --ok-display: inline-flex;
+    --ok-justify: center;
+    --ok-align: center;
+    --ok-wrap: nowrap;
+
+    /* Materials (secondary role: forest-olive smoked glass). */
+    --ok-body: var(--g3d-moss);
+    --ok-body-deep: var(--g3d-loam);
+    --ok-base: var(--g3d-lichen);
+    --ok-wall-color: var(--g3d-subsoil);
+    --ok-label: var(--g3d-bone);
+
+    /* Light. Upper-left softbox, lateral strip, faint sheen; alpha 0-1. */
+    --ok-softbox: 0.26;
+    --ok-strip: 0.2;
+    --ok-sheen: 0.07;
+    --ok-press-shadow: 0 0 0 0 transparent;
+    --ok-latch: 0 0 0 0 transparent;
+
+    /* Motion. */
+    --ok-travel: 0px;
+    --ok-scale: 1;
+    --ok-cursor: pointer;
+}
+
+/* Roles: one material language. Brass only where the hand commits, green only while alive. */
+.optical-key--commit {
+    --ok-body: var(--g3d-brass-shadow);                                /* deep amber glass */
+    --ok-body-deep: color-mix(in oklab, var(--g3d-brass-shadow) 55%, black);
+    --ok-base: var(--g3d-brass-deep);                                  /* brass micro-bevel */
+    --ok-wall-color: color-mix(in oklab, var(--g3d-brass-shadow) 60%, black);
+    --ok-softbox: 0.24;
+}
+
+.optical-key--alive {
+    --ok-body: color-mix(in oklab, var(--g3d-chlorophyll-deep) 60%, black);
+    --ok-body-deep: color-mix(in oklab, var(--g3d-chlorophyll-deep) 30%, black);
+    --ok-base: var(--g3d-chlorophyll-deep);
+    --ok-strip: 0.26;
+}
+
+/* Sizes and shapes. 44 px is the floor at every breakpoint. */
+.optical-key--hero {
+    --ok-h: 56px;
+    --ok-font-size: 0.9375rem;
+}
+
+.optical-key--tab {
+    --ok-pad-x: 14px;
+    --ok-gap: 6px;
+    --ok-font-size: 0.75rem;
+}
+
+.optical-key--square {
+    --ok-pad-x: 0px;
+    --ok-icon: 16px;
+    width: var(--ok-h);
+}
+
+.optical-key--stack {
+    --ok-display: grid;
+    --ok-justify: start;
+    --ok-align: left;
+    --ok-wrap: normal;
+    --ok-pad-y: 6px;
+    --ok-pad-x: 12px;
+    --ok-gap: 1px;
+    align-content: center;
+    justify-items: start;
+}
+
+/* A key in a narrow grid cell: tight padding, and a long label may wrap to a second line. */
+.optical-key--fit {
+    --ok-pad-x: 6px;
+    --ok-pad-y: 4px;
+    --ok-gap: 4px;
+    --ok-wrap: normal;
+    --ok-font-size: 0.6875rem;
+}
+
+/* A tile: a stacked key with a title and a description line (presets, shelves). */
+.optical-key--tile {
+    --ok-pad-y: 10px;
+    --ok-pad-x: 14px;
+    --ok-radius-outer: 8px;
+    --ok-radius-inner: 12px;
+}
+
+/* Latched: a selected tab or slot, a toggle that is on. Brass marks selection; alive keys already say "on". */
+.optical-key:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], .is-selected):where(:not(:disabled, [aria-disabled="true"], .is-disabled, .optical-key--alive)) {
+    --ok-latch: inset 0 -2px 0 0 var(--g3d-brass);
+}
+
+.optical-key:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], .is-selected):where(:not(:disabled, [aria-disabled="true"], .is-disabled, .optical-key--alive, .optical-key--commit)) {
+    --ok-body: var(--g3d-lichen);
+    --ok-body-deep: var(--g3d-moss);
+}
+
+/* States. The .is-* classes mirror the pseudo-classes so a proof sheet can hold a state. */
+.optical-key:hover,
+.optical-key.is-hover {
+    --ok-softbox: 0.34;
+}
+
+.optical-key:active,
+.optical-key.is-active {
+    --ok-softbox: 0.08;
+    --ok-strip: 0.08;
+    --ok-press-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+    --ok-wall: 1px;
+    --ok-travel: 1px;
+    --ok-scale: 0.985;
+}
+
+.optical-key:disabled,
+.optical-key.is-disabled,
+.optical-key[aria-disabled="true"] {
+    --ok-softbox: 0.05;
+    --ok-strip: 0.04;
+    --ok-sheen: 0;
+    --ok-body: var(--g3d-canopy);
+    --ok-body-deep: var(--g3d-loam);
+    --ok-base: var(--g3d-moss);
+    --ok-label: color-mix(in oklab, var(--g3d-bone) 55%, var(--g3d-canopy));
+    --ok-latch: 0 0 0 0 transparent;
+    --ok-wall: 3px;
+    --ok-press-shadow: 0 0 0 0 transparent;
+    --ok-travel: 0px;
+    --ok-scale: 1;
+    --ok-cursor: not-allowed;
+}
+
+/* 2. Paint --------------------------------------------------------------------------------- */
+
+.optical-key.optical-key.optical-key {
+    position: relative;
+    isolation: isolate;
+    box-sizing: border-box;
+    display: var(--ok-display);
+    align-items: center;
+    justify-content: var(--ok-justify);
+    gap: var(--ok-gap);
+    min-height: var(--ok-h);
+    min-width: var(--ok-h);
+    padding: var(--ok-pad-y) var(--ok-pad-x);
+    border: 0;
+    border-radius: var(--ok-radius-outer);
+    font: 500 var(--ok-font-size)/1.15 var(--g3d-font);
+    letter-spacing: 0.01em;
+    text-transform: none;
+    text-align: var(--ok-align);
+    text-shadow: none;
+    white-space: var(--ok-wrap);
+    color: var(--ok-label);
+    opacity: 1;
+    cursor: var(--ok-cursor);
+    -webkit-appearance: none;
+    appearance: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transform: translateY(var(--ok-travel)) scale(var(--ok-scale));
+
+    /* Outer base: clearer than the face, darkening toward the near wall. */
+    background: linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--ok-base) 94%, white) 0%,
+        var(--ok-base) 48%,
+        color-mix(in oklab, var(--ok-base) 70%, black) 100%
+    );
+    box-shadow:
+        inset 0 1px 0 rgba(238, 242, 235, 0.13),  /* micro-bevel: lit top edge */
+        inset 1px 0 0 rgba(238, 242, 235, 0.07),  /* lit left edge; light comes from the upper left */
+        inset 0 -1px 0 rgba(0, 0, 0, 0.6),        /* dark near edge */
+        inset -1px 0 0 rgba(0, 0, 0, 0.35),
+        0 var(--ok-wall) 0 0 var(--ok-wall-color),     /* near wall */
+        0 calc(var(--ok-wall) + 1px) 0 0 rgba(0, 0, 0, 0.5);
+    transition:
+        transform var(--g3d-fast) var(--g3d-ease-snappy),
+        box-shadow var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+/* Inner face: the pillow. Painted under the label, over the base. */
+.optical-key.optical-key.optical-key::before {
+    content: "";
+    position: absolute;
+    inset: var(--ok-inset);
+    z-index: -1;
+    border-radius: var(--ok-radius-inner);
+    pointer-events: none;
+    background:
+        radial-gradient(60% 60% at 34% 22%, rgba(255, 255, 255, var(--ok-sheen)), transparent 70%),
+        radial-gradient(
+            120% 100% at 12% -20%,
+            rgba(255, 255, 255, var(--ok-softbox)) 0%,
+            rgba(255, 255, 255, calc(var(--ok-softbox) * 0.3)) 36%,
+            transparent 62%
+        ),
+        linear-gradient(180deg, transparent 44%, rgba(0, 0, 0, 0.32) 100%),
+        linear-gradient(180deg, var(--ok-body) 0%, var(--ok-body-deep) 100%);
+    box-shadow:
+        inset -1px -1px 0 0 rgba(255, 255, 255, var(--ok-strip)), /* strip light: right and near edge */
+        inset -2px -2px 4px -3px rgba(255, 255, 255, calc(var(--ok-strip) * 0.35)),
+        inset 1.5px 1.5px 0 0 rgba(255, 255, 255, calc(var(--ok-softbox) * 0.9)), /* softbox: upper-left fillet */
+        inset 3px 3px 7px -3px rgba(255, 255, 255, calc(var(--ok-softbox) * 0.55)),
+        var(--ok-latch),                                              /* brass underline when latched */
+        0 0 0 1px rgba(0, 0, 0, 0.45),                                /* the seam the face sits in */
+        var(--ok-press-shadow);
+}
+
+.optical-key.optical-key.optical-key svg {
+    flex: none;
+    width: var(--ok-icon);
+    height: var(--ok-icon);
+}
+
+.optical-key.optical-key.optical-key:focus-visible,
+.optical-key.optical-key.optical-key.is-focus {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: 2px;
+}
+
+/* Optional: a faint ghost of the label under the glass coat. Wrap the label in a span. */
+.optical-key__label {
+    display: inline-block;
+    -webkit-box-reflect: below 2px linear-gradient(to bottom, transparent 78%, rgba(0, 0, 0, 0.14));
+}
+
+/* 3. Group: the recessed well that holds a row of keys (tabs, segmented choices, toggles) ---- */
+
+.optical-key-group {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 4px 6px;          /* the extra 2 px below leaves room for the keys' near wall */
+    border-radius: 10px;
+    background: var(--g3d-subsoil);
+    box-shadow:
+        inset 0 2px 5px rgba(0, 0, 0, 0.5),
+        0 0 0 1px var(--g3d-seam);
+}
+
+.optical-key-group--wrap {
+    flex-wrap: wrap;
+}
+
+.optical-key-group--fill > .optical-key {
+    flex: 1 1 0;
+}
+
+/* 4. Command row: the recessed well that holds a prompt, with the commit key at its end ------ */
+
+.command-row {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    min-height: 56px;
+    padding: 4px 4px 6px 14px;
+    border-radius: 14px;
+    background: var(--g3d-subsoil);
+    box-shadow:
+        inset 0 2px 5px rgba(0, 0, 0, 0.5),
+        0 0 0 1px var(--g3d-seam);
+    transition: box-shadow var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+/* No prompt glyph: input and key only. */
+.command-row--bare {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.command-row:focus-within {
+    box-shadow:
+        inset 0 2px 5px rgba(0, 0, 0, 0.5),
+        0 0 0 2px var(--g3d-chlorophyll-deep);
+}
+
+.command-row__prompt {
+    font: 500 0.875rem/1 var(--g3d-mono);
+    color: var(--g3d-brass);
+}
+
+/* Scoped twice so it wins over surface rules that paint every text input (`.instrument :is(input[type="text"])`). */
+.command-row .command-row__input.command-row__input {
+    min-width: 0;
+    width: 100%;
+    height: auto;
+    padding: 8px 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--g3d-bone);
+    font: 400 0.8125rem/1.3 var(--command-font, var(--g3d-font));
+    outline: none;
+}
+
+.command-row__input--seed {
+    --command-font: var(--g3d-mono);
+}
+
+.command-row__input::placeholder {
+    color: var(--g3d-lichen-text);
+}
+
+/* 5. Command option: one row of a palette or menu. Flat glass; brass marks the selection ------ */
+
+.command-option {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 10px;
+    background: linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--g3d-moss) 55%, transparent),
+        color-mix(in oklab, var(--g3d-loam) 55%, transparent)
+    );
+    box-shadow: inset 0 1px 0 rgba(238, 242, 235, 0.04);
+    color: var(--g3d-sage);
+    font: 400 0.8125rem/1.2 var(--g3d-font);
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background var(--g3d-fast) var(--g3d-ease-snappy),
+        color var(--g3d-fast) var(--g3d-ease-snappy);
+}
+
+.command-option:hover,
+.command-option.is-hover {
+    color: var(--g3d-bone);
+    background: linear-gradient(
+        180deg,
+        color-mix(in oklab, var(--g3d-lichen) 70%, transparent),
+        color-mix(in oklab, var(--g3d-moss) 60%, transparent)
+    );
+}
+
+.command-option[aria-selected="true"],
+.command-option.is-selected {
+    color: var(--g3d-bone);
+    box-shadow:
+        inset 2px 0 0 0 var(--g3d-brass),
+        inset 0 -2px 0 0 var(--g3d-brass-deep);
+}
+
+.command-option:focus-visible {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: -2px;
+}
+
+.command-option__key {
+    padding: 4px 6px;
+    border-radius: 6px;
+    background: var(--g3d-subsoil);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.06),
+        0 1px 0 rgba(0, 0, 0, 0.4);
+    color: var(--g3d-lichen-text);
+    font: 500 0.6875rem/1 var(--g3d-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .optical-key.optical-key.optical-key,
+    .command-row,
+    .command-option {
+        transition: none;
+    }
+}

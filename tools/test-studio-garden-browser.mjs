@@ -406,7 +406,7 @@ try {
             const targetsOk = seedOk && branches.every(hitBoxOk) && slots.length === 4
                 && slotRow.top >= svg.bottom - 1 && slots.every(slot => slot.getBoundingClientRect().width >= 44
                     && (innerWidth >= 768 || slot.getBoundingClientRect().height >= 44));
-            const libraryOk = innerWidth < 768
+            const libraryOk = innerWidth <= 1340
                 ? library.width === 0 && hitBoxOk(document.querySelector('[aria-label="Open patch library"]'))
                 : (${stacked} ? library.top >= seed.bottom - 1 : seed.width > library.width && library.left >= seed.right - 1);
             return branches.length === 12

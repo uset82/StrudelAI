@@ -131,3 +131,14 @@
 @media (prefers-reduced-motion: reduce) {
     .bar :is(button, summary) { transition: none; }
 }
+.bar > .status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.bar .meters { min-width: 68px; }
+.bar .readouts { gap: 0; border: 1px solid #43513a; border-radius: 6px; background: #101a10; }
+.bar .key { border: 0; border-radius: 0; border-left: 1px solid #35432c; background: none; box-shadow: none; }
+@media(max-width:767px) {
+    .bar > .brand,.bar > .readouts,.bar > .meters { display: none; }
+    .bar > .nav { grid-column: 1/-1; grid-row: 2; }
+    .bar > .transport { grid-column: 1; grid-row: 1; }
+    .bar > .docks { grid-column: 2; grid-row: 1; }
+    .bar > .settings { grid-column: 3; grid-row: 1; }
+}

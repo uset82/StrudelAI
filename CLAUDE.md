@@ -30,3 +30,22 @@
 - Numbers before geometry: maintain `parts.json` / `orthographic-spec.json` (`0 mm` gaps, `anymachine` `0..1` mechanical pivots).
 - After every change: run `tools/blender/blender_inspect_and_render.py` (`768 px` EEVEE `front`/`side`/`top`/`three_quarter` preview), open the images, list what is wrong in `cm`/`mm`.
 - Max 3 fix rounds per part, then stop and show the user.
+
+## Blender 3D director
+- Skill: `.agents/skills/blender-3d-director/SKILL.md` (+ `art-direction.md`, `prompt-library.md`, `qa-and-ship.md`). It owns art direction, the tool loop and delivery checks; `blender-3d-workflow` still owns geometry rules.
+- Look: `tools/blender/style-presets/*.json`. In-app surfaces use `strudel-hardware` / `grow-subsoil`; `strudel-visual-style` owns the palette.
+- Tools: `blender_run`, `blender_inspect`, `blender_style`, `blender_parts` (DSH `@local/dsh-3d-studio`). Shell equivalent: `blender -b -noaudio --python tools/blender/blender_studio.py -- report|style ...`, then `node tools/blender/contact_sheet.mjs ...`.
+- Loop: build one part, `blender_inspect` at 768 px, open the contact sheet, list defects in `cm`/`mm`, fix, max 3 rounds.
+
+## Shared skills and slash commands (Claude Code)
+
+- **Bridges.** Every repo skill lives once, in `.agents/skills/<name>/SKILL.md`. Claude Code sees all of them through the bridges in `.claude/skills/`, which `node tools/agent-skills/sync-claude-skills.mjs` generates (`--check` lists stale ones). Edit only the canonical file, then re-run the sync.
+- **Buttons.** Buttons, keys, pads, toggles, pills, chips and command rows use `strudel-optical-button` together with `strudel-visual-style`.
+- **Slash commands** (`.claude/commands/`):
+  - `/glass-button "<label>" [secondary|commit|alive] [css|render|glb|prompt]`
+  - `/blender-part <asset>/<part>`
+  - `/blender-ship <asset> [web|engine|roblox|print]`
+- **Which Claude for 3D work:**
+  - Opus 5.5 for almost everything.
+  - Fable 5.2 for long jobs and whole scenes, and to lead Opus agents.
+  - Sonnet 5.5 for simple parts and variants. Give variant subagents `model: "sonnet"`.

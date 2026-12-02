@@ -18,8 +18,27 @@ function readGlb(buffer: Buffer) {
         nodes: Array<{ name?: string }>;
         materials: Array<{ name?: string; pbrMetallicRoughness?: unknown }>;
         buffers?: Array<{ uri?: string; byteLength: number }>;
+        images?: Array<{ uri?: string; bufferView?: number }>;
+        extensionsRequired?: string[];
     };
 }
+
+test('Live Garden bundles expose their CAD and botanical prototypes under 1 MB', async () => {
+    const [hardwareBytes, specimenBytes] = await Promise.all([
+        readFile(resolve(root, 'public/models/garden/garden-hardware.glb')),
+        readFile(resolve(root, 'public/models/garden/garden-specimen.glb')),
+    ]);
+    const hardware = readGlb(hardwareBytes);
+    const specimen = readGlb(specimenBytes);
+    assert.deepEqual(hardware.nodes.map(node => node.name).sort(), ['Brass_Rim', 'Inner_Brass_Ring', 'Knob_Cap']);
+    assert.deepEqual(specimen.nodes.map(node => node.name).sort(), ['Leaf_Lanceolate', 'Leaf_Ovate', 'Leaf_Serrated', 'Seed_Pod']);
+    assert.ok(specimen.images?.length === 2 && specimen.images.every(image => !image.uri && image.bufferView !== undefined));
+    for (const glb of [hardware, specimen]) {
+        assert.ok(glb.buffers?.length === 1 && glb.buffers.every(buffer => !buffer.uri));
+        assert.equal(glb.extensionsRequired?.length ?? 0, 0, 'Browser loading must use the built-in glTF decoder');
+    }
+    assert.ok(hardwareBytes.length + specimenBytes.length < 1_000_000);
+});
 
 test('Garden Blender export has relief controls, a botanical plant, and a validated Cycles render', async () => {
     const [instrumentBytes, plantBytes, previewBytes] = await Promise.all([
