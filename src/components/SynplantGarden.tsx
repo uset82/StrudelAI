@@ -985,16 +985,13 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         }
         const status = engine.getStatus();
         if (status.audioState !== 'running' || status.phrasePlaying) return;
-        hoverRef.current = branch;
         const snap = liveSnapshotRef.current;
-        const slot = snap.selectedSlot;
-        const seed = snap.slotSeeds[slot];
-        if (snap.target.trackId === 'drums' && isDrumKitId(seed.drumKit)) {
-            handleSectorHover(branch);
-            return;
-        }
+        // Keep moving inside the inner plant glass silent on Drums so branches can be
+        // hovered and dragged freely without triggering C..B drum beats.
+        if (snap.target.trackId === 'drums') return;
+        hoverRef.current = branch;
         holdAtBranch(branch, last !== null && status.listening);
-    }, [handleSectorHover, holdAtBranch]);
+    }, [holdAtBranch]);
 
     const handleWheelAudition = useCallback((active: boolean, allowUnlock = false) => {
         const engine = engineRef.current;
@@ -1986,7 +1983,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                             wheelNeutral={wheelRest}
                                             onModWheelChange={changeModWheel}
                                             onWheelAudition={handleWheelAudition}
-                                            proximityEnabled={auditionStatus.audioState === 'running' && !auditionStatus.phrasePlaying}
+                                            proximityEnabled={auditionStatus.audioState === 'running' && !auditionStatus.phrasePlaying && activeTrack !== 'drums'}
                                             onProximityChange={handleProximity}
                                             onPlayNote={playRingNote}
                                             onSectorHover={handleSectorHover}

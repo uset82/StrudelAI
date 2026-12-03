@@ -7,7 +7,8 @@ import { GARDEN_SEED_SIZE, getGardenPlantSkeleton, hitGardenPlantBranch, nearest
 import { GardenPlantScene } from './GardenPlantScene';
 import {
     GARDEN_BRANCH_LABELS, GARDEN_CENTER, GARDEN_PLANT_LIMIT, GARDEN_RING_HIT_INNER_RATIO,
-    GARDEN_RING_HIT_RATIO, GARDEN_VIEW, branchAngle, branchFromPoint, clamp01, growthPercent,
+    GARDEN_RING_HIT_RATIO, GARDEN_RING_INNER_RATIO, GARDEN_RING_OUTER_RATIO, GARDEN_VIEW,
+    branchAngle, branchFromPoint, clamp01, growthPercent,
     sectorLabelPosition, sectorPath, type GardenGesture, type GardenPointerType,
 } from './homeGardenContracts';
 import styles from './GardenRadialControl.module.css';
@@ -60,6 +61,19 @@ const WHEEL_MIN = 36;
 const WHEEL_TRAVEL = 23;
 /** Snappy live drag span in 200-unit view space (~54% faster branch response per pixel of hand travel). */
 const LIVE_DRAG_TRAVEL = 26;
+/**
+ * Strict outer note-ring hover band in 200-unit view space (visible C..B faces span 68..96).
+ * Leaving a 3-unit buffer outside the inner brass bezel (67.9) ensures moving inside the
+ * plant glass chamber never triggers outer-ring drum beats or note sectors.
+ */
+const RING_HOVER_INNER = GARDEN_RING_INNER_RATIO * GARDEN_VIEW + 3;
+const RING_HOVER_OUTER = GARDEN_RING_OUTER_RATIO * GARDEN_VIEW - 1;
+/** Angular hysteresis (~2.2 deg) at sector seams so tiny hand jitter never bounces between neighbors. */
+const SECTOR_SEAM_HYSTERESIS = (2.2 * Math.PI) / 180;
+/** Cooldown (ms) before re-triggering the exact same sector after a brief rim exit/re-entry. */
+const SAME_SECTOR_COOLDOWN_MS = 90;
+/** Calm dwell (ms) before inner-bulb melodic twig proximity previews a held note. */
+const INNER_PROXIMITY_DWELL_MS = 85;
 function wheelPoint(radius: number, degrees: number) {
     const radians = degrees * Math.PI / 180;
     return { x: 100 + radius * Math.cos(radians), y: 100 + radius * Math.sin(radians) };
@@ -77,6 +91,7 @@ export function GardenRadialControl({
     const [hoverBranch, setHoverBranch] = useState<number | null>(null);
     const [hoverSector, setHoverSector] = useState<number | null>(null);
     const hoveredSector = useRef<number | null>(null);
+    const lastSectorTrigger = useRef<{ sector: number; at: number }>({ sector: -1, at: 0 });
     const hover = useRef<number | null>(null);
     const hoverVoice = useRef<number | null>(null);
     const dwell = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -106,6 +121,11 @@ export function GardenRadialControl({
         }
         if (next !== null) {
             silenceProximity();
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (lastSectorTrigger.current.sector === next && now - lastSectorTrigger.current.at < SAME_SECTOR_COOLDOWN_MS) {
+                return;
+            }
+            lastSectorTrigger.current = { sector: next, at: now };
         }
         onSectorHoverRef.current?.(next);
     }, [silenceProximity, setVisual, threeD]);
@@ -191,6 +211,7 @@ export function GardenRadialControl({
     };
     const senseBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || wheelSounding.current || event.buttons || event.pointerType === 'touch' || !event.isPrimary) return;
+        if (hoveredSector.current !== null) updateSectorHover(null);
         const { x, y, scale } = pointInBulb(event.currentTarget.ownerSVGElement!, event);
         const hit = nearestGardenTwig(skeleton, lengths, x, y, 14 * scale, hover.current, 18 * scale);
         // A fine arc connects the closest twig to the pointer across empty glass.
@@ -214,10 +235,11 @@ export function GardenRadialControl({
             // Direct pitch-to-pitch changes preserve a single continuous voice.
             hoverVoice.current = next;
             onProximity.current?.(next);
-        }, 12);
+        }, INNER_PROXIMITY_DWELL_MS);
     };
     const startBranch = (event: ReactPointerEvent<SVGCircleElement>) => {
         if (disabled || drag.current || wheelSounding.current || !event.isPrimary || event.button !== 0) return;
+        if (hoveredSector.current !== null) updateSectorHover(null);
         const index = hitBranch(event) ?? (event.pointerType === 'touch' ? null : hover.current);
         if (index === null) return;
         clearTimeout(dwell.current);
@@ -368,26 +390,32 @@ export function GardenRadialControl({
         if (!threeD) return;
         return () => setVisual({ hoverSector: null, pressedSector: null, hoverBranch: null, draggingBranch: null });
     }, [threeD, setVisual]);
-    const senseRing = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const senseRing = (event: ReactPointerEvent<Element>) => {
         if (disabled || drag.current || wheelSounding.current || wheelDrag.current) return;
         if (event.pointerType === 'touch' || event.buttons || !event.isPrimary) return;
         const svg = ringRef.current;
         if (!svg) return;
         const { x, y } = pointInBulb(svg, event);
         const dist = Math.hypot(x, y);
-        const inner = GARDEN_RING_HIT_INNER_RATIO * GARDEN_VIEW;
-        const outer = GARDEN_RING_HIT_RATIO * GARDEN_VIEW;
-        if (dist >= inner && dist <= outer) {
-            updateSectorHover(branchFromPoint(x, y, count));
+        if (dist >= RING_HOVER_INNER && dist <= RING_HOVER_OUTER) {
+            const current = hoveredSector.current;
+            let next = branchFromPoint(x, y, count);
+            if (current !== null && next !== current) {
+                let delta = Math.atan2(y, x) - branchAngle(current, count);
+                while (delta > Math.PI) delta -= Math.PI * 2;
+                while (delta < -Math.PI) delta += Math.PI * 2;
+                if (Math.abs(delta) <= (Math.PI / count) + SECTOR_SEAM_HYSTERESIS) {
+                    next = current;
+                }
+            }
+            updateSectorHover(next);
         } else if (hoveredSector.current !== null) {
             updateSectorHover(null);
         }
     };
     const sectorPointer = (i: number) => ({
         onPointerEnter: (event: ReactPointerEvent<SVGGElement>) => {
-            if (disabled || drag.current || wheelSounding.current || wheelDrag.current) return;
-            if (event.pointerType === 'touch' || event.buttons || !event.isPrimary) return;
-            updateSectorHover(i);
+            senseRing(event);
         },
         onPointerLeave: () => {
             if (threeD) setVisual({ pressedSector: null });
