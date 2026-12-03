@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { getAudioContext } from '@strudel/webaudio';
 import { readWorkstationScore } from '@/lib/audio/workstationScore';
+import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 import {
     prepareStudioSamples,
     setTempoBpm,
@@ -63,12 +64,19 @@ export function useWorkstationAudioController({
 
     const unlockInGesture = useCallback(async () => {
         try {
-            // Request resume before init loads worklets or the music request starts.
-            const context: AudioContext = getAudioContext();
-            if (context.state !== 'running' && context.state !== 'closed') {
-                void context.resume().catch(() => {});
+            // Synchronously resume + fire 1-frame unlock buffer inside the active user gesture
+            // before async worklets or sample downloads start.
+            const context = unlockStrudelAudioInGesture();
+            const ok = await unlockRef.current();
+            if (context) {
+                const rateKhz = Math.round((context.sampleRate || 44100) / 100) / 10;
+                useWorkstationStore.getState().setAudioDebugLine(
+                    ok
+                        ? `Audio ${context.state} · ${rateKhz} kHz`
+                        : `Audio ${context.state} — tap Enable audio to unlock`,
+                );
             }
-            return await unlockRef.current();
+            return ok;
         } catch {
             return false;
         }
@@ -172,8 +180,12 @@ export function useWorkstationAudioController({
                         });
                     }
                     applyWorkstationStemMutes(current.stemMuted, current.stemSolo, current.stemGain);
+                    const ctx = getAudioContext() as AudioContext | undefined;
+                    const rateKhz = ctx ? Math.round((ctx.sampleRate || 44100) / 100) / 10 : 48;
                     current.setIsPlaying(true);
+                    current.setCueingStem(null);
                     current.setAudioError(null);
+                    current.setAudioDebugLine(`Audio ${ctx?.state ?? 'running'} · ${rateKhz} kHz`);
                     onAudioErrorRef.current?.('');
                 },
             }});
@@ -192,7 +204,7 @@ export function useWorkstationAudioController({
 
     const stop = useCallback(() => {
         releasePresentationLayer();
-        useWorkstationStore.setState({ isPlaying: false, isCueing: false });
+        useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null });
     }, [releasePresentationLayer]);
 
     const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string) => {
@@ -272,6 +284,10 @@ export function useWorkstationAudioController({
             play,
             refreshScore: play,
             stop,
+            unlockGesture: (previewStem) => {
+                const state = useWorkstationStore.getState();
+                unlockStrudelAudioInGesture({ previewStem: state.isPlaying ? undefined : previewStem });
+            },
             evaluateCode: async (code: string) => {
                 const { isPlaying } = useWorkstationStore.getState();
                 cancelPendingReeval();

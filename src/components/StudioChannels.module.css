@@ -842,6 +842,9 @@
 }
 
 .editor .editorToolbar {
+    position: sticky;
+    top: 0;
+    z-index: 25;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -854,30 +857,47 @@
     font: 11.5px var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
 }
 
+.toolbarPrimary,
+.toolbarSecondary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
 .liveToggle {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
+    padding: 0 7px;
+    min-height: 26px;
+    border: 1px solid rgba(82, 108, 86, 0.42);
+    border-radius: 6px;
+    background: rgba(14, 23, 16, 0.72);
     color: var(--g3d-sage, #b9c8ba);
     font-size: 11px;
     white-space: nowrap;
     cursor: pointer;
 }
 
-.toolbarActions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
+.liveIcon {
+    display: none;
+    color: var(--g3d-amber, #f6b765);
 }
 
-.editor .editorToolbar .toolbarActions :global(.optical-key) {
-    --ok-pad-x: 7px;
+.stopShort {
+    display: none;
+}
+
+.editor .editorToolbar :global(.optical-key) {
+    --ok-pad-x: 6px;
     --ok-pad-y: 3px;
-    --ok-font-size: 11px;
+    --ok-font-size: 10.5px;
     --ok-radius: 6px;
     min-height: 26px;
-    gap: 4px;
+    gap: 3px;
     white-space: nowrap;
 }
 
@@ -887,6 +907,83 @@
 
 .editorToolbar input {
     accent-color: var(--g3d-chlorophyll, #7ee058);
+}
+
+.codeCanvasHost {
+    min-height: 0;
+}
+
+/* Synchronized soft-wrap mirror: exact per-line gutter + pixel-matched overlay textarea */
+.wrapStage {
+    position: relative;
+    width: 100%;
+    min-height: 100%;
+    padding-block: 10px;
+}
+
+.wrapMirror {
+    position: relative;
+    z-index: 0;
+    width: 100%;
+    pointer-events: none;
+}
+
+.wrapLineRow {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    min-height: 24px;
+}
+
+.wrapGutter {
+    flex: 0 0 42px;
+    width: 42px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 4px;
+    padding: 0 6px 0 4px;
+    border-right: 1px solid rgba(53, 72, 62, 0.55);
+    font: 11.5px/24px var(--font-geist-mono), Consolas, monospace;
+    user-select: none;
+}
+
+.wrapCode {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 12px 0 8px;
+    font: 13px/24px var(--font-geist-mono), Consolas, monospace;
+    color: #eef2eb;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.wrapTextarea {
+    position: absolute;
+    top: 10px;
+    bottom: 10px;
+    left: 42px;
+    width: calc(100% - 42px);
+    height: calc(100% - 20px);
+    z-index: 10;
+    margin: 0;
+    padding: 0 12px 0 8px;
+    border: 0;
+    resize: none;
+    overflow: hidden;
+    background: transparent;
+    color: transparent;
+    outline: none;
+    font: 13px/24px var(--font-geist-mono), Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.wrapTextarea::selection {
+    background: rgba(126, 224, 88, 0.25);
+    color: transparent;
 }
 
 .editor .editorNumbers {
@@ -970,8 +1067,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
+    gap: 6px 8px;
+    padding: 6px 10px;
     background: linear-gradient(180deg, #131d16 0%, #0e1610 100%);
     border-top: 1px solid var(--g3d-seam, #35483e);
     color: var(--g3d-sage, #b9c8ba);
@@ -1023,27 +1120,151 @@
     font-size: 10.5px;
 }
 
-@media (max-width: 599px) {
+/* Mobile portrait (< 768px): strictly <= 2 compact toolbar rows + chip status row */
+@media (max-width: 767px) {
+    .editorTabsBar {
+        padding: 2px 8px 0;
+    }
+    .editorTabItem {
+        min-height: 26px;
+        font-size: 11px;
+    }
     .editor .editorToolbar {
         flex-direction: column;
         align-items: stretch;
-        gap: 6px;
-        padding: 6px;
+        gap: 4px;
+        padding: 5px 6px;
     }
-    .toolbarActions {
+    .toolbarPrimary {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 6px;
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+        gap: 5px;
         width: 100%;
     }
-    .editor .editorToolbar .toolbarActions :global(.optical-key) {
+    .toolbarSecondary {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 4px;
+        width: 100%;
+    }
+    .toolbarBtnLabel {
+        display: none;
+    }
+    .liveIcon {
+        display: inline-block;
+    }
+    .liveToggle {
+        min-height: 44px;
+        padding: 0 4px;
+        gap: 3px;
+    }
+    .liveToggle input {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+    }
+    .stopFull {
+        display: none;
+    }
+    .stopShort {
+        display: inline;
+    }
+    .editor .editorToolbar :global(.optical-key) {
         min-height: 44px;
         justify-content: center;
+        --ok-pad-x: 6px;
         --ok-font-size: 12px;
+    }
+    .codeCanvasHost {
+        min-height: max(252px, 40dvh);
+    }
+    .editorFooter {
+        gap: 4px 5px;
+        padding: 5px 6px;
+    }
+    .footerDivider,
+    .footerShortcut {
+        display: none;
+    }
+    .footerItem,
+    .footerMetric {
+        padding: 3px 7px;
+        border-radius: 999px;
+        border: 1px solid rgba(82, 108, 86, 0.36);
+        background: rgba(16, 26, 19, 0.8);
+        font-size: 10.5px;
+        white-space: nowrap;
+    }
+}
+
+/* Phone landscape (height < 500px): single compact 1-row sticky toolbar */
+@media (max-height: 499px) and (orientation: landscape) {
+    .editorTabsBar {
+        display: none;
+    }
+    .editor .editorToolbar {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        gap: 4px;
+        padding: 3px 6px;
+    }
+    .editor .editorToolbar::-webkit-scrollbar {
+        display: none;
+    }
+    .toolbarPrimary,
+    .toolbarSecondary {
+        display: flex;
+        flex-wrap: nowrap;
+        flex: 0 0 auto;
+        width: auto;
+        gap: 4px;
+    }
+    .toolbarBtnLabel,
+    .stopFull,
+    .footerShortcut {
+        display: none;
+    }
+    .stopShort {
+        display: inline;
+    }
+    .liveIcon {
+        display: inline-block;
+    }
+    .liveToggle {
+        min-height: 36px;
+        padding: 0 6px;
+    }
+    .editor .editorToolbar :global(.optical-key) {
+        min-height: 36px;
+        --ok-pad-x: 8px;
+        --ok-font-size: 11.5px;
+    }
+    .codeCanvasHost {
+        min-height: 0;
+    }
+    .editorFooter {
+        padding: 3px 8px;
+        gap: 4px 6px;
+    }
+    .footerDivider {
+        display: none;
+    }
+    .footerItem,
+    .footerMetric {
+        padding: 2px 6px;
+        border-radius: 999px;
+        border: 1px solid rgba(82, 108, 86, 0.36);
+        background: rgba(16, 26, 19, 0.8);
+        font-size: 10px;
     }
 }
 
 @media (pointer: coarse) {
+    .footerShortcut {
+        display: none;
+    }
     .rack .rackRows .channelButton,
     .rack > section button:not(.rackMuteLed),
     .editor .editorToolbar button,

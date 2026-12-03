@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, Wand2, X } from 'lucide-react';
+import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, Wand2, WrapText, X, Zap } from 'lucide-react';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode, subscribeScheduledHaps } from '@/lib/strudel/engine';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
@@ -102,6 +102,9 @@ export function StrudelCodeView({
     const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
     const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
     const [liveCoding, setLiveCoding] = useState(false);
+    const [softWrap, setSoftWrap] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+    );
     const [pulsingTracks, setPulsingTracks] = useState<Partial<Record<InstrumentType, number>>>({});
     const lastSyncedPropRef = useRef<string>(formatStrudelDisplayCode(code || '').trim());
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -152,6 +155,34 @@ export function StrudelCodeView({
             }
         }
     }, [code, isUserEditing]);
+
+    // Keep the active cursor line scrolled above the on-screen keyboard on mobile.
+    const scrollCaretIntoView = useCallback(() => {
+        const textarea = textareaRef.current;
+        const scroller = scrollWrapRef.current;
+        if (!textarea || !scroller || document.activeElement !== textarea) return;
+        const pos = textarea.selectionStart ?? 0;
+        const lineIndex = textarea.value.slice(0, pos).split('\n').length - 1;
+        const approxCaretTop = 12 + lineIndex * 24;
+        const viewTop = scroller.scrollTop;
+        const viewHeight = scroller.clientHeight;
+        if (viewHeight <= 0) return;
+        if (approxCaretTop < viewTop + 28) {
+            scroller.scrollTop = Math.max(0, approxCaretTop - 28);
+        } else if (approxCaretTop > viewTop + viewHeight - 56) {
+            scroller.scrollTop = Math.max(0, approxCaretTop - viewHeight + 68);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.visualViewport) return;
+        const vv = window.visualViewport;
+        const onViewportResize = () => {
+            requestAnimationFrame(scrollCaretIntoView);
+        };
+        vv.addEventListener('resize', onViewportResize);
+        return () => vv.removeEventListener('resize', onViewportResize);
+    }, [scrollCaretIntoView]);
 
     // Keep the editor pinned to its workspace instead of resizing the app shell.
     const resizeTextarea = useCallback(() => {
@@ -285,6 +316,14 @@ export function StrudelCodeView({
     const highlightedCode = highlightJS(editableCode);
     const suggestionHtml = suggestion ? `<span class="bg-lime-300/10 text-lime-200/70">${escapeHtml(suggestion)}</span>` : '';
     const combinedHtml = highlightedCode + suggestionHtml;
+    const wrappedLineHtml = useMemo(() => {
+        if (!softWrap) return [];
+        return editorLines.map((line, idx) => {
+            const base = highlightJS(line);
+            const suffix = idx === editorLines.length - 1 && suggestionHtml ? suggestionHtml : '';
+            return base || suffix ? base + suffix : '\u200b';
+        });
+    }, [editorLines, softWrap, suggestionHtml]);
 
     const copyCodeToClipboard = useCallback(async () => {
         try {
@@ -377,15 +416,8 @@ export function StrudelCodeView({
                     </div>
                 )}
 
-                <div className={styles.editorToolbar}>
-                    <label className={styles.liveToggle}>
-                        <input type="checkbox" checked={liveCoding} onChange={(event) => {
-                            if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
-                            setLiveCoding(event.target.checked);
-                        }} />
-                        <span>Live typing</span>
-                    </label>
-                    <div className={styles.toolbarActions}>
+                <div className={styles.editorToolbar} data-testid="vibecoder-editor-toolbar">
+                    <div className={styles.toolbarPrimary}>
                         <button
                             type="button"
                             className={`optical-key optical-key--alive ${styles.runMix}`}
@@ -395,68 +427,97 @@ export function StrudelCodeView({
                             <Play size={12} fill="currentColor" aria-hidden="true" />
                             <span>Run mix</span>
                         </button>
+                        {onStop && (
+                            <button
+                                type="button"
+                                className={`optical-key optical-key--secondary ${styles.stopMix}`}
+                                onClick={onStop}
+                                aria-label="Stop audio"
+                                title="Stop audio output"
+                            >
+                                <Square size={11} fill="currentColor" aria-hidden="true" />
+                                <span className={styles.stopFull}>Stop audio</span>
+                                <span className={styles.stopShort} aria-hidden="true">Stop</span>
+                            </button>
+                        )}
                         {isLoadingCompletion && (
                             <span className={styles.suggestStatus}>
                                 <span className={styles.editorSuggestDot} />
                                 <span>Suggesting</span>
                             </span>
                         )}
+                    </div>
+
+                    <div className={styles.toolbarSecondary}>
+                        <label className={styles.liveToggle} title="Auto-run while typing">
+                            <input type="checkbox" checked={liveCoding} onChange={(event) => {
+                                if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
+                                setLiveCoding(event.target.checked);
+                            }} />
+                            <Zap size={12} className={styles.liveIcon} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>Live typing</span>
+                        </label>
+                        <button
+                            type="button"
+                            className={`optical-key ${softWrap ? 'optical-key--alive' : 'optical-key--secondary'}`}
+                            aria-pressed={softWrap}
+                            aria-label={softWrap ? 'Disable line wrap' : 'Enable line wrap'}
+                            title={softWrap ? 'Soft line wrap: ON' : 'Soft line wrap: OFF'}
+                            data-wrap-toggle="true"
+                            onClick={() => setSoftWrap((prev) => !prev)}
+                        >
+                            <WrapText size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>Wrap</span>
+                        </button>
                         <button
                             type="button"
                             className="optical-key optical-key--secondary"
                             onClick={replaceWorkspaceCode}
-                            aria-label="Replace workspace code"
+                            aria-label="Format source"
                             title="Format and sync source"
                         >
-                            <Wand2 size={12} aria-hidden="true" />
-                            <span>Format source</span>
+                            <Wand2 size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>Format source</span>
                         </button>
                         <button
                             type="button"
                             className="optical-key optical-key--secondary"
                             onClick={pasteCodeFromClipboard}
+                            aria-label="Paste code"
                             title="Paste code from clipboard"
                         >
-                            <Clipboard size={12} aria-hidden="true" />
-                            <span>{pasteFeedback || 'Paste'}</span>
+                            <Clipboard size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>{pasteFeedback || 'Paste'}</span>
                         </button>
                         <button
                             type="button"
                             className="optical-key optical-key--secondary"
                             onClick={copyCodeToClipboard}
                             aria-label="Copy code"
-                            title="Copy Code"
+                            title="Copy code"
                         >
-                            <Copy size={12} aria-hidden="true" />
-                            <span>{copyFeedback || 'Copy'}</span>
+                            <Copy size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>{copyFeedback || 'Copy'}</span>
                         </button>
                         {onUndo && (
                             <button
                                 type="button"
                                 className="optical-key optical-key--secondary"
                                 onClick={onUndo}
+                                aria-label="Undo last edit"
                                 title="Undo last edit"
                             >
-                                <Undo2 size={12} aria-hidden="true" />
-                                <span>Undo</span>
-                            </button>
-                        )}
-                        {onStop && (
-                            <button
-                                type="button"
-                                className="optical-key optical-key--secondary"
-                                onClick={onStop}
-                                title="Stop audio output"
-                            >
-                                <Square size={11} fill="currentColor" aria-hidden="true" />
-                                <span>Stop audio</span>
+                                <Undo2 size={13} aria-hidden="true" />
+                                <span className={styles.toolbarBtnLabel}>Undo</span>
                             </button>
                         )}
                     </div>
                 </div>
 
                 <div
-                    className="relative min-h-0 min-w-0 flex-1 cursor-text"
+                    className={`${styles.codeCanvasHost} relative min-h-0 min-w-0 flex-1 cursor-text`}
+                    data-code-canvas="true"
+                    data-soft-wrap={softWrap ? 'true' : 'false'}
                     onClick={(e) => {
                         if (e.target !== textareaRef.current) {
                             textareaRef.current?.focus();
@@ -464,6 +525,117 @@ export function StrudelCodeView({
                     }}
                 >
                     <div ref={scrollWrapRef} className="studio-scrollbar h-full min-h-0 w-full overflow-auto">
+                        {softWrap ? (
+                            <div className={styles.wrapStage}>
+                                <div className={styles.wrapMirror} aria-hidden="true">
+                                    {wrappedLineHtml.map((lineHtml, index) => {
+                                        const stemAtLine = stemByBodyLine.get(index);
+                                        const isActiveStem = stemAtLine && (stemAtLine === selectedTrack || Boolean(pulsingTracks[stemAtLine]));
+                                        return (
+                                            <div key={index} className={styles.wrapLineRow}>
+                                                <div className={`${styles.editorNumbers} ${styles.wrapGutter}`}>
+                                                    <span className={styles.gutterNum}>{index + 1}</span>
+                                                    {stemAtLine ? (
+                                                        <i
+                                                            className={styles.stemLed}
+                                                            data-stem-led={stemAtLine}
+                                                            data-active={isActiveStem || playing ? 'true' : undefined}
+                                                            data-selected={stemAtLine === selectedTrack ? 'true' : undefined}
+                                                        />
+                                                    ) : (
+                                                        <i className={styles.stemLedSpacer} />
+                                                    )}
+                                                </div>
+                                                <div
+                                                    className={`${styles.wrapCode} strudel-code-highlight`}
+                                                    dangerouslySetInnerHTML={{ __html: lineHtml }}
+                                                />
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+
+                                <textarea
+                                    ref={textareaRef}
+                                    id="strudel-code-editor"
+                                    name="strudelCode"
+                                    aria-label="Strudel code editor"
+                                    title="Run with Ctrl+Enter or ⌘+Enter. Press Escape then Tab to leave the editor."
+                                    className={`${styles.editorCursor} ${styles.wrapTextarea}`}
+                                    value={editableCode}
+                                    wrap="soft"
+                                    onFocus={() => requestAnimationFrame(scrollCaretIntoView)}
+                                    onClick={() => requestAnimationFrame(scrollCaretIntoView)}
+                                    onKeyUp={() => requestAnimationFrame(scrollCaretIntoView)}
+                                    onPaste={(e) => {
+                                        setIsUserEditing(true);
+                                        const text = e.clipboardData?.getData('text');
+                                        console.log('[StrudelCodeView] Native paste received, length:', text?.length || 0);
+                                    }}
+                                    onChange={(e) => {
+                                        const newValue = e.target.value;
+                                        const cursorPos = e.target.selectionStart || newValue.length;
+                                        handleCodeChange(newValue, true);
+                                        requestAnimationFrame(scrollCaretIntoView);
+
+                                        if (completionTimeoutRef.current) {
+                                            clearTimeout(completionTimeoutRef.current);
+                                        }
+                                        completionTimeoutRef.current = setTimeout(() => {
+                                            fetchCompletion(newValue, cursorPos);
+                                        }, 500);
+
+                                        resizeTextarea();
+                                    }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                            allowTabExit.current = true;
+                                            setSuggestion('');
+                                            return;
+                                        }
+                                        const leaveEditor = e.key === 'Tab' && (e.shiftKey || allowTabExit.current);
+                                        allowTabExit.current = false;
+                                        if (leaveEditor) return;
+
+                                        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                                            e.preventDefault();
+                                            void runManual(editableCode);
+                                            return;
+                                        }
+
+                                        if (e.key === 'Tab') {
+                                            e.preventDefault();
+                                            if (suggestion) {
+                                                const newValue = editableCode + suggestion;
+                                                handleCodeChange(newValue, false);
+                                                setTimeout(() => {
+                                                    if (textareaRef.current) {
+                                                        textareaRef.current.selectionStart = newValue.length;
+                                                        textareaRef.current.selectionEnd = newValue.length;
+                                                    }
+                                                }, 0);
+                                            } else {
+                                                const start = e.currentTarget.selectionStart;
+                                                const end = e.currentTarget.selectionEnd;
+                                                const newValue = editableCode.substring(0, start) + '  ' + editableCode.substring(end);
+                                                handleCodeChange(newValue, true);
+                                                setTimeout(() => {
+                                                    if (textareaRef.current) {
+                                                        textareaRef.current.selectionStart = start + 2;
+                                                        textareaRef.current.selectionEnd = start + 2;
+                                                    }
+                                                }, 0);
+                                            }
+                                        }
+                                    }}
+                                    placeholder="// Type Strudel code here..."
+                                    spellCheck={false}
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                />
+                            </div>
+                        ) : (
                         <div
                             className="relative min-w-full"
                             style={{
@@ -533,6 +705,9 @@ export function StrudelCodeView({
                                 className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-[#7ee058]/25 selection:text-transparent placeholder:text-[#788f7b] max-sm:pl-12 max-sm:text-[13px] max-sm:leading-6`}
                                 value={editableCode}
                                 wrap="off"
+                                onFocus={() => requestAnimationFrame(scrollCaretIntoView)}
+                                onClick={() => requestAnimationFrame(scrollCaretIntoView)}
+                                onKeyUp={() => requestAnimationFrame(scrollCaretIntoView)}
                                 onPaste={(e) => {
                                     setIsUserEditing(true);
                                     const text = e.clipboardData?.getData('text');
@@ -542,6 +717,7 @@ export function StrudelCodeView({
                                     const newValue = e.target.value;
                                     const cursorPos = e.target.selectionStart || newValue.length;
                                     handleCodeChange(newValue, true);
+                                    requestAnimationFrame(scrollCaretIntoView);
 
                                     // Trigger completion after 500ms of no typing
                                     if (completionTimeoutRef.current) {
@@ -618,6 +794,7 @@ export function StrudelCodeView({
                                 autoCapitalize="off"
                             />
                         </div>
+                        )}
                     </div>
                 </div>
 

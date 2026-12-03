@@ -40,12 +40,14 @@
     font: 700 18px/1.1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
     letter-spacing: -0.025em;
     color: var(--g3d-bone, #eef2eb);
+    white-space: nowrap;
 }
 
 .title svg {
     width: 19px;
     height: 19px;
     color: var(--g3d-sprout, #aee078);
+    flex: none;
 }
 
 .subtitle {
@@ -59,6 +61,7 @@
     align-items: center;
     gap: 8px 10px;
     margin-left: auto;
+    min-width: 0;
 }
 
 .audioPill {
@@ -71,6 +74,7 @@
     background: rgba(14, 23, 16, 0.72);
     color: var(--g3d-sage, #b9c8ba);
     font: 600 11px/1.1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+    white-space: nowrap;
 }
 
 .audioPill i {
@@ -98,6 +102,7 @@
     border: 1px solid #35483e;
     border-radius: 9px;
     background: rgba(10, 17, 12, 0.85);
+    min-width: 0;
 }
 
 .modeGroup :global(.optical-key) {
@@ -107,11 +112,13 @@
     --ok-radius: 6px;
     min-height: 28px;
     gap: 5px;
+    white-space: nowrap;
 }
 
 .modeGroup :global(.optical-key) svg {
     width: 13px;
     height: 13px;
+    flex: none;
 }
 
 .stageArea {
@@ -132,6 +139,10 @@
     overflow: hidden;
 }
 
+.splitGrid[data-mode="source"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+
 .editorCol {
     display: flex;
     flex-direction: column;
@@ -146,6 +157,10 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+}
+
+.visualizerCol[hidden] {
+    display: none;
 }
 
 .surfacePane {
@@ -164,6 +179,7 @@
 
 .toolsPopover {
     position: relative;
+    flex: 0 0 auto;
 }
 
 .toolsPopover > summary {
@@ -192,41 +208,183 @@
     gap: 10px;
 }
 
-@media (max-width: 1099px) {
+/* Tablet (768px–1099px, height >= 500px) */
+@media (max-width: 1099px) and (min-height: 500px) {
     .splitGrid {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(260px, 1fr) minmax(250px, 0.9fr);
-        overflow: auto;
+        grid-template-rows: minmax(340px, 1.15fr) minmax(260px, 0.85fr);
+        overflow-y: auto;
+        overflow-x: hidden;
+    }
+    .splitGrid[data-mode="source"] {
+        grid-template-rows: minmax(0, 1fr);
     }
 }
 
-@media (max-width: 767px) {
+/* Phone portrait (< 768px, height >= 500px): 1-row scrollable switcher + inline wrench + >=10 visible lines */
+@media (max-width: 767px) and (min-height: 500px) {
+    .shell {
+        border-radius: 0;
+        border-inline: 0;
+    }
     .header {
-        padding: 6px 8px;
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+        padding: 4px 6px;
         gap: 6px;
     }
-    .subtitle {
+    .brandGroup {
+        display: none;
+    }
+    .audioPill {
         display: none;
     }
     .headerRight {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 6px;
         width: 100%;
         margin-left: 0;
-        gap: 6px;
+        min-width: 0;
     }
     .modeGroup {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        width: 100%;
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
         gap: 4px;
+        padding: 2px 12px 2px 2px;
+        mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent 100%);
+        -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent 100%);
+    }
+    .modeGroup::-webkit-scrollbar {
+        display: none;
     }
     .modeGroup :global(.optical-key) {
+        flex: 0 0 auto;
+        scroll-snap-align: center;
         min-height: 44px;
         justify-content: center;
+        --ok-pad-x: 11px;
         --ok-font-size: 12px;
+        white-space: nowrap;
+    }
+    .toolsPopover > summary {
+        min-width: 44px;
+        min-height: 44px;
+        display: inline-grid;
+        place-items: center;
+    }
+    .splitGrid {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0%;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: calc(16px + var(--safe-bottom, 0px));
+    }
+    .editorCol {
+        flex: 0 0 auto;
+        min-height: max(400px, 56dvh);
+    }
+    .splitGrid[data-mode="source"] .editorCol {
+        flex: 1 1 auto;
+        min-height: max(440px, 64dvh);
+    }
+    .visualizerCol {
+        flex: 0 0 auto;
+        min-height: 310px;
     }
 }
+
+/* Phone landscape (height < 500px): slim single-row header + 2-column Editor | Visualizer split */
 @media (max-height: 499px) and (orientation: landscape) {
-    .header { padding: 4px 8px; gap: 6px; }
-    .subtitle, .audioPill { display: none; }
-    .splitGrid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); grid-template-rows: minmax(0, 1fr); }
+    .shell {
+        border-radius: 0;
+        border-inline: 0;
+    }
+    .header {
+        flex-wrap: nowrap;
+        align-items: center;
+        padding: 2px 8px;
+        gap: 6px;
+        min-height: 42px;
+    }
+    .brandGroup {
+        flex: 0 0 auto;
+    }
+    .title {
+        font-size: 13.5px;
+        gap: 5px;
+    }
+    .title svg {
+        width: 15px;
+        height: 15px;
+    }
+    .subtitle,
+    .audioPill {
+        display: none;
+    }
+    .headerRight {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 6px;
+        flex: 1 1 auto;
+        min-width: 0;
+        justify-content: flex-end;
+    }
+    .modeGroup {
+        flex: 0 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        padding: 2px;
+    }
+    .modeGroup::-webkit-scrollbar {
+        display: none;
+    }
+    .modeGroup :global(.optical-key) {
+        flex: 0 0 auto;
+        min-height: 34px;
+        --ok-pad-x: 9px;
+        --ok-font-size: 11px;
+    }
+    .toolsPopover > summary {
+        min-width: 36px;
+        min-height: 36px;
+        display: inline-grid;
+        place-items: center;
+    }
+    .splitGrid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.18fr) minmax(220px, 0.82fr);
+        grid-template-rows: minmax(0, 1fr);
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+        padding-bottom: 0;
+    }
+    .splitGrid[data-mode="source"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .editorCol,
+    .visualizerCol {
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
 }

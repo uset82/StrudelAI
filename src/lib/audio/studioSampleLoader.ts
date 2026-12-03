@@ -1,13 +1,92 @@
 import { getAudioContext, loadBuffer, onTriggerSample, registerSound, samples as registerSuperdoughSamples } from 'superdough';
-import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId } from './studioSoundCatalog';
+import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
 import { DOUGH_SAMPLES_BASE, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
 
-const SAMPLE_TIMEOUT_MS = 10_000;
+const SAMPLE_TIMEOUT_MS = 7_500;
 const files = new Map<string, Promise<unknown>>();
 const retries = new Map<string, number>();
+const synthFallbacksRegistered = new Set<StudioSoundId>();
+
+function registerStudioSynthFallback(id: StudioSoundId, ctx: AudioContext): void {
+    if (synthFallbacksRegistered.has(id)) return;
+    synthFallbacksRegistered.add(id);
+    const sound = STUDIO_SOUNDS[id];
+
+    registerSound(
+        id,
+        (time: number, value: SampleValue, onended: () => void) => {
+            const out = ctx.createGain();
+            const rawGain = typeof value.gain === 'number' && Number.isFinite(value.gain) ? value.gain : 0.7;
+            const start = Math.max(ctx.currentTime, Number.isFinite(time) ? time : ctx.currentTime);
+            const duration = id === 'aether_rock_hat' ? 0.08 : id === 'aether_rock_snare' ? 0.18 : 0.24;
+            out.gain.setValueAtTime(Math.max(0.05, Math.min(1, rawGain)), start);
+
+            if (id === 'aether_rock_kick') {
+                const osc = ctx.createOscillator();
+                const env = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(140, start);
+                osc.frequency.exponentialRampToValueAtTime(44, start + 0.14);
+                env.gain.setValueAtTime(1, start);
+                env.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+                osc.connect(env);
+                env.connect(out);
+                osc.onended = onended;
+                osc.start(start);
+                osc.stop(start + 0.24);
+                return { node: out, stop: (t: number) => { try { osc.stop(t); } catch { /* ignore */ } } };
+            }
+
+            if (id === 'aether_rock_snare' || id === 'aether_rock_hat') {
+                const len = Math.max(1, Math.floor((ctx.sampleRate || 44100) * duration));
+                const buf = ctx.createBuffer(1, len, ctx.sampleRate || 44100);
+                const ch = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                const flt = ctx.createBiquadFilter();
+                flt.type = id === 'aether_rock_hat' ? 'highpass' : 'bandpass';
+                flt.frequency.setValueAtTime(id === 'aether_rock_hat' ? 6800 : 1800, start);
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(id === 'aether_rock_hat' ? 0.45 : 0.75, start);
+                env.gain.exponentialRampToValueAtTime(0.001, start + duration);
+                src.connect(flt);
+                flt.connect(env);
+                env.connect(out);
+                src.onended = onended;
+                src.start(start);
+                src.stop(start + duration + 0.01);
+                return { node: out, stop: (t: number) => { try { src.stop(t); } catch { /* ignore */ } } };
+            }
+
+            // Pitched bass / guitar fallback
+            const freq = typeof value.freq === 'number' && Number.isFinite(value.freq)
+                ? value.freq
+                : id === 'aether_rock_bass' ? 82.41 : 220;
+            const osc = ctx.createOscillator();
+            const lpf = ctx.createBiquadFilter();
+            const env = ctx.createGain();
+            osc.type = id === 'aether_rock_bass' ? 'sawtooth' : 'triangle';
+            osc.frequency.setValueAtTime(freq, start);
+            lpf.type = 'lowpass';
+            lpf.frequency.setValueAtTime(id === 'aether_rock_bass' ? 680 : 2800, start);
+            env.gain.setValueAtTime(0.001, start);
+            env.gain.linearRampToValueAtTime(0.75, start + 0.012);
+            env.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
+            osc.connect(lpf);
+            lpf.connect(env);
+            env.connect(out);
+            osc.onended = onended;
+            osc.start(start);
+            osc.stop(start + 0.3);
+            return { node: out, stop: (t: number) => { try { osc.stop(t); } catch { /* ignore */ } } };
+        },
+        { type: 'synth', tag: `${sound.label} (synth fallback)` },
+    );
+}
 
 function sampleUrl(path: string): string {
     const retry = retries.get(path);
@@ -94,7 +173,8 @@ export async function prepareStudioSamples(code: string): Promise<void> {
                 .filter((entry) => entry.id === id)
                 .map((entry) => prewarmFile(STUDIO_SAMPLE_BASE_URL + entry.file, id, ctx)));
         } catch (error) {
-            throw new Error(`${STUDIO_SOUNDS[id].label} samples could not load. Check your connection and retry playback.`, { cause: error });
+            console.warn(`[studioSampleLoader] Falling back to synthesized ${STUDIO_SOUNDS[id].label} after sample load failure:`, error);
+            registerStudioSynthFallback(id, ctx);
         }
     }));
 }

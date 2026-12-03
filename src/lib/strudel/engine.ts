@@ -1171,6 +1171,21 @@ export async function initAudio() {
         const { getAudioContext } = await import('@strudel/webaudio');
         const ctx = getAudioContext();
 
+        // Request AudioContext resume and schedule a 1-frame silent unlock buffer BEFORE
+        // async worklet/module awaits so iOS Safari and WKWebView retain the user gesture.
+        if (ctx.state !== 'running' && ctx.state !== 'closed') {
+            void ctx.resume().catch(() => {});
+            try {
+                const unlockBuf = ctx.createBuffer(1, 1, Math.max(8000, ctx.sampleRate || 44100));
+                const unlockSrc = ctx.createBufferSource();
+                unlockSrc.buffer = unlockBuf;
+                unlockSrc.connect(ctx.destination);
+                unlockSrc.start(0);
+            } catch {
+                /* non-fatal unlock hint */
+            }
+        }
+
         // Proactively load the bundled superdough worklets. Some bundlers (Turbopack) can skip the default loader,
         // which later causes AudioWorkletNode() to throw InvalidStateError. Explicitly adding the module here keeps it safe.
         if (ctx.audioWorklet?.addModule && supradoughWorkletUrl) {

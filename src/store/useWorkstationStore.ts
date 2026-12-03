@@ -23,6 +23,7 @@ export interface WorkstationTransportBridge {
     stop: () => void;
     evaluateCode: (code: string) => Promise<void>;
     toggleRecord: () => Promise<void>;
+    unlockGesture?: (previewStem?: InstrumentType) => void;
     refreshScore?: () => Promise<void>;
     onStemGainChange?: () => void;
     onBpmChange?: (bpm: number) => void;
@@ -55,7 +56,8 @@ export const DEFAULT_WORKSTATION_TRACKS: WorkstationStemPatterns = {
 export const DEFAULT_WORKSTATION_CODE = printWorkstationScore(DEFAULT_WORKSTATION_TRACKS);
 const PAD_STARTERS = {
     ...DEFAULT_WORKSTATION_TRACKS,
-    fx: 's("pink ~ ~ ~").attack(0.05).decay(0.22).sustain(0).hpf(3200).gain(0.19)',
+    voice: 'note("c4 eb4 g4 f4").s("sawtooth").vowel("a e i o").lpf(1800).room(0.32).gain(0.42)',
+    fx: 's("pink ~ ~ ~").attack(0.05).decay(0.22).sustain(0).hpf(3200).gain(0.24)',
 };
 
 export const WORKSTATION_KEYS = [
@@ -145,6 +147,7 @@ export interface WorkstationStoreState {
     bars: number;
     oledTab: OledTab;
     isCueing: boolean;
+    cueingStem: InstrumentType | null;
     isPlaying: boolean;
     isRecording: boolean;
     recordedBlobUrl: string | null;
@@ -156,6 +159,7 @@ export interface WorkstationStoreState {
     stemGain: WorkstationStemGain;
     validationError: string | null;
     audioError: string | null;
+    audioDebugLine: string | null;
     activeTakeId: string | null;
     activeTakeLabel: string;
     lastThought: string | null;
@@ -183,12 +187,14 @@ export interface WorkstationStoreState {
     setPitchRatio: (ratio: number) => void;
     resetControls: () => void;
     setIsCueing: (cueing: boolean) => void;
+    setCueingStem: (stem: InstrumentType | null) => void;
     setIsPlaying: (playing: boolean) => void;
     setIsRecording: (recording: boolean) => void;
     setRecordedBlobUrl: (url: string | null) => void;
     setCpuLoad: (cpu: number) => void;
     setValidationError: (error: string | null) => void;
     setAudioError: (error: string | null) => void;
+    setAudioDebugLine: (line: string | null) => void;
     applyGeneratedTake: (payload: {
         id?: string;
         label?: string;
@@ -222,6 +228,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     bars: 16,
     oledTab: 'code',
     isCueing: false,
+    cueingStem: null,
     isPlaying: false,
     isRecording: false,
     recordedBlobUrl: null,
@@ -233,6 +240,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     stemGain: { ...DEFAULT_STEM_GAIN },
     validationError: null,
     audioError: null,
+    audioDebugLine: null,
     activeTakeId: null,
     activeTakeLabel: '90 BPM Boom-Bap Starter',
     lastThought: null,
@@ -243,20 +251,32 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
 
     setCode: (code) => set({ code, validationError: null }),
 
-    launchStem: async (stem, playbackOnly = false) => {
+    launchStem: async (stem) => {
         const state = get();
-        set({ selectedStem: stem, oledTab: 'code' });
-        if (stem === 'voice' && !playbackOnly) {
-            if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('aether:workstation-voice-pad'));
+        set({ selectedStem: stem, oledTab: 'code', audioError: null });
+        const stemIsActive = hasStemPattern(state.tracks[stem])
+            && !state.stemMuted[stem]
+            && (!Object.values(state.stemSolo).some(Boolean) || state.stemSolo[stem]);
+
+        // Never self-mute a pad that is still loading/cueing on a slow mobile tap.
+        if (state.isCueing && state.cueingStem === stem) {
+            state.transportBridge?.unlockGesture?.(stem);
             return;
         }
-        if ((state.isPlaying || state.isCueing) && hasStemPattern(state.tracks[stem])
-            && !state.stemMuted[stem] && (!Object.values(state.stemSolo).some(Boolean) || state.stemSolo[stem])) {
+        if (state.isPlaying && !state.isCueing && stemIsActive) {
             get().toggleStemMute(stem);
             return;
         }
+        state.transportBridge?.unlockGesture?.(stem);
+        set({ cueingStem: stem });
         const pattern = hasStemPattern(state.tracks[stem]) ? state.tracks[stem] : PAD_STARTERS[stem];
-        if (hasStemPattern(pattern)) await get().setStemPattern(stem, pattern, true);
+        try {
+            if (hasStemPattern(pattern)) await get().setStemPattern(stem, pattern, true);
+        } finally {
+            if (get().cueingStem === stem) {
+                set({ cueingStem: null });
+            }
+        }
     },
 
     setStemPattern: (stem, pattern, play = true) =>
@@ -353,7 +373,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
         if (bridge) {
             bridge.stop();
         }
-        set({ isPlaying: false, isCueing: false });
+        set({ isPlaying: false, isCueing: false, cueingStem: null });
     },
 
     toggleRecord: async () => {
@@ -445,7 +465,8 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
         }
     },
 
-    setIsCueing: (isCueing) => set({ isCueing }),
+    setIsCueing: (isCueing) => set((state) => ({ isCueing, cueingStem: isCueing ? state.cueingStem : null })),
+    setCueingStem: (cueingStem) => set({ cueingStem }),
     setIsPlaying: (isPlaying) => set({ isPlaying }),
     setIsRecording: (isRecording) => set({ isRecording }),
     setRecordedBlobUrl: (recordedBlobUrl) => set((state) => {
@@ -461,6 +482,7 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     }),
     setValidationError: (validationError) => set({ validationError }),
     setAudioError: (audioError) => set({ audioError }),
+    setAudioDebugLine: (audioDebugLine) => set({ audioDebugLine }),
 
     applyGeneratedTake: (payload) => set((state) => {
         const parsed = payload.tracks

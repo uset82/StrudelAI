@@ -422,7 +422,7 @@
   .wb-status { gap: 6px; padding-inline: 6px; }
   .wb-prompt {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 6px;
     padding: 6px max(8px, var(--safe-right, 0px)) calc(6px + var(--safe-bottom, 0px) + var(--keyboard-inset, 0px)) max(8px, var(--safe-left, 0px));
@@ -430,10 +430,44 @@
   .wb-prompt input { height: 44px; font-size: 16px; min-width: 0; width: 100%; }
   .wb-prompt button.wb-chat-launch { min-width: 44px; padding-inline: 8px; }
   .wb-prompt .wb-generate { min-height: 44px; padding: 0 12px; white-space: nowrap; }
+  .wb-prompt-collapse {
+    display: inline-grid;
+    place-items: center;
+    min-width: 40px;
+    min-height: 44px;
+    border: 1px solid rgba(202, 211, 194, 0.22);
+    border-radius: 6px;
+    background: rgba(16, 26, 18, 0.72);
+    color: #d3dcda;
+  }
+  .wb-prompt-reopen-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 12;
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px max(8px, var(--safe-right, 0px)) calc(6px + var(--safe-bottom, 0px)) max(8px, var(--safe-left, 0px));
+    pointer-events: none;
+  }
+  .wb-prompt-reopen {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid #9c8963;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #25342b, #15201a);
+    color: #f4f6f0;
+    font: 600 12.5px/1 var(--font-ui, "Segoe UI", sans-serif);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  }
 }
 @media (max-width: 379px) {
-  .wb-prompt { grid-template-columns: auto minmax(0, 1fr); }
-  .wb-prompt .wb-generate { grid-column: 1 / -1; width: 100%; justify-content: center; }
+  .wb-prompt { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .wb-prompt .wb-prompt-collapse { grid-column: 3; grid-row: 1; }
+  .wb-prompt .wb-generate { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-content: center; }
 }
 
 /* Guard the whole shell against horizontal scroll at every breakpoint. */

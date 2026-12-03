@@ -1,11 +1,197 @@
+.controlsRoot {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: min(100%, 1120px);
+    margin-inline: auto;
+    min-width: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--g3d-seam, rgba(223, 208, 176, 0.2));
+    border-radius: var(--g3d-radius-panel, 12px);
+    background: linear-gradient(180deg, rgba(24, 36, 29, 0.94), rgba(14, 22, 18, 0.96));
+    box-shadow: inset 0 1px 0 rgba(247, 239, 224, 0.08), 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
 .toolbar {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
     gap: 6px;
     min-width: 0;
-    padding: 8px 14px 10px;
-    border-bottom: 1px solid var(--g3d-bark);
+}
+
+.transportCluster,
+.utilityCluster {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.toolbar :is(button, a) {
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+.enableAudioCta {
+    border-color: #d8b278 !important;
+    color: #fff2d8 !important;
+    background: linear-gradient(180deg, rgba(160, 118, 52, 0.42), rgba(76, 54, 24, 0.62)) !important;
+}
+
+.audioReadyBtn {
+    border-color: rgba(126, 224, 88, 0.38) !important;
+    color: #d6efc8 !important;
+}
+
+.toolbar .deckToggle {
+    display: none !important;
+}
+
+/* Stem sound strip (DRUMS / BASS / MELODY / VOICE / FX) */
+.stemStrip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-block: 2px;
+}
+.stemStrip::-webkit-scrollbar {
+    display: none;
+}
+
+.stemBtn {
+    flex: 1 0 auto;
+    min-width: 68px;
+    min-height: 44px;
+    justify-content: center;
+    gap: 6px;
+    scroll-snap-align: start;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    font: 700 11.5px/1 var(--font-geist-mono), monospace;
+    letter-spacing: 0.05em;
+    --ok-pad-x: 10px;
+}
+
+.stemLed {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex: none;
+    background: rgba(185, 200, 186, 0.3);
+    box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.5);
+    transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.stemBtn[aria-pressed="true"] .stemLed {
+    background: var(--grow-emerald, #7ee058);
+    box-shadow: 0 0 8px rgba(126, 224, 88, 0.85);
+}
+
+.stemCueing {
+    border-color: #f0b35e !important;
+    color: #ffebd0 !important;
+    animation: stemCuePulse 750ms ease-in-out infinite;
+}
+
+.stemCueing .stemLed {
+    background: #f0b35e;
+    box-shadow: 0 0 8px rgba(240, 179, 94, 0.9);
+}
+
+@keyframes stemCuePulse {
+    0%, 100% { box-shadow: inset 0 0 0 1px rgba(240, 179, 94, 0.35); }
+    50% { box-shadow: inset 0 0 12px rgba(240, 179, 94, 0.35), 0 0 10px rgba(240, 179, 94, 0.28); }
+}
+
+.audioStatus {
+    margin: 0;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: rgba(10, 18, 13, 0.72);
+    border: 1px solid rgba(126, 224, 88, 0.22);
+    color: var(--grow-muted, #b9c8ba);
+    font: 550 11px/1.35 var(--font-geist-mono), monospace;
+    overflow-wrap: anywhere;
+}
+
+.audioStatusError {
+    border-color: rgba(240, 152, 114, 0.45);
+    color: #ffd5c2;
+}
+
+/* Desktop keeps the 3D turntable's physical pads heroically front-and-center */
+@media (min-width: 1025px) and (min-height: 500px) {
+    .controlsRoot {
+        padding: 6px 12px;
+    }
+    .stemStrip {
+        display: none;
+    }
+}
+
+/* Phone portrait: compact Controls bar + Deck toggle + scrollable DRUMS..FX strip */
+@media (max-width: 599px) and (min-height: 500px) {
+    .controlsRoot {
+        padding: 6px 8px;
+        gap: 6px;
+    }
+    .toolbar .deckToggle {
+        display: inline-flex !important;
+    }
+    .resetText {
+        display: none;
+    }
+    .toolbar {
+        gap: 4px;
+    }
+    .transportCluster,
+    .utilityCluster {
+        gap: 4px;
+    }
+    .toolbar :is(button, a) {
+        --ok-pad-x: 9px;
+        --ok-font-size: 12px;
+    }
+    .stemBtn {
+        flex: 0 0 auto;
+        min-width: 72px;
+    }
+}
+
+/* Phone landscape: compact single controls block in left column */
+@media (max-height: 499px) and (orientation: landscape) {
+    .controlsRoot {
+        padding: 6px 8px;
+        gap: 5px;
+    }
+    .resetText {
+        display: none;
+    }
+    .toolbar {
+        gap: 4px;
+    }
+    .toolbar :is(button, a) {
+        min-height: 44px;
+        --ok-pad-x: 8px;
+        --ok-font-size: 11.5px;
+    }
+    .stemBtn {
+        flex: 0 0 auto;
+        min-width: 64px;
+        min-height: 44px;
+        font-size: 11px;
+        --ok-pad-x: 8px;
+    }
 }
 
 .menu {
@@ -80,3 +266,12 @@
 }
 
 .recording { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .stemCueing {
+        animation: none;
+    }
+    .stemLed {
+        transition: none;
+    }
+}

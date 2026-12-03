@@ -214,6 +214,7 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     };
     const showHomeCode = () => {
         useWorkstationStore.getState().setOledTab('code');
+        window.dispatchEvent(new CustomEvent('aether:home-show-deck'));
         requestAnimationFrame(() => {
             const editors = document.querySelectorAll<HTMLElement>('[data-testid="turntable-oled"] .cm-content');
             for (const editor of editors) {
@@ -417,6 +418,16 @@ export default function SonicInterface() {
     const [compactPhone, setCompactPhone] = useState(() => window.innerWidth < 600);
     const [landscapePhone, setLandscapePhone] = useState(() => window.innerHeight < 500 && window.innerWidth > window.innerHeight);
     const [landscapePromptOpen, setLandscapePromptOpen] = useState(false);
+    const [portraitPromptCollapsed, setPortraitPromptCollapsed] = useState(false);
+    const codeModeGroupRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (viewMode !== 'simple') return;
+        const frame = requestAnimationFrame(() => {
+            const activeTab = codeModeGroupRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+            activeTab?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [codeTab, viewMode]);
     useVisualViewportCssVars();
     const [assistantDock, setAssistantDock] = useState<boolean | null>(() => {
         const stored = readLocal('aether:rightPanelCollapsed');
@@ -1438,18 +1449,48 @@ export default function SonicInterface() {
             ? <ArrangeChatCard patch={lastArrangementPatch} report={lastRhythmReport}
                 onUndo={() => { undoLastStudioAction(); }} onApplyTempo={applyRecommendedTempo} onDismiss={dismissRhythmReport}/>
             : null}/>;
-    const promptBar = (inChat = false) => <form className="wb-prompt" onSubmit={e => {
-        e.preventDefault();
-        if (submit(promptDraft)) setPromptDraft('');
-    }}>
-        {!inChat && <button type="button" className="wb-chat-launch" title="Open Strudel chat" aria-label="Studio assistant"
-            onClick={() => { rememberTrigger(); setAssistant(true); }}><MessageSquare/><span>Chat</span></button>}
-        <input name="music-prompt" ref={inputRef} id={inChat && narrow ? 'mobile-command-input' : 'command-input'}
-            value={promptDraft} onChange={e => setPromptDraft(e.currentTarget.value)}
-            aria-label="Chat command input" autoComplete="off" placeholder="e.g. a dusty Rhodes beat at 86 BPM"/>
-        <button type="button" className="wb-voice-input" onClick={() => void toggleRecording()} aria-label={isRecording ? 'Stop listening' : 'Start voice input'} aria-pressed={isRecording}>{isRecording ? <MicOff/> : <Mic/>}</button>
-        <button className="wb-generate" type="submit" disabled={isThinking} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
-    </form>;
+    const promptBar = (inChat = false) => {
+        if (!inChat && mobile && !landscapePhone && portraitPromptCollapsed) {
+            return (
+                <div className="wb-prompt-reopen-bar">
+                    <button
+                        type="button"
+                        className="wb-prompt-reopen"
+                        aria-label="Show prompt bar"
+                        onClick={() => setPortraitPromptCollapsed(false)}
+                    >
+                        <MessageSquare size={15} aria-hidden="true" />
+                        <span>Chat / Generate</span>
+                    </button>
+                </div>
+            );
+        }
+        return (
+            <form className="wb-prompt" onSubmit={e => {
+                e.preventDefault();
+                if (submit(promptDraft)) setPromptDraft('');
+            }}>
+                {!inChat && <button type="button" className="wb-chat-launch" title="Open Strudel chat" aria-label="Studio assistant"
+                    onClick={() => { rememberTrigger(); setAssistant(true); }}><MessageSquare/><span>Chat</span></button>}
+                <input name="music-prompt" ref={inputRef} id={inChat && narrow ? 'mobile-command-input' : 'command-input'}
+                    value={promptDraft} onChange={e => setPromptDraft(e.currentTarget.value)}
+                    aria-label="Chat command input" autoComplete="off" placeholder="e.g. a dusty Rhodes beat at 86 BPM"/>
+                <button type="button" className="wb-voice-input" onClick={() => void toggleRecording()} aria-label={isRecording ? 'Stop listening' : 'Start voice input'} aria-pressed={isRecording}>{isRecording ? <MicOff/> : <Mic/>}</button>
+                <button className="wb-generate" type="submit" disabled={isThinking} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
+                {!inChat && mobile && !landscapePhone && (
+                    <button
+                        type="button"
+                        className="wb-prompt-collapse"
+                        aria-label="Collapse prompt bar"
+                        title="Hide prompt bar"
+                        onClick={() => setPortraitPromptCollapsed(true)}
+                    >
+                        <ChevronDown size={15} aria-hidden="true" />
+                    </button>
+                )}
+            </form>
+        );
+    };
     const navOrder: ViewMode[] = ['arrangement', 'simple', 'garden', 'djmixer', 'ssnn', 'voice', 'hub'];
     const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
     const openHome = () => {
@@ -1627,7 +1668,7 @@ export default function SonicInterface() {
                                             <i aria-hidden="true"/>
                                             <span>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</span>
                                         </span>
-                                        <div className={vibeStyles.modeGroup} role="group" aria-label="Code workspace views">
+                                        <div ref={codeModeGroupRef} className={vibeStyles.modeGroup} role="group" aria-label="Code workspace views">
                                             {([
                                                 { id: 'source', label: 'Code editor' },
                                                 { id: 'rack', label: 'Channel rack' },
@@ -1640,7 +1681,10 @@ export default function SonicInterface() {
                                                     aria-pressed={codeTab === tab.id}
                                                     className={`optical-key ${codeTab === tab.id ? (tab.id === 'living' ? 'optical-key--alive' : 'optical-key--secondary') : 'optical-key--secondary'}`}
                                                     style={codeTab === tab.id && tab.id !== 'living' ? { borderColor: '#e6a652', color: '#eef2eb' } : undefined}
-                                                    onClick={() => setCodeTab(tab.id)}
+                                                    onClick={(event) => {
+                                                        setCodeTab(tab.id);
+                                                        event.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+                                                    }}
                                                 >
                                                     {'icon' in tab && <Sprout aria-hidden="true"/>}
                                                     <span>{tab.label}</span>
@@ -1670,11 +1714,15 @@ export default function SonicInterface() {
                                 </header>
 
                                 <div className={vibeStyles.stageArea}>
-                                    <div className={vibeStyles.splitGrid} hidden={codeTab !== 'living'}>
+                                    <div
+                                        className={vibeStyles.splitGrid}
+                                        data-mode={codeTab}
+                                        hidden={codeTab !== 'living' && codeTab !== 'source'}
+                                    >
                                         <div className={vibeStyles.editorCol}>
-                                            {codeTab === 'living' && editorNode}
+                                            {editorNode}
                                         </div>
-                                        <div className={vibeStyles.visualizerCol}>
+                                        <div className={vibeStyles.visualizerCol} hidden={codeTab !== 'living'}>
                                             {viewMode === 'simple' && codeTab === 'living' && (
                                                 <LivingCodePane
                                                     selectedTrack={selectedTrack}
@@ -1690,10 +1738,6 @@ export default function SonicInterface() {
                                         </div>
                                     </div>
 
-                                    <div className={vibeStyles.surfacePane} hidden={codeTab !== 'source'}>
-                                        {codeTab === 'source' && editorNode}
-                                    </div>
-
                                     <div className={vibeStyles.surfacePane} hidden={codeTab !== 'rack'}>
                                         <StudioChannelRack tracks={state?.tracks} selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onMute={muteLiveTrack} onVolumeChange={editLiveGain} drafts={studioDraftProps}/>
                                     </div>
@@ -1703,7 +1747,7 @@ export default function SonicInterface() {
                                     </div>
                                 </div>
 
-                                {!mobile && mixerVisible && (
+                                {!mobile && !landscapePhone && mixerVisible && (
                                     <LiveSoundLaboratory
                                         analyser={analyser}
                                         playing={playing}

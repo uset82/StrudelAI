@@ -215,9 +215,63 @@
 }
 
 @media (max-width: 767px) {
-    .pane { border-left: 0; border-top: 1px solid var(--g3d-seam, #35483e); min-height: 290px; }
+    .pane {
+        border-left: 0;
+        border-top: 1px solid var(--g3d-seam, #35483e);
+        min-height: 310px;
+        padding-bottom: calc(14px + var(--safe-bottom, 0px));
+    }
+    .subTabs {
+        justify-content: flex-start;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding: 8px 10px 6px;
+        gap: 6px;
+    }
+    .subTabs::-webkit-scrollbar {
+        display: none;
+    }
+    .subTab {
+        flex: 0 0 auto;
+        min-height: 44px;
+        scroll-snap-align: start;
+        --ok-pad-x: 12px;
+        --ok-font-size: 12px;
+    }
     .hudBadge { min-height: 44px; }
-    .subTab { min-height: 36px; }
+}
+
+@media (max-height: 499px) and (orientation: landscape) {
+    .pane {
+        min-height: 0;
+        height: 100%;
+        padding-bottom: 0;
+    }
+    .subTabs {
+        justify-content: flex-start;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 5px 8px 4px;
+        gap: 4px;
+    }
+    .subTabs::-webkit-scrollbar {
+        display: none;
+    }
+    .subTab {
+        flex: 0 0 auto;
+        min-height: 32px;
+        --ok-pad-x: 9px;
+        --ok-font-size: 11px;
+    }
+    .stage {
+        min-height: 0;
+    }
+    .caption {
+        padding: 2px 8px 6px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

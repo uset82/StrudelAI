@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Volume2, X } from 'lucide-react';
+import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 
 export interface IosAudioUnlockBannerProps {
     isAudioReady: boolean;
@@ -36,6 +37,7 @@ export function IosAudioUnlockBanner({ isAudioReady, audioError, onUnlock }: Ios
 
     const handleTap = async () => {
         if (unlocking) return;
+        unlockStrudelAudioInGesture();
         setUnlocking(true);
         try {
             await onUnlock();
