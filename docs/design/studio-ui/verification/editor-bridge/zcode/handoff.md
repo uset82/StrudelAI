@@ -17,7 +17,7 @@ The built-in browser control check and same-chat approvals require the user's Cl
 - T5. Browser execution and consent are wired to the Code workspace, with its normal write, Run mix, Stop and meter paths. All nine editor browser checks passed.
 - T6. Local v1.3 editor capabilities and the setup guide are published. The Studio suite passed with the updated inventory and discovery assertions.
 - T7. Chromium applied the starter's one-line bass edit from `.lpf(520)` to `.lpf(620)`, kept a newer typed edit intact, rejected invalid code, required a local audio unlock, ran the approved revision, stopped and undid it, and verified explicit revoke and closed-tab lease expiry.
-- T8. Claude Code's local configuration connects the original Code project to this worktree. Claude Desktop now has the absolute stdio entry for device-local Cowork. The original chat detected the config change, and its built-in browser is open to the local Code editor with the pairing controls visible. The chat is paused on its previous **Needs your input** request. Its **Reload servers** button is disabled while that request is open.
+- T8. Claude Code's local configuration connects the original Code project to this worktree. Claude Desktop now has the absolute stdio entry for device-local Cowork. The original chat detected the config change, and its built-in browser is open to the local Code editor with the pairing controls visible. The initial reload waited for the chat to finish its previous **Needs your input** request.
 
 - T9. This handoff records the isolated branch, setup, regression checks, screenshots and remaining Claude acceptance.
 
@@ -67,7 +67,13 @@ The existing view-browser harness timed out on CDP `Page.navigate` in both Edge 
 
 - The browser applied the approved source as a new Workspace revision while playback stayed idle. [Applied editor screenshot](editor-bridge-applied.png)
 - Remote Run after the local gesture measured −6.5 dBFS peak and −15.7 dBFS RMS, with `heard: "unknown"`. [Running editor screenshot](editor-bridge-running.png)
-- The original Claude chat still needs its pending prompt resolved before it can reload the bridge. Tool visibility specifically in Cowork and physical speaker or headphone audibility remain unverified. The pre-bridge click attempt in the original Claude browser remains the reported historical observation.
+- Claude completed the T0 browser-control check in the original Desktop chat. It reported changing the bass cutoff, running and stopping playback, and restoring the original source. Tool visibility in Cowork and speaker or headphone audibility remain unverified.
+
+## Claude Desktop retest
+
+The original chat reloaded the connector and attempted studio_pair for a separate browser room. Claude Desktop held the call at its per-tool approval prompt. The broker issued a two-minute fixture code, which expired while approval was pending. The fixture editor stayed unchanged. A fresh pairing code is needed when the prompt is resolved.
+
+A separate controller reran the full Chromium acceptance suite against the running app and broker. All nine checks passed again, including Stop, Undo, explicit revocation and closed-tab expiry. Remote Run measured −6.3 dBFS peak and −18.0 dBFS RMS. The Claude Code CLI connected to the MCP server but its account returned HTTP 403 before any model tool calls.
 
 ## Files changed
 
