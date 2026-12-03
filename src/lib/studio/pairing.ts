@@ -8,6 +8,10 @@ import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { gardenComparisonSnapshotSchema, gardenVariationReceiptSchema, gardenVariationRequestSchema, type GardenVariationReceipt } from './gardenPaired';
 import type { StudioPairingPending } from './browser-pairing-types';
+import {
+    approvalIdFor, checkAssistantEdit, editorCommandResultSchema, editorCommandSchema, editorError, editorSnapshotSchema,
+    editorTargetError, lineDiff, normalizeEditorSource, type EditorCommand, type EditorCommandResult, type EditorFailure, type EditorSnapshot,
+} from './editorBridge';
 
 const pairCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{24}$/);
 const sessionIdSchema = z.uuid();
@@ -15,7 +19,7 @@ const bearerSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const requestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const revisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const sourceSchema = z.string().max(32_768);
-const scopeSchema = z.enum(['read', 'draft']);
+const scopeSchema = z.enum(['read', 'draft', 'edit', 'perform']);
 const snapshotSchema = z.strictObject({
     revision: revisionSchema,
     tracks: z.strictObject({
@@ -26,9 +30,10 @@ const snapshotSchema = z.strictObject({
     voice: voiceSnapshotSchema.optional(),
     mixer: mixerSnapshotSchema.optional(),
     garden: gardenComparisonSnapshotSchema.optional(),
+    editor: editorSnapshotSchema.optional(),
 });
 const consentSchema = z.strictObject({
-    scopes: z.array(scopeSchema).min(1).max(2).refine((scopes) => new Set(scopes).size === scopes.length),
+    scopes: z.array(scopeSchema).min(1).max(4).refine((scopes) => new Set(scopes).size === scopes.length),
     snapshot: snapshotSchema,
 });
 const requestSchema = z.strictObject({
@@ -59,18 +64,30 @@ const ackSchema = z.strictObject({
     reason: z.string().max(120).optional(),
     garden: gardenVariationReceiptSchema.optional(),
 });
-const syncSchema = z.strictObject({ snapshot: snapshotSchema, ack: ackSchema.optional() });
+const editorRequestSchema = z.strictObject({ requestId: requestIdSchema, command: editorCommandSchema });
+const editorAckSchema = z.strictObject({
+    requestId: requestIdSchema,
+    status: z.enum(['done', 'rejected']),
+    result: editorCommandResultSchema,
+}).refine((ack) => (ack.status === 'done') === ack.result.ok);
+const syncSchema = z.strictObject({ snapshot: snapshotSchema, ack: z.union([ackSchema, editorAckSchema]).optional() });
 
 export type PairingScope = z.infer<typeof scopeSchema>;
 export type PairingSnapshot = z.infer<typeof snapshotSchema>;
 export type PairingDraft = z.infer<typeof requestSchema> & { expiresAt: number };
+type EditorRequest = z.infer<typeof editorRequestSchema>;
+type PendingEditorCommand = EditorRequest & { kind: 'editor_command'; expiresAt: number };
+type PendingRequest = StudioPairingPending | PendingEditorCommand;
 type DraftRequestState = {
-    draft: StudioPairingPending;
+    draft: PendingRequest;
     delivered: boolean;
-    status: 'pending' | 'staged' | 'rejected' | 'expired';
+    status: 'pending' | 'staged' | 'done' | 'rejected' | 'expired';
     reason?: string;
     garden?: GardenVariationReceipt;
+    result?: EditorCommandResult;
 };
+type Removal = 'pairing_revoked' | 'pairing_expired' | 'tab_unreachable';
+type Tombstone = { owner: Buffer; client?: Buffer; reason: Removal; expiresAt: number };
 const SNAPSHOT_LANES = ['arrangement', 'ssnn', 'voice', 'mixer', 'garden'] as const;
 type SnapshotLane = typeof SNAPSHOT_LANES[number];
 type PlanLane = Exclude<SnapshotLane, 'garden'>;
@@ -90,11 +107,12 @@ type PairingSession = {
     snapshot: PairingSnapshot;
     /** Keep independent revision floors even if a later owner snapshot omits a lane. */
     seenSnapshots: Partial<Record<SnapshotLane, Fingerprint>>;
+    seenEditorDocuments: Map<string, Fingerprint>;
     requests: Map<string, DraftRequestState>;
 };
 
 export class StudioPairingError extends Error {
-    constructor(readonly code: string, message: string, readonly status: number) {
+    constructor(readonly code: string, message: string, readonly status: number, readonly diagnostics?: string[]) {
         super(message);
     }
 }
@@ -107,6 +125,40 @@ function checkInput<T>(schema: z.ZodType<T>, input: unknown): T {
 
 function hash(secret: string): Buffer {
     return createHash('sha256').update(secret, 'utf8').digest();
+}
+
+function sourceHash(source: string) {
+    return hash(source).toString('hex');
+}
+
+function isEditorCommand(draft: PendingRequest): draft is PendingEditorCommand {
+    return 'kind' in draft && draft.kind === 'editor_command';
+}
+
+function editorScope(command: EditorCommand): PairingScope {
+    return command.action === 'apply' || command.action === 'undo' ? 'edit' : 'perform';
+}
+
+function editorFailure(failure: EditorFailure, status = 409) {
+    const { code, message, diagnostics } = failure.error;
+    return new StudioPairingError(code, message, status, diagnostics);
+}
+
+function assertScope(session: PairingSession, scope: PairingScope) {
+    if (!session.scopes.includes(scope)) {
+        throw new StudioPairingError('insufficient_scope', 'This pairing does not permit ' + scope + ' operations.', 403);
+    }
+}
+
+function checkEditorSnapshot(editor?: EditorSnapshot) {
+    if (editor && (editor.source !== normalizeEditorSource(editor.source) || sourceHash(editor.source) !== editor.sourceHash
+        || (editor.documentId === 'live' && editor.revision !== 0))) {
+        throw new StudioPairingError('invalid_input', 'The editor snapshot has an invalid source fingerprint.', 400);
+    }
+}
+
+function editorFingerprintKey(editor: EditorSnapshot) {
+    return JSON.stringify([editor.room, editor.documentId]);
 }
 
 function verify(secretHash: Buffer | undefined, token: string): boolean {
@@ -122,6 +174,7 @@ function copySnapshot(snapshot: PairingSnapshot): PairingSnapshot {
         ...(snapshot.voice ? { voice: structuredClone(snapshot.voice) } : {}),
         ...(snapshot.mixer ? { mixer: structuredClone(snapshot.mixer) } : {}),
         ...(snapshot.garden ? { garden: structuredClone(snapshot.garden) } : {}),
+        ...(snapshot.editor ? { editor: structuredClone(snapshot.editor) } : {}),
     };
 }
 
@@ -158,9 +211,10 @@ function validSecret<T>(schema: z.ZodType<T>, input: unknown): T {
     return parsed.data;
 }
 
-/** In-memory broker for a trusted local machine. Never shares browser playback or applies a change. */
+/** In-memory relay for consented local browser sessions. The owner tab executes editor commands. */
 export class StudioPairingBroker {
     private readonly sessions = new Map<string, PairingSession>();
+    private readonly tombstones = new Map<string, Tombstone>();
     private readonly now;
     private readonly sessionTtlMs;
     private readonly pairTtlMs;
@@ -177,12 +231,23 @@ export class StudioPairingBroker {
         this.browserLeaseMs = browserLeaseMs;
     }
 
+    private remove(id: string, session: PairingSession, reason: Removal, now: number) {
+        this.sessions.delete(id);
+        this.tombstones.set(id, { owner: session.owner, client: session.client, reason, expiresAt: now + 10 * 60_000 });
+    }
+
     private sweep() {
         const now = this.now();
+        for (const [id, removed] of this.tombstones) {
+            if (removed.expiresAt <= now) this.tombstones.delete(id);
+        }
         for (const [id, session] of this.sessions) {
-            if (session.expiresAt <= now || session.lastBrowserSyncAt + this.browserLeaseMs <= now ||
-                (!session.client && session.pairExpiresAt <= now)) {
-                this.sessions.delete(id);
+            if (session.expiresAt <= now || (!session.client && session.pairExpiresAt <= now)) {
+                this.remove(id, session, 'pairing_expired', now);
+                continue;
+            }
+            if (session.lastBrowserSyncAt + this.browserLeaseMs <= now) {
+                this.remove(id, session, 'tab_unreachable', now);
                 continue;
             }
             for (const request of session.requests.values()) {
@@ -198,11 +263,13 @@ export class StudioPairingBroker {
         const id = validSecret(sessionIdSchema, sessionId);
         const session = this.sessions.get(id);
         if (!session || !verify(owner ? session.owner : session.client, secret)) {
+            const removed = this.tombstones.get(id);
+            if (removed && verify(owner ? removed.owner : removed.client, secret)) {
+                throw editorFailure(editorError(removed.reason), 401);
+            }
             throw new StudioPairingError('unauthorized', 'This studio pairing is invalid, expired or revoked.', 401);
         }
-        if (scope && !session.scopes.includes(scope)) {
-            throw new StudioPairingError('insufficient_scope', `This pairing does not permit ${scope} operations.`, 403);
-        }
+        if (scope) assertScope(session, scope);
         return session;
     }
 
@@ -210,6 +277,8 @@ export class StudioPairingBroker {
     consent(raw: unknown) {
         const now = this.sweep();
         const { scopes, snapshot } = checkInput(consentSchema, raw);
+        checkEditorSnapshot(snapshot.editor);
+        const editor = snapshot.editor;
         if (this.sessions.size >= 32) throw new StudioPairingError('capacity', 'Too many local pairings. Close an existing connection.', 429);
         const sessionId = randomUUID();
         const code = randomBytes(18).toString('base64url');
@@ -220,6 +289,7 @@ export class StudioPairingBroker {
             owner: hash(ownerToken), code: hash(code), pairExpiresAt, expiresAt, lastBrowserSyncAt: now, scopes,
             snapshot: copySnapshot(snapshot), requests: new Map(),
             seenSnapshots: snapshotFingerprints(snapshot),
+            seenEditorDocuments: editor ? new Map([[editorFingerprintKey(editor), { revision: editor.revision, digest: editor.sourceHash }]]) : new Map(),
         });
         return { sessionId, ownerToken, code, expiresAt, pairExpiresAt };
     }
@@ -232,7 +302,12 @@ export class StudioPairingBroker {
                 const token = randomBytes(32).toString('base64url');
                 session.code = undefined;
                 session.client = hash(token);
-                return { sessionId, token, scopes: [...session.scopes], expiresAt: session.expiresAt };
+                return {
+                    sessionId, token, scopes: [...session.scopes], expiresAt: session.expiresAt,
+                    ...(session.snapshot.editor && session.scopes.includes('read') ? {
+                        room: session.snapshot.editor.room, documentLabel: session.snapshot.editor.label,
+                    } : {}),
+                };
             }
         }
         throw new StudioPairingError('invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.', 401);
@@ -241,6 +316,40 @@ export class StudioPairingBroker {
     inspect(sessionId: string, token: unknown) {
         const session = this.authorize(sessionId, token, false, 'read');
         return copySnapshot(session.snapshot);
+    }
+
+    submitEditorCommand(sessionId: string, token: unknown, raw: unknown) {
+        const session = this.authorize(sessionId, token, false);
+        const input = checkInput(editorRequestSchema, raw);
+        const { command, requestId } = input;
+        assertScope(session, editorScope(command));
+        const previous = session.requests.get(requestId);
+        if (previous) {
+            if (!isEditorCommand(previous.draft) || JSON.stringify(previous.draft.command) !== JSON.stringify(command)) {
+                throw editorFailure(editorError('request_conflict'));
+            }
+            return this.projectStatus(previous);
+        }
+
+        const editor = session.snapshot.editor;
+        if (!editor) throw editorFailure(editorError('editor_not_shared'));
+        const conflict = editorTargetError(editor, command);
+        if (conflict) throw editorFailure(conflict);
+        if (command.action === 'apply') {
+            const validation = checkAssistantEdit(editor.source, command.newSource);
+            const hashMismatch = normalizeEditorSource(command.newSource) !== command.newSource || sourceHash(command.newSource) !== command.newSourceHash;
+            if (!validation.ok || hashMismatch) {
+                const diagnostics = hashMismatch ? [...validation.diagnostics, 'The new source does not match its fingerprint.'] : validation.diagnostics;
+                throw editorFailure(editorError('invalid_code', undefined, diagnostics), 422);
+            }
+            if (approvalIdFor({ sessionId, ...command }, sourceHash) !== command.approvalId ||
+                lineDiff(editor.source, command.newSource).diff !== command.diff) {
+                throw editorFailure(editorError('approval_mismatch'));
+            }
+        }
+        return this.enqueue(session, {
+            ...input, kind: 'editor_command', expiresAt: Math.min(this.now() + 10_000, session.expiresAt),
+        });
     }
 
     submitDraft(sessionId: string, token: unknown, raw: unknown) {
@@ -336,9 +445,9 @@ export class StudioPairingBroker {
         return Math.min(this.now() + this.commandTtlMs, session.expiresAt);
     }
 
-    private enqueue(session: PairingSession, draft: StudioPairingPending) {
+    private enqueue(session: PairingSession, draft: PendingRequest) {
         if ([...session.requests.values()].some((request) => request.status === 'pending')) {
-            throw new StudioPairingError('draft_pending', 'Wait for the browser to acknowledge the pending draft.', 409);
+            throw editorFailure(editorError('draft_pending'));
         }
         if (session.requests.size >= 40) {
             throw new StudioPairingError('session_limit', 'This pairing reached its 40-request limit. Create a new pairing to continue.', 429);
@@ -353,9 +462,13 @@ export class StudioPairingBroker {
     }
 
     status(sessionId: string, token: unknown, requestId: string) {
-        const session = this.authorize(sessionId, token, false, 'draft');
+        const session = this.authorize(sessionId, token, false);
         const request = session.requests.get(checkInput(requestIdSchema, requestId));
-        if (!request) throw new StudioPairingError('request_not_found', 'There is no draft request with that ID in this session.', 404);
+        if (!request) {
+            if (!session.scopes.some((scope) => scope === 'draft' || scope === 'edit' || scope === 'perform')) assertScope(session, 'draft');
+            throw new StudioPairingError('request_not_found', 'There is no request with that ID in this session.', 404);
+        }
+        assertScope(session, isEditorCommand(request.draft) ? editorScope(request.draft.command) : 'draft');
         return this.projectStatus(request);
     }
 
@@ -364,6 +477,7 @@ export class StudioPairingBroker {
             requestId: request.draft.requestId, status: request.status, expiresAt: request.draft.expiresAt,
             ...(request.reason ? { reason: request.reason } : {}),
             ...(request.garden ? { garden: request.garden } : {}),
+            ...(request.result ? { result: structuredClone(request.result) } : {}),
         };
     }
 
@@ -383,12 +497,31 @@ export class StudioPairingBroker {
                 throw new StudioPairingError('revision_conflict', `This ${label} snapshot no longer matches the latest ${label} revision.`, 409);
             }
         }
+        const editor = snapshot.editor;
+        checkEditorSnapshot(editor);
+        if (editor) {
+            const prior = session.seenEditorDocuments.get(editorFingerprintKey(editor));
+            if (prior && (editor.revision < prior.revision ||
+                (editor.documentId !== 'live' && editor.revision === prior.revision && editor.sourceHash !== prior.digest))) {
+                throw editorFailure(editorError('revision_conflict'));
+            }
+        }
         if (ack) {
             const request = session.requests.get(ack.requestId);
             if (!request || !request.delivered || !['pending', 'expired', ack.status].includes(request.status)) {
                 throw new StudioPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409);
             }
-            if (request.status === 'pending') {
+            if (isEditorCommand(request.draft)) {
+                if (!('result' in ack) || !this.validEditorAck(request.draft.command, ack.result)) {
+                    throw new StudioPairingError('invalid_ack', 'The browser acknowledgement does not match the editor command.', 409);
+                }
+                if (request.status === 'pending') {
+                    request.status = ack.status;
+                    request.result = structuredClone(ack.result);
+                }
+            } else if ('result' in ack) {
+                throw new StudioPairingError('invalid_ack', 'Only editor commands can carry an editor result.', 409);
+            } else if (request.status === 'pending') {
                 const gardenRequest = 'kind' in request.draft && request.draft.kind === 'garden' ? request.draft : null;
                 if (gardenRequest) {
                     if (ack.status === 'staged') {
@@ -419,10 +552,22 @@ export class StudioPairingBroker {
         }
         session.snapshot = copySnapshot(snapshot);
         session.seenSnapshots = { ...session.seenSnapshots, ...fingerprints };
+        if (editor) session.seenEditorDocuments.set(editorFingerprintKey(editor), { revision: editor.revision, digest: editor.sourceHash });
         session.lastBrowserSyncAt = this.now();
         const pending = [...session.requests.values()].find((request) => request.status === 'pending');
         const paired = session.client !== undefined;
         if (!pending) return { paired, pending: null };
+        if (isEditorCommand(pending.draft)) {
+            if (pending.delivered) return { paired, pending: null };
+            const conflict = editor ? editorTargetError(editor, pending.draft.command) : editorError('editor_not_shared');
+            if (conflict) {
+                pending.status = 'rejected';
+                pending.result = conflict;
+                return { paired, pending: null };
+            }
+            pending.delivered = true;
+            return { paired, pending: structuredClone(pending.draft) };
+        }
         if ('kind' in pending.draft && pending.draft.kind === 'garden') {
             const request = pending.draft.request;
             if (!snapshot.garden || snapshot.garden.roomId !== request.roomId
@@ -444,9 +589,26 @@ export class StudioPairingBroker {
         return { paired, pending: structuredClone(pending.draft) };
     }
 
+    private validEditorAck(command: EditorCommand, result: EditorCommandResult) {
+        if (!result.ok) return true;
+        if (command.action === 'run') return result.status === 'running' && result.playback.runningRevision === command.expectedRevision;
+        if (command.action === 'stop') return result.status === 'stopped';
+        if (!('source' in result) || result.status !== (command.action === 'apply' ? 'applied' : 'undone')) return false;
+        return result.room === command.room && result.revision === command.expectedRevision + 1 &&
+            (command.documentId === 'live' ? result.documentId !== 'live' : result.documentId === command.documentId) &&
+            sourceHash(result.source) === result.sourceHash &&
+            (command.action !== 'apply' || result.sourceHash === command.newSourceHash);
+    }
+
     revoke(sessionId: string, token: unknown) {
-        this.authorize(sessionId, token, true);
-        this.sessions.delete(sessionId);
+        const session = this.authorize(sessionId, token, true);
+        this.remove(sessionId, session, 'pairing_revoked', this.now());
+        return { revoked: true };
+    }
+
+    disconnect(sessionId: string, token: unknown) {
+        const session = this.authorize(sessionId, token, false);
+        this.remove(sessionId, session, 'pairing_revoked', this.now());
         return { revoked: true };
     }
 }

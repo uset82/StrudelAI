@@ -3,7 +3,7 @@ export type StudioControlRequirement = 'user_gesture' | 'microphone' | 'provider
 
 type ControlIdentity = { id: string; label: string };
 export type StudioControlCoverage = ControlIdentity & (
-    | { status: 'covered'; channels: readonly StudioControlChannel[]; requiredScope?: 'read' | 'draft' | 'perform'; audioUnlocked?: boolean; protocolVersion?: '1' | '1.1' | '1.2' }
+    | { status: 'covered'; channels: readonly StudioControlChannel[]; requiredScope?: 'read' | 'draft' | 'edit' | 'perform'; audioUnlocked?: boolean; protocolVersion?: '1' | '1.1' | '1.2' | '1.3' }
     | { status: 'documented_exception'; requirement: StudioControlRequirement; reason: string }
     | { status: 'pending'; reason: string }
 );
@@ -52,6 +52,23 @@ const inventory = {
             covered('code.diagnostics', 'check a draft and read structured diagnostics', 'portable_tool'),
             covered('code.workspace_history', 'apply, discard, undo and redo in an isolated project', 'portable_tool'),
             covered('code.scenarios', 'discover and run isolated test scenarios', 'portable_tool'),
+            {
+                id: 'code.editor_state', label: 'read the shared Code editor source and revision', status: 'covered' as const,
+                channels: ['local_pairing'] as const, requiredScope: 'read' as const, protocolVersion: '1.3' as const,
+            },
+            {
+                id: 'code.editor_apply', label: 'apply an approved Code editor diff and undo the latest assistant edit', status: 'covered' as const,
+                channels: ['local_pairing'] as const, requiredScope: 'edit' as const, protocolVersion: '1.3' as const,
+            },
+            {
+                id: 'code.editor_run', label: 'run an approved Code editor revision', status: 'covered' as const,
+                channels: ['local_pairing'] as const, requiredScope: 'perform' as const, audioUnlocked: true, protocolVersion: '1.3' as const,
+            },
+            {
+                id: 'code.editor_stop', label: 'stop playback in the paired tab', status: 'covered' as const,
+                channels: ['local_pairing'] as const, requiredScope: 'perform' as const, protocolVersion: '1.3' as const,
+            },
+            exception('code.editor_audio_unlock', 'unlock audio for Code editor playback', 'user_gesture', 'Click Run mix in the paired tab to enable audio.'),
             exception('code.browser_review', 'review, apply, discard or revert a live track draft', 'user_gesture', 'The browser owner reviews the diff and manages live edit history; an IDE can only stage the draft.'),
             exception('code.audition', 'audition a draft', 'user_gesture', 'Audition is a separate local action and requires already-running unlocked audio.'),
             exception('code.provider_explanation', 'provider-backed code explanation and generation', 'provider', 'Model-backed chat needs a configured provider; deterministic editor operations do not.'),

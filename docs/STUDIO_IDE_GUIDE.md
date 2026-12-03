@@ -1,6 +1,6 @@
 # Edit Strudel tracks from chat, Code or an IDE
 
-Use the studio's **Track drafts** panel to check, hear and approve single-track changes. The CLI and local MCP server work on an explicitly selected project snapshot, so they can run without a browser or model key. An IDE cannot change a playing browser tab until you import and approve its draft.
+Use the studio's **Track drafts** panel to check, hear and approve single-track changes. The CLI and local MCP server can work on a project snapshot without a browser or model key. For the open Code editor, use the local pairing flow below.
 
 ## Open a workspace without starting audio
 
@@ -126,7 +126,7 @@ Use this optional flow when you want the IDE to see the **current** track revisi
 npm run studio:pairing
 ```
 
-If your browser is using `http://127.0.0.1:3000` instead of `http://localhost:3000`, launch with `node --import tsx tools/studio-pairing.ts --origin=http://127.0.0.1:3000`. The port stays `43761`. In the Code workspace, open **Connect an IDE locally**. Leave draft permission unchecked for read-only access, then choose **Create pairing code**.
+The broker accepts `localhost` and `127.0.0.1` on ports 3000 and 3163 by default. For another local port, pass the exact app origin with `--origin`. Repeat `--origin` for each additional app address. The broker listens on `127.0.0.1:43761`. In the Code workspace, open **Connect an IDE locally**. Leave draft permission unchecked for read-only access, then choose **Create pairing code**.
 
 The local IDE terminal can redeem and use that code via HTTP. For example, in PowerShell, keep these variables in the same terminal, and do not paste the returned token or pairing code into source, chat, or logs:
 
@@ -159,6 +159,52 @@ $studioDraft = @{
 `pending` means queued; `staged` means the tab displayed a draft for review. It never means playback started or the edit was applied. Read a fresh revision before submitting again after a revision conflict. The code is single-use and expires after two minutes, queued proposals expire after 30 seconds, and a pairing expires after 20 minutes or 30 seconds without a browser heartbeat. Use **Disconnect IDE** or stop the bridge to revoke access, then clear the variables or close the local terminal.
 
 For a live stdio MCP connection, replace the snapshot arguments `--file …` in your host config with `--live-session <sessionId>` from the redeemed pairing. Pass the bearer token using the host’s environment-variable or secret-injection mechanism as `STUDIO_PAIRING_TOKEN`; do not save it to a checked-in config. Add `--write` only when the browser also granted proposal permission. The live MCP tools can read the tab, check code, run the fixture scenario, propose a draft and check its acknowledgement; they cannot apply or play. Socket or network access from another computer is not supported.
+
+## Let a Claude app session edit the open Code editor
+
+Start the local app from the checkout. In PowerShell, set `$env:PORT = '3171'` before running `npm run dev`. Start the broker in a second terminal.
+
+~~~powershell
+node --import tsx tools/studio-pairing.ts --origin=http://127.0.0.1:3171
+~~~
+
+- **Claude Code in the desktop app.** Select the checkout as the local Code project, approve the `strudel-studio` project server, and check its status with `/mcp`. Reconnect the server if the session loaded an earlier version.
+- **Cowork.** Use a session running on this device. In the desktop MCP config, add the following under `mcpServers`, replacing the placeholders with absolute paths. On Windows the config is `%APPDATA%/Claude/claude_desktop_config.json`. Restart the app and check **Settings → Desktop app → Extensions → Local MCP servers**, or **Settings → Developer** in the older layout. [Claude Desktop MCP setup](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop)
+
+  ~~~json
+  {
+    "strudel-studio": {
+      "command": "/absolute/path/to/node",
+      "args": [
+        "/absolute/path/to/StrudelAI/node_modules/tsx/dist/cli.mjs",
+        "--tsconfig", "/absolute/path/to/StrudelAI/tsconfig.json",
+        "/absolute/path/to/StrudelAI/tools/studio-mcp.ts",
+        "--pairing"
+      ]
+    }
+  }
+  ~~~
+
+  Cloud Cowork sessions require a remote connector. Use the local Code tab if Cowork does not list this server. [Claude connector network requirements](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+
+Open the local Code workspace, choose the wrench, and open the pairing panel. Select **Share the Code editor text**. Also select **Allow edits I approve in chat (Undo available)** and **Allow Run/Stop in this tab** for the actions you want to authorize. Create the one-time code and pass it to `studio_pair` in the Claude chat. The code expires after two minutes. The pairing lasts up to 20 minutes, with the bearer credential held in the MCP process memory. [Open local Code](http://127.0.0.1:3171/#studio=code)
+
+| Tool | Action |
+| --- | --- |
+| `studio_pair` | Redeem the one-time code and read the shared room, document and scopes. |
+| `get_project_state` | Read the visible source, revision, source hash, tempo, key, playback, recent errors and undo depth. |
+| `validate_code` | Validate source without contacting the paired tab. |
+| `preview_edit` | Get the unified diff and approval ID tied to the current and proposed source. |
+| `apply_code` | Write the approved preview and record an undo entry. Playback requires a separate action. |
+| `run_code` | Run the approved revision through Run mix after a local audio unlock. Returns measured master peak and RMS when available. |
+| `stop_playback` | Stop playback in the paired tab. |
+| `undo_edit` | Restore the previous source as a new revision if the last assistant edit is still current. |
+| `studio_disconnect` | Revoke access and clear the MCP credential. |
+
+Ask Claude to read the editor, preview a specific edit, and show the diff. Approve that exact diff before applying it. Approve the exact revision separately before running it. If audio is locked, click **Run mix** in the tab once, then have Claude run the revision again. The result reports `heard: "unknown"` because only you can confirm sound from the output device. The pairing panel records assistant actions and offers **Undo** for the current edit.
+
+Use **Disconnect IDE** or `studio_disconnect` to revoke access immediately. Closing the tab ends access after the 30-second browser lease, and stopping the broker ends its sessions. For `bridge_offline`, check that the broker is running on port 43761. For an origin error, restart it with the exact protocol, host and port in the app URL. Repeat `--origin` to serve multiple local origins. For `tab_unreachable`, reopen Code and create a fresh pairing. If typing caused a revision conflict, read the new source and review a fresh diff.
+
 
 ## Inspect and propose timeline edits from chat or an IDE
 
@@ -232,7 +278,7 @@ The native browser test is `node tools/test-studio-mixer-browser.mjs http://loca
 
 ## What this release does not connect
 
-The hosted `GET /api/studio/capabilities` and `GET /api/studio/openapi` routes are discovery only. There is no hosted command endpoint, hosted browser pairing, live transport control, or external access to live DJ, SSNN or Voice audio, or Garden favorites and sample analysis. Local IDEs can propose mixer, Arrange, Garden, SSNN, and Voice edits but cannot apply them or start playback. The public chat does not get a shell or access to application source, Git or deployment tools. See the [implementation plan](STUDIO_AGENT_AND_DJ_TASK_PLAN.md) for the remaining milestones.
+The editor bridge is available through local pairing. The hosted capabilities and OpenAPI routes describe the hosted pairing contract separately. Mixer, Arrange, Garden, SSNN and Voice proposals still go through browser review. The browser owner retains access to device audio, Garden favorites, and sample analysis. The public Studio chat is limited to Studio operations. [Studio implementation plan](STUDIO_AGENT_AND_DJ_TASK_PLAN.md)
 
 ## Prepare a portable DJ set from chat or an IDE
 

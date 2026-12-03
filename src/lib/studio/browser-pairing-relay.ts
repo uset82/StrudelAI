@@ -38,12 +38,12 @@ export function resolveBrowserPairingRelay(development: boolean, override: strin
 export type BrowserPairingRelay = ReturnType<typeof resolveBrowserPairingRelay>;
 
 export function browserPairingScopes(
-    relay: BrowserPairingRelay, allowDraft = false, allowPerform = false,
-): ('read' | 'draft' | 'perform')[] {
-    const scopes: ('read' | 'draft' | 'perform')[] = ['read'];
+    relay: BrowserPairingRelay, allowDraft = false, allowPerform = false, allowEditorEdit = false,
+): ('read' | 'draft' | 'edit' | 'perform')[] {
+    const scopes: ('read' | 'draft' | 'edit' | 'perform')[] = ['read'];
     if (allowDraft) scopes.push('draft');
-    // v1.1 is additive on the hosted route; the standalone local bridge stays v1.
-    if (relay.prefix && allowPerform) scopes.push('perform');
+    if (!relay.prefix && allowEditorEdit) scopes.push('edit');
+    if (allowPerform) scopes.push('perform');
     return scopes;
 }
 

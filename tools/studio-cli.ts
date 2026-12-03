@@ -1,3 +1,4 @@
+import './studio-stdio';
 import { createStudioProject, dispatchStudioCommand, STUDIO_TOOLS } from '../src/lib/studio/commands';
 import { decodeJson, MAX_JSON_BYTES, readBoundedFile, runLocalStudioCommand, StudioLocalError as CliError } from './studio-local-project';
 import { createStudioLiveClient } from './studio-live-client';

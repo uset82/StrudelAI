@@ -4,13 +4,23 @@ import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, re
 
 const fallback = { origin: 'http://127.0.0.1:43761', prefix: '', hostedFixture: false } as const;
 
-test('perform is never implicit, does not imply draft, and is not sent to the local broker', () => {
+test('hosted pairings keep their existing draft and performance scopes', () => {
     const hosted = resolveBrowserPairingRelay(false, undefined, 'enabled');
     assert.deepEqual(browserPairingScopes(hosted), ['read']);
     assert.deepEqual(browserPairingScopes(hosted, true), ['read', 'draft']);
     assert.deepEqual(browserPairingScopes(hosted, false, true), ['read', 'perform']);
     assert.deepEqual(browserPairingScopes(hosted, true, true), ['read', 'draft', 'perform']);
-    assert.deepEqual(browserPairingScopes(fallback, true, true), ['read', 'draft']);
+    assert.deepEqual(browserPairingScopes(hosted, true, true, true), ['read', 'draft', 'perform']);
+    const hostedFixture = resolveBrowserPairingRelay(true, 'http://127.0.0.1:43762');
+    assert.deepEqual(browserPairingScopes(hostedFixture, true, true, true), ['read', 'draft', 'perform']);
+});
+
+test('local pairings grant editor edit and performance only when explicitly selected', () => {
+    assert.deepEqual(browserPairingScopes(fallback), ['read']);
+    assert.deepEqual(browserPairingScopes(fallback, true), ['read', 'draft']);
+    assert.deepEqual(browserPairingScopes(fallback, false, true), ['read', 'perform']);
+    assert.deepEqual(browserPairingScopes(fallback, false, false, true), ['read', 'edit']);
+    assert.deepEqual(browserPairingScopes(fallback, true, true, true), ['read', 'draft', 'edit', 'perform']);
 });
 
 test('only an explicit development loopback port can select the hosted acceptance relay', () => {

@@ -16,8 +16,6 @@ const SUPPORTED_TOP_LEVEL = new Set([
   'note', 's', 'sound', 'sample', 'stack', 'seq', 'cat', 'silence', 'm',
 ]);
 
-// These are defined for future use in auto-completion and deep validation
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const SUPPORTED_CHAINABLE = new Set([
   // Sample / note control
   'n', 'bank', 'speed', 'begin', 'end', 'unit',
@@ -243,3 +241,5 @@ export function validateMusicalSyntax(code: string): SyntaxValidationResult {
     warnings,
   };
 }
+
+export { SUPPORTED_TOP_LEVEL, SUPPORTED_CHAINABLE };

@@ -5,12 +5,14 @@ import type { StudioVoiceSnapshot } from './voicePlan';
 import type { StudioMixerSnapshot } from './mixerPlan';
 import { toHostedDiagnostics } from './hostedLanes';
 import type { StudioPairingAck } from './browser-pairing-types';
+import type { EditorSnapshot } from './editorBridge';
 
 export type LaneSnapshots = {
     arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot;
     voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot;
+    editor?: EditorSnapshot;
 };
-export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean };
+export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean };
 
 // Project a fresh allowlist on every start/sync. Never spread the whole project or hook props.
 export function browserSharedSnapshot({ tracks, revision }: Pick<StudioProject, 'tracks' | 'revision'>, consent: LaneConsent, lanes: LaneSnapshots, meter?: () => StudioMixerSnapshot['levels']) {
@@ -21,6 +23,7 @@ export function browserSharedSnapshot({ tracks, revision }: Pick<StudioProject, 
         ...(consent.shareSsnn && lanes.ssnn ? { ssnn: lanes.ssnn } : {}),
         ...(consent.shareVoice && lanes.voice ? { voice: lanes.voice } : {}),
         ...(consent.shareMixer && lanes.mixer ? { mixer: levels ? { ...lanes.mixer, levels } : lanes.mixer } : {}),
+        ...(consent.shareEditor && lanes.editor ? { editor: lanes.editor } : {}),
     };
 }
 

@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* GLB assets are binary content and may contain spurious utility-class bytes. */
+@source not "../../**/*.glb";
+
 :root {
   --background: #090b10;
   --surface-1: #0f1218;

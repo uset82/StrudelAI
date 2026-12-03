@@ -89,7 +89,11 @@ test('all seven Studio surfaces classify their musical controls and reference re
     // device/provider gates, and as-yet unwired controls overlap in a single view.
     const expected = {
         hub: [['status', 'mixer', 'transport', 'metering', 'hosted_mixer', 'view_link'], ['audio_unlock', 'mixer_apply'], ['external_view']],
-        code: [['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch', 'hosted_diagnostics'], ['browser_review', 'audition', 'provider_explanation'], []],
+        code: [
+            ['track', 'draft', 'diagnostics', 'workspace_history', 'scenarios', 'selection_patch', 'range_patch',
+                'hosted_diagnostics', 'editor_state', 'editor_apply', 'editor_run', 'editor_stop'],
+            ['browser_review', 'audition', 'provider_explanation', 'editor_audio_unlock'], [],
+        ],
         arrange: [['timeline', 'edits', 'clip_creation', 'lane_mixer', 'structure', 'hosted'], ['apply', 'audition'], []],
         garden: [['branch', 'inspect', 'variations'], ['review', 'sample_input', 'provider_audio'], ['dna', 'breeding', 'favorites', 'genopatch', 'transition']],
         ssnn: [['factory', 'settings', 'engine_settings', 'hosted'], ['review', 'lifecycle', 'listening'], ['custom_presets']],

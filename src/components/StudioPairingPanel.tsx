@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useGardenComparison } from './GardenComparisonContext';
 import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
 import type { StudioPairedGardenVariation } from '@/lib/studio/gardenPaired';
@@ -17,16 +17,24 @@ import { isHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import type { HostedPairingStatus } from '@/lib/studio/discovery';
 import { hostedPendingMultiTrackDraftSchema } from '@/lib/studio/hostedLanes';
-import type { StudioPairedArrangementDraft, StudioPairedMixerEdit, StudioPairedMultiTrackDraft, StudioPairedSsnnPreset, StudioPairedTrackProposal, StudioPairedVoicePreset, StudioPairingAck, StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+import { browserEditorCommandSchema, type StudioEditorCommandAck, type StudioPairedArrangementDraft, type StudioPairedMixerEdit, type StudioPairedMultiTrackDraft, type StudioPairedSsnnPreset, type StudioPairedTrackProposal, type StudioPairedVoicePreset, type StudioPairingAck, type StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+import { editorError, type EditorCommand, type EditorCommandResult } from '@/lib/studio/editorBridge';
+import type { CodeEditorBridge } from '@/hooks/useCodeEditorBridge';
 
 const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowPerform: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
 type SyncReply = { pending: unknown; paired: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
+type EditorActivity = { requestId: string; action: EditorCommand['action']; result: EditorCommandResult; undone?: boolean };
+
+const editorActionLabels = { apply: 'Apply code', run: 'Run mix', stop: 'Stop playback', undo: 'Undo edit' };
+const editorStatusLabels = { applied: 'Code applied.', running: 'Editor playback started.', stopped: 'Editor playback stopped.', undone: 'Previous code restored.' };
+const editorPermission = 'flex min-h-11 items-center gap-2 text-[var(--g3d-sage)] has-disabled:opacity-55';
+const editorCheckbox = 'h-4 w-4 shrink-0 accent-[var(--g3d-brass)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--g3d-brass)]';
 
 const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejected' }>['reason'], string> = {
     user_action_required: 'Start audio in Studio first',
@@ -105,7 +113,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange }: {
+export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge }: {
     project: StudioProject;
     onGardenExchange: (request: string, reply: string) => void;
     stageDraft: (draft: StudioPairedTrackProposal) => StudioPairingAck;
@@ -123,10 +131,13 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     stagePairedMixer: (draft: StudioPairedMixerEdit) => StudioPairingAck;
     isTransportAudioUnlocked: () => boolean;
     performPairedTransport: (action: StudioTransportAction, stillAuthorized: () => boolean) => boolean;
+    editorBridge: CodeEditorBridge;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canDraft, setCanDraft] = useState(false);
     const [canPerform, setCanPerform] = useState(false);
+    const [shareEditor, setShareEditor] = useState(false);
+    const [canEditEditor, setCanEditEditor] = useState(false);
     const [shareArrangement, setShareArrangement] = useState(false);
     const [shareSsnn, setShareSsnn] = useState(false);
     const [shareVoice, setShareVoice] = useState(false);
@@ -139,10 +150,11 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     const [paired, setPaired] = useState(false);
     const [notice, setNotice] = useState('');
     const [remoteActivity, setRemoteActivity] = useState<RemoteActivity[]>([]);
+    const [editorActivity, setEditorActivity] = useState<EditorActivity[]>([]);
     const currentSession = useRef<OwnerSession | null>(null);
     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
-    const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter });
+    const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
 
@@ -154,8 +166,8 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         return () => controller.abort();
     }, []);
 
-    useEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter }; },
-        [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter]);
+    useLayoutEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
+        [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
 
     useEffect(() => () => {
         startup.current?.abort();
@@ -169,14 +181,15 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         if (!session) return;
         const controller = new AbortController();
         let timer: number | undefined;
-        let ack: StudioPairingAck | undefined;
+        let ack: StudioPairingAck | StudioEditorCommandAck | undefined;
         let lastAck: StudioPairingAck | undefined;
+        const editorAcks = new Map<string, StudioEditorCommandAck>();
         let wasPaired = false;
         let retryDelay = 750;
         let lastSentDjAck: StudioPairingAck | undefined;
         const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
         const perform = createBrowserPerformSession({
-            allowed: session.allowPerform,
+            allowed: Boolean(session.relay.prefix) && session.allowPerform,
             dj: { check: session.dj.check, execute: (command, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
                 && performance.now() < deadline && session.dj.execute(command, id) },
             isAudioUnlocked: () => currentProps.current.isTransportAudioUnlocked(),
@@ -209,17 +222,22 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 const commandUpdate = session.dj.update();
                 const djAck = session.dj.receipt();
                 const outgoing = ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
+                const wireAck = outgoing && ('result' in outgoing
+                    ? (session.relay.prefix ? undefined : outgoing)
+                    : browserWireAck(outgoing, Boolean(session.relay.prefix)));
                 const plant = session.shareGarden ? garden?.inspect() : null;
+                const editor = session.shareEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
+                if (!isCurrent()) return;
                 attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
-                    snapshot: { ...browserSharedSnapshot(currentProps.current.project, session, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
-                    ...(outgoing ? { ack: browserWireAck(outgoing, Boolean(session.relay.prefix)) } : {}),
+                    snapshot: { ...browserSharedSnapshot(currentProps.current.project, session, { ...currentProps.current, editor }, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                    ...(wireAck ? { ack: wireAck } : {}),
                     ...(commandUpdate ? { commandUpdate } : {}),
                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
                 if (!isCurrent()) return;
                 if (commandUpdate) session.dj.sent(commandUpdate);
-                if (outgoing && outgoing === djAck) lastSentDjAck = outgoing;
+                if (djAck && outgoing === djAck) lastSentDjAck = djAck;
                 if (wasPaired && !result.paired) session.dj.close();
                 if (navigator.onLine) perform.acceptSync(attempt, result);
                 else perform.failSync(attempt);
@@ -228,7 +246,25 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;
-                if (isGardenRequest(result.pending)) {
+                const pendingEditor = !session.relay.prefix && result.pending ? browserEditorCommandSchema.safeParse(result.pending) : null;
+                if (pendingEditor?.success) {
+                    const { requestId, command, expiresAt } = pendingEditor.data;
+                    ack = editorAcks.get(requestId);
+                    if (!ack) {
+                        const stillAuthorized = () => isCurrent() && result.paired && navigator.onLine &&
+                            Date.now() < Math.min(session.expiresAt, expiresAt);
+                        const outcome = stillAuthorized() ? await currentProps.current.editorBridge.execute(command, {
+                            sessionId: session.sessionId, shareEditor: session.shareEditor, allowEdit: session.allowEdit,
+                            allowPerform: session.allowPerform, stillAuthorized,
+                        }) : editorError('browser_timeout', 'The editor command expired before this tab could run it.');
+                        if (!isCurrent()) return;
+                        ack = { requestId, status: outcome.ok ? 'done' : 'rejected', result: outcome };
+                        editorAcks.set(requestId, ack);
+                        setNotice(outcome.ok ? editorStatusLabels[outcome.status] : outcome.error.message);
+                        setEditorActivity(previous => [{ requestId, action: command.action, result: outcome }, ...previous].slice(0, 6));
+                    }
+                    retryDelay = 100;
+                } else if (isGardenRequest(result.pending)) {
                     const pending = result.pending;
                     if (lastAck?.requestId === pending.requestId) ack = lastAck;
                     else {
@@ -317,15 +353,17 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         const controller = new AbortController();
         startup.current = controller;
         try {
-            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform);
+            const sharingEditor = !relayConfig.prefix && shareEditor;
+            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform && (Boolean(relayConfig.prefix) || sharingEditor), sharingEditor && canEditEditor);
             const sharingDj = Boolean(relayConfig.prefix) && shareDj;
             const sharingGarden = !relayConfig.prefix && shareGarden;
             const plant = sharingGarden ? garden?.inspect() : null;
             const dj = createDjBrowserSession(sharingDj, () => djPort.current, reviewDj);
             const djSnapshot = dj.snapshot();
+            const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes,
-                snapshot: { ...browserSharedSnapshot(currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer }, currentProps.current, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                snapshot: { ...browserSharedSnapshot(currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer, shareEditor: sharingEditor }, { ...currentProps.current, editor }, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
@@ -333,13 +371,15 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 throw new Error('Invalid Studio pairing response.');
             }
             const active = {
-                ...result, relay: relayConfig, allowDraft: canDraft, allowPerform: scopes.includes('perform'),
+                ...result, relay: relayConfig, allowDraft: canDraft, allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'), shareEditor: sharingEditor,
                 shareArrangement, shareSsnn, shareVoice, shareMixer, shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
             currentSession.current = active;
             djEvents.current = dj;
             setShareDj(false);
             setCanPerform(false);
+            setShareEditor(false);
+            setCanEditEditor(false);
             setRemoteActivity([]);
             setSession(active);
             setPaired(false);
@@ -383,10 +423,18 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         } finally { setBusy(false); }
     };
 
+    const allowedEditorEdits = session?.allowEdit ?? (shareEditor && canEditEditor);
+    const undoEditorActivity = async (entry: EditorActivity) => {
+        if (!entry.result.ok || !('source' in entry.result) || entry.result.status !== 'applied') return;
+        const result = await editorBridge.undoFromPanel(entry.result);
+        if (result.ok) setEditorActivity(previous => previous.map(item => item.requestId === entry.requestId ? { ...item, undone: true } : item));
+        setNotice(result.ok ? 'Previous code restored.' : result.error.message);
+    };
+
     return (
         <details data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
-            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. The client cannot apply drafts or access files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'This pairing cannot control playback.'}</p>
+            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>
             {!session ? (
                 <>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareArrangement} disabled={busy} onChange={(event) => setShareArrangement(event.currentTarget.checked)} /> Share arrangement lanes, clips and markers (no clip code)</label>
@@ -397,6 +445,15 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                         {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareDj} disabled={busy} onChange={event => setShareDj(event.currentTarget.checked)} /> Share DJ with the IDE (bundled track IDs only)</label>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
                     {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input data-studio-pairing-perform type="checkbox" checked={canPerform} disabled={busy} onChange={(event) => setCanPerform(event.currentTarget.checked)} /> Allow playback control</label>}
+                    {!relayConfig.prefix && <fieldset className="my-2 border-0 p-0">
+                        <legend className="sr-only">Code editor permissions</legend>
+                        <label className={editorPermission}><input className={editorCheckbox} type="checkbox" checked={shareEditor} disabled={busy} onChange={event => {
+                            setShareEditor(event.currentTarget.checked);
+                            if (!event.currentTarget.checked) { setCanEditEditor(false); setCanPerform(false); }
+                        }} /> Share the Code editor text</label>
+                        <label className={editorPermission}><input className={editorCheckbox} type="checkbox" checked={canEditEditor} disabled={busy || !shareEditor} onChange={event => setCanEditEditor(event.currentTarget.checked)} /> Allow edits I approve in chat (Undo available)</label>
+                        <label className={editorPermission}><input className={editorCheckbox} type="checkbox" checked={canPerform} disabled={busy || !shareEditor} onChange={event => setCanPerform(event.currentTarget.checked)} /> Allow Run/Stop in this tab</label>
+                    </fieldset>}
                     <button type="button" className={button} disabled={busy || hostedPairing === null} onClick={() => void start()}>Create pairing code</button>
                 </>
             ) : (
@@ -407,6 +464,8 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     {session.shareVoice && <span className="text-slate-400">{voice ? 'Voice effects shared' : 'Voice settings unavailable to share'}</span>}
                     {session.shareMixer && <span className="text-slate-400">{mixer ? 'Mixer settings shared' : 'Mixer settings unavailable to share'}</span>}
                     {session.allowPerform && <span className="text-slate-400">Playback control allowed</span>}
+                    {session.shareEditor && <span className="text-[var(--g3d-sage)]">Code editor shared</span>}
+                    {session.allowEdit && <span className="text-[var(--g3d-sage)]">Approved edits allowed</span>}
                     {session.shareDj && <span className="text-slate-400">DJ shared</span>}
                     {session.shareGarden && <span className="text-slate-400">Grow shared</span>}
                     {!paired && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
@@ -414,6 +473,17 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 </div>
             )}
             {notice && <p role="status" className="mt-2">{notice}</p>}
+            {!relayConfig.prefix && editorActivity.length > 0 && (
+                <ol aria-label="Recent editor actions" className="mt-2 max-h-48 space-y-1 overflow-y-auto text-[11px] text-[var(--g3d-sage)]">
+                    {editorActivity.map(entry => (
+                        <li key={entry.requestId} className="flex items-center justify-between gap-2">
+                            <span>{editorActionLabels[entry.action]} · {entry.undone ? 'Undone' : entry.result.ok ? editorStatusLabels[entry.result.status] : entry.result.error.message}</span>
+                            {entry.result.ok && entry.result.status === 'applied' && !entry.undone &&
+                                <button type="button" className="optical-key optical-key--secondary" onClick={() => void undoEditorActivity(entry)}>Undo</button>}
+                        </li>
+                    ))}
+                </ol>
+            )}
             {remoteActivity.length > 0 && (
                 <ol aria-label="Recent remote actions" className="mt-2 max-h-24 space-y-1 overflow-y-auto text-[11px] text-slate-400">
                     {remoteActivity.map(entry => (

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import * as capabilityRoute from './src/app/api/studio/capabilities/route';
 import * as openApiRoute from './src/app/api/studio/openapi/route';
 import { STUDIO_CAPABILITIES, STUDIO_TOOLS } from './src/lib/studio/commands';
+import type { StudioControlCoverage } from './src/lib/studio/capabilities';
 import { getStudioDiscovery, getStudioOpenApi, STUDIO_CAPABILITIES_PATH, STUDIO_OPENAPI_PATH } from './src/lib/studio/discovery';
 
 test('capabilities expose the shared tool metadata, not credentials or session data', async () => {
@@ -27,6 +28,30 @@ test('capabilities expose the shared tool metadata, not credentials or session d
     });
     assert.ok(discovery.tools.some(({ id, mutates }) => id === 'code_apply' && mutates), 'The catalog documents local edits without exposing a hosted equivalent.');
     assert.ok(discovery.capabilities.every(({ tools }) => tools.every((id) => discovery.tools.some((tool) => tool.id === id))));
+});
+
+test('editor bridge capabilities declare local scopes and the browser audio gesture', () => {
+    const controls: readonly StudioControlCoverage[] | undefined = getStudioDiscovery('enabled').capabilities
+        .find(({ surface }) => surface === 'code')?.controls;
+    assert.ok(controls);
+    for (const [id, scope, audioUnlocked] of [
+        ['code.editor_state', 'read', undefined],
+        ['code.editor_apply', 'edit', undefined],
+        ['code.editor_run', 'perform', true],
+        ['code.editor_stop', 'perform', undefined],
+    ] as const) {
+        const control: StudioControlCoverage | undefined = controls.find((entry: StudioControlCoverage) => entry.id === id);
+        assert.ok(control?.status === 'covered');
+        assert.deepEqual(control.channels, ['local_pairing']);
+        assert.equal(control.requiredScope, scope);
+        assert.equal(control.audioUnlocked, audioUnlocked);
+        assert.equal(control.protocolVersion, '1.3');
+    }
+
+    const unlock = controls.find(({ id }) => id === 'code.editor_audio_unlock');
+    assert.ok(unlock?.status === 'documented_exception');
+    assert.equal(unlock.requirement, 'user_gesture');
+    assert.ok(controls.some(({ id, status }) => id === 'code.browser_review' && status === 'documented_exception'));
 });
 
 test('hosted pairing is off by default and reports the exact current server flag without changing tool access', async () => {
