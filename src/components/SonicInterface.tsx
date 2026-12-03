@@ -196,8 +196,7 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     queuedTake: HomeTake | null;
     loadQueuedTake: (cue: BeginHomeCue) => void;
     discardQueuedTake: () => void;
-} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy' |
-    'onToggleVoice' | 'voiceActive' | 'voiceError'>) {
+} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy'>) {
     const [audioError, setAudioError] = useState('');
     const { beginTakeCue, stop } = useWorkstationAudioController({
         result,
@@ -216,7 +215,6 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     };
     const showHomeCode = () => {
         useWorkstationStore.getState().setOledTab('code');
-        window.dispatchEvent(new CustomEvent('aether:home-show-deck'));
         requestAnimationFrame(() => {
             const editors = document.querySelectorAll<HTMLElement>('[data-testid="turntable-oled"] .cm-content');
             for (const editor of editors) {
@@ -1600,7 +1598,6 @@ export default function SonicInterface() {
             finish(queuedHomeTake);
         }}
         draft={promptDraft} onDraftChange={setPromptDraft} onSubmit={submitHome} onRetry={beginCue => void submitHome(lastHomeRequest.current, beginCue)}
-        onToggleVoice={toggleRecording} voiceActive={isRecording} voiceError={speechError}
         busy={isThinking} error={homeError} results={homeTakes} result={homeTakes[selectedTake]} onSelect={setSelectedTake}
         onOpenStudio={() => setViewMode('arrangement')} onSeeCode={(source, result) => {
         saveDrafts(openHomeTake(drafts, editorSource, source, result.bpm));

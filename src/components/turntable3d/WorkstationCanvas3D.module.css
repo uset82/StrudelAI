@@ -217,22 +217,21 @@
 
     .canvasShell {
         flex: 0 0 auto;
-        height: 210px;
-        min-height: 190px;
-        overflow: hidden;
+        height: 230px;
+        min-height: 230px;
     }
 
-    /* Mobile stem pads now live in the dedicated Home Controls Bar so there is zero duplication. */
-    .srOnlyHardware:not(:focus-within) {
-        position: absolute;
-        width: 1px;
-        height: 1px;
+    .srOnlyHardware, .srOnlyHardware:focus-within {
+        display: block;
+        position: relative;
+        width: 100%;
+        height: auto;
         padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
+        margin: 0;
         border: 0;
+        background: transparent;
+        clip: auto;
+        white-space: normal;
     }
 
     .padGroup {
@@ -240,6 +239,14 @@
         grid-template-columns: repeat(5, minmax(44px, 1fr));
         width: 100%;
         gap: 4px;
+    }
+
+    .srOnlyHardware .knobGroup:not(:focus-within) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 
     .resetBtn {

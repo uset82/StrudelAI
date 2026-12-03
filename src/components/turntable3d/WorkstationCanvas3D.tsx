@@ -6,7 +6,6 @@ import { Environment, Lightformer, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { GROW } from '@/lib/studio/growThemeTokens';
 import { hasStemPattern } from '@/lib/audio/workstationScore';
-import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 import {
     knobToFilterHz,
     knobToLevelGain,
@@ -101,7 +100,6 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
     const launchStem = useWorkstationStore((s) => s.launchStem);
     const toggleStemSolo = useWorkstationStore((s) => s.toggleStemSolo);
     const isPlaying = useWorkstationStore((s) => s.isPlaying);
-    const cueingStem = useWorkstationStore((s) => s.cueingStem);
     const tracks = useWorkstationStore((s) => s.tracks);
     const stemSolo = useWorkstationStore((s) => s.stemSolo);
     const knobs = useWorkstationStore((s) => s.knobs);
@@ -109,7 +107,6 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
     const pitchRatio = useWorkstationStore((s) => s.pitchRatio);
     const setPitchRatio = useWorkstationStore((s) => s.setPitchRatio);
     const resetControls = useWorkstationStore((s) => s.resetControls);
-    const lastPadPointerRef = useRef<Partial<Record<InstrumentType, number>>>({});
 
     return (
         <div
@@ -122,32 +119,17 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
                 {ACCESSIBLE_PADS.map((pad) => {
                     const active = isPlaying && hasStemPattern(tracks[pad.stem]) && !stemMuted[pad.stem]
                         && (!Object.values(stemSolo).some(Boolean) || stemSolo[pad.stem]);
-                    const triggerPad = (shiftKey: boolean) => {
-                        if (shiftKey) {
-                            toggleStemSolo(pad.stem);
-                            return;
-                        }
-                        unlockStrudelAudioInGesture({ previewStem: active ? undefined : pad.stem });
-                        void launchStem(pad.stem);
-                    };
                     return (
                         <button
                             key={pad.stem}
                             type="button"
                             className={`${styles.padBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}`}
                             data-pad-stem={pad.stem}
-                            data-cueing={cueingStem === pad.stem ? 'true' : undefined}
                             aria-pressed={active}
-                            aria-label={`${active ? 'Mute' : 'Launch'} ${pad.label}`}
-                            onPointerDown={(event) => {
-                                if (event.button !== 0 && event.pointerType === 'mouse') return;
-                                lastPadPointerRef.current[pad.stem] = performance.now();
-                                triggerPad(event.shiftKey);
-                            }}
-                            onClick={(event) => {
-                                const lastTs = lastPadPointerRef.current[pad.stem] ?? 0;
-                                if (event.detail !== 0 && performance.now() - lastTs < 600) return;
-                                triggerPad(event.shiftKey);
+                            aria-label={pad.stem === 'voice' ? 'Voice recorder' : `${active ? 'Mute' : 'Launch'} ${pad.label}`}
+                            onClick={event => {
+                                if (event.shiftKey) toggleStemSolo(pad.stem);
+                                else void launchStem(pad.stem);
                             }}
                         >
                             {pad.label}

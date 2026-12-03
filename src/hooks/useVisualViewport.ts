@@ -15,8 +15,6 @@ export function useVisualViewportCssVars() {
         if (typeof window === 'undefined') return;
         const root = document.documentElement;
         let raf = 0;
-        let restingWidth = window.innerWidth;
-        let restingHeight = window.innerHeight;
 
         const sync = () => {
             raf = 0;
@@ -28,30 +26,9 @@ export function useVisualViewportCssVars() {
             }
             const visualH = Math.max(240, Math.round(vv.height));
             const layoutH = window.innerHeight;
-            const layoutW = window.innerWidth;
-            if (layoutW !== restingWidth || layoutH > restingHeight || document.activeElement?.id !== 'home-music-request') {
-                restingWidth = layoutW;
-                restingHeight = layoutH;
-            }
             const keyboardInset = Math.max(0, Math.round(layoutH - vv.height - vv.offsetTop));
             root.style.setProperty('--vvh', `${visualH}px`);
             root.style.setProperty('--keyboard-inset', `${keyboardInset}px`);
-            // Home fits its entire panel inside the visual viewport, including Safari's pan.
-            // At pinch zoom the browser can pan over the original layout.
-            if (vv.scale === 1) {
-                root.style.setProperty('--home-vvh', `${Math.floor(vv.height)}px`);
-                root.style.setProperty('--vv-offset-top', `${Math.max(0, vv.offsetTop)}px`);
-                // Some embedded browsers also shrink the layout viewport when typing.
-                if (restingHeight - vv.height > 100) {
-                    root.dataset.vvKeyboard = vv.height < 340 ? 'compact' : 'open';
-                } else {
-                    root.removeAttribute('data-vv-keyboard');
-                }
-            } else {
-                root.style.removeProperty('--home-vvh');
-                root.style.removeProperty('--vv-offset-top');
-                root.removeAttribute('data-vv-keyboard');
-            }
         };
 
         const schedule = () => {
@@ -74,9 +51,6 @@ export function useVisualViewportCssVars() {
             window.removeEventListener('orientationchange', schedule);
             root.style.removeProperty('--vvh');
             root.style.removeProperty('--keyboard-inset');
-            root.style.removeProperty('--home-vvh');
-            root.style.removeProperty('--vv-offset-top');
-            root.removeAttribute('data-vv-keyboard');
         };
     }, []);
 }
