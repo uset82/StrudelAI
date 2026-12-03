@@ -138,9 +138,10 @@ function DeckMenu({ id, isCueing, dialog, children }: {
 export interface HomeDeckTransportProps {
     deckOpen?: boolean;
     onToggleDeck?: () => void;
+    onOpenNavigation?: () => void;
 }
 
-export function HomeDeckTransport({ deckOpen = false, onToggleDeck }: HomeDeckTransportProps) {
+export function HomeDeckTransport({ deckOpen = false, onToggleDeck, onOpenNavigation }: HomeDeckTransportProps) {
     const deckMenuId = useId();
     const deckDialog = useRef<HTMLDialogElement>(null);
     const lastPadPointerTsRef = useRef<Partial<Record<InstrumentType, number>>>({});
@@ -286,10 +287,18 @@ export function HomeDeckTransport({ deckOpen = false, onToggleDeck }: HomeDeckTr
     return (
         <section className={styles.controlsRoot} aria-label="Workstation controls"
             data-testid="home-controls-bar" data-audio-state={audioState}>
-            {compact && <HomeTransportMeter active={audioState === 'running' || isCueing || isPlaying || testingAudio} />}
             <div className={styles.transportFrame} data-testid="home-chat-transport">
                 <div className={styles.toolbar} role="group" aria-label="Deck transport" data-testid="home-deck-transport"
                     data-state={isPlaying ? 'playing' : isCueing ? 'cueing' : 'idle'}>
+                    {onOpenNavigation && (
+                        <div className={styles.transportTitle}>
+                            <button type="button" className={opticalKey} data-testid="home-chat-transport-title"
+                                aria-label="StrudelAI home navigation" aria-haspopup="dialog" onClick={onOpenNavigation}>
+                                <span>StrudelAI</span>
+                                <ChevronDown aria-hidden="true" />
+                            </button>
+                        </div>
+                    )}
                     <div className={styles.transportCluster}>
                         <button type="button" className={isPlaying ? `${opticalKey} optical-key--alive` : opticalKey}
                             disabled={isPlaying || isCueing}
@@ -316,6 +325,7 @@ export function HomeDeckTransport({ deckOpen = false, onToggleDeck }: HomeDeckTr
                     </div>
                 </div>
             </div>
+            {compact && <HomeTransportMeter active={audioState === 'running' || isCueing || isPlaying || testingAudio} />}
             {compact ? (
                 <DeckMenu id={deckMenuId} isCueing={isCueing} dialog={deckDialog}>
                     <div className={styles.sheetTools}>{enableAudioButton}{resetButton}{deckToggle}</div>

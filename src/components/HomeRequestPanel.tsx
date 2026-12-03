@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowUpRight, Code2, Mic, RotateCcw, Sparkles } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowUpRight, Code2, LoaderCircle, Mic, RotateCcw, Sparkles } from 'lucide-react';
 import type { StudioChatMessage } from './StudioChatDock';
 import type { useHomeSoundChat } from '@/hooks/useHomeSoundChat';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
@@ -39,6 +39,12 @@ export interface HomeRequestPanelProps {
 const compactChatQuery = '(max-width: 899px), (max-width: 1024px) and (pointer: coarse), (max-height: 499px) and (orientation: landscape)';
 const promptPlaceholder = 'Describe the music you want to create...';
 
+function subscribeToCompactChat(onChange: () => void) {
+    const query = window.matchMedia(compactChatQuery);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+}
+
 function fitPrompt(field: HTMLTextAreaElement) {
     field.style.setProperty('--home-prompt-height', '44px');
     if (!field.value) return;
@@ -55,6 +61,7 @@ export function HomeRequestPanel({
     const field = useRef<HTMLTextAreaElement>(null);
     const chatScroll = useRef<HTMLDivElement>(null);
     const lastPrompt = useRef('');
+    const compact = useSyncExternalStore(subscribeToCompactChat, () => window.matchMedia(compactChatQuery).matches, () => false);
     const message = error?.trim() ? error : null;
     const state = homeRequestState({ busy, error: message, result });
     const notice = result?.notice ?? (usedBuiltInGenerator ? HOME_BUILTIN_NOTICE : null);
@@ -70,27 +77,26 @@ export function HomeRequestPanel({
     }, [messages, result, message, voiceError, soundChat?.proposal, soundChat?.status]);
 
     useLayoutEffect(() => {
-        if (field.current && window.matchMedia(compactChatQuery).matches) fitPrompt(field.current);
-    }, [draft]);
+        if (field.current && compact) fitPrompt(field.current);
+    }, [compact, draft]);
 
     // Resizing the composer or visual viewport changes the log's available height.
     useEffect(() => {
         const input = field.current;
         const log = chatScroll.current;
         if (!input || !log) return;
-        const compact = window.matchMedia(compactChatQuery);
         let width = 0;
         const observer = new ResizeObserver(() => {
-            if (compact.matches && input.clientWidth !== width) {
+            if (compact && input.clientWidth !== width) {
                 width = input.clientWidth;
                 fitPrompt(input);
             }
-            if (compact.matches || document.activeElement === input) scrollChatToBottom();
+            if (compact || document.activeElement === input) scrollChatToBottom();
         });
         observer.observe(log);
         observer.observe(input);
         return () => observer.disconnect();
-    }, []);
+    }, [compact]);
 
     const submit = () => {
         if (busy || !draft.trim()) return;
@@ -266,18 +272,24 @@ export function HomeRequestPanel({
                     aria-pressed={voiceActive}
                     title={voiceActive ? 'Stop dictation' : 'Dictate the request'}
                     onClick={() => {
-                        if (onToggleVoice && (voiceActive || window.matchMedia(compactChatQuery).matches)) onToggleVoice();
+                        if (onToggleVoice && (voiceActive || compact)) onToggleVoice();
                         else field.current?.focus();
                     }}
                 >
                     <Mic aria-hidden="true" />
                 </button>
                 <button type="button" className={styles.example} onClick={useExample}>Use example</button>
-                <button type="submit" className={styles.generate} aria-label={busy ? 'Generando…' : 'Send'}
-                    title="Generate Music" disabled={busy || !draft.trim()}>
+                <button
+                    type="submit"
+                    className={styles.generate}
+                    aria-label={busy ? 'Generando…' : compact ? 'Generate Music' : 'Send'}
+                    aria-busy={busy || undefined}
+                    title="Generate Music"
+                    disabled={busy || !draft.trim()}
+                >
                     <span className={styles.generateFull}>Generate Music</span>
-                    {busy && <span className={styles.generateBusy}>Generando…</span>}
-                    <ArrowUpRight aria-hidden="true" />
+                    <ArrowUpRight className={styles.generateIcon} aria-hidden="true" />
+                    {busy && <LoaderCircle className={styles.generateProgress} aria-hidden="true" />}
                 </button>
                 <small id={`${inputId}-hint`} className={styles.hint}>Enter to send · Shift+Enter for a new line. Generated music plays when it is ready.</small>
                 <p className={styles.status} role="status" aria-live="polite">{status}</p>
