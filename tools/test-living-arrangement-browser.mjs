@@ -112,7 +112,19 @@ try {
                         }
                         return origConnect.call(this, target, ...rest);
                     };
-                    origConnect.call(tapAnalyser, dest);
+                    // The analyser is a passive tap. Connecting it to the speakers would double the mix.
+                    const split = ctx.createChannelSplitter(2);
+                    origConnect.call(tapAnalyser, split);
+                    const channels = [0, 1].map(index => {
+                        const analyser = ctx.createAnalyser();
+                        analyser.fftSize = 2048;
+                        origConnect.call(split, analyser, index);
+                        return { analyser, samples: new Float32Array(analyser.fftSize) };
+                    });
+                    ctx.__qaStereoRms = () => channels.map(({ analyser, samples }) => {
+                        analyser.getFloatTimeDomainData(samples);
+                        return Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
+                    });
                 }
                 return ctx;
             };
@@ -164,7 +176,7 @@ try {
         const urls = [
             '/models/arrange/knob-brass.webp',
             '/models/arrange/fader-cap-brass.webp',
-            '/garden/arrange-sprout-corner.webp',
+            '/garden/foliage-left.webp',
             '/garden/arrange-vine-top.webp',
         ];
         const fetched = [];
@@ -200,6 +212,44 @@ try {
 
     // Capture clean idle desktop shot at 1672x941
     await page.screenshot({ path: resolve(outDir, 'arrange_1672x941_idle.png') });
+
+    const clipsBeforeInsert = await page.locator('.playlist-clip').count();
+    await page.getByRole('button', { name: 'Add clip', exact: true }).click();
+    assert.equal(await page.locator('.playlist-clip').count(), clipsBeforeInsert + 1);
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click();
+    const loopPreset = page.getByRole('button', { name: 'Loop range presets' });
+    await loopPreset.click();
+    await page.getByRole('menuitem', { name: 'Loop 1–4' }).click();
+    assert.match(await page.locator('.playlist-loop-btn').innerText(), /1–4/);
+    await loopPreset.click();
+    await page.getByRole('menuitem', { name: 'Loop 1–8' }).click();
+    const exportButton = page.getByRole('button', { name: 'Export or import project' });
+    await exportButton.click();
+    const file = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Export Project (.json)' }).click();
+    assert.match((await file).suggestedFilename(), /\.json$/);
+    const addTrack = page.getByRole('button', { name: 'Add track', exact: true });
+    await addTrack.click();
+    const trackChoices = page.getByRole('menu', { name: 'Track type' });
+    const laneCount = await page.locator('[data-lane-row]').count();
+    await trackChoices.getByRole('menuitem').first().press('Enter');
+    assert.equal(await page.locator('[data-lane-row]').count(), laneCount + 1);
+    await page.getByRole('button', { name: 'Undo', exact: true }).first().click();
+    assert.equal(await page.locator('[data-lane-row]').count(), laneCount);
+
+    const drums = page.locator('[data-mixer-strip="lane-drums"]');
+    const fader = drums.getByRole('slider', { name: 'Drums volume' });
+    await fader.press('End');
+    assert.equal(await fader.getAttribute('aria-valuetext'), '+3.5 dB');
+    await fader.press('Home');
+    assert.match(await fader.getAttribute('aria-valuetext'), /∞/);
+    await fader.press('Enter');
+    assert.equal(await fader.getAttribute('aria-valuetext'), '0.0 dB');
+    const mute = drums.getByRole('button', { name: 'Mute Drums' });
+    await mute.press('Space');
+    assert.equal(await mute.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.wb-play').getAttribute('aria-label'), 'Play');
+    await mute.press('Space');
 
     // 4. Test real AI Arrangement Co-Producer prompt (matches reference image!)
     const chatInput = page.locator('#command-input');
@@ -279,6 +329,49 @@ try {
     // Hero live screenshot at 1672x941 (live playback + meters lit + AI Arrangement Update card visible!)
     await page.screenshot({ path: resolve(outDir, 'arrange_1672x941_hero_live.png') });
 
+    // Measure speaker-bound PCM after the smoothing ramps settle. The default drum clip plays
+    // throughout the loop, so hard-panning it makes the mono fold-down unambiguous.
+    async function readStereo() {
+        await page.waitForTimeout(350);
+        return page.evaluate(async () => {
+            const maxima = [0, 0];
+            for (let i = 0; i < 12; i++) {
+                for (const ctx of window.__qaAudioContexts) {
+                    if (ctx.state !== 'running') continue;
+                    const sample = ctx.__qaStereoRms();
+                    maxima.forEach((value, index) => { maxima[index] = Math.max(value, sample[index]); });
+                }
+                await new Promise(resolve => setTimeout(resolve, 55));
+            }
+            return maxima;
+        });
+    }
+    const master = page.locator('[data-mixer-master]');
+    const balance = master.getByRole('slider', { name: 'Master stereo balance' });
+    await balance.press('End');
+    const right = await readStereo();
+    assert.ok(right[1] > 0.003 && right[0] < right[1] * 0.02, `Master hard right: ${right}`);
+    await balance.press('Enter');
+    const masterMute = master.getByRole('button', { name: 'Mute master output' });
+    await masterMute.click();
+    const silent = await readStereo();
+    assert.ok(Math.max(...silent) < 0.0002, `Muted master is audible: ${silent}`);
+    await masterMute.click();
+    const solo = drums.getByRole('button', { name: 'Solo Drums' });
+    const pan = drums.getByRole('slider', { name: 'Drums pan' });
+    await solo.click();
+    await pan.press('Home');
+    const left = await readStereo();
+    assert.ok(left[0] > 0.003 && left[1] < left[0] * 0.02, `Isolated drums hard left: ${left}`);
+    const mono = master.getByRole('button', { name: 'Master mono check' });
+    await mono.click();
+    const folded = await readStereo();
+    assert.ok(folded[0] > 0.003 && Math.abs(folded[0] - folded[1]) < folded[0] * 0.02, `Mono fold-down: ${folded}`);
+    await mono.click();
+    await pan.press('Enter');
+    await solo.click();
+    report.playback.stereo = { right, silent, left, folded };
+
     // Click "Apply to arrangement" to commit directly onto main board, verify state updates + Undo appears!
     const applyBtn = page.locator('[data-testid="arrange-chat-card"] button', { hasText: 'Apply to arrangement' });
     await applyBtn.click();
@@ -287,7 +380,7 @@ try {
     const committedState = await page.evaluate(() => {
         const card = document.querySelector('[data-testid="arrange-chat-card"]');
         const undoBtn = card?.querySelector('button[aria-label="Undo the Arrange change"]');
-        const clipNames = Array.from(document.querySelectorAll('.playlist-clip-title')).map((el) => el.textContent?.trim());
+        const clipNames = Array.from(document.querySelectorAll('.playlist-clip-caption > span:first-child')).map((el) => el.textContent?.trim());
         return { staged: card?.getAttribute('data-staged'), hasUndo: Boolean(undoBtn), clipNames };
     });
     console.log('[QA] Committed AI Card:', committedState);

@@ -52,7 +52,7 @@ function createAnalyser(context: BaseAudioContext) {
     return analyser;
 }
 
-function getOutputAnalyser(source: GainNode) {
+export function getOutputAnalyser(source: GainNode) {
     const existing = outputTaps.get(source);
     if (existing) return existing;
     const ctx = source.context;

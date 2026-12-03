@@ -33,7 +33,7 @@ import {
 import type { ArrangementState, Clip, Lane, LaneAutomation, SonicSessionState } from '@/types/sonic';
 import { ARRANGEMENT_TRACK_COLORS, createArrangementFromSession, createDefaultArrangement, flattenLanes, formatBarTime, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
 import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arrangement/commands';
-import { readArrangementLaneLevel, syncLiveArrangementOrbitGains } from '@/lib/audio/arrangementAudioBus';
+import { isAutomationSend, readArrangementLaneLevel } from '@/lib/audio/arrangementAudioBus';
 import { getPlaylistSchedulerCycle } from '@/lib/strudel/engine';
 import { ArrangementClipPreview } from './ArrangementClipPreview';
 import { ArrangementAutomationLane } from './arrange/ArrangementAutomationLane';
@@ -264,7 +264,7 @@ function ClipBlock({
 
 export interface ArrangementViewProps {
     arrangement: ArrangementState;
-    onUpdate: (arrangement: ArrangementState) => void;
+    onUpdate: (arrangement: ArrangementState, command?: ArrangementCommand) => void;
     onBuildCode: (arrangement: ArrangementState) => string;
     sessionState?: SonicSessionState | null;
     projectName?: string;
@@ -279,7 +279,7 @@ export interface ArrangementViewProps {
     /** True while staged AI proposal audio preview is actively auditioning. */
     previewAudioPlaying?: boolean;
     /** Optional custom console mixer node (used by Phase A5 ArrangementConsoleMixer). */
-    renderMixer?: (props: { arrangement: ArrangementState; onUpdate: (next: ArrangementState) => void; active: boolean }) => React.ReactNode;
+    renderMixer?: (active: boolean) => React.ReactNode;
     onRequestPlay?: () => void;
     onPositionChange?: (bar: number) => void;
     onSessionSync?: () => void;
@@ -295,7 +295,6 @@ export function ArrangementLaneMixer({ arrangement, onUpdate }: Pick<Arrangement
     const changeVolume = (laneId: string, volume: number) => {
         const result = dispatchArrangementCommand(arrangement, { type: 'edit_lane', laneId, volume });
         if (result.ok && result.changed) {
-            syncLiveArrangementOrbitGains(result.arrangement);
             onUpdate(result.arrangement);
         }
     };
@@ -320,6 +319,55 @@ export function ArrangementLaneMixer({ arrangement, onUpdate }: Pick<Arrangement
             ))}</div>
         </section>
     );
+}
+
+function ToolbarMenu({ label, alignEnd = false, children, onClose }: {
+    label: string; alignEnd?: boolean; children: React.ReactNode; onClose: () => void;
+}) {
+    const ref = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const menu = ref.current;
+        const trigger = menu?.previousElementSibling;
+        if (!menu || !(trigger instanceof HTMLButtonElement)) return;
+        menu.showPopover?.();
+        const position = () => {
+            const anchor = trigger.getBoundingClientRect();
+            const width = menu.offsetWidth;
+            const height = menu.offsetHeight;
+            const left = alignEnd ? anchor.right - width : anchor.left;
+            const below = anchor.bottom + 4;
+            const top = below + height > window.innerHeight && anchor.top > height ? anchor.top - height - 4 : below;
+            menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - width - 4))}px`;
+            menu.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+        };
+        position();
+        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+        const observer = new ResizeObserver(position);
+        const toolbar = trigger.closest('.playlist-tools');
+        if (toolbar) observer.observe(toolbar);
+        window.addEventListener('resize', position);
+        window.addEventListener('scroll', position, true);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', position);
+            window.removeEventListener('scroll', position, true);
+            if (menu.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+        };
+    }, [alignEnd]);
+
+    return <div ref={ref} popover="manual" className={`playlist-small-menu${alignEnd ? ' playlist-export-menu' : ''}`}
+        role="menu" aria-label={label}
+        onBlur={e => {
+            if (e.relatedTarget && e.relatedTarget !== e.currentTarget.previousElementSibling && !e.currentTarget.contains(e.relatedTarget)) onClose();
+        }}
+        onKeyDown={e => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            e.preventDefault();
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+            const index = items.indexOf(document.activeElement as HTMLElement);
+            const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (index + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+            items[next]?.focus();
+        }}>{children}</div>;
 }
 
 export function ArrangementView({
@@ -386,6 +434,11 @@ export function ArrangementView({
 
     const selectedLane = lanes.find(lane => lane.clips.some(clip => clip.id === selectedId)) ?? lanes.find(lane => lane.id === laneId) ?? lanes[0];
     const selected = selectedLane?.clips.find(clip => clip.id === selectedId);
+    // The toolbar can insert beside an existing clip. Drawing on the grid still uses the clicked bar.
+    const insertBar = useMemo(() => selectedLane && Array.from({ length: displayedArrangement.totalBars }, (_, i) =>
+        (cursor + i) % displayedArrangement.totalBars,
+    ).find(bar => !selectedLane.clips.some(clip => clip.startBar <= bar && bar < clip.startBar + clip.lengthBars)),
+    [cursor, displayedArrangement.totalBars, selectedLane]);
     const inspectingLane = lanes.find(l => l.clips.some(c => c.id === inspectingClipId)) ?? null;
     const inspectingClip = inspectingLane?.clips.find(c => c.id === inspectingClipId) ?? null;
     const timelineWidth = barWidth * displayedArrangement.totalBars;
@@ -467,8 +520,7 @@ export function ArrangementView({
         const result = dispatchArrangementCommand(arrangement, command);
         setFeedback(result.ok ? '' : result.error.message);
         if (result.ok && result.changed) {
-            syncLiveArrangementOrbitGains(result.arrangement);
-            onUpdate(result.arrangement);
+            onUpdate(result.arrangement, command);
         }
         return result.ok;
     }, [arrangement, onUpdate]);
@@ -491,6 +543,7 @@ export function ArrangementView({
         })) {
             setLaneId(lane.id);
             setSelectedId(id);
+            setCursor(startBar);
         }
     };
 
@@ -699,13 +752,14 @@ export function ArrangementView({
                             type="button"
                             className="playlist-loop-caret"
                             aria-label="Loop range presets"
+                            aria-haspopup="menu"
                             aria-expanded={loopMenu}
                             onClick={() => setLoopMenu(v => !v)}
                         >
                             <ChevronDown size={12} />
                         </button>
                         {loopMenu && (
-                            <div className="playlist-small-menu" role="menu" aria-label="Loop range presets">
+                            <ToolbarMenu label="Loop range presets" onClose={() => setLoopMenu(false)}>
                                 {([
                                     ['Loop 1–4', 0, Math.min(4, totalBars)],
                                     ['Loop 1–8', 0, Math.min(8, totalBars)],
@@ -724,16 +778,16 @@ export function ArrangementView({
                                         {label}
                                     </button>
                                 ))}
-                            </div>
+                            </ToolbarMenu>
                         )}
                     </div>
 
                     <button
                         type="button"
                         aria-label="Add clip"
-                        title="Add clip at the selected bar"
-                        disabled={!selectedLane}
-                        onClick={() => selectedLane && addClip(selectedLane, cursor)}
+                        title={insertBar === undefined ? 'No free bar on this track' : `Add clip at bar ${insertBar + 1}`}
+                        disabled={insertBar === undefined}
+                        onClick={() => selectedLane && insertBar !== undefined && addClip(selectedLane, insertBar)}
                     >
                         <Plus /><span>Clip</span>
                     </button>
@@ -742,17 +796,19 @@ export function ArrangementView({
                         <button
                             type="button"
                             aria-label="Add track"
+                            aria-haspopup="menu"
                             aria-expanded={laneMenu}
                             onClick={() => setLaneMenu(!laneMenu)}
                         >
                             <Plus /><span>Track</span>
                         </button>
                         {laneMenu && (
-                            <div className="playlist-small-menu" aria-label="Track type">
+                            <ToolbarMenu label="Track type" onClose={() => setLaneMenu(false)}>
                                 {ARRANGEMENT_LANE_CHOICES.map(choice => (
                                     <button
                                         type="button"
                                         key={choice.type}
+                                        role="menuitem"
                                         onClick={() => {
                                             const id = newId();
                                             if (edit({ type: 'add_lane', laneId: id, laneType: choice.type, name: choice.name })) {
@@ -765,7 +821,7 @@ export function ArrangementView({
                                         {choice.name}
                                     </button>
                                 ))}
-                            </div>
+                            </ToolbarMenu>
                         )}
                     </div>
 
@@ -883,13 +939,14 @@ export function ArrangementView({
                             <button
                                 type="button"
                                 aria-label="Export or import project"
+                                aria-haspopup="menu"
                                 aria-expanded={exportMenu}
                                 onClick={() => setExportMenu(v => !v)}
                             >
                                 <Download size={13} /><span>Export</span>
                             </button>
                             {exportMenu && (
-                                <div className="playlist-small-menu playlist-export-menu" role="menu" aria-label="Project export options">
+                                <ToolbarMenu label="Project export options" alignEnd onClose={() => setExportMenu(false)}>
                                     {onBounceWav && (
                                         <button type="button" role="menuitem" onClick={() => { setExportMenu(false); onBounceWav(); }}>
                                             Bounce Stereo WAV (.wav)
@@ -906,7 +963,12 @@ export function ArrangementView({
                                         </button>
                                     )}
                                     {onImportProject && (
-                                        <label className="playlist-menu-file" role="menuitem">
+                                        <label className="playlist-menu-file" role="menuitem" tabIndex={0}
+                                            onKeyDown={e => {
+                                                if (e.key !== 'Enter' && e.key !== ' ') return;
+                                                e.preventDefault();
+                                                e.currentTarget.querySelector('input')?.click();
+                                            }}>
                                             <span>Import Project (.json)</span>
                                             <input
                                                 type="file"
@@ -922,7 +984,7 @@ export function ArrangementView({
                                             />
                                         </label>
                                     )}
-                                </div>
+                                </ToolbarMenu>
                             )}
                         </div>
                     )}
@@ -1078,6 +1140,7 @@ export function ArrangementView({
 
                     {lanes.map((lane, index) => {
                         const Icon = icons[lane.type] ?? Music2;
+                        const isSend = isAutomationSend(lane);
                         const hasAutomation = Boolean(lane.automation?.enabled && lane.automation.points.length >= 2);
                         return (
                             <div
@@ -1097,7 +1160,7 @@ export function ArrangementView({
                                             <strong className="truncate">{lane.name}</strong>
                                         </span>
                                     </button>
-                                    <LaneMiniMeter lane={lane} laneIndex={index} active={active && isPlaying && isAudioReady} />
+                                    {!isSend && <LaneMiniMeter lane={lane} laneIndex={index} active={active && isPlaying && isAudioReady} />}
                                     <div className="playlist-track-switches">
                                         <button
                                             type="button"
@@ -1117,14 +1180,14 @@ export function ArrangementView({
                                         >
                                             M
                                         </button>
-                                        <button
+                                        {!isSend && <button
                                             type="button"
                                             aria-pressed={lane.solo}
                                             aria-label={`Solo ${lane.name}`}
                                             onClick={() => edit({ type: 'edit_lane', laneId: lane.id, solo: !lane.solo })}
                                         >
                                             S
-                                        </button>
+                                        </button>}
                                     </div>
                                 </div>
                                 <div
@@ -1227,7 +1290,7 @@ export function ArrangementView({
 
             {mixerOpen && (
                 renderMixer
-                    ? renderMixer({ arrangement: displayedArrangement, onUpdate, active: active && isPlaying && isAudioReady })
+                    ? renderMixer(active && isPlaying && isAudioReady)
                     : <ArrangementLaneMixer arrangement={displayedArrangement} onUpdate={onUpdate} />
             )}
 

@@ -1,27 +1,23 @@
 .wrap {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    user-select: none;
-    touch-action: none;
+    display: grid;
+    justify-items: center;
     position: relative;
+    user-select: none;
 }
 
 .dial {
     position: relative;
     display: grid;
     place-items: center;
-    cursor: ns-resize;
     border-radius: 50%;
-    outline: none;
+    cursor: ns-resize;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
-.dial:focus-visible .well {
-    box-shadow:
-        0 0 0 2px #e6a652,
-        0 3px 10px rgba(0, 0, 0, 0.72),
-        inset 0 1px 2px rgba(0, 0, 0, 0.8);
+.dial:focus-visible {
+    outline: 2px solid var(--g3d-amber, #f6b765);
+    outline-offset: -1px;
 }
 
 .ring {
@@ -29,86 +25,64 @@
     inset: 0;
     width: 100%;
     height: 100%;
-    overflow: visible;
     pointer-events: none;
 }
 
-.track {
+.track, .arc {
     fill: none;
-    stroke: rgba(18, 28, 20, 0.92);
-    stroke-width: 2.8;
+    stroke-width: 1.5;
     stroke-linecap: round;
 }
-
-.centerDot {
-    fill: rgba(230, 166, 82, 0.7);
-}
-
-.arc {
-    fill: none;
-    stroke: #7ee058;
-    stroke-width: 2.8;
-    stroke-linecap: round;
-    filter: drop-shadow(0 0 3px rgba(126, 224, 88, 0.58));
-    transition: stroke 120ms ease;
-}
-
-.wrap[data-accent='brass'] .arc {
-    stroke: #e6a652;
-    filter: drop-shadow(0 0 3px rgba(230, 166, 82, 0.52));
-}
+.track { stroke: #0c150e; }
+.arc { stroke: #bad978; }
+.wrap[data-accent='brass'] .arc { stroke: #c5ac74; }
+.centerDot { fill: #ded9af; }
 
 .well {
-    position: relative;
-    width: 74%;
-    height: 74%;
-    border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #2a2417, #0d130f 75%);
-    box-shadow:
-        0 3px 8px rgba(0, 0, 0, 0.75),
-        inset 0 1px 2px rgba(255, 220, 148, 0.12);
     display: grid;
     place-items: center;
-    pointer-events: none;
-    overflow: hidden;
-}
-
-.cap {
-    width: 112%;
-    height: 112%;
-    object-fit: contain;
-    display: block;
-    will-change: transform;
+    position: relative;
+    width: 77%;
+    height: 77%;
+    border-radius: 50%;
+    background: radial-gradient(circle, #37402b, #0b130c 72%, #687352 77%, #141c13 85%);
+    box-shadow: 1px 3px 4px #040a06cc, -1px -1px 0 #d5d4ab27;
     pointer-events: none;
 }
 
-.tooltip {
+.cap { display: block; width: 98%; height: 98%; object-fit: contain; }
+.pointer { position: absolute; inset: 0; border-radius: 50%; }
+.pointer::before {
+    content: '';
     position: absolute;
-    bottom: calc(100% + 4px);
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 2px 6px;
-    border-radius: 4px;
-    border: 1px solid rgba(230, 166, 82, 0.45);
-    background: rgba(12, 20, 15, 0.96);
-    color: #eef2eb;
-    font: 600 9.5px/1.2 var(--font-mono, ui-monospace, monospace);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 120ms ease;
-    z-index: 30;
-}
-
-.wrap[data-dragging='true'] .tooltip,
-.dial:focus-visible .tooltip {
-    opacity: 1;
+    left: calc(50% - 1px);
+    top: 13%;
+    width: 2px;
+    height: 21%;
+    border-radius: 1px;
+    background: #f7efd3;
+    box-shadow: 0 0 0 1px #4a351bc2;
 }
 
 .label {
-    font: 700 8.5px/1 var(--font-ui, 'Inter', sans-serif);
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: #b4c2ae;
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    height: 11px;
+    color: #d6dbc5;
+    font: 650 9px/1 var(--g3d-font, system-ui, sans-serif);
+    letter-spacing: .045em;
+    white-space: nowrap;
 }
+
+.legend, .value { grid-area: 1 / 1; }
+.value {
+    visibility: hidden;
+    color: #f8dfac;
+    font-family: var(--g3d-mono, monospace);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+}
+.wrap:is(:hover, :focus-within, [data-dragging='true']) .legend { visibility: hidden; }
+.wrap:is(:hover, :focus-within, [data-dragging='true']) .value { visibility: visible; }

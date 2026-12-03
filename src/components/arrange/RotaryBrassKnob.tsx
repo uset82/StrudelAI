@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import styles from './RotaryBrassKnob.module.css';
 
 export interface RotaryBrassKnobProps {
@@ -62,13 +62,14 @@ export function RotaryBrassKnob({
     defaultValue,
     bipolar = false,
     accent = 'emerald',
-    size = 38,
+    size = 48,
     disabled = false,
     formatValue,
     onChange,
 }: RotaryBrassKnobProps) {
     const [dragging, setDragging] = useState(false);
-    const dragRef = useRef<{ startY: number; startValue: number } | null>(null);
+    const dialRef = useRef<HTMLDivElement>(null);
+    const dragRef = useRef<{ startX: number; startY: number; lastY: number; value: number; moved: boolean } | null>(null);
 
     const span = Math.max(1e-6, max - min);
     const clamped = clamp(value, min, max);
@@ -92,38 +93,50 @@ export function RotaryBrassKnob({
     };
 
     const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-        if (disabled || e.button !== 0) return;
+        if (disabled || e.button !== 0 || !e.isPrimary) return;
         e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
         e.currentTarget.setPointerCapture(e.pointerId);
-        dragRef.current = { startY: e.clientY, startValue: clamped };
+        dragRef.current = { startX: e.clientX, startY: e.clientY, lastY: e.clientY, value: clamped, moved: false };
         setDragging(true);
     };
 
     const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
         const drag = dragRef.current;
         if (!drag || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        const sensitivity = e.shiftKey ? 0.15 : 1;
-        const deltaY = drag.startY - e.clientY;
-        const deltaVal = (deltaY / 130) * span * sensitivity;
-        commit(drag.startValue + deltaVal);
+        if (!drag.moved && Math.hypot(drag.startX - e.clientX, drag.startY - e.clientY) < 3) return;
+        drag.moved = true;
+        drag.value = clamp(drag.value + (drag.lastY - e.clientY) * span / (e.shiftKey ? 1300 : 130), min, max);
+        drag.lastY = e.clientY;
+        commit(drag.value);
     };
 
     const handlePointerEnd = (e: PointerEvent<HTMLDivElement>) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-            e.currentTarget.releasePointerCapture(e.pointerId);
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        if (e.type === 'pointerup' && dragRef.current && !dragRef.current.moved) {
+            const box = e.currentTarget.getBoundingClientRect();
+            const dx = e.clientX - box.left - box.width / 2;
+            const dy = e.clientY - box.top - box.height / 2;
+            if (Math.hypot(dx, dy) > box.width * 0.16) {
+                const degrees = clamp(Math.atan2(dx, -dy) * 180 / Math.PI, MIN_ANGLE, MAX_ANGLE);
+                commit(min + (degrees - MIN_ANGLE) / (MAX_ANGLE - MIN_ANGLE) * span);
+            }
         }
+        e.currentTarget.releasePointerCapture(e.pointerId);
         dragRef.current = null;
         setDragging(false);
     };
 
-    const handleWheel = (e: WheelEvent<HTMLDivElement>) => {
-        if (disabled) return;
+    const handleWheel = useEffectEvent((e: WheelEvent) => {
+        if (disabled || document.activeElement !== dialRef.current || !e.deltaY) return;
         e.preventDefault();
-        const dir = e.deltaY < 0 ? 1 : -1;
-        const mult = e.shiftKey ? 0.25 : 1;
-        const nudge = Math.max(step, span / 48) * mult;
-        commit(clamped + dir * nudge);
-    };
+        commit(clamped - Math.sign(e.deltaY) * (e.shiftKey ? step : Math.max(step, span / 48)));
+    });
+    useEffect(() => {
+        const dial = dialRef.current;
+        dial?.addEventListener('wheel', handleWheel, { passive: false });
+        return () => dial?.removeEventListener('wheel', handleWheel);
+    }, []);
 
     const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
         if (disabled) return;
@@ -136,6 +149,9 @@ export function RotaryBrassKnob({
         } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
             e.preventDefault();
             commit(clamped - delta);
+        } else if (e.key === 'PageUp' || e.key === 'PageDown') {
+            e.preventDefault();
+            commit(clamped + (e.key === 'PageUp' ? 1 : -1) * span / 10);
         } else if (e.key === 'Home') {
             e.preventDefault();
             commit(min);
@@ -155,6 +171,7 @@ export function RotaryBrassKnob({
             data-accent={accent}
         >
             <div
+                ref={dialRef}
                 className={styles.dial}
                 role="slider"
                 tabIndex={disabled ? -1 : 0}
@@ -164,14 +181,14 @@ export function RotaryBrassKnob({
                 aria-valuenow={Number(clamped.toFixed(2))}
                 aria-valuetext={valueText}
                 aria-disabled={disabled || undefined}
-                title={`${ariaLabel}: ${valueText} (drag vertically, Shift for fine, double-click to reset)`}
+                title={`${ariaLabel} · ${valueText} · Tap the dial or drag vertically. Shift for fine adjustment. Double-click to reset.`}
                 style={{ width: size, height: size }}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerEnd}
                 onPointerCancel={handlePointerEnd}
+                onLostPointerCapture={() => { dragRef.current = null; setDragging(false); }}
                 onDoubleClick={() => { if (!disabled) commit(defaultValue); }}
-                onWheel={handleWheel}
                 onKeyDown={handleKeyDown}
             >
                 <svg className={styles.ring} viewBox="0 0 48 48" aria-hidden="true">
@@ -188,12 +205,14 @@ export function RotaryBrassKnob({
                         alt=""
                         draggable={false}
                         className={styles.cap}
-                        style={{ transform: `rotate(${angle.toFixed(1)}deg)` }}
                     />
+                    <span className={styles.pointer} style={{ transform: `rotate(${angle.toFixed(1)}deg)` }} />
                 </span>
-                <span className={styles.tooltip} aria-hidden="true">{valueText}</span>
             </div>
-            <span className={styles.label}>{label}</span>
+            <span className={styles.label} aria-hidden="true">
+                <span className={styles.legend}>{label}</span>
+                <span className={styles.value}>{valueText}</span>
+            </span>
         </div>
     );
 }

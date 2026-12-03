@@ -1,27 +1,27 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { AudioLines, Drum, Guitar, Mic, Music2, SlidersHorizontal, Waves } from 'lucide-react';
 import type { ArrangementState, Lane } from '@/types/sonic';
-import { dispatchArrangementCommand } from '@/lib/arrangement/commands';
+import type { ArrangementCommand } from '@/lib/arrangement/commands';
 import { flattenLanes } from '@/lib/arrangement/sessionSync';
 import {
-    applyLiveMasterGain,
     dbToGain,
     formatDbReadout,
+    gainToDb,
     getMasterConsoleSettings,
+    isAutomationSend,
     readArrangementLaneLevel,
     readArrangementMasterTelemetry,
-    syncLiveArrangementOrbitGains,
+    subscribeMasterConsoleSettings,
     updateMasterConsoleSettings,
-    type MasterConsoleSettings,
 } from '@/lib/audio/arrangementAudioBus';
 import { RotaryBrassKnob } from './RotaryBrassKnob';
 import styles from './ArrangementConsoleMixer.module.css';
 
 export interface ArrangementConsoleMixerProps {
     arrangement: ArrangementState;
-    onUpdate: (next: ArrangementState) => void;
+    onCommand: (command: ArrangementCommand) => void;
     active?: boolean;
 }
 
@@ -35,7 +35,9 @@ const LANE_ICONS = {
     audio: Waves,
 };
 
-const DB_TICKS = ['0', '-6', '-12', '-18', '-24', '-36', '-∞'] as const;
+// Each engraved division gets equal physical travel, with more resolution around unity.
+const CHANNEL_FADER_SCALE = [-60, -36, -24, -18, -12, -6, 0, 20 * Math.log10(1.5)];
+const MASTER_FADER_SCALE = [-60, -36, -24, -18, -12, -6, 0, 6];
 const CHANNEL_LED_COUNT = 14;
 const STEREO_LED_COUNT = 10;
 const SPECTRUM_BAND_COUNT = 16;
@@ -50,137 +52,75 @@ function formatPan(pan: number): string {
     return pan < 0 ? `L${pct}` : `R${pct}`;
 }
 
-/** Converts normalized fader position [0..1] (0=bottom, 1=top) to linear lane volume [0..1.5]. */
-function faderPosToVolume(pos: number): number {
-    const p = clamp(pos, 0, 1);
-    if (p <= 0.005) return 0;
-    // Map p = 0.78 -> 1.0 (0 dB), p = 1.0 -> 1.5 (+3.5 dB), curve below 0.78 feels logarithmic
-    if (p >= 0.78) {
-        return Number((1 + ((p - 0.78) / 0.22) * 0.5).toFixed(3));
-    }
-    const norm = p / 0.78;
-    return Number((Math.pow(norm, 1.85)).toFixed(3));
+function scalePosition(db: number, scale: readonly number[]): number {
+    const upper = scale.findIndex(stop => stop >= db);
+    if (upper === -1) return scale.length - 1;
+    if (upper === 0) return 0;
+    return upper - 1 + (db - scale[upper - 1]) / (scale[upper] - scale[upper - 1]);
 }
 
-function volumeToFaderPos(volume: number): number {
-    const v = clamp(volume, 0, 1.5);
-    if (v <= 0.001) return 0;
-    if (v >= 1) {
-        return clamp(0.78 + ((v - 1) / 0.5) * 0.22, 0, 1);
-    }
-    return clamp(Math.pow(v, 1 / 1.85) * 0.78, 0, 1);
+function dbAtPosition(position: number, scale: readonly number[]): number {
+    const index = Math.min(Math.floor(position), scale.length - 2);
+    return scale[index] + (position - index) * (scale[index + 1] - scale[index]);
 }
 
-function masterDbToFaderPos(db: number): number {
-    const clamped = clamp(db, -60, 6);
-    if (clamped <= -59.5) return 0;
-    if (clamped >= 0) return 0.78 + (clamped / 6) * 0.22;
-    return Math.pow((clamped + 60) / 60, 1.45) * 0.78;
+function formatFaderDb(db: number): string {
+    if (db <= -59.5) return '−∞ dB';
+    return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
 }
 
-function faderPosToMasterDb(pos: number): number {
-    const p = clamp(pos, 0, 1);
-    if (p <= 0.005) return -60;
-    if (p >= 0.78) return Number((((p - 0.78) / 0.22) * 6).toFixed(1));
-    const norm = Math.pow(p / 0.78, 1 / 1.45);
-    return Number((norm * 60 - 60).toFixed(1));
+function FaderScale({ scale }: { scale: readonly number[] }) {
+    return (
+        <div className={styles.dbScale} aria-hidden="true">
+            {scale.slice().reverse().map(db => (
+                <span key={db}>{db <= -60 ? '−∞' : db > 0 ? `+${Number(db.toFixed(1))}` : db}</span>
+            ))}
+        </div>
+    );
 }
 
-function BrassVerticalFader({
-    pos,
-    ariaLabel,
-    valueNow,
-    min,
-    max,
-    step,
-    valueText,
-    defaultPos,
-    onPosChange,
-    onRangeChange,
-}: {
-    pos: number;
+function BrassVerticalFader({ db, scale, ariaLabel, onChange }: {
+    db: number;
+    scale: readonly number[];
     ariaLabel: string;
-    valueNow: number;
-    min: number;
-    max: number;
-    step: number;
-    valueText: string;
-    defaultPos: number;
-    onPosChange: (nextPos: number) => void;
-    onRangeChange: (val: number) => void;
+    onChange: (db: number) => void;
 }) {
-    const trackRef = useRef<HTMLDivElement>(null);
-
-    const updateFromClientY = (clientY: number) => {
-        const track = trackRef.current;
-        if (!track) return;
-        const rect = track.getBoundingClientRect();
-        const pad = 16;
-        const usable = Math.max(24, rect.height - pad * 2);
-        const rel = 1 - (clientY - (rect.top + pad)) / usable;
-        onPosChange(clamp(rel, 0, 1));
-    };
-
-    const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        updateFromClientY(e.clientY);
-    };
-
-    const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-        updateFromClientY(e.clientY);
-    };
-
-    const handlePointerEnd = (e: PointerEvent<HTMLDivElement>) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-            e.currentTarget.releasePointerCapture(e.pointerId);
+    const max = scale[scale.length - 1];
+    const value = clamp(db, scale[0], max);
+    const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+        const step = event.shiftKey ? 0.1 : 1;
+        let next: number;
+        switch (event.key) {
+            case 'ArrowUp': case 'ArrowRight': next = value + step; break;
+            case 'ArrowDown': case 'ArrowLeft': next = value - step; break;
+            case 'PageUp': next = value + 6; break;
+            case 'PageDown': next = value - 6; break;
+            case 'Home': next = scale[0]; break;
+            case 'End': next = max; break;
+            case 'Enter': next = 0; break;
+            default: return;
         }
+        event.preventDefault();
+        onChange(clamp(next, scale[0], max));
     };
-
-    const pctBottom = clamp(pos, 0, 1) * 100;
 
     return (
-        <div
-            ref={trackRef}
-            className={styles.faderTrack}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerEnd}
-            onPointerCancel={handlePointerEnd}
-            onDoubleClick={() => onPosChange(defaultPos)}
-            title={`${ariaLabel}: ${valueText} (drag or double-click to reset)`}
-        >
+        <div className={styles.faderTrack}>
             <div className={styles.faderSlot} aria-hidden="true" />
-            <div
-                className={styles.faderFill}
-                aria-hidden="true"
-                style={{ transform: `scaleY(${clamp(pos, 0, 1).toFixed(3)})` }}
-            />
-            <div
-                className={styles.faderCapWrap}
-                aria-hidden="true"
-                style={{ bottom: `calc(${pctBottom.toFixed(2)}% - 12px)` }}
-            >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                    src="/models/arrange/fader-cap-brass.webp"
-                    alt=""
-                    draggable={false}
-                    className={styles.faderCap}
-                />
-            </div>
             <input
                 type="range"
-                className={styles.srRange}
+                className={styles.faderInput}
                 aria-label={ariaLabel}
-                aria-valuetext={valueText}
-                min={min}
-                max={max}
-                step={step}
-                value={valueNow}
-                onChange={e => onRangeChange(Number(e.target.value))}
+                aria-orientation="vertical"
+                aria-valuetext={formatFaderDb(value)}
+                min={0}
+                max={scale.length - 1}
+                step="any"
+                value={scalePosition(value, scale)}
+                onChange={event => onChange(dbAtPosition(event.currentTarget.valueAsNumber, scale))}
+                onKeyDown={handleKeyDown}
+                onDoubleClick={() => onChange(0)}
+                title={`${ariaLabel} · ${formatFaderDb(value)} · Double-click for unity`}
             />
         </div>
     );
@@ -210,9 +150,10 @@ function ChannelLedLadder({
         let peakHoldFrames = 0;
         const tick = () => {
             const level = readArrangementLaneLevel(lane, laneIndex);
-            const lit = level ? Math.round(Math.min(1, level.rms * 1.45) * CHANNEL_LED_COUNT) : 0;
-            if (lit >= peakIndex) {
-                peakIndex = lit - 1;
+            const lit = Math.round((level?.rms ?? 0) * CHANNEL_LED_COUNT);
+            const peak = Math.round((level?.peak ?? 0) * CHANNEL_LED_COUNT) - 1;
+            if (peak >= peakIndex) {
+                peakIndex = peak;
                 peakHoldFrames = 20;
             } else if (peakHoldFrames > 0) {
                 peakHoldFrames -= 1;
@@ -279,7 +220,7 @@ function MasterMeterCluster({
             for (const s of vSegs) if (s) s.style.opacity = '0.14';
             for (const s of lSegs) if (s) s.style.opacity = '0.15';
             for (const s of rSegs) if (s) s.style.opacity = '0.15';
-            for (const b of specs) if (b) b.style.transform = 'scaleY(0.04)';
+            for (const b of specs) if (b) b.style.transform = 'scaleY(0)';
         };
 
         if (!active || muted) {
@@ -292,9 +233,9 @@ function MasterMeterCluster({
         const tick = () => {
             const telemetry = readArrangementMasterTelemetry();
             const masterLevel = telemetry ? Math.max(telemetry.leftNorm, telemetry.rightNorm) : 0;
-            const vLit = Math.round(Math.min(1, masterLevel * 1.18) * CHANNEL_LED_COUNT);
-            const lLit = telemetry ? Math.round(Math.min(1, telemetry.leftNorm * 1.2) * STEREO_LED_COUNT) : 0;
-            const rLit = telemetry ? Math.round(Math.min(1, telemetry.rightNorm * 1.2) * STEREO_LED_COUNT) : 0;
+            const vLit = Math.round(masterLevel * CHANNEL_LED_COUNT);
+            const lLit = telemetry ? Math.round(telemetry.leftNorm * STEREO_LED_COUNT) : 0;
+            const rLit = telemetry ? Math.round(telemetry.rightNorm * STEREO_LED_COUNT) : 0;
 
             for (let i = 0; i < CHANNEL_LED_COUNT; i++) {
                 const s = vSegs[i];
@@ -311,7 +252,7 @@ function MasterMeterCluster({
                 smooth[i] = target > smooth[i] ? target : smooth[i] * 0.84 + target * 0.16;
                 const bar = specs[i];
                 if (bar) {
-                    const scale = Math.max(0.04, Math.min(1, smooth[i]));
+                    const scale = clamp(smooth[i], 0, 1);
                     bar.style.transform = `scaleY(${scale.toFixed(3)})`;
                 }
             }
@@ -326,9 +267,7 @@ function MasterMeterCluster({
             <div className={styles.masterLeftCol}>
                 {knobsAndSwitches}
                 <div className={styles.faderBay}>
-                    <div className={styles.dbScale} aria-hidden="true">
-                        {DB_TICKS.map(tick => <span key={tick}>{tick}</span>)}
-                    </div>
+                    <FaderScale scale={MASTER_FADER_SCALE} />
                     {faderElement}
                     <div className={styles.ledLadder} aria-hidden="true" data-meter-master="vertical">
                         {Array.from({ length: CHANNEL_LED_COUNT }, (_, idx) => {
@@ -391,7 +330,7 @@ function MasterMeterCluster({
                                 <span
                                     ref={el => { specRefs.current[i] = el; }}
                                     className={styles.spectrumBar}
-                                    style={{ transform: 'scaleY(0.04)' }}
+                                    style={{ transform: 'scaleY(0)' }}
                                 />
                             </span>
                         ))}
@@ -410,47 +349,21 @@ function MasterMeterCluster({
  */
 export function ArrangementConsoleMixer({
     arrangement,
-    onUpdate,
+    onCommand,
     active = false,
 }: ArrangementConsoleMixerProps) {
     const lanes = flattenLanes(arrangement);
-    const [master, setMaster] = useState<MasterConsoleSettings>(() => getMasterConsoleSettings());
-
-    useEffect(() => {
-        if (active) {
-            syncLiveArrangementOrbitGains(arrangement);
-            applyLiveMasterGain();
-        }
-    }, [arrangement, active]);
-
-    const patchMaster = (patch: Partial<MasterConsoleSettings>) => {
-        const next = updateMasterConsoleSettings(patch);
-        setMaster(next);
-    };
+    const master = useSyncExternalStore(subscribeMasterConsoleSettings, getMasterConsoleSettings, getMasterConsoleSettings);
 
     const editLane = (laneId: string, patch: { volume?: number; pan?: number; muted?: boolean; solo?: boolean }) => {
-        const res = dispatchArrangementCommand(arrangement, { type: 'edit_lane', laneId, ...patch });
-        if (res.ok && res.changed) {
-            onUpdate(res.arrangement);
-            syncLiveArrangementOrbitGains(res.arrangement);
-        }
+        onCommand({ type: 'edit_lane', laneId, ...patch });
     };
 
     const editLaneTrim = (laneId: string, trimDb: number) => {
-        const res = dispatchArrangementCommand(arrangement, { type: 'set_lane_fx', laneId, trimDb });
-        if (res.ok && res.changed) {
-            onUpdate(res.arrangement);
-            syncLiveArrangementOrbitGains(res.arrangement);
-        }
+        onCommand({ type: 'set_lane_fx', laneId, trimDb });
     };
 
-    const masterTotalDb = master.muted ? -Infinity : master.gainDb + master.trimDb;
-    const formatDbValue = (db: number) => {
-        if (!Number.isFinite(db) || db <= -59.5) return '-∞ dB';
-        const rounded = Math.round(db * 10) / 10;
-        const normalized = Math.abs(rounded) < 0.05 ? 0 : rounded;
-        return `${normalized > 0 ? '+' : ''}${normalized.toFixed(1)} dB`;
-    };
+    const masterTotalDb = master.gainDb <= -59.5 ? -Infinity : master.gainDb + master.trimDb;
 
     return (
         <section
@@ -463,7 +376,7 @@ export function ArrangementConsoleMixer({
                     const Icon = LANE_ICONS[lane.type] ?? Music2;
                     const trimDb = lane.trimDb ?? 0;
                     const pan = lane.pan ?? 0;
-                    const faderPos = volumeToFaderPos(lane.volume);
+                    const isSend = isAutomationSend(lane);
                     const totalLinear = lane.muted || lane.volume <= 0.001
                         ? 0
                         : lane.volume * dbToGain(trimDb);
@@ -484,8 +397,8 @@ export function ArrangementConsoleMixer({
 
                             <div className={styles.knobsRow}>
                                 <RotaryBrassKnob
-                                    label="GAIN"
-                                    ariaLabel={`${lane.name} gain trim`}
+                                    label={isSend ? "SEND TRIM" : "GAIN"}
+                                    ariaLabel={`${lane.name} ${isSend ? 'send' : 'gain'} trim`}
                                     value={trimDb}
                                     min={-24}
                                     max={12}
@@ -495,59 +408,57 @@ export function ArrangementConsoleMixer({
                                     formatValue={v => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
                                     onChange={next => editLaneTrim(lane.id, next)}
                                 />
-                                <RotaryBrassKnob
-                                    label="PAN"
-                                    ariaLabel={`${lane.name} pan`}
-                                    value={pan}
-                                    min={-1}
-                                    max={1}
-                                    step={0.02}
-                                    defaultValue={0}
-                                    bipolar
-                                    accent="brass"
-                                    formatValue={formatPan}
-                                    onChange={next => editLane(lane.id, { pan: next })}
-                                />
+                                {!isSend && (
+                                    <RotaryBrassKnob
+                                        label="PAN"
+                                        ariaLabel={`${lane.name} pan`}
+                                        value={pan}
+                                        min={-1}
+                                        max={1}
+                                        step={0.02}
+                                        defaultValue={0}
+                                        bipolar
+                                        accent="brass"
+                                        formatValue={formatPan}
+                                        onChange={next => editLane(lane.id, { pan: next })}
+                                    />
+                                )}
                             </div>
 
                             <div className={styles.switchesRow}>
                                 <button
                                     type="button"
                                     className={styles.muteKey}
-                                    aria-label={`Mute ${lane.name}`}
+                                    aria-label={`Mute ${lane.name}${isSend ? ' send' : ''}`}
+                                    title={`Mute ${lane.name}${isSend ? ' send' : ''}`}
                                     aria-pressed={lane.muted}
                                     onClick={() => editLane(lane.id, { muted: !lane.muted })}
                                 >
                                     M
                                 </button>
-                                <button
-                                    type="button"
-                                    className={styles.soloKey}
-                                    aria-label={`Solo ${lane.name}`}
-                                    aria-pressed={lane.solo}
-                                    onClick={() => editLane(lane.id, { solo: !lane.solo })}
-                                >
-                                    S
-                                </button>
+                                {!isSend && (
+                                    <button
+                                        type="button"
+                                        className={styles.soloKey}
+                                        aria-label={`Solo ${lane.name}`}
+                                        title={`Solo ${lane.name}`}
+                                        aria-pressed={lane.solo}
+                                        onClick={() => editLane(lane.id, { solo: !lane.solo })}
+                                    >
+                                        S
+                                    </button>
+                                )}
                             </div>
 
                             <div className={styles.faderBay}>
-                                <div className={styles.dbScale} aria-hidden="true">
-                                    {DB_TICKS.map(tick => <span key={tick}>{tick}</span>)}
-                                </div>
+                                <FaderScale scale={CHANNEL_FADER_SCALE} />
                                 <BrassVerticalFader
-                                    pos={faderPos}
-                                    defaultPos={0.78}
-                                    ariaLabel={`${lane.name} volume`}
-                                    valueNow={Number(lane.volume.toFixed(2))}
-                                    min={0}
-                                    max={1.5}
-                                    step={0.01}
-                                    valueText={readout}
-                                    onPosChange={p => editLane(lane.id, { volume: faderPosToVolume(p) })}
-                                    onRangeChange={v => editLane(lane.id, { volume: v })}
+                                    db={gainToDb(lane.volume)}
+                                    scale={CHANNEL_FADER_SCALE}
+                                    ariaLabel={`${lane.name} ${isSend ? 'send level' : 'volume'}`}
+                                    onChange={db => editLane(lane.id, { volume: Math.min(1.5, dbToGain(db)) })}
                                 />
-                                <ChannelLedLadder lane={lane} laneIndex={laneIndex} active={active} />
+                                {!isSend && <ChannelLedLadder lane={lane} laneIndex={laneIndex} active={active} />}
                             </div>
 
                             <output className={styles.dbReadout} aria-label={`${lane.name} level`}>
@@ -556,84 +467,80 @@ export function ArrangementConsoleMixer({
                         </div>
                     );
                 })}
-            </div>
 
-            <div className={styles.masterStrip} data-mixer-master="true">
-                <header className={`${styles.stripHeader} ${styles.masterHeader}`}>
-                    <SlidersHorizontal size={13} className={styles.masterIcon} aria-hidden="true" />
-                    <span className={styles.masterTitle}>MASTER</span>
-                </header>
+                <div className={styles.masterStrip} data-mixer-master="true">
+                    <header className={`${styles.stripHeader} ${styles.masterHeader}`}>
+                        <SlidersHorizontal size={13} className={styles.masterIcon} aria-hidden="true" />
+                        <span className={styles.masterTitle}>MASTER</span>
+                    </header>
 
-                <MasterMeterCluster
-                    active={active}
-                    muted={master.muted}
-                    readout={master.muted ? 'MUTE' : formatDbValue(masterTotalDb)}
-                    knobsAndSwitches={
-                        <>
-                            <div className={styles.knobsRow}>
-                                <RotaryBrassKnob
-                                    label="GAIN"
-                                    ariaLabel="Master trim gain"
-                                    value={master.trimDb}
-                                    min={-12}
-                                    max={6}
-                                    step={0.5}
-                                    defaultValue={0}
-                                    accent="emerald"
-                                    formatValue={v => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
-                                    onChange={next => patchMaster({ trimDb: next })}
-                                />
-                                <RotaryBrassKnob
-                                    label="PAN"
-                                    ariaLabel="Master stereo balance"
-                                    value={master.pan}
-                                    min={-1}
-                                    max={1}
-                                    step={0.02}
-                                    defaultValue={0}
-                                    bipolar
-                                    accent="brass"
-                                    formatValue={formatPan}
-                                    onChange={next => patchMaster({ pan: next })}
-                                />
-                            </div>
-                            <div className={styles.switchesRow}>
-                                <button
-                                    type="button"
-                                    className={styles.muteKey}
-                                    aria-label="Mute master output"
-                                    aria-pressed={master.muted}
-                                    onClick={() => patchMaster({ muted: !master.muted })}
-                                >
-                                    M
-                                </button>
-                                <button
-                                    type="button"
-                                    className={styles.soloKey}
-                                    aria-label="Master mono check"
-                                    aria-pressed={master.mono}
-                                    onClick={() => patchMaster({ mono: !master.mono })}
-                                >
-                                    S
-                                </button>
-                            </div>
-                        </>
-                    }
-                    faderElement={
-                        <BrassVerticalFader
-                            pos={masterDbToFaderPos(master.gainDb)}
-                            defaultPos={0.78}
-                            ariaLabel="Master volume"
-                            valueNow={Number(master.gainDb.toFixed(1))}
-                            min={-60}
-                            max={6}
-                            step={0.5}
-                            valueText={master.muted ? 'MUTE' : formatDbValue(masterTotalDb)}
-                            onPosChange={p => patchMaster({ gainDb: faderPosToMasterDb(p) })}
-                            onRangeChange={db => patchMaster({ gainDb: db })}
-                        />
-                    }
-                />
+                    <MasterMeterCluster
+                        active={active}
+                        muted={master.muted}
+                        readout={master.muted ? 'MUTE' : formatFaderDb(masterTotalDb)}
+                        knobsAndSwitches={
+                            <>
+                                <div className={styles.knobsRow}>
+                                    <RotaryBrassKnob
+                                        label="GAIN"
+                                        ariaLabel="Master trim gain"
+                                        value={master.trimDb}
+                                        min={-12}
+                                        max={6}
+                                        step={0.5}
+                                        defaultValue={0}
+                                        accent="emerald"
+                                        formatValue={v => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`}
+                                        onChange={next => updateMasterConsoleSettings({ trimDb: next })}
+                                    />
+                                    <RotaryBrassKnob
+                                        label="PAN"
+                                        ariaLabel="Master stereo balance"
+                                        value={master.pan}
+                                        min={-1}
+                                        max={1}
+                                        step={0.02}
+                                        defaultValue={0}
+                                        bipolar
+                                        accent="brass"
+                                        formatValue={formatPan}
+                                        onChange={next => updateMasterConsoleSettings({ pan: next })}
+                                    />
+                                </div>
+                                <div className={styles.switchesRow}>
+                                    <button
+                                        type="button"
+                                        className={styles.muteKey}
+                                        aria-label="Mute master output"
+                                        title="Mute master output"
+                                        aria-pressed={master.muted}
+                                        onClick={() => updateMasterConsoleSettings({ muted: !master.muted })}
+                                    >
+                                        M
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={styles.soloKey}
+                                        aria-label="Master mono check"
+                                        title="Monitor the master in mono"
+                                        aria-pressed={master.mono}
+                                        onClick={() => updateMasterConsoleSettings({ mono: !master.mono })}
+                                    >
+                                        <span className={styles.monoLabel}>MONO</span>
+                                    </button>
+                                </div>
+                            </>
+                        }
+                        faderElement={
+                            <BrassVerticalFader
+                                db={master.gainDb}
+                                scale={MASTER_FADER_SCALE}
+                                ariaLabel="Master volume"
+                                onChange={db => updateMasterConsoleSettings({ gainDb: db })}
+                            />
+                        }
+                    />
+                </div>
             </div>
         </section>
     );

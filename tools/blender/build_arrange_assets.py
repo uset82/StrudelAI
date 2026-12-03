@@ -6,7 +6,7 @@ Follows `.agents/agents/blender-3d.md`, `.agents/skills/blender-3d-workflow/SKIL
 Generates:
   1. `public/models/arrange/arrange-hardware.glb` (< 1 MB, zero Draco/KTX2/Meshopt, packed PBR textures)
   2. `public/models/arrange/knob-brass.webp` (256x256 RGBA top-down CNC spun-brass knob cap)
-  3. `public/models/arrange/fader-cap-brass.webp` (192x256 RGBA sculpted concave CNC brass fader cap)
+  3. `public/models/arrange/fader-cap-brass.webp` (256x208 RGBA sculpted concave CNC brass fader cap)
   4. `public/garden/arrange-sprout-corner.webp` (512x512 RGBA warm rim-lit botanical sprout on peat moss)
   5. `public/garden/arrange-vine-top.webp` (512x160 RGBA hanging botanical vine accent)
 """
@@ -62,14 +62,13 @@ def make_radial_brass_texture(size: int = 256) -> bpy.types.Image:
             dy = (y + 0.5 - half) / half
             r = math.hypot(dx, dy)
             ang = math.atan2(dy, dx)
-            sheen = 0.5 + 0.5 * math.cos(2.0 * (ang + 0.72))
-            rings = 0.5 + 0.5 * math.sin(r * 130.0 + math.sin(ang * 9.0) * 0.25)
-            micro = 0.5 + 0.5 * math.sin(r * 290.0)
-            v = 0.66 + 0.22 * (sheen ** 1.8) + 0.08 * rings + 0.04 * micro
+            # Fine concentric tool paths in the albedo. Reflections come from the lights.
+            grain = 0.016 * math.sin(r * 655 + math.sin(ang * 3.0) * 0.32)
+            grain += 0.008 * math.cos(r * 510 + ang * 0.12)
             idx = (y * size + x) * 4
-            pixels[idx + 0] = min(1.0, 0.92 * v + 0.04)
-            pixels[idx + 1] = min(1.0, 0.67 * v + 0.02)
-            pixels[idx + 2] = min(1.0, 0.29 * v)
+            pixels[idx + 0] = 0.89 + grain
+            pixels[idx + 1] = 0.67 + grain
+            pixels[idx + 2] = 0.365 + grain
             pixels[idx + 3] = 1.0
     img.pixels.foreach_set(pixels)
     img.pack()
@@ -81,9 +80,9 @@ def make_linear_brass_texture(size: int = 256) -> bpy.types.Image:
     img = bpy.data.images.new("Tex_Linear_Brass", width=size, height=size, alpha=False)
     pixels = [0.0] * (size * size * 4)
     for y in range(size):
-        grain = 0.84 + 0.12 * math.sin(y * 1.9 + math.cos(y * 0.37) * 2.1) + 0.04 * math.sin(y * 7.3)
+        grain = 0.975 + 0.025 * math.sin(y * 1.9 + math.cos(y * 0.37) * 2.1)
         for x in range(size):
-            micro = 0.96 + 0.04 * math.sin(x * 0.18 + y * 1.7)
+            micro = 0.992 + 0.008 * math.sin(x * 0.18 + y * 1.7)
             v = grain * micro
             idx = (y * size + x) * 4
             pixels[idx + 0] = min(1.0, 0.90 * v)
@@ -176,9 +175,16 @@ def build_materials():
 
     new_bsdf("Mat_Olive_Aluminum", "#16201a", 0.46, 0.44, coat=0.06, tex=tex_olive)
     new_bsdf("Mat_Subsoil_Recess", "#090f0c", 0.18, 0.68)
-    new_bsdf("Mat_Knurl_Dark", "#0d1410", 0.42, 0.44)
-    new_bsdf("Mat_CNC_Brass", "#c48832", 0.96, 0.30, coat=0.14, tex=tex_spun)
-    new_bsdf("Mat_Fader_Brass", "#c48832", 0.96, 0.28, coat=0.16, tex=tex_lin)
+    new_bsdf("Mat_Knurl_Dark", "#24251f", 0.39, 0.40)
+    brass = new_bsdf("Mat_CNC_Brass", "#e3ad5f", 0.96, 0.34, tex=tex_spun)
+    bsdf = next(node for node in brass.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+    tangent = brass.node_tree.nodes.new("ShaderNodeTangent")
+    tangent.direction_type = "RADIAL"
+    tangent.axis = "Z"
+    brass.node_tree.links.new(tangent.outputs["Tangent"], bsdf.inputs["Tangent"])
+    bsdf.inputs["Anisotropic"].default_value = 0.86
+    new_bsdf("Mat_Fader_Brass", "#d99c48", 0.94, 0.32, tex=tex_lin)
+    new_bsdf("Mat_Fader_Inlay", "#332819", 0.32, 0.44)
     new_bsdf("Mat_Ivory_Index", "#e6dec8", 0.0, 0.35, emission_hex="#f3dfc0", emission_strength=0.15)
     new_bsdf("Mat_Peat_Moss", "#152b0e", 0.0, 0.92, subsurf=0.04)
     new_bsdf("Mat_Stem_Wood", "#2f4d1a", 0.0, 0.56, subsurf=0.08)
@@ -223,79 +229,52 @@ def build_console_plinth(mats):
 def build_knob_assembly(mats, parent):
     pivot = (-0.042, 0.032, 0.012)
 
-    # Dark knurled skirt base sitting flush on z = 0.012
-    bm_skirt = bmesh.new()
-    teeth = 36
-    r_outer = 0.0132
-    r_inner = 0.0123
-    h_skirt = 0.006
-    ring_bot = []
-    ring_top = []
-    for i in range(teeth * 2):
-        ang = (i / (teeth * 2)) * math.tau
-        rad = r_outer if i % 2 == 0 else r_inner
-        ring_bot.append(bm_skirt.verts.new((math.cos(ang) * rad, math.sin(ang) * rad, 0.0)))
-        ring_top.append(bm_skirt.verts.new((math.cos(ang) * (rad * 0.97), math.sin(ang) * (rad * 0.97), h_skirt)))
-    for i in range(teeth * 2):
-        ni = (i + 1) % (teeth * 2)
-        bm_skirt.faces.new((ring_bot[i], ring_bot[ni], ring_top[ni], ring_top[i]))
-    bm_skirt.faces.new(ring_top)
-    bm_skirt.faces.new(list(reversed(ring_bot)))
-    skirt = finalize_mesh(bm_skirt, "Knob_Arrange_Skirt", pivot, mats["Mat_Knurl_Dark"], smooth=False)
-    skirt.parent = parent
-    skirt.matrix_parent_inverse = parent.matrix_world.inverted()
+    # Turned mounting flange and 48 shallow flutes on the grip, dimensions in metres.
+    def turned_part(name, profile, teeth, material, origin):
+        bm = bmesh.new()
+        segments = teeth * 4
+        rings = []
+        for radius, height, relief in profile:
+            ring = []
+            for i in range(segments):
+                angle = math.tau * i / segments
+                r = radius - relief * (0.5 - 0.5 * math.cos(angle * teeth))
+                ring.append(bm.verts.new((r * math.cos(angle), r * math.sin(angle), height)))
+            rings.append(ring)
+        for bottom, top in zip(rings, rings[1:]):
+            for i in range(segments):
+                j = (i + 1) % segments
+                face = bm.faces.new((bottom[i], bottom[j], top[j], top[i]))
+                face.smooth = True
+        # Keep the broad machined face flat. Smoothing the n-gon into its bevel
+        # gives a coin-sized cap the highlights of a polished sphere.
+        bm.faces.new(tuple(reversed(rings[0])))
+        bm.faces.new(rings[-1])
+        diameter = max(r for r, h, relief in profile) * 2
+        assign_planar_uv(bm, diameter, diameter)
+        return finalize_mesh(bm, name, origin, material, smooth=False)
 
-    # Spun CNC brass rotary cap pivoted directly on Z axis (0..1 -> -135..+135 deg)
-    bm_cap = bmesh.new()
-    segs = 64
-    profile = [
-        (0.0114, 0.000),
-        (0.0114, 0.0085),
-        (0.0109, 0.0108),
-        (0.0098, 0.0120),
-        (0.0086, 0.0123),
-        (0.0005, 0.0126),
-    ]
-    rings = []
-    for rad, z in profile:
-        ring = []
-        for s in range(segs):
-            ang = (s / segs) * math.tau
-            ring.append(bm_cap.verts.new((math.cos(ang) * rad, math.sin(ang) * rad, z)))
-        rings.append(ring)
-    for r_idx in range(len(rings) - 1):
-        r0, r1 = rings[r_idx], rings[r_idx + 1]
-        for s in range(segs):
-            ns = (s + 1) % segs
-            bm_cap.faces.new((r0[s], r0[ns], r1[ns], r1[s]))
-    bm_cap.faces.new(rings[-1])
-    bm_cap.faces.new(list(reversed(rings[0])))
-    assign_planar_uv(bm_cap, 0.023, 0.023)
-    cap = finalize_mesh(bm_cap, "Knob_Arrange_Brass", (0.0, 0.0, 0.004), mats["Mat_CNC_Brass"], smooth=True)
-    cap.data.materials.append(mats["Mat_Ivory_Index"])
+    skirt = turned_part("Knob_Arrange_Skirt", [
+        (0.0125, 0.0000, 0), (0.0130, 0.0006, 0), (0.0130, 0.0010, 0),
+        (0.0124, 0.0015, 0), (0.0128, 0.0020, 0.00032),
+        (0.0126, 0.0042, 0.00032), (0.0121, 0.0050, 0),
+    ], 48, mats["Mat_Knurl_Dark"], pivot)
+    skirt.parent = parent
+
+    cap = turned_part("Knob_Arrange_Brass", [
+        (0.0107, 0.0000, 0), (0.0112, 0.0005, 0), (0.0112, 0.0011, 0),
+        (0.01097, 0.0013, 0), (0.01097, 0.0048, 0),
+        (0.01085, 0.0054, 0), (0.01015, 0.00645, 0), (0.00985, 0.0065, 0),
+    ], 32, mats["Mat_CNC_Brass"], (0, 0, 0.005))
     cap.parent = skirt
 
-    # Engraved 12-o'clock pointer bar merged into Knob_Arrange_Brass with ivory slot material
-    bm_ptr = bmesh.new()
-    bmesh.ops.create_cube(bm_ptr, size=1.0)
-    bmesh.ops.scale(bm_ptr, vec=(0.0014, 0.0068, 0.0012), verts=bm_ptr.verts)
-    bmesh.ops.translate(bm_ptr, vec=(0.0, 0.0062, 0.0124), verts=bm_ptr.verts)
-    bmesh.ops.bevel(bm_ptr, geom=list(bm_ptr.edges), offset=0.00025, segments=2, affect="EDGES")
-    bmesh.ops.recalc_face_normals(bm_ptr, faces=bm_ptr.faces)
-    ptr_mesh = bpy.data.meshes.new("Knob_Pointer_Temp")
-    bm_ptr.to_mesh(ptr_mesh)
-    bm_ptr.free()
-    for poly in ptr_mesh.polygons:
-        poly.material_index = 1
-        poly.use_smooth = True
-
-    # Join pointer cleanly into cap mesh so Knob_Arrange_Brass is 1 single named pivot node
-    bm_merge = bmesh.new()
-    bm_merge.from_mesh(cap.data)
-    bm_merge.from_mesh(ptr_mesh)
-    bm_merge.to_mesh(cap.data)
-    bm_merge.free()
-    bpy.data.meshes.remove(ptr_mesh)
+    # The GLB carries its pointer. The app rotates a separate index overlay so
+    # the studio lights stay fixed when turning a dial.
+    index_mesh = bmesh.new()
+    bmesh.ops.create_cube(index_mesh, size=1.0)
+    bmesh.ops.scale(index_mesh, vec=(0.00085, 0.0042, 0.00013), verts=index_mesh.verts)
+    index = finalize_mesh(index_mesh, "Knob_Arrange_Index", (0, 0.0067, 0.0065), mats["Mat_Ivory_Index"], smooth=False)
+    index.parent = cap
 
     return skirt, cap
 
@@ -311,62 +290,35 @@ def build_fader_assembly(mats, parent):
     bezel.parent = parent
     bezel.matrix_parent_inverse = parent.matrix_world.inverted()
 
-    # Concave sculpted brushed-brass studio console fader cap
-    bm_cap = bmesh.new()
-    width = 0.022
-    length = 0.034
-    steps_y = 24
-    half_w = width * 0.5
-    half_l = length * 0.5
-    top_left = []
-    top_right = []
-    bot_left = []
-    bot_right = []
-    for i in range(steps_y + 1):
-        t = (i / steps_y) * 2.0 - 1.0  # -1..1
-        y = t * half_l
-        # Concave finger saddle profile with crisp stepped ends
-        saddle = 0.0126 - 0.0036 * math.cos(t * math.pi * 0.5) ** 1.6
-        # Subtle machined grip grooves near ends
-        groove = -0.00025 * math.sin(abs(t) * 26.0) if 0.25 < abs(t) < 0.85 else 0.0
-        z_top = saddle + groove
-        w_taper = half_w * (0.94 + 0.06 * (1.0 - abs(t) * 0.6))
-        top_left.append(bm_cap.verts.new((-w_taper, y, z_top)))
-        top_right.append(bm_cap.verts.new((w_taper, y, z_top)))
-        bot_left.append(bm_cap.verts.new((-half_w, y * 1.04, 0.0)))
-        bot_right.append(bm_cap.verts.new((half_w, y * 1.04, 0.0)))
-    for i in range(steps_y):
-        bm_cap.faces.new((top_left[i], top_right[i], top_right[i + 1], top_left[i + 1]))
-        bm_cap.faces.new((bot_left[i], bot_left[i + 1], top_left[i + 1], top_left[i]))
-        bm_cap.faces.new((top_right[i], top_right[i + 1], bot_right[i + 1], bot_right[i]))
-        bm_cap.faces.new((bot_left[i + 1], bot_left[i], bot_right[i], bot_right[i + 1]))
-    bm_cap.faces.new((bot_left[0], top_left[0], top_right[0], bot_right[0]))
-    bm_cap.faces.new((bot_right[-1], top_right[-1], top_left[-1], bot_left[-1]))
-    bmesh.ops.bevel(bm_cap, geom=[e for e in bm_cap.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > 0.65], offset=0.0006, segments=2, affect="EDGES")
-    assign_planar_uv(bm_cap, width, length)
-
-    fader_cap = finalize_mesh(bm_cap, "Fader_Cap_Brass", (0.0, 0.0, 0.003), mats["Mat_Fader_Brass"], smooth=True)
-    fader_cap.data.materials.append(mats["Mat_Ivory_Index"])
+    # Symmetric finger saddle extruded across the channel. The center index
+    # occupies a face in the profile and stays flush with the brass.
+    bm = bmesh.new()
+    width, length = 0.026, 0.020
+    half = [
+        (0.00042, 0.00480), (0.00055, 0.00498), (0.00145, 0.00502),
+        (0.00300, 0.00523), (0.00475, 0.00585), (0.00625, 0.00670),
+        (0.00765, 0.00770), (0.00845, 0.00800), (0.00910, 0.00794),
+        (0.00966, 0.00744), (0.01000, 0.00658),
+    ]
+    profile = [(-y, z) for y, z in reversed(half)] + half
+    profile += [(0.01000, 0.00065), (0.00950, 0.0), (-0.00950, 0.0), (-0.01000, 0.00065)]
+    left = [bm.verts.new((-width / 2, y, z)) for y, z in profile]
+    right = [bm.verts.new((width / 2, y, z)) for y, z in profile]
+    bm.faces.new(left)
+    bm.faces.new(tuple(reversed(right)))
+    for i, (y, z) in enumerate(profile):
+        j = (i + 1) % len(profile)
+        face = bm.faces.new((left[i], left[j], right[j], right[i]))
+        face.smooth = True
+        if abs(y) <= 0.00042 and abs(profile[j][0]) <= 0.00042:
+            face.material_index = 1
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    side_edges = [edge for edge in bm.edges if abs(edge.verts[0].co.x - edge.verts[1].co.x) < 1e-6]
+    bmesh.ops.bevel(bm, geom=side_edges, offset=0.00035, segments=3, affect="EDGES")
+    assign_planar_uv(bm, width, length)
+    fader_cap = finalize_mesh(bm, "Fader_Cap_Brass", (0, 0, 0.004), mats["Mat_Fader_Brass"], smooth=False)
+    fader_cap.data.materials.append(mats["Mat_Fader_Inlay"])
     fader_cap.parent = bezel
-
-    # Center ivory calibration line recessed across the saddle midpoint
-    bm_line = bmesh.new()
-    bmesh.ops.create_cube(bm_line, size=1.0)
-    bmesh.ops.scale(bm_line, vec=(width * 0.88, 0.0018, 0.0010), verts=bm_line.verts)
-    bmesh.ops.translate(bm_line, vec=(0.0, 0.0, 0.0093), verts=bm_line.verts)
-    bmesh.ops.recalc_face_normals(bm_line, faces=bm_line.faces)
-    line_mesh = bpy.data.meshes.new("Fader_Line_Temp")
-    bm_line.to_mesh(line_mesh)
-    bm_line.free()
-    for poly in line_mesh.polygons:
-        poly.material_index = 1
-        poly.use_smooth = True
-    bm_merge = bmesh.new()
-    bm_merge.from_mesh(fader_cap.data)
-    bm_merge.from_mesh(line_mesh)
-    bm_merge.to_mesh(fader_cap.data)
-    bm_merge.free()
-    bpy.data.meshes.remove(line_mesh)
 
     return bezel, fader_cap
 
@@ -554,6 +506,34 @@ def setup_studio_lighting():
     add_area("Rim_Brass", (0.04, 0.24, 0.18), (64, 4, 180), 5.2, 0.18, "#f5bd66")
 
 
+def setup_hardware_lighting():
+    # Product photography at the scale of the two actual controls. Area lights
+    # aimed at the face produce the long reflections on the curved saddle.
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("HardwareStudio")
+    scene.world.use_nodes = True
+    background = scene.world.node_tree.nodes.get("Background")
+    background.inputs["Color"].default_value = hex_to_linear("#bdb8ac")
+    background.inputs["Strength"].default_value = 0.18
+    lights = []
+    for name, location, power, width, height, tint in [
+        ("Hardware_Key", (-0.024, 0.14, 0.18), 0.82, 0.260, 0.048, "#fff2de"),
+        ("Hardware_Fill", (0.02, -0.14, 0.12), 0.51, 0.230, 0.030, "#ffe8c0"),
+        ("Hardware_Strip", (-0.16, 0.01, 0.06), 0.22, 0.040, 0.070, "#ece9d4"),
+    ]:
+        light = bpy.data.lights.new(name, type="AREA")
+        light.shape = "RECTANGLE"
+        light.size, light.size_y = width, height
+        light.color = hex_to_linear(tint)[:3]
+        light.energy = power
+        obj = bpy.data.objects.new(name, light)
+        obj.location = location
+        obj.rotation_euler = (Vector((0, 0.015, 0.022)) - obj.location).to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(obj)
+        lights.append(obj)
+    return lights
+
+
 def configure_cycles_render(width: int, height: int, samples: int = 48):
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -620,7 +600,7 @@ def main():
     bezel, fader_cap = build_fader_assembly(mats, plinth)
     moss, sprout = build_botanical_sprout(mats, plinth)
     vine = build_vine_tendril(mats)
-    setup_studio_lighting()
+    hardware_lights = setup_hardware_lighting()
 
     bpy.context.view_layer.update()
 
@@ -628,9 +608,9 @@ def main():
     knob_world = skirt.matrix_world.translation
     render_isolated(
         [skirt, knob],
-        (knob_world.x, knob_world.y - 0.002, knob_world.z + 0.12),
-        (knob_world.x, knob_world.y, knob_world.z + 0.008),
-        ortho_scale=0.030,
+        (knob_world.x, knob_world.y - 0.013, knob_world.z + 0.15),
+        (knob_world.x, knob_world.y, knob_world.z + 0.0105),
+        ortho_scale=0.0282,
         width=256,
         height=256,
         out_path=OUT_KNOB_IMG,
@@ -640,37 +620,41 @@ def main():
     fader_world = bezel.matrix_world.translation
     render_isolated(
         [fader_cap],
-        (fader_world.x, fader_world.y - 0.006, fader_world.z + 0.14),
-        (fader_world.x, fader_world.y, fader_world.z + 0.008),
-        ortho_scale=0.044,
-        width=192,
-        height=256,
+        (fader_world.x, fader_world.y - 0.043, fader_world.z + 0.15),
+        (fader_world.x, fader_world.y, fader_world.z + 0.0088),
+        ortho_scale=0.028,
+        width=256,
+        height=208,
         out_path=OUT_FADER_IMG,
         samples=40,
     )
 
-    sprout_world = moss.matrix_world.translation
-    render_isolated(
-        [moss, sprout],
-        (sprout_world.x - 0.014, sprout_world.y - 0.165, sprout_world.z + 0.056),
-        (sprout_world.x, sprout_world.y, sprout_world.z + 0.028),
-        ortho_scale=None,
-        width=512,
-        height=512,
-        out_path=OUT_SPROUT_IMG,
-        samples=48,
-    )
+    for light in hardware_lights:
+        bpy.data.objects.remove(light, do_unlink=True)
+    if "--hardware-only" not in sys.argv:
+        setup_studio_lighting()
+        sprout_world = moss.matrix_world.translation
+        render_isolated(
+            [moss, sprout],
+            (sprout_world.x - 0.014, sprout_world.y - 0.165, sprout_world.z + 0.056),
+            (sprout_world.x, sprout_world.y, sprout_world.z + 0.028),
+            ortho_scale=None,
+            width=512,
+            height=512,
+            out_path=OUT_SPROUT_IMG,
+            samples=48,
+        )
 
-    render_isolated(
-        [vine],
-        (0.0, -0.18, 0.005),
-        (0.0, 0.0, 0.006),
-        ortho_scale=0.165,
-        width=512,
-        height=160,
-        out_path=OUT_VINE_IMG,
-        samples=40,
-    )
+        render_isolated(
+            [vine],
+            (0.0, -0.18, 0.005),
+            (0.0, 0.0, 0.006),
+            ortho_scale=0.165,
+            width=512,
+            height=160,
+            out_path=OUT_VINE_IMG,
+            samples=40,
+        )
 
     # Remove render-only vine before exporting the compact hardware GLB
     bpy.data.objects.remove(vine, do_unlink=True)

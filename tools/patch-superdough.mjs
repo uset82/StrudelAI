@@ -88,7 +88,19 @@ if (next.includes(legacyMeters)) {
 }
 // Set Home mixer levels before its first note creates an orbit.
 const homeRouting = 'export function ensureWorkstationOrbitOutput(id) { return id >= 11 && id <= 15 ? gt?.getOrbit(id)?.output ?? null : null; }';
-for (const addition of [meters, djRouting, homeRouting]) {
+// The SONG mixer owns a separate set of orbits so its controls cannot alter PAT or DJ playback.
+const arrangementRouting = [
+    'const arrangementOrbitDestinations = new WeakMap();',
+    'export function routeArrangementOrbit(id, target) {',
+    '  if (!gt || !Number.isInteger(id) || id < 128 || target.context !== gt.audioContext) return;',
+    '  const source = gt.getOrbit(id).output;',
+    '  if (arrangementOrbitDestinations.get(source) === target) return;',
+    '  source.disconnect();',
+    '  source.connect(target);',
+    '  arrangementOrbitDestinations.set(source, target);',
+    '}',
+].join('\n');
+for (const addition of [meters, djRouting, homeRouting, arrangementRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 if (source !== next) writeFileSync(entry, next);
