@@ -9,6 +9,7 @@ import {
     deriveFallbackArrangeExecution,
     rhythmReportSchema,
     shouldSyncChatToArrangement,
+    wantsDirectArrangementApply,
     type ArrangementAgentPatch,
     type RhythmReport,
 } from '@/lib/studio/arrangeChatPlan';
@@ -40,22 +41,25 @@ import type { StudioPairedTrackProposal, StudioPairingAck } from '@/lib/studio/b
 import { dispatchStudioTransport, setStudioTransportState, type StudioTransportAction, type StudioTransportOrigin } from '@/lib/studio/browser-transport';
 
 type Take = { bpm: number; tracks: TrackMap; thought?: string };
+export interface PendingArrangementProposal {
+    prompt: string;
+    previousState: SonicSessionState | null;
+    nextState: SonicSessionState;
+    nextArrangement: ArrangementState;
+    patch: ArrangementAgentPatch;
+    rhythmReport: RhythmReport;
+    updatedClipIds: string[];
+    updatedLaneIds: string[];
+}
 export interface StudioArrangementBridge {
     readContext: () => {
         arrangement: ArrangementState;
         activeView: string;
         transportMode: 'PAT' | 'SONG';
     };
-    commitAgentUpdate: (payload: {
-        prompt: string;
-        previousState: SonicSessionState | null;
-        nextState: SonicSessionState;
-        nextArrangement: ArrangementState;
-        patch: ArrangementAgentPatch;
-        rhythmReport: RhythmReport;
-        updatedClipIds: string[];
-        updatedLaneIds: string[];
-    }) => void;
+    shouldAutoApply?: () => boolean;
+    stageAgentProposal?: (proposal: PendingArrangementProposal) => void;
+    commitAgentUpdate: (payload: PendingArrangementProposal) => void;
     commitRecommendedTempo?: (bpm: number) => void;
 }
 export type HomeMusicResult = {
@@ -1217,6 +1221,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 setLastArrangementPatch(resolvedPatch);
                 setLastRhythmReport(resolvedRhythm);
 
+                let handledAsArrangePatch = false;
                 if (bridge && liveArrangeCtx && shouldSyncChatToArrangement({
                     prompt: trimmed,
                     activeView: liveArrangeCtx.activeView,
@@ -1225,7 +1230,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                     const applied = applyAgentArrangementPatch(baseArrangement, nextState, resolvedPatch, resolvedRhythm);
                     setLastUpdatedClipIds(applied.updatedClipIds);
                     if (applied.changed) {
-                        bridge.commitAgentUpdate({
+                        handledAsArrangePatch = true;
+                        const proposal: PendingArrangementProposal = {
                             prompt: trimmed,
                             previousState,
                             nextState,
@@ -1234,14 +1240,23 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                             rhythmReport: resolvedRhythm,
                             updatedClipIds: applied.updatedClipIds,
                             updatedLaneIds: applied.updatedLaneIds,
-                        });
+                        };
+                        const pushDirectly = Boolean(resolvedPatch.directApply)
+                            || wantsDirectArrangementApply(trimmed)
+                            || Boolean(bridge.shouldAutoApply?.())
+                            || !bridge.stageAgentProposal;
+                        if (pushDirectly || !bridge.stageAgentProposal) {
+                            bridge.commitAgentUpdate(proposal);
+                        } else {
+                            bridge.stageAgentProposal(proposal);
+                        }
                     }
                 } else {
                     setLastUpdatedClipIds([]);
                 }
 
                 const usedBuiltIn = typeof data.thought === 'string' && data.thought.includes(BUILT_IN_GENERATOR_NOTICE);
-                if (data.variationAvailable === true && !usedBuiltIn) {
+                if (data.variationAvailable === true && !usedBuiltIn && !handledAsArrangePatch) {
                     void requestVariation(trimmed, { bpm: data.bpm, tracks: data.tracks, thought: data.thought }, nextState);
                 }
 

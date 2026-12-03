@@ -6,6 +6,7 @@ import * as superdough from 'superdough';
 import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
 import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { prepareStudioSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
@@ -823,10 +824,18 @@ function stripExprPrefix(pattern: string): string {
     return trimmed.startsWith(EXPR_PREFIX) ? trimmed.slice(EXPR_PREFIX.length) : trimmed;
 }
 
-function applyLaneMix(pattern: string, lane: Lane, group: LaneGroup, clip: Clip): string {
+function applyLaneMix(
+    pattern: string,
+    lane: Lane,
+    group: LaneGroup,
+    clip: Clip,
+    totalBars: number,
+    globalFxSend?: { method: string; expr: string } | null,
+): string {
     let mixed = pattern;
-    const vol = lane.volume * group.volume * (clip.gain ?? 1) * (clip.phaseInverted ? -1 : 1);
-    if (vol !== 1) {
+    const trimGain = dbToGain(lane.trimDb ?? 0);
+    const vol = lane.volume * trimGain * group.volume * (clip.gain ?? 1) * (clip.phaseInverted ? -1 : 1);
+    if (Math.abs(vol - 1) > 0.0005) {
         mixed = `(${mixed}).postgain(${vol.toFixed(3)})`;
     }
     if (lane.pan !== 0) {
@@ -842,20 +851,32 @@ function applyLaneMix(pattern: string, lane: Lane, group: LaneGroup, clip: Clip)
         const f = lane.fx.filter;
         mixed = `(${mixed}).${f.type}(${f.cutoff})`;
     }
+    const ownAuto = compileAutomationPattern(lane.automation, totalBars);
+    if (ownAuto) {
+        mixed = `(${mixed}).${ownAuto.method}(${ownAuto.expr})`;
+    } else if (globalFxSend && lane.type !== 'fx') {
+        mixed = `(${mixed}).${globalFxSend.method}(${globalFxSend.expr})`;
+    }
     return mixed;
 }
 
-function buildTimedClipCode(clip: Clip, lane: Lane, group: LaneGroup, totalBars: number): string | null {
+function buildTimedClipCode(
+    clip: Clip,
+    lane: Lane,
+    group: LaneGroup,
+    totalBars: number,
+    globalFxSend?: { method: string; expr: string } | null,
+): string | null {
     if (clip.muted || lane.muted || group.muted || !lane.volume || !group.volume || clip.gain === 0) {
         return null;
     }
 
     const raw = stripExprPrefix(clip.pattern);
-    if (!raw) return null;
+    if (!raw || /^silence\s*;?$/i.test(raw)) return null;
 
     const startBar = Math.max(0, Math.round(clip.startBar));
     const lengthBars = Math.max(1, Math.round(clip.lengthBars));
-    const mixed = applyLaneMix(raw, lane, group, clip);
+    const mixed = applyLaneMix(raw, lane, group, clip, totalBars, globalFxSend);
     // Angle brackets advance by one item per cycle. All lanes share the same song length.
     const mask = Array.from({ length: totalBars }, (_, bar) => bar >= startBar && bar < startBar + lengthBars ? 1 : 0);
     return `(${mixed}).mask(m("<${mask.join(' ')}>"))`;
@@ -863,8 +884,16 @@ function buildTimedClipCode(clip: Clip, lane: Lane, group: LaneGroup, totalBars:
 
 /**
  * Build a Strudel expression for a single lane with all its clips on the timeline.
+ * Routes each lane to its deterministic Superdough orbit so SONG mode drives real per-channel meters.
  */
-function buildLaneCode(lane: Lane, group: LaneGroup, allGroups: LaneGroup[], totalBars: number): string | null {
+function buildLaneCode(
+    lane: Lane,
+    laneIndex: number,
+    group: LaneGroup,
+    allGroups: LaneGroup[],
+    totalBars: number,
+    globalFxSend?: { method: string; expr: string } | null,
+): string | null {
     if (lane.muted || group.muted || lane.clips.length === 0) {
         return null;
     }
@@ -878,32 +907,61 @@ function buildLaneCode(lane: Lane, group: LaneGroup, allGroups: LaneGroup[], tot
 
     const clipPatterns = lane.clips
         .filter((clip) => !clip.muted)
-        .map((clip) => buildTimedClipCode(clip, lane, group, totalBars))
+        .map((clip) => buildTimedClipCode(clip, lane, group, totalBars, globalFxSend))
         .filter((pattern): pattern is string => pattern !== null);
 
     if (clipPatterns.length === 0) {
         return null;
     }
 
-    return clipPatterns.length === 1 ? clipPatterns[0] : `stack(${clipPatterns.join(', ')})`;
+    const combined = clipPatterns.length === 1 ? clipPatterns[0] : `stack(${clipPatterns.join(', ')})`;
+    const orbit = getArrangementLaneOrbit(lane, laneIndex);
+    return `(${combined}).orbit(${orbit})`;
 }
 
 /**
- * Build complete arrangement Strudel code with per-clip timeline placement.
+ * Build complete arrangement Strudel code with per-clip timeline placement,
+ * per-lane Superdough orbits, FX sends, and lane spline automation curves.
  * Call setTempoBpm(arrangement.bpm) before eval for correct bar timing.
  */
 export function buildArrangementCode(arrangement: ArrangementState, cycleOrigin = 0): string {
     const { groups } = arrangement;
     const allLanePatterns: string[] = [];
 
+    // If a dedicated FX / Reverb send lane has an enabled automation curve and no clips,
+    // route its automation envelope across the arrangement mix so curve edits are immediately audible.
+    const fxBusLane = groups.flatMap((g) => g.lanes).find(
+        (l) => l.type === 'fx' && !l.muted && l.volume > 0 && l.clips.length === 0 && l.automation?.enabled,
+    );
+    const globalFxSend = fxBusLane
+        ? compileAutomationPattern(
+            {
+                ...fxBusLane.automation!,
+                points: fxBusLane.automation!.points.map((pt) => ({
+                    ...pt,
+                    value: Math.max(0, Math.min(1, pt.value * fxBusLane.volume)),
+                })),
+            },
+            arrangement.totalBars,
+        )
+        : null;
+
+    let globalLaneIndex = 0;
     for (const group of groups) {
-        if (group.muted) continue;
+        if (group.muted) {
+            globalLaneIndex += group.lanes.length;
+            continue;
+        }
 
         const hasGroupSolo = groups.some((g) => g.solo);
-        if (hasGroupSolo && !group.solo) continue;
+        if (hasGroupSolo && !group.solo) {
+            globalLaneIndex += group.lanes.length;
+            continue;
+        }
 
         for (const lane of group.lanes) {
-            const laneCode = buildLaneCode(lane, group, groups, arrangement.totalBars);
+            const laneCode = buildLaneCode(lane, globalLaneIndex, group, groups, arrangement.totalBars, globalFxSend);
+            globalLaneIndex += 1;
             if (laneCode !== null) {
                 allLanePatterns.push(laneCode);
             }

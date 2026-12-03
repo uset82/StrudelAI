@@ -34,9 +34,13 @@ export function peekStudioMasterOutput() {
     return null;
 }
 
-export function getStudioStemOutput(track: InstrumentType) {
+export function getStudioOrbitOutput(orbit: number) {
     if (typeof window === 'undefined') return null;
-    return outputAdapter.getStudioOrbitOutput?.(STUDIO_ORBITS[track]) ?? null;
+    return outputAdapter.getStudioOrbitOutput?.(orbit) ?? null;
+}
+
+export function getStudioStemOutput(track: InstrumentType) {
+    return getStudioOrbitOutput(STUDIO_ORBITS[track]);
 }
 
 function createAnalyser(context: BaseAudioContext) {
@@ -74,10 +78,14 @@ export function getMeterChannels(analyser: AnalyserNode): readonly AnalyserNode[
     return stereoTaps.get(analyser) ?? [analyser];
 }
 
-export function readStudioStemLevel(track: InstrumentType) {
-    const source = getStudioStemOutput(track);
+export function readStudioOrbitLevel(orbit: number) {
+    const source = getStudioOrbitOutput(orbit);
     if (!source || source.context.state !== 'running') return null;
     return sampleMeterTaps(getMeterChannels(getOutputAnalyser(source))) ?? null;
+}
+
+export function readStudioStemLevel(track: InstrumentType) {
+    return readStudioOrbitLevel(STUDIO_ORBITS[track]);
 }
 
 /** Deferred snapshot read of the live master and any already-attached post-effects stems. */

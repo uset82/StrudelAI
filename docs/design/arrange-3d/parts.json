@@ -1,0 +1,137 @@
+{
+  "$schema": "../../../.agents/skills/blender-3d-workflow/references/parts.schema.json",
+  "asset": "arrange-hardware",
+  "units": "metres",
+  "origin": "base_centre_z0",
+  "scaleLength": 1.0,
+  "stylePreset": "strudel-hardware",
+  "budgets": {
+    "maxGlbBytes": 1000000,
+    "maxTriangles": 45000,
+    "maxTexturePx": 1024,
+    "allowDraco": false,
+    "allowKtx2": false,
+    "allowMeshopt": false
+  },
+  "parts": [
+    {
+      "name": "Arrange_Console_Plinth",
+      "category": "hard_surface",
+      "dimensionsM": [0.16, 0.14, 0.012],
+      "pivotM": [0.0, 0.0, 0.0],
+      "parent": null,
+      "gapMm": 0.0,
+      "material": {
+        "name": "Mat_Olive_Aluminum",
+        "hex": "#1d2922",
+        "metallic": 0.48,
+        "roughness": 0.42
+      }
+    },
+    {
+      "name": "Knob_Arrange_Skirt",
+      "category": "hard_surface",
+      "dimensionsM": [0.026, 0.026, 0.008],
+      "pivotM": [-0.042, 0.032, 0.012],
+      "parent": "Arrange_Console_Plinth",
+      "gapMm": 0.0,
+      "material": {
+        "name": "Mat_Knurl_Dark",
+        "hex": "#141d18",
+        "metallic": 0.35,
+        "roughness": 0.52
+      }
+    },
+    {
+      "name": "Knob_Arrange_Brass",
+      "category": "hard_surface",
+      "dimensionsM": [0.022, 0.022, 0.014],
+      "pivotM": [-0.042, 0.032, 0.014],
+      "parent": "Knob_Arrange_Skirt",
+      "gapMm": 0.0,
+      "anymachine": {
+        "parameter": "knob_norm",
+        "axis": "Z",
+        "minRad": -2.35619,
+        "maxRad": 2.35619,
+        "defaultValue": 0.5
+      },
+      "material": {
+        "name": "Mat_CNC_Brass",
+        "hex": "#e6a652",
+        "metallic": 1.0,
+        "roughness": 0.28
+      }
+    },
+    {
+      "name": "Fader_Slot_Bezel",
+      "category": "hard_surface",
+      "dimensionsM": [0.028, 0.088, 0.004],
+      "pivotM": [0.036, 0.0, 0.012],
+      "parent": "Arrange_Console_Plinth",
+      "gapMm": 0.0,
+      "material": {
+        "name": "Mat_Subsoil_Recess",
+        "hex": "#0c130f",
+        "metallic": 0.2,
+        "roughness": 0.65
+      }
+    },
+    {
+      "name": "Fader_Cap_Brass",
+      "category": "hard_surface",
+      "dimensionsM": [0.022, 0.034, 0.013],
+      "pivotM": [0.036, 0.0, 0.015],
+      "parent": "Fader_Slot_Bezel",
+      "gapMm": 0.0,
+      "anymachine": {
+        "parameter": "fader_norm",
+        "axis": "Y",
+        "minM": -0.028,
+        "maxM": 0.028,
+        "defaultValue": 0.72
+      },
+      "material": {
+        "name": "Mat_CNC_Brass",
+        "hex": "#e6a652",
+        "metallic": 1.0,
+        "roughness": 0.28
+      }
+    },
+    {
+      "name": "Botanical_Moss_Bed",
+      "category": "botanical",
+      "dimensionsM": [0.056, 0.044, 0.012],
+      "pivotM": [-0.042, -0.032, 0.012],
+      "parent": "Arrange_Console_Plinth",
+      "gapMm": 0.0,
+      "material": {
+        "name": "Mat_Peat_Moss",
+        "hex": "#26481c",
+        "metallic": 0.0,
+        "roughness": 0.84
+      }
+    },
+    {
+      "name": "Botanical_Sprout_Vignette",
+      "category": "botanical",
+      "dimensionsM": [0.048, 0.042, 0.052],
+      "pivotM": [-0.042, -0.032, 0.018],
+      "parent": "Botanical_Moss_Bed",
+      "gapMm": 0.0,
+      "seed": 4201,
+      "material": {
+        "name": "Mat_Botanical_Leaf",
+        "hex": "#7ee058",
+        "metallic": 0.0,
+        "roughness": 0.34
+      }
+    }
+  ],
+  "renders": [
+    { "output": "public/models/arrange/knob-brass.webp", "width": 256, "height": 256, "subject": "Knob_Arrange_Brass" },
+    { "output": "public/models/arrange/fader-cap-brass.webp", "width": 192, "height": 256, "subject": "Fader_Cap_Brass" },
+    { "output": "public/garden/arrange-sprout-corner.webp", "width": 512, "height": 512, "subject": "Botanical_Sprout_Vignette" },
+    { "output": "public/garden/arrange-vine-top.webp", "width": 512, "height": 160, "subject": "Botanical_Vine_Tendril" }
+  ]
+}

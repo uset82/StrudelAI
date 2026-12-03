@@ -2,6 +2,16 @@ import type { InstrumentType } from '@/types/sonic';
 import type { AgentUpdateResponse, GenreKey, TrackMap } from '@/lib/music/genreTemplates';
 import type { MusicContext, MusicIntent } from '@/lib/music/musicIntent';
 import {
+    buildChangesSummaryFromPatch,
+    buildEnergyCurveFromPatch,
+    extractInstrumentIdsFromPattern,
+    inspectSubdivisionGrid,
+    wantsDirectArrangementApply,
+    type ArrangeAutomationPatch,
+    type ArrangeChangeBullet,
+    type ArrangeMarkerPatch,
+} from '@/lib/studio/arrangeChatPlan';
+import {
     analyzeRhythm, normalizeArrangementContext, repairRhythm, rhythmReportSummary,
     type ArrangementAgentPatch, type ArrangementContext, type FrequencySnapshot, type RhythmReport,
 } from './rhythmDiagnostics';
@@ -234,10 +244,211 @@ export function applyArrangeChatResponse(input: {
         explicitTempoChange: input.intent.kind === 'tempo_change',
     });
     const report = repaired.report;
+
+    let arrangementPatch: ArrangementAgentPatch | undefined;
+    if (arrangement) {
+        const pLower = input.prompt.toLowerCase();
+        const totalBars = Math.max(16, arrangement.totalBars ?? 16);
+        const loopStart = arrangement.loopStart ?? 0;
+        const loopEnd = Math.max(loopStart + 1, arrangement.loopEnd ?? Math.min(8, totalBars));
+        const loopSpan = Math.max(1, loopEnd - loopStart);
+        const clips: ArrangementAgentPatch['clips'] = [];
+        const laneMix: ArrangementAgentPatch['laneMix'] = [];
+        const markers: ArrangeMarkerPatch[] = [];
+        const automation: ArrangeAutomationPatch[] = [];
+        const changes: ArrangeChangeBullet[] = [];
+        let nextTotalBars: number | undefined;
+
+        const wantsTransition = /\b(transition|riser|build(?:\s*up)?|sweep|into\s+the\s+drop)\b/.test(pLower);
+        const wantsSubAfter = pLower.match(/\b(?:bass(?:line)?|sub)\b.*?\b(?:after|at|from)\s+bar\s+(\d{1,2})\b/)
+            ?? pLower.match(/\b(?:after|at|from)\s+bar\s+(\d{1,2})\b.*?\b(?:bass(?:line)?|sub)\b/);
+        const wantsChorusAfter = pLower.match(/\bchorus\b.*?\b(?:after|at|from)\s+bar\s+(\d{1,2})\b/);
+        const wantsWiden = /\b(widen|wider|stereo)\b.*\b(guitar|keys|melody|chords?)\b|\b(guitar|keys|melody)\b.*\b(widen|wider|stereo)\b/.test(pLower);
+        const wantsSparseVerse = /\b(sparse(?:r)?|strip(?:ped)?|minimal|thin(?:\s+out)?)\b.*\bverse\b|\bverse\b.*\b(sparse(?:r)?|strip|minimal)\b/.test(pLower);
+        const wantsDrop = /\b(drop|more\s+impact)\b/.test(pLower);
+        const isMultiSectionArrange = wantsTransition || Boolean(wantsSubAfter) || Boolean(wantsChorusAfter) || wantsWiden || wantsSparseVerse;
+
+        const trackLabel: Record<InstrumentType, string> = {
+            drums: 'Beat',
+            bass: 'Sub',
+            melody: 'Keys',
+            voice: 'Verse',
+            fx: 'Riser',
+        };
+        const laneTitle: Record<InstrumentType, string> = {
+            drums: 'Drums',
+            bass: 'Bass',
+            melody: 'Guitar',
+            voice: 'Vocals',
+            fx: 'Reverb',
+        };
+
+        if (isMultiSectionArrange) {
+            if (repaired.tracks.drums && repaired.tracks.drums !== 'silence') {
+                const pat = wantsSparseVerse
+                    ? 'stack(s("RolandTR909_bd ~ ~ ~ RolandTR909_bd ~ ~ ~").gain(0.66).lpf(180), s("~ ~ ~ ~ RolandTR909_rim ~ ~ ~").gain(0.36).hpf(900))'
+                    : repaired.tracks.drums;
+                clips.push({
+                    mode: 'replace_lane_loop',
+                    trackId: 'drums',
+                    clipName: wantsSparseVerse ? 'Sparse Verse' : 'Beat',
+                    startBar: 0,
+                    lengthBars: wantsSparseVerse ? Math.min(8, totalBars) : totalBars,
+                    pattern: pat,
+                    instrumentIds: extractInstrumentIdsFromPattern(pat),
+                    subdivisionSteps: inspectSubdivisionGrid(pat).subdivisionSteps,
+                });
+                laneMix.push({ trackId: 'drums', laneName: 'Drums', targetDb: wantsSparseVerse ? -3.0 : -0.6 });
+                changes.push({
+                    label: wantsSparseVerse ? 'Verse' : 'Drums',
+                    detail: wantsSparseVerse ? 'Sparser groove (bars 1–8)' : `Added energy (bars 1–${totalBars})`,
+                });
+            }
+            if (wantsSubAfter) {
+                const subStart = Math.max(1, Math.min(48, Number(wantsSubAfter[1])));
+                const subLen = Math.max(4, totalBars - subStart);
+                if (subStart + subLen > totalBars) nextTotalBars = subStart + subLen;
+                const pat = repaired.tracks.bass && repaired.tracks.bass !== 'silence'
+                    ? repaired.tracks.bass
+                    : 'note("c1 ~ c1 ~ eb1 ~ g1 [~ bb0]").s("sawtooth").lpf(240).gain(0.74)';
+                clips.push({
+                    mode: 'add_section_clip',
+                    trackId: 'bass',
+                    clipName: 'Sub',
+                    startBar: subStart,
+                    lengthBars: subLen,
+                    pattern: pat,
+                    instrumentIds: extractInstrumentIdsFromPattern(pat),
+                    subdivisionSteps: inspectSubdivisionGrid(pat).subdivisionSteps,
+                });
+                laneMix.push({ trackId: 'bass', laneName: 'Bass', targetDb: -1.4, filter: { type: 'lpf', cutoffHz: 420 } });
+                markers.push({ name: 'Bass build', bar: subStart, color: '#e6a652' });
+                changes.push({ label: 'Bass', detail: `Deeper subline (bars ${subStart + 1}–${subStart + subLen})` });
+            }
+            if (wantsTransition) {
+                const dropBar = Math.min(totalBars - 2, 10);
+                const riserStart = Math.max(0, dropBar - 3);
+                const pat = repaired.tracks.fx && repaired.tracks.fx !== 'silence'
+                    ? repaired.tracks.fx
+                    : 's("pink").hpf(sine.range(320, 7400).slow(4)).room(0.7).gain(0.18)';
+                clips.push({
+                    mode: 'add_section_clip',
+                    trackId: 'fx',
+                    clipName: 'Riser',
+                    startBar: riserStart,
+                    lengthBars: Math.max(2, dropBar - riserStart + 1),
+                    pattern: pat,
+                    instrumentIds: extractInstrumentIdsFromPattern(pat),
+                    subdivisionSteps: 8,
+                });
+                automation.push({
+                    trackId: 'fx',
+                    laneName: 'Reverb',
+                    parameter: 'reverb',
+                    points: [
+                        { bar: 0, value: 0.16 },
+                        { bar: Math.max(2, riserStart - 1), value: 0.34 },
+                        { bar: dropBar, value: 0.88 },
+                        { bar: Math.min(totalBars, dropBar + 1), value: 0.28 },
+                        { bar: totalBars, value: 0.44 },
+                    ],
+                });
+                laneMix.push({ trackId: 'fx', laneName: 'Reverb', reverb: 0.56, targetDb: -4.2 });
+                changes.push({ label: 'Transition', detail: `Smooth build (bars ${riserStart + 1}–${dropBar + 1})` });
+                if (wantsDrop) {
+                    markers.push({ name: 'Drop', bar: dropBar, color: '#d97706' });
+                    changes.push({ label: 'Drop', detail: `More impact (bars ${dropBar + 1}–${totalBars})` });
+                }
+            }
+            if (wantsWiden) {
+                const pat = repaired.tracks.melody && repaired.tracks.melody !== 'silence'
+                    ? repaired.tracks.melody
+                    : 'note("<[c4,eb4,g4,bb4] [ab3,c4,eb4,g4] [f3,ab3,c4,eb4] [g3,b3,d4,f4]>").s("triangle").room(0.46).delay(0.22).gain(0.42)';
+                clips.push({
+                    mode: 'update_existing_clips',
+                    trackId: 'melody',
+                    clipName: 'Wide Keys',
+                    startBar: 4,
+                    lengthBars: Math.min(8, totalBars - 4),
+                    pattern: pat,
+                    instrumentIds: extractInstrumentIdsFromPattern(pat),
+                    subdivisionSteps: inspectSubdivisionGrid(pat).subdivisionSteps,
+                });
+                laneMix.push({ trackId: 'melody', laneName: 'Guitar', pan: 0.28, reverb: 0.46, delay: 0.22, targetDb: -2.4 });
+                changes.push({ label: 'Guitar', detail: 'Widened stereo chords & shimmer reverb' });
+            }
+            if (wantsChorusAfter) {
+                const afterBar = Math.max(4, Math.min(48, Number(wantsChorusAfter[1])));
+                const chorusLen = 8;
+                nextTotalBars = Math.max(totalBars, afterBar + chorusLen);
+                const cDrums = repaired.tracks.drums && repaired.tracks.drums !== 'silence'
+                    ? repaired.tracks.drums
+                    : 'stack(s("RolandTR909_bd*4").gain(0.92).lpf(220), s("~ RolandTR909_sd ~ [RolandTR909_sd RolandTR909_cp]").gain(0.72), s("RolandTR909_hh*16").gain(0.24).hpf(6400))';
+                const cBass = repaired.tracks.bass && repaired.tracks.bass !== 'silence'
+                    ? repaired.tracks.bass
+                    : 'note("c2 c2 eb2 g1 ab1 ab1 g1 bb1").s("sawtooth").lpf(360).gain(0.72)';
+                const cMel = repaired.tracks.melody && repaired.tracks.melody !== 'silence'
+                    ? repaired.tracks.melody
+                    : 'note("c5 ~ eb5 g5 f5 eb5 d5 c5").s("triangle").room(0.42).delay(0.25).gain(0.48)';
+                clips.push(
+                    { mode: 'add_section_clip', trackId: 'drums', clipName: 'Chorus Beat', startBar: afterBar, lengthBars: chorusLen, pattern: cDrums, instrumentIds: extractInstrumentIdsFromPattern(cDrums), subdivisionSteps: 16 },
+                    { mode: 'add_section_clip', trackId: 'bass', clipName: 'Chorus Sub', startBar: afterBar, lengthBars: chorusLen, pattern: cBass, instrumentIds: extractInstrumentIdsFromPattern(cBass), subdivisionSteps: 8 },
+                    { mode: 'add_section_clip', trackId: 'melody', clipName: 'Chorus Lead', startBar: afterBar, lengthBars: chorusLen, pattern: cMel, instrumentIds: extractInstrumentIdsFromPattern(cMel), subdivisionSteps: 8 },
+                );
+                markers.push({ name: 'Chorus', bar: afterBar, color: '#7ee058' });
+                changes.push({ label: 'Chorus', detail: `Added 8-bar chorus (bars ${afterBar + 1}–${afterBar + chorusLen})` });
+            }
+        } else {
+            const targetIds: InstrumentType[] = input.intent.kind === 'modify_current_track' && input.intent.targetTracks.length > 0
+                ? input.intent.targetTracks
+                : (['drums', 'bass', 'melody', 'voice', 'fx'] as InstrumentType[]);
+            for (const trackId of targetIds) {
+                const pat = repaired.tracks[trackId];
+                if (!pat || pat === 'silence') continue;
+                clips.push({
+                    mode: input.intent.kind === 'modify_current_track' ? 'update_existing_clips' : 'replace_lane_loop',
+                    trackId,
+                    clipName: trackLabel[trackId],
+                    startBar: loopStart,
+                    lengthBars: loopSpan,
+                    pattern: pat,
+                    instrumentIds: extractInstrumentIdsFromPattern(pat),
+                    subdivisionSteps: inspectSubdivisionGrid(pat).subdivisionSteps,
+                });
+                laneMix.push({
+                    trackId,
+                    laneName: laneTitle[trackId],
+                    targetDb: trackId === 'drums' ? -0.8 : trackId === 'bass' ? -1.6 : trackId === 'fx' ? -4.5 : -2.6,
+                });
+            }
+        }
+
+        if (clips.length > 0) {
+            const basePatch: ArrangementAgentPatch = {
+                version: isMultiSectionArrange ? 2 : 1,
+                scope: input.intent.kind === 'modify_current_track' || isMultiSectionArrange ? 'targeted_lanes' : 'full_arrangement',
+                clips,
+                laneMix,
+                ...(markers.length ? { markers } : {}),
+                ...(automation.length ? { automation } : {}),
+                ...(nextTotalBars ? { totalBars: nextTotalBars } : {}),
+                ...(changes.length ? { changes } : {}),
+                ...(wantsDirectArrangementApply(input.prompt) ? { directApply: true } : {}),
+                summary: `Updated Arrange: ${clips.map(c => c.clipName).join(', ')}`,
+            };
+            arrangementPatch = {
+                ...basePatch,
+                changes: buildChangesSummaryFromPatch(basePatch),
+                energyCurve: buildEnergyCurveFromPatch(basePatch, { totalBars: nextTotalBars ?? totalBars }),
+            };
+        }
+    }
+
     return {
         ...input.response,
         tracks: repaired.tracks,
         ...(report.autoApplyTempo && report.recommendedBpm !== null ? { bpm: report.recommendedBpm } : {}),
+        ...(arrangementPatch ? { arrangementPatch } : {}),
         rhythmReport: report,
         thought: report.status === 'locked' ? input.response.thought : `${input.response.thought} ${rhythmReportSummary(report)}`.trim(),
     };

@@ -1,0 +1,114 @@
+.wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    user-select: none;
+    touch-action: none;
+    position: relative;
+}
+
+.dial {
+    position: relative;
+    display: grid;
+    place-items: center;
+    cursor: ns-resize;
+    border-radius: 50%;
+    outline: none;
+}
+
+.dial:focus-visible .well {
+    box-shadow:
+        0 0 0 2px #e6a652,
+        0 3px 10px rgba(0, 0, 0, 0.72),
+        inset 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.track {
+    fill: none;
+    stroke: rgba(18, 28, 20, 0.92);
+    stroke-width: 2.8;
+    stroke-linecap: round;
+}
+
+.centerDot {
+    fill: rgba(230, 166, 82, 0.7);
+}
+
+.arc {
+    fill: none;
+    stroke: #7ee058;
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 3px rgba(126, 224, 88, 0.58));
+    transition: stroke 120ms ease;
+}
+
+.wrap[data-accent='brass'] .arc {
+    stroke: #e6a652;
+    filter: drop-shadow(0 0 3px rgba(230, 166, 82, 0.52));
+}
+
+.well {
+    position: relative;
+    width: 74%;
+    height: 74%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #2a2417, #0d130f 75%);
+    box-shadow:
+        0 3px 8px rgba(0, 0, 0, 0.75),
+        inset 0 1px 2px rgba(255, 220, 148, 0.12);
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.cap {
+    width: 112%;
+    height: 112%;
+    object-fit: contain;
+    display: block;
+    will-change: transform;
+    pointer-events: none;
+}
+
+.tooltip {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 2px 6px;
+    border-radius: 4px;
+    border: 1px solid rgba(230, 166, 82, 0.45);
+    background: rgba(12, 20, 15, 0.96);
+    color: #eef2eb;
+    font: 600 9.5px/1.2 var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 120ms ease;
+    z-index: 30;
+}
+
+.wrap[data-dragging='true'] .tooltip,
+.dial:focus-visible .tooltip {
+    opacity: 1;
+}
+
+.label {
+    font: 700 8.5px/1 var(--font-ui, 'Inter', sans-serif);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #b4c2ae;
+}

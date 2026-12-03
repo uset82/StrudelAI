@@ -4,6 +4,23 @@ export type InstrumentType = 'drums' | 'bass' | 'melody' | 'fx' | 'voice';
 // LAYER/ARRANGEMENT SYSTEM (Ableton-style)
 // ═══════════════════════════════════════════════════════════════════════════
 
+export type AutomationParameter = 'volume' | 'pan' | 'reverb' | 'delay' | 'filterCutoff';
+
+/** Single breakpoint on a lane parameter automation curve */
+export interface AutomationPoint {
+    id: string;
+    bar: number;               // 0 .. totalBars (fractional beats allowed)
+    value: number;             // normalized 0 .. 1
+    curve?: 'linear' | 'smooth';
+}
+
+/** Lane-level continuous automation lane */
+export interface LaneAutomation {
+    parameter: AutomationParameter;
+    enabled: boolean;
+    points: AutomationPoint[];
+}
+
 /** A single clip - a timed pattern that plays at a specific position */
 export interface Clip {
     id: string;
@@ -15,6 +32,9 @@ export interface Clip {
     muted: boolean;
     gain?: number;             // Clip-level gain, 0-1.5
     phaseInverted?: boolean;   // Visual/audio inversion flag for DAW actions
+    audioAssetId?: string;     // Optional imported/recorded AudioBuffer registry ID
+    waveformPeaks?: number[];  // Optional cached normalized waveform peaks (0..1)
+    trimStartBars?: number;    // Optional non-destructive start offset inside source audio
 }
 
 /** A lane/track in the arrangement - holds multiple clips that don't overlap */
@@ -25,6 +45,7 @@ export interface Lane {
     synthType: string;         // e.g., 'square', 'sawtooth', 'triangle', 'sine'
     clips: Clip[];
     volume: number;            // 0-1
+    trimDb?: number;           // Pre-fader input trim gain in dB (-24 .. +12, default 0)
     pan: number;               // -1 (left) to 1 (right)
     muted: boolean;
     solo: boolean;
@@ -34,6 +55,7 @@ export interface Lane {
         delay?: number;
         filter?: { type: 'lpf' | 'hpf' | 'bpf'; cutoff: number; q?: number };
     };
+    automation?: LaneAutomation;
 }
 
 /** A group of lanes that play together (like Ableton's groups) */

@@ -266,3 +266,53 @@ A box is `[x]` only after it is implemented **and** verified. Phases run in orde
 - [ ] G10.01 [CL] Budgets met (≤ 90 calls; ≤ 250k / 120k triangles) and FPS measured headed.
 - [ ] G10.02 [CL] Full regression: `tsc`, `lint`, `build`, `test:studio`, Garden unit and browser suites, cold-load view test, all workspaces re-shot, console errors investigated.
 - [ ] G10.03 [CL] Docs synced and the final checklist reviewed.
+
+
+---
+
+# Living Arrangement Studio Master Task Plan (`A1–A8`)
+
+Tracks sequential execution of the `#studio=arrange` Living Arrangement Studio upgrade matching the botanical industrial hardware reference. A checkbox is marked `[x]` only after implementation and automated verification pass.
+
+## Phase A1 — Foundation, Numbers & Blender 4.5 Assets
+- [x] **A1.01** Complete codebase audit, 13-repo open-source & license review, and publish sequential `A1–A8` checklist in `taskplan.md`.
+- [x] **A1.02** Verify Blender 4.5 environment (`tools/blender/blender_doctor.py`) and author physical metric specification (`docs/design/arrange-3d/parts.json`).
+- [x] **A1.03** Build headless Blender 4.5 asset pipeline (`tools/blender/build_arrange_assets.py`) generating `public/models/arrange/arrange-hardware.glb` (`< 1 MB`, zero Draco/KTX2/Meshopt) plus studio-lit alpha WebP renders (`knob-brass.webp`, `fader-cap-brass.webp`, `arrange-sprout-corner.webp`, `arrange-vine-top.webp`).
+- [x] **A1.04** Run 4-view visual render inspection (`blender_inspect_and_render.py` / `contact_sheet.mjs`) and verify `test_arrange_glb_contract.ts` passes.
+
+## Phase A2 — Arrangement Data Model, Spline Automation & Command Engine
+- [x] **A2.05** Extend `src/types/sonic.ts` backwards-compatibly with `AutomationParameter`, `AutomationPoint`, `LaneAutomation`, `Lane.trimDb`, and clip waveform/audio metadata (`audioAssetId`, `waveformPeaks`, `trimStartBars`).
+- [x] **A2.06** Extend `src/lib/arrangement/commands.ts` with Zod-validated `split_clip`, `set_clip_gain`, `set_lane_fx`, `set_lane_automation`, and `set_total_bars` commands.
+- [x] **A2.07** Update `src/lib/arrangement/sessionSync.ts` default palette tokens (zero blue/cyan/purple) and starter arrangement markers (`Intro`, `Verse`, `Bass build`, `Drop`) + default Reverb spline automation curve while keeping all existing test IDs intact.
+- [x] **A2.08** Verify `test_studio_arrangement.ts` passes with zero regressions.
+
+## Phase A3 — Real Per-Lane Web Audio Orbits, Live Bus & Automation DSP
+- [x] **A3.09** Implement `src/lib/audio/arrangementAudioBus.ts` (deterministic per-lane orbits `11..N`, zipper-free live Gain/Pan/Filter/Master control, real post-FX stereo `AnalyserNode` taps, 16-band logarithmic FFT spectrum, and real-time automation curve modulation; `0` cold `AudioContext`s).
+- [x] **A3.10** Add `readStudioOrbitLevel(orbit)` to `src/lib/audio/studioMeter.ts` and route `buildArrangementCode()` in `src/lib/strudel/engine.ts` to per-lane `.orbit()` + `trimDb` + pan/FX + automation compilation.
+- [x] **A3.11** Add unit tests verifying per-lane orbit compilation, dB/gain math, automation sampling, and zero cold `AudioContext` creation.
+
+## Phase A4 — Multi-Modal Timeline, Tools, Waveforms, MIDI & Automation Lanes
+- [x] **A4.12** Implement `src/components/arrange/ArrangementWaveformCanvas.tsx` (HiDPI canvas waveform renderer supporting decoded `AudioBuffer` peak pyramids + deterministic Strudel vocal/audio envelope synthesis).
+- [x] **A4.13** Implement `src/components/arrange/ArrangementAutomationLane.tsx` (interactive cubic spline editor with draggable control points, click-to-add, double-click-to-delete, and parameter selector).
+- [x] **A4.14** Implement `src/components/arrange/ArrangementClipInspectorPopover.tsx` (inline non-destructive clip pattern, synth/sample, gain, and `.wav/.mp3` import inspector).
+- [x] **A4.15** Upgrade `ArrangementClipPreview.tsx` (waveform for Vocals/Audio, multi-row velocity drum ticks for Drums, emerald MIDI note bars for Bass/Guitar/Synth) and `ArrangementView.tsx` (Select/Draw/Split tools, loop preset menu, zoom slider, track header LED meters, preview patch overlay, botanical vine accent).
+- [x] **A4.16** Restyle `src/components/playlist.css` to the locked obsidian-moss / forest-olive / warm brass / chlorophyll visual system (`0` cold blue/cyan/purple).
+
+## Phase A5 — Tactile Brass Hardware Console Mixer & Shell Integration
+- [x] **A5.17** Build `src/components/arrange/RotaryBrassKnob.tsx` (`webaudio-controls` drag/Shift/double-click/wheel/ARIA ergonomics + Blender spun-brass cap + SVG chlorophyll arc).
+- [x] **A5.18** Build `src/components/arrange/ArrangementConsoleMixer.tsx` & `ArrangementConsoleMixer.module.css` (channel strips with `GAIN`/`PAN` brass knobs, `M`/`S` optical keys, calibrated dB scale, Blender brass fader cap, real 14-segment vertical LED meter, tabular dB readout; plus `MASTER` strip with `OUTPUT L/R` LEDs and `SPECTRUM (16-BAND)`).
+- [x] **A5.19** Wire real `SONG`-mode per-channel LED meters in `ProjectBrowser`, Arrange `Record` control, and bottom-left Blender sunlit sprout vignette in `studioBotanicalShell.css`.
+
+## Phase A6 — Full-Privilege AI Arrangement Co-Producer & Chat Card
+- [x] **A6.20** Upgrade `src/lib/studio/arrangeChatPlan.ts` (`ArrangementAgentPatch` v2 supporting multi-section clip ops, new lanes, markers, mixer dB/pan/reverb/delay/filter, automation curves, structured `changes[]` diffs, 16-bar `energyCurve`, and `ARRANGE_QUICK_SUGGESTIONS`).
+- [x] **A6.21** Upgrade `/api/agent` & `src/lib/music-agent/` to generate validated multi-section arrangement patches (sections, transitions, risers, basslines, automation, mixer edits) via OpenRouter + deterministic fallback and `StrudelCodeAudioValidationAgent`.
+- [x] **A6.22** Redesign `ArrangeChatCard.tsx` & `ArrangeChatCard.module.css` to match the `Arrangement Update` card (energy curve SVG, emerald checkmark diffs, `Preview changes`, brass `Apply to arrangement`, `Discard`, and `Undo`).
+- [x] **A6.23** Wire non-destructive `Preview changes` live playback + `Apply to arrangement` + `Discard` + `Undo` + direct-push option + Arrange pills/quick suggestions in `SonicInterface.tsx`, `useSonicSocket.ts`, and MCP/CLI command parity.
+
+## Phase A7 — Project Export & Real WAV Audio Bounce
+- [x] **A7.24** Implement `src/lib/arrangement/arrangementExport.ts` (Zod-validated `.strudel-project.json` export/import, `.strudel.js` score export, and real stereo `.wav` PCM bounce) and wire into Arrangement toolbar + Project menu.
+
+## Phase A8 — Final Verification, Browser/Audio QA & Walkthrough
+- [x] **A8.25** Write `test_living_arrangement_studio.ts` covering commands, orbit compilation, automation DSP, AI v2 patches, export/WAV encoding, and zero cold-blue CSS assertions.
+- [x] **A8.26** Write and run Playwright E2E + audio + 5-viewport visual QA suite (`tools/test-living-arrangement-browser.mjs`) at `1672×941`, `1920×1080`, `1440×900`, `1280×720`, and `390×844` verifying real audible PCM output, live meters, clip/automation/mixer/AI chat workflows, and zero console errors.
+- [x] **A8.27** Run full regression (`npx tsc --noEmit`, `npm run test:studio`, `npm run test:music-quality`, `npx tsx test_agent_validator.ts`, `npm run lint`), mark all verified boxes `[x]`, and deliver final visual walkthrough.

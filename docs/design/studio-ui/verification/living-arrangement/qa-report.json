@@ -1,0 +1,130 @@
+{
+  "url": "http://127.0.0.1:3163/#studio=arrange",
+  "testedAt": "2026-12-03T19:42:05.107Z",
+  "coldLoad": {
+    "audioContexts": 0,
+    "workers": 0,
+    "overflowX": 0,
+    "scrollWidth": 1672,
+    "innerWidth": 1672
+  },
+  "assets": {
+    "brokenImgs": [],
+    "totalImgs": 18,
+    "fetched": [
+      {
+        "url": "/models/arrange/knob-brass.webp",
+        "status": 200,
+        "bytes": 9484
+      },
+      {
+        "url": "/models/arrange/fader-cap-brass.webp",
+        "status": 200,
+        "bytes": 6938
+      },
+      {
+        "url": "/garden/arrange-sprout-corner.webp",
+        "status": 200,
+        "bytes": 36632
+      },
+      {
+        "url": "/garden/arrange-vine-top.webp",
+        "status": 200,
+        "bytes": 8022
+      }
+    ]
+  },
+  "mixer": {
+    "strips": [
+      {
+        "id": "lane-vocals",
+        "readout": "-2.5 dB",
+        "knobs": 2
+      },
+      {
+        "id": "lane-drums",
+        "readout": "-0.9 dB",
+        "knobs": 2
+      },
+      {
+        "id": "lane-bass",
+        "readout": "-1.4 dB",
+        "knobs": 2
+      },
+      {
+        "id": "lane-melody",
+        "readout": "-3.7 dB",
+        "knobs": 2
+      },
+      {
+        "id": "lane-fx",
+        "readout": "-4.2 dB",
+        "knobs": 2
+      }
+    ],
+    "masterReadout": "0.0 dB",
+    "spectrumBars": 16,
+    "stereoBars": 20
+  },
+  "playback": {
+    "peakPcm": 0.2901,
+    "rmsPcm": 0.1126,
+    "maxLitChannelLeds": 19,
+    "maxActiveSpectrumBars": 16,
+    "position": "02 : 04",
+    "ctxStates": [
+      "running"
+    ]
+  },
+  "editing": {
+    "beforeClips": 5,
+    "afterSplitClips": 6,
+    "drumsMutedReadout": "MUTE"
+  },
+  "aiChat": {
+    "stagedCardState": {
+      "exists": true,
+      "staged": "true",
+      "heading": "Arrangement Update",
+      "hasPreviewBtn": true,
+      "hasApplyBtn": true,
+      "changeCount": 4,
+      "hasCurve": true
+    },
+    "committedState": {
+      "staged": null,
+      "hasUndo": true,
+      "clipNames": []
+    }
+  },
+  "viewports": {
+    "1672x941": {
+      "scrollWidth": 1672,
+      "innerWidth": 1672,
+      "overflowX": 0
+    },
+    "1920x1080": {
+      "scrollWidth": 1920,
+      "innerWidth": 1920,
+      "overflowX": 0
+    },
+    "1440x900": {
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "overflowX": 0
+    },
+    "1280x720": {
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "overflowX": 0
+    },
+    "390x844": {
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "overflowX": 0
+    }
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": []
+}

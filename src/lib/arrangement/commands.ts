@@ -37,6 +37,19 @@ const laneFilterCommandSchema = z.strictObject({
     q: z.number().min(0.1).max(24).optional(),
 });
 
+const automationPointSchema = z.strictObject({
+    id,
+    bar: z.number().min(0).max(256),
+    value: z.number().min(0).max(1),
+    curve: z.enum(['linear', 'smooth']).optional(),
+});
+
+const laneAutomationCommandSchema = z.strictObject({
+    parameter: z.enum(['volume', 'pan', 'reverb', 'delay', 'filterCutoff']),
+    enabled: z.boolean(),
+    points: z.array(automationPointSchema).min(2).max(64),
+});
+
 const commandSchema = z.discriminatedUnion('type', [
     op('read', {}),
     op('add_clip', { ...addClipFields, source: z.string().max(4096).optional() }),
@@ -46,9 +59,32 @@ const commandSchema = z.discriminatedUnion('type', [
         name: name.optional(),
         gain: z.number().min(0).max(1.5).optional(),
     }),
+    op('split_clip', {
+        clipId: id,
+        splitBar: bar.min(1),
+        rightClipId: id,
+    }),
+    op('set_clip_gain', {
+        clipId: id,
+        gain: z.number().min(0).max(1.5),
+    }),
     op('set_lane_filter', {
         laneId: id,
         filter: laneFilterCommandSchema.nullable(),
+    }),
+    op('set_lane_fx', {
+        laneId: id,
+        reverb: z.number().min(0).max(1).optional(),
+        delay: z.number().min(0).max(1).optional(),
+        trimDb: z.number().min(-24).max(12).optional(),
+        filter: laneFilterCommandSchema.nullable().optional(),
+    }),
+    op('set_lane_automation', {
+        laneId: id,
+        automation: laneAutomationCommandSchema.nullable(),
+    }),
+    op('set_total_bars', {
+        totalBars: z.number().int().min(4).max(256),
     }),
     ...otherEdits,
 ]);
@@ -137,6 +173,20 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     }
     const command = parsed.data;
     if (command.type === 'read') return succeed(arrangement, { type: 'arrangement', snapshot: readArrangement(arrangement) });
+    if (command.type === 'set_total_bars') {
+        const minRequired = Math.max(
+            4,
+            arrangement.loopEnd,
+            ...flattenLanes(arrangement).flatMap(l => l.clips.map(c => c.startBar + c.lengthBars)),
+        );
+        if (command.totalBars < minRequired) {
+            return fail({ code: 'out_of_timeline', message: `Timeline cannot be shorter than ${minRequired} bars while clips or loop extend that far.` });
+        }
+        return succeed(
+            command.totalBars === arrangement.totalBars ? arrangement : { ...arrangement, totalBars: command.totalBars },
+            { type: 'arrangement', snapshot: { ...arrangement, totalBars: command.totalBars } },
+        );
+    }
     if (command.type === 'set_loop') {
         const { startBar, endBar, enabled } = command;
         if (startBar >= endBar || endBar > arrangement.totalBars) {
@@ -205,8 +255,39 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
             return { ...g, lanes: groupLanes };
         });
         // Match the workstation's empty-timeline behavior on the first lane.
-        if (!groups.length) groups.push({ id: 'group-main', name: 'Session', collapsed: false, color: '#22d3ee', muted: false, solo: false, volume: 1, lanes: [lane] });
+        if (!groups.length) groups.push({ id: 'group-main', name: 'Session', collapsed: false, color: '#4f7d42', muted: false, solo: false, volume: 1, lanes: [lane] });
         return succeed({ ...arrangement, groups }, { type: 'lane', laneId: lane.id });
+    }
+
+    if (command.type === 'set_lane_fx') {
+        const lane = lookupLane(command.laneId);
+        if (!lane) return fail({ code: 'not_found', message: 'The lane no longer exists.' });
+        const nextFx = { ...lane.fx };
+        if (command.reverb !== undefined) nextFx.reverb = command.reverb;
+        if (command.delay !== undefined) nextFx.delay = command.delay;
+        if (command.filter !== undefined) {
+            if (command.filter === null) delete nextFx.filter;
+            else nextFx.filter = command.filter;
+        }
+        const cleanedFx = Object.keys(nextFx).length > 0 ? nextFx : undefined;
+        const nextTrim = command.trimDb !== undefined ? command.trimDb : lane.trimDb;
+        const nextLane: Lane = { ...lane, trimDb: nextTrim, fx: cleanedFx };
+        return succeed(updateLaneInArrangement(arrangement, lane.id, () => nextLane), { type: 'lane', laneId: lane.id });
+    }
+
+    if (command.type === 'set_lane_automation') {
+        const lane = lookupLane(command.laneId);
+        if (!lane) return fail({ code: 'not_found', message: 'The lane no longer exists.' });
+        const automation = command.automation
+            ? {
+                ...command.automation,
+                points: [...command.automation.points]
+                    .map(p => ({ ...p, bar: Math.min(arrangement.totalBars, Math.max(0, p.bar)) }))
+                    .sort((a, b) => a.bar - b.bar),
+            }
+            : undefined;
+        const nextLane: Lane = { ...lane, automation };
+        return succeed(updateLaneInArrangement(arrangement, lane.id, () => nextLane), { type: 'lane', laneId: lane.id });
     }
 
     if (command.type === 'set_lane_filter') {
@@ -288,6 +369,31 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
     if (command.type === 'delete_clip') {
         return succeed(replaceLaneClips(arrangement, new Map([[lane.id, lane.clips.filter((clip) => clip !== source)]])),
             { type: 'deleted', id: command.clipId });
+    }
+    if (command.type === 'set_clip_gain') {
+        if ((source.gain ?? 1) === command.gain) return succeed(arrangement, { type: 'clip', laneId: lane.id, clip: { ...source } });
+        const clip = { ...source, gain: command.gain };
+        return saveClip(new Map([[lane.id, lane.clips.map((other) => other === source ? clip : other)]]), lane.id, clip);
+    }
+    if (command.type === 'split_clip') {
+        if (lookupSource(command.rightClipId)) return fail({ code: 'id_conflict', message: 'That split clip ID is already in use.' });
+        const clipEnd = source.startBar + source.lengthBars;
+        if (command.splitBar <= source.startBar || command.splitBar >= clipEnd) {
+            return fail({ code: 'out_of_timeline', message: 'Choose a split bar strictly inside the clip.' });
+        }
+        const leftLen = command.splitBar - source.startBar;
+        const rightLen = clipEnd - command.splitBar;
+        const leftClip: Clip = { ...source, lengthBars: leftLen };
+        const rightClip: Clip = {
+            ...source,
+            id: command.rightClipId,
+            name: `${source.name.slice(0, 114)} B`,
+            startBar: command.splitBar,
+            lengthBars: rightLen,
+            trimStartBars: (source.trimStartBars ?? 0) + leftLen,
+        };
+        const updated = sortedClips(lane.clips.flatMap((other) => other === source ? [leftClip, rightClip] : [other]));
+        return saveClip(new Map([[lane.id, updated]]), lane.id, rightClip);
     }
     if (command.type === 'set_clip_mute') {
         if (source.muted === command.muted) return succeed(arrangement, { type: 'clip', laneId: lane.id, clip: { ...source } });

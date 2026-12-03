@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
-import { useSonicSocket, type HomeMusicResult } from '@/hooks/useSonicSocket';
+import { useSonicSocket, type HomeMusicResult, type PendingArrangementProposal } from '@/hooks/useSonicSocket';
 import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
 import { HomeWorkstationChrome } from './HomeWorkstationChrome';
 import { useWorkstationAudioController } from './turntable3d/useWorkstationAudioController';
@@ -20,7 +20,7 @@ import { useCodeEditorBridge } from '@/hooks/useCodeEditorBridge';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useSsnnLabFiles } from '@/hooks/useSsnnLabFiles';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
-import { ChevronDown, GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft, Undo2, Wrench, Save, Copy } from 'lucide-react';
+import { ChevronDown, Circle, GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft, Undo2, Wrench, Save, Copy } from 'lucide-react';
 import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
@@ -36,6 +36,9 @@ import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
 import { getMeterChannels, getStudioMasterAnalyser, readStudioStemLevel, readStudioMixerLevels } from '@/lib/audio/studioMeter';
+import { readArrangementLaneLevel, syncLiveArrangementOrbitGains } from '@/lib/audio/arrangementAudioBus';
+import { ARRANGE_QUICK_SUGGESTIONS } from '@/lib/studio/arrangeChatPlan';
+import { ArrangementConsoleMixer } from './arrange/ArrangementConsoleMixer';
 import { buildStudioDjSetPlan, listStudioDjTracks } from '@/lib/studio/djSetPlan';
 import { DEFAULT_DJ_SET, parseDjLocalAction, type DjLocalActions } from '@/lib/studio/djChat';
 import { normalizeStudioScale, parseStudioScaleRequest } from '@/lib/studio/mixerPlan';
@@ -64,12 +67,20 @@ import { ProjectBrowser, StudioHub } from './MainFrontUI';
 import { FlHintBar } from '@/components/fl-primitives/FlHintBar';
 import { StudioChannelRack, StudioLiveMixer } from './StudioChannelRack';
 import { createArrangementFromSession, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
+import {
+    bounceArrangementToWav,
+    exportArrangementProjectJson,
+    exportArrangementStrudelFile,
+    parseArrangementProjectJson,
+    slugifyFilename,
+    triggerFileDownload,
+} from '@/lib/arrangement/arrangementExport';
 import { dispatchArrangementCommand } from '@/lib/arrangement/commands';
 import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
 import './workstation.css';
 import './studioBotanicalShell.css';
 import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
-import { ARRANGEMENT_LANE_CHOICES, ArrangementView, ArrangementLaneMixer, createDefaultArrangement } from './ArrangementView';
+import { ARRANGEMENT_LANE_CHOICES, ArrangementView, createDefaultArrangement } from './ArrangementView';
 import { ArrangeChatCard } from './ArrangeChatCard';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
 
@@ -569,10 +580,75 @@ export default function SonicInterface() {
         registerArrangementBridge,
         lastArrangementPatch,
         lastRhythmReport,
+        lastUpdatedClipIds,
         applyRecommendedTempo,
         dismissRhythmReport,
         restoreSonicStateSnapshot,
     } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: songMode && arrangement.isPlaying, restoreRoom });
+
+    const [pendingArrangementProposal, setPendingArrangementProposal] = useState<PendingArrangementProposal | null>(null);
+    const [previewingProposal, setPreviewingProposal] = useState(false);
+    const [autoApplyArrange, setAutoApplyArrange] = useState(false);
+    const autoApplyArrangeRef = useRef(autoApplyArrange);
+    useEffect(() => { autoApplyArrangeRef.current = autoApplyArrange; }, [autoApplyArrange]);
+
+    const stopProposalPreview = useCallback(() => {
+        setPreviewingProposal(false);
+        const currentArr = playlistRef.current;
+        if (currentArr.isPlaying) {
+            void setTempoBpm(currentArr.bpm);
+            void updateAudioLayer('playlist', buildArrangementCode(currentArr));
+            syncLiveArrangementOrbitGains(currentArr);
+        } else {
+            void updateAudioLayer('playlist', 'silence');
+        }
+    }, []);
+
+    const toggleProposalPreview = useCallback(async () => {
+        if (previewingProposal) {
+            stopProposalPreview();
+            return;
+        }
+        const proposal = pendingArrangementProposal;
+        if (!proposal) return;
+        if (!isTransportAudioUnlocked() && !await startSession()) return;
+        try {
+            await setTempoBpm(proposal.nextArrangement.bpm);
+            const code = buildArrangementCode(proposal.nextArrangement);
+            await updateAudioLayer('playlist', code);
+            syncLiveArrangementOrbitGains(proposal.nextArrangement);
+            setPreviewingProposal(true);
+        } catch {
+            setSpeechError('Unable to audition staged arrangement changes.');
+        }
+    }, [isTransportAudioUnlocked, pendingArrangementProposal, previewingProposal, startSession, stopProposalPreview]);
+
+    const commitArrangementProposal = useCallback((proposal: PendingArrangementProposal) => {
+        const before = playlistRef.current;
+        setPreviewingProposal(false);
+        setPendingArrangementProposal(null);
+        rememberEdit({
+            type: 'liveControl',
+            restore: () => {
+                omitTimelineHistory.current = true;
+                updatePlaylist({ ...before, isPlaying: playlistRef.current.isPlaying });
+                if (proposal.previousState) restoreSonicStateSnapshot(proposal.previousState);
+            },
+        });
+        omitTimelineHistory.current = true;
+        const committed = { ...proposal.nextArrangement, isPlaying: proposal.nextArrangement.isPlaying || before.isPlaying };
+        updatePlaylist(committed);
+        syncLiveArrangementOrbitGains(committed);
+        if (committed.isPlaying) {
+            void setTempoBpm(committed.bpm);
+            void updateAudioLayer('playlist', buildArrangementCode(committed));
+        }
+    }, [rememberEdit, restoreSonicStateSnapshot, updatePlaylist]);
+
+    const discardArrangementProposal = useCallback(() => {
+        if (previewingProposal) stopProposalPreview();
+        setPendingArrangementProposal(null);
+    }, [previewingProposal, stopProposalPreview]);
 
     useEffect(() => {
         if (viewMode === 'simple' && editorDraft !== null) setCurrentCode(editorDraft);
@@ -588,7 +664,15 @@ export default function SonicInterface() {
      */
     useEffect(() => registerArrangementBridge({
         readContext: () => ({ arrangement: playlistRef.current, activeView: viewMode, transportMode }),
-        commitAgentUpdate: ({ previousState, nextArrangement }) => {
+        shouldAutoApply: () => autoApplyArrangeRef.current,
+        stageAgentProposal: proposal => {
+            setPreviewingProposal(false);
+            setPendingArrangementProposal(proposal);
+        },
+        commitAgentUpdate: proposal => {
+            const { previousState, nextArrangement } = proposal;
+            setPreviewingProposal(false);
+            setPendingArrangementProposal(null);
             const before = playlistRef.current;
             if (previousState) {
                 rememberEdit({
@@ -1322,9 +1406,17 @@ export default function SonicInterface() {
         onSolo={soloLiveTrack}
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
     const readChannelLevel = useCallback((id: string) => {
-        if (songMode || !isAudioReady || !livePlaying) return null;
-        const lane = playlistRef.current.groups.flatMap(group => group.lanes).find(item => item.id === id);
-        if (!lane || lane.type === 'audio' || lane.type === 'synth') return null;
+        if (!isAudioReady) return null;
+        const lanes = playlistRef.current.groups.flatMap(group => group.lanes);
+        const laneIndex = lanes.findIndex(item => item.id === id);
+        if (laneIndex < 0) return null;
+        const lane = lanes[laneIndex];
+        if (songMode) {
+            if (!playlistRef.current.isPlaying) return null;
+            const level = readArrangementLaneLevel(lane, laneIndex);
+            return level ? { rms: level.rms, peakDbfs: level.peakDbfs } : null;
+        }
+        if (!livePlaying || lane.type === 'audio' || lane.type === 'synth') return null;
         const level = readStudioStemLevel(lane.type);
         return level ? { rms: Math.pow(10, level.rmsDbfs / 20), peakDbfs: level.peakDbfs } : null;
     }, [songMode, isAudioReady, livePlaying]);
@@ -1348,12 +1440,49 @@ export default function SonicInterface() {
         updatePlaylist(next);
         return { ok: true, message: 'Applied to ' + lane.name + ' at bar ' + (clip.startBar + 1) + '. Use Undo to restore the playlist.' };
     }, [updatePlaylist]);
+    const exportProjectJson = useCallback(() => {
+        const json = exportArrangementProjectJson(playlistRef.current, projectName);
+        triggerFileDownload(json, `${slugifyFilename(projectName)}.strudel-project.json`, 'application/json');
+    }, [projectName]);
+    const exportStrudelScore = useCallback(() => {
+        const code = buildArrangementCode(playlistRef.current);
+        const content = exportArrangementStrudelFile(playlistRef.current, code, projectName);
+        triggerFileDownload(content, `${slugifyFilename(projectName)}.strudel.js`, 'text/javascript');
+    }, [projectName]);
+    const bounceArrangementWav = useCallback(async () => {
+        try {
+            const wav = await bounceArrangementToWav(playlistRef.current);
+            triggerFileDownload(wav, `${slugifyFilename(projectName)}.wav`, 'audio/wav');
+        } catch {
+            setSpeechError('Could not bounce stereo WAV in this browser.');
+        }
+    }, [projectName]);
+    const importProjectJsonFile = useCallback((file: File) => {
+        void file.text().then(raw => {
+            const parsed = parseArrangementProjectJson(raw);
+            if (!parsed.ok) {
+                setSpeechError(parsed.error);
+                return;
+            }
+            setSpeechError('');
+            setProjectName(parsed.projectName);
+            updatePlaylist(parsed.arrangement);
+        }).catch(() => {
+            setSpeechError('Could not read the selected project file.');
+        });
+    }, [updatePlaylist]);
     const browser = <ProjectBrowser projectName={projectName} arrangement={arrangement} onChoose={submit} onClose={toggleBrowser}
         selectedTrack={viewMode === 'simple' ? selectedTrack : undefined}
         tracks={viewMode === 'simple' ? state?.tracks : undefined}
         onMuteTrack={viewMode === 'simple' ? muteLiveTrack : undefined}
         onSoloTrack={viewMode === 'simple' ? soloLiveTrack : undefined}
-        projectActions={[{label: 'Open Arrange', onSelect: () => setViewMode('arrangement')}, {label: 'Sync session to Playlist', onSelect: syncSession, disabled: !hasSession}]}
+        projectActions={[
+            { label: 'Open Arrange', onSelect: () => setViewMode('arrangement') },
+            { label: 'Sync session to Playlist', onSelect: syncSession, disabled: !hasSession },
+            { label: 'Export project (.json)', onSelect: exportProjectJson },
+            { label: 'Export Strudel (.js)', onSelect: exportStrudelScore },
+            { label: 'Bounce stereo WAV', onSelect: () => void bounceArrangementWav() },
+        ]}
         addChannelActions={ARRANGEMENT_LANE_CHOICES.map(({ type, name }) => ({
             label: name,
             disabled: arrangement.groups.length === 0,
@@ -1367,7 +1496,7 @@ export default function SonicInterface() {
                 }
             },
         }))}
-        readChannelLevel={!songMode && livePlaying ? readChannelLevel : undefined}
+        readChannelLevel={isAudioReady && (songMode ? arrangement.isPlaying : livePlaying) ? readChannelLevel : undefined}
         channelActions={laneId => {
             const role = arrangement.groups.flatMap(group => group.lanes).find(lane => lane.id === laneId)?.type;
             if (!role || role === 'synth' || role === 'audio') return [];
@@ -1410,6 +1539,16 @@ export default function SonicInterface() {
     const chatTools = <>
         {hasSession && <div className="wb-preview-controls"><span>Session preview</span><button type="button" aria-label={livePlaying ? 'Stop session preview' : 'Play session preview'} onClick={() => setLocalTransport(livePlaying ? 'stop' : 'start')}>{livePlaying ? <Square/> : <Play/>}{livePlaying ? 'Stop' : 'Play'}</button></div>}
         {hasSession && <button className="wb-sync" onClick={syncSession}><Layers/>Sync session to Playlist</button>}
+        {viewMode === 'arrangement' && (
+            <label className="wb-auto-apply-toggle" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#eef2eb', cursor: 'pointer', padding: '4px 2px' }}>
+                <input
+                    type="checkbox"
+                    checked={autoApplyArrange}
+                    onChange={e => setAutoApplyArrange(e.target.checked)}
+                />
+                <span>Auto-apply AI edits direct to board</span>
+            </label>
+        )}
         {viewMode !== 'hub' && <details className="wb-reviews" open={draftTools || sourceDirty} onToggle={e => setDraftTools(e.currentTarget.open)}>
             <summary>Draft review {sourceDirty && <i/>}</summary>{chatDrafts}
         </details>}
@@ -1461,12 +1600,12 @@ export default function SonicInterface() {
         subtitle={viewMode === 'simple' ? 'AI music coding assistant' : ssnnWorkspace ? 'SSNN preset assistant' : undefined}
         bpm={gardenView?.bpm ?? tempo} scale={activeMusicalKey}
         connected={isConnected}
-        instrument={gardenView?.track ?? (viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
+        instrument={gardenView?.track ?? (viewMode === 'arrangement' ? 'Arrange' : viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
         gardenCard={gardenCard}
         codeCard={codeRefinementCard}
-        quickSuggestions={viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : ssnnWorkspace ? SSNN_QUICK_SUGGESTIONS : undefined}
+        quickSuggestions={viewMode === 'arrangement' ? ARRANGE_QUICK_SUGGESTIONS : viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : ssnnWorkspace ? SSNN_QUICK_SUGGESTIONS : undefined}
         menuTools={chatTools}
-        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'simple' ? 'Describe the music you want to code…'
+        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'arrangement' ? 'Describe how you want to evolve the arrangement...' : viewMode === 'simple' ? 'Describe the music you want to code…'
             : ssnnWorkspace ? 'Ask about SSNN presets or your mix…' : undefined}
         djActions={djActions}
         draft={promptDraft} onDraftChange={setPromptDraft} onSend={submit} onClose={() => setAssistant(false)}
@@ -1477,9 +1616,19 @@ export default function SonicInterface() {
             onApply: variation === 'auditioning' ? () => finishVariation(true) : undefined, applyLabel: 'Apply variation',
             onDiscard: () => { finishVariation(); discardVariation(); },
         } : null)}
-        arrangeCard={lastArrangementPatch || lastRhythmReport
-            ? <ArrangeChatCard patch={lastArrangementPatch} report={lastRhythmReport}
-                onUndo={() => { undoLastStudioAction(); }} onApplyTempo={applyRecommendedTempo} onDismiss={dismissRhythmReport}/>
+        arrangeCard={pendingArrangementProposal || lastArrangementPatch || lastRhythmReport
+            ? <ArrangeChatCard
+                patch={pendingArrangementProposal ? pendingArrangementProposal.patch : lastArrangementPatch}
+                report={pendingArrangementProposal ? pendingArrangementProposal.rhythmReport : lastRhythmReport}
+                staged={Boolean(pendingArrangementProposal)}
+                previewing={previewingProposal}
+                onPreview={pendingArrangementProposal ? () => void toggleProposalPreview() : undefined}
+                onApplyPatch={pendingArrangementProposal ? () => commitArrangementProposal(pendingArrangementProposal) : undefined}
+                onDiscardPatch={pendingArrangementProposal ? discardArrangementProposal : undefined}
+                onUndo={() => { undoLastStudioAction(); }}
+                onApplyTempo={applyRecommendedTempo}
+                onDismiss={dismissRhythmReport}
+            />
             : null}/>;
     const promptBar = (inChat = false) => {
         if (!inChat && mobile && !landscapePhone && portraitPromptCollapsed) {
@@ -1525,6 +1674,57 @@ export default function SonicInterface() {
     };
     const navOrder: ViewMode[] = ['arrangement', 'simple', 'garden', 'djmixer', 'ssnn', 'voice', 'hub'];
     const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
+    const [masterRecording, setMasterRecording] = useState(false);
+    const masterRecorderRef = useRef<{ recorder: MediaRecorder; dest: MediaStreamAudioDestinationNode; source: AudioNode } | null>(null);
+    const toggleMasterRecord = useCallback(async () => {
+        const activeRec = masterRecorderRef.current;
+        if (activeRec) {
+            try { activeRec.recorder.stop(); } catch { /* ignore */ }
+            try { activeRec.source.disconnect(activeRec.dest); } catch { /* ignore */ }
+            masterRecorderRef.current = null;
+            setMasterRecording(false);
+            return;
+        }
+        if (!isTransportAudioUnlocked() && !await startSession()) return;
+        const masterAnalyser = getStudioMasterAnalyser();
+        const ctx = masterAnalyser?.context;
+        if (!masterAnalyser || !(ctx instanceof AudioContext) || typeof MediaRecorder === 'undefined') {
+            setSpeechError('Live audio recording requires an unlocked Web Audio session.');
+            return;
+        }
+        try {
+            const dest = ctx.createMediaStreamDestination();
+            masterAnalyser.connect(dest);
+            const chunks: BlobPart[] = [];
+            const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : undefined;
+            const recorder = mimeType ? new MediaRecorder(dest.stream, { mimeType }) : new MediaRecorder(dest.stream);
+            recorder.ondataavailable = ev => { if (ev.data.size > 0) chunks.push(ev.data); };
+            recorder.onstop = () => {
+                if (chunks.length > 0) {
+                    const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'strudelai-take'}.webm`;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 4000);
+                }
+            };
+            recorder.start();
+            masterRecorderRef.current = { recorder, dest, source: masterAnalyser };
+            setMasterRecording(true);
+            if (!playing) void beginPlay();
+        } catch {
+            setSpeechError('Unable to arm live audio recorder in this browser.');
+        }
+    }, [beginPlay, playing, projectName, startSession]);
+    useEffect(() => () => {
+        const activeRec = masterRecorderRef.current;
+        if (!activeRec) return;
+        try { activeRec.recorder.stop(); } catch { /* ignore */ }
+        try { activeRec.source.disconnect(activeRec.dest); } catch { /* ignore */ }
+        masterRecorderRef.current = null;
+    }, []);
     const openHome = () => {
         stopOnHome.current();
         const url = studioHomeUrl(new URL(location.href));
@@ -1628,6 +1828,7 @@ export default function SonicInterface() {
                 <button className="wb-play" data-hint={songMode ? "Play / Pause arrangement" : "Play / Pause pattern"} data-shortcut="Space" data-running={playing} title={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} aria-label={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} disabled={starting}
                     onClick={() => void beginPlay()}>{(playing || (!songMode && patternArmed)) ? <PauseIcon/> : <Play fill="currentColor"/>}</button>
                 <button data-hint={songMode ? "Stop arrangement" : "Stop pattern"} title="Stop" aria-label="Stop" onClick={stop}><Square fill="currentColor"/></button>
+                <button type="button" className="wb-record" data-hint={masterRecording ? "Stop and save live recording" : "Record live master output"} title={masterRecording ? "Stop recording" : "Record live audio"} aria-label={masterRecording ? "Stop recording" : "Record"} aria-pressed={masterRecording} onClick={() => void toggleMasterRecord()}><Circle size={12} fill="currentColor"/></button>
                 <button type="button" data-hint="Undo last edit" data-shortcut="Ctrl+Z" title="Undo" aria-label="Undo" onClick={() => { undoLastStudioAction(); }}><Undo2 size={15}/></button>
                 {(unlockError || playbackStatus === 'error') && <div className="wb-transport-retry" role="alert">
                     <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
@@ -1667,6 +1868,17 @@ export default function SonicInterface() {
                     <div hidden={!isPlaylist} className="wb-pane">
                         <ArrangementView arrangement={arrangement} onUpdate={updatePlaylist} onBuildCode={buildArrangementCode} active={isPlaylist} trackTransportWhileHidden={songMode}
                             sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile && !landscapePhone}
+                            projectName={projectName}
+                            previewArrangement={pendingArrangementProposal?.nextArrangement ?? null}
+                            previewHighlightClipIds={pendingArrangementProposal?.updatedClipIds ?? lastUpdatedClipIds}
+                            previewAudioPlaying={previewingProposal}
+                            renderMixer={({ arrangement: liveArr, onUpdate: onMixerUpdate, active: mixerActive }) => (
+                                <ArrangementConsoleMixer arrangement={liveArr} onUpdate={onMixerUpdate} active={mixerActive} />
+                            )}
+                            onExportProject={exportProjectJson}
+                            onExportStrudel={exportStrudelScore}
+                            onBounceWav={() => void bounceArrangementWav()}
+                            onImportProject={importProjectJsonFile}
                             onRequestPlay={() => void beginPlay()} onPositionChange={setBeatPosition} onSessionSync={() => setProjectName('Session arrangement')}/>
                         <details className="wb-tools" open={playlistDraftTools || Boolean(arrangementDraftControls.draft)} onToggle={e => setPlaylistDraftTools(e.currentTarget.open)}><summary>Arrangement drafts</summary><ArrangementDraftPanel {...arrangementDraftControls}/></details>
                     </div>
@@ -1809,7 +2021,7 @@ export default function SonicInterface() {
                         preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
                         textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
                 </div>
-                {!mobile && !landscapePhone && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
+                {!mobile && !landscapePhone && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementConsoleMixer arrangement={arrangement} onUpdate={updatePlaylist} active={playing && isAudioReady}/> : liveMixer}</div>}
                 {!assistantVisible && speechError && <p role="alert" className="wb-error">{speechError}</p>}
                 {!assistantVisible && !ssnnWorkspace && (!landscapePhone || landscapePromptOpen) && promptBar()}
             </main>
@@ -1843,7 +2055,7 @@ export default function SonicInterface() {
             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
                     <div className="wb-dock-title"><span><SlidersHorizontal/>Mixer</span><button onClick={closeDrawer} aria-label="Close mixer"><X/></button></div>
-                    {songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}
+                    {songMode ? <ArrangementConsoleMixer arrangement={arrangement} onUpdate={updatePlaylist} active={playing && isAudioReady}/> : liveMixer}
                 </>}
             </div>
         </div>}

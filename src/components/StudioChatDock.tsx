@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { AudioLines, Guitar, UserRound, Check, CornerDownRight, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
+import { AudioLines, Guitar, Layers, UserRound, Check, CornerDownRight, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
 import { STUDIO_QUICK_PROMPTS } from '@/lib/dj/djQuickPrompts';
 import { dispatchDjSmartAction, parseDjSmartActions, type DjLocalActions } from '@/lib/studio/djChat';
 import { transitionPreview, type DjSmartAction } from '@/lib/studio/djSmartMixPlan';
@@ -394,7 +394,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
         {(typeof bpm === 'number' || scale || instrument) && <div className={styles.pills}>
             {typeof bpm === 'number' && <span className={styles.pill}><AudioLines/>{Math.round(bpm)} BPM</span>}
             {scale && <span className={styles.pill}>{scale}</span>}
-            {instrument && <span className={styles.pill} data-instrument=""><Guitar/>{instrument}</span>}
+            {instrument && <span className={styles.pill} data-instrument="">{instrument === 'Arrange' ? <Layers/> : <Guitar/>}{instrument}</span>}
         </div>}
         {mode === 'dj' && <Telemetry mode={mode} bpm={bpm} scale={scale} djActions={djActions}/>}
         <div className={styles.scroll} ref={scroll} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 30; }}>

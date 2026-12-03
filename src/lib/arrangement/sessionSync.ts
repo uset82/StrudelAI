@@ -16,9 +16,9 @@ import {
     type RhythmReport,
 } from '@/lib/studio/arrangeChatPlan';
 
-/** Persist plain hex in project data. The workspace uses these defaults as role tokens. */
+/** Persist plain hex in project data. Botanical industrial hardware role tokens (zero blue/cyan/purple). */
 export const ARRANGEMENT_TRACK_COLORS: Record<InstrumentType, string> = {
-    drums: '#c49377', bass: '#94ae89', melody: '#8eaec3', voice: '#bc9eb4', fx: '#c3b37f',
+    drums: '#c98a4b', bass: '#6ec850', melody: '#8fd468', voice: '#d8a657', fx: '#aee078',
 };
 
 const SESSION_TRACKS: Array<{ id: InstrumentType; name: string; type: Lane['type']; laneName: string; color: string }> = [
@@ -30,14 +30,14 @@ const SESSION_TRACKS: Array<{ id: InstrumentType; name: string; type: Lane['type
 ];
 
 const DAW_TRACK_PRESETS: Array<Omit<Lane, 'id' | 'clips'>> = [
-    { name: 'Audio', type: 'audio', synthType: 'audio', volume: 0.9, pan: 0, muted: false, solo: false, color: '#22c55e' },
-    { name: 'Vocals', type: 'voice', synthType: 'sawtooth', volume: 0.82, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.voice },
-    { name: 'Drums', type: 'drums', synthType: 'square', volume: 0.95, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.drums },
-    { name: 'Bass', type: 'bass', synthType: 'triangle', volume: 0.88, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.bass },
-    { name: 'Guitar', type: 'melody', synthType: 'sawtooth', volume: 0.72, pan: 0.08, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.melody },
-    { name: 'Piano', type: 'melody', synthType: 'sine', volume: 0.68, pan: -0.08, muted: false, solo: false, color: '#ec4899' },
-    { name: 'Other', type: 'synth', synthType: 'sine', volume: 0.65, pan: 0, muted: false, solo: false, color: '#64748b' },
-    { name: 'Reverb', type: 'fx', synthType: 'sine', volume: 0.55, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.fx },
+    { name: 'Audio', type: 'audio', synthType: 'audio', volume: 0.9, trimDb: 0, pan: 0, muted: false, solo: false, color: '#7ee058' },
+    { name: 'Vocals', type: 'voice', synthType: 'sawtooth', volume: 0.82, trimDb: 0, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.voice },
+    { name: 'Drums', type: 'drums', synthType: 'square', volume: 0.95, trimDb: 0, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.drums },
+    { name: 'Bass', type: 'bass', synthType: 'triangle', volume: 0.88, trimDb: 0, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.bass },
+    { name: 'Guitar', type: 'melody', synthType: 'sawtooth', volume: 0.72, trimDb: 0, pan: 0.08, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.melody },
+    { name: 'Piano', type: 'melody', synthType: 'sine', volume: 0.68, trimDb: 0, pan: -0.08, muted: false, solo: false, color: '#e6a652' },
+    { name: 'Other', type: 'synth', synthType: 'sine', volume: 0.65, trimDb: 0, pan: 0, muted: false, solo: false, color: '#8fa293' },
+    { name: 'Reverb', type: 'fx', synthType: 'sine', volume: 0.55, trimDb: 0, pan: 0, muted: false, solo: false, color: ARRANGEMENT_TRACK_COLORS.fx },
 ];
 
 /** Start a new lane with the same instrument and mix settings as its DAW preset. */
@@ -182,19 +182,34 @@ export function createDefaultArrangement(): ArrangementState {
             name: 'Reverb',
             type: 'fx',
             synthType: 'sine',
-            volume: 0.4,
+            volume: 0.62,
+            trimDb: 0,
             pan: 0,
             muted: false,
             solo: false,
             color: ARRANGEMENT_TRACK_COLORS.fx,
+            fx: { reverb: 0.45 },
+            automation: {
+                parameter: 'reverb',
+                enabled: true,
+                points: [
+                    { id: 'auto-fx-0', bar: 0, value: 0.22, curve: 'smooth' },
+                    { id: 'auto-fx-1', bar: 3, value: 0.48, curve: 'smooth' },
+                    { id: 'auto-fx-2', bar: 6, value: 0.74, curve: 'smooth' },
+                    { id: 'auto-fx-3', bar: 9, value: 0.34, curve: 'smooth' },
+                    { id: 'auto-fx-4', bar: 12, value: 0.46, curve: 'smooth' },
+                    { id: 'auto-fx-5', bar: 16, value: 0.64, curve: 'smooth' },
+                ],
+            },
             clips: [],
         },
     ];
 
     const markers: ArrangementMarker[] = [
-        { id: 'marker-intro', name: 'Intro', bar: 0, color: '#eab308' },
-        { id: 'marker-build', name: 'Bass buildup', bar: 8, color: '#f97316' },
-        { id: 'marker-drop', name: 'Drop', bar: 9, color: '#f43f5e' },
+        { id: 'marker-intro', name: 'Intro', bar: 0, color: '#7ee058' },
+        { id: 'marker-verse', name: 'Verse', bar: 3, color: '#e6a652' },
+        { id: 'marker-build', name: 'Bass build', bar: 8, color: '#f6b765' },
+        { id: 'marker-drop', name: 'Drop', bar: 10, color: '#d96b38' },
     ];
 
     return {
@@ -469,7 +484,7 @@ export function applyAgentArrangementPatch(
         ...(lane.fx ? { fx: { ...lane.fx, ...(lane.fx.filter ? { filter: { ...lane.fx.filter } } : {}) } } : {}),
     }));
 
-    let totalBars = arrangement.totalBars;
+    let totalBars = patch.totalBars ? Math.max(arrangement.totalBars, Math.min(256, patch.totalBars)) : arrangement.totalBars;
     const loopStart = patch.loopBars ? Math.max(0, patch.loopBars.startBar) : arrangement.loopStart;
     const loopEnd = patch.loopBars ? Math.max(loopStart + 1, patch.loopBars.endBar) : arrangement.loopEnd;
     if (loopEnd > totalBars) totalBars = loopEnd;
@@ -478,6 +493,26 @@ export function applyAgentArrangementPatch(
     const updatedClipIds: string[] = [];
     const updatedLaneIds = new Set<string>();
     let mutated = totalBars !== arrangement.totalBars || loopStart !== arrangement.loopStart || loopEnd !== arrangement.loopEnd;
+
+    if (patch.lanesToAdd?.length) {
+        for (const toAdd of patch.lanesToAdd) {
+            const exists = nextLanes.some(
+                (l) => (toAdd.laneId && l.id === toAdd.laneId) || l.name.toLowerCase() === toAdd.name.toLowerCase(),
+            );
+            if (!exists) {
+                const preset = getArrangementLanePreset(toAdd.laneType);
+                const created: Lane = {
+                    ...preset,
+                    id: toAdd.laneId ?? `lane-${toAdd.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+                    name: toAdd.name,
+                    clips: [],
+                };
+                nextLanes.push(created);
+                updatedLaneIds.add(created.id);
+                mutated = true;
+            }
+        }
+    }
 
     const ensureLane = (trackId: InstrumentType, preferredName?: string): number => {
         const idx = findTargetLaneIndex(nextLanes, trackId, preferredName);
@@ -535,12 +570,35 @@ export function applyAgentArrangementPatch(
             nextPan = mix.pan;
             laneChanged = true;
         }
+        let nextTrimDb = lane.trimDb;
+        if (typeof mix.trimDb === 'number' && Math.abs(mix.trimDb - (lane.trimDb ?? 0)) > 0.05) {
+            nextTrimDb = Math.max(-24, Math.min(12, mix.trimDb));
+            laneChanged = true;
+        }
+        let nextMuted = lane.muted;
+        if (typeof mix.muted === 'boolean' && mix.muted !== lane.muted) {
+            nextMuted = mix.muted;
+            laneChanged = true;
+        }
+        let nextSolo = lane.solo;
+        if (typeof mix.solo === 'boolean' && mix.solo !== lane.solo) {
+            nextSolo = mix.solo;
+            laneChanged = true;
+        }
         let nextFx = lane.fx;
+        if (typeof mix.reverb === 'number' && Math.abs(mix.reverb - (lane.fx?.reverb ?? 0)) > 0.005) {
+            nextFx = { ...nextFx, reverb: Math.max(0, Math.min(1, mix.reverb)) };
+            laneChanged = true;
+        }
+        if (typeof mix.delay === 'number' && Math.abs(mix.delay - (lane.fx?.delay ?? 0)) > 0.005) {
+            nextFx = { ...nextFx, delay: Math.max(0, Math.min(1, mix.delay)) };
+            laneChanged = true;
+        }
         if (mix.filter) {
             const prevF = lane.fx?.filter;
             if (!prevF || prevF.type !== mix.filter.type || prevF.cutoff !== mix.filter.cutoffHz || prevF.q !== mix.filter.q) {
                 nextFx = {
-                    ...lane.fx,
+                    ...nextFx,
                     filter: {
                         type: mix.filter.type,
                         cutoff: mix.filter.cutoffHz,
@@ -551,7 +609,15 @@ export function applyAgentArrangementPatch(
             }
         }
         if (laneChanged) {
-            nextLanes[idx] = { ...lane, volume: nextVolume, pan: nextPan, fx: nextFx };
+            nextLanes[idx] = {
+                ...lane,
+                volume: nextVolume,
+                pan: nextPan,
+                muted: nextMuted,
+                solo: nextSolo,
+                ...(nextTrimDb !== undefined ? { trimDb: nextTrimDb } : {}),
+                fx: nextFx,
+            };
             updatedLaneIds.add(lane.id);
             mutated = true;
         }
@@ -672,6 +738,59 @@ export function applyAgentArrangementPatch(
         mutated = true;
     }
 
+    if (patch.automation?.length) {
+        for (const autoPatch of patch.automation) {
+            const idx = ensureLane(autoPatch.trackId, autoPatch.laneName);
+            const lane = nextLanes[idx];
+            const sortedPoints = [...autoPatch.points]
+                .map((pt, ptIdx) => ({
+                    id: generateId(`pt-${ptIdx}`),
+                    bar: Math.max(0, Math.min(totalBars, pt.bar)),
+                    value: Math.max(0, Math.min(1, pt.value)),
+                }))
+                .sort((a, b) => a.bar - b.bar);
+            nextLanes[idx] = {
+                ...lane,
+                automation: {
+                    parameter: autoPatch.parameter,
+                    enabled: true,
+                    points: sortedPoints,
+                },
+            };
+            updatedLaneIds.add(lane.id);
+            mutated = true;
+        }
+    }
+
+    let nextMarkers = arrangement.markers;
+    if (patch.markers?.length) {
+        const merged = [...arrangement.markers];
+        for (const marker of patch.markers) {
+            const clampedBar = Math.max(0, Math.min(totalBars, marker.bar));
+            const existingIdx = merged.findIndex(
+                (m) => (marker.id && m.id === marker.id)
+                    || (m.bar === clampedBar && m.name.toLowerCase() === marker.name.toLowerCase()),
+            );
+            if (existingIdx >= 0) {
+                merged[existingIdx] = {
+                    ...merged[existingIdx],
+                    name: marker.name,
+                    bar: clampedBar,
+                    color: marker.color ?? merged[existingIdx].color,
+                };
+            } else {
+                merged.push({
+                    id: marker.id ?? generateId('marker'),
+                    name: marker.name,
+                    bar: clampedBar,
+                    color: marker.color ?? '#e6a652',
+                });
+            }
+            mutated = true;
+        }
+        nextMarkers = merged.sort((a, b) => a.bar - b.bar);
+    }
+
     let nextBpm = arrangement.bpm;
     if (rhythmReport?.autoApplyTempo && rhythmReport.recommendedBpm) {
         if (rhythmReport.recommendedBpm !== arrangement.bpm) {
@@ -705,6 +824,7 @@ export function applyAgentArrangementPatch(
             totalBars,
             loopStart,
             loopEnd,
+            markers: nextMarkers,
             groups: nextGroups,
         },
     };
