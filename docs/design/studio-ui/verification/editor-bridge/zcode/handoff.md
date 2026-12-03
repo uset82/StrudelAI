@@ -17,7 +17,7 @@ The built-in browser control check and same-chat approvals require the user's Cl
 - T5. Browser execution and consent are wired to the Code workspace, with its normal write, Run mix, Stop and meter paths. All nine editor browser checks passed.
 - T6. Local v1.3 editor capabilities and the setup guide are published. The Studio suite passed with the updated inventory and discovery assertions.
 - T7. Chromium applied the starter's one-line bass edit from `.lpf(520)` to `.lpf(620)`, kept a newer typed edit intact, rejected invalid code, required a local audio unlock, ran the approved revision, stopped and undid it, and verified explicit revoke and closed-tab lease expiry.
-- T8. Claude Code's local configuration connects the original Code project to this worktree. Claude Desktop now has the absolute stdio entry for device-local Cowork. The original chat detected the config change, and its built-in browser is open to the local Code editor with the pairing controls visible. The initial reload waited for the chat to finish its previous **Needs your input** request.
+- T8. Claude Code's local configuration connects the original Code project to this worktree. Claude Desktop now has the absolute stdio entry for device-local Cowork. The original chat detected the config change, and its built-in browser is open to the local Code editor with the pairing controls visible. The original chat completed the same-chat acceptance documented below after the connector finished loading.
 
 - T9. This handoff records the isolated branch, setup, regression checks, screenshots and remaining Claude acceptance.
 
@@ -71,9 +71,21 @@ The existing view-browser harness timed out on CDP `Page.navigate` in both Edge 
 
 ## Claude Desktop retest
 
-The original chat reloaded the connector and attempted studio_pair for a separate browser room. Claude Desktop held the call at its per-tool approval prompt. The broker issued a two-minute fixture code, which expired while approval was pending. The fixture editor stayed unchanged. A fresh pairing code is needed when the prompt is resolved.
+After the MCP tools finished loading in the original Claude Desktop Code chat, a fresh fixture pairing code was issued and sent in the same step. The isolated browser showed `IDE paired` within seven seconds.
 
-A separate controller reran the full Chromium acceptance suite against the running app and broker. All nine checks passed again, including Stop, Undo, explicit revocation and closed-tab expiry. Remote Run measured −6.3 dBFS peak and −18.0 dBFS RMS. The Claude Code CLI connected to the MCP server but its account returned HTTP 403 before any model tool calls.
+| Same-chat check | Observed result |
+| --- | --- |
+| Pair, state, preview and apply | Claude read the isolated room and previewed only bass `.lpf(520)` → `.lpf(620)`. The preview left the source unchanged. After the exact diff was approved, the visible editor showed the new value at Workspace revision 1. |
+| Cold Run | `user_action_required`. The editor and playback remained idle. |
+| Run after a local gesture | Run mix unlocked the isolated browser. After local Stop returned it to idle, Claude ran revision 1 remotely. The browser reported −6.9 dBFS peak and −18.2 dBFS RMS, with `heard: "unknown"`. |
+| Stop and Undo | Playback returned to idle. Undo restored the exact original source as revision 2. |
+| Invalid source | `validate_code` returned `invalid_code` for the unfinished `s(` expression. |
+| Stale preview | After the browser's manual edit to `.lpf(530)`, the approved old preview for `.lpf(630)` returned `revision_conflict`. The browser retained the manual text and idle playback. |
+| Browser disconnect | After restoring the fixture and selecting Disconnect IDE, Claude's next `get_project_state` returned `pairing_revoked`. |
+
+The fixture ended with the original text, idle playback, and no pairing. Cowork visibility and physical speaker or headphone audibility remain unverified. The prior Chromium suite separately verified closed-tab lease expiry. The native CLI's earlier model-authentication error did not recur in the signed-in Desktop chat.
+
+
 
 ## Files changed
 
