@@ -202,18 +202,31 @@
 
 @media (max-width: 767px) {
     .header {
-        padding: 8px 10px;
+        padding: 6px 8px;
+        gap: 6px;
     }
     .subtitle {
         display: none;
     }
-    .modeGroup {
+    .headerRight {
         width: 100%;
-        justify-content: space-between;
+        margin-left: 0;
+        gap: 6px;
+    }
+    .modeGroup {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        gap: 4px;
     }
     .modeGroup :global(.optical-key) {
-        flex: 1 1 0%;
-        min-height: 40px;
+        min-height: 44px;
         justify-content: center;
+        --ok-font-size: 12px;
     }
+}
+@media (max-height: 499px) and (orientation: landscape) {
+    .header { padding: 4px 8px; gap: 6px; }
+    .subtitle, .audioPill { display: none; }
+    .splitGrid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); grid-template-rows: minmax(0, 1fr); }
 }

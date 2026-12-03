@@ -137,8 +137,28 @@
 .bar .key { border: 0; border-radius: 0; border-left: 1px solid #35432c; background: none; box-shadow: none; }
 @media(max-width:767px) {
     .bar > .brand,.bar > .readouts,.bar > .meters { display: none; }
-    .bar > .nav { grid-column: 1/-1; grid-row: 2; }
-    .bar > .transport { grid-column: 1; grid-row: 1; }
+    .bar > .nav { grid-column: 1/-1; grid-row: 2; min-width: 0; max-width: 100%; overflow: hidden; }
+    .bar > .transport { grid-column: 1; grid-row: 1; min-width: 0; }
     .bar > .docks { grid-column: 2; grid-row: 1; }
     .bar > .settings { grid-column: 3; grid-row: 1; }
+}
+@media(max-width:599px) {
+    .bar > .docks { display: none; }
+    .bar > .settings { grid-column: 2; grid-row: 1; justify-self: end; }
+}
+@media(max-height:499px) and (orientation: landscape) {
+    .bar {
+        display: flex;
+        align-items: center;
+        height: 44px;
+        min-height: 44px;
+        padding: 0 max(6px, var(--safe-right, 0px)) 0 max(6px, var(--safe-left, 0px));
+        gap: 6px;
+        overflow: visible;
+    }
+    .bar > .brand, .bar > .meters, .bar > .status { display: none; }
+    .bar > .readouts { display: flex; margin-left: auto; }
+    .bar > .nav { flex: 0 0 0; width: 0; overflow: visible; }
+    .bar > .docks { display: flex; }
+    .bar > .settings { display: flex; min-width: 44px; min-height: 44px; }
 }

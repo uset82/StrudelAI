@@ -107,10 +107,38 @@
 .wheelControl span { grid-column: 1; grid-row: 1; pointer-events: none; }
 .wheelControl b { font-weight: 500; color: #bdcbbd; }
 .wheelControl output { grid-column: 2; grid-row: 1; color: #e3cc9d; font-variant-numeric: tabular-nums; }
-.wheelControl input { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 22px; margin: 0; accent-color: #cfba8d; cursor: ew-resize; }
+.wheelControl input { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 22px; margin: 0; accent-color: #cfba8d; cursor: ew-resize; touch-action: none; }
 @media (max-width: 767px) {
-    .wheelControl { position: relative; min-height: 44px; }
-    .wheelControl input { height: 44px; margin-block: -11px; }
+    .controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        width: 100%;
+        padding: 4px 0 2px;
+    }
+    .controls .chip {
+        width: 100%;
+        max-width: none;
+        min-height: 44px;
+    }
+    .wheelControl {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        max-width: none;
+        width: 100%;
+        position: relative;
+        min-height: 48px;
+        padding: 4px 8px;
+        border: 1px solid var(--g3d-seam, #35483e);
+        border-radius: 8px;
+        background: var(--g3d-moss, #1d2922);
+    }
+    .wheelControl input {
+        height: 44px;
+        margin-block: -6px;
+        touch-action: none;
+    }
+    .wheelControl input::-webkit-slider-thumb { width: 28px; height: 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .sectorFace { transition: none; }

@@ -153,29 +153,92 @@
     .garden-grow > #garden-comparison-bar { grid-row: 2; }
 }
 @media (max-width: 767px) {
-    .garden-instrument.instrument .garden-workflow-header { padding: 4px 6px 0; }
-    .garden-instrument .garden-name { flex: 1 1 0; gap: 6px; }
-    .garden-instrument .garden-name > div:first-child { width: 34px; height: 38px; }
-    .garden-instrument .garden-name svg { width: 22px; }
-    .garden-instrument .garden-name p { font-size: 9px; letter-spacing: 0; max-width: 40vw; text-overflow: ellipsis; }
-    .garden-instrument .garden-heading-actions { flex: 0 0 auto; gap: 2px; }
-    .garden-instrument .garden-mobile-track { width: 62px; height: 40px; padding: 0 4px; font-size: 11px; }
-    .garden-instrument .garden-sound-select { width: 84px; height: 40px; padding: 0 4px; font-size: 11px; }
-    .garden-instrument .garden-workflow-row { flex-wrap: wrap; margin-top: 2px; }
-    .garden-instrument .garden-workflow-row nav { flex: 1 1 100%; width: 100%; }
-    .garden-instrument .garden-workflow-row nav .optical-key { --ok-pad-x: 3px; --ok-font-size: 12px; }
+    .garden-instrument.instrument .garden-workflow-header { padding: 6px 8px 0; }
+    .garden-instrument .garden-heading { flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 0; }
+    .garden-instrument .garden-name { flex: 1 1 calc(100% - 56px); min-width: 0; gap: 8px; }
+    .garden-instrument .garden-name > div:first-child { width: 38px; height: 38px; }
+    .garden-instrument .garden-name svg { width: 22px; height: 22px; }
+    .garden-instrument .garden-name h3 { font-size: clamp(16px, 4.4vw, 20px); white-space: normal; overflow: visible; text-overflow: clip; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .garden-instrument .garden-name p { font-size: 12px; letter-spacing: 0.02em; max-width: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .garden-instrument .garden-heading-actions {
+        flex: 1 1 100%;
+        width: 100%;
+        margin-left: 0;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) auto auto;
+        align-items: center;
+        gap: 6px;
+    }
+    .garden-instrument .garden-mobile-track,
+    .garden-instrument .garden-sound-select {
+        width: 100%;
+        max-width: none;
+        min-width: 0;
+        height: 44px;
+        min-height: 44px;
+        padding: 0 8px;
+        font-size: 13px;
+    }
+    .garden-instrument .garden-workflow-row { flex-wrap: wrap; margin-top: 6px; gap: 4px; }
+    .garden-instrument .garden-workflow-row nav {
+        flex: 1 1 100%;
+        width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scroll-snap-type: x proximity;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding: 2px 4px;
+        gap: 3px;
+        mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+    }
+    .garden-instrument .garden-workflow-row nav::-webkit-scrollbar { display: none; }
+    .garden-instrument .garden-workflow-row nav .optical-key {
+        flex: 0 0 auto;
+        min-height: 44px;
+        --ok-pad-x: 12px;
+        --ok-font-size: 13px;
+        scroll-snap-align: center;
+    }
     .garden-instrument .garden-workflow-row nav svg { display: none; }
-    .garden-instrument .garden-audio-state { --ok-pad-x: 4px; --ok-font-size: 10px; width: 48px; white-space: normal; line-height: 1.1; }
-    .garden-instrument .garden-audio-state i { display: none; }
-    .garden-instrument .garden-heading-actions .garden-library-open, .garden-instrument .garden-library .garden-library-close { display: inline-flex; }
-    .garden-instrument[data-garden-page="grow"] main { padding: 4px; }
+    .garden-instrument .garden-audio-state {
+        --ok-pad-x: 10px;
+        --ok-font-size: 12px;
+        width: auto;
+        min-height: 44px;
+        white-space: nowrap;
+        line-height: 1.15;
+    }
+    .garden-instrument .garden-heading-actions .garden-library-open,
+    .garden-instrument .garden-library .garden-library-close {
+        display: inline-flex;
+        min-width: 44px;
+        min-height: 44px;
+    }
+    .garden-instrument[data-garden-page="grow"] main { padding: 4px 6px 8px; }
+    .garden-grow .garden-bulb-frame {
+        --garden-ring-size: min(88vw, 56dvh, calc(100cqw - 8px));
+        --garden-ring-shift: 0px;
+        --garden-ring-center: 50%;
+        padding-top: 2px;
+    }
+    .garden-bulb-frame > #garden-radial-control,
+    .garden-bulb-frame [data-grow-controls] { translate: none; }
     .garden-instrument .garden-grow .garden-library[data-open="false"] { display: none; }
     .garden-instrument .garden-grow .garden-library[data-open="true"] { display: flex; position: fixed; inset: 0 0 0 auto;
-        z-index: 81; width: min(350px,94vw); height: 100%; background: #172717; }
+        z-index: 81; width: min(350px,94vw); height: 100%; padding-bottom: var(--safe-bottom, 0px); background: #172717; }
     .garden-instrument .garden-library-scrim { display: block; position: fixed; inset: 0; width: 100%; height: 100%; background: #0009; z-index: 80; border: 0; }
     .garden-library .garden-library-list .garden-patch-row { grid-template-columns: 44px minmax(0,1fr) 44px; }
     .garden-library .garden-patch-select > svg { max-width: 52px; }
     .garden-extra .garden-track-buttons, .garden-workflow-header > .garden-track-buttons { display: none; }
+}
+@media (max-width: 420px) {
+    .garden-instrument .garden-heading-actions {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .garden-instrument .garden-heading-actions .garden-library-open { grid-column: 2; grid-row: 2; width: 100%; justify-content: center; }
+    .garden-instrument .garden-audio-state { grid-column: 1; grid-row: 2; width: 100%; justify-content: center; }
 }
 /* The instrument row follows the radial frame's intrinsic height. The library
    scrolls within the row instead of sizing the row around all nine patches. */
@@ -230,3 +293,54 @@
     box-shadow: inset 0 1px #f6ce8177, 0 2px 6px #0204006b;
 }
 .garden-instrument #garden-comparison-bar button[data-slot="Original"][aria-pressed="true"]::after { display: none; }
+
+@media (max-height: 499px) and (orientation: landscape) {
+    .garden-instrument.instrument .garden-workflow-header { padding: 3px 6px 0; }
+    .garden-instrument .garden-heading { flex-wrap: nowrap; min-height: 36px; gap: 6px; }
+    .garden-instrument .garden-name > div:first-child,
+    .garden-instrument .garden-name p { display: none; }
+    .garden-instrument .garden-name h3 { font-size: 14px; white-space: nowrap; }
+    .garden-instrument .garden-heading-actions {
+        flex: 0 0 auto;
+        width: auto;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+    }
+    .garden-instrument .garden-mobile-track,
+    .garden-instrument .garden-sound-select { width: auto; max-width: 118px; height: 34px; min-height: 34px; font-size: 12px; padding: 0 6px; }
+    .garden-instrument .garden-audio-state,
+    .garden-instrument .garden-heading-actions .garden-library-open { min-height: 36px; height: 36px; }
+    .garden-instrument .garden-workflow-row { margin-top: 2px; }
+    .garden-instrument .garden-workflow-row nav { padding: 1px 2px; }
+    .garden-instrument .garden-workflow-row nav .optical-key { min-height: 34px; --ok-font-size: 12px; --ok-pad-x: 10px; }
+    .garden-instrument[data-garden-page="grow"] main { padding: 3px 6px; }
+    .garden-instrument.instrument .garden-grow {
+        display: flex !important;
+        flex-direction: column;
+        gap: 8px;
+        height: 100%;
+        overflow-y: auto;
+    }
+    .garden-instrument .garden-grow > .garden-seed { flex: none; width: 100%; }
+    .garden-instrument .garden-grow > .garden-seed .garden-map-well { height: auto !important; min-height: 0; overflow: visible; }
+    .garden-grow .garden-bulb-frame {
+        display: grid;
+        grid-template-columns: minmax(180px, 38%) minmax(0, 1fr);
+        grid-template-rows: auto auto;
+        align-items: start;
+        justify-items: center;
+        gap: 6px 12px;
+        padding-top: 0 !important;
+        --garden-ring-size: min(34vw, calc(var(--app-height, 100dvh) - 132px), 215px);
+        --garden-ring-shift: 0px;
+        --garden-ring-center: 50%;
+    }
+    .garden-bulb-frame > #garden-radial-control { grid-column: 1; grid-row: 1; translate: none; }
+    .garden-bulb-frame [data-grow-controls] { grid-column: 1; grid-row: 2; width: 100%; translate: none; }
+    .garden-bulb-frame > :last-child { grid-column: 2; grid-row: 1 / 3; width: 100%; align-self: start; }
+    .garden-instrument .garden-grow > #garden-comparison-bar { flex: none; width: 100%; position: relative; z-index: 2; }
+    .garden-instrument .garden-subview-grid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    }
+}

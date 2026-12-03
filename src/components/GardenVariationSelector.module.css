@@ -95,12 +95,17 @@
     .slot { transition: none; }
 }
 
-/* Phone: the row keeps its four slots but gives the labels room. */
-@media (max-width: 460px) {
-    .row .slot {
-        --ok-pad-x: 6px;
-        --ok-pad-y: 5px;
+/* Phone: 2×2 grid so Original, A, B, and C always fit cleanly with full readable labels. */
+@media (max-width: 599px) {
+    .row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
     }
-    .slotCaption { display: none; }
-    .row { grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr)); }
+    .row .slot {
+        --ok-pad-x: 8px;
+        --ok-pad-y: 6px;
+        min-height: 48px;
+    }
+    .slotLabel { font-size: 13px; }
+    .slotCaption { display: block; font-size: 12px; }
 }

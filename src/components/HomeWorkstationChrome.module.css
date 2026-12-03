@@ -7,9 +7,10 @@
     display: grid;
     grid-template-rows: auto auto minmax(360px, 1fr) auto;
     gap: 8px;
-    height: 100dvh;
+    height: 100svh;
+    height: var(--app-height, 100dvh);
     min-height: 0;
-    padding: 0 clamp(16px, 3.4vw, 46px) 12px;
+    padding: var(--safe-top, 0px) max(clamp(16px, 3.4vw, 46px), var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) max(clamp(16px, 3.4vw, 46px), var(--safe-left, 0px));
     background:
         radial-gradient(72% 56% at 50% 42%, rgba(36, 56, 44, 0.56) 0%, rgba(16, 26, 20, 0.35) 56%, transparent 82%),
         radial-gradient(88% 50% at 50% 0%, #192820 0%, transparent 62%),
@@ -143,13 +144,28 @@
 }
 
 @media (max-width: 560px) {
-    .chrome { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+    .chrome { padding-bottom: calc(10px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + var(--keyboard-inset, 0px)); }
     .nav { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; min-height: 52px; }
     .links button:nth-child(2), .links button:nth-child(3) { display: none; }
-    .hero { font-size: clamp(26px, 8.6vw, 34px); }
+    .hero { font-size: clamp(24px, 8vw, 34px); }
     .sub { font-size: 12px; }
     .deck { gap: 6px; }
-    .deck > :global(.wb-record-sleeve) { width: min(34vh, 230px); }
+    .deck > :global(.wb-record-sleeve) { width: min(34svh, 230px); }
+}
+@media (max-height: 499px) and (orientation: landscape) {
+    .chrome {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto minmax(0, 1fr);
+        gap: 6px 14px;
+        padding-bottom: calc(6px + var(--safe-bottom, 0px));
+    }
+    .nav { grid-column: 1 / -1; min-height: 44px; }
+    .heroBlock { grid-column: 2; grid-row: 2; align-self: end; justify-items: start; }
+    .hero { font-size: clamp(20px, 3.2vw, 28px); text-align: left; }
+    .sub { display: none; }
+    .deck { grid-column: 1; grid-row: 2 / 4; height: 100%; }
+    .deck > :global(.wb-record-sleeve) { width: min(40vw, 62dvh); }
+    .requestArea { grid-column: 2; grid-row: 3; align-self: start; }
 }
 
 @media (prefers-reduced-motion: reduce) {

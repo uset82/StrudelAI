@@ -1832,6 +1832,11 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
         updateParent({ fx: next });
     }, [activeFx, updateParent]);
 
+    useEffect(() => {
+        const activeSubTab = rootRef.current?.querySelector<HTMLElement>('.garden-workflow-row nav button[aria-pressed="true"]');
+        activeSubTab?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }, [page]);
+
     const trackButtons = <div className="garden-track-buttons optical-key-group max-w-full overflow-x-auto studio-scrollbar" role="group" aria-label="Garden tracks">
         {TRACKS.map(track => <button key={track} type="button" className="optical-key optical-key--tab shrink-0"
             onClick={() => switchTrack(track)} aria-pressed={activeTrack === track}>
@@ -2298,7 +2303,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                     )}
 
                     {page === 'dna' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+                        <div className="garden-subview-grid studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                             <section className="rounded-lg border border-white/10 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                                     <div>
@@ -2449,7 +2454,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                     )}
 
                     {page === 'genopatch' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
+                        <div className="garden-subview-grid studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
                             <section className="rounded-lg border border-white/10 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-300">
                                     <Upload className="h-4 w-4" />
@@ -2643,7 +2648,7 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                     )}
 
                     {page === 'perform' && (
-                        <div className="studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
+                        <div className="garden-subview-grid studio-scrollbar grid h-full min-h-0 min-w-0 grid-cols-1 gap-3 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
                             <section className="rounded-lg border border-fuchsia-300/20 bg-[#0d1218] p-4">
                                 <div className="mb-4 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-fuchsia-200">
                                     <Zap className="h-4 w-4" />

@@ -64,6 +64,12 @@ export interface StudioSettingsPopoverProps {
     onTestAudio(): void;
     chatOpen: boolean;
     onToggleChat(): void;
+    /** When true on narrow/landscape phones, panel toggles fold into this overflow menu. */
+    compactOverflow?: boolean;
+    browserOpen?: boolean;
+    onToggleBrowser?: () => void;
+    mixerOpen?: boolean;
+    onToggleMixer?: () => void;
 }
 
 export interface ProjectBrowserAction {

@@ -205,8 +205,8 @@
 .log:focus-visible { outline-offset: -4px; border-radius: var(--g3d-radius-panel); }
 
 @media (max-width: 640px) {
-    .composer { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-    .composer textarea { grid-column: 2 / -1; height: calc(2lh + 16px); }
+    .composer { grid-template-columns: auto minmax(0, 1fr) auto auto; padding: 8px 10px; }
+    .composer textarea { grid-column: 2 / -1; height: calc(2lh + 16px); font-size: 16px; }
     .mic { grid-column: 3; }
     .example { grid-column: 4; }
     .generate { grid-column: 1 / -1; min-height: 46px; }

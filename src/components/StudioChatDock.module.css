@@ -289,7 +289,8 @@
 @media(max-width:767px) {
     .dock[data-garden]::before { display:none; }
     .header > .iconButton { width:44px; min-width:44px; }
-    .composeArea { margin:5px 6px max(6px,env(safe-area-inset-bottom)); }
+    .composeArea { margin:5px 6px calc(6px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + var(--keyboard-inset, 0px)); }
+    .form input { font-size: 16px; }
 }
 .dock[data-garden]::before { filter: blur(3px); opacity: .88; }
 .titleGroup { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px; }

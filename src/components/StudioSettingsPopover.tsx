@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, Settings, MessageSquareText, RotateCcw, X } from 'lucide-react';
+import { AudioLines, Check, MoreHorizontal, PanelLeft, Settings, SlidersHorizontal, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import type { StudioSettingsPopoverProps } from './studioChromeTypes';
 import styles from './StudioSettingsPopover.module.css';
 
@@ -19,6 +19,7 @@ const QUALITIES = [
 export function StudioSettingsPopover({
     quality, onQualityChange, reducedMotion, onReducedMotionChange,
     onTestAudio, chatOpen, onToggleChat,
+    compactOverflow = false, browserOpen, onToggleBrowser, mixerOpen, onToggleMixer,
 }: StudioSettingsPopoverProps) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
@@ -46,8 +47,9 @@ export function StudioSettingsPopover({
     return <div className={styles.root} ref={root}>
         <button ref={trigger} type="button" className={styles.trigger}
             aria-label="Studio settings" aria-expanded={open} aria-haspopup="dialog"
+            title={compactOverflow ? 'Panels and studio settings' : 'Studio settings'}
             onClick={() => setOpen(current => !current)}>
-            <Settings aria-hidden="true"/>
+            {compactOverflow ? <MoreHorizontal aria-hidden="true"/> : <Settings aria-hidden="true"/>}
         </button>
         {open && <div className={styles.menu} role="dialog" aria-label="Studio settings">
             <header className={styles.head}>
@@ -85,10 +87,22 @@ export function StudioSettingsPopover({
                 </div>
             </fieldset>
 
+            {compactOverflow && (onToggleBrowser || onToggleMixer) && <fieldset className={styles.group}>
+                <legend>Panels</legend>
+                {onToggleBrowser && <button type="button" className={styles.row} aria-pressed={browserOpen} onClick={() => { setOpen(false); onToggleBrowser(); }}>
+                    <PanelLeft aria-hidden="true"/>
+                    {browserOpen ? 'Hide Project browser' : 'Show Project browser'}
+                </button>}
+                {onToggleMixer && <button type="button" className={styles.row} aria-pressed={mixerOpen} onClick={() => { setOpen(false); onToggleMixer(); }}>
+                    <SlidersHorizontal aria-hidden="true"/>
+                    {mixerOpen ? 'Hide Mixer' : 'Show Mixer'}
+                </button>}
+            </fieldset>}
+
             <button type="button" className={styles.row} onClick={onTestAudio}>
                 <AudioLines aria-hidden="true"/>Test audio output
             </button>
-            <button type="button" className={styles.row} aria-pressed={chatOpen} onClick={onToggleChat}>
+            <button type="button" className={styles.row} aria-pressed={chatOpen} onClick={() => { if (compactOverflow) setOpen(false); onToggleChat(); }}>
                 <MessageSquareText aria-hidden="true"/>
                 {chatOpen ? 'Hide Strudel chat' : 'Show Strudel chat'}
             </button>

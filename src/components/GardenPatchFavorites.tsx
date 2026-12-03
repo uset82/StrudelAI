@@ -50,12 +50,12 @@ export function GardenPatchFavorites({ current, onRecall, button, control }: {
         }
     }
 
-    return <fieldset className="mt-2 border-t border-white/10 pt-1.5">
-        <legend className="pr-2 font-semibold text-slate-300">Patch favorites</legend>
-        <div className="flex flex-wrap items-end gap-2">
+    return <fieldset className="mt-3 border-t border-[#35483e] pt-2">
+        <legend className="pr-2 font-semibold text-[#eef2eb]">Patch favorites</legend>
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-end">
             <button type="button" className={button} onClick={() => update('save', current)}>Save patch favorite</button>
             {favorite && <>
-                <label>Saved patch favorites<select className={control} value={key} onChange={event => {
+                <label className="block w-full sm:w-auto">Saved patch favorites<select className={control} value={key} onChange={event => {
                     setSelected(event.currentTarget.value); setShownKey(''); setStatus('');
                 }}>{recipes?.map(plan => <option key={gardenFavoriteKey(plan)} value={gardenFavoriteKey(plan)}>
                     {plan.trackId} · {plan.seed} / {plan.depth} / branch {plan.branch}

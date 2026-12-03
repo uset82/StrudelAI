@@ -44,6 +44,8 @@ import { SynplantGarden } from './SynplantGarden';
 import { GardenComparisonContext } from './GardenComparisonContext';
 import { useGardenStore } from '@/store/useGardenStore';
 import { useStudioGardenChat } from './StudioGardenChat';
+import { useVisualViewportCssVars } from '@/hooks/useVisualViewport';
+import { IosAudioUnlockBanner } from './IosAudioUnlockBanner';
 import { StudioTopBar, StudioKeyReadout } from './StudioTopBar';
 import { StudioLedMeters } from './StudioLedMeters';
 import { StudioSettingsPopover } from './StudioSettingsPopover';
@@ -412,6 +414,10 @@ export default function SonicInterface() {
     const [narrow, setNarrow] = useState(() => window.innerWidth < 1100);
     const [wide, setWide] = useState(() => window.innerWidth >= 1200);
     const [mobile, setMobile] = useState(() => window.innerWidth < 768);
+    const [compactPhone, setCompactPhone] = useState(() => window.innerWidth < 600);
+    const [landscapePhone, setLandscapePhone] = useState(() => window.innerHeight < 500 && window.innerWidth > window.innerHeight);
+    const [landscapePromptOpen, setLandscapePromptOpen] = useState(false);
+    useVisualViewportCssVars();
     const [assistantDock, setAssistantDock] = useState<boolean | null>(() => {
         const stored = readLocal('aether:rightPanelCollapsed');
         return stored === null ? null : stored === '0';
@@ -441,18 +447,35 @@ export default function SonicInterface() {
     useEffect(() => { playlistRef.current = arrangement; }, [arrangement]);
     useEffect(() => {
         const update = () => {
-            setNarrow(window.innerWidth < 1100);
-            setWide(window.innerWidth >= 1200);
-            setMobile(window.innerWidth < 768);
-            setDrawer(null);
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            setNarrow(w < 1100);
+            setWide(w >= 1200);
+            setMobile(w < 768);
+            setCompactPhone(w < 600);
+            const isLandscapeCompact = h < 500 && w > h;
+            setLandscapePhone(isLandscapeCompact);
+            if (!isLandscapeCompact) setLandscapePromptOpen(false);
         };
         const tablet = window.matchMedia('(max-width: 1099px)');
         const phone = window.matchMedia('(max-width: 767px)');
+        const compact = window.matchMedia('(max-width: 599px)');
+        const landscape = window.matchMedia('(max-height: 499px) and (orientation: landscape)');
         const desktop = window.matchMedia('(min-width: 1200px)');
         desktop.addEventListener('change', update);
         tablet.addEventListener('change', update);
         phone.addEventListener('change', update);
-        return () => { desktop.removeEventListener('change', update); tablet.removeEventListener('change', update); phone.removeEventListener('change', update); };
+        compact.addEventListener('change', update);
+        landscape.addEventListener('change', update);
+        window.addEventListener('orientationchange', update);
+        return () => {
+            desktop.removeEventListener('change', update);
+            tablet.removeEventListener('change', update);
+            phone.removeEventListener('change', update);
+            compact.removeEventListener('change', update);
+            landscape.removeEventListener('change', update);
+            window.removeEventListener('orientationchange', update);
+        };
     }, []);
     const closeDrawer = useCallback(() => {
         setDrawer(null);
@@ -609,6 +632,10 @@ export default function SonicInterface() {
         displayView(mode);
         setDrawer(null);
     }, []);
+    useEffect(() => {
+        const activeTab = document.querySelector<HTMLElement>('.wb-tabs button[aria-pressed="true"]');
+        activeTab?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }, [viewMode]);
     useEffect(() => {
         const followLink = () => {
             if (isStudioHome(new URL(location.href))) {
@@ -1508,7 +1535,7 @@ export default function SonicInterface() {
         setTransportMode('PAT');
         setViewMode('simple');
     }}/>;
-    return <GardenComparisonContext.Provider value={gardenComparison}><div className="wb-studio wb-botanical" data-workspace={viewMode} onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
+    return <GardenComparisonContext.Provider value={gardenComparison}><div className="wb-studio wb-botanical" data-workspace={viewMode} data-landscape-compact={landscapePhone ? 'true' : undefined} data-compact-phone={compactPhone ? 'true' : undefined} onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
         onBlur={e => displayHint(e.relatedTarget)} onMouseLeave={() => displayHint(document.activeElement)}>
         <link rel="icon" href={GROOVE_ICON}/>
         <StudioTopBar transportAttributes={{
@@ -1545,12 +1572,16 @@ export default function SonicInterface() {
         docks={<div className="wb-dock-switches">
                 {!ssnnWorkspace && <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>}
                 <button ref={mixerTrigger} data-hint="Toggle mixer" data-shortcut="F9" onClick={toggleMixer} aria-pressed={mixerVisible} aria-label="Mixer" title="Mixer"><SlidersHorizontal/><span>Mixer</span></button>
-                <button data-hint="Toggle studio assistant" onClick={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }} aria-pressed={assistantVisible} aria-label="Toggle assistant" title="Studio assistant"><MessageSquare/><span>Chat</span></button>
+                <button data-hint="Toggle studio assistant" onClick={() => { if (landscapePhone && !assistantVisible) { setLandscapePromptOpen(open => !open); } else { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); } }} aria-pressed={assistantVisible || (landscapePhone && landscapePromptOpen)} aria-label="Toggle assistant" title="Studio assistant"><MessageSquare/><span>Chat</span></button>
             </div> }
         settings={<StudioSettingsPopover quality={quality} onQualityChange={useGardenStore.getState().setQuality}
             reducedMotion={reducedMotion} onReducedMotionChange={useGardenStore.getState().setReducedMotion}
-            onTestAudio={testAudioOutput} chatOpen={assistantVisible} onToggleChat={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }}/>}
+            onTestAudio={testAudioOutput} chatOpen={assistantVisible} onToggleChat={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }}
+            compactOverflow={compactPhone || landscapePhone}
+            browserOpen={browserVisible} onToggleBrowser={!ssnnWorkspace ? toggleBrowser : undefined}
+            mixerOpen={mixerVisible} onToggleMixer={toggleMixer}/>}
         />
+        <IosAudioUnlockBanner isAudioReady={isAudioReady} audioError={unlockError || playbackError} onUnlock={startSession}/>
         {ssnnWorkspace && <>
             <input {...labFiles.fileInputProps} hidden />
             {labFiles.notice && <p className={labShellStyles.fileNotice} role={labFiles.notice.kind === 'error' ? 'alert' : 'status'}>{labFiles.notice.message}</p>}
@@ -1562,7 +1593,7 @@ export default function SonicInterface() {
                     <div hidden={viewMode !== 'hub'} className="wb-pane wb-scroll"><StudioHub onChoose={submit}><button type="button" onClick={openHome}>Open Home</button>{viewMode === 'hub' && chatDrafts}<button onClick={() => void startSession()}>Initialize audio</button></StudioHub></div>
                     <div hidden={!isPlaylist} className="wb-pane">
                         <ArrangementView arrangement={arrangement} onUpdate={updatePlaylist} onBuildCode={buildArrangementCode} active={isPlaylist} trackTransportWhileHidden={songMode}
-                            sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile}
+                            sessionState={state} isAudioReady={isAudioReady} getCycleOrigin={() => cycleOrigin.current} shellTransport mixerOpen={songMode && mixerDock && !mobile && !landscapePhone}
                             onRequestPlay={() => void beginPlay()} onPositionChange={setBeatPosition} onSessionSync={() => setProjectName('Session arrangement')}/>
                         <details className="wb-tools" open={playlistDraftTools || Boolean(arrangementDraftControls.draft)} onToggle={e => setPlaylistDraftTools(e.currentTarget.open)}><summary>Arrangement drafts</summary><ArrangementDraftPanel {...arrangementDraftControls}/></details>
                     </div>
@@ -1701,9 +1732,9 @@ export default function SonicInterface() {
                         preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
                         textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
                 </div>
-                {!mobile && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
+                {!mobile && !landscapePhone && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
                 {!assistantVisible && speechError && <p role="alert" className="wb-error">{speechError}</p>}
-                {!assistantVisible && !ssnnWorkspace && promptBar()}
+                {!assistantVisible && !ssnnWorkspace && (!landscapePhone || landscapePromptOpen) && promptBar()}
             </main>
             {!narrow && assistantVisible && <aside className="wb-assistant" data-g3d-region="chat" aria-label="Studio assistant" id="studio-chat"
                 style={resizedChatWidth ? { '--chat-resized-width': `min(${resizedChatWidth}px, calc(100vw - 580px))` } as React.CSSProperties : undefined}>

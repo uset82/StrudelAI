@@ -334,7 +334,7 @@ export function StrudelCodeView({
     }, [stemSections]);
 
     return (
-        <div className={`${styles.editor} relative flex h-full min-h-0 min-w-0 flex-col font-mono text-[13px] max-sm:text-base`}>
+        <div className={`${styles.editor} relative flex h-full min-h-0 min-w-0 flex-col font-mono text-[13px]`}>
             {runError && (
                 <div role="alert" className={styles.editorErrorBar}>
                     <div>{runError}</div>
@@ -518,7 +518,7 @@ export function StrudelCodeView({
                             {/* Highlighted code view behind the textarea */}
                             <pre
                                 ref={highlightRef}
-                                className="strudel-code-highlight pointer-events-none absolute inset-0 z-0 h-full w-full overflow-visible whitespace-pre py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-[#eef2eb] max-sm:pl-12 max-sm:text-base max-sm:leading-6"
+                                className="strudel-code-highlight pointer-events-none absolute inset-0 z-0 h-full w-full overflow-visible whitespace-pre py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-[#eef2eb] max-sm:pl-12 max-sm:text-[13px] max-sm:leading-6"
                                 dangerouslySetInnerHTML={{ __html: combinedHtml }}
                                 aria-hidden="true"
                             />
@@ -530,7 +530,7 @@ export function StrudelCodeView({
                                 name="strudelCode"
                                 aria-label="Strudel code editor"
                                 title="Run with Ctrl+Enter or ⌘+Enter. Press Escape then Tab to leave the editor."
-                                className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-[#7ee058]/25 selection:text-transparent placeholder:text-[#788f7b] max-sm:pl-12 max-sm:text-base max-sm:leading-6`}
+                                className={`${styles.editorCursor} absolute inset-0 z-10 h-full w-full cursor-text resize-none overflow-hidden whitespace-pre border-none bg-transparent py-3 pl-[68px] pr-4 font-mono text-[13px] leading-6 text-transparent outline-none selection:bg-[#7ee058]/25 selection:text-transparent placeholder:text-[#788f7b] max-sm:pl-12 max-sm:text-[13px] max-sm:leading-6`}
                                 value={editableCode}
                                 wrap="off"
                                 onPaste={(e) => {

@@ -64,13 +64,25 @@
     .bar { transition: none; }
 }
 
-/* Phone: Play and Apply keep the first line, the phrase drops below. */
-@media (max-width: 460px) {
-    .bar { padding: 7px 8px 8px; }
-    .transport { gap: 5px; }
+/* Phone: 2×2 action grid so Audition, Plant seed, Capture phrase, and Apply sound never clip. */
+@media (max-width: 599px) {
+    .bar { padding: 8px; gap: 8px; }
+    .transport {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+    .transport > button {
+        width: 100%;
+        min-height: 44px;
+        justify-content: center;
+        white-space: normal;
+        text-align: center;
+        margin-left: 0;
+    }
     .play span,
-    .capture span { font-size: 11px; }
-    .source { order: 3; flex-basis: 100%; }
+    .capture span { font-size: 12.5px; }
+    .source { grid-column: 1 / -1; order: -1; }
 }
 .source[data-has-phrase="false"] { display: none; }
 @media (min-width: 768px) {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { AudioLines, Braces, Clipboard, Copy, Drum, Flag, Guitar, ListMusic, Mic, MoreHorizontal, Music2, Pause, Play, Plus, Repeat2, Scissors, SlidersHorizontal, Square, Trash2, Waves } from 'lucide-react';
+import { AudioLines, Braces, Clipboard, Copy, Drum, Flag, Guitar, ListMusic, Mic, MoreHorizontal, Music2, Pause, Play, Plus, Repeat2, Scissors, SlidersHorizontal, Square, Trash2, Waves, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ArrangementState, Clip, Lane, SonicSessionState } from '@/types/sonic';
 import { ARRANGEMENT_TRACK_COLORS, createArrangementFromSession, createDefaultArrangement, flattenLanes, formatBarTime, hasSessionPatterns } from '@/lib/arrangement/sessionSync';
 import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arrangement/commands';
@@ -157,6 +157,8 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
     const [menu, setMenu] = useState<{ clip: Clip; x: number; y: number } | null>(null);
     const [laneMenu, setLaneMenu] = useState(false);
     const [barWidth, setBarWidth] = useState(64);
+    const [zoomFactor, setZoomFactor] = useState(1);
+    const [baseBarWidth, setBaseBarWidth] = useState(64);
     const [clock, setClock] = useState(arrangement.currentBar);
     const [rangeDrag, setRangeDrag] = useState<{ anchor: number; end: number } | null>(null);
     const viewport = useRef<HTMLDivElement>(null);
@@ -169,6 +171,9 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
     const callback = useRef(onPositionChange);
     const cycleOrigin = useRef(getCycleOrigin);
     const widthRef = useRef(barWidth);
+    const pinchPointers = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const pinchOrigin = useRef<{ dist: number; zoom: number } | null>(null);
+    const lanePressTimer = useRef<{ timer: number; x: number; y: number; pointerId: number } | null>(null);
     const selectedLane = lanes.find(lane => lane.clips.some(clip => clip.id === selectedId)) ?? lanes.find(lane => lane.id === laneId) ?? lanes[0];
     const selected = selectedLane?.clips.find(clip => clip.id === selectedId);
     const timelineWidth = barWidth * arrangement.totalBars;
@@ -178,13 +183,19 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
         const measure = () => {
             if (!viewport.current || !header.current) return;
             const available = viewport.current.clientWidth - header.current.getBoundingClientRect().width;
-            if (available > 0) setBarWidth(Math.max(46, Math.floor(available / Math.min(16, arrangement.totalBars))));
+            if (available > 0) setBaseBarWidth(Math.max(46, Math.floor(available / Math.min(16, arrangement.totalBars))));
         };
         const watcher = new ResizeObserver(measure);
         watcher.observe(viewport.current);
         measure();
         return () => watcher.disconnect();
     }, [active, arrangement.totalBars]);
+    useEffect(() => {
+        setBarWidth(Math.max(36, Math.round(baseBarWidth * zoomFactor)));
+    }, [baseBarWidth, zoomFactor]);
+    useEffect(() => () => {
+        if (lanePressTimer.current) window.clearTimeout(lanePressTimer.current.timer);
+    }, []);
     useLayoutEffect(() => {
         callback.current = onPositionChange;
         cycleOrigin.current = getCycleOrigin;
@@ -344,6 +355,18 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
                         }}>{choice.name}</button>)}</div>}
                 </div>
                 <button type="button" aria-label="Add marker at playhead" title="Add marker at playhead" onClick={addMarker}><Flag /><span>Marker</span></button>
+                <div className="playlist-zoom-group" role="group" aria-label="Timeline zoom">
+                    <button type="button" aria-label="Zoom out timeline" title="Zoom out timeline"
+                        disabled={zoomFactor <= 0.65}
+                        onClick={() => setZoomFactor(z => Math.max(0.6, Math.round((z - 0.2) * 100) / 100))}>
+                        <ZoomOut />
+                    </button>
+                    <button type="button" aria-label="Zoom in timeline" title="Zoom in timeline"
+                        disabled={zoomFactor >= 2.4}
+                        onClick={() => setZoomFactor(z => Math.min(2.5, Math.round((z + 0.2) * 100) / 100))}>
+                        <ZoomIn />
+                    </button>
+                </div>
                 <div className="playlist-tool-end">
                     {sessionState && sessionState.bpm !== arrangement.bpm &&
                         <span className="playlist-bpm-drift" role="status"
@@ -372,7 +395,33 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
                 <input type="number" min={40} max={240} value={bpm} aria-label="Arrangement tempo in beats per minute"
                     onChange={e => { const value = e.currentTarget.valueAsNumber; if (value >= 40 && value <= 240) onUpdate({ ...arrangement, bpm: value }); }} />
             </div>}
-            <div className="playlist-scroll" ref={viewport}>
+            <div className="playlist-scroll" ref={viewport}
+                onPointerDown={e => {
+                    if (e.pointerType !== 'touch') return;
+                    pinchPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    if (pinchPointers.current.size === 2) {
+                        const [a, b] = Array.from(pinchPointers.current.values());
+                        pinchOrigin.current = { dist: Math.max(12, Math.hypot(a.x - b.x, a.y - b.y)), zoom: zoomFactor };
+                    }
+                }}
+                onPointerMove={e => {
+                    if (e.pointerType !== 'touch' || !pinchPointers.current.has(e.pointerId)) return;
+                    pinchPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+                    if (pinchPointers.current.size === 2 && pinchOrigin.current) {
+                        const [a, b] = Array.from(pinchPointers.current.values());
+                        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                        const ratio = dist / pinchOrigin.current.dist;
+                        setZoomFactor(Math.max(0.6, Math.min(2.5, Math.round(pinchOrigin.current.zoom * ratio * 100) / 100)));
+                    }
+                }}
+                onPointerUp={e => {
+                    pinchPointers.current.delete(e.pointerId);
+                    if (pinchPointers.current.size < 2) pinchOrigin.current = null;
+                }}
+                onPointerCancel={e => {
+                    pinchPointers.current.delete(e.pointerId);
+                    if (pinchPointers.current.size < 2) pinchOrigin.current = null;
+                }}>
                 <div className="playlist-sheet" style={{ width: `calc(var(--playlist-head-width) + ${timelineWidth}px)` }}>
                     <div className="playlist-rulers">
                         <div className="playlist-ruler-head" ref={header}><span><Flag size={12} /> Markers</span><span>Tracks</span></div>
@@ -432,9 +481,42 @@ export function ArrangementView({ arrangement, onUpdate, onBuildCode, sessionSta
                                         edit({ type: 'edit_lane', laneId: lane.id, solo: !lane.solo })}>S</button>
                                 </div>
                             </div>
-                            <div className="lane-track-area playlist-lane" data-lane-id={lane.id} onClick={e => {
-                                setLaneId(lane.id); setSelectedId(null); setCursor(barAt(e.clientX, e.currentTarget.getBoundingClientRect().left, barWidth, totalBars));
-                            }} onDoubleClick={e => addClip(lane, barAt(e.clientX, e.currentTarget.getBoundingClientRect().left, barWidth, totalBars))}>
+                            <div className="lane-track-area playlist-lane" data-lane-id={lane.id}
+                                onPointerDown={e => {
+                                    if (e.pointerType === 'mouse' || (e.target as HTMLElement).closest('.playlist-clip')) return;
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    const bar = barAt(e.clientX, rect.left, barWidth, totalBars);
+                                    if (lanePressTimer.current) window.clearTimeout(lanePressTimer.current.timer);
+                                    const timer = window.setTimeout(() => {
+                                        lanePressTimer.current = null;
+                                        addClip(lane, bar);
+                                    }, 420);
+                                    lanePressTimer.current = { timer, x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+                                }}
+                                onPointerMove={e => {
+                                    const pending = lanePressTimer.current;
+                                    if (!pending || pending.pointerId !== e.pointerId) return;
+                                    if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 8) {
+                                        window.clearTimeout(pending.timer);
+                                        lanePressTimer.current = null;
+                                    }
+                                }}
+                                onPointerUp={e => {
+                                    const pending = lanePressTimer.current;
+                                    if (pending && pending.pointerId === e.pointerId) {
+                                        window.clearTimeout(pending.timer);
+                                        lanePressTimer.current = null;
+                                    }
+                                }}
+                                onPointerCancel={() => {
+                                    if (lanePressTimer.current) {
+                                        window.clearTimeout(lanePressTimer.current.timer);
+                                        lanePressTimer.current = null;
+                                    }
+                                }}
+                                onClick={e => {
+                                    setLaneId(lane.id); setSelectedId(null); setCursor(barAt(e.clientX, e.currentTarget.getBoundingClientRect().left, barWidth, totalBars));
+                                }} onDoubleClick={e => addClip(lane, barAt(e.clientX, e.currentTarget.getBoundingClientRect().left, barWidth, totalBars))}>
                                 {lane.id === selectedLane?.id && !selected && <div className="playlist-edit-cursor" style={{ left: cursor * barWidth, width: barWidth }} />}
                                 {lane.clips.map(clip => <ClipBlock key={clip.id} clip={clip} lane={lane} barWidth={barWidth}
                                     selected={selectedId === clip.id} onSelect={() => choose(lane, clip)}

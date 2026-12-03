@@ -142,16 +142,19 @@
     .playlist-track-head { padding-inline: 5px; }
     .playlist-track-name { gap: 3px; }
 }
+.playlist-zoom-group { display: inline-flex; align-items: center; gap: 2px; }
 @media (max-width: 650px) {
+    .studio-playlist { --playlist-head-width: 112px; }
     .playlist-heading h2 { font-size: 14px; }
     .playlist-heading { gap: 3px; }
-    .playlist-tools { padding: 0 3px; gap: 0; flex-wrap: wrap; }
-    .playlist-tools button { padding-inline: 4px; }
+    .playlist-tools { padding: 2px 4px; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .playlist-tools::-webkit-scrollbar { display: none; }
+    .playlist-tools button { padding-inline: 4px; flex: none; }
     .playlist-tool-divider { display: none; }
     .playlist-tools > button > span, .playlist-add-track > button > span, .playlist-tool-end button > span { display: none; }
     /* The drift pill is a status, not a button label: keep it readable. */
-    .playlist-bpm-drift { font-size: 9px; padding-inline: 3px; }
-    .playlist-tools > button, .playlist-add-track > button, .playlist-tool-end button { width: 44px; min-height: 44px; }
+    .playlist-bpm-drift { font-size: 11px; padding-inline: 5px; }
+    .playlist-tools > button, .playlist-add-track > button, .playlist-tool-end button, .playlist-zoom-group button { width: 44px; min-width: 44px; min-height: 44px; }
     .playlist-small-menu button, .playlist-clip-menu button { min-height: 44px; width: 100%; }
     .playlist-clip-menu { max-height: min(80dvh, 600px); overflow-y: auto; }
     .playlist-clip-options { display: none; }
@@ -160,15 +163,37 @@
     .playlist-touch-actions { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; font-size: 12px; }
     .playlist-track-label { min-height: 44px; justify-content: center; }
     .playlist-track-name svg { display: none; }
-    .playlist-track-label { gap: 7px; }
-    .playlist-track-switches { gap: 1px; }
-    .playlist-track-switches button { position: relative; width: 44px; height: 44px; background: transparent; border: none; z-index: 0; }
-    .playlist-track-switches button::before { content: ""; position: absolute; inset: 8px; border: 1px solid #303b41; border-radius: 2px; background: #3b474d; z-index: -1; }
+    .playlist-track-label { gap: 4px; }
+    .playlist-track-switches { gap: 0; }
+    .playlist-track-switches button { position: relative; width: 32px; height: 44px; background: transparent; border: none; z-index: 0; }
+    .playlist-track-switches button::before { content: ""; position: absolute; inset: 10px 4px; border: 1px solid #303b41; border-radius: 2px; background: #3b474d; z-index: -1; }
     .playlist-track-switches button[aria-pressed="true"] { background: transparent; }
     .playlist-track-switches button[aria-pressed="true"]::before { background: #b5c486; }
-    .playlist-track-name strong { font-size: 13px; }
+    .playlist-track-name strong { font-size: 12px; }
     .playlist-status span + span { display: none; }
-    .playlist-strip input { width: 44px; min-height: 64px; border: none; border-radius: 0; background: linear-gradient(90deg, transparent 0 calc(50% - 3px), #253137 calc(50% - 3px) calc(50% + 3px), transparent calc(50% + 3px)); }
+    .playlist-strips { touch-action: pan-x; }
+    .playlist-strip input { width: 44px; min-height: 64px; touch-action: none; border: none; border-radius: 0; background: linear-gradient(90deg, transparent 0 calc(50% - 3px), #253137 calc(50% - 3px) calc(50% + 3px), transparent calc(50% + 3px)); }
+    .playlist-strip input::-webkit-slider-thumb { width: 28px; height: 14px; }
+}
+@media (max-height: 499px) and (orientation: landscape) {
+    .studio-playlist { --playlist-head-width: 112px; }
+    .playlist-tools { padding: 1px 4px; gap: 2px; min-height: 36px; overflow-x: auto; scrollbar-width: none; }
+    .playlist-tools::-webkit-scrollbar { display: none; }
+    .playlist-heading h2 { font-size: 13px; }
+    .playlist-tools > button > span, .playlist-add-track > button > span, .playlist-tool-end button > span { display: none; }
+    .playlist-tools button, .playlist-zoom-group button { min-width: 36px; min-height: 34px; padding: 2px 6px; }
+    .playlist-rulers { height: 32px; }
+    .playlist-ruler-head > span:first-child, .playlist-markers { display: none; }
+    .playlist-ruler-head > span:last-child { height: 32px; border-top: 0; }
+    .playlist-ruler { height: 32px; }
+    .playlist-row { height: clamp(38px, 12.2dvh, 46px); }
+    .playlist-tail-grid::after { background: repeating-linear-gradient(0deg, transparent 0 41px, #2c3a40 41px 42px); }
+    .playlist-track-head { padding: 0 4px 0 6px; }
+    .playlist-track-index { display: none; }
+    .playlist-track-name strong { font-size: 12px; }
+    .playlist-clip-caption { height: 16px; font-size: 11px; padding: 0 5px; }
+    .playlist-clip-events { top: 17px; height: calc(100% - 19px); }
+    .playlist-status { min-height: 20px; padding: 1px 8px; font-size: 11px; }
 }
 @media (max-height: 680px) { .playlist-strip { min-height: 75px; } .playlist-strip input { height: 38px; } }
 @media (prefers-reduced-motion: reduce) { .playlist-clip-events[data-updated] { animation: none; } }
