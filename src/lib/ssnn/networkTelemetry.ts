@@ -1,10 +1,41 @@
-import { SSNN_LAYERS, SSNN_NEURONS_PER_LAYER } from './engine';
+import { SSNN_NEURONS_PER_LAYER, SSNN_TOTAL_NEURONS, type SSNNEngine } from './engine';
+
+export type NeuronSample = { voltage: number; threshold: number; fired: boolean };
+export type NeuronTrace = { index: number; samples: NeuronSample[] };
+export type NeuralTick = {
+    spikes: number[];
+    strengths: Float32Array;
+    visualSpikes: Float32Array;
+    observation?: NeuronTrace;
+};
 
 /** Visual intensity is the engine's decaying display value, independent of emitted audio. */
 export type SsnnTelemetryFrame = {
     activity: ArrayLike<number>;
     spikes: readonly number[];
+    trace?: NeuronTrace;
 };
+
+export function stepNeuralTick(engine: SSNNEngine, spectrum?: Float32Array, observedNeuron = -1): NeuralTick {
+    const { updateRate, balanceTh } = engine.getState();
+    const steps = Math.max(1, Math.min(8, Math.round(updateRate)));
+    const spikes: number[] = [];
+    const strengths = new Float32Array(SSNN_TOTAL_NEURONS);
+    const observing = Number.isInteger(observedNeuron) && observedNeuron >= 0 && observedNeuron < SSNN_TOTAL_NEURONS;
+    const observation: NeuronTrace | undefined = observing ? { index: observedNeuron, samples: [] } : undefined;
+    for (let step = 0; step < steps; step++) {
+        for (const index of engine.step(spectrum, observedNeuron)) {
+            spikes.push(index);
+            strengths[index] = Math.max(strengths[index], engine.spikeStrengths[index]);
+        }
+        observation?.samples.push({
+            voltage: engine.observedPotential,
+            threshold: balanceTh,
+            fired: engine.spikes[observedNeuron] === 1,
+        });
+    }
+    return { spikes, strengths, visualSpikes: engine.visualSpikes, observation };
+}
 
 export function readNetworkSelection(frame: SsnnTelemetryFrame | null, layer: number, neuron?: number) {
     if (!frame) return { activity: 0, spikes: 0 };
@@ -23,37 +54,20 @@ export function readNetworkSelection(frame: SsnnTelemetryFrame | null, layer: nu
 
 type Position = readonly [number, number, number];
 
-/** The curves group layers for display. They do not represent measured synaptic connections. */
-export const layerCurves = Array.from({ length: SSNN_LAYERS }, (_, layer) => {
-    const side = layer < SSNN_LAYERS / 2 ? -1 : 1;
-    const index = layer % 16;
-    const span = index / 15;
-    const reach = side * (1.65 + span * 3.8);
-    const rise = Math.sin(index * 2.4 + side) * (1.65 - 0.65 * span);
-    const depth = Math.cos(index * 1.86) * (0.75 + 0.9 * span);
+export const specimenPath = '/models/ssnn/neural-specimen';
+export type SpecimenAnchors = {
+    points: Position[];
+    uv: Array<readonly [number, number]>;
+    camera: { position: Position; target: Position; width: number; height: number };
+};
 
-    return [
-        [0.13 * side, -0.2, 0],
-        [side * (0.65 + span * 1.4), 0.18 - rise * 0.3, -depth * 0.25],
-        [reach * 0.72, rise * 1.1 + 0.33 * Math.sin(index), depth * 0.8],
-        [reach, rise, depth],
-    ] satisfies Position[];
-});
-
-export function pointOnLayer(layer: number, t: number): Position {
-    const [start, first, second, end] = layerCurves[layer];
-    const s = 1 - t;
-    const at = (axis: 0 | 1 | 2) => s * s * s * start[axis] + 3 * s * s * t * first[axis]
-        + 3 * s * t * t * second[axis] + t * t * t * end[axis];
-    return [at(0), at(1), at(2)];
+export function isSpecimenAnchors(value: unknown): value is SpecimenAnchors {
+    if (typeof value !== 'object' || value === null) return false;
+    const { points, uv, camera } = value as SpecimenAnchors;
+    const isVector = (point: unknown, size: number) =>
+        Array.isArray(point) && point.length === size && point.every(Number.isFinite);
+    return Array.isArray(points) && points.length === SSNN_TOTAL_NEURONS && points.every(point => isVector(point, 3))
+        && Array.isArray(uv) && uv.length === SSNN_TOTAL_NEURONS && uv.every(point => isVector(point, 2))
+        && Boolean(camera && isVector(camera.position, 3) && isVector(camera.target, 3)
+            && Number.isFinite(camera.width) && camera.width > 0 && Number.isFinite(camera.height) && camera.height > 0);
 }
-
-export const neuronPositions = layerCurves.flatMap((_, layer) => (
-    Array.from({ length: SSNN_NEURONS_PER_LAYER }, (_, neuron): Position => {
-        const distance = neuron / (SSNN_NEURONS_PER_LAYER - 1);
-        const [x, y, z] = pointOnLayer(layer, 0.34 + distance * 0.66);
-        const spread = 0.045 + distance * 0.14;
-        const angle = neuron * 2.399963 + layer * 0.5;
-        return [x, y + Math.sin(angle) * spread, z + Math.cos(angle) * spread];
-    })
-));

@@ -77,12 +77,22 @@ try {
     await dialog.locator('[data-ssnn-inspector-view="2d"] canvas').waitFor();
     await page.waitForFunction(() => window.qaSsnnInspectorTicks() > 0
         && /^\d+%$/.test(document.querySelector('[aria-label="Selected activity"]')?.value ?? ''));
+    const trace = dialog.getByRole('region', { name: 'Neuron model' });
+    await trace.locator('canvas[data-neuron-samples]').waitFor();
+    await page.waitForFunction(() => {
+        const canvas = document.querySelector('dialog canvas[data-neuron-samples]');
+        return Number(canvas?.dataset.neuronSamples) >= 25 && Number(canvas?.dataset.neuronResets) > 0;
+    });
+    assert.match(await trace.innerText(), /Layer 19 · Neuron 23/);
+    assert.match(await trace.getByLabel('Selected neuron voltage').evaluate(element => element.value), /^\d+\.\d{2}$/);
+    if (artifacts) await page.screenshot({ path: join(artifacts, 'inspector-running.png') });
     await page.keyboard.press('Escape');
     await stop.click();
     await open.click();
     assert.equal(await source.innerText(), 'Stopped');
     assert.equal(await dialog.locator('[aria-label="Selected activity"]').evaluate(element => element.value), '—');
-    console.log('SSNN inspector desktop passed: 3D orbit, layer and neuron, real worker ticks, no playback interruption, stopped readout, Escape and focus return.');
+    assert.equal(await trace.getByLabel('Selected neuron voltage').evaluate(element => element.value), '—');
+    console.log('SSNN inspector desktop passed: 3D orbit, live membrane potential with resets, real worker ticks, no playback interruption, stopped readout, Escape and focus return.');
 } finally {
     await desktop.close();
 }

@@ -1,5 +1,16 @@
 import { SSNNState } from '../../types/ssnn';
 import { SSNN_NEURONS_PER_LAYER, SSNN_LAYERS } from './engine';
+import { createSsnnFallbackSample, decodeSsnnFactorySample, type PitchedSample, type SampleEngine } from './samples';
+
+const COLUMN_COUNT = 4;
+const MAX_VOICES_PER_COLUMN = 8;
+const SCALE_ROOT_HZ = 130.81; // C3
+const DEFAULT_FREE_ROOTS = [220, 330, 440, 550];
+
+function foldIntoRegister(freq: number) {
+    while (freq > 2200) freq *= 0.5;
+    return freq;
+}
 
 export interface SSNNOutputCharacter {
     presenceDb: number;
@@ -22,7 +33,7 @@ export function getSsnnOutputCharacter(wetDry: number): SSNNOutputCharacter {
 }
 
 // Helper to map index to frequencies in various musical scales
-export function getScaleFrequencies(scaleName: string, rootFreq = 130.81 /* C3 */): number[] {
+export function getScaleFrequencies(scaleName: string, rootFreq = SCALE_ROOT_HZ): number[] {
     const freqs: number[] = [];
     
     // Scale patterns (semitone offsets from root)
@@ -55,37 +66,36 @@ export function getScaleFrequencies(scaleName: string, rootFreq = 130.81 /* C3 *
         const semitones = octave * 12 + pattern[noteIdx];
         // Calculate frequency: f = root * 2^(semitones/12)
         const freq = rootFreq * Math.pow(2.0, semitones / 12.0);
-        freqs.push(parseFloat(freq.toFixed(2)));
+        freqs.push(Number(foldIntoRegister(freq).toFixed(2)));
     }
 
     return freqs;
 }
 
 export class SSNNSynthManager {
-    private ctx: AudioContext;
-    private outputNode: GainNode;
+    private ctx: BaseAudioContext;
     private state: SSNNState;
     private scaleFreqs: number[] = [];
     private presenceFilter: BiquadFilterNode;
-    private outputCompressor: DynamicsCompressorNode;
+    private bodyFilter: BiquadFilterNode;
     private makeupGain: GainNode;
-    
-    // Tape & Granular Recording Buffer
+    private readonly dryGain: GainNode;
+    private readonly wetGain: GainNode;
+    private readonly columnBuses: { gain: GainNode; analyser: AnalyserNode; voiceEnds: number[] }[];
+    private readonly columnPeaks = new Float32Array(COLUMN_COUNT);
+    private readonly meterSamples = new Float32Array(256);
+    private readonly samples: Record<SampleEngine, PitchedSample>;
+    private samplesPrepared: Promise<void> | null = null;
+
     private recordBuffer: AudioBuffer | null = null;
-    private recordBufferSamples = 44100 * 2; // 2 seconds default
-    private isRecording = false;
-    private activeVoiceEvents = 0;
-    private readonly maxVoiceEvents = 24;
+    private captureActive = false;
+    private hasCapture = false;
     private noiseBuffer: AudioBuffer | null = null;
 
-    constructor(ctx: AudioContext, outputNode: GainNode, initialState: SSNNState) {
+    constructor(ctx: BaseAudioContext, outputNode: GainNode, initialState: SSNNState) {
         this.ctx = ctx;
         this.state = initialState;
 
-        // All voices feed a shared presence bus. The compressor controls dense
-        // spike bursts while the high shelf and makeup gain keep SSNN in front
-        // of the workstation mix instead of sounding filtered and far away.
-        this.outputNode = ctx.createGain();
         const rumbleFilter = ctx.createBiquadFilter();
         rumbleFilter.type = 'highpass';
         rumbleFilter.frequency.value = 38;
@@ -93,52 +103,137 @@ export class SSNNSynthManager {
 
         this.presenceFilter = ctx.createBiquadFilter();
         this.presenceFilter.type = 'highshelf';
-        this.presenceFilter.frequency.value = 1800;
+        this.presenceFilter.frequency.value = 1050;
 
-        this.outputCompressor = ctx.createDynamicsCompressor();
-        this.outputCompressor.threshold.value = -22;
-        this.outputCompressor.knee.value = 18;
-        this.outputCompressor.ratio.value = 3.2;
-        this.outputCompressor.attack.value = 0.003;
-        this.outputCompressor.release.value = 0.12;
+        this.bodyFilter = ctx.createBiquadFilter();
+        this.bodyFilter.type = 'lowshelf';
+        this.bodyFilter.frequency.value = 420;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -22;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 3.2;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.12;
 
         this.makeupGain = ctx.createGain();
-        this.outputNode.connect(rumbleFilter);
         rumbleFilter.connect(this.presenceFilter);
-        this.presenceFilter.connect(this.outputCompressor);
-        this.outputCompressor.connect(this.makeupGain);
-        this.makeupGain.connect(outputNode);
-        this.applyOutputCharacter();
+        this.presenceFilter.connect(this.bodyFilter);
+        this.bodyFilter.connect(compressor);
+        compressor.connect(this.makeupGain);
+
+        this.dryGain = ctx.createGain();
+        this.wetGain = ctx.createGain();
+        const room = ctx.createConvolver();
+        room.buffer = this.createRoomImpulse();
+        this.makeupGain.connect(this.dryGain).connect(outputNode);
+        this.makeupGain.connect(room).connect(this.wetGain).connect(outputNode);
+
+        this.columnBuses = Array.from({ length: COLUMN_COUNT }, () => {
+            const gain = ctx.createGain();
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = this.meterSamples.length;
+            gain.connect(analyser).connect(rumbleFilter);
+            return { gain, analyser, voiceEnds: [] };
+        });
+        this.applyOutputCharacter(true);
+        this.updateColumnGains(true);
         
         this.updateScale();
-        this.initializeRecordBuffer();
         this.initializeNoiseBuffer();
+        this.samples = {
+            granular: createSsnnFallbackSample(ctx, 'granular'),
+            tape: createSsnnFallbackSample(ctx, 'tape'),
+        };
     }
 
     public updateState(newState: Partial<SSNNState>) {
-        const oldScale = this.state.tuningScale;
-        const oldBufferLength = this.state.buffLen;
+        const previous = this.state;
         this.state = { ...this.state, ...newState };
-        if (oldScale !== this.state.tuningScale) {
+        if (previous.tuningScale !== this.state.tuningScale) {
             this.updateScale();
         }
-        if (oldBufferLength !== this.state.buffLen) {
+        if (this.captureActive && previous.buffLen !== this.state.buffLen) {
             this.initializeRecordBuffer();
         }
-        this.applyOutputCharacter();
+        if (previous.wetDry !== this.state.wetDry || previous.spectralShift !== this.state.spectralShift) {
+            this.applyOutputCharacter();
+        }
+        if (previous.columns !== this.state.columns || previous.activeEngines !== this.state.activeEngines) {
+            this.updateColumnGains();
+        }
     }
 
-    private applyOutputCharacter() {
+    private setGain(param: AudioParam, value: number, immediate: boolean) {
+        if (immediate) param.value = value;
+        else param.setTargetAtTime(value, this.ctx.currentTime, 0.025);
+    }
+
+    private updateColumnGains(immediate = false) {
+        this.columnBuses.forEach(({ gain }, index) => {
+            const settings = this.state.columns[index];
+            const level = settings && this.state.activeEngines.includes(settings.activeEngine) ? settings.gain : 0;
+            this.setGain(gain.gain, level, immediate);
+        });
+    }
+
+    private applyOutputCharacter(immediate = false) {
         const character = getSsnnOutputCharacter(this.state.wetDry);
-        const now = this.ctx.currentTime;
-        this.presenceFilter.gain.setTargetAtTime(character.presenceDb, now, 0.025);
-        this.makeupGain.gain.setTargetAtTime(character.makeupGain, now, 0.025);
+        const tilt = (this.state.spectralShift - 5) / 5;
+        this.setGain(this.presenceFilter.gain, character.presenceDb + tilt * 12, immediate);
+        this.setGain(this.bodyFilter.gain, -tilt * 5, immediate);
+        this.setGain(this.makeupGain.gain, character.makeupGain, immediate);
+        this.setGain(this.dryGain.gain, 1 - 0.33 * this.state.wetDry, immediate);
+        this.setGain(this.wetGain.gain, 0.72 * this.state.wetDry, immediate);
+    }
+
+    private createRoomImpulse() {
+        const { sampleRate } = this.ctx;
+        const length = Math.round(sampleRate * 0.42);
+        const impulse = this.ctx.createBuffer(2, length, sampleRate);
+        let seed = 18317;
+        for (let channel = 0; channel < 2; channel++) {
+            const data = impulse.getChannelData(channel);
+            const start = Math.round(sampleRate * (channel === 0 ? 0.018 : 0.023));
+            for (let i = start; i < length; i++) {
+                seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+                const noise = seed / 2147483648 - 1;
+                data[i] = noise * ((length - i) / length) ** 4 * Math.min(1, (i - start) / (sampleRate * 0.02));
+            }
+        }
+        return impulse;
     }
 
     private updateScale() {
-        // Base root frequency for scale mapping (e.g. C3 = 130.81Hz)
-        const root = 130.81;
-        this.scaleFreqs = getScaleFrequencies(this.state.tuningScale, root);
+        this.scaleFreqs = getScaleFrequencies(this.state.tuningScale);
+    }
+
+    public prepareSamples() {
+        this.samplesPrepared ??= Promise.all((['granular', 'tape'] as const).map(async engine => {
+            try {
+                this.samples[engine] = await decodeSsnnFactorySample(this.ctx, engine);
+            } catch {
+                // The pitched fallback keeps the engine playable if a recording fails to load.
+            }
+        })).then(() => {});
+        return this.samplesPrepared;
+    }
+
+    public setCaptureSource(activeMic: boolean) {
+        if (this.captureActive === activeMic) return;
+        this.captureActive = activeMic;
+        this.hasCapture = false;
+        if (activeMic) this.initializeRecordBuffer();
+    }
+
+    public getColumnPeaks() {
+        this.columnBuses.forEach(({ analyser }, index) => {
+            analyser.getFloatTimeDomainData(this.meterSamples);
+            let peak = 0;
+            for (const sample of this.meterSamples) peak = Math.max(peak, Math.abs(sample));
+            this.columnPeaks[index] = peak;
+        });
+        return this.columnPeaks;
     }
 
     private initializeNoiseBuffer() {
@@ -156,18 +251,12 @@ export class SSNNSynthManager {
     }
 
     private initializeRecordBuffer() {
-        const sampleRate = this.ctx.sampleRate || 44100;
-        this.recordBufferSamples = this.state.buffLen;
-        try {
-            this.recordBuffer = this.ctx.createBuffer(1, this.recordBufferSamples, sampleRate);
-            
-            // Fill with a brief sine wave / noise as initial seed material
-            const data = this.recordBuffer.getChannelData(0);
-            for (let i = 0; i < data.length; i++) {
-                data[i] = Math.sin(2.0 * Math.PI * 440.0 * (i / sampleRate)) * 0.2 * Math.exp(-3.0 * i / sampleRate);
-            }
-        } catch (e) {
-            console.error('[SSNNSynthManager] Failed to create AudioBuffer:', e);
+        const previous = this.recordBuffer?.getChannelData(0);
+        this.recordBuffer = this.ctx.createBuffer(1, Math.round(this.state.buffLen), this.ctx.sampleRate);
+        if (this.hasCapture && previous) {
+            const target = this.recordBuffer.getChannelData(0);
+            const latest = previous.subarray(-target.length);
+            target.set(latest, target.length - latest.length);
         }
     }
 
@@ -175,8 +264,9 @@ export class SSNNSynthManager {
      * Write new incoming audio samples into the circular granular/tape record buffer.
      */
     public writeToRecordBuffer(samples: Float32Array) {
-        if (!this.recordBuffer) return;
+        if (!this.captureActive || !this.recordBuffer) return;
         const channelData = this.recordBuffer.getChannelData(0);
+        if (!this.hasCapture) this.hasCapture = samples.some(sample => Math.abs(sample) > 0.003);
         
         // Circular buffer shift and write
         const incomingLen = samples.length;
@@ -193,7 +283,7 @@ export class SSNNSynthManager {
      * Returns the current record buffer for visualization
      */
     public getRecordBuffer(): AudioBuffer | null {
-        return this.recordBuffer;
+        return this.captureActive && this.hasCapture ? this.recordBuffer : this.samples.tape.buffer;
     }
 
     /**
@@ -203,49 +293,29 @@ export class SSNNSynthManager {
      * @param bpm The current BPM of the session for quantization calculations
      */
     public triggerSpike(neuronIndex: number, intensity = 1.0, bpm = 128, scheduledTime?: number): boolean {
-        if (this.activeVoiceEvents >= this.maxVoiceEvents) return false;
-
         const layer = Math.floor(neuronIndex / SSNN_NEURONS_PER_LAYER);
         const col = neuronIndex % SSNN_NEURONS_PER_LAYER;
-        
-        // Find matching engine from per-column or global settings
-        const colSettings = this.state.columns[layer % 4];
-        
-        // Check if this engine is active globally
-        const engine = colSettings?.activeEngine || 'pulse';
-        if (!this.state.activeEngines.includes(engine)) {
-            return false; // Skip if engine is not enabled in activeEngines list
-        }
-
-        // 1. Determine base pitch/frequency
-        let baseFreq = this.scaleFreqs[col] || 220.0;
-        
-        // Apply pitch quantization tuning
-        if (this.state.tune) {
-            const snapIndex = Math.min(Math.max(0, col), this.scaleFreqs.length - 1);
-            baseFreq = this.scaleFreqs[snapIndex];
-        }
-
-        // Apply global arpeggiator patterns if active
-        if (this.state.activeEngines.includes('arpeg')) {
-            baseFreq = this.applyArpeggiatorPattern(baseFreq, col, layer);
-        }
-
-        // Apply pitch modulation from columns if active
-        if (colSettings?.pitchMod) {
-            baseFreq *= (1.0 + (Math.random() - 0.5) * this.state.modDepth * 0.15);
-        }
-
-        // Adjust layer volume
-        const layerVol = colSettings ? colSettings.gain : 0.8;
-        const pan = colSettings ? colSettings.pan : 0.0;
-
-        // 2. Quantization logic
+        const column = layer % COLUMN_COUNT;
+        const colSettings = this.state.columns[column];
+        const bus = this.columnBuses[column];
+        if (!colSettings || !this.state.activeEngines.includes(colSettings.activeEngine) || colSettings.gain <= 0.001) return false;
+        const engine = colSettings.activeEngine;
         const now = this.ctx.currentTime;
         let triggerTime = Math.max(now, scheduledTime ?? now);
-        if (this.state.spikeQ) {
+        const strength = Math.max(0, Math.min(1, intensity));
+
+        const root = this.state.freqs[column] ?? DEFAULT_FREE_ROOTS[column];
+        const baseFreq = this.state.tune
+            ? this.scaleFreqs[col] ?? SCALE_ROOT_HZ
+            : foldIntoRegister(root * 2 ** (col / (SSNN_NEURONS_PER_LAYER - 1) * 2.5));
+        const bend = colSettings.pitchMod ? (strength - 0.5) * this.state.modDepth * 2 : 0;
+        const freq = baseFreq * 2 ** (bend / 12);
+        const velocity = colSettings.gainMod ? 0.28 + strength * 0.72 : 0.8;
+        const pan = colSettings.pan;
+
+        if (this.state.spikeQ && strength >= this.state.spikeQth) {
             const division = this.state.envStq || 16;
-            const stepSec = 240.0 / (bpm * division);
+            const stepSec = 240 / (Math.max(1, bpm) * division);
             
             // Snap to the next quantized division
             let scheduled = Math.ceil(triggerTime / stepSec) * stepSec;
@@ -258,69 +328,81 @@ export class SSNNSynthManager {
             triggerTime = Math.max(now, scheduled);
         }
         
-        // Trigger specific synthesis model
+        bus.voiceEnds = bus.voiceEnds.filter(end => end > triggerTime);
+        if (bus.voiceEnds.length >= MAX_VOICES_PER_COLUMN) return false;
+        const destination = bus.gain;
         switch (engine) {
             case 'pulse':
-                this.triggerPulseEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+                this.triggerPulseEngine(freq, pan, velocity, triggerTime, destination);
                 break;
             case 'modal':
-                this.triggerModalEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+                this.triggerModalEngine(freq, pan, velocity, triggerTime, destination);
                 break;
             case 'synaptic':
-                this.triggerSynapticFMEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+                this.triggerSynapticFMEngine(freq, pan, velocity, triggerTime, destination);
                 break;
             case 'granular':
-                this.triggerGranularEngine(baseFreq, layerVol, pan, intensity, layer, triggerTime);
+                this.triggerGranularEngine(freq, pan, velocity, layer, triggerTime, destination);
                 break;
             case 'fm':
-                this.triggerFMEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+                this.triggerFMEngine(freq, pan, velocity, triggerTime, destination);
                 break;
             case 'comb':
-                this.triggerCombEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+                this.triggerCombEngine(freq, pan, velocity, triggerTime, destination);
                 break;
             case 'tape':
-                this.triggerTapeEngine(baseFreq, layerVol, pan, intensity, layer, triggerTime);
+                this.triggerTapeEngine(freq, pan, velocity, layer, triggerTime, destination);
                 break;
-            default:
-                this.triggerPulseEngine(baseFreq, layerVol, pan, intensity, triggerTime);
+            case 'arpeg':
+                this.triggerArpeggio(freq, pan, velocity, triggerTime, bpm, destination);
                 break;
         }
 
-        this.activeVoiceEvents += 1;
         const releaseSeconds = engine === 'tape'
-            ? Math.max(0.15, this.state.decayFact * 1.5)
-            : Math.max(0.12, this.state.decay * 0.55);
-        window.setTimeout(() => {
-            this.activeVoiceEvents = Math.max(0, this.activeVoiceEvents - 1);
-        }, Math.ceil((triggerTime - now + releaseSeconds + 0.08) * 1000));
+            ? this.tapeReleaseSeconds()
+            : engine === 'arpeg'
+                ? this.arpeggioStepSeconds(bpm) * 4
+                : Math.max(0.12, this.state.decay * 0.55);
+        bus.voiceEnds.push(triggerTime + releaseSeconds + 0.05);
         return true;
     }
 
-    private applyArpeggiatorPattern(freq: number, col: number, layer: number): number {
-        const pattern = this.state.arpeggiatorPattern;
-        let semitoneOffset = 0;
-        const tick = (layer + col) % 8;
+    private arpeggioStepSeconds(bpm: number) {
+        return Math.min(0.23, 15 / Math.max(1, bpm));
+    }
 
-        if (pattern === 'min-tri') {
-            const minChord = [0, 3, 7, 12];
-            semitoneOffset = minChord[tick % 4];
-        } else if (pattern === 'octave') {
-            semitoneOffset = (tick % 3) * 12;
-        } else if (pattern === '5th') {
-            semitoneOffset = (tick % 2 === 0) ? 0 : 7;
-        }
-        
-        return freq * Math.pow(2.0, semitoneOffset / 12.0);
+    private triggerArpeggio(freq: number, pan: number, velocity: number, time: number, bpm: number, destination: AudioNode) {
+        const patterns = { 'min-tri': [0, 3, 7, 12], octave: [0, 12, 24, 12], '5th': [0, 7, 0, 7] } as const;
+        const shape = patterns[this.state.arpeggiatorPattern as keyof typeof patterns] ?? patterns['min-tri'];
+        const step = this.arpeggioStepSeconds(bpm);
+        shape.forEach((semitones, index) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            const start = time + index * step;
+            const end = start + step * 0.87;
+            osc.type = 'triangle';
+            osc.frequency.value = foldIntoRegister(freq * 2 ** (semitones / 12));
+            gain.gain.setValueAtTime(0, start);
+            gain.gain.linearRampToValueAtTime(velocity * (index ? 0.18 : 0.25), start + 0.004);
+            gain.gain.exponentialRampToValueAtTime(0.0001, end);
+            osc.connect(gain);
+            const panner = this.createPanNode(pan, destination);
+            gain.connect(panner ?? destination);
+            osc.onended = () => { osc.disconnect(); gain.disconnect(); panner?.disconnect(); };
+            osc.start(start);
+            osc.stop(end + 0.004);
+        });
     }
 
     /**
      * Create voice panning node
      */
-    private createPanNode(panVal: number): StereoPannerNode | null {
+    private createPanNode(panVal: number, destination: AudioNode): StereoPannerNode | null {
         if (this.ctx.createStereoPanner) {
             const panner = this.ctx.createStereoPanner();
             const { stereoWidth } = getSsnnOutputCharacter(this.state.wetDry);
             panner.pan.value = Math.max(-1.0, Math.min(1.0, panVal * stereoWidth));
+            panner.connect(destination);
             return panner;
         }
         return null;
@@ -329,7 +411,7 @@ export class SSNNSynthManager {
     /**
      * Pulse Engine: Mimics capacitors discharging, relay click sounds, and noise ticks.
      */
-    private triggerPulseEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
+    private triggerPulseEngine(freq: number, pan: number, intensity: number, time: number, destination: AudioNode) {
         const decayTime = Math.max(0.01, this.state.decay * 0.12);
 
         const osc = this.ctx.createOscillator();
@@ -342,7 +424,7 @@ export class SSNNSynthManager {
         osc.frequency.exponentialRampToValueAtTime(freq, time + 0.02);
 
         gainNode.gain.setValueAtTime(0.0, time);
-        gainNode.gain.linearRampToValueAtTime(intensity * layerVol * 0.31, time + 0.002);
+        gainNode.gain.linearRampToValueAtTime(intensity * 0.31, time + 0.002);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         const filter = this.ctx.createBiquadFilter();
@@ -353,13 +435,8 @@ export class SSNNSynthManager {
         osc.connect(filter);
         filter.connect(gainNode);
 
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            gainNode.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            gainNode.connect(this.outputNode);
-        }
+        const panner = this.createPanNode(pan, destination);
+        gainNode.connect(panner ?? destination);
 
         // Spark transient static discharge click
         let noiseSource: AudioBufferSourceNode | null = null;
@@ -373,7 +450,7 @@ export class SSNNSynthManager {
             
             noiseGain = this.ctx.createGain();
             noiseGain.gain.setValueAtTime(0.0, time);
-            noiseGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.36, time + 0.001);
+            noiseGain.gain.linearRampToValueAtTime(intensity * 0.36, time + 0.001);
             noiseGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.008);
             
             noiseFilter = this.ctx.createBiquadFilter();
@@ -383,11 +460,7 @@ export class SSNNSynthManager {
             noiseSource.connect(noiseFilter);
             noiseFilter.connect(noiseGain);
             
-            if (panner) {
-                noiseGain.connect(panner);
-            } else {
-                noiseGain.connect(this.outputNode);
-            }
+            noiseGain.connect(panner ?? destination);
             
             noiseSource.start(time, offset);
             noiseSource.stop(time + 0.015);
@@ -396,8 +469,7 @@ export class SSNNSynthManager {
         osc.start(time);
         osc.stop(time + decayTime + 0.05);
 
-        // Explicit cleanup to avoid any potential nodes leakage
-        window.setTimeout(() => {
+        osc.onended = () => {
             try {
                 osc.disconnect();
                 gainNode.disconnect();
@@ -407,14 +479,15 @@ export class SSNNSynthManager {
                 if (noiseGain) noiseGain.disconnect();
                 if (noiseFilter) noiseFilter.disconnect();
             } catch {}
-        }, Math.ceil((decayTime + 0.1) * 1000));
+        };
     }
 
     /**
      * Modal Synthesis Engine: Mimics wood percussions and metal tines.
      */
-    private triggerModalEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
-        const decayTime = Math.max(0.05, this.state.decay * 0.35);
+    private triggerModalEngine(freq: number, pan: number, intensity: number, time: number, destination: AudioNode) {
+        const ring = 0.3 + 0.7 * this.state.reson;
+        const decayTime = Math.max(0.07, this.state.decay * 0.54 * ring);
 
         const osc = this.ctx.createOscillator();
         const gainNode = this.ctx.createGain();
@@ -422,22 +495,17 @@ export class SSNNSynthManager {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, time);
 
-        const partialRatios = [2.5, 5.4];
+        const partialRatios = [2.76, 5.4, 8.93];
         
         gainNode.gain.setValueAtTime(0.0, time);
-        gainNode.gain.linearRampToValueAtTime(intensity * layerVol * 0.25, time + 0.003);
+        gainNode.gain.linearRampToValueAtTime(intensity * 0.25, time + 0.003);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         osc.connect(gainNode);
 
-        const panner = this.createPanNode(pan);
-        const target = panner ? panner : this.outputNode;
-        if (panner) {
-            gainNode.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            gainNode.connect(this.outputNode);
-        }
+        const panner = this.createPanNode(pan, destination);
+        const target = panner ?? destination;
+        gainNode.connect(panner ?? destination);
 
         // Mallet excitation click tick
         let noiseSource: AudioBufferSourceNode | null = null;
@@ -451,7 +519,7 @@ export class SSNNSynthManager {
             
             noiseGain = this.ctx.createGain();
             noiseGain.gain.setValueAtTime(0.0, time);
-            noiseGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.38, time + 0.001);
+            noiseGain.gain.linearRampToValueAtTime(intensity * 0.38, time + 0.001);
             noiseGain.gain.exponentialRampToValueAtTime(0.0001, time + 0.005);
             
             noiseFilter = this.ctx.createBiquadFilter();
@@ -480,7 +548,7 @@ export class SSNNSynthManager {
             pOsc.frequency.setValueAtTime(freq * ratio, time);
 
             pGain.gain.setValueAtTime(0.0, time);
-            pGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.08 * (1.0 / (i + 1)), time + 0.002);
+            pGain.gain.linearRampToValueAtTime(intensity * 0.08 * (1.0 / (i + 1)), time + 0.002);
             pGain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime * (0.3 / (i + 1)));
 
             pOsc.connect(pGain);
@@ -491,8 +559,7 @@ export class SSNNSynthManager {
             resonators.push({ pOsc, pGain });
         });
 
-        // Cleanup resources
-        window.setTimeout(() => {
+        osc.onended = () => {
             try {
                 osc.disconnect();
                 gainNode.disconnect();
@@ -505,13 +572,13 @@ export class SSNNSynthManager {
                     res.pGain.disconnect();
                 });
             } catch {}
-        }, Math.ceil((decayTime + 0.1) * 1000));
+        };
     }
 
     /**
      * SYNaptic FM Synthesis: FM synthesis driven directly by the spiking neuron activations.
      */
-    private triggerSynapticFMEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
+    private triggerSynapticFMEngine(freq: number, pan: number, intensity: number, time: number, destination: AudioNode) {
         const decayTime = Math.max(0.05, this.state.decay * 0.28);
 
         const carrier = this.ctx.createOscillator();
@@ -525,223 +592,200 @@ export class SSNNSynthManager {
         modulator.type = 'sine';
         modulator.frequency.setValueAtTime(freq * 1.414, time);
 
-        const modAmount = freq * this.state.modDepth * 3.5;
+        const modAmount = freq * this.state.modDepth * (0.6 + intensity * 4.2);
         modGain.gain.setValueAtTime(modAmount, time);
-        modGain.gain.exponentialRampToValueAtTime(0.01, time + decayTime);
+        modGain.gain.linearRampToValueAtTime(0, time + decayTime);
 
         mainGain.gain.setValueAtTime(0.0, time);
-        mainGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.25, time + 0.004);
+        mainGain.gain.linearRampToValueAtTime(intensity * 0.25, time + 0.004);
         mainGain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         modulator.connect(modGain);
         modGain.connect(carrier.frequency);
         carrier.connect(mainGain);
 
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            mainGain.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            mainGain.connect(this.outputNode);
-        }
+        const panner = this.createPanNode(pan, destination);
+        mainGain.connect(panner ?? destination);
 
         carrier.start(time);
         modulator.start(time);
         carrier.stop(time + decayTime + 0.05);
         modulator.stop(time + decayTime + 0.05);
+        carrier.onended = () => {
+            carrier.disconnect();
+            modulator.disconnect();
+            modGain.disconnect();
+            mainGain.disconnect();
+            panner?.disconnect();
+        };
+    }
+
+    private getSample(engine: SampleEngine) {
+        return this.captureActive && this.hasCapture && this.recordBuffer
+            ? { buffer: this.recordBuffer, sourceHz: null }
+            : this.samples[engine];
     }
 
     /**
-     * Granular Synthesis: Reads slices from the circular buffer with per-layer offsets.
+     * Three staggered slices make the plucked source into a granular cloud.
+     * The grain window affects both its reading range and audible duration.
      */
-    private triggerGranularEngine(freq: number, layerVol: number, pan: number, intensity: number, layerIndex: number, time: number) {
-        if (!this.recordBuffer) return;
+    private triggerGranularEngine(freq: number, pan: number, intensity: number, layerIndex: number, time: number, destination: AudioNode) {
+        const { buffer, sourceHz } = this.getSample('granular');
+        const playbackRate = sourceHz ? freq / sourceHz : 1;
+        const window = Math.min(buffer.duration, this.state.buffLen / this.ctx.sampleRate);
+        const grainLength = Math.min(window / playbackRate * 0.8, 0.035 + this.state.decay * 0.065 + window * 0.09);
+        const readSpan = Math.max(0, window - grainLength * playbackRate);
+        const position = (layerIndex % 8) / 7;
+        const origin = sourceHz ? 0 : buffer.duration - window;
+        const grainCount = 3;
 
-        const duration = this.recordBuffer.duration;
-        const grainSize = Math.max(0.02, this.state.decay * 0.2);
-
-        const offsetPercent = layerIndex / SSNN_LAYERS;
-        const startOffset = offsetPercent * (duration - grainSize);
-
-        const bufferSource = this.ctx.createBufferSource();
-        const gainNode = this.ctx.createGain();
-
-        bufferSource.buffer = this.recordBuffer;
-        
-        const originalFreq = 220.0;
-        const speed = freq / originalFreq;
-        bufferSource.playbackRate.setValueAtTime(speed, time);
-
-        gainNode.gain.setValueAtTime(0.0, time);
-        gainNode.gain.linearRampToValueAtTime(intensity * layerVol * 0.35, time + 0.008);
-        gainNode.gain.exponentialRampToValueAtTime(0.0001, time + grainSize);
-
-        bufferSource.connect(gainNode);
-
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            gainNode.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            gainNode.connect(this.outputNode);
-        }
-
-        try {
-            bufferSource.start(time, startOffset, grainSize);
-        } catch {
-            bufferSource.start(time, 0, grainSize);
+        for (let i = 0; i < grainCount; i++) {
+            const start = time + i * grainLength * 0.28;
+            const end = start + grainLength;
+            const source = this.ctx.createBufferSource();
+            const envelope = this.ctx.createGain();
+            const panner = this.createPanNode(pan + (i - 1) * 0.27, destination);
+            source.buffer = buffer;
+            source.playbackRate.setValueAtTime(playbackRate, start);
+            envelope.gain.setValueAtTime(0, start);
+            envelope.gain.linearRampToValueAtTime(intensity * (0.32 - 0.045 * i), start + grainLength * 0.13);
+            envelope.gain.linearRampToValueAtTime(0, end);
+            source.connect(envelope).connect(panner ?? destination);
+            const offset = origin + readSpan * (position * 0.24 + i * 0.09);
+            source.onended = () => { source.disconnect(); envelope.disconnect(); panner?.disconnect(); };
+            source.start(start, offset);
+            source.stop(end);
         }
     }
 
     /**
      * Standard FM Synthesis Engine (Carrier + Modulator).
      */
-    private triggerFMEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
-        const decayTime = Math.max(0.05, this.state.decay * 0.3);
+    private triggerFMEngine(freq: number, pan: number, intensity: number, time: number, destination: AudioNode) {
+        const decayTime = Math.max(0.065, this.state.decay * 0.36);
 
         const carrier = this.ctx.createOscillator();
         const modulator = this.ctx.createOscillator();
         const modGain = this.ctx.createGain();
         const mainGain = this.ctx.createGain();
 
-        carrier.type = 'sine';
+        carrier.type = 'triangle';
         carrier.frequency.setValueAtTime(freq, time);
 
-        modulator.type = 'sawtooth';
+        modulator.type = 'sine';
         modulator.frequency.setValueAtTime(freq * 2.00, time);
 
-        const index = freq * this.state.modDepth * 2.0;
+        const index = freq * this.state.modDepth * 5.4;
         modGain.gain.setValueAtTime(index, time);
+        modGain.gain.linearRampToValueAtTime(index * 0.65, time + decayTime * 0.58);
         modGain.gain.linearRampToValueAtTime(0, time + decayTime);
 
         mainGain.gain.setValueAtTime(0.0, time);
-        mainGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.22, time + 0.005);
+        mainGain.gain.linearRampToValueAtTime(intensity * 0.31, time + 0.005);
         mainGain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
 
         modulator.connect(modGain);
         modGain.connect(carrier.frequency);
         carrier.connect(mainGain);
 
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            mainGain.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            mainGain.connect(this.outputNode);
-        }
+        const panner = this.createPanNode(pan, destination);
+        mainGain.connect(panner ?? destination);
 
         carrier.start(time);
         modulator.start(time);
         carrier.stop(time + decayTime + 0.05);
         modulator.stop(time + decayTime + 0.05);
+        carrier.onended = () => {
+            carrier.disconnect();
+            modulator.disconnect();
+            modGain.disconnect();
+            mainGain.disconnect();
+            panner?.disconnect();
+        };
     }
 
     /**
-     * Comb Filter Resonator: Physical-modeling feedback delay line.
+     * Pluck a fractional-length delay line offline per note. A feedback loop
+     * built from browser AudioNodes is delayed by a whole render block.
      */
-    private triggerCombEngine(freq: number, layerVol: number, pan: number, intensity: number, time: number) {
-        const decayTime = Math.max(0.05, this.state.decay * 0.5);
-
-        const bufferSize = this.ctx.sampleRate * 0.01;
-        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    private triggerCombEngine(freq: number, pan: number, intensity: number, time: number, destination: AudioNode) {
+        const { sampleRate } = this.ctx;
+        const decay = Math.max(0.085, this.state.decay * 0.6);
+        const sampleCount = Math.ceil(decay * sampleRate);
+        const delay = sampleRate / freq;
+        const buffer = this.ctx.createBuffer(1, sampleCount, sampleRate);
         const data = buffer.getChannelData(0);
-        // Double energy and saturate the excitation buffer for "explosive metallic shock"
-        for (let i = 0; i < bufferSize; i++) {
-            const rawNoise = (Math.random() * 2.0 - 1.0) * 2.2 * Math.exp(-80.0 * i / bufferSize);
-            data[i] = Math.tanh(rawNoise); // soft clipping saturation
+        const noise = this.noiseBuffer?.getChannelData(0);
+        const damping = this.state.loPass ? 0.31 : 0.03;
+        const feedback = Math.min(0.999, 0.9 + 0.09 * this.state.cfGain * this.state.reson);
+        const excitationWidth = Math.ceil(delay) + 1;
+        const noiseStart = noise ? Math.floor(Math.random() * (noise.length - excitationWidth)) : 0;
+
+        for (let i = 0; i < sampleCount; i++) {
+            if (i < excitationWidth) {
+                data[i] = noise?.[noiseStart + i] ?? 0;
+                continue;
+            }
+            const previous = i - delay + damping;
+            const left = Math.floor(previous);
+            const fraction = previous - left;
+            const fractionalTap = data[left] * (1 - fraction) + data[left + 1] * fraction;
+            data[i] = feedback * (fractionalTap * (1 - damping) + (data[left - 1] ?? 0) * damping);
         }
-
-        const exciter = this.ctx.createBufferSource();
-        exciter.buffer = buffer;
-
-        const delayTime = 1.0 / freq;
-        const delayNode = this.ctx.createDelay(0.1);
-        delayNode.delayTime.setValueAtTime(delayTime, time);
-
-        const feedbackGain = this.ctx.createGain();
-        const fbVal = Math.min(0.995, this.state.cfGain * this.state.reson);
-        feedbackGain.gain.setValueAtTime(fbVal, time);
-        feedbackGain.gain.exponentialRampToValueAtTime(0.001, time + decayTime);
-
-        const lpFilter = this.ctx.createBiquadFilter();
-        lpFilter.type = 'lowpass';
-        lpFilter.frequency.setValueAtTime(this.state.loPass ? freq * 3.0 : 20000.0, time);
-
-        exciter.connect(delayNode);
-        delayNode.connect(lpFilter);
-        lpFilter.connect(feedbackGain);
-        feedbackGain.connect(delayNode);
-
-        const mainGain = this.ctx.createGain();
-        mainGain.gain.setValueAtTime(intensity * layerVol * 0.38, time);
-        mainGain.gain.exponentialRampToValueAtTime(0.0001, time + decayTime);
-
-        delayNode.connect(mainGain);
-
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            mainGain.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            mainGain.connect(this.outputNode);
-        }
-
-        exciter.start(time);
-        exciter.stop(time + 0.05);
-        window.setTimeout(() => {
-            try {
-                exciter.disconnect();
-                delayNode.disconnect();
-                lpFilter.disconnect();
-                feedbackGain.disconnect();
-                mainGain.disconnect();
-                panner?.disconnect();
-            } catch { /* nodes may already be disconnected */ }
-        }, Math.ceil((time - this.ctx.currentTime + decayTime + 0.1) * 1000));
-    }
-
-    /**
-     * Tape Looper: 32-layer circular delay line with layer-dependent pitch shifting.
-     */
-    private triggerTapeEngine(freq: number, layerVol: number, pan: number, intensity: number, layerIndex: number, time: number) {
-        if (!this.recordBuffer) return;
-
-        const duration = this.recordBuffer.duration;
-        const loopTime = Math.max(0.1, this.state.decayFact * 1.5);
-        const playableDuration = Math.max(0.02, Math.min(loopTime, duration));
-        const startOffset = ((layerIndex * 0.03) % 1.0) * Math.max(0, duration - playableDuration);
 
         const source = this.ctx.createBufferSource();
-        const mainGain = this.ctx.createGain();
+        source.buffer = buffer;
+        const envelope = this.ctx.createGain();
+        const panner = this.createPanNode(pan, destination);
+        const attack = Math.min(0.004, 1.0 / freq);
+        envelope.gain.setValueAtTime(0, time);
+        envelope.gain.linearRampToValueAtTime(intensity * 0.28, time + attack);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, time + decay);
+        source.connect(envelope).connect(panner ?? destination);
+        source.onended = () => { source.disconnect(); envelope.disconnect(); panner?.disconnect(); };
+        source.start(time);
+    }
 
-        source.buffer = this.recordBuffer;
-        source.loop = loopTime > playableDuration;
-        source.loopStart = startOffset;
-        source.loopEnd = Math.min(duration, startOffset + playableDuration);
-        
-        const speed = freq / 220.0;
-        source.playbackRate.setValueAtTime(speed, time);
+    private tapeReleaseSeconds() {
+        return Math.max(0.12, this.state.decayFact * 1.5);
+    }
 
-        mainGain.gain.setValueAtTime(0.0, time);
-        mainGain.gain.linearRampToValueAtTime(intensity * layerVol * 0.35, time + 0.01);
-        mainGain.gain.exponentialRampToValueAtTime(0.0001, time + loopTime);
+    /** A slowed, filtered loop with separate, quieter tape echoes. */
+    private triggerTapeEngine(freq: number, pan: number, intensity: number, layerIndex: number, time: number, destination: AudioNode) {
+        const { buffer, sourceHz } = this.getSample('tape');
+        const playable = Math.min(buffer.duration, this.state.buffLen / this.ctx.sampleRate);
+        const offset = (buffer.duration - playable) * (sourceHz ? layerIndex / (SSNN_LAYERS - 1) * 0.24 : 1);
+        const length = this.tapeReleaseSeconds();
+        const rate = sourceHz ? freq / sourceHz : 1;
+        const source = this.ctx.createBufferSource();
+        const filter = this.ctx.createBiquadFilter();
+        const envelope = this.ctx.createGain();
+        const panner = this.createPanNode(pan, destination);
+        const target = panner ?? destination;
 
-        source.connect(mainGain);
+        source.buffer = buffer;
+        source.loop = true;
+        source.loopStart = offset;
+        source.loopEnd = offset + playable;
+        source.playbackRate.setValueAtTime(rate, time);
+        filter.type = 'lowpass';
+        filter.frequency.value = Math.min(7800, 2000 + freq * 3.5);
+        envelope.gain.setValueAtTime(0, time);
+        envelope.gain.linearRampToValueAtTime(intensity * 0.5, time + 0.036);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, time + length);
+        source.connect(filter).connect(envelope).connect(target);
+        const echo = this.ctx.createDelay(0.35);
+        echo.delayTime.value = 0.115 + layerIndex * 0.003;
+        const echoGain = this.ctx.createGain();
+        echoGain.gain.value = 0.32;
+        envelope.connect(echo).connect(echoGain).connect(target);
 
-        const panner = this.createPanNode(pan);
-        if (panner) {
-            mainGain.connect(panner);
-            panner.connect(this.outputNode);
-        } else {
-            mainGain.connect(this.outputNode);
-        }
-
-        try {
-            source.start(time, startOffset);
-            source.stop(time + loopTime);
-        } catch {
-            source.start(time, 0);
-            source.stop(time + loopTime);
-        }
+        source.onended = () => {
+            const finish = () => [source, filter, envelope, echo, echoGain, panner].forEach(node => node?.disconnect());
+            setTimeout(finish, Math.round(echo.delayTime.value * 1000) + 25);
+        };
+        source.start(time, offset);
+        source.stop(time + length);
     }
 }

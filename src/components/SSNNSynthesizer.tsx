@@ -14,6 +14,7 @@ import { sanitizeIncomingSsnnConfig } from '../lib/ssnn/safeConfig';
 import { GARDEN3D } from '../lib/studio/gardenDesignTokens';
 import { CircuitBoard, Save, FileAudio, Headphones, RefreshCw, Square, Play, Volume2, VolumeX } from 'lucide-react';
 import LivingNeuralNetwork, { type SsnnTelemetryFrame } from './LivingNeuralNetwork';
+import { stepNeuralTick, type NeuralTick } from '../lib/ssnn/networkTelemetry';
 
 const NETWORK_SLIDERS = [
     { key: 'morph', label: 'Morph', min: 0, max: 1, step: 0.01, hint: 'Blend the learned spectral weights with random connection weights.' },
@@ -162,21 +163,22 @@ export function SSNNSynthesizer({
     const spikeCountRef = useRef<HTMLSpanElement | null>(null);
     const neuralInputRef = useRef<HTMLSpanElement | null>(null);
     const neuralInputLabelRef = useRef('OFF');
-    const feedbackRecorderRef = useRef<ScriptProcessorNode | null>(null);
     const learningFrameCounterRef = useRef<number>(0);
     const lastAudioTriggerRef = useRef<number>(0);
     const fallbackNeuronCursorRef = useRef<number>(0);
+    const nextVoiceColumnRef = useRef(0);
     const stateRef = useRef<SSNNState>(state);
     const telemetry = useRef<SsnnTelemetryFrame | null>(null);
+    const observedNeuronRef = useRef(0);
     const lastRoutedSpikes = useRef<readonly number[]>([]);
     const mutedRef = useRef(false);
     const masterAnalyserRef = useRef<AnalyserNode | null>(null);
     const masterMeterNode = useRef<HTMLSpanElement>(null);
     const masterMeterSamples = useRef(new Float32Array(256));
     const channelMeterNodes = useRef<(HTMLSpanElement | null)[]>([]);
-    const channelActivity = useRef([0, 0, 0, 0]);
 
     const disconnectMicrophone = useCallback(() => {
+        synthRef.current?.setCaptureSource(false);
         const microphoneSource = microphoneSourceRef.current;
         if (microphoneSource) {
             try { microphoneSource.disconnect(); } catch {}
@@ -218,11 +220,6 @@ export function SSNNSynthesizer({
         runGenerationRef.current += 1;
         stopLoops();
         disconnectMicrophone();
-        if (feedbackRecorderRef.current) {
-            feedbackRecorderRef.current.onaudioprocess = null;
-            try { feedbackRecorderRef.current.disconnect(); } catch {}
-            feedbackRecorderRef.current = null;
-        }
         if (mainOutputGainRef.current) {
             try { mainOutputGainRef.current.disconnect(); } catch {}
             mainOutputGainRef.current = null;
@@ -235,8 +232,10 @@ export function SSNNSynthesizer({
         analyserRef.current = null;
         telemetry.current = null;
         lastRoutedSpikes.current = [];
+        lastAudioTriggerRef.current = 0;
+        fallbackNeuronCursorRef.current = 0;
+        nextVoiceColumnRef.current = 0;
         masterAnalyserRef.current = null;
-        channelActivity.current.fill(0);
         if (masterMeterNode.current) masterMeterNode.current.style.transform = 'scaleY(0)';
         for (const node of channelMeterNodes.current) if (node) node.style.transform = 'scaleY(0)';
         if (spikeCountRef.current) spikeCountRef.current.textContent = '0';
@@ -249,6 +248,10 @@ export function SSNNSynthesizer({
         neuralInputLabelRef.current = label;
         if (neuralInputRef.current) neuralInputRef.current.textContent = label;
     };
+    const observeNeuron = useCallback((index: number) => {
+        observedNeuronRef.current = index;
+        workerRef.current?.postMessage({ type: 'OBSERVE_NEURON', data: { index } });
+    }, []);
     const syncLiveState = useCallback((nextState: SSNNState) => {
         stateRef.current = nextState;
         if (engineRef.current) engineRef.current.updateState(nextState);
@@ -313,23 +316,14 @@ export function SSNNSynthesizer({
         mainOutputGainRef.current = output;
 
         engineRef.current = new SSNNEngine(liveState);
-        synthRef.current = new SSNNSynthManager(ctx, output, liveState);
+        const synth = new SSNNSynthManager(ctx, output, liveState);
+        synthRef.current = synth;
         analyserRef.current = new SSNNAudioAnalyser();
 
-        // Feed the granular/tape buffer without sending a second copy to the speakers.
-        const feedbackRecorder = ctx.createScriptProcessor(2048, 1, 1);
-        feedbackRecorderRef.current = feedbackRecorder;
-        feedbackRecorder.onaudioprocess = (event) => {
-            if (!engineRef.current?.getState().specListen) synthRef.current?.writeToRecordBuffer(event.inputBuffer.getChannelData(0));
-        };
-        output.connect(feedbackRecorder);
-        const silentRecorderSink = ctx.createGain();
-        silentRecorderSink.gain.value = 0;
-        feedbackRecorder.connect(silentRecorderSink);
-        silentRecorderSink.connect(ctx.destination);
         if (ctx.state === 'suspended') await ctx.resume();
         if (audioContextRef.current !== ctx || !stateRef.current.isEnabled) return;
         if (ctx.state !== 'running') throw new Error('SSNN audio context did not start.');
+        void synth.prepareSamples();
         syncLiveState(stateRef.current);
         setIsSsnnAudioReady(true);
     }, [syncLiveState]);
@@ -359,40 +353,49 @@ export function SSNNSynthesizer({
             return;
         }
 
-        const scheduleSpikes = (spikesThisFrame: number[], visualSpikes?: Float32Array | number[]) => {
+        const scheduleSpikes = ({ spikes: spikesThisFrame, strengths, visualSpikes, observation }: NeuralTick) => {
             const engine = engineRef.current;
             const synth = synthRef.current;
             if (!engine || !synth) return;
 
             const liveState = engine.getState();
-            if (visualSpikes) {
+            if (visualSpikes !== engine.visualSpikes) {
                 engine.visualSpikes.set(visualSpikes);
             }
-            telemetry.current = { activity: engine.visualSpikes, spikes: spikesThisFrame };
+            const previousTrace = telemetry.current?.trace;
+            const trace = observation?.index === observedNeuronRef.current ? {
+                index: observation.index,
+                samples: [
+                    ...(previousTrace?.index === observation.index ? previousTrace.samples : []),
+                    ...observation.samples,
+                ].slice(-120),
+            } : undefined;
+            telemetry.current = { activity: engine.visualSpikes, spikes: spikesThisFrame, trace };
 
-            const spikesByLayer: { [key: number]: number[] } = {};
-            spikesThisFrame.forEach(idx => {
+            const columnCount = liveState.columns.length;
+            const spikesByColumn = liveState.columns.map(() => [] as number[]);
+            for (const idx of spikesThisFrame) {
                 const layer = Math.floor(idx / SSNN_NEURONS_PER_LAYER);
-                const route = liveState.columns[layer % 4];
-                if (!route || route.gain <= 0.001 || !liveState.activeEngines.includes(route.activeEngine)) return;
-                if (!spikesByLayer[layer]) spikesByLayer[layer] = [];
-                spikesByLayer[layer].push(idx);
-            });
+                const column = layer % columnCount;
+                const route = liveState.columns[column];
+                if (route && route.gain > 0.001 && liveState.activeEngines.includes(route.activeEngine)) {
+                    spikesByColumn[column].push(idx);
+                }
+            }
 
             const selectedSpikes: number[] = [];
-            const layers = Object.keys(spikesByLayer).map(Number);
-
-            const maxVoicesPerTick = 3;
-            let added = true;
-            while (selectedSpikes.length < maxVoicesPerTick && added) {
-                added = false;
-                for (const layer of layers) {
-                    if (spikesByLayer[layer].length > 0 && selectedSpikes.length < maxVoicesPerTick) {
-                        const list = spikesByLayer[layer];
-                        selectedSpikes.push(list.shift() as number);
-                        added = true;
-                    }
+            let emptyColumns = 0;
+            // Give every audible strip a turn when more channels fire than can be scheduled at once.
+            while (selectedSpikes.length < 3 && emptyColumns < columnCount) {
+                const column = nextVoiceColumnRef.current;
+                nextVoiceColumnRef.current = (column + 1) % columnCount;
+                const spike = spikesByColumn[column].shift();
+                if (spike === undefined) {
+                    emptyColumns++;
+                    continue;
                 }
+                selectedSpikes.push(spike);
+                emptyColumns = 0;
             }
 
             const audioNow = audioContextRef.current?.currentTime ?? 0;
@@ -411,16 +414,13 @@ export function SSNNSynthesizer({
 
             const routed = selectedSpikes.filter((neuronIdx, index) => {
                 const scheduled = audioNow + 0.035 + index * 0.006;
-                if (synth.triggerSpike(neuronIdx, 0.72, sessionBpm, scheduled)) {
+                if (synth.triggerSpike(neuronIdx, strengths[neuronIdx] || 0.72, sessionBpm, scheduled)) {
                     lastAudioTriggerRef.current = scheduled;
                     return true;
                 }
                 return false;
             });
             lastRoutedSpikes.current = routed;
-            for (const id of routed) {
-                channelActivity.current[Math.floor(id / SSNN_NEURONS_PER_LAYER) % 4] = 1;
-            }
 
             if (spikeCountRef.current) {
                 spikeCountRef.current.textContent = String(spikesThisFrame.length);
@@ -476,12 +476,11 @@ export function SSNNSynthesizer({
             const worker = new Worker(new URL('../lib/ssnn/ssnn.worker.ts', import.meta.url), { type: 'module' });
             workerRef.current = worker;
             worker.onmessage = (event: MessageEvent) => {
-                const message = event.data as { type?: string; spikes?: number[]; visualSpikes?: Float32Array | number[] };
-                if (message.type === 'TICK' && message.spikes) {
-                    scheduleSpikes(message.spikes, message.visualSpikes);
-                }
+                const message = event.data as NeuralTick & { type?: string };
+                if (message.type === 'TICK') scheduleSpikes(message);
             };
             worker.postMessage({ type: 'INIT', data: { state: engineRef.current.getState() } });
+            observeNeuron(observedNeuronRef.current);
             sendWorkerInput();
             worker.postMessage({ type: 'START' });
             simulationTimerRef.current = window.setInterval(sendWorkerInput, 80);
@@ -497,12 +496,10 @@ export function SSNNSynthesizer({
                 const engine = engineRef.current;
                 if (!engine) return;
                 const spectrum = readNeuralInput();
-                const steps = Math.max(1, Math.min(8, Math.round(engine.getState().updateRate)));
-                const spikes: number[] = [];
-                for (let step = 0; step < steps; step++) spikes.push(...engine.step(spectrum));
+                const tick = stepNeuralTick(engine, spectrum, observedNeuronRef.current);
                 learningFrameCounterRef.current = (learningFrameCounterRef.current + 1) % 3;
                 if (spectrum && learningFrameCounterRef.current === 0) engine.learnFromFFT(spectrum);
-                scheduleSpikes(spikes, engine.visualSpikes);
+                scheduleSpikes(tick);
             };
             runFallbackSimulation();
             simulationTimerRef.current = window.setInterval(runFallbackSimulation, 40);
@@ -516,17 +513,19 @@ export function SSNNSynthesizer({
                 const currentState = stateRef.current;
                 paintActivity(gridCanvasRef.current, currentState.spikeVis ? engineRef.current?.visualSpikes : undefined,
                     currentState.spikeVis && currentState.voiceAlloc ? lastRoutedSpikes.current : []);
-                for (let index = 0; index < channelActivity.current.length; index++) {
+                const peakToLevel = (peak: number) => Math.max(0, Math.min(1, (20 * Math.log10(peak) + 60) / 60));
+                const channelPeaks = synthRef.current?.getColumnPeaks();
+                for (let index = 0; index < channelMeterNodes.current.length; index++) {
                     const node = channelMeterNodes.current[index];
-                    const activity = channelActivity.current[index] *= 0.76;
-                    if (node) node.style.transform = `scaleY(${activity.toFixed(3)})`;
+                    const level = peakToLevel(channelPeaks?.[index] ?? 0);
+                    if (node) node.style.transform = `scaleY(${level.toFixed(3)})`;
                 }
                 if (masterAnalyserRef.current && masterMeterNode.current) {
                     const samples = masterMeterSamples.current;
                     masterAnalyserRef.current.getFloatTimeDomainData(samples);
                     let peak = 0;
                     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-                    const level = Math.max(0, Math.min(1, (20 * Math.log10(peak) + 60) / 60));
+                    const level = peakToLevel(peak);
                     masterMeterNode.current.style.transform = `scaleY(${level.toFixed(3)})`;
                 }
             }
@@ -536,7 +535,7 @@ export function SSNNSynthesizer({
         animationFrameRef.current = requestAnimationFrame(renderLoop);
 
         return stopLoops;
-    }, [currentWorkstationAnalyser, isSsnnAudioReady, state.isEnabled, state.specListen, state.updateRate, sessionBpm, stopLoops]);
+    }, [currentWorkstationAnalyser, isSsnnAudioReady, state.isEnabled, sessionBpm, stopLoops, observeNeuron]);
     // Handle micro/audio source connection on SpecListen toggles
     useEffect(() => {
         let cancelled = false;
@@ -564,6 +563,7 @@ export function SSNNSynthesizer({
 
                 // Set up script recorder node to populate granular/tape loop buffers in real-time
                 const recorderNode = ctx.createScriptProcessor(2048, 1, 1);
+                synthRef.current?.setCaptureSource(true);
                 recorderNodeRef.current = recorderNode;
                 recorderNode.onaudioprocess = (e) => {
                     const inputData = e.inputBuffer.getChannelData(0);
@@ -783,6 +783,7 @@ export function SSNNSynthesizer({
                     </section>
                     <LivingNeuralNetwork telemetry={telemetry} running={state.isEnabled && isSsnnAudioReady}
                         visible={state.spikeVis} expanded={inspectorOpen ?? localInspectorOpen}
+                        threshold={state.balanceTh} onObserveNeuron={observeNeuron}
                         onExpandedChange={onInspectorOpenChange ?? setLocalInspectorOpen} />
                 </div>
 
@@ -821,29 +822,6 @@ export function SSNNSynthesizer({
                                 onClick={() => handleParameterChange('voiceAlloc', !state.voiceAlloc)}>VoiceAlloc</button>
                         </div>
 
-                    {/* Spiking Model Diagram */}
-                    <details className="ssnn-model">
-                        <summary>Neuron model</summary>
-                        <div className="relative border border-dashed border-white/10 rounded h-24 flex items-center justify-center bg-black/30 overflow-hidden">
-                            {/* Hand-drawn style LIF schema */}
-                            <svg className="w-full h-full p-2" viewBox="0 0 200 100">
-                                <line x1="10" y1="50" x2="60" y2="50" stroke="#f59e0b" strokeWidth="1.5" />
-                                <text x="15" y="42" fill="#888" fontSize="8">Input I(t)</text>
-
-                                <circle cx="85" cy="50" r="18" fill="none" stroke="#666" strokeWidth="2" />
-                                <text x="73" y="53" fill="#fff" fontSize="10" fontWeight="bold">V(t)</text>
-
-                                <line x1="85" y1="68" x2="85" y2="85" stroke="#888" strokeWidth="1" strokeDasharray="2" />
-                                <text x="90" y="80" fill="#666" fontSize="8">Leakage</text>
-
-                                <line x1="103" y1="50" x2="160" y2="50" stroke="#f59e0b" strokeWidth="1.5" />
-                                <text x="110" y="42" fill="#f59e0b" fontSize="8">Threshold V_th</text>
-
-                                <path d="M160,50 L170,40 M170,40 L180,60 M180,60 L190,50" fill="none" stroke="#f59e0b" strokeWidth="1.5" />
-                                <text x="165" y="35" fill="#f59e0b" fontSize="8" fontWeight="bold">Spike!</text>
-                            </svg>
-                        </div>
-                    </details>
                     </details>
                 </section>
 
@@ -988,7 +966,7 @@ export function SSNNSynthesizer({
                                     <div className="text-[10px] text-slate-400 leading-normal">
                                         Per-layer grain offsets reading different regions of captured loops.
                                     </div>
-                                    {renderParamSlider('buffLen', 'Grain Window size', 1000, 50000, 500)}
+                                    {renderParamSlider('buffLen', 'Grain window (samples)', 1000, 50000, 500)}
                                 </>
                             )}
 
@@ -1025,7 +1003,7 @@ export function SSNNSynthesizer({
                                     <div className="text-[10px] text-slate-400 leading-normal">
                                         32-layer circular delay line with layer-dependent pitch shifting.
                                     </div>
-                                    {renderParamSlider('decayFact', 'Delay feedback factor', 0.01, 1.5, 0.01)}
+                                    {renderParamSlider('decayFact', 'Delay feedback factor', 0.01, 1, 0.01)}
                                 </>
                             )}
 
@@ -1057,7 +1035,7 @@ export function SSNNSynthesizer({
                 <section className="ssnn-mixer-bank" aria-label="Spectral mixer">
                     <div className="ssnn-mixer-heading">
                         <h3>Spectral mixer</h3>
-                        {renderParamSlider('spectralShift', 'Spectral shift', 0, 10, 1)}
+                        {renderParamSlider('spectralShift', 'Spectral shift', 0, 10, 1, 'Change the tone from soft to bright while keeping the phrase.')}
                     </div>
                     <div className="ssnn-mixer-strips">
                         {state.columns.map((column, index) => (
@@ -1072,7 +1050,7 @@ export function SSNNSynthesizer({
                                             className="ssnn-vertical-fader" min={0} max={1.5} step={0.05}
                                             value={column.gain}
                                             onChange={event => handleColumnChange(index, 'gain', event.currentTarget.valueAsNumber)} />
-                                        <div className="ssnn-strip-meter" aria-hidden="true" title="Recent synthesis triggers">
+                                        <div className="ssnn-strip-meter" aria-hidden="true" title="Measured column output">
                                             <span ref={node => { channelMeterNodes.current[index] = node; }} />
                                         </div>
                                     </div>
@@ -1172,8 +1150,10 @@ export function SSNNSynthesizer({
                     max={max}
                     step={step}
                     value={value}
+                    style={{ '--ssnn-range-value': `${(value - min) / (max - min) * 100}%` } as React.CSSProperties}
                     onChange={event => handleParameterChange(key, event.currentTarget.valueAsNumber)}
                 />
+                {key === 'spectralShift' && <span className="ssnn-spectrum-endpoints"><span>Soft</span><span>Bright</span></span>}
             </label>
         );
     }

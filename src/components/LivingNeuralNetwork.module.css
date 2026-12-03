@@ -1,12 +1,13 @@
 .panel {
     min-width: 0;
-    padding: 0 12px 3px;
+    container: neural-inspection / inline-size;
+    padding: 0 7px 7px;
     overflow: hidden;
     isolation: isolate;
-    border: var(--g3d-hairline);
+    border: 1px solid color-mix(in oklab, var(--g3d-brass-shadow) 57%, var(--g3d-seam));
     border-radius: var(--g3d-radius-control);
-    background: radial-gradient(ellipse at 50% 110%, var(--g3d-canopy), var(--g3d-subsoil) 70%);
-    box-shadow: var(--g3d-shadow-pressed);
+    background: linear-gradient(139deg, #374325, var(--g3d-loam) 80%);
+    box-shadow: inset 0 1px 0 #e5bf6830, var(--g3d-shadow-raised);
     color: var(--g3d-bone);
 }
 
@@ -28,6 +29,7 @@
     position: relative;
     z-index: 1;
     gap: 6px;
+    padding: 2px 4px 5px;
 }
 
 .panelHeader h3 {
@@ -50,9 +52,43 @@
     flex-shrink: 0;
 }
 
+.previewGrid,
+.sceneGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 2.2fr) minmax(142px, .95fr);
+    gap: 6px;
+}
+
 .condensed {
-    height: clamp(55px, 8vh, 88px);
-    margin: -1px -5px 0;
+    min-width: 0;
+    height: clamp(162px, 19dvh, 185px);
+    overflow: hidden;
+    border-radius: 5px;
+    background: #231f09;
+}
+
+.artwork {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    isolation: isolate;
+    background: radial-gradient(ellipse at 50% 84%, #434721, #15180b 70%);
+}
+
+.poster {
+    position: absolute;
+    inset: 0;
+    background: url('/models/ssnn/neural-specimen.webp') center / contain no-repeat;
+    pointer-events: none;
+}
+
+.condensed .poster {
+    background-size: cover;
+}
+
+.artwork canvas {
+    position: absolute;
+    inset: 0;
 }
 
 .panel :is(.condensed, .scene) canvas {
@@ -67,7 +103,7 @@
     position: fixed;
     inset: 0;
     box-sizing: border-box;
-    width: min(960px, calc(100% - 32px));
+    width: min(1040px, calc(100% - 32px));
     max-width: none;
     max-height: calc(100dvh - 32px);
     margin: auto;
@@ -76,9 +112,9 @@
     overscroll-behavior: contain;
     color: var(--g3d-bone);
     color-scheme: dark;
-    border: 1px solid var(--g3d-seam);
+    border: 1px solid color-mix(in oklab, var(--g3d-brass-shadow) 48%, var(--g3d-seam));
     border-radius: var(--g3d-radius-panel);
-    background: var(--g3d-loam);
+    background: linear-gradient(135deg, #303c21, var(--g3d-loam) 78%);
     box-shadow: var(--g3d-shadow-panel);
 }
 
@@ -117,11 +153,15 @@
     overflow: hidden;
     border: var(--g3d-hairline);
     border-radius: var(--g3d-radius-control);
-    background: radial-gradient(ellipse at 50% 86%, var(--g3d-canopy), var(--g3d-subsoil) 70%);
+    background: #1c2312 url('/models/ssnn/neural-specimen.webp') center / contain no-repeat;
 }
 
 .scene[data-ssnn-inspector-view='2d'] canvas {
     cursor: crosshair;
+}
+
+.scene[data-ssnn-inspector-view='3d']:has(canvas) {
+    background: radial-gradient(ellipse at 53% 86%, #565330, #252e17 55%, #171f10);
 }
 
 .loading {
@@ -181,6 +221,83 @@
     font-family: var(--g3d-mono);
     font-size: 17px;
     font-variant-numeric: tabular-nums;
+}
+
+.scope {
+    display: grid;
+    grid-template-rows: auto minmax(82px, 1fr) auto;
+    gap: 6px;
+    min-width: 0;
+    min-height: 0;
+    padding: 8px;
+    border: 1px solid color-mix(in oklab, var(--g3d-brass-shadow) 43%, var(--g3d-seam));
+    border-radius: var(--g3d-radius-control);
+    background: linear-gradient(150deg, #28361b, #172111);
+    box-shadow: inset 0 1px 0 #e5bf6830;
+}
+
+.scopeHeading {
+    display: grid;
+    gap: 3px;
+}
+
+.scopeHeading h3 {
+    margin: 0;
+    color: var(--g3d-bone);
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.scopeHeading span,
+.scopeLegend {
+    color: var(--g3d-sage);
+    font-size: 11px;
+    line-height: 1.15;
+}
+
+.scopeHeading span,
+.scopeLegend output {
+    font-family: var(--g3d-mono);
+}
+
+.panel .scope canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 82px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 4px;
+    background: radial-gradient(ellipse at 55% 30%, #273319, #151e10 76%);
+}
+
+.scopeLegend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 5px;
+}
+
+.scopeReset::before {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-inline-end: 4px;
+    border-radius: 50%;
+    background: var(--g3d-amber);
+    content: '';
+    vertical-align: 1px;
+}
+
+@container neural-inspection (max-width: 385px) {
+    .previewGrid { grid-template-columns: minmax(0, 1fr); }
+    .condensed { height: clamp(152px, 49cqw, 180px); }
+    .previewGrid .scope { grid-template-rows: auto 90px auto; }
+    .previewGrid .scopeHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+}
+
+@media (max-width: 760px) {
+    .sceneGrid { grid-template-columns: minmax(0, 1fr); }
+    .sceneGrid .scope { grid-template-rows: auto 115px auto; }
 }
 
 @media (max-width: 520px) {

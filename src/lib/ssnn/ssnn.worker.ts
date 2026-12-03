@@ -1,8 +1,10 @@
 import { SSNNEngine } from './engine';
+import { stepNeuralTick } from './networkTelemetry';
 
 let engine: SSNNEngine | null = null;
 let intervalId: ReturnType<typeof setInterval> | null = null;
 let externalInput: Float32Array | undefined;
+let observedNeuron = -1;
 
 // Self typing for Web Worker scope
 const ctx: Worker = self as unknown as Worker;
@@ -27,6 +29,10 @@ ctx.onmessage = (e: MessageEvent) => {
             }
             break;
 
+        case 'OBSERVE_NEURON':
+            observedNeuron = data.index;
+            break;
+
         case 'SET_INPUT':
             externalInput = data?.spectrum
                 ? new Float32Array(data.spectrum)
@@ -44,17 +50,13 @@ ctx.onmessage = (e: MessageEvent) => {
             const tickRate = 40;
             intervalId = setInterval(() => {
                 if (!engine) return;
-                const steps = Math.max(1, Math.min(8, Math.round(engine.getState().updateRate)));
-                const spikes: number[] = [];
-                for (let step = 0; step < steps; step++) {
-                    spikes.push(...engine.step(externalInput));
-                }
-                
+                const tick = stepNeuralTick(engine, externalInput, observedNeuron);
+                const visualSpikes = tick.visualSpikes.slice();
                 ctx.postMessage({
+                    ...tick,
                     type: 'TICK',
-                    spikes,
-                    visualSpikes: engine.visualSpikes.slice(),
-                });
+                    visualSpikes,
+                }, [visualSpikes.buffer, tick.strengths.buffer]);
             }, tickRate);
             break;
 

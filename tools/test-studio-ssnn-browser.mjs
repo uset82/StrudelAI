@@ -149,12 +149,13 @@ try {
         assert.equal(values.workers, 0, `${label}: no Worker is constructed`);
         assert.equal(values.mic.length, 0, `${label}: no microphone request`);
         assert.equal(values.neuralRecorders, 0, `${label}: no dedicated neural DSP recorder`);
+        assert.equal(values.neuralContextStates.length, 0, `${label}: no SSNN audio context`);
     }
 
     await send('Page.enable');
     await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
-        const calls = { mic: [], neuralRecorders: 0, neuralContexts: new Set(), workers: [] };
+        const calls = { mic: [], neuralRecorders: 0, limiters: [], workers: [] };
         const NativeWorker = window.Worker;
         const nativePost = NativeWorker.prototype.postMessage;
         const nativeTerminate = NativeWorker.prototype.terminate;
@@ -191,13 +192,20 @@ try {
         AudioContext.prototype.createScriptProcessor = function(...args) {
             if (args[0] === 2048 && args[1] === 1 && args[2] === 1) {
                 calls.neuralRecorders++;
-                calls.neuralContexts.add(this);
             }
             return nativeRecorder.apply(this, args);
         };
+        const nativeCompressor = AudioContext.prototype.createDynamicsCompressor;
+        AudioContext.prototype.createDynamicsCompressor = function() {
+            const node = nativeCompressor.call(this);
+            calls.limiters.push(node);
+            return node;
+        };
         window.qaSsnnReport = () => ({
             mic: calls.mic, neuralRecorders: calls.neuralRecorders, workers: calls.workers.filter(entry => entry.neural).length,
-            neuralContextStates: Array.from(calls.neuralContexts, context => context.state),
+            neuralContextStates: [...new Set(calls.limiters.filter(node =>
+                node.threshold.value === -12 && node.knee.value === 18 && node.ratio.value === 8
+            ).map(node => node.context))].map(context => context.state),
             micInstrumented: typeof navigator.mediaDevices?.getUserMedia === 'function',
             active: calls.workers.filter(entry => entry.neural && entry.starts > 0 && !entry.terminated),
             entries: calls.workers.filter(entry => entry.neural),
@@ -337,7 +345,8 @@ try {
     assert.equal(running.active.length, 1);
     assert.equal(running.active[0].presetName, 'PulsesNPercs', 'The worker should initialize with the applied preset.');
     assert.equal(running.active[0].enabled, true);
-    assert.ok(running.neuralRecorders > 0);
+    assert.equal(running.neuralRecorders, 0, 'Autonomous playback does not record its own output.');
+    assert.deepEqual(running.neuralContextStates, ['running']);
     assert.equal(running.mic.length, 0, 'Starting SSNN does not give microphone consent.');
     assert.ok(await liveStopped(), 'Run SSNN works without starting the main transport.');
 
@@ -363,6 +372,14 @@ try {
     assert.deepEqual(await engineRoutes(), beforeRoutes.map((engine, index) => index === 1 ? switchedEngine : engine));
     assert.equal(await columnGain(), beforeGain, 'Switching engine must preserve the column fader.');
     assert.ok(await hasAction('Stop SSNN'), 'Switching engines must leave SSNN running.');
+    const columnLevel = () => read(`parseFloat(document.querySelectorAll('.ssnn-channel-strip .ssnn-strip-meter span')[1].style.transform.slice(7))`);
+    await waitFor('new engine reaches the selected column meter', async () => await columnLevel() > 0.05);
+    await read(`(() => {
+        const fader = document.querySelector('[aria-label="Column 2 gain"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(fader, '0');
+        fader.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor('moving the fader to zero quiets the selected column', async () => Number(await columnGain()) === 0 && await columnLevel() === 0);
 
     await click(aria('Stop SSNN'), 'stop SSNN without stopping the transport');
     await waitFor('worker terminated and its DSP context became idle', async () => {

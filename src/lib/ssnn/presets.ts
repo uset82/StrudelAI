@@ -19,7 +19,7 @@ presetPulsesNPercsState.tuningScale = 'pentatonic';
 presetPulsesNPercsState.columns = [
     { activeEngine: 'pulse', gain: 0.9, pan: -0.6, gainMod: true, pitchMod: false },
     { activeEngine: 'modal', gain: 0.8, pan: 0.6, gainMod: false, pitchMod: true },
-    { activeEngine: 'pulse', gain: 0.5, pan: -0.1, gainMod: true, pitchMod: false },
+    { activeEngine: 'arpeg', gain: 0.5, pan: -0.1, gainMod: true, pitchMod: false },
     { activeEngine: 'modal', gain: 0.4, pan: 0.1, gainMod: false, pitchMod: false }
 ];
 const presetPulsesNPercs: SSNNPreset = {

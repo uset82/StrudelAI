@@ -21,7 +21,7 @@ export function createDefaultSSNNState(): SSNNState {
         balanceTh: 0.8,
         spikeVis: true,
         voiceAlloc: false,
-        spectralShift: 0,
+        spectralShift: 5,
         mgain: 0.82,
         spikeQth: 0.5,
         spikeQ: false,
@@ -54,6 +54,8 @@ export class SSNNEngine {
     public potentials: Float32Array;
     public spikes: Uint8Array;
     public visualSpikes: Float32Array;
+    public readonly spikeStrengths = new Float32Array(SSNN_TOTAL_NEURONS);
+    public observedPotential = 0;
     
     // Weights representation:
     // 31 boundary steps, each has 30 pre-synaptic neurons, each connected to 30 post-synaptic neurons
@@ -94,8 +96,11 @@ export class SSNNEngine {
     }
 
     public updateState(newState: Partial<SSNNState>) {
+        const { morph, sweight, wCoef } = this.state;
         this.state = { ...this.state, ...newState };
-        this.morphWeights();
+        if (morph !== this.state.morph || sweight !== this.state.sweight || wCoef !== this.state.wCoef) {
+            this.morphWeights();
+        }
     }
 
     public getState(): SSNNState {
@@ -107,18 +112,10 @@ export class SSNNEngine {
      */
     public morphWeights() {
         const morph = this.state.morph;
-        const shift = this.state.spectralShift;
         const sweight = this.state.sweight;
 
         for (let i = 0; i < this.weightSize; i++) {
-            // Apply spectral shift if we're dealing with learned weights
-            let learnedIndex = i;
-            if (shift > 0) {
-                // Apply a wrap-around shift on connection indices
-                learnedIndex = (i + shift * SSNN_NEURONS_PER_LAYER) % this.weightSize;
-            }
-
-            const rawLearned = this.learnedWeights[learnedIndex];
+            const rawLearned = this.learnedWeights[i];
             const rawRandom = this.randomWeights[i];
 
             // Apply contrast scaling (sweight) to learned weight
@@ -173,7 +170,7 @@ export class SSNNEngine {
      * Executes a single time step of the Leaky-Integrate-and-Fire simulation.
      * Returns an array of indexes representing the neurons that spiked in this step.
      */
-    public step(externalInputCurrent?: Float32Array): number[] {
+    public step(externalInputCurrent?: Float32Array, observedNeuron = -1): number[] {
         const threshold = this.state.balanceTh;
         const decay = 1.0 / this.state.tau;
         const bernoulliProb = this.state.bernoulli;
@@ -215,7 +212,7 @@ export class SSNNEngine {
             let v = this.potentials[idx] * (1.0 - decay);
 
             // Add internal layer-to-layer current
-            v += layerInputs[idx];
+            v += layerInputs[idx] * (this.state.g4 / 1.8);
 
             // Add external input (e.g. from FFT analysis mapped to first layer)
             if (externalInputCurrent && idx < SSNN_NEURONS_PER_LAYER) {
@@ -227,9 +224,12 @@ export class SSNNEngine {
                 v += Math.random() * 0.5; // Random voltage spike injection
             }
 
+            if (idx === observedNeuron) this.observedPotential = Math.max(0, v);
+
             // 3. Firing Decision
             if (v >= threshold) {
                 this.spikes[idx] = 1;
+                this.spikeStrengths[idx] = v / (1 + v);
                 this.visualSpikes[idx] = 1.0; // Reset visual decay peak
                 spikedNeurons.push(idx);
                 this.potentials[idx] = 0.0; // Reset membrane potential
