@@ -80,3 +80,17 @@
 }
 
 .recording { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+@media (max-width: 640px), (max-height: 499px) and (orientation: landscape) {
+    .toolbar {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        padding: 8px 10px;
+    }
+    .toolbar > button {
+        width: 100%;
+        min-width: 0;
+        justify-content: center;
+    }
+    .field :is(input, select) { font-size: 16px; }
+}

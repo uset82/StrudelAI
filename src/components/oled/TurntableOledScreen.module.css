@@ -6,8 +6,10 @@
 
 .screen {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     width: 100%;
+    min-width: 0;
     aspect-ratio: 16 / 9;
     min-height: 0;
     border: 1px solid rgba(223, 208, 176, 0.28);
@@ -118,15 +120,15 @@
 
 .pane { min-width: 0; min-height: 0; overflow: hidden; }
 .pane:not([data-pane="code"]) { overflow-y: auto; }
-.codeWorkspace { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; min-height: 0; }
+.codeWorkspace { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .codeWorkspace[hidden] { display: none; }
 .selectedStem { box-shadow: inset 3px 0 var(--grow-brass, #e6a652); }
 .completion, .editor :global(.cm-tooltip) { color: #eef2eb; background: #18231d; border: 1px solid #566b58; }
 .editor :global(.cm-tooltip-autocomplete ul li[aria-selected]) { background: #334435; color: #eef2eb; }
-.assistant { display: grid; gap: 8px; max-height: 44dvh; overflow: auto; padding: 12px; border-top: 1px solid #35483b; color: #d7e1d8; font-size: 14px; }
-.assistant form, .assistant > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.assistant { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; min-width: 0; max-width: 100%; max-height: 44dvh; overflow: auto; padding: 12px; box-sizing: border-box; border-top: 1px solid #35483b; color: #d7e1d8; font-size: 14px; }
+.assistant form, .assistant > div { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
 .assistant input { flex: 1 1 200px; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid #415448; border-radius: 4px; background: #0c130f; color: #eef2eb; }
-.assistant pre { margin: 0; overflow: auto; max-height: 18dvh; padding: 8px; background: #0c130f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant pre { margin: 0; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: auto; max-height: 18dvh; padding: 8px; background: #0c130f; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 2-column panoramic layout on hardware OLED: CodeMirror left + 16-band spectrum & L/R right */
 .codePane {
@@ -372,7 +374,33 @@
     .stemPills { flex-direction: column; gap: 2px; }
     .stemPills button { padding: 0 4px; font-size: 13px; }
     .stemName, .stemReadout { font-size: 12px; }
-    .screen:popover-open { max-width: 100vw; max-height: 100dvh; width: 100vw !important; height: 100dvh !important; border-radius: 0; }
+    .screen:popover-open {
+        max-width: 100vw;
+        max-height: var(--app-height, 100dvh);
+        width: 100vw !important;
+        height: var(--app-height, 100dvh) !important;
+        border-radius: 0;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+    .assistant {
+        gap: 8px;
+        max-height: 58dvh;
+        padding: 10px 10px calc(14px + env(safe-area-inset-bottom, 0px));
+    }
+    .assistant form, .assistant > div {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+        width: 100%;
+    }
+    .assistant input {
+        width: 100%;
+        min-width: 0;
+        font-size: 16px;
+        box-sizing: border-box;
+    }
+    .assistant button { min-height: 44px; white-space: nowrap; }
+    .assistant pre { max-height: 26dvh; }
     .mixGrid { gap: 2px; padding: 4px; }
     .faderWell { gap: 1px; }
     .channelFader { width: 33px; }
@@ -383,6 +411,49 @@
     .outputBlock { display: none; }
     .diagnostics button { min-height: 44px; }
     .knob input { height: 44px; }
+}
+
+@media (max-height: 499px) and (orientation: landscape) {
+    .screen:popover-open {
+        width: 100vw !important;
+        height: var(--app-height, 100dvh) !important;
+        max-width: 100vw;
+        max-height: var(--app-height, 100dvh);
+        border-radius: 0;
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    }
+    .screen:popover-open .codeWorkspace:has(.assistant) {
+        grid-template-columns: minmax(0, 1fr) minmax(280px, 46%);
+        grid-template-rows: minmax(0, 1fr);
+    }
+    .screen:popover-open .codePane {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+    }
+    .screen:popover-open .meters { border-left: 0; border-top: 1px solid #203127; }
+    .screen:popover-open .spectrum, .screen:popover-open .stereoColumn { height: 28px; }
+    .screen:popover-open .outputBlock { display: none; }
+    .screen:popover-open .assistant {
+        max-height: 100%;
+        border-top: 0;
+        border-left: 1px solid #35483b;
+        align-content: start;
+        padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    }
+    .screen:popover-open .assistant form,
+    .screen:popover-open .assistant > div {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 6px;
+        width: 100%;
+    }
+    .screen:popover-open .assistant input {
+        width: 100%;
+        min-width: 0;
+        font-size: 16px;
+        box-sizing: border-box;
+    }
+    .screen:popover-open .assistant pre { max-height: 36dvh; }
 }
 
 @media (prefers-reduced-motion: reduce) {
