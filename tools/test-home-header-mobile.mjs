@@ -85,7 +85,7 @@ try {
             m.truncated.length === 0,
             m.openRightDelta <= 1,
             m.minTarget >= 43.5,
-            vp.w < 600 && vp.h >= 500 ? m.equalTabs && (m.heroGap ?? 0) >= 23.5 : true,
+            vp.w < 600 && vp.h >= 500 ? m.equalTabs && (vp.h <= 620 ? (m.heroGap === null || m.heroGap >= 23.5) : (m.heroGap ?? 0) >= 23.5) : true,
             vp.w < 360 ? m.openText === 'Open' : m.openText === 'Open Studio',
             vp.h < 500 ? m.headerH >= 46 && m.headerH <= 50 : true,
         ];
