@@ -219,6 +219,7 @@
         flex: 0 0 auto;
         height: 210px;
         min-height: 190px;
+        overflow: hidden;
     }
 
     /* Mobile stem pads now live in the dedicated Home Controls Bar so there is zero duplication. */

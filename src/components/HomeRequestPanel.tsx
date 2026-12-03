@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
 import { ArrowUpRight, Code2, Mic, RotateCcw, Sparkles } from 'lucide-react';
 import type { StudioChatMessage } from './StudioChatDock';
 import type { useHomeSoundChat } from '@/hooks/useHomeSoundChat';
@@ -23,6 +23,9 @@ export interface HomeRequestPanelProps {
     onOpenStudioCode?: (source: string, result: HomeResult) => void;
     soundChat?: ReturnType<typeof useHomeSoundChat>;
     onRetry?: () => void;
+    onToggleVoice?: () => void;
+    voiceActive?: boolean;
+    voiceError?: string | null;
     busy?: boolean;
     error?: string | null;
     result?: HomeResult | null;
@@ -33,12 +36,19 @@ export interface HomeRequestPanelProps {
     className?: string;
 }
 
-/**
- * Clean Home Chat Panel: scrollable message thread + single sticky bottom composer.
- * Transport, deck, and stem controls live outside in HomeDeckTransport.
- */
+const compactChatQuery = '(max-width: 899px), (max-width: 1024px) and (pointer: coarse), (max-height: 499px) and (orientation: landscape)';
+const promptPlaceholder = 'Describe the music you want to create...';
+
+function fitPrompt(field: HTMLTextAreaElement) {
+    field.style.setProperty('--home-prompt-height', '44px');
+    if (!field.value) return;
+    // The compact field has a one-pixel border and a CSS cap of four lines.
+    field.style.setProperty('--home-prompt-height', `${field.scrollHeight + 2}px`);
+}
+
 export function HomeRequestPanel({
     messages, draft, onDraftChange, onSubmitRequest, onSeeCode, onOpenStudioCode, onRetry, soundChat,
+    onToggleVoice, voiceActive, voiceError,
     busy, error, result, usedBuiltInGenerator, examplePrompt = HOME_EXAMPLE_PROMPT,
     inputId = 'home-music-request', className,
 }: HomeRequestPanelProps) {
@@ -48,6 +58,7 @@ export function HomeRequestPanel({
     const message = error?.trim() ? error : null;
     const state = homeRequestState({ busy, error: message, result });
     const notice = result?.notice ?? (usedBuiltInGenerator ? HOME_BUILTIN_NOTICE : null);
+    const showWelcome = messages.length === 0 && !result;
 
     const scrollChatToBottom = () => {
         const container = chatScroll.current;
@@ -56,19 +67,29 @@ export function HomeRequestPanel({
 
     useEffect(() => {
         scrollChatToBottom();
-    }, [messages, result, message]);
+    }, [messages, result, message, voiceError, soundChat?.proposal, soundChat?.status]);
 
-    // Keep the latest message visible when the mobile software keyboard opens.
+    useLayoutEffect(() => {
+        if (field.current && window.matchMedia(compactChatQuery).matches) fitPrompt(field.current);
+    }, [draft]);
+
+    // Resizing the composer or visual viewport changes the log's available height.
     useEffect(() => {
-        if (typeof window === 'undefined' || !window.visualViewport) return;
-        const vv = window.visualViewport;
-        const onResize = () => {
-            if (document.activeElement === field.current) {
-                requestAnimationFrame(scrollChatToBottom);
+        const input = field.current;
+        const log = chatScroll.current;
+        if (!input || !log) return;
+        const compact = window.matchMedia(compactChatQuery);
+        let width = 0;
+        const observer = new ResizeObserver(() => {
+            if (compact.matches && input.clientWidth !== width) {
+                width = input.clientWidth;
+                fitPrompt(input);
             }
-        };
-        vv.addEventListener('resize', onResize);
-        return () => vv.removeEventListener('resize', onResize);
+            if (compact.matches || document.activeElement === input) scrollChatToBottom();
+        });
+        observer.observe(log);
+        observer.observe(input);
+        return () => observer.disconnect();
     }, []);
 
     const submit = () => {
@@ -79,7 +100,10 @@ export function HomeRequestPanel({
     };
     const onSubmit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit(); };
     const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
+        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            submit();
+        }
     };
     const retry = () => {
         if (onRetry) onRetry();
@@ -99,8 +123,8 @@ export function HomeRequestPanel({
             data-testid="home-chat-panel"
             aria-label="Music requests"
         >
-            <div ref={chatScroll} className={styles.chatBody}>
-                {messages.length === 0 && !result && (
+            <div ref={chatScroll} className={styles.chatBody} data-testid="home-chat-messages">
+                {showWelcome && (
                     <div className={styles.emptyChat}>
                         <p className={styles.emptyPrompt}>
                             Describe a beat, groove, mood, or mix edit. Chat stays clean while your controls stay above.
@@ -123,8 +147,14 @@ export function HomeRequestPanel({
                     </div>
                 )}
 
-                {messages.length > 0 && (
-                    <div className={styles.log} role="log" aria-label="Conversation" tabIndex={0}>
+                {(showWelcome || messages.length > 0) && (
+                    <div className={`${styles.log}${showWelcome ? ` ${styles.welcomeLog}` : ''}`} role="log" aria-label="Conversation" tabIndex={0}>
+                        {showWelcome && (
+                            <article data-role="assistant">
+                                <strong>StrudelAI</strong>
+                                <p>Hey! I am Aether Sonic, your algorithmic music and Strudel synthesis assistant. What kind of track, groove, or sound do you want to create today?</p>
+                            </article>
+                        )}
                         {messages.map((entry, index) => (
                             <article key={`${entry.role}-${index}`} data-role={entry.role}>
                                 <strong>{entry.label}</strong>
@@ -133,6 +163,8 @@ export function HomeRequestPanel({
                         ))}
                     </div>
                 )}
+
+                {voiceError && <p className={styles.voiceError} role="alert">{voiceError}</p>}
 
                 {message && (
                     <div className={styles.alert} role="alert">
@@ -200,7 +232,17 @@ export function HomeRequestPanel({
                 )}
             </div>
 
-            <form className={styles.composer} onSubmit={onSubmit}>
+            <form className={styles.composer} data-testid="home-chat-composer" onSubmit={onSubmit}>
+                <div className={styles.mobileIdeas}>
+                    <div className={styles.mobileSuggestions} data-testid="home-chat-suggestions" role="group" aria-label="Quick ideas">
+                        {soundChat?.suggestions.map(prompt => (
+                            <button type="button" key={prompt} className={`${styles.mobileChip} optical-key optical-key--tab`}
+                                disabled={busy} onClick={() => onSubmitRequest(prompt)}>{prompt}</button>
+                        ))}
+                        <button type="button" className={`${styles.mobileChip} ${styles.exampleChip} optical-key optical-key--tab`}
+                            onClick={useExample}>Use example</button>
+                    </div>
+                </div>
                 <label htmlFor={inputId}>Music request</label>
                 <span className={styles.sparkle} aria-hidden="true"><Sparkles /></span>
                 <textarea
@@ -211,24 +253,30 @@ export function HomeRequestPanel({
                     onKeyDown={onComposerKeyDown}
                     onFocus={() => requestAnimationFrame(scrollChatToBottom)}
                     rows={1}
-                    placeholder="Describe the music you want to create..."
+                    placeholder={promptPlaceholder}
                     aria-describedby={`${inputId}-hint`}
                     autoComplete="off"
                     spellCheck={false}
                 />
+                <span className={styles.promptPlaceholder} aria-hidden="true">{promptPlaceholder}</span>
                 <button
                     type="button"
-                    className={styles.mic}
-                    aria-label="Dictate the request"
-                    title="Voice input lives in the chat dock"
-                    onClick={() => field.current?.focus()}
+                    className={`${styles.mic}${voiceActive ? ` ${styles.micActive}` : ''}`}
+                    aria-label={voiceActive ? 'Stop dictation' : 'Dictate the request'}
+                    aria-pressed={voiceActive}
+                    title={voiceActive ? 'Stop dictation' : 'Dictate the request'}
+                    onClick={() => {
+                        if (onToggleVoice && (voiceActive || window.matchMedia(compactChatQuery).matches)) onToggleVoice();
+                        else field.current?.focus();
+                    }}
                 >
                     <Mic aria-hidden="true" />
                 </button>
                 <button type="button" className={styles.example} onClick={useExample}>Use example</button>
-                <button type="submit" className={styles.generate} aria-label="Send" disabled={busy || !draft.trim()}>
+                <button type="submit" className={styles.generate} aria-label={busy ? 'Generando…' : 'Send'}
+                    title="Generate Music" disabled={busy || !draft.trim()}>
                     <span className={styles.generateFull}>Generate Music</span>
-                    <span className={styles.generateShort} aria-hidden="true">Generate</span>
+                    {busy && <span className={styles.generateBusy}>Generando…</span>}
                     <ArrowUpRight aria-hidden="true" />
                 </button>
                 <small id={`${inputId}-hint`} className={styles.hint}>Enter to send · Shift+Enter for a new line. Generated music plays when it is ready.</small>

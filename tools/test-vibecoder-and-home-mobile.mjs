@@ -1,9 +1,10 @@
 import { chromium } from 'playwright-core';
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const BASE_URL = process.env.STRUDEL_TEST_URL || 'http://127.0.0.1:3163';
-const OUT_DIR = process.env.STRUDEL_SHOT_DIR || 'C:/Users/carlos/.gemini/antigravity/brain/82b55c04-5ac0-4894-9c2f-755126a7e3e8';
+const OUT_DIR = process.env.STRUDEL_SHOT_DIR || fileURLToPath(new URL('../scratch/home-chat-mobile-evidence/vibecoder/', import.meta.url));
 const EDGE_PATH = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 const failures = [];
@@ -34,14 +35,14 @@ async function run() {
         // 1. HOME (/) ACROSS ALL WIDTHS & ORIENTATIONS + REAL AUDIO
         // ============================================================
         const homeViewports = [
-            { label: 'home-320x568-portrait', w: 320, h: 568, touch: true, shot: 'after_home_portrait_320x568.png' },
-            { label: 'home-360x780-portrait', w: 360, h: 780, touch: true },
-            { label: 'home-390x844-portrait', w: 390, h: 844, touch: true, shot: 'after_home_portrait_390x844.png' },
-            { label: 'home-430x932-portrait', w: 430, h: 932, touch: true },
+            { label: 'home-320x568-portrait', w: 320, h: 568, touch: true, shot: 'after_header_320x568.png' },
+            { label: 'home-360x780-portrait', w: 360, h: 780, touch: true, shot: 'after_header_360x780.png' },
+            { label: 'home-390x844-portrait', w: 390, h: 844, touch: true, shot: 'after_header_390x844.png' },
+            { label: 'home-430x932-portrait', w: 430, h: 932, touch: true, shot: 'after_header_430x932.png' },
             { label: 'home-667x375-landscape', w: 667, h: 375, touch: true },
-            { label: 'home-844x390-landscape', w: 844, h: 390, touch: true, shot: 'after_home_landscape_844x390.png' },
-            { label: 'home-768x1024-tablet', w: 768, h: 1024, touch: true },
-            { label: 'home-1024x768-tablet-land', w: 1024, h: 768, touch: true },
+            { label: 'home-844x390-landscape', w: 844, h: 390, touch: true, shot: 'after_header_844x390_landscape.png' },
+            { label: 'home-768x1024-tablet', w: 768, h: 1024, touch: true, shot: 'after_header_768x1024.png' },
+            { label: 'home-1024x768-tablet-land', w: 1024, h: 768, touch: true, shot: 'after_header_1024x768.png' },
             { label: 'home-1440x900-desktop', w: 1440, h: 900, touch: false, shot: 'after_home_desktop_1440x900.png' },
         ];
 
@@ -72,7 +73,25 @@ async function run() {
                 const or = openBtn?.getBoundingClientRect();
                 const hr = header?.getBoundingClientRect();
                 const heroRect = hero?.getBoundingClientRect();
+                const headerStyle = header ? window.getComputedStyle(header) : null;
                 const headerOverlapsHero = Boolean(hr && heroRect && heroRect.height > 0 && hr.bottom > heroRect.top + 2);
+                const heroGapPx = (hr && heroRect && heroRect.height > 0) ? (heroRect.top - hr.bottom) : null;
+                const headerSticky = headerStyle?.position === 'sticky';
+                const headerOpaque = Boolean(headerStyle && /^rgb\(/.test(headerStyle.backgroundColor));
+                const headerNoNegMargins = Boolean(
+                    headerStyle
+                    && parseFloat(headerStyle.marginLeft) >= -0.5
+                    && parseFloat(headerStyle.marginRight) >= -0.5,
+                );
+                const headerButtons = Array.from(header?.querySelectorAll('button') || []).filter(b => b.getBoundingClientRect().width > 0);
+                const minHeaderTargetH = headerButtons.reduce((min, b) => Math.min(min, b.getBoundingClientRect().height), Infinity);
+                const minHeaderTargetW = headerButtons.reduce((min, b) => Math.min(min, b.getBoundingClientRect().width), Infinity);
+                const studioBtn = navButtons.find(b => b.textContent?.trim() === 'Studio');
+                const projectsBtn = navButtons.find(b => b.textContent?.trim() === 'My Projects');
+                const equalSegmentedTabs = Boolean(
+                    studioBtn && projectsBtn
+                    && Math.abs(studioBtn.getBoundingClientRect().width - projectsBtn.getBoundingClientRect().width) <= 2.5,
+                );
 
                 const brandOverlapsGear = Boolean(br && gr && br.right > gr.left + 1 && Math.abs(br.top - gr.top) < 20);
                 let tabOverlapsBrand = false;
@@ -94,14 +113,17 @@ async function run() {
                 const sendBtn = chatPanel?.querySelector('button[aria-label="Send"]');
                 const sendRect = sendBtn?.getBoundingClientRect();
 
-                const controlsBar = document.querySelector('[data-testid="home-controls-bar"]');
-                const stemBtns = Array.from(controlsBar?.querySelectorAll('[data-pad-stem]') || [])
-                    .filter(el => el.getBoundingClientRect().width > 0);
-
                 return {
                     docOverflow,
                     headerHeight: hr?.height ?? 0,
                     headerOverlapsHero,
+                    heroGapPx,
+                    headerSticky,
+                    headerOpaque,
+                    headerNoNegMargins,
+                    minHeaderTargetH,
+                    minHeaderTargetW,
+                    equalSegmentedTabs,
                     brandOverlapsGear,
                     tabOverlapsBrand,
                     truncatedTabs,
@@ -110,11 +132,14 @@ async function run() {
                     chatHasTransport,
                     textareaWidth: taRect?.width ?? 0,
                     sendBtnVisible: Boolean(sendRect && sendRect.width >= 44 && sendRect.right <= window.innerWidth + 1),
-                    visibleStemPadCount: stemBtns.length,
                 };
             });
 
             check(metrics.docOverflow <= 1, `${vp.label}: no horizontal page scroll (overflow=${metrics.docOverflow})`);
+            check(metrics.headerSticky, `${vp.label}: header is sticky`);
+            check(metrics.headerOpaque, `${vp.label}: header has opaque background`);
+            check(metrics.headerNoNegMargins, `${vp.label}: header has zero negative horizontal margins`);
+            check(metrics.minHeaderTargetH >= 43.5 && metrics.minHeaderTargetW >= 43.5, `${vp.label}: all header touch targets >= 44x44px (min ${metrics.minHeaderTargetW.toFixed(0)}x${metrics.minHeaderTargetH.toFixed(0)})`);
             check(!metrics.headerOverlapsHero, `${vp.label}: sticky header never overlaps hero heading`);
             check(!metrics.brandOverlapsGear, `${vp.label}: brand does not overlap settings icon`);
             check(!metrics.tabOverlapsBrand, `${vp.label}: nav tabs do not overlap brand wordmark`);
@@ -129,11 +154,25 @@ async function run() {
                     metrics.visibleTabLabels.includes('Studio') && metrics.visibleTabLabels.includes('My Projects'),
                     `${vp.label}: full Studio & My Projects labels visible (${JSON.stringify(metrics.visibleTabLabels)})`,
                 );
-                check(metrics.visibleStemPadCount === 5, `${vp.label}: all 5 stem pads visible in Controls bar (count=${metrics.visibleStemPadCount})`);
+                check(metrics.equalSegmentedTabs, `${vp.label}: Studio & My Projects are equal-width segmented columns`);
+                if (vp.h <= 620) {
+                    check(metrics.heroGapPx === null, `${vp.label}: short viewport reserves hero space for the chat`);
+                } else {
+                    check(metrics.heroGapPx !== null && metrics.heroGapPx >= 15.5, `${vp.label}: >= 16px breathing space before hero (${metrics.heroGapPx?.toFixed(1)}px)`);
+                }
             }
             if (vp.h < 500) {
-                check(metrics.headerHeight <= 52, `${vp.label}: slim landscape header (${metrics.headerHeight.toFixed(1)}px)`);
-                check(metrics.visibleStemPadCount === 5, `${vp.label}: all 5 stem pads visible in landscape Controls column`);
+                check(metrics.headerHeight >= 46 && metrics.headerHeight <= 50, `${vp.label}: single 48px landscape header (${metrics.headerHeight.toFixed(1)}px)`);
+            }
+
+            if (vp.w <= 899 || (vp.touch && vp.w <= 1024) || (vp.h < 500 && vp.w > vp.h)) {
+                await page.getByTestId('home-chat-meter').waitFor({ state: 'visible' });
+                await page.getByTestId('home-chat-transport').getByRole('button', { name: 'Deck', exact: true }).click();
+                const sheet = page.getByRole('dialog', { name: 'Deck controls' });
+                await sheet.waitFor({ state: 'visible' });
+                const count = await sheet.locator('[data-pad-stem]:visible').count();
+                check(count === 5, `${vp.label}: all 5 stem pads are reachable from Deck (count=${count})`);
+                await sheet.getByRole('button', { name: 'Close Deck' }).click();
             }
 
             if (vp.shot) {
@@ -196,6 +235,8 @@ async function run() {
             });
 
             await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle', timeout: 30000 });
+            await page.getByTestId('home-chat-meter').waitFor({ state: 'visible' });
+            await page.getByTestId('home-chat-transport').getByRole('button', { name: 'Deck', exact: true }).click();
             await page.waitForSelector('[data-testid="home-stem-pad-strip"]', { timeout: 15000 });
             await page.waitForTimeout(500);
 

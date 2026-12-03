@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "strudel-dev-3163",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--import", "tsx", "--input-type=module", "-e", "process.env.PORT = '3163'; await import('./server.ts');"],
+      "port": 3163,
+      "url": "http://127.0.0.1:3163"
+    }
+  ]
+}

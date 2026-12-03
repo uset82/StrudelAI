@@ -16,6 +16,7 @@
     "studio:hosted:migrate": "tsx src/lib/studio/hosted/postgresMigrate.ts",
     "studio:hosted:preflight": "tsx src/lib/studio/hosted/preflight.ts",
     "test:studio-cli": "tsx --test --test-concurrency=1 test_studio_cli.ts test_studio_local_multitrack.ts",
+    "test:studio-editor-bridge": "tsx --test test_studio_editor_bridge.ts test_studio_editor_mcp.ts",
     "test:studio-joined": "tsx --test test_studio_joined_bass.ts test_studio_joined_client_adapters.ts test_studio_joined_browser_adapter.ts test_studio_joined_runner.ts test_studio_browser_pairing_relay.ts test_studio_browser_perform.ts test_studio_browser_transport.ts test_studio_browser_dj_session.ts test_studio_joined_dj.ts",
     "test:studio-hosted": "node --test \"tools/studio-hosted/tests/*.test.mjs\"",
     "test:studio-hosted-pairing": "tsx --test test_studio_hosted_pairing.ts test_studio_hosted_route.ts test_studio_hosted_store_conformance.ts test_studio_hosted_t05.ts test_studio_hosted_postgres.ts test_studio_hosted_ratelimit.ts test_studio_hosted_perform.ts test_studio_hosted_mcp.ts test_studio_hosted_preflight.ts test_studio_hosted_lanes_contract.ts test_studio_hosted_v12.ts",

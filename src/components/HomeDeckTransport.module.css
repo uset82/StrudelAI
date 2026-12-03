@@ -12,6 +12,10 @@
     box-shadow: inset 0 1px 0 rgba(247, 239, 224, 0.08), 0 6px 18px rgba(0, 0, 0, 0.34);
 }
 
+.transportFrame {
+    display: contents;
+}
+
 .toolbar {
     display: flex;
     align-items: center;
@@ -139,61 +143,6 @@
     }
 }
 
-/* Phone portrait: compact Controls bar + Deck toggle + scrollable DRUMS..FX strip */
-@media (max-width: 599px) and (min-height: 500px) {
-    .controlsRoot {
-        padding: 6px 8px;
-        gap: 6px;
-    }
-    .toolbar .deckToggle {
-        display: inline-flex !important;
-    }
-    .resetText {
-        display: none;
-    }
-    .toolbar {
-        gap: 4px;
-    }
-    .transportCluster,
-    .utilityCluster {
-        gap: 4px;
-    }
-    .toolbar :is(button, a) {
-        --ok-pad-x: 9px;
-        --ok-font-size: 12px;
-    }
-    .stemBtn {
-        flex: 0 0 auto;
-        min-width: 72px;
-    }
-}
-
-/* Phone landscape: compact single controls block in left column */
-@media (max-height: 499px) and (orientation: landscape) {
-    .controlsRoot {
-        padding: 6px 8px;
-        gap: 5px;
-    }
-    .resetText {
-        display: none;
-    }
-    .toolbar {
-        gap: 4px;
-    }
-    .toolbar :is(button, a) {
-        min-height: 44px;
-        --ok-pad-x: 8px;
-        --ok-font-size: 11.5px;
-    }
-    .stemBtn {
-        flex: 0 0 auto;
-        min-width: 64px;
-        min-height: 44px;
-        font-size: 11px;
-        --ok-pad-x: 8px;
-    }
-}
-
 .menu {
     position: fixed;
     inset: 0;
@@ -266,6 +215,195 @@
 }
 
 .recording { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+@media (max-width: 899px), (max-width: 1024px) and (pointer: coarse), (max-height: 499px) and (orientation: landscape) {
+    .controlsRoot {
+        gap: 8px;
+        padding: 0;
+        border: 0;
+        background: none;
+        box-shadow: none;
+    }
+
+    .transportFrame {
+        display: block;
+        height: 48px;
+    }
+
+    .toolbar {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        align-items: center;
+        gap: 8px;
+        height: 100%;
+    }
+
+    .transportCluster,
+    .utilityCluster {
+        display: contents;
+    }
+
+    .toolbar button {
+        --ok-pad-x: 4px;
+        --ok-font-size: 13px;
+        --ok-gap: 4px;
+        --ok-radius-outer: 12px;
+        --ok-radius-inner: 10px;
+        --ok-wall: 2px;
+        height: 44px;
+    }
+
+    .toolbar button span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .controlsRoot > :is(.stemStrip, .audioStatus) {
+        display: none;
+    }
+
+    .toolbar :is(.reset, .enableAudioCta, .audioReadyBtn) {
+        --ok-display: none;
+    }
+
+    .meter {
+        display: grid;
+        gap: 4px;
+        min-width: 0;
+        padding: 8px;
+        border: 1px solid var(--g3d-seam);
+        border-radius: 12px;
+        background: var(--g3d-subsoil);
+    }
+
+    :global(html[data-vv-keyboard="compact"]:has(#home-music-request:focus)) .meter { display: none; }
+
+    .meterHeading {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--g3d-sage);
+        font: 600 10px/1.1 var(--font-geist-mono), monospace;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .masterHeading {
+        white-space: nowrap;
+    }
+
+    .masterHeading span {
+        display: inline-block;
+        min-width: 10ch;
+        color: var(--g3d-bone);
+        text-align: right;
+    }
+
+    .meterTracks {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 8px;
+    }
+
+    .spectrum {
+        display: grid;
+        grid-template-columns: repeat(16, minmax(0, 1fr));
+        gap: 2px;
+        height: 20px;
+    }
+
+    .band,
+    .masterTrack {
+        display: block;
+        overflow: hidden;
+        border-radius: 2px;
+        background: var(--g3d-moss);
+    }
+
+    .masterTrack {
+        height: 5px;
+    }
+
+    .bandFill,
+    .masterFill {
+        display: block;
+        width: 100%;
+        height: 100%;
+        background: var(--g3d-chlorophyll);
+    }
+
+    .bandFill {
+        transform: scaleY(0);
+        transform-origin: bottom;
+    }
+
+    .masterFill {
+        transform: scaleX(0);
+        transform-origin: left;
+    }
+
+    .menu.sheet {
+        inset: auto env(safe-area-inset-right, 0px) var(--keyboard-inset, 0px) env(safe-area-inset-left, 0px);
+        position-area: none;
+        position-try-fallbacks: none;
+        width: min(calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 30rem);
+        max-height: min(85vh, 32rem);
+        max-height: min(85dvh, 32rem, var(--home-vvh, 100dvh));
+        margin: 0 auto;
+        padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+        border-radius: 16px 16px 0 0;
+        overscroll-behavior: contain;
+    }
+
+    :global(html[data-vv-keyboard]) .menu.sheet {
+        padding-bottom: 16px;
+    }
+
+    .sheet::backdrop {
+        background: rgba(3, 8, 5, 0.68);
+    }
+
+    .sheetHeading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+    }
+
+    .sheetHeading h2 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 650;
+    }
+
+    .sheetTools,
+    .sheet .stemStrip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+        gap: 8px;
+        margin-bottom: 12px;
+        overflow: visible;
+    }
+
+    .sheetTools button {
+        --ok-pad-x: 4px;
+        --ok-gap: 4px;
+        --ok-wrap: normal;
+    }
+
+    .sheet .stemBtn {
+        min-width: 0;
+        --ok-pad-x: 4px;
+    }
+
+    .sheet .audioStatus {
+        margin-bottom: 12px;
+    }
+
+    .sheet .field :is(input, select) {
+        font-size: 16px;
+    }
+}
 
 @media (prefers-reduced-motion: reduce) {
     .stemCueing {

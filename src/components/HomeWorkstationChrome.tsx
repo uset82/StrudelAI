@@ -47,7 +47,7 @@ export function HomeWorkstationChrome({
             <header className={styles.nav} data-testid="home-header">
                 <span className={styles.brand}>
                     <span className={styles.logoMark} aria-hidden="true">
-                        <GrooveMark size={28} />
+                        <GrooveMark size={36} />
                     </span>
                     <strong>StrudelAI</strong>
                     <span className={styles.badge}>● LIVE ALGORITHMIC MUSIC STUDIO</span>

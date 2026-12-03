@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { leaveHomeVoice, pressHomeVoicePad } from '@/lib/studio/homeVoiceSession';
-import { ChevronDown, Circle, Disc3, Download, Mic, Play, RotateCcw, Square, Volume2 } from 'lucide-react';
+import { ChevronDown, Circle, Disc3, Download, Mic, Play, RotateCcw, Square, Volume2, X } from 'lucide-react';
 import {
     WORKSTATION_BAR_OPTIONS,
     WORKSTATION_KEYS,
@@ -17,6 +17,7 @@ import {
     unlockStrudelAudioInGesture,
 } from '@/lib/audio/mobileAudioUnlock';
 import type { InstrumentType } from '@/types/sonic';
+import { HomeTransportMeter } from './HomeTransportMeter';
 import '@/styles/optical-key.css';
 import styles from './HomeDeckTransport.module.css';
 
@@ -36,8 +37,20 @@ const STEM_PADS: Array<{ stem: InstrumentType; label: string }> = [
 ];
 
 const opticalKey = 'optical-key optical-key--tab';
+const compactLayout = '(max-width: 899px), (max-width: 1024px) and (pointer: coarse), (max-height: 499px) and (orientation: landscape)';
 
-function DeckMenu({ id, isCueing }: { id: string; isCueing: boolean }) {
+function subscribeCompactLayout(notify: () => void) {
+    const media = window.matchMedia(compactLayout);
+    media.addEventListener('change', notify);
+    return () => media.removeEventListener('change', notify);
+}
+
+function DeckMenu({ id, isCueing, dialog, children }: {
+    id: string;
+    isCueing: boolean;
+    dialog?: RefObject<HTMLDialogElement | null>;
+    children?: ReactNode;
+}) {
     const bpm = useWorkstationStore(state => state.bpm);
     const key = useWorkstationStore(state => state.musicalKey);
     const bars = useWorkstationStore(state => state.bars);
@@ -50,7 +63,7 @@ function DeckMenu({ id, isCueing }: { id: string; isCueing: boolean }) {
         setBpmDraft(null);
     };
 
-    return <div id={id} className={styles.menu} popover="auto" role="dialog" aria-label="Deck controls">
+    const options = <>
         <fieldset className={styles.group}>
             <legend>LCD view</legend>
             <div className={styles.views}>
@@ -107,7 +120,19 @@ function DeckMenu({ id, isCueing }: { id: string; isCueing: boolean }) {
                     aria-label="Download the recorded take"><Download aria-hidden="true" />Download</a>}
             </div>
         </fieldset>
-    </div>;
+    </>;
+
+    if (dialog) return <dialog id={id} ref={dialog} className={`${styles.menu} ${styles.sheet}`} aria-label="Deck controls">
+        <div className={styles.sheetHeading}>
+            <h2>Deck</h2>
+            <button type="button" className={`${opticalKey} optical-key--square`} aria-label="Close Deck"
+                onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
+        </div>
+        {children}
+        {options}
+    </dialog>;
+
+    return <div id={id} className={styles.menu} popover="auto" role="dialog" aria-label="Deck controls">{options}</div>;
 }
 
 export interface HomeDeckTransportProps {
@@ -117,9 +142,11 @@ export interface HomeDeckTransportProps {
 
 export function HomeDeckTransport({ deckOpen = false, onToggleDeck }: HomeDeckTransportProps) {
     const deckMenuId = useId();
+    const deckDialog = useRef<HTMLDialogElement>(null);
     const lastPadPointerTsRef = useRef<Partial<Record<InstrumentType, number>>>({});
     const [audioState, setAudioState] = useState<AudioContextState | 'unavailable'>(() => getKnownAudioContextState());
     const [testingAudio, setTestingAudio] = useState(false);
+    const compact = useSyncExternalStore(subscribeCompactLayout, () => window.matchMedia(compactLayout).matches, () => false);
 
     useEffect(() => {
         const unsub = subscribeAudioContextState(setAudioState);
@@ -191,129 +218,111 @@ export function HomeDeckTransport({ deckOpen = false, onToggleDeck }: HomeDeckTr
     };
 
     const statusLine = audioError || audioDebugLine || (isCueing ? 'Starting audio engine…' : null);
+    const resetButton = (
+        <button type="button" className={`${opticalKey} ${styles.reset}`} onClick={resetControls}
+            aria-label="Reset controls" title="Reset mixer and effects">
+            <RotateCcw aria-hidden="true" />
+            <span>Reset</span>
+        </button>
+    );
+    const enableAudioButton = (
+        <button type="button" className={`${opticalKey} ${audioState !== 'running' ? styles.enableAudioCta : styles.audioReadyBtn}`}
+            data-testid="home-enable-audio" onClick={() => void handleEnableAudio()} disabled={testingAudio}
+            aria-label={audioState === 'running' ? 'Test audio output' : 'Tap to enable audio'}>
+            <Volume2 aria-hidden="true" />
+            <span>{testingAudio ? 'Testing…' : audioState === 'running' ? 'Audio on' : 'Enable audio'}</span>
+        </button>
+    );
+    const deckToggle = onToggleDeck && (
+        <button type="button" className={`${opticalKey} ${styles.deckToggle}${deckOpen ? ' optical-key--alive' : ''}`}
+            aria-expanded={deckOpen} data-testid="home-deck-toggle" onClick={() => {
+                deckDialog.current?.close();
+                onToggleDeck();
+            }}>
+            <Disc3 aria-hidden="true" />
+            <span>{deckOpen ? 'Hide Deck' : '3D Deck'}</span>
+        </button>
+    );
+
+    const stemStrip = (
+        <div className={styles.stemStrip} role="group" aria-label="Stem sound pads" data-testid="home-stem-pad-strip">
+            {STEM_PADS.map((pad) => {
+                const active = isPlaying && hasStemPattern(tracks[pad.stem]) && !stemMuted[pad.stem] && (!anySolo || stemSolo[pad.stem]);
+                const loading = cueingStem === pad.stem;
+                return (
+                    <button
+                        key={pad.stem}
+                        type="button"
+                        className={`${styles.stemBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}${loading ? ` ${styles.stemCueing}` : ''}`}
+                        data-pad-stem={pad.stem}
+                        data-cueing={loading ? 'true' : undefined}
+                        aria-pressed={active}
+                        aria-label={`${active ? 'Mute' : 'Play'} ${pad.label}`}
+                        onPointerDown={(event) => {
+                            if (event.button !== 0 && event.pointerType === 'mouse') return;
+                            lastPadPointerTsRef.current[pad.stem] = performance.now();
+                            triggerStem(pad.stem, event.shiftKey);
+                        }}
+                        onClick={(event) => {
+                            const lastTs = lastPadPointerTsRef.current[pad.stem] ?? 0;
+                            if (event.detail !== 0 && performance.now() - lastTs < 600) return;
+                            triggerStem(pad.stem, event.shiftKey);
+                        }}
+                    >
+                        <span className={styles.stemLed} aria-hidden="true" />
+                        <span>{loading ? `${pad.label}…` : pad.label}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+    const audioStatus = statusLine && (
+        <p className={`${styles.audioStatus}${audioError ? ` ${styles.audioStatusError}` : ''}`}
+            role="status" aria-live="polite" data-testid="home-audio-status">
+            {statusLine}
+        </p>
+    );
 
     return (
-        <section
-            className={styles.controlsRoot}
-            aria-label="Workstation controls"
-            data-testid="home-controls-bar"
-            data-audio-state={audioState}
-        >
-            <div
-                className={styles.toolbar}
-                role="group"
-                aria-label="Deck transport"
-                data-testid="home-deck-transport"
-                data-state={isPlaying ? 'playing' : isCueing ? 'cueing' : 'idle'}
-            >
-                <div className={styles.transportCluster}>
-                    <button
-                        type="button"
-                        className={isPlaying ? `${opticalKey} optical-key--alive` : opticalKey}
-                        disabled={isPlaying || isCueing}
-                        onPointerDown={() => {
-                            if (!isPlaying && !isCueing) unlockStrudelAudioInGesture();
-                        }}
-                        onClick={handlePlayTap}
-                    >
-                        <Play aria-hidden="true" />
-                        <span>{isCueing ? 'Starting…' : 'Play'}</span>
-                    </button>
-                    <button
-                        type="button"
-                        className={opticalKey}
-                        disabled={!isPlaying && !isCueing}
-                        onClick={stop}
-                    >
-                        <Square aria-hidden="true" />
-                        <span>Stop</span>
-                    </button>
-                    <button
-                        type="button"
-                        className={opticalKey}
-                        onClick={resetControls}
-                        aria-label="Reset controls"
-                        title="Reset mixer and effects"
-                    >
-                        <RotateCcw aria-hidden="true" />
-                        <span className={styles.resetText}>Reset</span>
-                    </button>
-                </div>
-
-                <div className={styles.utilityCluster}>
-                    <button
-                        type="button"
-                        className={`${opticalKey} ${audioState !== 'running' ? styles.enableAudioCta : styles.audioReadyBtn}`}
-                        data-testid="home-enable-audio"
-                        onClick={() => void handleEnableAudio()}
-                        disabled={testingAudio}
-                        aria-label={audioState === 'running' ? 'Test audio output' : 'Tap to enable audio'}
-                    >
-                        <Volume2 aria-hidden="true" />
-                        <span>{testingAudio ? 'Testing…' : audioState === 'running' ? 'Audio on' : 'Enable audio'}</span>
-                    </button>
-
-                    {onToggleDeck && (
-                        <button
-                            type="button"
-                            className={`${opticalKey} ${styles.deckToggle}${deckOpen ? ' optical-key--alive' : ''}`}
-                            aria-expanded={deckOpen}
-                            data-testid="home-deck-toggle"
-                            onClick={onToggleDeck}
-                        >
-                            <Disc3 aria-hidden="true" />
-                            <span>{deckOpen ? 'Hide Deck' : '3D Deck'}</span>
+        <section className={styles.controlsRoot} aria-label="Workstation controls"
+            data-testid="home-controls-bar" data-audio-state={audioState}>
+            {compact && <HomeTransportMeter active={audioState === 'running' || isCueing || isPlaying || testingAudio} />}
+            <div className={styles.transportFrame} data-testid="home-chat-transport">
+                <div className={styles.toolbar} role="group" aria-label="Deck transport" data-testid="home-deck-transport"
+                    data-state={isPlaying ? 'playing' : isCueing ? 'cueing' : 'idle'}>
+                    <div className={styles.transportCluster}>
+                        <button type="button" className={isPlaying ? `${opticalKey} optical-key--alive` : opticalKey}
+                            disabled={isPlaying || isCueing}
+                            onPointerDown={() => {
+                                if (!isPlaying && !isCueing) unlockStrudelAudioInGesture();
+                            }} onClick={handlePlayTap}>
+                            <Play aria-hidden="true" />
+                            <span>{isCueing ? 'Starting…' : 'Play'}</span>
                         </button>
-                    )}
-
-                    <button type="button" className={opticalKey} popoverTarget={deckMenuId} aria-haspopup="dialog">
-                        Deck<ChevronDown aria-hidden="true" />
-                    </button>
-                    <DeckMenu id={deckMenuId} isCueing={isCueing} />
+                        <button type="button" className={opticalKey} disabled={!isPlaying && !isCueing} onClick={stop}>
+                            <Square aria-hidden="true" /><span>Stop</span>
+                        </button>
+                        {!compact && resetButton}
+                    </div>
+                    <div className={styles.utilityCluster}>
+                        {!compact && enableAudioButton}
+                        {!compact && deckToggle}
+                        <button type="button" className={opticalKey}
+                            popoverTarget={compact ? undefined : deckMenuId} aria-controls={compact ? deckMenuId : undefined}
+                            onClick={compact ? () => deckDialog.current?.showModal() : undefined} aria-haspopup="dialog">
+                            Deck<ChevronDown aria-hidden="true" />
+                        </button>
+                        {!compact && <DeckMenu id={deckMenuId} isCueing={isCueing} />}
+                    </div>
                 </div>
             </div>
-
-            <div className={styles.stemStrip} role="group" aria-label="Stem sound pads" data-testid="home-stem-pad-strip">
-                {STEM_PADS.map((pad) => {
-                    const active = isPlaying && hasStemPattern(tracks[pad.stem]) && !stemMuted[pad.stem] && (!anySolo || stemSolo[pad.stem]);
-                    const loading = cueingStem === pad.stem || (isCueing && !isPlaying && cueingStem === pad.stem);
-                    return (
-                        <button
-                            key={pad.stem}
-                            type="button"
-                            className={`${styles.stemBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}${loading ? ` ${styles.stemCueing}` : ''}`}
-                            data-pad-stem={pad.stem}
-                            data-cueing={loading ? 'true' : undefined}
-                            aria-pressed={active}
-                            aria-label={`${active ? 'Mute' : 'Play'} ${pad.label}`}
-                            onPointerDown={(event) => {
-                                if (event.button !== 0 && event.pointerType === 'mouse') return;
-                                lastPadPointerTsRef.current[pad.stem] = performance.now();
-                                triggerStem(pad.stem, event.shiftKey);
-                            }}
-                            onClick={(event) => {
-                                const lastTs = lastPadPointerTsRef.current[pad.stem] ?? 0;
-                                if (event.detail !== 0 && performance.now() - lastTs < 600) return;
-                                triggerStem(pad.stem, event.shiftKey);
-                            }}
-                        >
-                            <span className={styles.stemLed} aria-hidden="true" />
-                            <span>{loading ? `${pad.label}…` : pad.label}</span>
-                        </button>
-                    );
-                })}
-            </div>
-
-            {statusLine && (
-                <p
-                    className={`${styles.audioStatus}${audioError ? ` ${styles.audioStatusError}` : ''}`}
-                    role="status"
-                    aria-live="polite"
-                    data-testid="home-audio-status"
-                >
-                    {statusLine}
-                </p>
-            )}
+            {compact ? (
+                <DeckMenu id={deckMenuId} isCueing={isCueing} dialog={deckDialog}>
+                    <div className={styles.sheetTools}>{enableAudioButton}{resetButton}{deckToggle}</div>
+                    {stemStrip}
+                    {audioStatus}
+                </DeckMenu>
+            ) : <>{stemStrip}{audioStatus}</>}
         </section>
     );
 }
