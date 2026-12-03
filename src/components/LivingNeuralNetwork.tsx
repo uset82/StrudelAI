@@ -1,9 +1,10 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { Component, useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowUpRight, Sprout, X } from 'lucide-react';
+import { Component, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
+import { ArrowUpRight, Sparkles, Sprout, X } from 'lucide-react';
 import { SSNN_LAYERS, SSNN_NEURONS_PER_LAYER } from '@/lib/ssnn/engine';
+import { NETWORK_BURST_COOLDOWN_MS, NETWORK_BURST_DURATION_MS, SPECIMEN_NUCLEUS_UV, readNetworkBurst } from '@/lib/ssnn/networkBurst';
 import { isSpecimenAnchors, readNetworkSelection, specimenPath, type SpecimenAnchors, type SsnnTelemetryFrame } from '@/lib/ssnn/networkTelemetry';
 import { GARDEN3D } from '@/lib/studio/gardenDesignTokens';
 import NeuronScope from './NeuronScope';
@@ -24,6 +25,7 @@ type Selection = { layer: number; neuron?: number };
 type PreviewProps = {
     telemetry: RefObject<SsnnTelemetryFrame | null>;
     active: boolean;
+    effects: boolean;
     anchors?: SpecimenAnchors;
     selection?: Selection;
     onSelect?: (selection: Selection) => void;
@@ -39,6 +41,17 @@ type InspectorProps = {
     onExpandedChange: (expanded: boolean) => void;
 };
 
+type Burst = NonNullable<ReturnType<typeof readNetworkBurst>> & { start: number };
+const motionPreference = '(prefers-reduced-motion: reduce)';
+const getMotionPreference = () => window.matchMedia(motionPreference).matches;
+const getServerMotionPreference = () => true;
+
+function subscribeToMotionPreference(listener: () => void) {
+    const query = window.matchMedia(motionPreference);
+    query.addEventListener('change', listener);
+    return () => query.removeEventListener('change', listener);
+}
+
 function fitSpecimen(width: number, height: number, aspect: number, cover: boolean) {
     const innerWidth = cover ? Math.max(width, height * aspect) : Math.min(width, height * aspect);
     const innerHeight = innerWidth / aspect;
@@ -48,10 +61,46 @@ function fitSpecimen(width: number, height: number, aspect: number, cover: boole
     ];
 }
 
-function drawNetwork(ctx: CanvasRenderingContext2D, width: number, height: number, anchors: SpecimenAnchors | undefined, frame: SsnnTelemetryFrame | null, cover: boolean, selection?: Selection) {
+function drawBurst(ctx: CanvasRenderingContext2D, point: ReturnType<typeof fitSpecimen>, anchors: SpecimenAnchors, burst: Burst, now: number) {
+    const progress = (now - burst.start) / NETWORK_BURST_DURATION_MS;
+    const fade = (1 - progress) ** 1.5 * (0.4 + 0.6 * burst.energy);
+    const expansion = 1 - (1 - progress) ** 2;
+    const [centerX, centerY] = point(SPECIMEN_NUCLEUS_UV);
+    const radius = 16 + 23 * expansion;
+
+    ctx.save();
+    ctx.globalAlpha = fade * 0.76;
+    const glow = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+    glow.addColorStop(0, '#ffe3a0');
+    glow.addColorStop(0.36, '#fbbf595d');
+    glow.addColorStop(1, '#e6a65200');
+    ctx.fillStyle = glow;
+    ctx.fillRect(centerX - radius, centerY - radius, radius * 2, radius * 2);
+
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = GARDEN3D.amber;
+    ctx.lineWidth = 1.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (const id of burst.neurons) {
+        const [x, y] = point(anchors.uv[id]);
+        const angle = Math.atan2(y - centerY, x - centerX) + (id % 5 - 2) * 0.18;
+        const dx = Math.cos(angle);
+        const dy = Math.sin(angle);
+        const travel = expansion * (9 + id % 17);
+        const streak = 1 + (1 - progress) * (3 + id % 4);
+        ctx.moveTo(x + dx * travel, y + dy * travel);
+        ctx.lineTo(x + dx * (travel + streak), y + dy * (travel + streak));
+    }
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawNetwork(ctx: CanvasRenderingContext2D, width: number, height: number, anchors: SpecimenAnchors | undefined, frame: SsnnTelemetryFrame | null, cover: boolean, selection?: Selection, burst?: Burst, now = 0) {
     ctx.clearRect(0, 0, width, height);
     if (!anchors) return;
     const point = fitSpecimen(width, height, anchors.camera.width / anchors.camera.height, cover);
+    if (burst) drawBurst(ctx, point, anchors, burst, now);
     const highlighted = selection ? selection.layer * SSNN_NEURONS_PER_LAYER : -SSNN_NEURONS_PER_LAYER;
     const firedIndices = new Set(frame?.spikes);
     const show = new Set(firedIndices);
@@ -75,7 +124,7 @@ function drawNetwork(ctx: CanvasRenderingContext2D, width: number, height: numbe
     ctx.globalAlpha = 1;
 }
 
-function NetworkPreview({ telemetry, active, anchors, selection, onSelect }: PreviewProps) {
+function NetworkPreview({ telemetry, active, effects, anchors, selection, onSelect }: PreviewProps) {
     const canvas = useRef<HTMLCanvasElement>(null);
 
     useEffect(() => {
@@ -83,10 +132,22 @@ function NetworkPreview({ telemetry, active, anchors, selection, onSelect }: Pre
         const context = element?.getContext('2d');
         if (!element || !context) return;
         let last: SsnnTelemetryFrame | null | undefined;
+        let burst: Burst | undefined;
+        let lastBurstAt = -Infinity;
 
         const paint = (force = false) => {
             const frame = active ? telemetry.current : null;
-            if (!force && frame === last) return;
+            const now = performance.now();
+            const changed = frame !== last;
+            if (changed && effects && frame && now - lastBurstAt >= NETWORK_BURST_COOLDOWN_MS) {
+                const next = readNetworkBurst(frame);
+                if (next) {
+                    burst = { ...next, start: now };
+                    lastBurstAt = now;
+                }
+            }
+            if (!force && !changed && !burst) return;
+            if (burst && (!frame || now - burst.start >= NETWORK_BURST_DURATION_MS)) burst = undefined;
             last = frame;
             const width = element.clientWidth;
             const height = element.clientHeight;
@@ -99,7 +160,7 @@ function NetworkPreview({ telemetry, active, anchors, selection, onSelect }: Pre
                 element.height = pixelHeight;
             }
             context.setTransform(ratio, 0, 0, ratio, 0, 0);
-            drawNetwork(context, width, height, anchors, frame, !onSelect, selection);
+            drawNetwork(context, width, height, anchors, frame, !onSelect, selection, burst, now);
         };
         paint(true);
         const observer = new ResizeObserver(() => paint(true));
@@ -109,7 +170,7 @@ function NetworkPreview({ telemetry, active, anchors, selection, onSelect }: Pre
             observer.disconnect();
             window.clearInterval(timer);
         };
-    }, [active, anchors, onSelect, selection, telemetry]);
+    }, [active, anchors, effects, onSelect, selection, telemetry]);
 
     return (
         <div className={styles.artwork}>
@@ -191,6 +252,9 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
     const neuronId = useId();
     const [showScene, setShowScene] = useState(true);
     const [canShowScene, setCanShowScene] = useState(true);
+    const [showEffects, setShowEffects] = useState(true);
+    const reduceMotion = useSyncExternalStore(subscribeToMotionPreference, getMotionPreference, getServerMotionPreference);
+    const effects = showEffects && !reduceMotion;
     const [selection, setSelection] = useState<Selection>({ layer: 3 });
     const [anchors, setAnchors] = useState<SpecimenAnchors>();
     const selectedNeuron = selection.neuron ?? 0;
@@ -226,7 +290,7 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
         }
     }, [expanded]);
 
-    const fallback = <NetworkPreview telemetry={telemetry} active={active} anchors={anchors} selection={selection} onSelect={setSelection} />;
+    const fallback = <NetworkPreview telemetry={telemetry} active={active} effects={effects} anchors={anchors} selection={selection} onSelect={setSelection} />;
     const view3d = showScene && canShowScene;
 
     return (
@@ -239,7 +303,7 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
             </div>
             <div className={styles.previewGrid}>
                 <div className={styles.condensed}>
-                    <NetworkPreview telemetry={telemetry} active={active} anchors={anchors} />
+                    <NetworkPreview telemetry={telemetry} active={active && !expanded} effects={effects} anchors={anchors} />
                 </div>
                 <NeuronScope active={active && !expanded} telemetry={telemetry} threshold={threshold} index={observedIndex} label={neuronLabel} />
             </div>
@@ -256,16 +320,20 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
                             <X size={18} aria-hidden="true" />
                         </button>
                     </header>
-                    <div className={styles.toolbar} role="group" aria-label="Inspector view">
+                    <div className={styles.toolbar} role="group" aria-label="Inspector controls">
                         <button type="button" className="optical-key optical-key--tab" aria-pressed={!view3d} onClick={() => setShowScene(false)}>2D</button>
                         <button type="button" className="optical-key optical-key--tab" aria-pressed={view3d} onClick={() => setShowScene(true)} disabled={!canShowScene}>3D</button>
-                                <span>{view3d ? 'Drag to orbit · scroll to zoom' : canShowScene ? 'Select a neuron in the image' : '3D unavailable · 2D inspection active'}</span>
+                        {!reduceMotion && <button type="button" className="optical-key optical-key--fit" aria-pressed={effects}
+                            onClick={() => setShowEffects(enabled => !enabled)}>
+                            <Sparkles size={14} aria-hidden="true" /> Spike effects
+                        </button>}
+                        <span>{view3d ? 'Drag to orbit · scroll to zoom' : canShowScene ? 'Select a neuron in the image' : '3D unavailable · 2D inspection active'}</span>
                     </div>
                     <div className={styles.sceneGrid}>
                         <div className={styles.scene} data-ssnn-inspector-view={view3d ? '3d' : '2d'}>
                             {view3d ? (
                                 <SceneBoundary fallback={fallback} onFail={handleSceneFailure}>
-                                    <Scene telemetry={telemetry} active={active} anchors={anchors} selection={selection} onSelect={setSelection} onUnavailable={handleSceneFailure} />
+                                    <Scene telemetry={telemetry} active={active} effects={effects} anchors={anchors} selection={selection} onSelect={setSelection} onUnavailable={handleSceneFailure} />
                                 </SceneBoundary>
                             ) : fallback}
                         </div>

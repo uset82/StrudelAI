@@ -10,12 +10,14 @@ import { Color, Object3D, OrthographicCamera, type InstancedMesh } from 'three';
 import { SSNN_NEURONS_PER_LAYER } from '@/lib/ssnn/engine';
 import { specimenPath, type SpecimenAnchors, type SsnnTelemetryFrame } from '@/lib/ssnn/networkTelemetry';
 import { GARDEN3D } from '@/lib/studio/gardenDesignTokens';
+import LivingNeuralNetworkBurst from './LivingNeuralNetworkBurst';
 
 type Selection = { layer: number; neuron?: number };
 
 type SceneProps = {
     telemetry: RefObject<SsnnTelemetryFrame | null>;
     active: boolean;
+    effects?: boolean;
     anchors?: SpecimenAnchors;
     selection: Selection;
     onSelect: (selection: Selection) => void;
@@ -67,7 +69,7 @@ function Specimen() {
     return <primitive object={scene} />;
 }
 
-function NetworkLights({ telemetry, active, selection, onSelect, anchors }: Omit<SceneProps, 'onUnavailable' | 'anchors'> & { anchors: SpecimenAnchors }) {
+function NetworkLights({ telemetry, active, selection, onSelect, anchors }: Omit<SceneProps, 'onUnavailable' | 'effects' | 'anchors'> & { anchors: SpecimenAnchors }) {
     const mesh = useRef<InstancedMesh>(null);
     const previous = useRef<SsnnTelemetryFrame | null | undefined>(undefined);
     const invalidate = useThree(state => state.invalidate);
@@ -138,7 +140,7 @@ function NetworkLights({ telemetry, active, selection, onSelect, anchors }: Omit
     );
 }
 
-export default function LivingNeuralNetworkScene({ onUnavailable, anchors, ...model }: SceneProps) {
+export default function LivingNeuralNetworkScene({ onUnavailable, anchors, effects = true, ...model }: SceneProps) {
     const [ready, setReady] = useState(webGlAvailable === true);
 
     useEffect(() => {
@@ -167,6 +169,7 @@ export default function LivingNeuralNetworkScene({ onUnavailable, anchors, ...mo
                 </Environment>
                 <Specimen />
                 <NetworkLights {...model} anchors={anchors} />
+                {effects && model.active && <LivingNeuralNetworkBurst telemetry={model.telemetry} anchors={anchors} />}
             </Suspense>
             <RoomControls onUnavailable={onUnavailable} frame={anchors.camera} />
         </Canvas>

@@ -1,13 +1,15 @@
 .panel {
+    --specimen-edge: color-mix(in oklab, var(--g3d-brass-deep) 48%, var(--g3d-seam));
+    --specimen-rim: inset 0 1px rgb(250 221 147 / 31%), inset 0 -2px rgb(4 9 4 / 52%);
     min-width: 0;
     container: neural-inspection / inline-size;
     padding: 0 7px 7px;
     overflow: hidden;
     isolation: isolate;
-    border: 1px solid color-mix(in oklab, var(--g3d-brass-shadow) 57%, var(--g3d-seam));
+    border: 1px solid var(--specimen-edge);
     border-radius: var(--g3d-radius-control);
     background: linear-gradient(139deg, #374325, var(--g3d-loam) 80%);
-    box-shadow: inset 0 1px 0 #e5bf6830, var(--g3d-shadow-raised);
+    box-shadow: var(--specimen-rim), var(--g3d-shadow-raised);
     color: var(--g3d-bone);
 }
 
@@ -144,6 +146,8 @@
 
 .toolbar {
     margin: 14px 0 8px;
+    flex-wrap: wrap;
+    row-gap: 7px;
 }
 
 .scene {
@@ -151,7 +155,7 @@
     min-width: 0;
     height: clamp(230px, 46dvh, 460px);
     overflow: hidden;
-    border: var(--g3d-hairline);
+    border: 1px solid color-mix(in oklab, var(--specimen-edge) 72%, var(--g3d-subsoil));
     border-radius: var(--g3d-radius-control);
     background: #1c2312 url('/models/ssnn/neural-specimen.webp') center / contain no-repeat;
 }
@@ -230,10 +234,10 @@
     min-width: 0;
     min-height: 0;
     padding: 8px;
-    border: 1px solid color-mix(in oklab, var(--g3d-brass-shadow) 43%, var(--g3d-seam));
+    border: 1px solid var(--specimen-edge);
     border-radius: var(--g3d-radius-control);
     background: linear-gradient(150deg, #28361b, #172111);
-    box-shadow: inset 0 1px 0 #e5bf6830;
+    box-shadow: var(--specimen-rim);
 }
 
 .scopeHeading {

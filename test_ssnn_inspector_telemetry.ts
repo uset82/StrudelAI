@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { OrthographicCamera, Vector3 } from 'three';
 import { createDefaultSSNNState, SSNNEngine, SSNN_NEURONS_PER_LAYER, SSNN_TOTAL_NEURONS } from './src/lib/ssnn/engine';
 import { isSpecimenAnchors, readNetworkSelection, stepNeuralTick } from './src/lib/ssnn/networkTelemetry';
+import { readNetworkBurst } from './src/lib/ssnn/networkBurst';
 
 test('SSNN inspector reads real activity and events from the selected engine range', () => {
     const layer = 18;
@@ -19,6 +20,22 @@ test('SSNN inspector reads real activity and events from the selected engine ran
     assert.deepEqual(readNetworkSelection(frame, layer, 0), { activity: 0.75, spikes: 2 });
     assert.deepEqual(readNetworkSelection(frame, layer, 29), { activity: 0.25, spikes: 1 });
     assert.deepEqual(readNetworkSelection(null, layer, 29), { activity: 0, spikes: 0 });
+});
+
+test('a visual burst needs distinct firing neurons and samples across the whole cohort', () => {
+    const activity = new Float32Array(SSNN_TOTAL_NEURONS).fill(1);
+    assert.equal(readNetworkBurst({ activity, spikes: [] }), null);
+    assert.equal(readNetworkBurst({ activity, spikes: Array(100).fill(18) }), null);
+    assert.equal(readNetworkBurst({ activity, spikes: [0, 1, 2, 3, 4, 5, 6, -1, SSNN_TOTAL_NEURONS] }), null);
+
+    const spikes = Array.from({ length: 80 }, (_, index) => index * 12).reverse();
+    const burst = readNetworkBurst({ activity, spikes });
+    assert.ok(burst);
+    assert.equal(burst.energy, 1);
+    assert.equal(burst.neurons.length, 24);
+    assert.equal(burst.neurons[0], 0);
+    assert.equal(burst.neurons.at(-1), 948);
+    assert.ok(burst.neurons.every(index => spikes.includes(index)));
 });
 
 test('the Blender poster and 3D specimen share each of the 960 neuron locations', () => {

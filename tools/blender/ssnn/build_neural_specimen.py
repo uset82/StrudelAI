@@ -19,6 +19,7 @@ CAMERA_POSITION = (0.01, -0.46, 0.174)
 CAMERA_TARGET = (0.0, 0.0, 0.079)
 CAMERA_WIDTH = 0.400
 PREVIEW_SIZE = (1152, 768)
+NUCLEUS = (0.0, -0.020, 0.078)
 
 # Visible runs of branches and roots, traced in pixels from the hero camera.
 # Each run holds one layer's neurons in order, from its origin to its tip.
@@ -103,24 +104,50 @@ def collection(scene, name):
 
 def prepare_albedo(atlas, target):
     width, height = atlas.size
-    factor = min(1, 896 / max(width, height))
+    factor = min(1, 832 / max(width, height))
     atlas.scale(max(1, round(width * factor)), max(1, round(height * factor)))
+    width, height = atlas.size
     pixels = np.empty(len(atlas.pixels), dtype=np.float32)
     atlas.pixels.foreach_get(pixels)
     rgb = pixels.reshape(-1, 4)[:, :3]
     luma = (rgb @ np.array((0.21, 0.72, 0.07), dtype=np.float32))[:, np.newaxis]
-    rgb[:] = np.clip(luma + (rgb - luma) * 1.34, 0, 1)
-    # Keep warm bark and resin highlights, and give green pigment the
-    # lime-green shift visible in the front and quarter-view source photos.
-    foliage = np.clip((rgb[:, 1] - 0.86 * rgb[:, 0]) * 6, 0, 1)
-    rgb[:, 0] *= 1 - (0.13 * foliage)
-    rgb[:, 1] *= 1 + (0.08 * foliage)
-    rgb[:, 2] *= 1 - (0.18 * foliage)
+    foliage = np.clip((rgb[:, 1] - 0.82 * rgb[:, 0]) * 7, 0, 1)
+    amber = (1 - foliage) * np.clip((rgb[:, 0] - rgb[:, 2]) * 4, 0, 1)
+    rgb[:] = np.clip(luma + (rgb - luma) * 1.28, 0, 1)
+    rgb[:, 0] *= 1 - 0.30 * foliage
+    rgb[:, 1] *= 1 + 0.20 * foliage + 0.16 * amber
+    rgb[:, 2] *= 1 - 0.44 * foliage - 0.32 * amber
+    np.clip(rgb, 0, 1, out=rgb)
     atlas.pixels.foreach_set(pixels)
     atlas.update()
     atlas.file_format = "JPEG"
     atlas.save(filepath=str(target), save_copy=True)
     image = bpy.data.images.load(str(target), check_existing=False)
+    image.pack()
+
+    # Use the original foliage and bark pigments to keep reflection broad on
+    # leaves and moss while the golden wood gets a sharper highlight.
+    roughness = 0.38 + foliage * (0.34 - luma[:, 0] * 0.19)
+    roughness = roughness.reshape(height, width)[::2, ::2]
+    rough_height, rough_width = roughness.shape
+    surface_map = bpy.data.images.new("Specimen roughness", width=rough_width, height=rough_height)
+    surface_map.colorspace_settings.name = "Non-Color"
+    rough_pixels = np.ones((rough_height, rough_width, 4), dtype=np.float32)
+    rough_pixels[:, :, :3] = roughness[:, :, np.newaxis]
+    surface_map.pixels.foreach_set(rough_pixels.ravel())
+    surface_map.update()
+    surface_map.pack()
+    return image, surface_map
+
+
+def prepare_normal(normal, target):
+    width, height = normal.size
+    factor = min(1, 384 / max(width, height))
+    normal.scale(max(1, round(width * factor)), max(1, round(height * factor)))
+    normal.file_format = "JPEG"
+    normal.save(filepath=str(target), save_copy=True)
+    image = bpy.data.images.load(str(target), check_existing=False)
+    image.colorspace_settings.name = "Non-Color"
     image.pack()
     return image
 
@@ -164,21 +191,33 @@ def prepare_specimen(source, heading, specimen, texture_folder):
 
     for material in obj.data.materials:
         material.name = "Specimen · bark, resin and foliage"
-        surface = next(node for node in material.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        surface = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
         image_node = surface.inputs["Base Color"].links[0].from_node
-        image_node.image = prepare_albedo(image_node.image, texture_folder / "specimen-albedo.jpg")
+        image_node.image, roughness_map = prepare_albedo(image_node.image, texture_folder / "specimen-albedo.jpg")
         # The supplied metalness map reads black in an unlit browser. Let the
         # diffuse colour carry the leaves and moss under the shared studio rig.
-        for input_name in ("Metallic", "Roughness", "Normal"):
+        for input_name in ("Metallic", "Roughness"):
             for link in list(surface.inputs[input_name].links):
-                material.node_tree.links.remove(link)
-        surface.inputs["Metallic"].default_value = 0.07
-        surface.inputs["Roughness"].default_value = 0.54
-        surface.inputs["Coat Weight"].default_value = 0.18
-        surface.inputs["Coat Roughness"].default_value = 0.28
+                links.remove(link)
+        roughness_node = nodes.new("ShaderNodeTexImage")
+        roughness_node.image = roughness_map
+        separate = nodes.new("ShaderNodeSeparateColor")
+        links.new(roughness_node.outputs["Color"], separate.inputs["Color"])
+        links.new(separate.outputs["Green"], surface.inputs["Roughness"])
+        if surface.inputs["Normal"].is_linked:
+            normal = surface.inputs["Normal"].links[0].from_node
+            if normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
+                normal_image = normal.inputs["Color"].links[0].from_node
+                normal_image.image = prepare_normal(normal_image.image, texture_folder / "specimen-normal.jpg")
+                normal.inputs["Strength"].default_value = 0.40
+        surface.inputs["Metallic"].default_value = 0.13
+        surface.inputs["Roughness"].default_value = 0.38
+        surface.inputs["Coat Weight"].default_value = 0.22
+        surface.inputs["Coat Roughness"].default_value = 0.23
         texture = surface.inputs["Base Color"].links[0].from_socket
-        material.node_tree.links.new(texture, surface.inputs["Emission Color"])
-        surface.inputs["Emission Strength"].default_value = 0.14
+        links.new(texture, surface.inputs["Emission Color"])
+        surface.inputs["Emission Strength"].default_value = 0.10
     for image in list(bpy.data.images):
         if image.users == 0:
             bpy.data.images.remove(image)
@@ -193,8 +232,8 @@ def prepare_stage(scene):
     cameras = collection(scene, "Cameras")
     world = bpy.data.worlds.new("Forest bounce")
     world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs[0].default_value = (*srgb("243128"), 1)
-    world.node_tree.nodes["Background"].inputs[1].default_value = 0.58
+    world.node_tree.nodes["Background"].inputs[0].default_value = (*srgb("1d3020"), 1)
+    world.node_tree.nodes["Background"].inputs[1].default_value = 0.55
     scene.world = world
 
     bpy.ops.mesh.primitive_plane_add(size=200, location=(0, 0, -0.0002))
@@ -203,14 +242,28 @@ def prepare_stage(scene):
     move_to(floor, stage)
     material = bpy.data.materials.new("Forest sweep")
     material.use_nodes = True
-    surface = material.node_tree.nodes["Principled BSDF"]
-    surface.inputs["Base Color"].default_value = (*srgb("17291a"), 1)
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    surface = nodes["Principled BSDF"]
+    position = nodes.new("ShaderNodeTexCoord")
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 11
+    noise.inputs["Detail"].default_value = 1.0
+    palette = nodes.new("ShaderNodeValToRGB")
+    palette.color_ramp.elements[0].position = 0.21
+    palette.color_ramp.elements[0].color = (*srgb("0f1f10"), 1)
+    palette.color_ramp.elements[1].position = 0.83
+    palette.color_ramp.elements[1].color = (*srgb("354d22"), 1)
+    links.new(position.outputs["Object"], noise.inputs["Vector"])
+    links.new(noise.outputs["Fac"], palette.inputs["Fac"])
+    links.new(palette.outputs["Color"], surface.inputs["Base Color"])
+    links.new(palette.outputs["Color"], surface.inputs["Emission Color"])
+    surface.inputs["Emission Strength"].default_value = 0.12
     surface.inputs["Roughness"].default_value = 0.91
     floor.data.materials.append(material)
 
-    area(studio, "Key · upper left", (-0.26, -0.31, 0.40), colours["key"][1:], 7.0, 0.42)
-    area(studio, "Fill · right", (0.29, -0.18, 0.22), "f1f8dd", 3.2, 0.46)
-    area(studio, "Rim · above and behind", (0.08, 0.20, 0.34), colours["rim"][1:], 5.8, 0.24)
+    area(studio, "Key · upper left", (-0.23, -0.30, 0.40), colours["key"][1:], 8.6, 0.35)
+    area(studio, "Fill · right", (0.29, -0.18, 0.22), "e6f3cc", 2.0, 0.46)
+    area(studio, "Rim · above and behind", (0.08, 0.20, 0.34), "f9cf74", 7.0, 0.20)
 
     data = bpy.data.cameras.new("Hero camera")
     camera = bpy.data.objects.new("Hero camera", data)
@@ -231,6 +284,70 @@ def prepare_stage(scene):
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
     scene.view_settings.exposure = -0.2
+
+
+def finish_poster_materials(obj, scene):
+    """Keep the moss matte and bring out the atlas's resin veins in the still."""
+    for material in obj.data.materials:
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        surface = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
+        position = nodes.new("ShaderNodeNewGeometry")
+        xyz_axis = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(position.outputs["Position"], xyz_axis.inputs["Vector"])
+        # The base is a damp moss bed. Save the lacquer highlights for the
+        # branches and resin above it.
+        for socket, low, high in (("Roughness", 0.73, 0.38), ("Coat Weight", 0.04, 0.39)):
+            transition = nodes.new("ShaderNodeMapRange")
+            transition.interpolation_type = "SMOOTHSTEP"
+            transition.inputs["From Min"].default_value = 0.016
+            transition.inputs["From Max"].default_value = 0.047
+            transition.inputs["To Min"].default_value = low
+            transition.inputs["To Max"].default_value = high
+            links.new(xyz_axis.outputs["Z"], transition.inputs["Value"])
+            links.new(transition.outputs["Result"], surface.inputs[socket])
+
+        distance = nodes.new("ShaderNodeVectorMath")
+        distance.operation = "DISTANCE"
+        distance.inputs[1].default_value = NUCLEUS
+        links.new(position.outputs["Position"], distance.inputs[0])
+
+        mask = nodes.new("ShaderNodeMapRange")
+        mask.interpolation_type = "SMOOTHSTEP"
+        mask.inputs["From Min"].default_value = 0.014
+        mask.inputs["From Max"].default_value = 0.028
+        mask.inputs["To Min"].default_value = 1.0
+        mask.inputs["To Max"].default_value = 0.0
+        links.new(distance.outputs["Value"], mask.inputs["Value"])
+
+        vein = nodes.new("ShaderNodeMapRange")
+        vein.interpolation_type = "SMOOTHSTEP"
+        vein.inputs["From Min"].default_value = 0.19
+        vein.inputs["From Max"].default_value = 0.63
+        vein.inputs["To Min"].default_value = 0.12
+        vein.inputs["To Max"].default_value = 1.85
+        links.new(surface.inputs["Base Color"].links[0].from_socket, vein.inputs["Value"])
+
+        emission = nodes.new("ShaderNodeMath")
+        emission.operation = "MULTIPLY"
+        links.new(mask.outputs["Result"], emission.inputs[0])
+        links.new(vein.outputs["Result"], emission.inputs[1])
+        for link in list(surface.inputs["Emission Color"].links):
+            links.remove(link)
+        surface.inputs["Emission Color"].default_value = (*srgb("ff9c10"), 1)
+        links.new(emission.outputs[0], surface.inputs["Emission Strength"])
+
+    scene.use_nodes = True
+    nodes, links = scene.node_tree.nodes, scene.node_tree.links
+    render = nodes.get("Render Layers")
+    output = nodes.get("Composite")
+    glow = nodes.new("CompositorNodeGlare")
+    glow.glare_type = "FOG_GLOW"
+    glow.quality = "HIGH"
+    glow.inputs["Threshold"].default_value = 1.35
+    glow.inputs["Strength"].default_value = 0.30
+    glow.inputs["Size"].default_value = 0.28
+    links.new(render.outputs["Image"], glow.inputs["Image"])
+    links.new(glow.outputs["Image"], output.inputs["Image"])
 
 
 def xyz(point):
@@ -308,6 +425,7 @@ def main():
         export_animations=False,
     )
     prepare_stage(scene)
+    finish_poster_materials(obj, scene)
     write_anchors(obj, scene, out)
     bpy.ops.file.pack_all()
     scene.render.filepath = str(out / "hero.png")

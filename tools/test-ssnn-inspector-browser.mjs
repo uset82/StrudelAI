@@ -21,8 +21,17 @@ try {
     await page.addInitScript(() => {
         let workerTicks = 0;
         let neuralMeshDraws = 0;
+        let neuralBurstDraws = 0;
+        let neuralSparkDraws = 0;
         window.qaSsnnInspectorTicks = () => workerTicks;
         window.qaSsnnInspectorDraws = () => neuralMeshDraws;
+        window.qaSsnnBurstDraws = () => neuralBurstDraws;
+        window.qaSsnnSparkDraws = () => neuralSparkDraws;
+        const originalGradient = CanvasRenderingContext2D.prototype.createRadialGradient;
+        CanvasRenderingContext2D.prototype.createRadialGradient = function (...args) {
+            if (this.canvas.closest('[data-ssnn-inspector-view="2d"]')) neuralBurstDraws++;
+            return originalGradient.apply(this, args);
+        };
         const OriginalWorker = window.Worker;
         window.Worker = class extends OriginalWorker {
             constructor(...args) {
@@ -36,6 +45,12 @@ try {
         WebGL2RenderingContext.prototype.drawArraysInstanced = function (...args) {
             if (args[3] === 960) neuralMeshDraws++;
             return originalDraw.apply(this, args);
+        };
+        const originalPoints = WebGL2RenderingContext.prototype.drawArrays;
+        WebGL2RenderingContext.prototype.drawArrays = function (mode, first, count) {
+            if (mode === this.POINTS && count >= 33 && count <= 97
+                && this.canvas.closest('[data-ssnn-inspector-view="3d"]')) neuralSparkDraws++;
+            return originalPoints.call(this, mode, first, count);
         };
     });
     await page.goto(base.href);
@@ -85,7 +100,25 @@ try {
     });
     assert.match(await trace.innerText(), /Layer 19 · Neuron 23/);
     assert.match(await trace.getByLabel('Selected neuron voltage').evaluate(element => element.value), /^\d+\.\d{2}$/);
+    const effects = dialog.getByRole('button', { name: 'Spike effects' });
+    assert.equal(await effects.count(), 0, 'Reduced motion removes the burst control.');
+    assert.equal(await page.evaluate(() => window.qaSsnnBurstDraws()), 0, 'Reduced motion suppresses live bursts.');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await effects.waitFor();
+    assert.equal(await effects.getAttribute('aria-pressed'), 'true');
+    await page.waitForFunction(() => window.qaSsnnBurstDraws() > 0);
     if (artifacts) await page.screenshot({ path: join(artifacts, 'inspector-running.png') });
+    await effects.click();
+    assert.equal(await effects.getAttribute('aria-pressed'), 'false');
+    const pausedEffects = await page.evaluate(() => ({ ticks: window.qaSsnnInspectorTicks(), draws: window.qaSsnnBurstDraws() }));
+    await page.waitForFunction(({ ticks }) => window.qaSsnnInspectorTicks() >= ticks + 20, pausedEffects);
+    assert.equal(await page.evaluate(() => window.qaSsnnBurstDraws()), pausedEffects.draws, 'The effects switch stops only the burst animation.');
+    await dialog.getByRole('button', { name: '3D', exact: true }).click();
+    await canvas.waitFor();
+    assert.equal(await page.evaluate(() => window.qaSsnnSparkDraws()), 0, 'Disabling effects also stops 3D sparks.');
+    await effects.click();
+    await page.waitForFunction(() => window.qaSsnnSparkDraws() > 0);
+    if (artifacts) await page.screenshot({ path: join(artifacts, 'inspector-3d-burst.png') });
     await page.keyboard.press('Escape');
     await stop.click();
     await open.click();
