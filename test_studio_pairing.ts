@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { get } from 'node:http';
 import { test } from 'node:test';
 import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
 import { createStudioPairingHttpServer } from './src/lib/studio/pairing-http';
-import { StudioPairingBroker, StudioPairingError } from './src/lib/studio/pairing';
+import { StudioPairingBroker, StudioPairingError, type PairingScope, type PairingSnapshot } from './src/lib/studio/pairing';
+import { approvalIdFor, lineDiff, type EditorCommand, type EditorSnapshot } from './src/lib/studio/editorBridge';
 import type { StudioArrangementPlan, StudioArrangementSnapshot } from './src/lib/studio/arrangementPlan';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
@@ -192,7 +194,7 @@ test('consent, redemption, read scope, isolation and revocation', () => {
     assert.throws(() => broker.inspect(first.sessionId, first.ownerToken), expectCode('unauthorized'));
     assert.throws(() => broker.redeem({ code: first.code }), expectCode('invalid_pair_code'));
     assert.deepEqual(broker.revoke(first.sessionId, first.ownerToken), { revoked: true });
-    assert.throws(() => broker.inspect(first.sessionId, reader.token), expectCode('unauthorized'));
+    assert.throws(() => broker.inspect(first.sessionId, reader.token), expectCode('pairing_revoked'));
     assert.deepEqual(broker.sync(second.sessionId, second.ownerToken, { snapshot }), { paired: true, pending: null });
 });
 
@@ -248,7 +250,7 @@ test('expired and stale commands cannot be delivered or revived', () => {
     assert.equal(broker.status(owner.sessionId, client.token, 'stale').status, 'rejected');
     assert.throws(() => sync({ snapshot }), expectCode('revision_conflict'));
     time = owner.expiresAt;
-    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('unauthorized'));
+    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('pairing_expired'));
 });
 
 test('an IDE cannot keep the pairing alive after the browser disappears', () => {
@@ -261,7 +263,7 @@ test('an IDE cannot keep the pairing alive after the browser disappears', () => 
     time += 90;
     assert.deepEqual(broker.inspect(owner.sessionId, client.token), snapshot);
     time += 11;
-    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('unauthorized'));
+    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('tab_unreachable'));
 });
 
 test('a delivered draft can be acknowledged after a local apply advances the revision', () => {
@@ -312,7 +314,7 @@ test('arrangement inspection is scoped, curated, deeply copied and unavailable i
     assert.throws(() => broker.submitArrangementDraft(owner.sessionId, reader.token, arrangeDraft), expectCode('insufficient_scope'));
     assert.throws(() => broker.submitArrangementDraft(other.sessionId, editor.token, arrangeDraft), expectCode('arrangement_unavailable'));
     broker.revoke(owner.sessionId, owner.ownerToken);
-    assert.throws(() => broker.inspect(owner.sessionId, reader.token), expectCode('unauthorized'));
+    assert.throws(() => broker.inspect(owner.sessionId, reader.token), expectCode('pairing_revoked'));
 });
 
 test('arrangement staging is revision-checked, source-free and never applies a plan', () => {
@@ -452,7 +454,7 @@ test('SSNN lane rejects stale drafts and cannot restore an older snapshot after 
     assert.throws(() => sync(sharedSnapshot), expectCode('revision_conflict'));
     assert.equal(sync({ ...sharedSnapshot, ssnn: next }).pending, null);
     broker.revoke(owner.sessionId, owner.ownerToken);
-    assert.throws(() => send(ssnnDraft), expectCode('unauthorized'));
+    assert.throws(() => send(ssnnDraft), expectCode('pairing_revoked'));
 });
 
 test('Voice consent shares only effects and does not expose text, files, or runtime permissions', () => {
@@ -745,6 +747,218 @@ test('loopback HTTP consent and external client lanes reject cross-origin and wr
         assert.equal((await post(`/v1/owner/${newOwner.sessionId}/revoke`, {}, browserHeaders)).status, 200);
         assert.equal((await post(voiceUrl, voiceDraft, bridgeHeaders)).status, 401);
         assert.equal((await post(mixerUrl, mixerDraft, bridgeHeaders)).status, 401);
+    } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));
+    }
+});
+
+const editorSource = 'note("e2 e2").s("triangle").lpf(600)';
+const editedSource = editorSource.replace('600', '800');
+const digestEditor = (source: string) => createHash('sha256').update(source, 'utf8').digest('hex');
+const editor = {
+    room: 'rehearsal', documentId: 'workspace', label: 'Workspace', view: 'code', visible: true,
+    revision: 3, source: editorSource, sourceHash: digestEditor(editorSource), bpm: 120, key: 'E minor',
+    playback: { editor: 'idle', transport: 'idle', runningRevision: null, audioUnlocked: false },
+    errors: [], undoDepth: 0,
+} satisfies EditorSnapshot;
+const editorSnapshot = { ...snapshot, editor };
+const target = { room: editor.room, documentId: editor.documentId, expectedRevision: editor.revision, sourceHash: editor.sourceHash };
+
+function pairEditor(broker: StudioPairingBroker, scopes: PairingScope[], shared: PairingSnapshot = editorSnapshot) {
+    const owner = broker.consent({ scopes, snapshot: shared });
+    const client = broker.redeem({ code: owner.code });
+    return {
+        owner, client,
+        submit: (requestId: string, command: EditorCommand) => broker.submitEditorCommand(owner.sessionId, client.token, { requestId, command }),
+        sync: (next: PairingSnapshot = shared, ack?: object) => broker.sync(owner.sessionId, owner.ownerToken, { snapshot: next, ack }),
+        status: (requestId: string) => broker.status(owner.sessionId, client.token, requestId),
+    };
+}
+
+function applyEditorCommand(sessionId: string, newSource = editedSource): Extract<EditorCommand, { action: 'apply' }> {
+    const binding = { ...target, sessionId, newSourceHash: digestEditor(newSource) };
+    return {
+        action: 'apply', ...target, newSource, newSourceHash: binding.newSourceHash,
+        approvalId: approvalIdFor(binding, digestEditor), diff: lineDiff(editorSource, newSource).diff,
+        summary: 'Raise the bass cutoff',
+    };
+}
+
+test('editor consent checks source fingerprints and grants edit and performance separately', () => {
+    const broker = new StudioPairingBroker();
+    assert.throws(() => broker.consent({
+        scopes: ['read', 'edit'], snapshot: { ...editorSnapshot, editor: { ...editor, sourceHash: digestEditor('other source') } },
+    }), expectCode('invalid_input'));
+    assert.throws(() => broker.consent({
+        scopes: ['read', 'edit'], snapshot: { ...editorSnapshot, editor: { ...editor, documentId: 'live' } },
+    }), expectCode('invalid_input'));
+    assert.throws(() => broker.consent({ scopes: ['edit', 'edit'], snapshot: editorSnapshot }), expectCode('invalid_input'));
+
+    const edit = pairEditor(broker, ['read', 'edit']);
+    const shared = broker.inspect(edit.owner.sessionId, edit.client.token);
+    assert.deepEqual(shared.editor, editor);
+    assert.equal(edit.client.documentLabel, editor.label);
+    assert.equal(edit.client.room, editor.room);
+    assert.throws(() => edit.submit('stop', { action: 'stop' }), expectCode('insufficient_scope'));
+    assert.equal(edit.submit('edit', applyEditorCommand(edit.owner.sessionId)).status, 'pending');
+
+    const perform = pairEditor(broker, ['read', 'perform']);
+    assert.throws(() => perform.submit('undo', { action: 'undo', ...target }), expectCode('insufficient_scope'));
+    assert.equal(perform.submit('run', { action: 'run', ...target }).status, 'pending');
+    assert.equal(perform.status('run').status, 'pending');
+
+    const noEditor = pairEditor(broker, ['read', 'edit', 'perform'], snapshot);
+    assert.equal(broker.inspect(noEditor.owner.sessionId, noEditor.client.token).editor, undefined);
+    assert.throws(() => noEditor.submit('stop', { action: 'stop' }), expectCode('editor_not_shared'));
+});
+
+test('editor commands check room, document, revision, hash, visible view and preview before queueing', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['read', 'edit', 'perform']);
+    const command = applyEditorCommand(pairing.owner.sessionId);
+    assert.throws(() => pairing.submit('room-changed', { ...command, room: 'another-room' }), expectCode('document_changed'));
+    assert.throws(() => pairing.submit('doc-changed', { ...command, documentId: 'another-document' }), expectCode('document_changed'));
+    assert.throws(() => pairing.submit('stale', { ...command, expectedRevision: editor.revision - 1 }), expectCode('revision_conflict'));
+    assert.throws(() => pairing.submit('wrong-base', { ...command, sourceHash: digestEditor('another source') }), expectCode('revision_conflict'));
+    assert.throws(() => pairing.submit('wrong-diff', { ...command, diff: 'another diff' }), expectCode('approval_mismatch'));
+    assert.throws(() => pairing.submit('wrong-approval', { ...command, approvalId: digestEditor('another approval') }), expectCode('approval_mismatch'));
+    assert.equal(pairing.sync().pending, null);
+
+    pairing.sync({ ...editorSnapshot, editor: { ...editor, visible: false } });
+    assert.throws(() => pairing.submit('hidden', { action: 'run', ...target }), expectCode('editor_not_visible'));
+    assert.equal(pairing.submit('stop', { action: 'stop' }).status, 'pending');
+});
+
+test('editor requests deliver once and acknowledgements preserve the original idempotent result', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['read', 'draft', 'edit', 'perform']);
+    const command = applyEditorCommand(pairing.owner.sessionId);
+    const submitted = pairing.submit('apply-once', command);
+    assert.equal(submitted.status, 'pending');
+    assert.deepEqual(pairing.submit('apply-once', command), submitted);
+    assert.throws(() => pairing.submit('apply-once', { ...command, summary: 'Another summary' }), expectCode('request_conflict'));
+    assert.throws(() => pairing.submit('another-request', { action: 'stop' }), expectCode('draft_pending'));
+
+    const result = {
+        ok: true, status: 'applied', room: editor.room, documentId: editor.documentId,
+        revision: editor.revision + 1, source: editedSource, sourceHash: digestEditor(editedSource),
+    };
+    const ack = { requestId: 'apply-once', status: 'done', result };
+    assert.throws(() => pairing.sync(editorSnapshot, ack), expectCode('invalid_ack'));
+    assert.deepEqual(pairing.sync().pending, { kind: 'editor_command', requestId: 'apply-once', command, expiresAt: submitted.expiresAt });
+    assert.equal(pairing.sync().pending, null);
+    assert.throws(() => pairing.sync(editorSnapshot, { ...ack, result: { ...result, revision: editor.revision } }), expectCode('invalid_ack'));
+    assert.throws(() => pairing.sync(editorSnapshot, { ...ack, status: 'rejected' }), expectCode('invalid_input'));
+    assert.equal(pairing.status('apply-once').status, 'pending');
+
+    const next = { ...editorSnapshot, editor: { ...editor, source: editedSource, sourceHash: result.sourceHash, revision: result.revision } };
+    assert.equal(pairing.sync(next, ack).pending, null);
+    const completed = { ...submitted, status: 'done', result };
+    assert.deepEqual(pairing.status('apply-once'), completed);
+    assert.deepEqual(pairing.submit('apply-once', command), completed);
+    assert.equal(pairing.sync(next, ack).pending, null);
+});
+
+test('owner sync keeps editor revision floors per room and document and rejects a stale pending run', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['read', 'perform']);
+    pairing.submit('stale-run', { action: 'run', ...target });
+    const next = { ...editor, revision: editor.revision + 1 };
+    assert.equal(pairing.sync({ ...editorSnapshot, editor: next }).pending, null);
+    const rejected = pairing.status('stale-run');
+    assert.equal(rejected.status, 'rejected');
+    assert.equal(rejected.result?.ok === false ? rejected.result.error.code : undefined, 'revision_conflict');
+
+    pairing.sync({ ...editorSnapshot, editor: { ...editor, room: 'another-room' } });
+    pairing.sync({ ...editorSnapshot, editor: { ...editor, documentId: 'take-1', revision: 0 } });
+    assert.throws(() => pairing.sync(), expectCode('revision_conflict'));
+    assert.throws(() => pairing.sync({
+        ...editorSnapshot, editor: { ...next, source: editedSource, sourceHash: digestEditor(editedSource) },
+    }), expectCode('revision_conflict'));
+
+    const live = { ...editor, documentId: 'live', revision: 0 };
+    pairing.sync({ ...editorSnapshot, editor: live });
+    pairing.sync({ ...editorSnapshot, editor: { ...live, source: editedSource, sourceHash: digestEditor(editedSource) } });
+});
+
+test('editor requests expire after ten seconds and cannot be revived by a late owner reply', () => {
+    let now = 10_000;
+    const broker = new StudioPairingBroker({ now: () => now });
+    const pairing = pairEditor(broker, ['read', 'perform']);
+    const queued = pairing.submit('expires', { action: 'stop' });
+    assert.equal(queued.expiresAt, now + 10_000);
+    assert.notEqual(pairing.sync().pending, null);
+    now = queued.expiresAt;
+    assert.equal(pairing.status('expires').status, 'expired');
+    assert.equal(pairing.sync(editorSnapshot, {
+        requestId: 'expires', status: 'done', result: { ok: true, status: 'stopped', playback: editor.playback },
+    }).pending, null);
+    assert.equal(pairing.submit('expires', { action: 'stop' }).status, 'expired');
+    assert.equal(pairing.status('expires').result, undefined);
+});
+
+test('pairing tombstones distinguish expired, unreachable and revoked for the original credentials', () => {
+    let now = 10_000;
+    const broker = new StudioPairingBroker({ now: () => now, sessionTtlMs: 40_000, browserLeaseMs: 30_000 });
+    const expired = pairEditor(broker, ['read', 'perform']);
+    const unreachable = pairEditor(broker, ['read', 'perform']);
+    const revoked = pairEditor(broker, ['read', 'perform']);
+    assert.deepEqual(broker.disconnect(revoked.owner.sessionId, revoked.client.token), { revoked: true });
+    assert.throws(() => broker.inspect(revoked.owner.sessionId, revoked.client.token), expectCode('pairing_revoked'));
+    assert.throws(() => broker.inspect(revoked.owner.sessionId, expired.client.token), expectCode('unauthorized'));
+
+    now += 20_000;
+    expired.sync();
+    now += 10_000;
+    assert.throws(() => broker.inspect(unreachable.owner.sessionId, unreachable.client.token), expectCode('tab_unreachable'));
+    now += 10_000;
+    assert.throws(() => broker.inspect(expired.owner.sessionId, expired.client.token), expectCode('pairing_expired'));
+    now += 600_000;
+    assert.throws(() => broker.inspect(revoked.owner.sessionId, revoked.client.token), expectCode('unauthorized'));
+});
+
+test('loopback editor HTTP commands reject invalid code with 422 and serve only exact owner origins', { timeout: 15_000 }, async () => {
+    const allowed = ['http://localhost:3163', 'http://127.0.0.1:3171'];
+    const server = createStudioPairingHttpServer(allowed);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const base = 'http://127.0.0.1:' + address.port;
+    const post = (path: string, body: object, headers: Record<string, string> = {}) => fetch(base + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+    });
+    const consentBody = { scopes: ['read', 'edit'], snapshot: editorSnapshot };
+
+    try {
+        for (const denied of ['http://localhost:3171', 'https://127.0.0.1:3171']) {
+            assert.equal((await post('/v1/pair/start', consentBody, { Origin: denied })).status, 403);
+        }
+        for (const origin of allowed) {
+            const consent = await post('/v1/pair/start', consentBody, { Origin: origin });
+            assert.equal(consent.status, 200);
+            assert.equal(consent.headers.get('access-control-allow-origin'), origin);
+            const { result: owner } = await consent.json();
+            const redeemed = await post('/v1/pair/redeem', { code: owner.code });
+            assert.equal(redeemed.status, 200);
+            const { result: client } = await redeemed.json();
+            const url = '/v1/sessions/' + client.sessionId + '/editor-commands';
+            const headers = { Authorization: 'Bearer ' + client.token };
+            const body = { requestId: 'invalid-editor-code', command: applyEditorCommand(client.sessionId, 'note("e2"') };
+            const blocked = await post(url, body, { ...headers, Origin: origin });
+            assert.equal(blocked.status, 403);
+            assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+
+            const rejected = await post(url, body, headers);
+            assert.equal(rejected.status, 422);
+            const { error } = await rejected.json();
+            assert.equal(error.code, 'invalid_code');
+            assert.ok(error.diagnostics.length > 0);
+            const poll = await post('/v1/owner/' + owner.sessionId + '/sync', { snapshot: editorSnapshot }, {
+                Origin: origin, Authorization: 'Bearer ' + owner.ownerToken,
+            });
+            assert.equal(poll.status, 200);
+            assert.equal((await poll.json()).result.pending, null);
+            assert.equal((await fetch(base + '/v1/sessions/' + client.sessionId + '/requests/' + body.requestId, { headers })).status, 404);
+        }
     } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) => server.close((err) => err ? reject(err) : resolve()));

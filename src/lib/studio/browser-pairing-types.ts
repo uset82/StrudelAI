@@ -3,9 +3,19 @@ import type { StudioArrangementPlan } from './arrangementPlan';
 import type { StudioSsnnPresetPlan } from './ssnnPlan';
 import type { StudioVoicePresetPlan } from './voicePlan';
 import type { HostedDiagnostic, HostedPendingMultiTrackDraft, HostedPendingRangeDraft } from './hostedLanes';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { mixerPlanSchema } from './mixerPlan';
 import type { GardenVariationReceipt, GardenVariationRequest } from './gardenPaired';
+import { editorCommandSchema, type EditorCommandResult } from './editorBridge';
+
+export const browserEditorCommandSchema = z.strictObject({
+    kind: z.literal('editor_command'),
+    requestId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+    expiresAt: z.number(),
+    command: editorCommandSchema,
+});
+
+export type StudioEditorCommandAck = { requestId: string; status: 'done' | 'rejected'; result: EditorCommandResult };
 
 export type StudioPairingDraft = {
     requestId: string;

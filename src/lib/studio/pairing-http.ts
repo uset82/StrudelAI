@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { StudioPairingBroker, StudioPairingError } from './pairing';
 
-const BODY_LIMIT = 1_100_000; // 5 x 32768 UTF-16 code units, including JSON escaping.
+const BODY_LIMIT = 1_600_000; // Tracks, editor and acknowledgement source with JSON escaping.
 const UUID = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
 const OWNER_PATH = new RegExp(`^/v1/owner/(${UUID})/(sync|revoke)$`);
-const AGENT_PATH = new RegExp(`^/v1/sessions/(${UUID})/(project|drafts|arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|garden-variations|requests/([A-Za-z0-9_-]{1,80}))$`);
+const AGENT_PATH = new RegExp(`^/v1/sessions/(${UUID})/(project|drafts|arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|garden-variations|editor-commands|disconnect|requests/([A-Za-z0-9_-]{1,80}))$`);
 
 function isLoopbackOrigin(origin: string) {
     try {
@@ -53,8 +53,11 @@ function send(response: ServerResponse, status: number, body?: object) {
 }
 
 /** Caller must bind to 127.0.0.1. Runtime guards reject other Host and remote-address values. */
-export function createStudioPairingHttpServer(origin: string, broker = new StudioPairingBroker()) {
-    if (!isLoopbackOrigin(origin)) throw new Error('Expected an exact loopback HTTP browser origin.');
+export function createStudioPairingHttpServer(origins: string | readonly string[], broker = new StudioPairingBroker()) {
+    const browserOrigins = new Set(typeof origins === 'string' ? [origins] : origins);
+    if (!browserOrigins.size || [...browserOrigins].some((origin) => !isLoopbackOrigin(origin))) {
+        throw new Error('Expected exact loopback HTTP browser origins.');
+    }
 
     const server = createServer({ requestTimeout: 8_000, headersTimeout: 5_000, keepAliveTimeout: 3_000 }, async (request, response) => {
         response.setHeader('Cache-Control', 'no-store');
@@ -72,7 +75,8 @@ export function createStudioPairingHttpServer(origin: string, broker = new Studi
             const method = request.method;
             const owner = path.match(OWNER_PATH);
             const browser = Boolean(owner || path === '/v1/pair/start');
-            if (browser && request.headers.origin === origin) {
+            const origin = request.headers.origin;
+            if (browser && origin && browserOrigins.has(origin)) {
                 response.setHeader('Access-Control-Allow-Origin', origin);
                 if (method === 'OPTIONS') {
                     // The owner browser preflights its JSON POST and bearer header.
@@ -111,7 +115,11 @@ export function createStudioPairingHttpServer(origin: string, broker = new Studi
                 else if (method === 'POST' && agent?.[2] === 'voice-drafts') result = broker.submitVoiceDraft(agent[1], token, await readJson(request));
                 else if (method === 'POST' && agent?.[2] === 'mixer-drafts') result = broker.submitMixerDraft(agent[1], token, await readJson(request));
                 else if (method === 'POST' && agent?.[2] === 'garden-variations') result = broker.submitGardenVariation(agent[1], token, await readJson(request));
-                else if (method === 'GET' && agent?.[3]) result = broker.status(agent[1], token, agent[3]);
+                else if (method === 'POST' && agent?.[2] === 'editor-commands') result = broker.submitEditorCommand(agent[1], token, await readJson(request));
+                else if (method === 'POST' && agent?.[2] === 'disconnect') {
+                    request.resume();
+                    result = broker.disconnect(agent[1], token);
+                } else if (method === 'GET' && agent?.[3]) result = broker.status(agent[1], token, agent[3]);
                 else throw new StudioPairingError('not_found', 'This studio pairing endpoint is unavailable.', 404);
             }
             return send(response, 200, { ok: true, result });
@@ -121,7 +129,7 @@ export function createStudioPairingHttpServer(origin: string, broker = new Studi
                 response.setHeader('Connection', 'close');
                 request.resume();
             }
-            return send(response, failure.status, { ok: false, error: { code: failure.code, message: failure.message } });
+            return send(response, failure.status, { ok: false, error: { code: failure.code, message: failure.message, ...(failure.diagnostics ? { diagnostics: failure.diagnostics } : {}) } });
         }
     });
     server.setTimeout(8_000, (socket) => socket.destroy());

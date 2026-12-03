@@ -14,8 +14,9 @@ const WorkstationCanvas3D = dynamic(
     () => import('./turntable3d/WorkstationCanvas3D').then(mod => mod.WorkstationCanvas3D),
     { ssr: false },
 );
-import { editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
+import { codeDraftRevision, editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
+import { useCodeEditorBridge } from '@/hooks/useCodeEditorBridge';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useSsnnLabFiles } from '@/hooks/useSsnnLabFiles';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
@@ -296,7 +297,7 @@ function DraftCodeView(props: React.ComponentProps<typeof StrudelCodeView> & { s
     if (!literal) return <StrudelCodeView {...props}/>;
     return <div className="wb-literal-source">
         <div><strong>Full mix</strong><label><input type="checkbox" checked={live} onChange={e => { cancelRun(); setLive(e.target.checked); }}/> Live typing</label>
-            <button type="button" onClick={() => void run()}>Run mix</button>
+            <button type="button" title="Run mix (Ctrl+Enter or ⌘+Enter)" onClick={() => void run()}>Run mix</button>
             <button type="button" onClick={() => { cancelRun(); onCodeChange?.(formatStrudelDisplayCode(code)); setLiteral(false); }}>Format source</button>
             <button type="button" onClick={async () => {
                 try { change(await navigator.clipboard.readText()); } catch { setError('Use Paste inside the editor.'); }
@@ -334,11 +335,11 @@ function stereoMeterChannels(analyser: AnalyserNode): readonly [AnalyserNode, An
 export default function SonicInterface() {
     const [presentation, setPresentation] = useState(() => isStudioHome(new URL(location.href)));
     const stopOnHome = useRef<() => void>(() => {});
-    const [draftKey] = useState(() => {
+    const [draftRoom] = useState(() => {
         const params = new URLSearchParams(location.search);
-        const room = (params.get('room') || params.get('roomId') || readLocal('sonic_room') || 'default').trim();
-        return 'strudelai:source:v1:' + encodeURIComponent(room || 'default') + ':';
+        return (params.get('room') || params.get('roomId') || readLocal('sonic_room') || 'default').trim() || 'default';
     });
+    const draftKey = 'strudelai:source:v1:' + encodeURIComponent(draftRoom) + ':';
     const [drafts, setDrafts] = useState(() => readRoomDrafts(draftKey, readLocal));
     const selectedDraft = drafts.items.find(d => d.id === drafts.active);
     const editorDraft = selectedDraft?.source ?? null;
@@ -347,7 +348,11 @@ export default function SonicInterface() {
         setDrafts(next);
         writeLocal(draftKey + 'drafts', JSON.stringify(next));
     };
-    const setEditorDraft = (source: string) => saveDrafts(editRoomDraft(drafts, source));
+    const setEditorDraft = (source: string) => {
+        const next = editRoomDraft(drafts, source);
+        saveDrafts(next);
+        return { room: draftRoom, documentId: next.active, revision: codeDraftRevision(next.items.find(draft => draft.id === next.active)) };
+    };
     const [homeTakes, setHomeTakes] = useState<HomeTake[]>([]);
     const [selectedTake, setSelectedTake] = useState(0);
     const [homeError, setHomeError] = useState('');
@@ -901,7 +906,8 @@ export default function SonicInterface() {
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
     }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
-    const handleRunCode = useCallback(async (source: string) => {
+    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean): Promise<'playing' | 'idle' | 'superseded'> => {
+        if (authorized && !authorized()) return 'superseded';
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
         discardVariation();
@@ -912,18 +918,28 @@ export default function SonicInterface() {
         if (playlist.isPlaying) updatePlaylist({ ...playlist, isPlaying: false });
         setLocalTransport('stop');
         setTransportMode('PAT');
-        if (!source.trim() || source.trim() === 'silence') { stopEditor(); return; }
+        if (!source.trim() || source.trim() === 'silence') { stopEditor(); return 'idle'; }
         setEditorPlayback('starting');
         try {
-            const unlocked = isTransportAudioUnlocked() || await startSession();
-            if (ticket !== editorRequest.current) return;
+            const unlocked = isTransportAudioUnlocked() || (!authorized && await startSession());
+            if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
             if (typeof draftTempo === 'number' && draftTempo >= 40 && draftTempo <= 240) setTempoBpm(draftTempo);
             editorLayer.current = true;
-            await updateAudioLayer('code-editor', source);
-            if (ticket === editorRequest.current) setEditorPlayback('playing');
+            let committed = false;
+            await updateAudioLayer('code-editor', source, authorized ? {
+                transportStart: { canStart: () => authorized() && ticket === editorRequest.current, committed: () => { committed = true; } },
+            } : undefined);
+            if (ticket !== editorRequest.current) return 'superseded';
+            if (authorized && !committed) {
+                editorLayer.current = previousLayer;
+                setEditorPlayback(previousLayer ? 'playing' : 'idle');
+                return 'superseded';
+            }
+            setEditorPlayback('playing');
+            return 'playing';
         } catch (error) {
-            if (ticket !== editorRequest.current) return;
+            if (ticket !== editorRequest.current) return 'superseded';
             editorLayer.current = previousLayer;
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
@@ -1405,6 +1421,21 @@ export default function SonicInterface() {
         </details>
     </>;
     const activeMusicalKey = gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale) ?? 'C minor';
+    const writeEditorSource = (source: string) => {
+        const written = setEditorDraft(source);
+        setCurrentCode(source);
+        setSourceRevision(value => value + 1);
+        return written;
+    };
+    const editorBridge = useCodeEditorBridge({
+        room: draftRoom, documentId: selectedDraft?.id ?? 'live', label: selectedDraft?.label ?? 'Live editor',
+        revision: codeDraftRevision(selectedDraft), source: editorDraft ?? formatStrudelDisplayCode(editorSource),
+        view: presentation ? 'home' : viewForMode(viewMode),
+        visible: !presentation && viewMode === 'simple' && (codeTab === 'living' || codeTab === 'source'),
+        bpm: draftTempo ?? tempo, key: activeMusicalKey, editorPlayback, transport: playbackStatus,
+        audioUnlocked: isTransportAudioUnlocked, write: writeEditorSource, run: handleRunCode, stop,
+        meter: () => readStudioMixerLevels(getStudioMasterAnalyser())?.master,
+    });
     const activeCodeDraft = studioProject.draft;
     const codeRefinementCard = viewMode === 'simple' && (activeCodeDraft || variation === 'ready' || variation === 'auditioning') ? (
         <CodeRefinementCard
@@ -1638,7 +1669,8 @@ export default function SonicInterface() {
                             onRequestPlay={() => void beginPlay()} onPositionChange={setBeatPosition} onSessionSync={() => setProjectName('Session arrangement')}/>
                         <details className="wb-tools" open={playlistDraftTools || Boolean(arrangementDraftControls.draft)} onToggle={e => setPlaylistDraftTools(e.currentTarget.open)}><summary>Arrangement drafts</summary><ArrangementDraftPanel {...arrangementDraftControls}/></details>
                     </div>
-                    <div hidden={viewMode !== 'simple'} className="wb-pane wb-code">
+                    <div hidden={viewMode !== 'simple'} className="wb-pane wb-code" data-editor-audio-prompt={editorBridge.needsAudio || undefined}>
+                        {editorBridge.needsAudio && <style>{`[data-editor-audio-prompt] button[title^="Run mix"] { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }`}</style>}
                         {(() => {
                             const codeDraftTabs: CodeDraftTab[] = drafts.items.length > 0
                                 ? drafts.items.map(d => ({ id: d.id, label: d.label, active: drafts.active === d.id }))
@@ -1656,7 +1688,7 @@ export default function SonicInterface() {
                                 draftTabs={codeDraftTabs}
                                 onSelectDraftTab={id => { if (drafts.active !== id) switchDraft(id); }}
                                 onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }}
-                                onRun={handleRunCode}/>;
+                                onRun={editorBridge.runFromEditor}/>;
                             return <div className={vibeStyles.shell} data-vibecoder-workspace="true">
                                 <header className={vibeStyles.header}>
                                     <div className={vibeStyles.brandGroup}>
@@ -1701,13 +1733,13 @@ export default function SonicInterface() {
                                                     setCodeTab('rack');
                                                 }}>Review tracks in rack</button>}
                                                 {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
-                                                    setEditorDraft(sessionSource); setCurrentCode(sessionSource); setSourceRevision(value => value + 1);
+                                                    writeEditorSource(sessionSource);
                                                 }}>Load session code</button>}
                                                 <MixerDraftPanel {...mixer.controls}/>
                                                 <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
-                                                    isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport}/>
+                                                    isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>
                                             </div>
                                         </details>
                                     </div>

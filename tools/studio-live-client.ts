@@ -11,7 +11,7 @@ import { voicePresetPlanSchema, voiceSnapshotSchema } from '../src/lib/studio/vo
 import { mixerPlanSchema, mixerSnapshotSchema } from '../src/lib/studio/mixerPlan';
 import { StudioLocalError } from './studio-local-project';
 
-const LOOPBACK = 'http://127.0.0.1:43761';
+export const STUDIO_PAIRING_LOOPBACK = 'http://127.0.0.1:43761';
 const PAIR_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const statusInput = z.strictObject({ requestId });
@@ -91,29 +91,56 @@ const mixerProposeTool = {
     surface: 'hub', mutates: true, inputSchema: z.toJSONSchema(mixerProposeInput, { target: 'draft-7' }),
 };
 
-type Reply = { ok: true; result: Record<string, unknown> } | { ok: false; error: { code: string; message: string } };
+export type StudioPairingReply =
+    | { ok: true; result: Record<string, unknown> }
+    | { ok: false; error: { code: string; message: string; diagnostics?: unknown[] } };
+export type StudioPairingCredentials = { sessionId: string; token: string };
+type LiveAccess = {
+    getCredentials: () => StudioPairingCredentials | null;
+    allowDraft: boolean;
+    request?: typeof fetch;
+    baseUrl?: string;
+};
 
-export function createStudioLiveClient(session: string, auth: string | undefined, allowDraft: boolean, request = fetch, baseUrl = LOOPBACK) {
-    if (!z.uuid().safeParse(session).success || !auth || !PAIR_TOKEN.test(auth)) {
+export function studioPairingSessionUrl(baseUrl: string, sessionId: string, path: string) {
+    return baseUrl.replace(/\/+$/, '') + '/v1/sessions/' + sessionId + '/' + path;
+}
+
+export async function requestStudioPairing(url: string, {
+    body, token, request = fetch, timeoutMs = 4000,
+}: { body?: Record<string, unknown>; token?: string; request?: typeof fetch; timeoutMs?: number } = {}): Promise<StudioPairingReply> {
+    try {
+        const res = await request(url, {
+            method: body ? 'POST' : 'GET', redirect: 'error', cache: 'no-store',
+            headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        const result = await res.json() as StudioPairingReply;
+        if (result?.ok === true && res.ok && result.result && typeof result.result === 'object') return result;
+        if (result?.ok === false && typeof result.error?.code === 'string' && typeof result.error?.message === 'string') return result;
+        return { ok: false, error: { code: 'invalid_bridge_reply', message: 'The local Studio bridge returned an unexpected result.' } };
+    } catch {
+        return { ok: false, error: { code: 'bridge_offline', message: 'The loopback Studio bridge is unavailable or took too long.' } };
+    }
+}
+
+export function createStudioLiveClient(access: LiveAccess): ReturnType<typeof createLiveClient>;
+export function createStudioLiveClient(
+    session: string, auth: string | undefined, allowDraft: boolean, request?: typeof fetch, baseUrl?: string,
+): ReturnType<typeof createLiveClient>;
+export function createStudioLiveClient(
+    access: LiveAccess | string, auth?: string, allowDraft = false, request = fetch, baseUrl = STUDIO_PAIRING_LOOPBACK,
+) {
+    if (typeof access !== 'string') return createLiveClient(access);
+    if (!z.uuid().safeParse(access).success || !auth || !PAIR_TOKEN.test(auth)) {
         throw new StudioLocalError('invalid_pairing', 'Supply a paired session UUID and the STUDIO_PAIRING_TOKEN environment variable.');
     }
-    const base = `${baseUrl.replace(/\/+$/, '')}/v1/sessions/${session}`;
-    const invoke = async (path: string, body?: Record<string, unknown>): Promise<Reply> => {
-        try {
-            const res = await request(`${base}/${path}`, {
-                method: body ? 'POST' : 'GET', redirect: 'error', cache: 'no-store',
-                headers: { Authorization: `Bearer ${auth}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-                ...(body ? { body: JSON.stringify(body) } : {}),
-                signal: AbortSignal.timeout(4000),
-            });
-            const result = await res.json() as Reply;
-            if (result?.ok === true && res.ok && result.result && typeof result.result === 'object') return result;
-            if (result?.ok === false && typeof result.error?.code === 'string' && typeof result.error?.message === 'string') return result;
-            return { ok: false, error: { code: 'invalid_bridge_reply', message: 'The local Studio bridge returned an unexpected result.' } };
-        } catch {
-            return { ok: false, error: { code: 'bridge_offline', message: 'The loopback Studio bridge is unavailable or took too long.' } };
-        }
-    };
+    const credentials = { sessionId: access, token: auth };
+    return createLiveClient({ getCredentials: () => credentials, allowDraft, request, baseUrl });
+}
+
+function createLiveClient({ getCredentials, allowDraft, request = fetch, baseUrl = STUDIO_PAIRING_LOOPBACK }: LiveAccess) {
     const pureToolIds = [
         'code_check', 'test_list', 'test_run', 'mixer_plan_edit', 'dj_list_demo_tracks', 'dj_list_downloads', 'dj_plan_set', 'dj_plan_transition',
         'arrange_plan_edit', 'garden_plan_patch', 'ssnn_list_presets', 'ssnn_plan_preset', 'voice_list_presets', 'voice_plan_preset',
@@ -127,15 +154,21 @@ export function createStudioLiveClient(session: string, auth: string | undefined
 
     return {
         tools,
-        async run(id: string, args: Record<string, unknown>): Promise<Reply> {
+        async run(id: string, args: Record<string, unknown>): Promise<StudioPairingReply> {
+            const credentials = getCredentials();
+            if (!credentials) {
+                return { ok: false, error: { code: 'not_paired', message: 'Create a local Studio pairing code and call studio_pair.' } };
+            }
+            const call = (path: string, body?: Record<string, unknown>) =>
+                requestStudioPairing(studioPairingSessionUrl(baseUrl, credentials.sessionId, path), { body, token: credentials.token, request });
             if (id === 'paired_draft_status' && allowDraft) {
                 const checked = statusInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply the original request ID.' } };
-                return invoke(`requests/${checked.data.requestId}`);
+                return call(`requests/${checked.data.requestId}`);
             }
             if (id === 'garden_inspect') {
                 if (!emptyInput.safeParse(args).success) return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.garden == null) {
                     return { ok: false, error: { code: 'garden_unavailable', message: 'This browser has not published a readable Grow plant.' } };
@@ -149,7 +182,7 @@ export function createStudioLiveClient(session: string, auth: string | undefined
                 if (!checked.success) {
                     return { ok: false, error: { code: 'invalid_input', message: 'Supply the musical request text and optionally the project and plant revisions or target.' } };
                 }
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.garden == null) {
                     return { ok: false, error: { code: 'garden_unavailable', message: 'This browser has not published a readable Grow plant.' } };
@@ -166,7 +199,7 @@ export function createStudioLiveClient(session: string, auth: string | undefined
                     drumVoice: checked.data.drumVoice,
                 });
                 if (!built.ok) return { ok: false, error: { code: built.code, message: built.message } };
-                const pending = await invoke('garden-variations', built.request);
+                const pending = await call('garden-variations', built.request);
                 if (!pending.ok) return pending;
                 return {
                     ok: true,
@@ -181,13 +214,13 @@ export function createStudioLiveClient(session: string, auth: string | undefined
             }
             if (id === 'code_patch' && allowDraft) {
                 // Authorization, current revision, and validation are checked again by the broker and browser.
-                return invoke('drafts', { ...args, requestId: args.requestId ?? randomUUID() });
+                return call('drafts', { ...args, requestId: args.requestId ?? randomUUID() });
             }
             if (id === 'arrange_inspect') {
                 if (!emptyInput.safeParse(args).success) {
                     return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
                 }
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.arrangement == null) {
                     return { ok: false, error: { code: 'arrangement_unavailable', message: 'This browser has not published a readable arrangement timeline.' } };
@@ -200,7 +233,7 @@ export function createStudioLiveClient(session: string, auth: string | undefined
                 if (!emptyInput.safeParse(args).success) {
                     return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
                 }
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.ssnn == null) return { ok: false, error: { code: 'ssnn_unavailable', message: 'This browser has not published readable SSNN preset settings.' } };
                 const ssnn = ssnnSnapshotSchema.safeParse(snapshot.result.ssnn);
@@ -211,7 +244,7 @@ export function createStudioLiveClient(session: string, auth: string | undefined
                 if (!emptyInput.safeParse(args).success) {
                     return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
                 }
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.voice == null) return { ok: false, error: { code: 'voice_unavailable', message: 'This browser has not published readable Voice Lab settings.' } };
                 const voice = voiceSnapshotSchema.safeParse(snapshot.result.voice);
@@ -220,7 +253,7 @@ export function createStudioLiveClient(session: string, auth: string | undefined
             }
             if (id === 'mixer_inspect') {
                 if (!emptyInput.safeParse(args).success) return { ok: false, error: { code: 'invalid_input', message: 'This tool takes no arguments.' } };
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (snapshot.result.mixer == null) return { ok: false, error: { code: 'mixer_unavailable', message: 'This browser has not published readable mixer settings.' } };
                 const mixer = mixerSnapshotSchema.safeParse(snapshot.result.mixer);
@@ -230,14 +263,14 @@ export function createStudioLiveClient(session: string, auth: string | undefined
             if (id === 'arrange_propose_edit' && allowDraft) {
                 const checked = arrangeProposeInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a valid versioned arrangement plan and an optional request ID.' } };
-                return invoke('arrange-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
+                return call('arrange-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
             }
             if (id === 'garden_propose_patch' && allowDraft) {
                 const checked = gardenProposeInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a versioned Garden plan, the current track revision, and an optional request ID.' } };
                 const built = buildStudioGardenPatch(checked.data.plan);
                 if (!built.ok) return { ok: false, error: { code: 'invalid_garden_patch', message: built.message } };
-                return invoke('drafts', {
+                return call('drafts', {
                     trackId: built.plan.trackId, source: built.source, baseRevision: checked.data.baseRevision,
                     requestId: checked.data.requestId ?? randomUUID(),
                 });
@@ -245,24 +278,24 @@ export function createStudioLiveClient(session: string, auth: string | undefined
             if (id === 'ssnn_propose_preset' && allowDraft) {
                 const checked = ssnnProposeInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a valid versioned SSNN factory preset plan and an optional request ID.' } };
-                return invoke('ssnn-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
+                return call('ssnn-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
             }
             if (id === 'voice_propose_preset' && allowDraft) {
                 const checked = voiceProposeInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a valid versioned Voice Lab effects plan and an optional request ID.' } };
-                return invoke('voice-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
+                return call('voice-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
             }
             if (id === 'mixer_propose_edit' && allowDraft) {
                 const checked = mixerProposeInput.safeParse(args);
                 if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a valid versioned mixer edit plan and an optional request ID.' } };
-                return invoke('mixer-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
+                return call('mixer-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
             }
             if (!readToolIds.includes(id) && !pureToolIds.includes(id)) {
                 return { ok: false, error: { code: 'unknown_tool', message: 'That tool is unavailable for a paired browser.' } };
             }
             const project = createStudioProject();
             if (readToolIds.includes(id)) {
-                const snapshot = await invoke('project');
+                const snapshot = await call('project');
                 if (!snapshot.ok) return snapshot;
                 if (typeof snapshot.result.revision !== 'number' || !snapshot.result.tracks || typeof snapshot.result.tracks !== 'object') {
                     return { ok: false, error: { code: 'invalid_bridge_reply', message: 'The browser snapshot is unavailable.' } };

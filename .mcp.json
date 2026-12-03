@@ -3,7 +3,7 @@
     "strudel-studio": {
       "type": "stdio",
       "command": "npx",
-      "args": ["tsx", "tools/studio-mcp.ts"]
+      "args": ["tsx", "tools/studio-mcp.ts", "--pairing"]
     }
   }
 }

@@ -129,9 +129,9 @@ export function getStudioOpenApi() {
                                 ...coverageCommon,
                                 status: { const: 'covered' },
                                 channels: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', enum: ['portable_tool', 'local_pairing', 'hosted_pairing'] } },
-                                requiredScope: { type: 'string', enum: ['read', 'draft', 'perform'] },
+                                requiredScope: { type: 'string', enum: ['read', 'draft', 'edit', 'perform'] },
                                 audioUnlocked: { type: 'boolean' },
-                                protocolVersion: { type: 'string', enum: ['1', '1.1', '1.2'] },
+                                protocolVersion: { type: 'string', enum: ['1', '1.1', '1.2', '1.3'] },
                             },
                         },
                         {

@@ -15,6 +15,9 @@ import {
     type WorkstationStemPatterns,
 } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
+import { checkWorkstationCodeSandbox } from '@/lib/studio/codeSandbox';
+
+export { checkWorkstationCodeSandbox, UNSAFE_CODE_PATTERN } from '@/lib/studio/codeSandbox';
 
 export interface WorkstationMasterBusNodes {
     context: AudioContext;
@@ -29,9 +32,6 @@ export interface WorkstationMasterBusNodes {
 }
 
 const attachedBuses = new WeakMap<GainNode, WorkstationMasterBusNodes>();
-
-const UNSAFE_CODE_PATTERN =
-    /\b(?:window|document|globalThis|fetch|XMLHttpRequest|WebSocket|eval|Function|process|require|import|localStorage|sessionStorage|indexedDB|cookie|constructor|__proto__|prototype)\b/;
 
 export const SPECTRUM_16_BANDS_HZ = [
     32, 45, 63, 90, 125, 180, 250, 355, 500, 710, 1000, 1400, 2000, 4000, 8000, 16000,
@@ -205,22 +205,6 @@ export function readWorkstation16BandSpectrum(out?: Float32Array): Float32Array 
         target[i] = Math.min(1, sum / ((high - low) * 215));
     }
     return target;
-}
-
-/** Validate that user/AI Strudel code does not contain unsafe browser/Node JS escapes. */
-export function checkWorkstationCodeSandbox(source: string): { ok: true } | { ok: false; error: string } {
-    const trimmed = source.trim();
-    if (!trimmed) {
-        return { ok: false, error: 'Strudel pattern is empty.' };
-    }
-    const match = trimmed.match(UNSAFE_CODE_PATTERN);
-    if (match) {
-        return {
-            ok: false,
-            error: `Blocked non-musical identifier "${match[0]}" in sandboxed Strudel editor.`,
-        };
-    }
-    return { ok: true };
 }
 
 function isSilentStem(code: string | undefined): boolean {

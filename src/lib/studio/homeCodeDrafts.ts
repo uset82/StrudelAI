@@ -3,11 +3,17 @@ export interface CodeDraft {
     label: string;
     source: string;
     bpm?: number;
+    revision?: number;
 }
 
 interface RoomDrafts {
     items: CodeDraft[];
     active: string;
+}
+
+export function codeDraftRevision(draft?: CodeDraft) {
+    const revision = draft?.revision;
+    return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : 0;
 }
 
 export function readRoomDrafts(prefix: string, read: (key: string) => string | null): RoomDrafts {
@@ -27,19 +33,20 @@ export function readRoomDrafts(prefix: string, read: (key: string) => string | n
 }
 
 export function editRoomDraft(drafts: RoomDrafts, source: string): RoomDrafts {
-    const existing = drafts.items.some(d => d.id === drafts.active);
-    const items = existing ? drafts.items.map(d => d.id === drafts.active ? { ...d, source } : d)
-        : [...drafts.items, { id: 'workspace', label: 'Workspace draft', source }];
-    return { ...drafts, items };
+    const active = drafts.items.some(d => d.id === drafts.active) ? drafts.active : 'workspace';
+    const existing = drafts.items.some(d => d.id === active);
+    const items = existing ? drafts.items.map(d => d.id === active ? { ...d, source, revision: codeDraftRevision(d) + 1 } : d)
+        : [...drafts.items, { id: 'workspace', label: 'Workspace draft', source, revision: 1 }];
+    return { items, active };
 }
 
 export function openHomeTake(drafts: RoomDrafts, workspaceSource: string, source: string, bpm?: number): RoomDrafts {
     const items = [...drafts.items];
-    if (!items.some(d => d.id === 'workspace')) items.unshift({ id: 'workspace', label: 'Workspace draft', source: workspaceSource });
+    if (!items.some(d => d.id === 'workspace')) items.unshift({ id: 'workspace', label: 'Workspace draft', source: workspaceSource, revision: 0 });
     const match = items.find(d => d.id !== 'workspace' && d.source === source && d.bpm === bpm);
     if (match) return { items, active: match.id };
     const count = items.filter(d => d.id.startsWith('take-')).length + 1;
     const id = 'take-' + count;
-    items.push({ id, label: count === 1 ? 'Incoming draft' : 'Incoming draft ' + count, source, bpm });
+    items.push({ id, label: count === 1 ? 'Incoming draft' : 'Incoming draft ' + count, source, bpm, revision: 0 });
     return { items, active: id };
 }
