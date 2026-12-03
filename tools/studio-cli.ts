@@ -143,7 +143,7 @@ async function main(argv: string[]) {
     const tool = tools.find(({ id }) => id === commandId);
     if (!tool) throw new CliError('unknown_tool', 'No tool with that ID exists.');
     if (!live && tool.mutates && !file) throw new CliError('project_required', 'Use --file project.json to persist a project mutation.');
-    const noArgs = ['studio_status', 'test_list', 'mixer_inspect', 'arrange_inspect', 'ssnn_inspect', 'voice_inspect', 'ssnn_list_presets', 'voice_list_presets', 'dj_list_demo_tracks', 'dj_list_downloads'];
+    const noArgs = ['studio_status', 'test_list', 'mixer_inspect', 'arrange_inspect', 'ssnn_inspect', 'voice_inspect', 'ssnn_list_presets', 'ssnn_list_genes', 'voice_list_presets', 'dj_list_demo_tracks', 'dj_list_downloads'];
     const args = await readInput(input, !noArgs.includes(commandId));
     if (live && (typeof args !== 'object' || args === null || Array.isArray(args))) {
         throw new CliError('invalid_input', 'Live tool arguments must be a JSON object.');

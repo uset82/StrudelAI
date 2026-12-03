@@ -1,4 +1,5 @@
 import type { SSNNEngineType, SSNNState } from '../../types/ssnn';
+import { sanitizeSsnnGenePatch } from './genes';
 
 const engines = new Set<SSNNEngineType>(['pulse', 'modal', 'synaptic', 'granular', 'fm', 'comb', 'tape', 'arpeg']);
 const isEngine = (value: unknown): value is SSNNEngineType => engines.has(value as SSNNEngineType);
@@ -34,9 +35,11 @@ export function sanitizeIncomingSsnnConfig(raw: unknown): Partial<SSNNState> {
     if (Array.isArray(value.columns) && value.columns.length === 4) {
         const columns = value.columns.map((column: unknown) => {
             if (!column || typeof column !== 'object') return null;
-            const { activeEngine, gain, pan, gainMod, pitchMod } = column as Record<string, unknown>;
+            const { activeEngine, gain, pan, gainMod, pitchMod, genePatch } = column as Record<string, unknown>;
             if (!isEngine(activeEngine) || !inRange(gain, 0, 1.5) || !inRange(pan, -1, 1) || typeof gainMod !== 'boolean' || typeof pitchMod !== 'boolean') return null;
-            return { activeEngine, gain, pan, gainMod, pitchMod };
+            const sound = genePatch === undefined ? undefined : sanitizeSsnnGenePatch(genePatch);
+            if (sound === null) return null;
+            return { activeEngine, gain, pan, gainMod, pitchMod, ...(sound ? { genePatch: sound } : {}) };
         });
         if (columns.every((column) => column !== null)) next.columns = columns;
     }

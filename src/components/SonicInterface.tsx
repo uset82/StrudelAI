@@ -797,7 +797,9 @@ export default function SonicInterface() {
                 try {
                     if (json.length > 2048) throw new Error('Plan too large');
                     const result = previewSsnn(JSON.parse(json) as unknown, true);
-                    reply = result.ok ? `Prepared ${result.preset.name} in SSNN → SSNN preset drafts. No settings or listening permissions have changed.` : result.message;
+                    reply = result.ok
+                        ? `Prepared ${result.kind === 'preset' ? result.preset.name : 'a sound matching request'} in SSNN → SSNN preset drafts for review.`
+                        : result.message;
                 } catch {
                     reply = 'Use /ssnn list to see factory presets, or /ssnn {"presetId":2} to prepare one without starting SSNN.';
                 }

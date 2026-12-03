@@ -21,17 +21,10 @@ try {
     await page.addInitScript(() => {
         let workerTicks = 0;
         let neuralMeshDraws = 0;
-        let neuralBurstDraws = 0;
         let neuralSparkDraws = 0;
         window.qaSsnnInspectorTicks = () => workerTicks;
         window.qaSsnnInspectorDraws = () => neuralMeshDraws;
-        window.qaSsnnBurstDraws = () => neuralBurstDraws;
         window.qaSsnnSparkDraws = () => neuralSparkDraws;
-        const originalGradient = CanvasRenderingContext2D.prototype.createRadialGradient;
-        CanvasRenderingContext2D.prototype.createRadialGradient = function (...args) {
-            if (this.canvas.closest('[data-ssnn-inspector-view="2d"]')) neuralBurstDraws++;
-            return originalGradient.apply(this, args);
-        };
         const OriginalWorker = window.Worker;
         window.Worker = class extends OriginalWorker {
             constructor(...args) {
@@ -58,6 +51,7 @@ try {
     await open.click({ timeout: 45_000 });
     const dialog = page.getByRole('dialog', { name: 'Living Neural Network' });
     const source = dialog.locator('[data-ssnn-inspector-source]');
+    assert.equal(await dialog.getByRole('button', { name: /^(2D|3D)$/ }).count(), 0);
     assert.equal(await source.innerText(), 'Stopped');
     const layer = dialog.getByLabel('Layer', { exact: true });
     const neuron = dialog.getByLabel('Neuron', { exact: true });
@@ -88,8 +82,7 @@ try {
     await stop.waitFor();
     await open.click();
     assert.equal(await source.innerText(), 'Live activity');
-    await dialog.getByRole('button', { name: '2D', exact: true }).click();
-    await dialog.locator('[data-ssnn-inspector-view="2d"] canvas').waitFor();
+    await canvas.waitFor();
     await page.waitForFunction(() => window.qaSsnnInspectorTicks() > 0
         && /^\d+%$/.test(document.querySelector('[aria-label="Selected activity"]')?.value ?? ''));
     const trace = dialog.getByRole('region', { name: 'Neuron model' });
@@ -102,22 +95,19 @@ try {
     assert.match(await trace.getByLabel('Selected neuron voltage').evaluate(element => element.value), /^\d+\.\d{2}$/);
     const effects = dialog.getByRole('button', { name: 'Spike effects' });
     assert.equal(await effects.count(), 0, 'Reduced motion removes the burst control.');
-    assert.equal(await page.evaluate(() => window.qaSsnnBurstDraws()), 0, 'Reduced motion suppresses live bursts.');
+    assert.equal(await page.evaluate(() => window.qaSsnnSparkDraws()), 0, 'Reduced motion suppresses live bursts.');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await effects.waitFor();
     assert.equal(await effects.getAttribute('aria-pressed'), 'true');
-    await page.waitForFunction(() => window.qaSsnnBurstDraws() > 0);
+    await page.waitForFunction(() => window.qaSsnnSparkDraws() > 0);
     if (artifacts) await page.screenshot({ path: join(artifacts, 'inspector-running.png') });
     await effects.click();
     assert.equal(await effects.getAttribute('aria-pressed'), 'false');
-    const pausedEffects = await page.evaluate(() => ({ ticks: window.qaSsnnInspectorTicks(), draws: window.qaSsnnBurstDraws() }));
+    const pausedEffects = await page.evaluate(() => ({ ticks: window.qaSsnnInspectorTicks(), draws: window.qaSsnnSparkDraws() }));
     await page.waitForFunction(({ ticks }) => window.qaSsnnInspectorTicks() >= ticks + 20, pausedEffects);
-    assert.equal(await page.evaluate(() => window.qaSsnnBurstDraws()), pausedEffects.draws, 'The effects switch stops only the burst animation.');
-    await dialog.getByRole('button', { name: '3D', exact: true }).click();
-    await canvas.waitFor();
-    assert.equal(await page.evaluate(() => window.qaSsnnSparkDraws()), 0, 'Disabling effects also stops 3D sparks.');
+    assert.equal(await page.evaluate(() => window.qaSsnnSparkDraws()), pausedEffects.draws, 'The effects switch stops only the burst animation.');
     await effects.click();
-    await page.waitForFunction(() => window.qaSsnnSparkDraws() > 0);
+    await page.waitForFunction(draws => window.qaSsnnSparkDraws() > draws, pausedEffects.draws);
     if (artifacts) await page.screenshot({ path: join(artifacts, 'inspector-3d-burst.png') });
     await page.keyboard.press('Escape');
     await stop.click();
@@ -137,8 +127,7 @@ try {
     await page.getByRole('button', { name: 'Expand inspector' }).tap({ timeout: 45_000 });
     const dialog = page.getByRole('dialog', { name: 'Living Neural Network' });
     await dialog.locator('[data-ssnn-inspector-view="2d"] canvas').waitFor({ timeout: 45_000 });
-    assert.equal(await dialog.getByRole('button', { name: '3D', exact: true }).isDisabled(), true);
-    assert.equal(await dialog.getByRole('button', { name: '2D', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await dialog.getByRole('button', { name: /^(2D|3D)$/ }).count(), 0);
     const layer = dialog.getByLabel('Layer', { exact: true });
     await layer.selectOption('31');
     assert.equal(await layer.inputValue(), '31');

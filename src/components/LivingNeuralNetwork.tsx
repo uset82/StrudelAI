@@ -250,7 +250,6 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
     const titleId = useId();
     const layerId = useId();
     const neuronId = useId();
-    const [showScene, setShowScene] = useState(true);
     const [canShowScene, setCanShowScene] = useState(true);
     const [showEffects, setShowEffects] = useState(true);
     const reduceMotion = useSyncExternalStore(subscribeToMotionPreference, getMotionPreference, getServerMotionPreference);
@@ -291,8 +290,6 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
     }, [expanded]);
 
     const fallback = <NetworkPreview telemetry={telemetry} active={active} effects={effects} anchors={anchors} selection={selection} onSelect={setSelection} />;
-    const view3d = showScene && canShowScene;
-
     return (
         <section className={styles.panel} aria-label="Living Neural Network" data-ssnn-inspector="compact">
             <div className={styles.panelHeader}>
@@ -321,17 +318,15 @@ export default function LivingNeuralNetwork({ telemetry, running, visible = true
                         </button>
                     </header>
                     <div className={styles.toolbar} role="group" aria-label="Inspector controls">
-                        <button type="button" className="optical-key optical-key--tab" aria-pressed={!view3d} onClick={() => setShowScene(false)}>2D</button>
-                        <button type="button" className="optical-key optical-key--tab" aria-pressed={view3d} onClick={() => setShowScene(true)} disabled={!canShowScene}>3D</button>
                         {!reduceMotion && <button type="button" className="optical-key optical-key--fit" aria-pressed={effects}
                             onClick={() => setShowEffects(enabled => !enabled)}>
                             <Sparkles size={14} aria-hidden="true" /> Spike effects
                         </button>}
-                        <span>{view3d ? 'Drag to orbit · scroll to zoom' : canShowScene ? 'Select a neuron in the image' : '3D unavailable · 2D inspection active'}</span>
+                        <span>{canShowScene ? 'Drag to orbit · scroll to zoom' : 'Select a neuron in the image'}</span>
                     </div>
                     <div className={styles.sceneGrid}>
-                        <div className={styles.scene} data-ssnn-inspector-view={view3d ? '3d' : '2d'}>
-                            {view3d ? (
+                        <div className={styles.scene} data-ssnn-inspector-view={canShowScene ? '3d' : '2d'}>
+                            {canShowScene ? (
                                 <SceneBoundary fallback={fallback} onFail={handleSceneFailure}>
                                     <Scene telemetry={telemetry} active={active} effects={effects} anchors={anchors} selection={selection} onSelect={setSelection} onUnavailable={handleSceneFailure} />
                                 </SceneBoundary>

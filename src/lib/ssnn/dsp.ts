@@ -1,14 +1,17 @@
 import { SSNNState } from '../../types/ssnn';
 import { SSNN_NEURONS_PER_LAYER, SSNN_LAYERS } from './engine';
 import { createSsnnFallbackSample, decodeSsnnFactorySample, type PitchedSample, type SampleEngine } from './samples';
+import { SSNN_GENE_ROOT_MAX, type SsnnGenePatch } from './genes';
+import { getSsnnGeneVoiceDuration, renderSsnnGene, SSNN_GENE_PREVIEW_VELOCITY } from './geneVoice';
 
 const COLUMN_COUNT = 4;
 const MAX_VOICES_PER_COLUMN = 8;
+const MAX_CACHED_NOTES_PER_PATCH = 16;
 const SCALE_ROOT_HZ = 130.81; // C3
 const DEFAULT_FREE_ROOTS = [220, 330, 440, 550];
 
-function foldIntoRegister(freq: number) {
-    while (freq > 2200) freq *= 0.5;
+function foldIntoRegister(freq: number, ceiling = 2200) {
+    while (freq > ceiling) freq *= 0.5;
     return freq;
 }
 
@@ -85,6 +88,7 @@ export class SSNNSynthManager {
     private readonly columnPeaks = new Float32Array(COLUMN_COUNT);
     private readonly meterSamples = new Float32Array(256);
     private readonly samples: Record<SampleEngine, PitchedSample>;
+    private readonly geneNotes = new WeakMap<SsnnGenePatch, Map<number, AudioBuffer>>();
     private samplesPrepared: Promise<void> | null = null;
 
     private recordBuffer: AudioBuffer | null = null;
@@ -172,7 +176,7 @@ export class SSNNSynthManager {
     private updateColumnGains(immediate = false) {
         this.columnBuses.forEach(({ gain }, index) => {
             const settings = this.state.columns[index];
-            const level = settings && this.state.activeEngines.includes(settings.activeEngine) ? settings.gain : 0;
+            const level = settings && (settings.genePatch || this.state.activeEngines.includes(settings.activeEngine)) ? settings.gain : 0;
             this.setGain(gain.gain, level, immediate);
         });
     }
@@ -292,13 +296,14 @@ export class SSNNSynthManager {
      * @param intensity Firing strength/membrane potential (0.0 to 1.0)
      * @param bpm The current BPM of the session for quantization calculations
      */
-    public triggerSpike(neuronIndex: number, intensity = 1.0, bpm = 128, scheduledTime?: number): boolean {
+    public triggerSpike(neuronIndex: number, intensity = 1.0, bpm = 128, scheduledTime?: number, isNetworkSpike = true): boolean {
         const layer = Math.floor(neuronIndex / SSNN_NEURONS_PER_LAYER);
         const col = neuronIndex % SSNN_NEURONS_PER_LAYER;
         const column = layer % COLUMN_COUNT;
         const colSettings = this.state.columns[column];
         const bus = this.columnBuses[column];
-        if (!colSettings || !this.state.activeEngines.includes(colSettings.activeEngine) || colSettings.gain <= 0.001) return false;
+        if (!colSettings || colSettings.gain <= 0.001
+            || (!colSettings.genePatch && !this.state.activeEngines.includes(colSettings.activeEngine))) return false;
         const engine = colSettings.activeEngine;
         const now = this.ctx.currentTime;
         let triggerTime = Math.max(now, scheduledTime ?? now);
@@ -331,6 +336,15 @@ export class SSNNSynthManager {
         bus.voiceEnds = bus.voiceEnds.filter(end => end > triggerTime);
         if (bus.voiceEnds.length >= MAX_VOICES_PER_COLUMN) return false;
         const destination = bus.gain;
+        if (colSettings.genePatch) {
+            const patch = colSettings.genePatch;
+            const tunedRoot = this.state.tune ? SCALE_ROOT_HZ : root;
+            const ratio = freq / Math.max(20, tunedRoot);
+            const geneFrequency = patch.kind === 'drum' ? patch.rootHz : foldIntoRegister(patch.rootHz * ratio, SSNN_GENE_ROOT_MAX);
+            const duration = this.triggerGeneVoice(patch, geneFrequency, pan, velocity, isNetworkSpike ? strength : 0.5, triggerTime, destination);
+            bus.voiceEnds.push(triggerTime + duration + 0.01);
+            return true;
+        }
         switch (engine) {
             case 'pulse':
                 this.triggerPulseEngine(freq, pan, velocity, triggerTime, destination);
@@ -365,6 +379,50 @@ export class SSNNSynthManager {
                 : Math.max(0.12, this.state.decay * 0.55);
         bus.voiceEnds.push(triggerTime + releaseSeconds + 0.05);
         return true;
+    }
+
+    private triggerGeneVoice(patch: SsnnGenePatch, frequency: number, pan: number, velocity: number, strength: number, time: number, destination: AudioNode) {
+        const pitch = Math.round(frequency * 100);
+        // A small number of strength levels bounds the PCM cache during a burst.
+        const spikeLevel = patch.genes.neural ? Math.round(strength * 4) : 2;
+        const key = pitch * 5 + spikeLevel;
+        let notes = this.geneNotes.get(patch);
+        if (!notes) {
+            notes = new Map();
+            this.geneNotes.set(patch, notes);
+        }
+        let buffer = notes.get(key);
+        if (!buffer) {
+            const { sampleRate } = this.ctx;
+            const samples = renderSsnnGene(patch, {
+                sampleRate,
+                duration: getSsnnGeneVoiceDuration(patch),
+                frequency: pitch / 100,
+                spike: spikeLevel / 4,
+            });
+            buffer = this.ctx.createBuffer(1, samples.length, sampleRate);
+            buffer.getChannelData(0).set(samples);
+            if (notes.size >= MAX_CACHED_NOTES_PER_PATCH) {
+                const oldest = notes.keys().next();
+                if (!oldest.done) notes.delete(oldest.value);
+            }
+            notes.set(key, buffer);
+        }
+
+        const source = this.ctx.createBufferSource();
+        const level = this.ctx.createGain();
+        const panner = this.createPanNode(pan, destination);
+        source.buffer = buffer;
+        level.gain.value = velocity / SSNN_GENE_PREVIEW_VELOCITY;
+        source.connect(level);
+        level.connect(panner ?? destination);
+        source.onended = () => {
+            source.disconnect();
+            level.disconnect();
+            panner?.disconnect();
+        };
+        source.start(time);
+        return buffer.duration;
     }
 
     private arpeggioStepSeconds(bpm: number) {

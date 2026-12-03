@@ -1,0 +1,143 @@
+.dialog {
+    --lab-edge: color-mix(in oklab, var(--g3d-seam) 75%, var(--g3d-brass));
+    position: fixed;
+    inset: 0;
+    width: min(1100px, calc(100% - 32px));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    padding: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--lab-edge);
+    border-radius: var(--g3d-radius-panel);
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    color-scheme: dark;
+    box-shadow: var(--g3d-shadow-panel);
+}
+
+.dialog::backdrop { background: rgb(3 8 5 / 76%); }
+
+.shell { display: grid; gap: 16px; padding: 16px; min-width: 0; }
+.header, .sectionHeader, .footer, .matchList li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.header { border-bottom: 1px solid var(--g3d-seam); padding-bottom: 12px; }
+.header h2, .sectionHeader h3, .branchPanel h4 { margin: 0; }
+.header h2 { font-size: clamp(20px, 3vw, 27px); }
+.header p { margin: 4px 0 0; color: var(--g3d-sage); }
+.sectionHeader { flex-wrap: wrap; }
+.sectionHeader h3 { font-size: 16px; }
+.actions, .kind { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.matchGrid, .editorGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+}
+
+.reference, .results, .branchPanel {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-control);
+    background: linear-gradient(145deg, var(--g3d-moss), var(--g3d-canopy));
+    box-shadow: var(--g3d-shadow-raised);
+}
+
+.empty, .analysis, .status { margin: 0; font-size: 13px; color: var(--g3d-sage); }
+.empty {
+    display: grid;
+    align-items: center;
+    min-height: 84px;
+    padding: 12px;
+    border-radius: 5px;
+    background: var(--g3d-subsoil);
+    gap: 8px;
+    justify-items: start;
+}
+
+.referenceInfo { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.referenceInfo > span, .selectionLength { color: var(--g3d-sage); font: 12px var(--g3d-mono); white-space: nowrap; }
+.filename { overflow-wrap: anywhere; margin: 0; font-weight: 650; }
+.trim {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
+    gap: 8px;
+}
+.timeField { display: grid; gap: 3px; min-width: 0; color: var(--g3d-sage); font-size: 12px; }
+.timeValue { display: flex; align-items: center; gap: 4px; }
+.timeField input { width: 100%; min-width: 0; font-family: var(--g3d-mono); font-variant-numeric: tabular-nums; }
+.selectionLength { align-self: end; padding-block: 0 14px; color: var(--g3d-bone); }
+.selectionLength span { color: var(--g3d-sage); }
+.geneGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.sliderLabel, .geneControl { display: grid; gap: 3px; min-width: 0; }
+.sliderLabel > span, .geneControl > div { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sliderLabel output, .count, .geneControl input[type="number"], .pitch input { font-family: var(--g3d-mono); font-variant-numeric: tabular-nums; }
+.dialog input[type="range"] {
+    width: 100%;
+    margin: 0;
+    min-height: 32px;
+    accent-color: var(--g3d-amber);
+}
+
+.dialog :is(input[type="number"], select) {
+    min-height: 42px;
+    padding: 5px 8px;
+    border: 1px solid var(--g3d-seam);
+    background-color: var(--g3d-subsoil);
+    border-radius: 5px;
+    color: var(--g3d-bone);
+}
+
+.pitch { display: flex; align-items: center; gap: 8px; }
+.pitch input { width: 92px; }
+.dialog progress { display: block; width: 100%; height: 12px; accent-color: var(--g3d-chlorophyll); }
+.count { color: var(--g3d-sage); font-size: 11px; }
+.matchList { display: grid; gap: 4px; margin: 0; padding: 0; }
+.matchList li { list-style: none; padding: 6px 0; border-top: 1px solid var(--g3d-seam); }
+.matchList li > div:first-child { display: grid; gap: 2px; }
+.matchList li span { color: var(--g3d-sage); font-size: 12px; }
+.error { margin: 0; color: var(--g3d-rust); }
+
+.editor { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--g3d-seam); }
+.geneGroups { display: grid; gap: 6px; margin-top: 9px; }
+.geneGroup { background: var(--g3d-canopy); border: 1px solid var(--g3d-seam); border-radius: 5px; }
+.geneGroup summary { cursor: pointer; padding: 9px 12px; min-height: 42px; font-weight: 630; }
+.geneGrid { padding: 0 11px 7px; }
+.geneControl input[type="number"] { width: 65px; min-height: 36px; padding-inline: 4px; }
+.branchPanel h4 { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.branches { display: grid; grid-template-columns: repeat(6, minmax(44px, 1fr)); gap: 7px; }
+.branches button { justify-self: center; }
+
+.footer {
+    position: sticky;
+    inset-block-end: 0;
+    padding: 10px 0 1px;
+    border-top: 1px solid var(--lab-edge);
+    background: var(--g3d-loam);
+}
+.footer label { display: flex; align-items: center; gap: 7px; }
+.dialog :is(summary, button, select, input):focus-visible { outline: 2px solid var(--g3d-amber); outline-offset: 2px; }
+
+@media (max-width: 760px) {
+    .matchGrid, .editorGrid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
+    .shell { padding: 12px; gap: 12px; }
+    .dialog :is(input[type="range"], input[type="number"], select, summary) { min-height: 44px; }
+}
+
+@media (max-width: 375px) {
+    .branches { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+    .geneGrid { grid-template-columns: minmax(0, 1fr); }
+    .selectionLength span { display: block; }
+}

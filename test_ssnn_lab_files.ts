@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createArrangementFromSession, createDefaultArrangement } from './src/lib/arrangement/sessionSync';
 import { GENRE_TEMPLATES } from './src/lib/music/genreTemplates';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
+import { createSsnnGenePatch, plantSsnnGeneBranch } from './src/lib/ssnn/genes';
 import { createDefaultTracks } from './src/lib/studio/defaultTracks';
 import {
     parseSsnnLabPreset, parseSsnnLabSession, writeSsnnLabPreset, writeSsnnLabSession, type SsnnLabSessionSource,
@@ -17,6 +18,7 @@ function sessionFixture(): SsnnLabSessionSource {
     const ssnn = { ...createDefaultSSNNState(), activePreset: 9, presetName: 'Pulse and tape', wetDry: 0.9, decay: 0.25,
         isEnabled: true, specListen: true };
     ssnn.columns[1] = { ...ssnn.columns[1], activeEngine: 'tape', gain: 1.2, pan: 0.5 };
+    ssnn.columns[2] = { ...ssnn.columns[2], genePatch: plantSsnnGeneBranch(createSsnnGenePatch('pitched', 220), 2, 0.6) };
     const arrangement = createDefaultArrangement();
     arrangement.bpm = 145;
     arrangement.currentBar = 9;

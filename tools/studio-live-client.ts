@@ -62,12 +62,12 @@ const gardenVariationTool = {
 };
 const ssnnInspectTool = {
     id: 'ssnn_inspect', title: 'Read the paired SSNN preset settings',
-    description: 'Read only the setting revision, preset name, engines, and bounded synth parameters. No device or runtime state.',
+    description: 'Read the setting revision, editable genes and optional browser-selected match status and candidate metadata. Recordings and device settings stay in Studio.',
     surface: 'ssnn', mutates: false, inputSchema: z.toJSONSchema(emptyInput, { target: 'draft-7' }),
 };
 const ssnnProposeTool = {
     id: 'ssnn_propose_preset', title: 'Propose an SSNN preset for browser review',
-    description: 'Submit a versioned factory preset plan. Cannot load a preset, enable SSNN, or start listening.',
+    description: 'Stage a bounded factory preset, gene edit, or reference match request. The musician confirms it in Studio.',
     surface: 'ssnn', mutates: true, inputSchema: z.toJSONSchema(ssnnProposeInput, { target: 'draft-7' }),
 };
 const voiceInspectTool = {
@@ -143,7 +143,8 @@ export function createStudioLiveClient(
 function createLiveClient({ getCredentials, allowDraft, request = fetch, baseUrl = STUDIO_PAIRING_LOOPBACK }: LiveAccess) {
     const pureToolIds = [
         'code_check', 'test_list', 'test_run', 'mixer_plan_edit', 'dj_list_demo_tracks', 'dj_list_downloads', 'dj_plan_set', 'dj_plan_transition',
-        'arrange_plan_edit', 'garden_plan_patch', 'ssnn_list_presets', 'ssnn_plan_preset', 'voice_list_presets', 'voice_plan_preset',
+        'arrange_plan_edit', 'garden_plan_patch', 'ssnn_list_presets', 'ssnn_plan_preset', 'ssnn_list_genes', 'ssnn_plan_genes',
+        'voice_list_presets', 'voice_plan_preset',
     ];
     const readToolIds = ['studio_status', 'code_read'];
     const ids = [...readToolIds, ...pureToolIds, ...(allowDraft ? ['code_patch'] : [])];
@@ -277,7 +278,7 @@ function createLiveClient({ getCredentials, allowDraft, request = fetch, baseUrl
             }
             if (id === 'ssnn_propose_preset' && allowDraft) {
                 const checked = ssnnProposeInput.safeParse(args);
-                if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a valid versioned SSNN factory preset plan and an optional request ID.' } };
+                if (!checked.success) return { ok: false, error: { code: 'invalid_input', message: 'Supply a versioned SSNN factory preset or gene plan and an optional request ID.' } };
                 return call('ssnn-drafts', { ...checked.data, requestId: checked.data.requestId ?? randomUUID() });
             }
             if (id === 'voice_propose_preset' && allowDraft) {

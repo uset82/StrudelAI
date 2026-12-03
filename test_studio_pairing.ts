@@ -424,6 +424,7 @@ test('SSNN preset proposals acknowledge staging without applying and share reque
     const delivery = sync({ snapshot: otherLanesChanged });
     assert.deepEqual(delivery.pending, { kind: 'ssnn', ...ssnnDraft, expiresAt: accepted.expiresAt });
     assert.ok(delivery.pending && 'kind' in delivery.pending && delivery.pending.kind === 'ssnn');
+    assert.equal(delivery.pending.plan.version, 1);
     delivery.pending.plan.presetId = 3;
     assert.deepEqual(sync({ snapshot: otherLanesChanged }).pending, { kind: 'ssnn', ...ssnnDraft, expiresAt: accepted.expiresAt });
     assert.deepEqual(sync({ snapshot: otherLanesChanged, ack }), { paired: true, pending: null });

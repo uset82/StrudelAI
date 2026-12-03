@@ -1506,7 +1506,7 @@ test('v1.2 multi-track-drafts (A3): validation, single-pending, dedup/conflict a
     });
 });
 
-test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while control mutations at same revision still fail', async () => {
+test('v1.2 mixer and SSNN telemetry updates keep their revisions while control mutations at the same revision still fail', async () => {
     await withEachBackend(async (harness) => {
         let now = 3_000_000;
         const server = makeServer(harness, { now: () => now });
@@ -1517,10 +1517,14 @@ test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while
                 tracks: { bass: { peakDbfs: -19.0, rmsDbfs: -23.0 } },
             },
         };
+        const initialSsnn = {
+            ...ALL_LANE_SNAPSHOTS.ssnn,
+            match: { referenceId: 'opaque-reference', status: 'ready' as const },
+        };
         const { sessionId, ownerHeaders, ideHeaders } = await pairSession(
             server.handler,
             ['read', 'draft'],
-            { ...FULL_V12_SNAPSHOT, mixer: initialMixer },
+            { ...FULL_V12_SNAPSHOT, mixer: initialMixer, ssnn: initialSsnn },
         );
 
         now += 750;
@@ -1531,9 +1535,10 @@ test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while
                 tracks: { bass: { peakDbfs: -10.1, rmsDbfs: -14.2 } },
             },
         };
+        const nextSsnn = { ...initialSsnn, match: { referenceId: 'opaque-reference', status: 'running', evaluated: 24 } };
         const telemetrySync = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
             headers: ownerHeaders,
-            body: { snapshot: { ...FULL_V12_SNAPSHOT, mixer: nextLevelsMixer } },
+            body: { snapshot: { ...FULL_V12_SNAPSHOT, mixer: nextLevelsMixer, ssnn: nextSsnn } },
         });
         assert.equal(telemetrySync.status, 200);
         assert.ok(telemetrySync.payload.ok);
@@ -1546,6 +1551,7 @@ test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while
         assert.equal(readLatest.status, 200);
         assert.ok(readLatest.payload.ok);
         assert.deepEqual(readLatest.payload.result.mixer?.levels, nextLevelsMixer.levels);
+        assert.deepEqual(readLatest.payload.result.ssnn?.match, nextSsnn.match);
 
         // Omitting levels on a subsequent sync at the same revision is also accepted.
         now += 750;
@@ -1570,6 +1576,17 @@ test('v1.2 mixer.levels telemetry updates do not trigger revision_conflict while
         assert.equal(mutatedControlSync.payload.ok, false);
         if (!mutatedControlSync.payload.ok) {
             assert.equal(mutatedControlSync.payload.error.code, 'revision_conflict');
+        }
+
+        now += 750;
+        const mutatedSsnn = await callJson<HostedSyncResult>(server.handler, `/owner/${sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: { ...FULL_V12_SNAPSHOT, ssnn: { ...ALL_LANE_SNAPSHOTS.ssnn, morph: 0.99 } } },
+        });
+        assert.equal(mutatedSsnn.status, 409);
+        assert.equal(mutatedSsnn.payload.ok, false);
+        if (!mutatedSsnn.payload.ok) {
+            assert.equal(mutatedSsnn.payload.error.code, 'revision_conflict');
         }
     });
 });

@@ -37,7 +37,7 @@ try {
     });
     await page.goto('https://ssnn-test.local/');
 
-    const modules = Object.fromEntries(await Promise.all(['engine', 'dsp', 'samples'].map(async name => {
+    const modules = Object.fromEntries(await Promise.all(['engine', 'dsp', 'samples', 'genes', 'geneVoice'].map(async name => {
         const source = await readFile(resolve('src/lib/ssnn', name + '.ts'), 'utf8');
         const code = ts.transpileModule(source, {
             compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -147,6 +147,47 @@ try {
         console.log(engine + ' recording plays at ' + fundamental.toFixed(1) + ' Hz on the 220 Hz note.');
     }
     assert.equal(servedRecordings.size, 2, 'The fixture must fetch both bundled instrument recordings.');
+
+    const geneParity = await page.evaluate(async () => {
+        const { createDefaultSSNNState } = window.loadSsnnFixtureModule('./engine');
+        const { createSsnnGenePatch } = window.loadSsnnFixtureModule('./genes');
+        const { renderSsnnGene, getSsnnGeneVoiceDuration } = window.loadSsnnFixtureModule('./geneVoice');
+        const { SSNNSynthManager } = window.loadSsnnFixtureModule('./dsp');
+        return Promise.all([44100, 48000].map(async sampleRate => {
+            const ctx = new OfflineAudioContext(2, sampleRate * 2, sampleRate);
+            const root = ctx.createGain();
+            root.connect(ctx.destination);
+            const state = createDefaultSSNNState();
+            const patch = createSsnnGenePatch('pitched', 220);
+            patch.genes.neural = 0.8;
+            state.activeEngines = [];
+            state.columns[0] = { ...state.columns[0], genePatch: patch };
+            const trigger = ctx.createBufferSource.bind(ctx);
+            const buffers = [];
+            ctx.createBufferSource = () => {
+                const source = trigger();
+                const start = source.start.bind(source);
+                source.start = (...args) => {
+                    buffers.push(source.buffer.getChannelData(0));
+                    return start(...args);
+                };
+                return source;
+            };
+            const synth = new SSNNSynthManager(ctx, root, state);
+            const accepted = synth.triggerSpike(0, 0.8, 120, 0.15, false) && synth.triggerSpike(0, 0.8, 120, 0.8);
+            const options = { sampleRate, duration: getSsnnGeneVoiceDuration(patch), frequency: 220 };
+            const neutral = renderSsnnGene(patch, options);
+            const fired = renderSsnnGene(patch, { ...options, spike: 0.75 });
+            const matches = (expected, actual) => actual?.length === expected.length && expected.every((value, index) => value === actual[index]);
+            const sharesSource = matches(neutral, buffers[0]) && matches(fired, buffers[1]);
+            const realSpikeChangesTone = !matches(neutral, buffers[1]);
+            const output = await ctx.startRendering();
+            const audible = output.getChannelData(0).some(value => Math.abs(value) > 0.001);
+            return { sampleRate, accepted, sharesSource, realSpikeChangesTone, audible };
+        }));
+    });
+    assert.deepEqual(geneParity, [44100, 48000].map(sampleRate => ({ sampleRate, accepted: true, sharesSource: true, realSpikeChangesTone: true, audible: true })));
+    console.log('The matched column shares audition PCM at 44.1 and 48 kHz. Only real spikes modulate the patch.');
 
     const outDir = resolve(process.argv[2] ?? 'scratch/ssnn-dsp');
     await mkdir(outDir, { recursive: true });

@@ -5,7 +5,8 @@ import { validateStrudelDraft } from './strudelDraft';
 import { planStudioDjTransition } from './transitionPlan';
 import { arrangementPlanInputSchema, type StudioArrangementPlan } from './arrangementPlan';
 import { buildStudioGardenPatch, gardenPatchInputSchema } from './gardenPlan';
-import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnPresetInputSchema } from './ssnnPlan';
+import { buildStudioSsnnPreset, listStudioSsnnPresets, ssnnGeneInputSchema, ssnnPresetInputSchema } from './ssnnPlan';
+import { SSNN_GENE_CONTROLS, SSNN_GENE_ROOT_MAX, SSNN_GENE_ROOT_MIN } from '../ssnn/genes';
 import { buildStudioVoicePreset, listStudioVoicePresets, voicePresetInputSchema } from './voicePlan';
 import { buildStudioDjSetPlan, djSetInputSchema, listStudioDjTracks } from './djSetPlan';
 import { buildDjDeckEditPlan, djDeckEditInputSchema } from './djDeckEditPlan';
@@ -104,6 +105,8 @@ const definitions = [
     ['garden_plan_patch', 'Generate a repeatable Garden track patch from settings or a saved v1 recipe without changing the project', 'garden', false, gardenPatchInputSchema.extend({ version: z.literal(1).optional() })],
     ['ssnn_list_presets', 'List SSNN factory presets without reading saved local presets or audio state', 'ssnn', false, z.strictObject({})],
     ['ssnn_plan_preset', 'Plan a bounded SSNN factory preset edit against its own revision; cannot enable the synth or listener', 'ssnn', false, ssnnPresetInputSchema],
+    ['ssnn_list_genes', 'List supported SSNN sound genes and their normalized range', 'ssnn', false, z.strictObject({})],
+    ['ssnn_plan_genes', 'Prepare a version 2 SSNN gene edit, candidate or match request for browser review', 'ssnn', false, ssnnGeneInputSchema],
     ['voice_list_presets', 'List Voice Lab effects presets without reading user clips or text', 'voice', false, z.strictObject({})],
     ['voice_plan_preset', 'Plan a bounded Voice Lab effects preset; cannot access devices, text, recordings, or playback', 'voice', false, voicePresetInputSchema],
     ['dj_list_demo_tracks', 'List curated bundled DJ recordings and their license metadata', 'dj', false, z.strictObject({})],
@@ -170,6 +173,13 @@ export function dispatchStudioCommand(project: StudioProject, toolId: string, ra
         return { project, ok: true, result: { plan: built.plan, label: built.preset.label, browserApprovalRequired: true } };
     }
     if (toolId === 'ssnn_list_presets') return { project, ok: true, result: { presets: listStudioSsnnPresets() } };
+    if (toolId === 'ssnn_list_genes') return { project, ok: true, result: {
+        genes: SSNN_GENE_CONTROLS.map(control => ({ ...control })), range: [0, 1],
+        rootHz: [SSNN_GENE_ROOT_MIN, SSNN_GENE_ROOT_MAX],
+    } };
+    if (toolId === 'ssnn_plan_genes') return { project, ok: true, result: {
+        plan: { ...input, version: 2 }, browserApprovalRequired: true,
+    } };
     if (toolId === 'ssnn_plan_preset') {
         // SSNN settings have their own revision. The browser checks it at review/apply.
         const built = buildStudioSsnnPreset({ ...input, version: 1 });

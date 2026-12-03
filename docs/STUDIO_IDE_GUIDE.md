@@ -256,6 +256,26 @@ Use `/ssnn list` in chat to list the factory presets, or `/ssnn {"presetId":2}` 
 
 The CLI and MCP offer `ssnn_list_presets` and `ssnn_plan_preset`. To build a portable plan, pass `{ "presetId": 2, "baseRevision": 0 }` (use the current SSNN revision shown in the panel) and paste the returned `plan` into **Import an IDE SSNN plan**. Optionally include a bounded `overrides` object for morph, randomness, decay, wet/dry, master gain, or four column settings. To use `ssnn_inspect` and `ssnn_propose_preset` in a local live session, enable **Share SSNN preset settings (no run or listening status)** before pairing. For proposal access also grant drafts and pass `--write`; submit `{plan, requestId?}`. `paired_draft_status` reports staging, never application. No tool exposes the mic, listening, transport, local preset files, or external routing.
 
+To match an isolated synth note or drum hit on the website, open **SSNN → Match sound** and drop an audio file or choose **Open audio**. SSNN selects an audible excerpt on import. Drag its edges or enter exact **Start** and **End** times to refine it. Click the overview to move to another part of a long recording. **Auto trim** finds an excerpt near the current selection, and **Play selection** auditions up to two seconds before **Find matches**. The browser reads uncompressed WAV references in chunks, including files larger than 32 MB. Other audio formats use the browser decoder.
+
+Compare the original and candidates, edit a patch, or grow one of its branches. **Apply patch** loads the editable sound onto a mixer column. The **File** menu saves a portable SSNN preset with the genes included. The browser processes the reference locally and the saved preset contains synthesis settings.
+
+For optional IDE control, `ssnn_list_genes` returns the supported gene names and `ssnn_plan_genes` returns a version 2 plan. In a paired browser, `ssnn_inspect` returns the current revision and the selected reference's opaque ID, match status, and candidate metadata. Send the plan through `ssnn_propose_preset` for musician review. Select **Start proposed match** or **Apply SSNN preset** in the browser. A `match-cancel` operation can stop a search after the musician reviews it. When issuing a new request, use the current revision and reference ID from `ssnn_inspect`.
+
+```json
+{
+  "version": 2,
+  "baseRevision": 7,
+  "operation": {
+    "kind": "edit-genes",
+    "column": 2,
+    "changes": { "cutoff": 0.64, "fm": 0.18 }
+  }
+}
+```
+
+To use a match candidate, change the operation to `use-candidate` and supply `column`, `referenceId`, and `candidateId`. To request matching, use `match-start` with that `referenceId`. The optional `options.mode` accepts `pitched`, `drum`, or `auto` to use the browser's current selection. In pitched mode, omit `rootHz` to detect the pitch from the reference. To cancel, use `match-cancel` with the same reference ID. The CLI and MCP use the same proposal schema. Filenames, PCM, and local file paths stay in the browser.
+
 With the local app running, `node tools/test-studio-ssnn-browser.mjs http://localhost:3000` exercises the actual worker and audio context. Set `AETHER_QA_SSNN_DENIED_MIC=1` to include a denied-microphone check, or `AETHER_QA_PAIRING=1` with the loopback bridge running for that exact origin to include IDE approval checks.
 
 ## Prepare Voice Lab effects without accessing audio

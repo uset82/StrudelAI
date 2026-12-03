@@ -1,3 +1,5 @@
+import type { SsnnGenePatch } from '../lib/ssnn/genes';
+
 export type SSNNEngineType = 'pulse' | 'modal' | 'synaptic' | 'granular' | 'fm' | 'comb' | 'tape' | 'arpeg';
 
 export interface SSNNColumnSettings {
@@ -6,6 +8,7 @@ export interface SSNNColumnSettings {
     pan: number;
     gainMod: boolean;
     pitchMod: boolean;
+    genePatch?: SsnnGenePatch;
 }
 
 export interface SSNNState {

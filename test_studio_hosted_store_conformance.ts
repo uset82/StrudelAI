@@ -39,7 +39,9 @@ function createFileStoreConformanceHarness(workerScriptPath: string): () => Prom
                             CONFORMANCE_START_AT_MS: String(startAtMs),
                         },
                     });
-                    return JSON.parse(stdout.trim()) as TwoProcessRedeemOutcome;
+                    // The worker's final line is its response. Strudel may log during module initialization.
+                    const response = stdout.trim().split(/\r?\n/).at(-1) ?? '';
+                    return JSON.parse(response) as TwoProcessRedeemOutcome;
                 };
 
                 const [outcomeA, outcomeB] = await Promise.all([runWorker(), runWorker()]);

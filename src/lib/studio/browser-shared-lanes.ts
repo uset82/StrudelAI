@@ -6,6 +6,7 @@ import type { StudioMixerSnapshot } from './mixerPlan';
 import { toHostedDiagnostics } from './hostedLanes';
 import type { StudioPairingAck } from './browser-pairing-types';
 import type { EditorSnapshot } from './editorBridge';
+import { readSsnnMatchBrowserSnapshot } from './ssnnMatchBridge';
 
 export type LaneSnapshots = {
     arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot;
@@ -17,10 +18,11 @@ export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; share
 // Project a fresh allowlist on every start/sync. Never spread the whole project or hook props.
 export function browserSharedSnapshot({ tracks, revision }: Pick<StudioProject, 'tracks' | 'revision'>, consent: LaneConsent, lanes: LaneSnapshots, meter?: () => StudioMixerSnapshot['levels']) {
     const levels = consent.shareMixer && lanes.mixer ? meter?.() : undefined;
+    const match = consent.shareSsnn && lanes.ssnn ? readSsnnMatchBrowserSnapshot() : undefined;
     return {
         tracks, revision,
         ...(consent.shareArrangement && lanes.arrangement ? { arrangement: lanes.arrangement } : {}),
-        ...(consent.shareSsnn && lanes.ssnn ? { ssnn: lanes.ssnn } : {}),
+        ...(consent.shareSsnn && lanes.ssnn ? { ssnn: match ? { ...lanes.ssnn, match } : lanes.ssnn } : {}),
         ...(consent.shareVoice && lanes.voice ? { voice: lanes.voice } : {}),
         ...(consent.shareMixer && lanes.mixer ? { mixer: levels ? { ...lanes.mixer, levels } : lanes.mixer } : {}),
         ...(consent.shareEditor && lanes.editor ? { editor: lanes.editor } : {}),

@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { createDefaultSSNNState } from '@/lib/ssnn/engine';
 import { sanitizeIncomingSsnnConfig } from '@/lib/ssnn/safeConfig';
-import { buildStudioSsnnPreset, getSsnnSnapshot } from '@/lib/studio/ssnnPlan';
+import { buildStudioSsnnReview, getSsnnSnapshot } from '@/lib/studio/ssnnPlan';
+import { readSsnnMatchBrowserSnapshot, runReviewedSsnnMatch } from '@/lib/studio/ssnnMatchBridge';
 import type { StudioPairedSsnnPreset, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
 import type { SSNNState } from '@/types/ssnn';
 
-type ReadyDraft = Extract<ReturnType<typeof buildStudioSsnnPreset>, { ok: true }>;
+type ReadyDraft = Extract<ReturnType<typeof buildStudioSsnnReview>, { ok: true }> & { expiresAt?: number };
 type Document = { state: SSNNState; revision: number; soundKey: string };
 const soundKey = (state: SSNNState) => JSON.stringify({ ...state, isEnabled: false, specListen: false });
 
@@ -47,15 +48,17 @@ export function useSsnnPresetDraft() {
         setDraft(value);
     }, []);
 
-    const stage = useCallback((raw: unknown) => {
-        const candidate = buildStudioSsnnPreset(raw);
+    const stage = useCallback((raw: unknown, expiresAt?: number) => {
+        const candidate = buildStudioSsnnReview(raw, latest.current.state, readSsnnMatchBrowserSnapshot());
         if (!candidate.ok) return candidate;
         if (candidate.plan.baseRevision !== latest.current.revision) return { ok: false as const, message: 'The SSNN settings changed. Read the new revision and prepare the preset again.' };
         if (pending.current?.plan.baseRevision === candidate.plan.baseRevision && JSON.stringify(pending.current.plan) !== JSON.stringify(candidate.plan)) {
             return { ok: false as const, message: 'Apply or discard the current SSNN draft first.' };
         }
-        replaceDraft(candidate);
-        setNotice('Preset ready for review. SSNN settings, playback and listening are unchanged.');
+        replaceDraft({ ...candidate, expiresAt });
+        setNotice(candidate.kind === 'match'
+            ? 'Match request ready for review. Confirm it in SSNN.'
+            : 'Preset ready for review. Apply to change the SSNN settings.');
         return candidate;
     }, [replaceDraft]);
 
@@ -69,7 +72,7 @@ export function useSsnnPresetDraft() {
 
     const stagePaired = useCallback(({ requestId, plan, expiresAt }: StudioPairedSsnnPreset): StudioPairingAck => {
         if (expiresAt <= Date.now()) return { requestId, status: 'rejected', reason: 'The SSNN proposal expired.' };
-        const result = stage(plan);
+        const result = stage(plan, expiresAt);
         return result.ok ? { requestId, status: 'staged' } : { requestId, status: 'rejected', reason: result.message.slice(0, 120) };
     }, [stage]);
 
@@ -77,9 +80,26 @@ export function useSsnnPresetDraft() {
         const review = pending.current;
         const current = latest.current;
         if (!review) return;
-        if (current.state.isEnabled) { setNotice('Stop SSNN before applying a preset.'); return; }
         if (review.plan.baseRevision !== current.revision) { setNotice('The SSNN settings changed. Prepare the preset again.'); return; }
-        const { preset } = review;
+        if (review.kind === 'match') {
+            if (review.expiresAt !== undefined && review.expiresAt <= Date.now()) {
+                replaceDraft(null);
+                setNotice('The match request expired. Prepare another request.');
+                return;
+            }
+            const operation = review.plan.operation;
+            const start = operation.kind === 'match-start';
+            const accepted = runReviewedSsnnMatch(operation.referenceId, start ? operation.options ?? {} : null);
+            if (!accepted) { setNotice('The reference or match status changed. Read the current state and try again.'); return; }
+            replaceDraft(null);
+            setNotice(start ? 'Matching the selected reference.' : 'Match cancelled.');
+            return;
+        }
+        if (current.state.isEnabled) { setNotice('Stop SSNN before applying a preset.'); return; }
+        const resolved = buildStudioSsnnReview(review.plan, current.state, readSsnnMatchBrowserSnapshot());
+        if (!resolved.ok) { setNotice(resolved.message); return; }
+        if (resolved.kind !== 'preset') return;
+        const { preset } = resolved;
         const { revision } = updateLocal({ ...preset.state, activePreset: preset.id, presetName: preset.name, isEnabled: false, specListen: false });
         if (revision !== current.revision) { lastApplied.current = current.state; setUndo(current.state); }
         replaceDraft(null);

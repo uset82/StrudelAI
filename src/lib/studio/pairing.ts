@@ -184,8 +184,9 @@ function snapshotFingerprints(snapshot: PairingSnapshot) {
         if (lane === 'garden') continue;
         const value = snapshot[lane];
         if (value) {
-            // PCM moves while controls are unchanged; only control state is revisioned.
-            const controls = lane === 'mixer' ? { ...value, levels: undefined } : value;
+            // Meter readings and match progress move independently of control revisions.
+            const controls = lane === 'mixer' ? { ...value, levels: undefined }
+                : lane === 'ssnn' ? { ...value, match: undefined } : value;
             result[lane] = { revision: (value as { revision: number }).revision, digest: hash(JSON.stringify(controls)).toString('hex') };
         }
     }

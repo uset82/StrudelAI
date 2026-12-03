@@ -8,6 +8,8 @@ import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useStat
 import type { SSNNColumnSettings, SSNNEngineType, SSNNPreset, SSNNState } from '../types/ssnn';
 import { SSNNEngine, SSNN_LAYERS, SSNN_NEURONS_PER_LAYER, createDefaultSSNNState } from '../lib/ssnn/engine';
 import { SSNNSynthManager } from '../lib/ssnn/dsp';
+import { sanitizeSsnnGenePatch, type SsnnGenePatch } from '../lib/ssnn/genes';
+import SsnnSoundLab from './SsnnSoundLab';
 import { SSNNAudioAnalyser } from '../lib/ssnn/fft';
 import { loadAllPresets, savePreset } from '../lib/ssnn/presets';
 import { sanitizeIncomingSsnnConfig } from '../lib/ssnn/safeConfig';
@@ -378,7 +380,7 @@ export function SSNNSynthesizer({
                 const layer = Math.floor(idx / SSNN_NEURONS_PER_LAYER);
                 const column = layer % columnCount;
                 const route = liveState.columns[column];
-                if (route && route.gain > 0.001 && liveState.activeEngines.includes(route.activeEngine)) {
+                if (route && route.gain > 0.001 && (route.genePatch || liveState.activeEngines.includes(route.activeEngine))) {
                     spikesByColumn[column].push(idx);
                 }
             }
@@ -399,16 +401,17 @@ export function SSNNSynthesizer({
             }
 
             const audioNow = audioContextRef.current?.currentTime ?? 0;
+            let fallbackNeuron: number | undefined;
             if (selectedSpikes.length === 0 && audioNow - lastAudioTriggerRef.current >= 0.12) {
                 const activeColumnIndexes = liveState.columns
                     .map((column, index) => ({ column, index }))
-                    .filter(({ column }) => column.gain > 0.001 && liveState.activeEngines.includes(column.activeEngine))
+                    .filter(({ column }) => column.gain > 0.001 && (column.genePatch || liveState.activeEngines.includes(column.activeEngine)))
                     .map(({ index }) => index);
                 if (activeColumnIndexes.length > 0) {
                     const cursor = fallbackNeuronCursorRef.current++;
                     const layerModulo = activeColumnIndexes[cursor % activeColumnIndexes.length];
                     const layer = layerModulo + 4 * (Math.floor(cursor / activeColumnIndexes.length) % 8);
-                    selectedSpikes.push(layer * SSNN_NEURONS_PER_LAYER + (cursor % SSNN_NEURONS_PER_LAYER));
+                    fallbackNeuron = layer * SSNN_NEURONS_PER_LAYER + (cursor % SSNN_NEURONS_PER_LAYER);
                 }
             }
 
@@ -420,6 +423,9 @@ export function SSNNSynthesizer({
                 }
                 return false;
             });
+            if (fallbackNeuron !== undefined && synth.triggerSpike(fallbackNeuron, 0.72, sessionBpm, audioNow + 0.035, false)) {
+                lastAudioTriggerRef.current = audioNow + 0.035;
+            }
             lastRoutedSpikes.current = routed;
 
             if (spikeCountRef.current) {
@@ -708,10 +714,23 @@ export function SSNNSynthesizer({
             ? current.activeEngines
             : [...current.activeEngines, engine];
         const columns = current.columns.map((column, index) =>
-            index === columnIndex ? { ...column, activeEngine: engine } : column);
+            index === columnIndex ? { ...column, activeEngine: engine, genePatch: undefined } : column);
         commitState({ ...current, activeEngines, columns });
         setSelectedColumn(columnIndex);
         setInfoText(`Column ${columnIndex + 1} · ${SSNN_ENGINE_LABELS[engine]}`);
+    };
+
+    const applyGenePatch = (columnIndex: number, patch: SsnnGenePatch) => {
+        const genePatch = sanitizeSsnnGenePatch(patch);
+        const current = stateRef.current;
+        const column = current.columns[columnIndex];
+        if (!genePatch || !column) return false;
+        const columns = current.columns.map((settings, index) =>
+            index === columnIndex ? { ...settings, genePatch } : settings);
+        commitState({ ...current, columns });
+        setSelectedColumn(columnIndex);
+        setInfoText(`Column ${columnIndex + 1} · Sound genes applied${column.gain === 0 ? ' · Fader at zero' : ''}`);
+        return true;
     };
 
     return (
@@ -725,6 +744,8 @@ export function SSNNSynthesizer({
                     </div>
                 </div>
                 <div className="ssnn-run-controls">
+                    <SsnnSoundLab column={selectedColumn} columnCount={state.columns.length}
+                        savedPatch={state.columns[selectedColumn]?.genePatch} onColumnChange={setSelectedColumn} onApply={applyGenePatch} />
                     <button
                         type="button"
                         aria-label={state.isEnabled ? 'Stop SSNN' : 'Run SSNN'}
@@ -921,7 +942,7 @@ export function SSNNSynthesizer({
                         <div className="ssnn-engine-grid">
                             {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
                                 <button key={id} type="button" className="ssnn-lab-key ssnn-engine-route"
-                                    aria-pressed={activeEngineConfig === id && state.activeEngines.includes(id)}
+                                    aria-pressed={!state.columns[selectedColumn].genePatch && activeEngineConfig === id && state.activeEngines.includes(id)}
                                     title={`Use ${label} on column ${selectedColumn + 1}`}
                                     onClick={() => assignEngine(selectedColumn, id)}>
                                     {label}
@@ -931,7 +952,11 @@ export function SSNNSynthesizer({
                         </div>
                     </section>
 
-                    <div className="ssnn-engine-module ssnn-engine-parameters">
+                    {state.columns[selectedColumn].genePatch && <div className="ssnn-engine-module">
+                        <h3>Sound genes active</h3>
+                        <p className="ssnn-gene-route-note">Open Match sound to edit or audition this patch.</p>
+                    </div>}
+                    {!state.columns[selectedColumn].genePatch && <div className="ssnn-engine-module ssnn-engine-parameters">
                         <h3>{SSNN_ENGINE_LABELS[activeEngineConfig]} parameters</h3>
                         <div className="flex flex-col gap-2.5 flex-1 justify-start">
                             {/* Render different parameter sliders depending on selected config */}
@@ -1027,7 +1052,7 @@ export function SSNNSynthesizer({
                                 </>
                             )}
                         </div>
-                    </div>
+                    </div>}
                 </section>
             </main>
 
@@ -1055,8 +1080,9 @@ export function SSNNSynthesizer({
                                         </div>
                                     </div>
                                     <div className="ssnn-strip-routing">
-                                        <select value={column.activeEngine} aria-label={'Column ' + (index + 1) + ' engine'}
+                                        <select value={column.genePatch ? 'gene' : column.activeEngine} aria-label={'Column ' + (index + 1) + ' engine'}
                                             onChange={event => assignEngine(index, event.currentTarget.value as SSNNEngineType)}>
+                                            {column.genePatch && <option value="gene">Sound genes</option>}
                                             {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
                                                 <option key={id} value={id}>{label}</option>
                                             ))}

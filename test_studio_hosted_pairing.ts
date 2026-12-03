@@ -1523,9 +1523,8 @@ interface SpawnedCliServer {
 }
 
 async function spawnHostedCliServer(extraArgs: string[] = []): Promise<SpawnedCliServer> {
-    const tsxCliPath = join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
     const serverEntry = join(process.cwd(), 'src', 'lib', 'studio', 'hosted', 'server.ts');
-    const child = spawn(process.execPath, [tsxCliPath, serverEntry, '--port', '0', '--json', ...extraArgs], {
+    const child = spawn(process.execPath, ['--import', 'tsx', serverEntry, '--port', '0', '--json', ...extraArgs], {
         cwd: process.cwd(),
         stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -1552,14 +1551,16 @@ async function spawnHostedCliServer(extraArgs: string[] = []): Promise<SpawnedCl
         });
         child.stdout.on('data', (chunk: Buffer) => {
             stdoutBuf += chunk.toString('utf8');
-            const newlineIdx = stdoutBuf.indexOf('\n');
-            if (newlineIdx === -1) return;
-            const firstLine = stdoutBuf.slice(0, newlineIdx).trim();
-            clearTimeout(timer);
-            try {
-                resolveReady(JSON.parse(firstLine) as SpawnedCliServer['ready']);
-            } catch (err) {
-                rejectReady(err);
+            let newline = stdoutBuf.indexOf('\n');
+            while (newline !== -1) {
+                const line = stdoutBuf.slice(0, newline).trim();
+                stdoutBuf = stdoutBuf.slice(newline + 1);
+                if (line.startsWith('{"ready":true,')) {
+                    clearTimeout(timer);
+                    resolveReady(JSON.parse(line) as SpawnedCliServer['ready']);
+                    return;
+                }
+                newline = stdoutBuf.indexOf('\n');
             }
         });
     });

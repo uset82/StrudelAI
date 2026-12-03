@@ -1,7 +1,10 @@
 // Run against a fresh local Studio: node tools/test-studio-ssnn-browser.mjs http://127.0.0.1:3000
 // Requires Node 22+ and Chromium/Edge; set AETHER_QA_BROWSER to override the browser executable.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -166,6 +169,7 @@ try {
                 calls.workers.push(entry);
                 worker.addEventListener('message', ({ data }) => { if (data?.type === 'TICK') entry.ticks++; });
                 worker.postMessage = function(message, ...rest) {
+                    if (window.qaHoldGeneMatch && message?.samples instanceof Float32Array) return;
                     if (message?.type === 'INIT' && typeof message.data?.state?.isEnabled === 'boolean') {
                         entry.neural = true;
                         entry.presetName = message.data.state.presetName;
@@ -297,6 +301,8 @@ try {
 
     if (testPairing) {
         await openWorkspaceFromSsnn('Code', 'open Code for local pairing');
+        const pairingMenu = aria('Studio IDE pairing and mixer drafts', 'summary');
+        if (await actionVisible(pairingMenu)) await click(pairingMenu, 'open IDE tools');
         await click(visible('summary', 'el.textContent.trim() === "Connect an IDE locally"'), 'open pairing consent');
         const checkbox = (label) => visible('input[type="checkbox"]', `el.labels?.[0]?.textContent.includes(${JSON.stringify(label)})`);
         await click(checkbox('Share SSNN preset settings'), 'opt in to sharing SSNN settings');
@@ -329,7 +335,79 @@ try {
         await idle('paired preset after local application');
         await click(undo, 'restore PulsesNPercs for audio tests');
         await waitFor('restored PulsesNPercs', async () => await activePreset() === 'PulsesNPercs');
+        await click(textButton('Match sound'), 'open the browser-owned reference picker');
+        await send('DOM.enable');
+        const { root } = await send('DOM.getDocument');
+        const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '[aria-label="Reference audio file"]' });
+        assert.ok(nodeId, 'The browser owns the reference picker.');
+        await send('DOM.setFileInputFiles', { nodeId, files: [resolve('public/audio/ssnn/kalimba-a4.wav')] });
+        await waitFor('reference decoded locally', () => actionVisible(textButton('Replace audio')));
+        await click(aria('Close sound match'), 'return to the review panel');
+        const mcp = new Client({ name: 'ssnn-gene-browser-qa', version: '1' });
+        await mcp.connect(new StdioClientTransport({
+            command: process.execPath, args: ['--import', 'tsx', 'tools/studio-mcp.ts', '--live-session', sessionId, '--write'],
+            env: { ...Object.fromEntries(Object.entries(process.env).filter(([, value]) => typeof value === 'string')), STUDIO_PAIRING_TOKEN: token },
+        }));
+        try {
+            const inspect = async () => (await mcp.callTool({ name: 'ssnn_inspect', arguments: {} })).structuredContent?.result?.ssnn;
+            assert.ok((await mcp.listTools()).tools.some(tool => tool.name === 'ssnn_list_genes'));
+            const ready = await waitFor('browser published an opaque reference ID', async () => {
+                const settings = await inspect();
+                return settings?.match?.status === 'ready' && settings;
+            });
+            const propose = async (id, operation, revision = ready.revision) =>
+                (await mcp.callTool({ name: 'ssnn_propose_preset', arguments: {
+                    requestId: id, plan: { version: 2, baseRevision: revision, operation },
+                } })).structuredContent;
+            const referenceId = ready.match.referenceId;
+            assert.ok(referenceId && !JSON.stringify(ready.match).includes('kalimba'));
+            const cli = await promisify(execFile)(process.execPath, [
+                '--import', 'tsx', 'tools/studio-cli.ts', 'call', 'ssnn_inspect', '--live-session', sessionId,
+            ], { env: { ...process.env, STUDIO_PAIRING_TOKEN: token }, windowsHide: true });
+            assert.equal(JSON.parse(cli.stdout).result.ssnn.match.referenceId, referenceId);
+            await read('window.qaHoldGeneMatch = true');
+            assert.equal((await propose('gene-match-hold-qa', { kind: 'match-start', referenceId })).ok, true);
+            await click(textButton('Start proposed match'), 'start a held search to verify IDE cancellation');
+            await waitFor('IDE sees browser search running', async () => (await inspect())?.match.status === 'running');
+            assert.equal((await propose('gene-match-cancel-qa', { kind: 'match-cancel', referenceId })).ok, true);
+            await click(aria('Close sound match'), 'return to the draft review without interrupting the running search');
+            await click(textButton('Cancel current match'), 'confirm the IDE cancellation proposal locally');
+            await waitFor('IDE sees the cancelled search', async () => (await inspect())?.match.status === 'cancelled');
+            await read('window.qaHoldGeneMatch = false');
+            assert.equal((await propose('gene-match-start-qa', { kind: 'match-start', referenceId })).ok, true);
+            await waitFor('IDE match awaits browser review', () => actionVisible(textButton('Start proposed match')));
+            assert.equal((await inspect()).match.status, 'cancelled');
+            await click(textButton('Start proposed match'), 'start the match from explicit browser review');
+            const fitted = await waitFor('IDE reads browser match candidates', async () => {
+                const settings = await inspect();
+                return settings?.match?.status === 'complete' && settings;
+            }, 30000);
+            assert.ok(fitted.match.candidates.length > 0);
+            await click(aria('Close sound match'), 'close the matcher to review an IDE patch');
+            const operation = { kind: 'use-candidate', referenceId, column: 2, candidateId: fitted.match.candidates[0].id };
+            assert.equal((await propose('gene-match-use-qa', operation, fitted.revision)).ok, true);
+            await click(textButton('Listen to gene patch'), 'explicitly audition the IDE patch');
+            await click(apply, 'apply the matched sound into column two');
+            const edited = await waitFor('column has the applied candidate', async () => {
+                const settings = await inspect();
+                return settings?.columns[1].genePatch?.version === 1 && settings;
+            });
+            assert.equal((await propose('gene-match-stale-qa', { kind: 'edit-genes', column: 2, changes: { fm: 0.3 } }, fitted.revision)).ok, false);
+            assert.equal((await propose('gene-edit-qa', { kind: 'edit-genes', column: 2, changes: { fm: 0.37 } }, edited.revision)).ok, true);
+            await click(apply, 'apply the named gene change');
+            await waitFor('named gene edit was applied', async () => (await inspect())?.columns[1].genePatch?.genes.fm === 0.37);
+            await click(undo, 'restore the preset after the matched patch');
+            await waitFor('gene edit undo sync', async () => (await inspect())?.columns[1].genePatch?.genes.fm === edited.columns[1].genePatch.genes.fm);
+            await choosePreset(2);
+            await click(textButton('Preview SSNN preset'), 'prepare the original factory settings again');
+            await click(apply, 'restore the factory settings for the audio tests');
+        } finally {
+            await mcp.close();
+        }
         await openWorkspaceFromSsnn('Code', 'return to pairing controls');
+        if (!await actionVisible(textButton('Disconnect IDE')) && await actionVisible(pairingMenu)) {
+            await click(pairingMenu, 'reopen IDE tools');
+        }
         await click(textButton('Disconnect IDE'), 'revoke the paired client');
         await waitFor('revocation denies the client', async () => (await call('project')).status === 401);
         await click(textButton('SSNN'), 'return to SSNN');

@@ -200,6 +200,7 @@
   box-shadow: 0 0 5px color-mix(in srgb, var(--g3d-brass) 58%, transparent);
 }
 .ssnn-engine-parameters { min-height: 68px; align-content: start; }
+.ssnn-gene-route-note { margin: 0; font-size: 12px; color: var(--g3d-sage); }
 .ssnn-lab .ssnn-quantize .ssnn-lab-key { min-height: 27px; }
 .ssnn-quantize-options summary { color: var(--g3d-sage); font-size: 11px; }
 .ssnn-lab :is(select, input[type="number"]) {
