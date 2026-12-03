@@ -133,7 +133,8 @@ export function SSNNSynthesizer({
     }));
 
 
-    const [activeEngineConfig, setActiveEngineConfig] = useState<SSNNEngineType>('pulse');
+    const [selectedColumn, setSelectedColumn] = useState(0);
+    const activeEngineConfig = state.columns[selectedColumn].activeEngine;
     const [infoText, setInfoText] = useState<string>('Ready');
     const [isSsnnAudioReady, setIsSsnnAudioReady] = useState(false);
     const [workstationListen, setWorkstationListen] = useState(false);
@@ -701,14 +702,16 @@ export function SSNNSynthesizer({
         setInfoText(`Column ${colIdx + 1} ${String(key)} → ${val}`);
     };
 
-    const toggleEngine = (engine: SSNNEngineType) => {
+    const assignEngine = (columnIndex: number, engine: SSNNEngineType) => {
         const current = stateRef.current;
-        const active = current.activeEngines.includes(engine)
-            ? current.activeEngines.filter(e => e !== engine)
+        const activeEngines = current.activeEngines.includes(engine)
+            ? current.activeEngines
             : [...current.activeEngines, engine];
-        const next = { ...current, activeEngines: active };
-        commitState(next);
-        setInfoText(`${engine.toUpperCase()} ${active.includes(engine) ? 'enabled' : 'disabled'}`);
+        const columns = current.columns.map((column, index) =>
+            index === columnIndex ? { ...column, activeEngine: engine } : column);
+        commitState({ ...current, activeEngines, columns });
+        setSelectedColumn(columnIndex);
+        setInfoText(`Column ${columnIndex + 1} · ${SSNN_ENGINE_LABELS[engine]}`);
     };
 
     return (
@@ -927,22 +930,25 @@ export function SSNNSynthesizer({
 
                     <section className="ssnn-engine-module" aria-label="DSP engine router">
                         <h3>DSP engine router</h3>
+                        <div role="group" aria-label="Routing target" className="ssnn-route-target">
+                            <span>Column</span>
+                            {state.columns.map((_, index) => (
+                                <button key={index} type="button" className="ssnn-lab-key"
+                                    aria-label={`Route to column ${index + 1}`}
+                                    aria-pressed={selectedColumn === index} onClick={() => setSelectedColumn(index)}>
+                                    {index + 1}
+                                </button>
+                            ))}
+                        </div>
                         <div className="ssnn-engine-grid">
                             {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
-                                <div className="ssnn-engine-route" key={id} data-selected={activeEngineConfig === id}>
-                                    <button type="button" className="ssnn-lab-key"
-                                        aria-label={label + ' parameters'}
-                                        aria-pressed={activeEngineConfig === id}
-                                        onClick={() => setActiveEngineConfig(id)}>
-                                        {label}
-                                    </button>
-                                    <button type="button" className="ssnn-lab-key ssnn-engine-enable"
-                                        aria-label={label + ' engine'}
-                                        aria-pressed={state.activeEngines.includes(id)}
-                                        onClick={() => toggleEngine(id)}>
-                                        <span aria-hidden="true" />
-                                    </button>
-                                </div>
+                                <button key={id} type="button" className="ssnn-lab-key ssnn-engine-route"
+                                    aria-pressed={activeEngineConfig === id && state.activeEngines.includes(id)}
+                                    title={`Use ${label} on column ${selectedColumn + 1}`}
+                                    onClick={() => assignEngine(selectedColumn, id)}>
+                                    {label}
+                                    <span className="ssnn-route-lamp" aria-hidden="true" />
+                                </button>
                             ))}
                         </div>
                     </section>
@@ -1056,7 +1062,10 @@ export function SSNNSynthesizer({
                     <div className="ssnn-mixer-strips">
                         {state.columns.map((column, index) => (
                             <div className="ssnn-channel-strip" key={index}>
-                                <h4>Column {index + 1}</h4>
+                                <h4><button type="button" className="ssnn-lab-key ssnn-column-key"
+                                    aria-pressed={selectedColumn === index} onClick={() => setSelectedColumn(index)}>
+                                    Column {index + 1}
+                                </button></h4>
                                 <div className="ssnn-strip-controls">
                                     <div className="ssnn-strip-gain">
                                         <input type="range" aria-label={'Column ' + (index + 1) + ' gain'}
@@ -1069,7 +1078,7 @@ export function SSNNSynthesizer({
                                     </div>
                                     <div className="ssnn-strip-routing">
                                         <select value={column.activeEngine} aria-label={'Column ' + (index + 1) + ' engine'}
-                                            onChange={event => handleColumnChange(index, 'activeEngine', event.currentTarget.value as SSNNEngineType)}>
+                                            onChange={event => assignEngine(index, event.currentTarget.value as SSNNEngineType)}>
                                             {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
                                                 <option key={id} value={id}>{label}</option>
                                             ))}

@@ -1,4 +1,9 @@
 .ssnn-instrument.ssnn-lab {
+  --ssnn-lit-olive: color-mix(in oklab, var(--g3d-bark) 83%, var(--g3d-amber));
+  --ssnn-olive-edge: color-mix(in oklab, var(--g3d-seam) 73%, var(--g3d-amber));
+  --ssnn-well: color-mix(in oklab, var(--g3d-subsoil) 82%, var(--g3d-lichen));
+  --ssnn-panel: linear-gradient(150deg, var(--ssnn-lit-olive), var(--g3d-canopy) 76%);
+  --ssnn-glass: linear-gradient(152deg, var(--g3d-bark), var(--g3d-canopy) 79%);
   --instrument-bed: var(--g3d-loam);
   --instrument-face: var(--g3d-canopy);
   --instrument-well: var(--g3d-subsoil);
@@ -10,6 +15,7 @@
   gap: 8px;
   padding: 8px;
   color: var(--g3d-bone);
+  background: radial-gradient(ellipse at 30% -18%, var(--ssnn-lit-olive), var(--g3d-loam) 64%);
   font-family: var(--g3d-font);
   scrollbar-gutter: stable;
 }
@@ -22,10 +28,10 @@
   gap: 10px;
   min-height: 60px;
   padding: 8px 12px;
-  border: 1px solid var(--g3d-seam);
+  border: 1px solid var(--ssnn-olive-edge);
   border-radius: 8px;
-  background: var(--g3d-loam);
-  box-shadow: var(--g3d-shadow-raised);
+  background: var(--ssnn-panel);
+  box-shadow: inset 0 1px rgb(247 229 182 / 20%), 0 2px 4px rgb(6 11 6 / 40%);
 }
 
 .ssnn-lab-heading, .ssnn-lab .ssnn-run-controls {
@@ -43,9 +49,9 @@
   height: 40px;
   flex: none;
   place-items: center;
-  border: 1px solid var(--g3d-seam);
+  border: 1px solid var(--ssnn-olive-edge);
   border-radius: 6px;
-  background: var(--g3d-subsoil);
+  background: var(--ssnn-well);
   color: var(--g3d-brass);
 }
 .ssnn-lab-mark svg { width: 22px; height: 22px; }
@@ -56,8 +62,8 @@
   gap: 6px;
   align-items: center;
   padding: 5px 8px;
-  border: 1px solid var(--g3d-seam);
-  background: var(--g3d-subsoil);
+  border: 1px solid var(--ssnn-olive-edge);
+  background: var(--ssnn-well);
   border-radius: 4px;
   color: var(--g3d-sage);
   font-size: 11px;
@@ -80,10 +86,10 @@
 .ssnn-lab :is(.ssnn-controls, .ssnn-engines, .ssnn-monitor, .ssnn-tape, .ssnn-mixer-bank, .ssnn-memory-bank) {
   gap: 8px;
   padding: 11px;
-  border: 1px solid var(--g3d-seam);
+  border: 1px solid var(--ssnn-olive-edge);
   border-radius: 8px;
-  background: var(--g3d-canopy);
-  box-shadow: var(--g3d-shadow-raised);
+  background: var(--ssnn-panel);
+  box-shadow: inset 0 1px rgb(247 229 182 / 22%), inset 0 -1px rgb(3 8 5 / 55%), 0 3px 8px rgb(6 11 6 / 25%);
 }
 .ssnn-lab :is(.ssnn-controls, .ssnn-engines, .ssnn-mixer-bank, .ssnn-memory-bank) > h3,
 .ssnn-lab .ssnn-mixer-heading h3 {
@@ -93,7 +99,6 @@
   font-weight: 660;
 }
 .ssnn-lab .ssnn-monitor, .ssnn-lab .ssnn-tape { grid-area: auto; order: initial; }
-.ssnn-lab .ssnn-monitor { background: var(--g3d-loam); }
 .ssnn-lab .ssnn-monitor h3 { font-size: clamp(16px, 2.05cqw, 23px); }
 .ssnn-lab .ssnn-monitor-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ssnn-lab .ssnn-monitor-header span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
@@ -112,9 +117,9 @@
 .ssnn-lab :is(.ssnn-monitor, .ssnn-tape) canvas {
   display: block;
   width: 100%;
-  border: 1px solid var(--g3d-seam);
+  border: 1px solid var(--ssnn-olive-edge);
   border-radius: 5px;
-  background-color: var(--g3d-subsoil);
+  background-color: var(--ssnn-well);
 }
 .ssnn-lab .ssnn-monitor canvas { height: clamp(200px, 26dvh, 330px); flex: 1 0 auto; image-rendering: pixelated; }
 .ssnn-lab .ssnn-tape { gap: 6px; padding-block: 6px 8px; }
@@ -133,11 +138,11 @@
   gap: 5px;
   padding: 5px 8px;
   color: var(--g3d-bone);
-  border: 1px solid var(--g3d-seam);
+  border: 1px solid var(--ssnn-olive-edge);
   border-radius: 5px;
-  background: radial-gradient(100% 110% at 12% -52%, rgb(237 245 220 / 20%), transparent 74%),
-    linear-gradient(168deg, var(--g3d-moss), var(--g3d-loam));
-  box-shadow: inset 0 1px rgb(230 239 220 / 12%), inset 0 -2px rgb(3 8 5 / 50%), 0 1px rgb(3 8 5 / 60%);
+  background: radial-gradient(120% 100% at 12% -35%, rgb(249 238 205 / 23%), transparent 65%),
+    linear-gradient(168deg, var(--ssnn-lit-olive), var(--g3d-loam));
+  box-shadow: inset 0 1px rgb(249 238 205 / 20%), inset 0 -2px rgb(3 8 5 / 55%), 0 2px rgb(3 8 5 / 55%);
   font-size: 11px;
   font-weight: 630;
   line-height: 1.2;
@@ -155,6 +160,10 @@
 .ssnn-lab .ssnn-run-key { padding-inline: 12px; }
 .ssnn-lab .ssnn-run-key svg { fill: currentColor; }
 .ssnn-lab .ssnn-run-key.is-running svg { color: var(--g3d-chlorophyll); }
+.ssnn-lab .ssnn-run-key.is-running {
+  border-color: var(--g3d-chlorophyll-deep);
+  background: linear-gradient(155deg, color-mix(in oklab, var(--g3d-chlorophyll-deep) 57%, var(--g3d-moss)), var(--g3d-loam));
+}
 .ssnn-lab button.ssnn-tape-detail { min-width: 0; min-height: 26px; padding-inline: 6px; }
 
 .ssnn-network-inputs, .ssnn-network-sliders, .ssnn-engine-module, .ssnn-strip-routing { display: grid; gap: 6px; min-width: 0; }
@@ -174,17 +183,21 @@
   padding: 8px;
   border: 1px solid var(--g3d-seam);
   border-radius: 5px;
-  background: var(--g3d-loam);
+  background: var(--ssnn-glass);
 }
 .ssnn-lab .ssnn-engine-module select { min-width: 0; }
 .ssnn-lab .ssnn-engine-module h3 { font-size: 12px; color: var(--g3d-sage); }
 .ssnn-engine-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.ssnn-engine-route { display: grid; grid-template-columns: minmax(0, 1fr) 23px; }
-.ssnn-lab .ssnn-engine-route > button:first-child { padding-inline: 4px; min-width: 0; border-radius: 4px 0 0 4px; }
-.ssnn-lab .ssnn-engine-route > button.ssnn-engine-enable { min-width: 0; padding: 0; border-inline-start: 0; border-radius: 0 4px 4px 0; }
-.ssnn-engine-enable span { width: 7px; height: 7px; border: 1px solid var(--g3d-lichen-text); border-radius: 50%; }
-.ssnn-lab .ssnn-engine-enable[aria-pressed="true"] { border-color: var(--g3d-seam); box-shadow: var(--g3d-shadow-raised); }
-.ssnn-engine-enable[aria-pressed="true"] span { background: var(--g3d-brass); border-color: var(--g3d-brass); }
+.ssnn-route-target { display: grid; grid-template-columns: auto repeat(4, minmax(0, 1fr)); align-items: center; gap: 4px; }
+.ssnn-route-target > span { padding-inline-end: 2px; color: var(--g3d-sage); font-size: 11px; }
+.ssnn-lab .ssnn-route-target .ssnn-lab-key { min-width: 0; padding-inline: 3px; font-family: var(--g3d-mono); }
+.ssnn-lab .ssnn-engine-route { justify-content: space-between; text-align: left; min-width: 0; }
+.ssnn-route-lamp { flex: 0 0 7px; height: 7px; border: 1px solid var(--g3d-lichen-text); border-radius: 50%; }
+.ssnn-engine-route[aria-pressed="true"] .ssnn-route-lamp {
+  background: var(--g3d-amber);
+  border-color: var(--g3d-amber);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--g3d-brass) 58%, transparent);
+}
 .ssnn-engine-parameters { min-height: 68px; align-content: start; }
 .ssnn-lab .ssnn-quantize .ssnn-lab-key { min-height: 27px; }
 .ssnn-quantize-options summary { color: var(--g3d-sage); font-size: 11px; }
@@ -257,18 +270,52 @@
   padding: 6px;
   border: 1px solid var(--g3d-seam);
   border-radius: 5px;
-  background: var(--g3d-loam);
+  background: var(--ssnn-glass);
 }
 .ssnn-channel-strip h4 { margin: 0; font-size: 11px; font-weight: 600; }
+.ssnn-lab .ssnn-column-key { min-height: 25px; padding: 3px 6px; white-space: nowrap; }
 .ssnn-strip-controls { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 5px; width: 100%; }
 .ssnn-strip-gain { display: flex; align-items: center; gap: 3px; }
 .ssnn-vertical-fader {
+  appearance: none;
   inline-size: 64px;
   block-size: 20px;
   writing-mode: vertical-lr;
   direction: rtl;
-  accent-color: var(--g3d-brass);
+  background: transparent;
   cursor: ns-resize;
+}
+.ssnn-vertical-fader::-webkit-slider-runnable-track {
+  height: 100%;
+  width: 6px;
+  border-radius: 8px;
+  background: var(--g3d-subsoil);
+  box-shadow: inset 0 0 2px black, 0 0 0 1px var(--ssnn-olive-edge);
+}
+.ssnn-vertical-fader::-moz-range-track {
+  height: 100%;
+  width: 6px;
+  border-radius: 8px;
+  background: var(--g3d-subsoil);
+  box-shadow: inset 0 0 2px black, 0 0 0 1px var(--ssnn-olive-edge);
+}
+.ssnn-vertical-fader::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 12px;
+  margin-inline: 0;
+  margin-block-start: -6px;
+  border: 1px solid var(--g3d-brass-deep);
+  border-radius: 3px;
+  background: linear-gradient(var(--g3d-brass-deep), var(--g3d-amber) 47%, var(--g3d-brass-shadow) 50%, var(--g3d-brass-deep));
+  box-shadow: inset 0 1px rgb(255 242 200 / 66%), 0 1px 3px rgb(0 0 0 / 70%);
+}
+.ssnn-vertical-fader::-moz-range-thumb {
+  width: 17px;
+  height: 11px;
+  border: 1px solid var(--g3d-brass-deep);
+  border-radius: 3px;
+  background: linear-gradient(var(--g3d-brass-deep), var(--g3d-amber) 47%, var(--g3d-brass-shadow) 50%, var(--g3d-brass-deep));
 }
 .ssnn-strip-meter {
   position: relative;
@@ -325,7 +372,6 @@
   .ssnn-lab .ssnn-monitor-stack { grid-template-rows: auto; }
   .ssnn-lab .ssnn-mixer-strips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ssnn-master-strip { grid-column: 1 / -1; }
-  .ssnn-engine-route { grid-template-columns: minmax(0, 1fr) 44px; }
   .ssnn-lab .ssnn-lab-key, .ssnn-lab :is(select, input[type="number"]), .ssnn-lab .ssnn-advanced > summary {
     min-height: 44px;
   }

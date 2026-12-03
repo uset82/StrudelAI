@@ -352,6 +352,18 @@ try {
     await click(textButton('Mute'), 'restore the SSNN output');
     await waitFor('unmuting restores the measured output', async () => await masterLevel() > 0.25);
 
+    const engineRoutes = () => read(`Array.from(document.querySelectorAll('.ssnn-strip-routing select'), node => node.value)`);
+    const columnGain = () => read(`document.querySelector('[aria-label="Column 2 gain"]').value`);
+    const beforeRoutes = await engineRoutes();
+    const beforeGain = await columnGain();
+    await click(aria('Route to column 2'), 'select the second mixer column');
+    const switchedEngine = beforeRoutes[1] === 'fm' ? 'modal' : 'fm';
+    const switchedEngineLabel = switchedEngine === 'fm' ? 'FM' : 'Modal';
+    await click(textButton(switchedEngineLabel), 'switch the running column from the DSP router');
+    assert.deepEqual(await engineRoutes(), beforeRoutes.map((engine, index) => index === 1 ? switchedEngine : engine));
+    assert.equal(await columnGain(), beforeGain, 'Switching engine must preserve the column fader.');
+    assert.ok(await hasAction('Stop SSNN'), 'Switching engines must leave SSNN running.');
+
     await click(aria('Stop SSNN'), 'stop SSNN without stopping the transport');
     await waitFor('worker terminated and its DSP context became idle', async () => {
         const report = await stats();
