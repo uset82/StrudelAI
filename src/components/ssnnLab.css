@@ -1,0 +1,341 @@
+.ssnn-instrument.ssnn-lab {
+  --instrument-bed: var(--g3d-loam);
+  --instrument-face: var(--g3d-canopy);
+  --instrument-well: var(--g3d-subsoil);
+  --instrument-edge: var(--g3d-seam);
+  --instrument-text: var(--g3d-bone);
+  --instrument-muted: var(--g3d-sage);
+  --instrument-light: var(--g3d-chlorophyll);
+  container-name: ssnn-lab;
+  gap: 8px;
+  padding: 8px;
+  color: var(--g3d-bone);
+  font-family: var(--g3d-font);
+  scrollbar-gutter: stable;
+}
+
+.ssnn-lab .ssnn-console-head {
+  position: sticky;
+  inset-block-start: -8px;
+  z-index: 2;
+  display: flex;
+  gap: 10px;
+  min-height: 60px;
+  padding: 8px 12px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 8px;
+  background: var(--g3d-loam);
+  box-shadow: var(--g3d-shadow-raised);
+}
+
+.ssnn-lab-heading, .ssnn-lab .ssnn-run-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ssnn-lab-heading { min-width: 0; gap: 12px; }
+.ssnn-lab-heading h2 { font-size: clamp(16px, 2.2cqw, 25px); font-weight: 680; line-height: 1.13; }
+.ssnn-lab-heading p { margin-top: 3px; color: var(--g3d-sage); font-size: 11px; letter-spacing: .045em; }
+.ssnn-lab-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 6px;
+  background: var(--g3d-subsoil);
+  color: var(--g3d-brass);
+}
+.ssnn-lab-mark svg { width: 22px; height: 22px; }
+.ssnn-lab .ssnn-run-controls { min-width: 0; gap: 6px; }
+.ssnn-lab .ssnn-preset-select select { width: auto; min-width: 83px; max-width: 15ch; }
+.ssnn-lab .ssnn-readout {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid var(--g3d-seam);
+  background: var(--g3d-subsoil);
+  border-radius: 4px;
+  color: var(--g3d-sage);
+  font-size: 11px;
+}
+.ssnn-lab .ssnn-readout strong { font: 600 10px var(--g3d-mono); color: var(--g3d-bone); }
+.ssnn-lab .ssnn-readout:last-child strong { min-width: 3ch; text-align: right; }
+
+.ssnn-lab .ssnn-workbench {
+  display: grid;
+  grid-template-columns: clamp(176px, 20cqw, 253px) minmax(0, 1fr) clamp(202px, 25cqw, 295px);
+  grid-template-rows: auto;
+  grid-template-areas: "controls monitor engines";
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.ssnn-lab .ssnn-controls { grid-area: controls; }
+.ssnn-lab .ssnn-engines { grid-area: engines; }
+.ssnn-monitor-stack { grid-area: monitor; display: grid; gap: 8px; min-width: 0; grid-template-rows: minmax(0, 1fr) auto auto; }
+.ssnn-lab :is(.ssnn-controls, .ssnn-engines, .ssnn-monitor, .ssnn-tape, .ssnn-mixer-bank, .ssnn-memory-bank) {
+  gap: 8px;
+  padding: 11px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 8px;
+  background: var(--g3d-canopy);
+  box-shadow: var(--g3d-shadow-raised);
+}
+.ssnn-lab :is(.ssnn-controls, .ssnn-engines, .ssnn-mixer-bank, .ssnn-memory-bank) > h3,
+.ssnn-lab .ssnn-mixer-heading h3 {
+  margin: 0;
+  color: var(--g3d-bone);
+  font-size: 14px;
+  font-weight: 660;
+}
+.ssnn-lab .ssnn-monitor, .ssnn-lab .ssnn-tape { grid-area: auto; order: initial; }
+.ssnn-lab .ssnn-monitor { background: var(--g3d-loam); }
+.ssnn-lab .ssnn-monitor h3 { font-size: clamp(16px, 2.05cqw, 23px); }
+.ssnn-lab .ssnn-monitor-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ssnn-lab .ssnn-monitor-header span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ssnn-lab .ssnn-monitor-header span::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--g3d-seam);
+}
+.ssnn-lab .ssnn-monitor[data-running="true"] .ssnn-monitor-header span::before {
+  background: var(--g3d-chlorophyll);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--g3d-chlorophyll) 44%, transparent);
+}
+.ssnn-lab .ssnn-layer-scale { padding-inline: 3px; }
+.ssnn-lab :is(.ssnn-monitor, .ssnn-tape) canvas {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 5px;
+  background-color: var(--g3d-subsoil);
+}
+.ssnn-lab .ssnn-monitor canvas { height: clamp(200px, 26dvh, 330px); flex: 1 0 auto; image-rendering: pixelated; }
+.ssnn-lab .ssnn-tape { gap: 6px; padding-block: 6px 8px; }
+.ssnn-lab .ssnn-tape canvas {
+  height: 42px;
+  background-image: repeating-linear-gradient(0deg, transparent 0 calc(25% - 1px), var(--g3d-loam) calc(25% - 1px) 25%);
+}
+.ssnn-lab .ssnn-tape canvas[data-layers="all"] { height: 242px; }
+
+.ssnn-lab .ssnn-lab-key {
+  display: inline-flex;
+  min-width: 30px;
+  min-height: 31px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  color: var(--g3d-bone);
+  border: 1px solid var(--g3d-seam);
+  border-radius: 5px;
+  background: radial-gradient(100% 110% at 12% -52%, rgb(237 245 220 / 20%), transparent 74%),
+    linear-gradient(168deg, var(--g3d-moss), var(--g3d-loam));
+  box-shadow: inset 0 1px rgb(230 239 220 / 12%), inset 0 -2px rgb(3 8 5 / 50%), 0 1px rgb(3 8 5 / 60%);
+  font-size: 11px;
+  font-weight: 630;
+  line-height: 1.2;
+  text-align: center;
+  transition: border-color var(--g3d-fast) var(--g3d-ease-snappy), transform var(--g3d-fast) var(--g3d-ease-snappy);
+}
+.ssnn-lab .ssnn-lab-key svg { width: 13px; height: 13px; flex: none; }
+.ssnn-lab .ssnn-lab-key:enabled:hover { border-color: var(--g3d-lichen-text); }
+.ssnn-lab .ssnn-lab-key:enabled:active { transform: translateY(1px); box-shadow: var(--g3d-shadow-pressed); }
+.ssnn-lab .ssnn-lab-key[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--g3d-brass-deep) 65%, var(--g3d-seam));
+  box-shadow: inset 0 -2px var(--g3d-brass-deep);
+}
+.ssnn-lab .ssnn-lab-key:disabled { opacity: .62; box-shadow: none; }
+.ssnn-lab .ssnn-run-key { padding-inline: 12px; }
+.ssnn-lab .ssnn-run-key svg { fill: currentColor; }
+.ssnn-lab .ssnn-run-key.is-running svg { color: var(--g3d-chlorophyll); }
+.ssnn-lab button.ssnn-tape-detail { min-width: 0; min-height: 26px; padding-inline: 6px; }
+
+.ssnn-network-inputs, .ssnn-network-sliders, .ssnn-engine-module, .ssnn-strip-routing { display: grid; gap: 6px; min-width: 0; }
+.ssnn-lab .ssnn-network-inputs .ssnn-lab-key { justify-content: flex-start; text-align: left; }
+.ssnn-network-inputs .ssnn-mic-notice { margin: 2px 0; color: var(--g3d-rust); font-size: 11px; }
+.ssnn-advanced {
+  min-width: 0;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 5px;
+  background: var(--g3d-loam);
+}
+.ssnn-advanced summary { padding: 7px 9px; color: var(--g3d-sage); font-size: 12px; font-weight: 550; }
+.ssnn-advanced > :not(summary) { margin: 0 8px 8px; }
+.ssnn-overlay-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.ssnn-lab .ssnn-engine-module {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 8px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 5px;
+  background: var(--g3d-loam);
+}
+.ssnn-lab .ssnn-engine-module select { min-width: 0; }
+.ssnn-lab .ssnn-engine-module h3 { font-size: 12px; color: var(--g3d-sage); }
+.ssnn-engine-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.ssnn-engine-route { display: grid; grid-template-columns: minmax(0, 1fr) 23px; }
+.ssnn-lab .ssnn-engine-route > button:first-child { padding-inline: 4px; min-width: 0; border-radius: 4px 0 0 4px; }
+.ssnn-lab .ssnn-engine-route > button.ssnn-engine-enable { min-width: 0; padding: 0; border-inline-start: 0; border-radius: 0 4px 4px 0; }
+.ssnn-engine-enable span { width: 7px; height: 7px; border: 1px solid var(--g3d-lichen-text); border-radius: 50%; }
+.ssnn-lab .ssnn-engine-enable[aria-pressed="true"] { border-color: var(--g3d-seam); box-shadow: var(--g3d-shadow-raised); }
+.ssnn-engine-enable[aria-pressed="true"] span { background: var(--g3d-brass); border-color: var(--g3d-brass); }
+.ssnn-engine-parameters { min-height: 68px; align-content: start; }
+.ssnn-lab .ssnn-quantize .ssnn-lab-key { min-height: 27px; }
+.ssnn-quantize-options summary { color: var(--g3d-sage); font-size: 11px; }
+.ssnn-lab :is(select, input[type="number"]) { min-height: 31px; max-width: 100%; padding: 3px 5px; font-size: 11px; }
+.ssnn-lab :is(input, button, select, summary):focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
+
+.ssnn-range-row { display: grid; min-width: 0; padding: 3px 0 2px; gap: 2px; font-size: 12px; }
+.ssnn-range-row > span { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.ssnn-lab output { color: var(--g3d-bone); font-family: var(--g3d-mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+.ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input::-webkit-slider-runnable-track {
+  height: 5px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 3px;
+  background: var(--g3d-subsoil);
+  box-shadow: inset 0 1px 2px rgb(3 8 5 / 70%);
+}
+.ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input::-moz-range-track {
+  height: 4px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 3px;
+  background: var(--g3d-subsoil);
+}
+.ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  border: 1px solid var(--g3d-brass-shadow);
+  background: linear-gradient(135deg, var(--g3d-amber), var(--g3d-brass-deep) 56%, var(--g3d-brass-shadow));
+  box-shadow: inset 0 1px rgb(255 242 200 / 70%), 0 1px 3px rgb(0 0 0 / 70%);
+}
+.ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--g3d-brass-shadow);
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--g3d-amber), var(--g3d-brass-deep) 56%, var(--g3d-brass-shadow));
+}
+
+.ssnn-lab .ssnn-output {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(215px, 26%);
+  min-width: 0;
+  padding: 0;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+}
+.ssnn-mixer-bank, .ssnn-memory-bank { min-width: 0; display: grid; align-content: start; }
+.ssnn-lab :is(.ssnn-mixer-bank, .ssnn-memory-bank) { padding-block: 8px; }
+.ssnn-mixer-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ssnn-mixer-heading .ssnn-range-row { width: min(45%, 220px); }
+.ssnn-mixer-heading .ssnn-range-row input { height: 18px; }
+.ssnn-mixer-strips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(65px, .65fr); gap: 6px; }
+.ssnn-channel-strip {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 5px;
+  min-width: 0;
+  justify-items: start;
+  padding: 6px;
+  border: 1px solid var(--g3d-seam);
+  border-radius: 5px;
+  background: var(--g3d-loam);
+}
+.ssnn-channel-strip h4 { margin: 0; font-size: 11px; font-weight: 600; }
+.ssnn-strip-controls { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 5px; width: 100%; }
+.ssnn-strip-gain { display: flex; align-items: center; gap: 3px; }
+.ssnn-vertical-fader {
+  inline-size: 64px;
+  block-size: 20px;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  accent-color: var(--g3d-brass);
+  cursor: ns-resize;
+}
+.ssnn-strip-meter {
+  position: relative;
+  width: 5px;
+  height: 58px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--g3d-subsoil);
+  mask-image: repeating-linear-gradient(to top, #000 0 4px, transparent 4px 6px);
+}
+.ssnn-strip-meter > span {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, var(--g3d-chlorophyll-deep), var(--g3d-sprout) 75%, var(--g3d-brass));
+  transform: scaleY(0);
+  transform-origin: bottom;
+}
+.ssnn-modulation-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+.ssnn-lab .ssnn-modulation-keys button { min-height: 25px; min-width: 0; padding: 2px; font-size: 9px; }
+.ssnn-memory-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+.ssnn-lab .ssnn-memory-grid button { min-width: 0; padding-inline: 2px; font-family: var(--g3d-mono); }
+.ssnn-lab .ssnn-memory-grid button[data-empty="true"] { color: var(--g3d-lichen-text); }
+.ssnn-lab .ssnn-memory-grid button[aria-pressed="true"] {
+  background: linear-gradient(145deg, var(--g3d-brass-shadow), var(--g3d-loam));
+  color: var(--g3d-bone);
+}
+.ssnn-memory-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.ssnn-lab .ssnn-memory-actions .ssnn-lab-key { padding-inline: 5px; }
+.ssnn-lab .ssnn-run-status { max-width: none; padding: 1px 4px; color: var(--g3d-sage); font-size: 11px; }
+
+@container ssnn-lab (max-width: 900px) {
+  .ssnn-lab .ssnn-mixer-strips { grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(52px, .62fr); }
+  .ssnn-lab .ssnn-output { grid-template-columns: minmax(0, 1fr) minmax(170px, 22%); }
+  .ssnn-channel-strip { padding: 4px; }
+  .ssnn-strip-controls { gap: 3px; }
+  .ssnn-lab .ssnn-console-head { padding-inline: 8px; }
+}
+
+@container ssnn-lab (max-width: 750px) {
+  .ssnn-lab .ssnn-workbench {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "monitor monitor" "controls engines";
+  }
+  .ssnn-lab .ssnn-monitor canvas { height: clamp(204px, 39cqw, 330px); }
+  .ssnn-lab .ssnn-output { grid-template-columns: minmax(0, 1fr); }
+  .ssnn-lab .ssnn-console-head { justify-content: flex-start; }
+}
+
+@container ssnn-lab (max-width: 505px) {
+  .ssnn-lab .ssnn-workbench { grid-template-columns: minmax(0, 1fr); grid-template-areas: "monitor" "controls" "engines"; }
+  .ssnn-lab .ssnn-run-controls { gap: 4px; }
+  .ssnn-lab .ssnn-readout { padding-inline: 5px; }
+  .ssnn-lab .ssnn-readout:last-child { display: none; }
+  .ssnn-lab .ssnn-monitor-stack { grid-template-rows: auto; }
+  .ssnn-lab .ssnn-mixer-strips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ssnn-master-strip { grid-column: 1 / -1; }
+  .ssnn-engine-route { grid-template-columns: minmax(0, 1fr) 44px; }
+  .ssnn-lab .ssnn-lab-key, .ssnn-lab :is(select, input[type="number"]), .ssnn-lab .ssnn-advanced > summary {
+    min-height: 44px;
+  }
+  .ssnn-lab .ssnn-quantize .ssnn-lab-key { min-height: 44px; }
+  .ssnn-lab .ssnn-lab-key:not(.ssnn-tape-detail) { min-width: min(44px, 100%); }
+  .ssnn-lab :is(.ssnn-range-row, .ssnn-effect) input { height: 44px; }
+  .ssnn-lab .ssnn-preset-select select { min-width: 62px; max-width: 90px; }
+  .ssnn-lab .ssnn-memory-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ssnn-lab .ssnn-lab-key { transition: none; }
+}

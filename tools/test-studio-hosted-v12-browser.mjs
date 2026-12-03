@@ -471,7 +471,10 @@ try {
             assert.equal(voiceReq.status, 'pending');
             await waitFor('Voice draft staged', async () => (await ide.status(voiceReq.requestId)).status === 'staged');
             assert.equal((await ide.project()).voice.revision, voiceBase.revision);
-            await click(navButton('Voice'), 'open Voice');
+            if (await read("Boolean(document.querySelector('nav[data-ssnn-menus]'))")) {
+                await click(button('Window'), 'open SSNN Window menu');
+                await click(visible('nav[data-ssnn-menus] [role="menuitem"]', "el.textContent.trim() === 'Voice'"), 'open Voice');
+            } else await click(navButton('Voice'), 'open Voice');
             await click(button('Apply voice preset'), 'apply Voice preset');
             await waitFor('Voice revision incremented', async () => {
                 const p = await ide.project();

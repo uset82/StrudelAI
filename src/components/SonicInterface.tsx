@@ -17,8 +17,9 @@ const WorkstationCanvas3D = dynamic(
 import { editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
+import { useSsnnLabFiles } from '@/hooks/useSsnnLabFiles';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
-import { ChevronDown, GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft, Undo2, Wrench } from 'lucide-react';
+import { ChevronDown, GripVertical, Send, Mic, MicOff, Play, Square, Code, Layers, Sprout, Disc3, Brain, Pause as PauseIcon, House, X, FolderOpen, SlidersHorizontal, MessageSquare, CircleHelp, PanelLeft, Undo2, Wrench, Save, Copy } from 'lucide-react';
 import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
@@ -48,6 +49,8 @@ import { StudioLedMeters } from './StudioLedMeters';
 import { StudioSettingsPopover } from './StudioSettingsPopover';
 import { GardenPatchPanel } from './GardenPatchPanel';
 import { SSNNSynthesizer } from './SSNNSynthesizer';
+import { SsnnLabMenus, type SsnnLabMenuItem } from './SsnnLabMenus';
+import labShellStyles from './SsnnLabMenus.module.css';
 import { SsnnPresetDraftPanel } from './SsnnPresetDraftPanel';
 import { listStudioSsnnPresets } from '@/lib/studio/ssnnPlan';
 import { VoiceSynthesizer } from './VoiceSynthesizer';
@@ -159,6 +162,11 @@ const VIBECODER_QUICK_SUGGESTIONS = [
     { id: 'humanize-drums', label: 'Humanize the drums', prompt: 'Humanize the drums with subtle groove swing and crisp ghost hi-hats while keeping the bass and melody intact.' },
     { id: 'expressive-melody', label: 'Make the melody more expressive', prompt: 'Make the melody more expressive with warm evolving chord voicings and gentle stereo room reverb.' },
     { id: 'acid-groove', label: 'Create an acid groove', prompt: 'Transform the bassline into a resonant 303 acid groove locked to the existing tempo.' },
+] as const;
+
+const SSNN_QUICK_SUGGESTIONS = [
+    { id: 'ssnn-factory-presets', label: 'List factory presets', prompt: '/ssnn list' },
+    { id: 'ssnn-pulse-preset', label: 'Prepare a pulse preset', prompt: '/ssnn {"presetId":2}' },
 ] as const;
 
 function readLocal(key: string) {
@@ -344,6 +352,9 @@ export default function SonicInterface() {
     const pendingHome = useRef(false);
     const lastHomeRequest = useRef('');
     const [viewMode, displayView] = useState<ViewMode>(() => studioViewMode(viewFromFragment(window.location.hash) ?? 'arrange'));
+    const ssnnWorkspace = viewMode === 'ssnn';
+    const [ssnnInspectorOpen, setSsnnInspectorOpen] = useState(false);
+    const ssnnInstrumentActions = useRef<{ duplicatePreset: () => void }>(null);
     const [codeTab, setCodeTab] = useState<CodeTab>('living');
     const [sourceRevision, setSourceRevision] = useState(0);
     const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
@@ -405,12 +416,13 @@ export default function SonicInterface() {
         const stored = readLocal('aether:rightPanelCollapsed');
         return stored === null ? null : stored === '0';
     });
+    const minChatWidth = ssnnWorkspace ? 285 : 340;
     const [chatWidth, setChatWidth] = useState<number | null>(() => {
         const stored = Number(readLocal('aether:rightPanelWidth'));
-        return stored > 0 ? Math.max(340, Math.min(640, stored)) : null;
+        return stored > 0 ? Math.max(285, Math.min(640, stored)) : null;
     });
     const resizeChat = (width: number) => {
-        const next = Math.round(Math.max(340, Math.min(640, window.innerWidth - 580, width)));
+        const next = Math.round(Math.max(minChatWidth, Math.min(640, window.innerWidth - 580, width)));
         setChatWidth(next);
         writeLocal('aether:rightPanelWidth', String(next));
     };
@@ -591,6 +603,7 @@ export default function SonicInterface() {
     const setViewMode = useCallback((mode: ViewMode, tab: CodeTab = 'living') => {
         setPresentation(false);
         if (mode === 'simple') setCodeTab(tab);
+        if (mode !== 'ssnn') setSsnnInspectorOpen(false);
         const fragment = studioViewFragment(viewForMode(mode));
         if (window.location.hash !== fragment) window.location.hash = fragment;
         displayView(mode);
@@ -601,6 +614,7 @@ export default function SonicInterface() {
             if (isStudioHome(new URL(location.href))) {
                 stopOnHome.current();
                 setPresentation(true);
+                setSsnnInspectorOpen(false);
                 setDrawer(null);
                 return;
             }
@@ -609,6 +623,7 @@ export default function SonicInterface() {
             if (view) {
                 setPresentation(false);
                 if (view !== 'code') setCodeTab('living');
+                if (view !== 'ssnn') setSsnnInspectorOpen(false);
                 displayView(studioViewMode(view));
                 setDrawer(null);
             }
@@ -804,8 +819,8 @@ export default function SonicInterface() {
 
     // SSNN is a local, foreground instrument. Returning does not re-arm it.
     useEffect(() => {
-        if (viewMode !== 'ssnn') stopSsnn();
-    }, [viewMode, stopSsnn]);
+        if (!ssnnWorkspace || presentation) stopSsnn();
+    }, [ssnnWorkspace, presentation, stopSsnn]);
 
     const releasePlaylist = useRef(false);
     const cycleOrigin = useRef(0);
@@ -1043,8 +1058,12 @@ export default function SonicInterface() {
         setCurrentCode(draft.source);
         setSourceRevision(revision => revision + 1);
     };
-    const browserVisible = narrow ? drawer === 'browser' : browserDock;
+    const browserVisible = !ssnnWorkspace && (narrow ? drawer === 'browser' : browserDock);
     const assistantVisible = narrow ? drawer === 'assistant' : (assistantDock ?? wide);
+    const resizedChatWidth = chatWidth === null ? null : Math.max(minChatWidth, chatWidth);
+    const defaultChatWidth = ssnnWorkspace
+        ? Math.max(285, Math.min(window.innerWidth * .205, 388))
+        : window.innerWidth * .252;
     const trackMixerView = isPlaylist || viewMode === 'simple';
     const mixerVisible = mobile ? drawer === 'mixer' : trackMixerView ? mixerDock : instrumentMixer;
     const [draftTools, setDraftTools] = useState(false);
@@ -1056,6 +1075,7 @@ export default function SonicInterface() {
     };
     const rememberTrigger = () => { lastTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; };
     const toggleBrowser = () => {
+        if (ssnnWorkspace) return;
         if (narrow) {
             if (drawer === 'browser') closeDrawer();
             else { lastTrigger.current = browserTrigger.current; setDrawer('browser'); }
@@ -1134,13 +1154,33 @@ export default function SonicInterface() {
         }
         return false;
     };
+    const labFiles = useSsnnLabFiles({
+        readSession: () => ({ name: projectName, state, arrangement: playlistRef.current, transportMode, ssnn: ssnn.readState() }),
+        restoreSession: session => {
+            stop();
+            stopSsnn();
+            omitTimelineHistory.current = true;
+            updatePlaylist(session.arrangement);
+            setBeatPosition(0);
+            setProjectName(session.name);
+            setTransportMode(session.transportMode);
+            restoreSonicStateSnapshot(session.state);
+            ssnn.updateLocal(session.ssnn);
+        },
+        readPreset: ssnn.readState,
+        restorePreset: ssnn.updateLocal,
+        duplicatePreset: () => ssnnInstrumentActions.current?.duplicatePreset(),
+    });
     useEffect(() => {
         const handleKey = (event: KeyboardEvent) => {
             if (presentation) return;
             if (event.defaultPrevented || event.repeat || event.isComposing) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
+            if (target?.closest('[data-ssnn-menus]')) return;
             if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
-            if (event.code === 'Space' && target?.closest('[data-studio-chat-dock] :is(button, a, summary, audio), .wb-prompt button')) return;
+            if (event.code === 'Space' && target?.closest(
+                '[data-studio-chat-dock] :is(button, a, summary, audio), .wb-prompt button, .ssnn-lab :is(button, a, summary, [role="button"])',
+            )) return;
             const key = event.key.toLowerCase();
             if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
                 if (!event.altKey && !event.shiftKey && (event.ctrlKey !== event.metaKey) && key === 'z' && !drawer) {
@@ -1165,7 +1205,8 @@ export default function SonicInterface() {
             } else if (event.key === 'F5' || event.key === 'F6') {
                 event.preventDefault(); setViewMode(event.key === 'F5' ? 'arrangement' : 'simple');
             } else if (event.key === 'F8') {
-                event.preventDefault(); toggleBrowser();
+                event.preventDefault();
+                if (!ssnnWorkspace) toggleBrowser();
             } else if (event.key === 'F9') {
                 event.preventDefault(); toggleMixer();
             }
@@ -1347,15 +1388,16 @@ export default function SonicInterface() {
         />
     ) : null;
     const chatContents = <StudioChatDock mode={viewMode === 'djmixer' ? 'dj' : 'strudel'} messages={chatMessages}
-        subtitle={viewMode === 'simple' ? 'AI music coding assistant' : undefined}
+        subtitle={viewMode === 'simple' ? 'AI music coding assistant' : ssnnWorkspace ? 'SSNN preset assistant' : undefined}
         bpm={gardenView?.bpm ?? tempo} scale={activeMusicalKey}
         connected={isConnected}
         instrument={gardenView?.track ?? (viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
         gardenCard={gardenCard}
         codeCard={codeRefinementCard}
-        quickSuggestions={viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : undefined}
+        quickSuggestions={viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : ssnnWorkspace ? SSNN_QUICK_SUGGESTIONS : undefined}
         menuTools={chatTools}
-        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'simple' ? 'Describe the music you want to code…' : undefined}
+        placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'simple' ? 'Describe the music you want to code…'
+            : ssnnWorkspace ? 'Ask about SSNN presets or your mix…' : undefined}
         djActions={djActions}
         draft={promptDraft} onDraftChange={setPromptDraft} onSend={submit} onClose={() => setAssistant(false)}
         busy={isThinking || isRefining || gardenThinking} inputRef={inputRef} inputId={narrow ? 'mobile-command-input' : 'command-input'} error={speechError}
@@ -1387,8 +1429,35 @@ export default function SonicInterface() {
         stopOnHome.current();
         const url = studioHomeUrl(new URL(location.href));
         if (location.href !== url.href) history.pushState(null, '', url.href);
+        setSsnnInspectorOpen(false);
         setDrawer(null);
         setPresentation(true);
+    };
+    const labMenus: Record<'File' | 'Edit' | 'Window', SsnnLabMenuItem[]> = {
+        File: [
+            { label: 'Open session…', icon: FolderOpen, select: labFiles.openSession },
+            { label: 'Save session', icon: Save, select: labFiles.saveSession },
+            { label: 'Open SSNN preset…', icon: FolderOpen, select: labFiles.openPreset },
+            { label: 'Save SSNN preset', icon: Save, select: labFiles.savePreset },
+        ],
+        Edit: [
+            { label: 'Duplicate preset', icon: Copy, select: labFiles.duplicatePreset },
+            { label: 'Undo Studio edit', icon: Undo2, select: undoLastStudioAction },
+        ],
+        Window: [
+            { label: 'Living Neural Network', icon: Brain, select: () => setSsnnInspectorOpen(true) },
+            { label: assistantVisible ? 'Hide Strudel chat' : 'Show Strudel chat', icon: MessageSquare, select: opener => {
+                if (!assistantVisible) lastTrigger.current = opener;
+                setAssistant(!assistantVisible);
+            } },
+            { label: 'Home', icon: House, select: openHome },
+            ...navOrder.map(mode => ({
+                label: VIEW_MODE_META[mode].label,
+                icon: VIEW_MODE_META[mode].Icon,
+                current: mode === viewMode,
+                select: () => setViewMode(mode),
+            })),
+        ],
     };
     const submitHome = async (prompt: string, beginCue: BeginHomeCue) => {
         if (!prompt.trim() || pendingHome.current || isThinking) return;
@@ -1448,8 +1517,8 @@ export default function SonicInterface() {
             'data-studio-transport-armed': String(state?.isPlaying === true || editorPlayback !== 'idle'),
             'data-g3d-region': 'topbar',
         }}
-        brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong><button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button></div>}
-        nav={<nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
+        brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong>{!ssnnWorkspace && <button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button>}</div>}
+        nav={ssnnWorkspace ? <SsnnLabMenus groups={labMenus}/> : <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
             const { Icon, label } = VIEW_MODE_META[mode];
             return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
         })}</nav>}
@@ -1474,7 +1543,7 @@ export default function SonicInterface() {
         meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
         status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
         docks={<div className="wb-dock-switches">
-                <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>
+                {!ssnnWorkspace && <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>}
                 <button ref={mixerTrigger} data-hint="Toggle mixer" data-shortcut="F9" onClick={toggleMixer} aria-pressed={mixerVisible} aria-label="Mixer" title="Mixer"><SlidersHorizontal/><span>Mixer</span></button>
                 <button data-hint="Toggle studio assistant" onClick={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }} aria-pressed={assistantVisible} aria-label="Toggle assistant" title="Studio assistant"><MessageSquare/><span>Chat</span></button>
             </div> }
@@ -1482,6 +1551,10 @@ export default function SonicInterface() {
             reducedMotion={reducedMotion} onReducedMotionChange={useGardenStore.getState().setReducedMotion}
             onTestAudio={testAudioOutput} chatOpen={assistantVisible} onToggleChat={() => { if (!assistantVisible) rememberTrigger(); setAssistant(!assistantVisible); }}/>}
         />
+        {ssnnWorkspace && <>
+            <input {...labFiles.fileInputProps} hidden />
+            {labFiles.notice && <p className={labShellStyles.fileNotice} role={labFiles.notice.kind === 'error' ? 'alert' : 'status'}>{labFiles.notice.message}</p>}
+        </>}
         <div className="wb-body">
             {browserVisible && !narrow && <aside className="wb-browser" data-g3d-region="browser" aria-label="Project browser">{browser}</aside>}
             <main className="wb-work">
@@ -1620,21 +1693,23 @@ export default function SonicInterface() {
                         patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
                     <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><DJMixerView bpm={state?.bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal}
                         djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj} onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
-                    {viewMode === 'ssnn' && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}
-                        ssnnState={ssnn.state} onStateChange={ssnn.updateLocal} presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls}/>}/></div>}
+                    {ssnnWorkspace && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}
+                        ssnnState={ssnn.state} onStateChange={ssnn.updateLocal} presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls}/>}
+                        inspectorOpen={ssnnInspectorOpen} onInspectorOpenChange={setSsnnInspectorOpen}
+                        presetActionsRef={ssnnInstrumentActions} onOpenPreset={labFiles.openPreset} onSavePresetFile={labFiles.savePreset}/></div>}
                     <div hidden={viewMode !== 'voice'} className="wb-pane wb-instrument"><VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects}
                         preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
                         textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
                 </div>
                 {!mobile && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementLaneMixer arrangement={arrangement} onUpdate={updatePlaylist}/> : liveMixer}</div>}
                 {!assistantVisible && speechError && <p role="alert" className="wb-error">{speechError}</p>}
-                {!assistantVisible && promptBar()}
+                {!assistantVisible && !ssnnWorkspace && promptBar()}
             </main>
             {!narrow && assistantVisible && <aside className="wb-assistant" data-g3d-region="chat" aria-label="Studio assistant" id="studio-chat"
-                style={chatWidth ? { '--chat-resized-width': `min(${chatWidth}px, calc(100vw - 580px))` } as React.CSSProperties : undefined}>
+                style={resizedChatWidth ? { '--chat-resized-width': `min(${resizedChatWidth}px, calc(100vw - 580px))` } as React.CSSProperties : undefined}>
                 <div className="wb-chat-divider" role="separator" aria-label="Resize Strudel chat" aria-orientation="vertical"
-                    aria-controls="studio-chat" aria-valuemin={340} aria-valuemax={Math.min(640, window.innerWidth - 580)}
-                    aria-valuenow={Math.min(chatWidth ?? window.innerWidth * .252, window.innerWidth - 580)} tabIndex={0}
+                    aria-controls="studio-chat" aria-valuemin={minChatWidth} aria-valuemax={Math.min(640, window.innerWidth - 580)}
+                    aria-valuenow={Math.min(resizedChatWidth ?? defaultChatWidth, window.innerWidth - 580)} tabIndex={0}
                     onPointerDown={e => {
                         if (e.button !== 0) return;
                         resizeOrigin.current = { x: e.clientX, width: e.currentTarget.parentElement!.getBoundingClientRect().width };
@@ -1650,13 +1725,13 @@ export default function SonicInterface() {
                         if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
                         e.preventDefault();
                         const width = e.currentTarget.parentElement!.getBoundingClientRect().width;
-                        resizeChat(e.key === 'Home' ? 340 : e.key === 'End' ? 640 : width + (e.key === 'ArrowLeft' ? 24 : -24));
+                        resizeChat(e.key === 'Home' ? minChatWidth : e.key === 'End' ? 640 : width + (e.key === 'ArrowLeft' ? 24 : -24));
                     }}><GripVertical size={12}/></div>
                 {chatContents}
             </aside>}
         </div>
         <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span><span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
-        {narrow && drawer && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
+        {narrow && drawer && (drawer !== 'browser' || browserVisible) && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
                     <div className="wb-dock-title"><span><SlidersHorizontal/>Mixer</span><button onClick={closeDrawer} aria-label="Close mixer"><X/></button></div>

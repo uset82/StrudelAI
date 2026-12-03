@@ -114,6 +114,15 @@ try {
         await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 });
         await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 });
     }
+    const menuItem = (label) => visible('nav[data-ssnn-menus] [role="menuitem"]', `el.textContent.trim() === ${JSON.stringify(label)}`);
+    async function openWorkspaceFromSsnn(label, description) {
+        await click(await actionVisible(aria('Workspace menu')) ? aria('Workspace menu') : textButton('Window'), 'open SSNN workspace menu');
+        await click(menuItem(label), description);
+    }
+    async function press(key, code) {
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: key, windowsVirtualKeyCode: code });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code });
+    }
     async function sendChat(prompt) {
         await click(aria('Chat command input', 'input'), 'visible chat command input');
         await send('Input.insertText', { text: prompt });
@@ -207,6 +216,8 @@ try {
     assert.equal(modelRequests, 0, 'The typed /ssnn command is handled locally.');
     await idle('drafting a preset from chat');
 
+    await click(aria('Project browser'), 'collapse the desktop Project Browser before entering SSNN');
+    assert.equal(await read(`(${aria('Project browser')}).getAttribute('aria-pressed')`), 'false');
     await click(textButton('SSNN'), 'SSNN tab');
     await waitFor('SSNN preset drafts workspace', () => actionVisible(panel));
     const activePreset = () => read(`(${panel})?.querySelector('span strong')?.textContent`);
@@ -217,7 +228,19 @@ try {
     await waitFor('chat draft available for review', () => actionVisible(apply));
     await idle('opening SSNN');
     const spikeCanvas = 'document.querySelector(".ssnn-monitor canvas")';
-    await waitFor('idle spike matrix has its recessed background', () => read(`Array.from(${spikeCanvas}.getContext('2d').getImageData(0,0,1,1).data).join(',') === '38,49,56,255'`));
+    await waitFor('idle spike matrix has dark olive cells', () => read(`Array.from(${spikeCanvas}.getContext('2d').getImageData(2,2,1,1).data).join(',') === '24,35,29,255'`));
+    assert.equal(await actionVisible(aria('Project browser')), false, 'SSNN hides the Project Browser button');
+    assert.equal(await read('Boolean(document.querySelector(".wb-browser"))'), false);
+    await press('F8', 119);
+    assert.equal(await read('Boolean(document.querySelector(".wb-browser, .wb-drawer-browser"))'), false, 'F8 must not open a Project Browser in SSNN');
+    await read(`(${textButton('File')}).focus()`);
+    await press('ArrowDown', 40);
+    await waitFor('File menu focuses its first item', () => read(`document.activeElement === (${menuItem('Open session…')})`));
+    await press('End', 35);
+    assert.equal(await read(`document.activeElement === (${menuItem('Save SSNN preset')})`), true);
+    await press('Escape', 27);
+    assert.equal(await read(`document.activeElement === (${textButton('File')})`), true, 'Escape returns focus to the File button');
+    assert.equal(await actionVisible(menuItem('Save SSNN preset')), false);
     for (const [width,height] of [[1440,900],[1280,720],[390,844]]) {
         await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 768 });
         await waitFor('primary SSNN activity canvas at ' + width, () => read(`(() => {
@@ -226,6 +249,21 @@ try {
             return ${width} < 768 ? plot.top < input.top && plot.top < synth.top
                 : plot.width > input.width && plot.width > synth.width;
         })()`));
+        assert.equal(await actionVisible(aria('Workspace menu')), width < 768);
+        if (width < 768) {
+            assert.equal(await actionVisible(textButton('File')), false, 'Phone consolidates the three top menus');
+            assert.equal(await read('document.documentElement.scrollWidth <= innerWidth'), true);
+            assert.equal(await read(`(() => {
+                const { width, height } = (${aria('Workspace menu')}).getBoundingClientRect();
+                return width >= 44 && height >= 44;
+            })()`), true, 'Compact menu is a 44px touch target');
+            await click(aria('Workspace menu'), 'open compact File, Edit and Window menu');
+            assert.ok(await actionVisible(menuItem('Save session')));
+            assert.ok(await actionVisible(menuItem('Duplicate preset')));
+            assert.ok(await actionVisible(menuItem('Living Neural Network')));
+            await press('Escape', 27);
+            assert.equal(await read(`document.activeElement === (${aria('Workspace menu')})`), true);
+        }
     }
     await send('Emulation.clearDeviceMetricsOverride');
     await click(discard, 'discard the chat draft');
@@ -250,7 +288,7 @@ try {
     }
 
     if (testPairing) {
-        await click(textButton('Code'), 'open Code for local pairing');
+        await openWorkspaceFromSsnn('Code', 'open Code for local pairing');
         await click(visible('summary', 'el.textContent.trim() === "Connect an IDE locally"'), 'open pairing consent');
         const checkbox = (label) => visible('input[type="checkbox"]', `el.labels?.[0]?.textContent.includes(${JSON.stringify(label)})`);
         await click(checkbox('Share SSNN preset settings'), 'opt in to sharing SSNN settings');
@@ -283,7 +321,7 @@ try {
         await idle('paired preset after local application');
         await click(undo, 'restore PulsesNPercs for audio tests');
         await waitFor('restored PulsesNPercs', async () => await activePreset() === 'PulsesNPercs');
-        await click(textButton('Code'), 'return to pairing controls');
+        await openWorkspaceFromSsnn('Code', 'return to pairing controls');
         await click(textButton('Disconnect IDE'), 'revoke the paired client');
         await waitFor('revocation denies the client', async () => (await call('project')).status === 401);
         await click(textButton('SSNN'), 'return to SSNN');
@@ -302,6 +340,17 @@ try {
     assert.ok(running.neuralRecorders > 0);
     assert.equal(running.mic.length, 0, 'Starting SSNN does not give microphone consent.');
     assert.ok(await liveStopped(), 'Run SSNN works without starting the main transport.');
+
+    const masterGain = () => read("document.querySelector('[aria-label=\"Main gain\"]').value");
+    const masterLevel = () => read("parseFloat(document.querySelector('.ssnn-master-strip .ssnn-strip-meter span').style.transform.slice(7))");
+    const unmutedGain = await masterGain();
+    await waitFor('measured sound reaches the SSNN output', async () => await masterLevel() > 0.25);
+    await click(textButton('Mute'), 'mute only the SSNN output');
+    await waitFor('muting makes the SSNN output silent', async () => await masterLevel() === 0);
+    assert.equal(await masterGain(), unmutedGain, 'Muting must preserve the patch gain.');
+    assert.ok(await hasAction('Stop SSNN'), 'Muting must leave the synth running.');
+    await click(textButton('Mute'), 'restore the SSNN output');
+    await waitFor('unmuting restores the measured output', async () => await masterLevel() > 0.25);
 
     await click(aria('Stop SSNN'), 'stop SSNN without stopping the transport');
     await waitFor('worker terminated and its DSP context became idle', async () => {
@@ -326,7 +375,8 @@ try {
         await waitFor('denied permission leaves no live worker after stop', async () => (await stats()).active.length === 0);
     }
     const stopped = await stats();
-    await click(textButton('Code'), 'open Code for the local playback fixture');
+    await openWorkspaceFromSsnn('Code', 'open Code for the local playback fixture');
+    assert.equal(await read(`(${aria('Project browser')}).getAttribute('aria-pressed')`), 'false', 'SSNN leaves the desktop Project Browser preference intact');
     const unlock = textButton('START AUDIO');
     if (await actionVisible(unlock)) {
         await click(unlock, 'unlock Studio audio');
@@ -352,7 +402,7 @@ try {
     assert.ok(await hasAction('Run SSNN'), 'Opening SSNN after a server settings update does not start it.');
     await click(aria('Run SSNN'), 'start SSNN alongside main playback');
     await waitFor('SSNN parallel worker running', async () => (await stats()).active.length === 1);
-    await click(textButton('Code'), 'leave SSNN');
+    await openWorkspaceFromSsnn('Code', 'leave SSNN');
     await waitFor('leaving SSNN releases the worker and closes the context', async () => {
         const report = await stats();
         return report.active.length === 0 && report.neuralContextStates.every(state => state === 'closed');

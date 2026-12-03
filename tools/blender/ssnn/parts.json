@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "units": {"metresPerUnit": 1, "up": "Z", "origin": "base centre"},
+  "anchorReference": "A 36 cm wide tabletop digital specimen, proportioned from NEWCHANGES/Neural_Tree_8_Views/02_front.png and its side views.",
+  "design": {"variance": 5, "motion": 3, "density": 7, "mood": "grow-subsoil"},
+  "seed": 812457,
+  "parts": [
+    {"name": "MossBank", "sizeMeters": [0.342, 0.152, 0.042], "pivotBlenderXYZ": [0, 0, 0], "shape": "low irregular elliptical bank", "gap_mm": 0},
+    {"name": "Nucleus", "sizeMeters": [0.045, 0.036, 0.043], "pivotBlenderXYZ": [0, -0.008, 0.073], "shape": "slightly lobed amber resin with inner warm structure", "parent": "Roots", "gap_mm": 0},
+    {"name": "Roots", "sizeMeters": [0.245, 0.13, 0.073], "pivotBlenderXYZ": [0, 0, 0], "shape": "radial tapered roots follow bank surface", "parent": "MossBank", "gap_mm": 0},
+    {"name": "Dendrites", "sizeMeters": [0.348, 0.105, 0.118], "pivotBlenderXYZ": [0, -0.008, 0.073], "shape": "eight twisting principal stems carry four selectable branches each", "parent": "Nucleus", "gap_mm": 0},
+    {"name": "Leaves", "sizeMeters": [0.026, 0.012, 0.008], "shape": "arched ovate blades with central rib and lateral veins", "parent": "Dendrites", "gap_mm": 0}
+  ]
+}

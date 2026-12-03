@@ -1,15 +1,112 @@
 'use client';
 
 import './instruments.css';
+import '../styles/optical-key.css';
+import './ssnnLab.css';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { SSNNState, SSNNPreset, SSNNEngineType } from '../types/ssnn';
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import type { SSNNColumnSettings, SSNNEngineType, SSNNPreset, SSNNState } from '../types/ssnn';
 import { SSNNEngine, SSNN_LAYERS, SSNN_NEURONS_PER_LAYER, createDefaultSSNNState } from '../lib/ssnn/engine';
 import { SSNNSynthManager } from '../lib/ssnn/dsp';
 import { SSNNAudioAnalyser } from '../lib/ssnn/fft';
 import { loadAllPresets, savePreset } from '../lib/ssnn/presets';
 import { sanitizeIncomingSsnnConfig } from '../lib/ssnn/safeConfig';
-import { CircuitBoard, Save, FileAudio, RefreshCw, Square, Play, VolumeX } from 'lucide-react';
+import { GARDEN3D } from '../lib/studio/gardenDesignTokens';
+import { CircuitBoard, Save, FileAudio, Headphones, RefreshCw, Square, Play, Volume2, VolumeX } from 'lucide-react';
+import LivingNeuralNetwork, { type SsnnTelemetryFrame } from './LivingNeuralNetwork';
+
+const NETWORK_SLIDERS = [
+    { key: 'morph', label: 'Morph', min: 0, max: 1, step: 0.01, hint: 'Blend the learned spectral weights with random connection weights.' },
+    { key: 'sweight', label: 'Spectral weight', min: -1, max: 1, step: 0.02, hint: 'Adjust the contrast between strong and weak frequencies.' },
+    { key: 'inputGain', label: 'Input gain', min: 0, max: 20, step: 0.1, hint: 'Scale the incoming audio signal before it enters the network.' },
+    { key: 'tau', label: 'Tau', min: 0.5, max: 10, step: 0.1, hint: 'Set how quickly a neuron loses its stored voltage.' },
+    { key: 'spikeDec', label: 'Spike decay', min: 0, max: 1, step: 0.01, hint: 'Set how long spike activity remains visible.' },
+    { key: 'updateRate', label: 'Update rate', min: 0.5, max: 20, step: 0.1, hint: 'Set how many network steps the simulation runs each tick.' },
+] as const;
+
+const ADVANCED_SLIDERS = [
+    { key: 'bernoulli', label: 'Bernoulli', min: 0, max: 1, step: 0.01, hint: 'Set the chance of an injected impulse.' },
+    { key: 'wCoef', label: 'Weight coefficient', min: 0, max: 10, step: 0.1, hint: 'Scale the network’s connection weights.' },
+    { key: 'g4', label: 'G4', min: 0, max: 5, step: 0.05, hint: 'Scale the signal that reaches subsequent layers.' },
+    { key: 'balanceTh', label: 'Firing threshold', min: 0.1, max: 1, step: 0.01, hint: 'Set the voltage a neuron must reach to fire.' },
+] as const;
+
+const QUANTIZE_FIELDS = [
+    { key: 'spikeQth', label: 'Threshold', min: 0.01, max: 1, step: 0.01 },
+    { key: 'envStq', label: 'Division', min: 1, max: 64, step: 1 },
+    { key: 'qntRnd', label: 'Jitter', min: 0, max: 100, step: 1 },
+] as const;
+
+type NumericSsnnParameter = {
+    [Key in keyof SSNNState]: SSNNState[Key] extends number ? Key : never
+}[keyof SSNNState];
+
+const SSNN_ENGINE_LABELS: Record<SSNNEngineType, string> = {
+    pulse: 'Pulse',
+    modal: 'Modal',
+    synaptic: 'Synaptic',
+    granular: 'Granular',
+    fm: 'FM',
+    comb: 'Comb',
+    tape: 'Tape',
+    arpeg: 'Arpeg',
+};
+
+function paintActivity(canvas: HTMLCanvasElement | null, activity?: Float32Array, voices: readonly number[] = []) {
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { width, height } = canvas;
+    const layerWidth = width / SSNN_LAYERS;
+    const cellHeight = height / SSNN_NEURONS_PER_LAYER;
+    ctx.clearRect(0, 0, width, height);
+    for (let layer = 0; layer < SSNN_LAYERS; layer++) {
+        for (let neuron = 0; neuron < SSNN_NEURONS_PER_LAYER; neuron++) {
+            const level = activity?.[layer * SSNN_NEURONS_PER_LAYER + neuron] ?? 0;
+            const x = layer * layerWidth + 1;
+            const y = neuron * cellHeight + 1;
+            ctx.fillStyle = GARDEN3D.canopy;
+            ctx.fillRect(x, y, layerWidth - 2, cellHeight - 2);
+            if (level <= 0.035) continue;
+            ctx.fillStyle = level > 0.9 ? GARDEN3D.sprout : GARDEN3D.chlorophyllDeep;
+            ctx.globalAlpha = Math.min(1, level);
+            ctx.fillRect(x, y, layerWidth - 2, cellHeight - 2);
+            ctx.globalAlpha = 1;
+        }
+    }
+    ctx.strokeStyle = GARDEN3D.amber;
+    ctx.lineWidth = 1;
+    for (const id of voices) {
+        const x = Math.floor(id / SSNN_NEURONS_PER_LAYER) * layerWidth;
+        const y = (id % SSNN_NEURONS_PER_LAYER) * cellHeight;
+        ctx.strokeRect(x + 1.5, y + 1.5, layerWidth - 3, cellHeight - 3);
+    }
+}
+
+function paintTape(canvas: HTMLCanvasElement | null, buffer?: AudioBuffer | null) {
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const { width, height } = canvas;
+    const data = buffer?.getChannelData(0);
+    ctx.clearRect(0, 0, width, height);
+    if (!data) return;
+    const lanes = canvas.dataset.layers === 'all' ? SSNN_LAYERS : 4;
+    const rowHeight = height / lanes;
+    const sampleCount = Math.min(data.length, 500);
+    for (let lane = 0; lane < lanes; lane++) {
+        const y = lane * rowHeight + rowHeight / 2;
+        const offset = Math.floor(lane * (data.length - sampleCount) / Math.max(lanes - 1, 1));
+        ctx.strokeStyle = lanes === 4 && lane % 2 ? GARDEN3D.chlorophyll : GARDEN3D.sprout;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x < width; x++) {
+            const value = data[offset + Math.floor(x * sampleCount / width)] ?? 0;
+            const position = y - Math.max(-1, Math.min(1, value * 3)) * rowHeight * 0.42;
+            if (x === 0) ctx.moveTo(x, position);
+            else ctx.lineTo(x, position);
+        }
+        ctx.stroke();
+    }
+}
 
 interface SSNNSynthesizerProps {
     sessionBpm: number;
@@ -18,9 +115,17 @@ interface SSNNSynthesizerProps {
     ssnnState?: SSNNState;
     onStateChange?: (state: Partial<SSNNState>) => void;
     presetDrafts?: React.ReactNode;
+    inspectorOpen?: boolean;
+    onInspectorOpenChange?: (open: boolean) => void;
+    presetActionsRef?: React.Ref<{ duplicatePreset: () => void }>;
+    onOpenPreset?: () => void;
+    onSavePresetFile?: () => void;
 }
 
-export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ssnnState, onStateChange, presetDrafts }: SSNNSynthesizerProps) {
+export function SSNNSynthesizer({
+    sessionBpm, isPlaying, workstationAnalyser, ssnnState, onStateChange, presetDrafts,
+    inspectorOpen, onInspectorOpenChange, presetActionsRef, onOpenPreset, onSavePresetFile,
+}: SSNNSynthesizerProps) {
     // 1. Core Synthesis State
     const [presets, setPresets] = useState<SSNNPreset[]>([]);
     const [state, setState] = useState<SSNNState>(() => ({
@@ -33,6 +138,9 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const [isSsnnAudioReady, setIsSsnnAudioReady] = useState(false);
     const [workstationListen, setWorkstationListen] = useState(false);
     const [micNotice, setMicNotice] = useState('');
+    const [localInspectorOpen, setLocalInspectorOpen] = useState(false);
+    const [muted, setMuted] = useState(false);
+    const [allTapeLayers, setAllTapeLayers] = useState(false);
     const currentWorkstationAnalyser = workstationListen && isPlaying ? workstationAnalyser : null;
 
     // Audio & Neural Engine References
@@ -58,6 +166,14 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     const lastAudioTriggerRef = useRef<number>(0);
     const fallbackNeuronCursorRef = useRef<number>(0);
     const stateRef = useRef<SSNNState>(state);
+    const telemetry = useRef<SsnnTelemetryFrame | null>(null);
+    const lastRoutedSpikes = useRef<readonly number[]>([]);
+    const mutedRef = useRef(false);
+    const masterAnalyserRef = useRef<AnalyserNode | null>(null);
+    const masterMeterNode = useRef<HTMLSpanElement>(null);
+    const masterMeterSamples = useRef(new Float32Array(256));
+    const channelMeterNodes = useRef<(HTMLSpanElement | null)[]>([]);
+    const channelActivity = useRef([0, 0, 0, 0]);
 
     const disconnectMicrophone = useCallback(() => {
         const microphoneSource = microphoneSourceRef.current;
@@ -116,7 +232,15 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         engineRef.current = null;
         synthRef.current = null;
         analyserRef.current = null;
+        telemetry.current = null;
+        lastRoutedSpikes.current = [];
+        masterAnalyserRef.current = null;
+        channelActivity.current.fill(0);
+        if (masterMeterNode.current) masterMeterNode.current.style.transform = 'scaleY(0)';
+        for (const node of channelMeterNodes.current) if (node) node.style.transform = 'scaleY(0)';
         if (spikeCountRef.current) spikeCountRef.current.textContent = '0';
+        paintActivity(gridCanvasRef.current);
+        paintTape(waveCanvasRef.current);
     }, [disconnectMicrophone, stopLoops]);
 
     const setNeuralInputLabel = (label: string) => {
@@ -133,7 +257,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (mainOutputGainRef.current) {
             const now = audioContextRef.current?.currentTime || 0;
             mainOutputGainRef.current.gain.cancelScheduledValues(now);
-            mainOutputGainRef.current.gain.setTargetAtTime(nextState.isEnabled ? nextState.mgain : 0, now, 0.025);
+            mainOutputGainRef.current.gain.setTargetAtTime(nextState.isEnabled && !mutedRef.current ? nextState.mgain : 0, now, 0.025);
         }
     }, []);
 
@@ -144,7 +268,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     }, [onStateChange, syncLiveState]);
 
     // Synchronize parent SSNN state updates (such as AI commands)
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!ssnnState) return;
         const next = {
             ...stateRef.current,
@@ -181,6 +305,10 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         limiter.release.value = 0.18;
         output.connect(limiter);
         limiter.connect(ctx.destination);
+        const meter = ctx.createAnalyser();
+        meter.fftSize = 256;
+        limiter.connect(meter);
+        masterAnalyserRef.current = meter;
         mainOutputGainRef.current = output;
 
         engineRef.current = new SSNNEngine(liveState);
@@ -201,8 +329,9 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (ctx.state === 'suspended') await ctx.resume();
         if (audioContextRef.current !== ctx || !stateRef.current.isEnabled) return;
         if (ctx.state !== 'running') throw new Error('SSNN audio context did not start.');
+        syncLiveState(stateRef.current);
         setIsSsnnAudioReady(true);
-    }, []);
+    }, [syncLiveState]);
 
     // The global Stop action releases the same graph as the SSNN button.
     useEffect(() => {
@@ -224,8 +353,8 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         if (!state.isEnabled || !isSsnnAudioReady || !engineRef.current || !synthRef.current) {
             stopLoops();
             setNeuralInputLabel(state.isEnabled ? 'INITIALIZING' : 'OFF');
-            drawGridCanvas();
-            drawWaveformCanvas();
+            paintActivity(gridCanvasRef.current);
+            paintTape(waveCanvasRef.current);
             return;
         }
 
@@ -238,6 +367,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
             if (visualSpikes) {
                 engine.visualSpikes.set(visualSpikes);
             }
+            telemetry.current = { activity: engine.visualSpikes, spikes: spikesThisFrame };
 
             const spikesByLayer: { [key: number]: number[] } = {};
             spikesThisFrame.forEach(idx => {
@@ -250,7 +380,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
 
             const selectedSpikes: number[] = [];
             const layers = Object.keys(spikesByLayer).map(Number);
-            
+
             const maxVoicesPerTick = 3;
             let added = true;
             while (selectedSpikes.length < maxVoicesPerTick && added) {
@@ -278,12 +408,18 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                 }
             }
 
-            selectedSpikes.forEach((neuronIdx, index) => {
+            const routed = selectedSpikes.filter((neuronIdx, index) => {
                 const scheduled = audioNow + 0.035 + index * 0.006;
                 if (synth.triggerSpike(neuronIdx, 0.72, sessionBpm, scheduled)) {
                     lastAudioTriggerRef.current = scheduled;
+                    return true;
                 }
+                return false;
             });
+            lastRoutedSpikes.current = routed;
+            for (const id of routed) {
+                channelActivity.current[Math.floor(id / SSNN_NEURONS_PER_LAYER) % 4] = 1;
+            }
 
             if (spikeCountRef.current) {
                 spikeCountRef.current.textContent = String(spikesThisFrame.length);
@@ -375,8 +511,23 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         const renderLoop = (timestamp: number) => {
             if (timestamp - lastPaint >= 33) {
                 lastPaint = timestamp;
-                drawWaveformCanvas();
-                drawGridCanvas();
+                paintTape(waveCanvasRef.current, synthRef.current?.getRecordBuffer());
+                const currentState = stateRef.current;
+                paintActivity(gridCanvasRef.current, currentState.spikeVis ? engineRef.current?.visualSpikes : undefined,
+                    currentState.spikeVis && currentState.voiceAlloc ? lastRoutedSpikes.current : []);
+                for (let index = 0; index < channelActivity.current.length; index++) {
+                    const node = channelMeterNodes.current[index];
+                    const activity = channelActivity.current[index] *= 0.76;
+                    if (node) node.style.transform = `scaleY(${activity.toFixed(3)})`;
+                }
+                if (masterAnalyserRef.current && masterMeterNode.current) {
+                    const samples = masterMeterSamples.current;
+                    masterAnalyserRef.current.getFloatTimeDomainData(samples);
+                    let peak = 0;
+                    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+                    const level = Math.max(0, Math.min(1, (20 * Math.log10(peak) + 60) / 60));
+                    masterMeterNode.current.style.transform = `scaleY(${level.toFixed(3)})`;
+                }
             }
             animationFrameRef.current = requestAnimationFrame(renderLoop);
         };
@@ -444,103 +595,6 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         };
     }, [commitState, disconnectMicrophone, isSsnnAudioReady, state.isEnabled, state.specListen]);
 
-    // Sync parameters to engine & synth refs
-    useEffect(() => {
-        syncLiveState(state);
-    }, [state, syncLiveState, isSsnnAudioReady]);
-
-    // 4. Waveform Canvas Drawer
-    const drawWaveformCanvas = () => {
-        const canvas = waveCanvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.fillStyle = '#263138';
-        ctx.fillRect(0, 0, w, h);
-
-        const synth = synthRef.current;
-        const engine = engineRef.current;
-        if (!synth || !engine) return;
-
-        const buffer = synth.getRecordBuffer();
-        if (!buffer) return;
-
-        const data = buffer.getChannelData(0);
-        const bufferLen = data.length;
-        const liveState = engine.getState();
-
-        // Render 32 layers of horizontal offset slices
-        const rowHeight = h / SSNN_LAYERS;
-        
-        ctx.lineWidth = 1.0;
-        
-        for (let layer = 0; layer < SSNN_LAYERS; layer++) {
-            const y = layer * rowHeight + rowHeight / 2.0;
-
-            // Offset of layer
-            const offsetPercent = layer / SSNN_LAYERS;
-            const startIdx = Math.floor(offsetPercent * (bufferLen - 500));
-
-            // Draw layer grid line
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
-            ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(w, y);
-            ctx.stroke();
-
-            // Draw visual waveforms slice
-            ctx.beginPath();
-            ctx.strokeStyle = liveState.activeEngines.includes('granular') || liveState.activeEngines.includes('tape')
-                ? 'rgba(197, 165, 124, 0.85)'
-                : 'rgba(148, 179, 183, 0.8)';
-
-            for (let i = 0; i < w; i++) {
-                const sampleIdx = startIdx + Math.floor((i / w) * 500);
-                const sampleVal = data[sampleIdx] || 0.0;
-                const offset = sampleVal * (rowHeight * 1.5);
-                
-                if (i === 0) {
-                    ctx.moveTo(i, y + offset);
-                } else {
-                    ctx.lineTo(i, y + offset);
-                }
-            }
-            ctx.stroke();
-
-        }
-    };
-
-    // Draw SNN activity directly on canvas at a capped visual frame rate.
-    const drawGridCanvas = () => {
-        const canvas = gridCanvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const w = canvas.width;
-        const h = canvas.height;
-
-        ctx.fillStyle = '#263138';
-        ctx.fillRect(0, 0, w, h);
-
-        const engine = engineRef.current;
-        const spikes = engine?.getState().spikeVis ? engine.visualSpikes : null;
-        const layerWidth = w / SSNN_LAYERS;
-        const cellHeight = h / SSNN_NEURONS_PER_LAYER;
-        for (let layer = 0; layer < SSNN_LAYERS; layer++) {
-            for (let neuron = 0; neuron < SSNN_NEURONS_PER_LAYER; neuron++) {
-                const strength = spikes?.[layer * SSNN_NEURONS_PER_LAYER + neuron] ?? 0;
-                ctx.fillStyle = strength > 0.05
-                    ? `rgba(191, 215, 135, ${0.3 + strength * 0.7})`
-                    : (layer % 4 === 0 ? '#46545b' : '#35424a');
-                ctx.fillRect(layer * layerWidth + 1, neuron * cellHeight + 1, layerWidth - 2, cellHeight - 2);
-            }
-        }
-    };
-
     const stopSsnn = useCallback(() => {
         const next = { ...stateRef.current, isEnabled: false, specListen: false };
         commitState(next);
@@ -570,7 +624,7 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     };
 
     // 5. Preset operations
-    const applyPreset = (preset: SSNNPreset) => {
+    const applyPreset = useCallback((preset: SSNNPreset) => {
         const next = {
             ...createDefaultSSNNState(),
             ...sanitizeIncomingSsnnConfig(preset.state),
@@ -583,48 +637,62 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
         };
         commitState(next);
         setInfoText(`Loaded Preset ${preset.id}: ${preset.name}`);
-    };
+    }, [commitState]);
 
     const handleSavePreset = () => {
-        const customName = state.presetName.trim() || `SSNN_preset_${state.activePreset}`;
+        const current = stateRef.current;
+        const customName = current.presetName.trim() || `SSNN_preset_${current.activePreset}`;
         const newPreset: SSNNPreset = {
-            id: state.activePreset,
+            id: current.activePreset,
             name: customName,
-            state: { ...state, isEnabled: false, specListen: false }
+            state: { ...current, isEnabled: false, specListen: false }
         };
         savePreset(newPreset);
-        
+
         // Reload presets
         const updated = loadAllPresets();
         setPresets(updated);
-        setInfoText(`Successfully saved Preset ${state.activePreset} as: "${customName}"`);
+        setInfoText(`Saved ${customName} to slot ${current.activePreset}`);
     };
 
-    const handleDuplicatePreset = () => {
-        // Find next empty preset ID or add to end
-        const nextId = presets.length + 1;
+    const handleDuplicatePreset = useCallback(() => {
+        const current = stateRef.current;
+        const used = new Set(loadAllPresets().map(preset => preset.id));
+        const nextId = Array.from({ length: 12 }, (_, index) => index + 1).find(id => !used.has(id));
+        if (nextId === undefined) {
+            setInfoText('All 12 preset slots are occupied.');
+            return;
+        }
         const newPreset: SSNNPreset = {
             id: nextId,
-            name: `${state.presetName}_dup`,
-            state: { ...state, isEnabled: false, specListen: false }
+            name: `${current.presetName.slice(0, 60)} copy`,
+            state: { ...current, isEnabled: false, specListen: false }
         };
         savePreset(newPreset);
-        
+
         const updated = loadAllPresets();
         setPresets(updated);
         applyPreset(newPreset);
         setInfoText(`Duplicated preset to Slot ${nextId}`);
+    }, [applyPreset]);
+
+    useImperativeHandle(presetActionsRef, () => ({ duplicatePreset: handleDuplicatePreset }), [handleDuplicatePreset]);
+
+    const toggleMute = () => {
+        const next = !mutedRef.current;
+        mutedRef.current = next;
+        setMuted(next);
+        syncLiveState(stateRef.current);
+        setInfoText(next ? 'SSNN output muted' : 'SSNN output unmuted');
     };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const handleParameterChange = (key: keyof SSNNState, val: any) => {
+    const handleParameterChange = <Key extends keyof SSNNState>(key: Key, val: SSNNState[Key]) => {
         const next = { ...stateRef.current, [key]: val };
         commitState(next);
         setInfoText(`${String(key)} → ${val}`);
     };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const handleColumnChange = (colIdx: number, key: keyof typeof state.columns[0], val: any) => {
+    const handleColumnChange = <Key extends keyof SSNNColumnSettings>(colIdx: number, key: Key, val: SSNNColumnSettings[Key]) => {
         const current = stateRef.current;
         const nextCols = [...current.columns];
         nextCols[colIdx] = { ...nextCols[colIdx], [key]: val };
@@ -644,173 +712,111 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
     };
 
     return (
-        <div className="instrument ssnn-instrument studio-scrollbar">
-            {/* Header / Info bar */}
+        <div className="instrument ssnn-instrument ssnn-lab studio-scrollbar">
             <header className="ssnn-console-head">
-                <div className="flex min-w-0 items-center gap-3">
-                    <CircuitBoard className="h-5 w-5 shrink-0 text-amber-500" />
-                    <div className="min-w-0">
-                        <h2 className="truncate text-sm font-semibold tracking-wide text-amber-400">SSNN synthesizer</h2>
-                        <p className="truncate text-[10px] text-slate-500 uppercase tracking-widest font-bold">32 layers · 960 neurons</p>
+                <div className="ssnn-lab-heading">
+                    <div className="ssnn-lab-mark"><CircuitBoard aria-hidden="true" /></div>
+                    <div>
+                        <h2>Neural Sound Laboratory</h2>
+                        <p>SSNN · 32 layers · 960 neurons</p>
                     </div>
                 </div>
-                
                 <div className="ssnn-run-controls">
-                    {state.isEnabled ? (
-                        <button
-                            type="button"
-                            onClick={() => { stopSsnn(); }}
-                            aria-label="Stop SSNN"
-                            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-400/80 bg-rose-500/25 px-3.5 py-1.5 text-xs font-bold text-rose-100 shadow-[0_0_12px_rgba(244,63,94,0.3)] hover:bg-rose-500/35 transition-all"
-                        >
-                            <Square className="h-3 w-3 fill-current text-rose-200" />
-                            STOP SSNN
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            onClick={() => { void toggleSsnnRun(); }}
-                            aria-label="Run SSNN"
-                            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-500/15 px-3.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-500/25 transition-all"
-                        >
-                            <Play className="h-3 w-3 fill-current text-amber-300" />
-                            RUN SSNN
-                        </button>
-                    )}
-
                     <button
                         type="button"
-                        onClick={() => {
-                            stopSsnn();
-                            handleParameterChange('mgain', 0);
-                        }}
-                        className="flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-slate-400 hover:bg-white/[0.08] hover:text-slate-200 transition-colors"
-                        title="Mute SSNN output immediately"
+                        aria-label={state.isEnabled ? 'Stop SSNN' : 'Run SSNN'}
+                        onClick={() => { void toggleSsnnRun(); }}
+                        className={'ssnn-lab-key ssnn-run-key' + (state.isEnabled ? ' is-running' : '')}
                     >
-                        <VolumeX className="h-3.5 w-3.5" />
+                        {state.isEnabled ? <Square aria-hidden="true" /> : <Play aria-hidden="true" />}
+                        {state.isEnabled ? 'Stop SSNN' : 'Run SSNN'}
+                    </button>
+                    <button type="button" className="ssnn-lab-key" onClick={toggleMute} aria-pressed={muted}
+                        title={muted ? 'Unmute SSNN output' : 'Mute SSNN output'}>
+                        {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
                         Mute
                     </button>
-                    <label className="ssnn-preset-select">Preset
+                    <label className="ssnn-preset-select"><span className="sr-only">Preset</span>
                         <select value={state.activePreset} onChange={event => {
                             const preset = presets.find(item => item.id === Number(event.currentTarget.value));
                             if (preset) applyPreset(preset);
                         }}>
-                            {presets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                            {!presets.some(item => item.id === state.activePreset) && <option value={state.activePreset}>{state.presetName}</option>}
+                            {presets.map(item => <option key={item.id} value={item.id}>
+                                {item.id === state.activePreset ? state.presetName : item.name}
+                            </option>)}
                         </select>
                     </label>
                     <div className="ssnn-readout">
-                        INPUT: <span ref={neuralInputRef} className="font-bold">OFF</span>
+                        Input <strong ref={neuralInputRef}>OFF</strong>
                     </div>
                     <div className="ssnn-readout">
-                        Spikes <span ref={spikeCountRef} className="inline-block min-w-[3ch] text-right font-bold">0</span>
+                        Spikes <strong ref={spikeCountRef}>0</strong>
                     </div>
-                    {infoText && <span className="ssnn-run-status" role="status">{infoText}</span>}
                 </div>
             </header>
 
-            {/* main synthesiser layout split in grid */}
             <main className="ssnn-workbench">
-                
-                {/* 1. Left Controller Panel */}
-                <section className="instrument-panel ssnn-controls">
-                    <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2">
-                        Network Controllers
-                    </div>
+                <div className="ssnn-monitor-stack">
+                    <section className="instrument-panel ssnn-monitor" aria-label="Network activity" data-running={state.isEnabled && state.spikeVis}>
+                        <header className="ssnn-monitor-header">
+                            <h3>Network activity</h3>
+                            <span>{state.isEnabled ? (state.spikeVis ? 'Running' : 'Display off') : 'Stopped'}</span>
+                        </header>
+                        <div className="ssnn-layer-scale" aria-hidden="true"><span>Layer 1</span><span>8</span><span>16</span><span>24</span><span>32</span></div>
+                        <canvas ref={gridCanvasRef} width={640} height={420} aria-label="Spike activity by layer and neuron" />
+                    </section>
+                    <section className="instrument-panel ssnn-tape" aria-label="Tape buffers">
+                        <header className="ssnn-monitor-header">
+                            <h3>Tape buffers</h3>
+                            <button type="button" className="ssnn-lab-key ssnn-tape-detail" aria-pressed={allTapeLayers}
+                                onClick={() => setAllTapeLayers(!allTapeLayers)}>
+                                {allTapeLayers ? 'Show 4 traces' : 'Show all 32'}
+                            </button>
+                        </header>
+                        <canvas ref={waveCanvasRef} width={480} height={allTapeLayers ? 256 : 64}
+                            data-layers={allTapeLayers ? 'all' : 'overview'}
+                            aria-label={allTapeLayers ? 'All 32 tape buffer traces' : 'Tape buffer overview, four audio traces'} />
+                    </section>
+                    <LivingNeuralNetwork telemetry={telemetry} running={state.isEnabled && isSsnnAudioReady}
+                        visible={state.spikeVis} expanded={inspectorOpen ?? localInspectorOpen}
+                        onExpandedChange={onInspectorOpenChange ?? setLocalInspectorOpen} />
+                </div>
 
-                    {/* SpecListen Toggle */}
-                    <div className="flex flex-col gap-1">
-                        <button
-                            type="button"
-                            disabled={!state.isEnabled || !isSsnnAudioReady}
-                            aria-pressed={state.specListen}
+                <section className="instrument-panel ssnn-controls" aria-label="Network controls">
+                    <h3>Network controls</h3>
+                    <div className="ssnn-network-inputs">
+                        <button type="button" className="ssnn-lab-key"
+                            disabled={!state.isEnabled || !isSsnnAudioReady} aria-pressed={state.specListen}
                             onClick={() => { setMicNotice(''); setWorkstationListen(false); handleParameterChange('specListen', !state.specListen); }}
-                            title="Opt in to microphone FFT learning while SSNN is running."
-                            className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold tracking-wide transition-colors disabled:opacity-40 ${
-                                state.specListen
-                                    ? 'border-amber-500 bg-amber-500/10 text-amber-200'
-                                    : 'border-white/10 bg-white/[0.02] text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                            }`}
-                        >
-                            <span className="flex items-center gap-1.5">
-                                <FileAudio className="h-4 w-4" />
-                                SpecListen
-                            </span>
-                            <span className={`h-2 w-2 rounded-full ${state.specListen ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]' : 'bg-slate-600'}`} />
+                            title="Opt in to microphone FFT learning while SSNN is running.">
+                            <FileAudio aria-hidden="true" /> SpecListen
                         </button>
-                        <button type="button" aria-pressed={workstationListen} disabled={!isPlaying || !state.isEnabled || !isSsnnAudioReady || !workstationAnalyser}
-                            className="rounded-lg border border-white/10 px-3 py-2 text-left text-xs text-slate-200 hover:border-amber-300/50 disabled:opacity-40"
-                            onClick={() => { if (stateRef.current.specListen) handleParameterChange('specListen', false); setWorkstationListen((on) => !on); }}>
-                            Listen to Studio mix{workstationListen ? ' · On' : ''}
+                        <button type="button" className="ssnn-lab-key"
+                            aria-pressed={workstationListen} disabled={!isPlaying || !state.isEnabled || !isSsnnAudioReady || !workstationAnalyser}
+                            onClick={() => { if (stateRef.current.specListen) handleParameterChange('specListen', false); setWorkstationListen(on => !on); }}>
+                            <Headphones aria-hidden="true" /> Listen to Studio mix
                         </button>
-                        {micNotice && <p role="status" className="text-xs text-amber-200">{micNotice}</p>}
+                        {micNotice && <p role="status" className="ssnn-mic-notice">{micNotice}</p>}
                     </div>
 
-                    {/* Left sliders */}
-                    <div className="flex flex-col gap-3">
-                        {[
-                            { key: 'morph', label: 'Morph', min: 0.0, max: 1.0, step: 0.01, desc: 'Morph: Interpolates weights between a randomly distributed network (0.0) and the FFT-learned network (1.0).' },
-                            { key: 'sweight', label: 'Sweight', min: -1.0, max: 1.0, step: 0.02, desc: 'Sweight: Adjusts spectral contrast. Positive values strengthen strong frequencies; negative values vice versa.' },
-                            { key: 'inputGain', label: 'InputGain', min: 0.0, max: 20.0, step: 0.1, desc: 'InputGain: Scales amplification of the incoming audio signal fed into the network.' },
-                            { key: 'bernoulli', label: 'Bernoulli', min: 0.0, max: 1.0, step: 0.01, desc: 'Bernoulli: Controls probability threshold of random stochastic voltage spikes injected into neurons.' },
-                            { key: 'tau', label: 'Tau', min: 0.5, max: 10.0, step: 0.1, desc: 'Tau: The decay time constant of the membrane voltage leak in the Leaky-Integrate-and-Fire equation.' },
-                            { key: 'spikeDec', label: 'SpikeDec', min: 0.0, max: 1.0, step: 0.01, desc: 'SpikeDec: Sets visual fade rate of active spike overlays on the visualizers.' },
-                            { key: 'wCoef', label: 'wCoef', min: 0.0, max: 10.0, step: 0.1, desc: 'wCoef: Scalar multiplier coefficient for synaptic connection weights.' },
-                            { key: 'g4', label: 'G4', min: 0.0, max: 5.0, step: 0.05, desc: 'G4: Overall output multiplier scaling spikes output triggering synthesis engines.' },
-                            { key: 'updateRate', label: 'UpdateRate', min: 0.5, max: 20.0, step: 0.1, desc: 'UpdateRate: Simulating speeds of SNN updates per execution step (visual speed).' },
-                            { key: 'buffLen', label: 'BuffLen', min: 5000, max: 50000, step: 1000, desc: 'BuffLen: Sample buffer lengths allocated for the granular and tape synthesis loopers.' },
-                            { key: 'balanceTh', label: 'BalanceTh', min: 0.1, max: 1.0, step: 0.01, desc: 'BalanceTh: Membrane potential threshold required for a neuron to fire a spike.' }
-                        ].map(slider => (
-                            <label 
-                                key={slider.key} 
-                                className="flex flex-col gap-1 rounded bg-black/15 border border-white/5 p-2"
-                                onMouseEnter={() => setInfoText(slider.desc)}
-                            >
-                                <div className="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase">
-                                    <span>{slider.label}</span>
-                                    <span className="font-mono text-slate-300">
-                                        {(() => {
-                                            const val = state[slider.key as keyof SSNNState];
-                                            return typeof val === 'number' ? val : String(val);
-                                        })()}
-                                    </span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min={slider.min}
-                                    max={slider.max}
-                                    step={slider.step}
-                                    value={state[slider.key as keyof SSNNState] as number}
-                                    onChange={(e) => handleParameterChange(slider.key as keyof SSNNState, parseFloat(e.target.value))}
-                                    className="studio-range w-full accent-amber-500 cursor-ew-resize h-1"
-                                />
-                            </label>
-                        ))}
+                    <div className="ssnn-network-sliders">
+                        {NETWORK_SLIDERS.map(slider => renderParamSlider(slider.key, slider.label, slider.min, slider.max, slider.step, slider.hint))}
                     </div>
 
-                    {/* Overlays toggles */}
-                    <div className="grid grid-cols-2 gap-2 mt-2">
-                        <button
-                            type="button"
-                            aria-pressed={state.spikeVis}
-                            onClick={() => handleParameterChange('spikeVis', !state.spikeVis)}
-                            onMouseEnter={() => setInfoText('SpikeVis: Toggles the display of network activity.')}
-                            className={`rounded-md border py-1.5 text-[11px] font-semibold transition-colors ${
-                                state.spikeVis ? 'border-amber-500 bg-amber-500/10 text-amber-200' : 'border-white/10 text-slate-500'
-                            }`}
-                        >
-                            SpikeVis
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => handleParameterChange('voiceAlloc', !state.voiceAlloc)}
-                            onMouseEnter={() => setInfoText('VoiceAlloc: Renders highlight lines showing active synthesis voice assignments.')}
-                            className={`rounded-md border py-1.5 text-[11px] font-semibold transition-colors ${
-                                state.voiceAlloc ? 'border-cyan-500 bg-cyan-500/10 text-cyan-200' : 'border-white/10 text-slate-500'
-                            }`}
-                        >
-                            VoiceAlloc
-                        </button>
-                    </div>
+                    <details className="ssnn-advanced">
+                        <summary>Advanced</summary>
+                        <div className="ssnn-network-sliders">
+                            {ADVANCED_SLIDERS.map(slider => renderParamSlider(slider.key, slider.label, slider.min, slider.max, slider.step, slider.hint))}
+                        </div>
+                        <div className="ssnn-overlay-keys">
+                            <button type="button" className="ssnn-lab-key" aria-pressed={state.spikeVis}
+                                title="Show or hide neuron activity"
+                                onClick={() => handleParameterChange('spikeVis', !state.spikeVis)}>SpikeVis</button>
+                            <button type="button" className="ssnn-lab-key" aria-pressed={state.voiceAlloc}
+                                title="Mark spikes routed to synthesis in the matrix"
+                                onClick={() => handleParameterChange('voiceAlloc', !state.voiceAlloc)}>VoiceAlloc</button>
+                        </div>
 
                     {/* Spiking Model Diagram */}
                     <details className="ssnn-model">
@@ -820,95 +826,64 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                             <svg className="w-full h-full p-2" viewBox="0 0 200 100">
                                 <line x1="10" y1="50" x2="60" y2="50" stroke="#f59e0b" strokeWidth="1.5" />
                                 <text x="15" y="42" fill="#888" fontSize="8">Input I(t)</text>
-                                
+
                                 <circle cx="85" cy="50" r="18" fill="none" stroke="#666" strokeWidth="2" />
                                 <text x="73" y="53" fill="#fff" fontSize="10" fontWeight="bold">V(t)</text>
-                                
+
                                 <line x1="85" y1="68" x2="85" y2="85" stroke="#888" strokeWidth="1" strokeDasharray="2" />
                                 <text x="90" y="80" fill="#666" fontSize="8">Leakage</text>
-                                
+
                                 <line x1="103" y1="50" x2="160" y2="50" stroke="#f59e0b" strokeWidth="1.5" />
                                 <text x="110" y="42" fill="#f59e0b" fontSize="8">Threshold V_th</text>
-                                
+
                                 <path d="M160,50 L170,40 M170,40 L180,60 M180,60 L190,50" fill="none" stroke="#f59e0b" strokeWidth="1.5" />
                                 <text x="165" y="35" fill="#f59e0b" fontSize="8" fontWeight="bold">Spike!</text>
                             </svg>
                         </div>
                     </details>
-                </section>
-
-                <section className="instrument-panel ssnn-monitor" aria-label="Network activity">
-                    <header className="ssnn-monitor-header">
-                        <h3>Network activity</h3>
-                        <span>{state.isEnabled ? (state.spikeVis ? 'Running' : 'Display off') : 'Stopped'}</span>
-                    </header>
-                    <div className="ssnn-layer-scale" aria-hidden="true"><span>Layer 1</span><span>8</span><span>16</span><span>24</span><span>32</span></div>
-                    <canvas ref={gridCanvasRef} width={640} height={240} aria-label="Spike activity by layer and neuron" />
-                </section>
-                <section className="instrument-panel ssnn-tape" aria-label="Tape buffers">
-                    <h3>Tape buffers</h3>
-                    <canvas ref={waveCanvasRef} width={480} height={150} aria-label="Recorded audio by layer" />
+                    </details>
                 </section>
 
                 {/* 4. Right Engine Settings Panel */}
-                <section className="instrument-panel ssnn-engines">
-                    <div className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400 border-b border-white/5 pb-2">
-                        Engine settings
-                    </div>
+                <section className="instrument-panel ssnn-engines" aria-label="Engine settings">
+                    <h3>Engine settings</h3>
 
                     {/* SpikeQ (Quantization Settings) */}
-                    <div className="rounded-lg border border-white/5 bg-black/25 p-3">
-                        <div className="flex items-center justify-between">
-                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Spike Quantize (SpikeQ)</span>
+                    <div className="ssnn-engine-module ssnn-quantize">
+                        <div className="flex items-center justify-between gap-2">
+                            <span>Spike quantize</span>
                             <button
                                 type="button"
+                                className="ssnn-lab-key"
+                                aria-label="Spike quantize"
+                                aria-pressed={state.spikeQ}
                                 onClick={() => handleParameterChange('spikeQ', !state.spikeQ)}
-                                className={`rounded px-2.5 py-0.5 text-[10px] font-bold transition-colors ${
-                                    state.spikeQ 
-                                        ? 'bg-amber-500 text-slate-950' 
-                                        : 'bg-white/5 text-slate-500 hover:text-slate-300'
-                                }`}
                             >
-                                {state.spikeQ ? 'spikeQ ON' : 'spikeQ OFF'}
+                                {state.spikeQ ? 'On' : 'Off'}
                             </button>
                         </div>
-                        
-                        <div className="mt-3 grid grid-cols-3 gap-2">
-                            <label className="flex flex-col gap-0.5">
-                                <span className="text-[8px] font-bold uppercase text-slate-500">SpikeQth</span>
-                                <input 
-                                    type="number" 
-                                    min={0.01} 
-                                    max={1.0} 
-                                    step={0.05} 
-                                    value={state.spikeQth} 
-                                    onChange={e => handleParameterChange('spikeQth', parseFloat(e.target.value))}
-                                    className="rounded border border-white/10 bg-black/45 px-1 py-0.5 font-mono text-[10px] text-amber-200 w-full text-center"
-                                />
-                            </label>
-                            <label className="flex flex-col gap-0.5">
-                                <span className="text-[8px] font-bold uppercase text-slate-500">EnvSTq</span>
-                                <input 
-                                    type="number" 
-                                    min={1} 
-                                    max={64} 
-                                    value={state.envStq} 
-                                    onChange={e => handleParameterChange('envStq', parseInt(e.target.value, 10))}
-                                    className="rounded border border-white/10 bg-black/45 px-1 py-0.5 font-mono text-[10px] text-amber-200 w-full text-center"
-                                />
-                            </label>
-                            <label className="flex flex-col gap-0.5">
-                                <span className="text-[8px] font-bold uppercase text-slate-500">QntRnd</span>
-                                <input 
-                                    type="number" 
-                                    min={0} 
-                                    max={100} 
-                                    value={state.qntRnd} 
-                                    onChange={e => handleParameterChange('qntRnd', parseInt(e.target.value, 10))}
-                                    className="rounded border border-white/10 bg-black/45 px-1 py-0.5 font-mono text-[10px] text-amber-200 w-full text-center"
-                                />
-                            </label>
-                        </div>
+
+                        <details className="ssnn-quantize-options">
+                            <summary>Quantize settings</summary>
+                            <div className="mt-2 grid grid-cols-3 gap-2">
+                                {QUANTIZE_FIELDS.map(({ key, label, min, max, step }) => (
+                                    <label className="flex min-w-0 flex-col gap-0.5" key={key}>
+                                        <span>{label}</span>
+                                        <input type="number" min={min} max={max} step={step} key={state[key]}
+                                            defaultValue={state[key]} className="w-full font-mono"
+                                            onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                                            onBlur={event => {
+                                                const input = event.currentTarget;
+                                                if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+                                                    handleParameterChange(key, input.valueAsNumber);
+                                                } else {
+                                                    input.value = String(stateRef.current[key]);
+                                                }
+                                            }} />
+                                    </label>
+                                ))}
+                            </div>
+                        </details>
                     </div>
 
                     {/* Global Dials (Tuning, Decay, WetDry) */}
@@ -924,10 +899,10 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                     </div>
 
                     {/* Scale Selector */}
-                    <label className="flex flex-col gap-1 rounded bg-black/15 border border-white/5 p-2.5">
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em]">Scala Scale Selection</span>
-                        <div className="flex gap-2 items-center mt-1">
+                    <div className="ssnn-engine-module">
+                        <div className="flex gap-2 items-center">
                             <select
+                                aria-label="Scala scale"
                                 value={state.tuningScale}
                                 onChange={e => handleParameterChange('tuningScale', e.target.value)}
                                 className="flex-1 rounded border border-white/10 bg-black/45 px-2 py-1 text-xs text-slate-300 font-semibold"
@@ -939,80 +914,48 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                                 <option value="5th">Perfect Fifths (2 notes)</option>
                             </select>
                             <label className="flex items-center gap-1 cursor-pointer">
-                                <input 
-                                    type="checkbox" 
-                                    checked={state.tune} 
+                                <input
+                                    type="checkbox"
+                                    checked={state.tune}
                                     onChange={e => handleParameterChange('tune', e.target.checked)}
                                     className="accent-amber-500 h-3.5 w-3.5 rounded border border-white/10 bg-black"
                                 />
                                 <span className="text-[10px] text-slate-500 uppercase font-bold">Tune</span>
                             </label>
                         </div>
-                    </label>
-
-                    {/* 8 Synthesis Engines Selectors */}
-                    <div className="rounded-lg border border-white/5 bg-black/15 p-3">
-                        <div className="text-[10px] font-bold text-slate-500 uppercase mb-2.5 tracking-wide">DSP Engine Router</div>
-                        <div className="grid grid-cols-2 gap-2">
-                            {([
-                                { id: 'pulse', label: 'Pulse Oscillator' },
-                                { id: 'modal', label: 'Modal (Wood)' },
-                                { id: 'synaptic', label: 'SYNaptic FM' },
-                                { id: 'granular', label: 'Granular' },
-                                { id: 'fm', label: 'Classic FM' },
-                                { id: 'comb', label: 'Comb Filter' },
-                                { id: 'tape', label: 'Tape Looper' },
-                                { id: 'arpeg', label: 'Arpeggiator' }
-                            ] as Array<{ id: SSNNEngineType; label: string }>).map(eng => {
-                                const active = state.activeEngines.includes(eng.id);
-                                const selectedInConfig = activeEngineConfig === eng.id;
-                                
-                                return (
-                                    <div 
-                                        key={eng.id} 
-                                        className={`flex items-center justify-between rounded px-2.5 py-1.5 transition-colors cursor-pointer border ${
-                                            selectedInConfig 
-                                                ? 'border-amber-500 bg-[#282015]' 
-                                                : 'border-white/5 bg-black/35 hover:bg-white/[0.02]'
-                                        }`}
-                                        onClick={() => setActiveEngineConfig(eng.id)}
-                                    >
-                                        <span className="text-[11px] font-semibold truncate text-slate-300">{eng.id.toUpperCase()}</span>
-                                        
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                toggleEngine(eng.id);
-                                            }}
-                                            className={`h-4.5 w-4.5 rounded-full flex items-center justify-center border transition-colors ${
-                                                active 
-                                                    ? 'border-amber-500 bg-amber-500 text-slate-950 font-extrabold text-[8px]' 
-                                                    : 'border-white/10 bg-white/5'
-                                            }`}
-                                        >
-                                            {active && '✓'}
-                                        </button>
-                                    </div>
-                                );
-                            })}
-                        </div>
                     </div>
 
-                    {/* Active Engine Parameters Editor */}
-                    <div className="rounded-lg border border-white/5 bg-[#12151d] p-3 flex-1 flex flex-col min-h-[180px]">
-                        <div className="text-[10px] font-bold text-amber-500 uppercase mb-3 border-b border-white/5 pb-1">
-                            Engine Params: {activeEngineConfig.toUpperCase()}
+                    <section className="ssnn-engine-module" aria-label="DSP engine router">
+                        <h3>DSP engine router</h3>
+                        <div className="ssnn-engine-grid">
+                            {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
+                                <div className="ssnn-engine-route" key={id} data-selected={activeEngineConfig === id}>
+                                    <button type="button" className="ssnn-lab-key"
+                                        aria-label={label + ' parameters'}
+                                        aria-pressed={activeEngineConfig === id}
+                                        onClick={() => setActiveEngineConfig(id)}>
+                                        {label}
+                                    </button>
+                                    <button type="button" className="ssnn-lab-key ssnn-engine-enable"
+                                        aria-label={label + ' engine'}
+                                        aria-pressed={state.activeEngines.includes(id)}
+                                        onClick={() => toggleEngine(id)}>
+                                        <span aria-hidden="true" />
+                                    </button>
+                                </div>
+                            ))}
                         </div>
-                        
+                    </section>
+
+                    <div className="ssnn-engine-module ssnn-engine-parameters">
+                        <h3>{SSNN_ENGINE_LABELS[activeEngineConfig]} parameters</h3>
                         <div className="flex flex-col gap-2.5 flex-1 justify-start">
                             {/* Render different parameter sliders depending on selected config */}
                             {activeEngineConfig === 'pulse' && (
                                 <>
                                     <div className="text-[10px] text-slate-400 leading-normal">
-                                        Simulates resistor-capacitor discharge rates, transistor decay shapes, and click events.
+                                        Decay sets how long each pulse rings out.
                                     </div>
-                                    {renderParamSlider('decay', 'Capacitor Decay', 0.05, 1.0, 0.01)}
                                 </>
                             )}
 
@@ -1060,9 +1003,9 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                                     {renderParamSlider('cfGain', 'Comb Feedback Gain', 0.0, 2.0, 0.05)}
                                     {renderParamSlider('reson', 'Feedback Damping Q', 0.01, 1.0, 0.01)}
                                     <label className="flex items-center gap-2 cursor-pointer mt-1">
-                                        <input 
-                                            type="checkbox" 
-                                            checked={state.loPass} 
+                                        <input
+                                            type="checkbox"
+                                            checked={state.loPass}
                                             onChange={e => handleParameterChange('loPass', e.target.checked)}
                                             className="accent-amber-500 h-3.5 w-3.5 rounded border border-white/10 bg-black"
                                         />
@@ -1104,225 +1047,123 @@ export function SSNNSynthesizer({ sessionBpm, isPlaying, workstationAnalyser, ss
                 </section>
             </main>
 
-            {/* Bottom Dashboard Area */}
             <footer className="ssnn-output">
-                
-                {/* A. Bottom left controls: Column parameters and spectral shift */}
-                <div className="flex flex-col gap-3 pr-4 max-lg:pr-0 max-lg:pb-3">
-                    
-                    {/* Shift & stepped diagrams */}
-                    <div className="flex gap-4 items-center max-sm:flex-wrap">
-                        <label className="flex flex-col gap-0.5 w-60 max-sm:w-full">
-                            <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase tracking-wide">
-                                <span>Spectral Shift</span>
-                                <span className="font-mono text-amber-500">{state.spectralShift}</span>
-                            </div>
-                            <input 
-                                type="range" 
-                                min={0} 
-                                max={10} 
-                                step={1}
-                                value={state.spectralShift}
-                                onChange={e => handleParameterChange('spectralShift', parseInt(e.target.value, 10))}
-                                className="studio-range w-full accent-amber-500 cursor-ew-resize h-1"
-                            />
-                        </label>
-                        
-                        {/* Stepped visualization bar */}
-                        <div className="flex gap-1.5 items-end h-8 bg-black/40 px-3 py-1 rounded border border-white/5">
-                            {[1, 2, 4, 6, 8].map(step => {
-                                const active = state.spectralShift >= step;
-                                return (
-                                    <div 
-                                        key={step} 
-                                        className={`w-3 rounded-t-sm transition-colors ${active ? 'bg-amber-500' : 'bg-white/5'}`} 
-                                        style={{ height: `${step * 10}%` }}
-                                    />
-                                );
-                            })}
-                        </div>
+                <section className="ssnn-mixer-bank" aria-label="Spectral mixer">
+                    <div className="ssnn-mixer-heading">
+                        <h3>Spectral mixer</h3>
+                        {renderParamSlider('spectralShift', 'Spectral shift', 0, 10, 1)}
                     </div>
-
-                    {/* Column faders */}
-                    <div className="flex gap-4 items-center mt-2 overflow-x-auto studio-scrollbar max-sm:gap-2">
-                        {Array.from({ length: 4 }).map((_, idx) => {
-                            const col = state.columns[idx];
-                            if (!col) return null;
-                            
-                            return (
-                                <div key={idx} className="flex items-center gap-3 bg-black/15 border border-white/5 rounded-lg px-3 py-2 min-w-[140px]">
-                                    <div className="flex flex-col items-center">
-                                        <span className="text-[9px] font-bold text-slate-500 mb-1">COL {idx + 1}</span>
-                                        <input 
-                                            type="range"
-                                            min={0.0}
-                                            max={1.5}
-                                            step={0.05}
-                                            value={col.gain}
-                                            onChange={e => handleColumnChange(idx, 'gain', parseFloat(e.target.value))}
-                                            {...({ orient: "vertical" } as Record<string, unknown>)}
-                                            className="h-16 w-3 accent-amber-500 cursor-ns-resize"
-                                            style={{ writingMode: 'bt-lr', WebkitAppearance: 'slider-vertical' } as unknown as React.CSSProperties}
-                                        />
-                                        <span className="font-mono text-[9px] text-slate-300 mt-1">{col.gain.toFixed(2)}</span>
+                    <div className="ssnn-mixer-strips">
+                        {state.columns.map((column, index) => (
+                            <div className="ssnn-channel-strip" key={index}>
+                                <h4>Column {index + 1}</h4>
+                                <div className="ssnn-strip-controls">
+                                    <div className="ssnn-strip-gain">
+                                        <input type="range" aria-label={'Column ' + (index + 1) + ' gain'}
+                                            className="ssnn-vertical-fader" min={0} max={1.5} step={0.05}
+                                            value={column.gain}
+                                            onChange={event => handleColumnChange(index, 'gain', event.currentTarget.valueAsNumber)} />
+                                        <div className="ssnn-strip-meter" aria-hidden="true" title="Recent synthesis triggers">
+                                            <span ref={node => { channelMeterNodes.current[index] = node; }} />
+                                        </div>
                                     </div>
-
-                                    <div className="flex-1 flex flex-col gap-1.5">
-                                        <label className="flex flex-col">
-                                            <span className="text-[8px] font-bold uppercase text-slate-500">Engine</span>
-                                            <select
-                                                value={col.activeEngine}
-                                                onChange={e => handleColumnChange(idx, 'activeEngine', e.target.value)}
-                                                className="rounded border border-white/10 bg-black/55 px-1 py-0.5 text-[10px] text-slate-300"
-                                            >
-                                                <option value="pulse">PULSE</option>
-                                                <option value="modal">MODAL</option>
-                                                <option value="synaptic">SYNFM</option>
-                                                <option value="granular">GRAN</option>
-                                                <option value="fm">FM</option>
-                                                <option value="comb">COMB</option>
-                                                <option value="tape">TAPE</option>
-                                            </select>
-                                        </label>
-
-                                        <div className="flex gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => handleColumnChange(idx, 'gainMod', !col.gainMod)}
-                                                className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
-                                                    col.gainMod ? 'bg-amber-500/10 text-amber-200 border border-amber-500/30' : 'bg-white/5 text-slate-600 border border-transparent'
-                                                }`}
-                                            >
-                                                GM
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleColumnChange(idx, 'pitchMod', !col.pitchMod)}
-                                                className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
-                                                    col.pitchMod ? 'bg-cyan-500/10 text-cyan-200 border border-cyan-500/30' : 'bg-white/5 text-slate-600 border border-transparent'
-                                                }`}
-                                            >
-                                                PM
-                                            </button>
+                                    <div className="ssnn-strip-routing">
+                                        <select value={column.activeEngine} aria-label={'Column ' + (index + 1) + ' engine'}
+                                            onChange={event => handleColumnChange(index, 'activeEngine', event.currentTarget.value as SSNNEngineType)}>
+                                            {(Object.entries(SSNN_ENGINE_LABELS) as Array<[SSNNEngineType, string]>).map(([id, label]) => (
+                                                <option key={id} value={id}>{label}</option>
+                                            ))}
+                                        </select>
+                                        <div className="ssnn-modulation-keys">
+                                            <button type="button" className="ssnn-lab-key" aria-pressed={column.gainMod}
+                                                aria-label={'Column ' + (index + 1) + ' gain modulation'} title="Gain modulation"
+                                                onClick={() => handleColumnChange(index, 'gainMod', !column.gainMod)}>GM</button>
+                                            <button type="button" className="ssnn-lab-key" aria-pressed={column.pitchMod}
+                                                aria-label={'Column ' + (index + 1) + ' pitch modulation'} title="Pitch modulation"
+                                                onClick={() => handleColumnChange(index, 'pitchMod', !column.pitchMod)}>PM</button>
                                         </div>
                                     </div>
                                 </div>
-                            );
-                        })}
-
-                        {/* Master gain vertical slider */}
-                        <div className="flex flex-col items-center justify-center bg-black/25 border border-amber-500/20 rounded-lg px-4 py-2 ml-auto min-w-[70px]">
-                            <span className="text-[9px] font-bold text-amber-500 mb-1 uppercase">Mgain</span>
-                            <input 
-                                type="range"
-                                min={0.0}
-                                max={1.5}
-                                step={0.02}
-                                value={state.mgain}
-                                onChange={e => handleParameterChange('mgain', parseFloat(e.target.value))}
-                                {...({ orient: "vertical" } as Record<string, unknown>)}
-                                className="h-16 w-3.5 accent-amber-500 cursor-ns-resize"
-                                style={{ writingMode: 'bt-lr', WebkitAppearance: 'slider-vertical' } as unknown as React.CSSProperties}
-                            />
-                            <span className="font-mono text-[9px] text-amber-300 font-bold mt-1">{state.mgain.toFixed(2)}</span>
+                                <output>{column.gain.toFixed(2)}</output>
+                            </div>
+                        ))}
+                        <div className="ssnn-channel-strip ssnn-master-strip">
+                            <h4>Main gain</h4>
+                            <div className="ssnn-strip-gain">
+                                <input type="range" aria-label="Main gain" className="ssnn-vertical-fader"
+                                    min={0} max={1.5} step={0.02} value={state.mgain}
+                                    onChange={event => handleParameterChange('mgain', event.currentTarget.valueAsNumber)} />
+                                <div className="ssnn-strip-meter" title="Measured SSNN output" aria-hidden="true">
+                                    <span ref={masterMeterNode} />
+                                </div>
+                            </div>
+                            <output>{state.mgain.toFixed(2)}</output>
                         </div>
                     </div>
-                </div>
-
-                {/* B. Bottom right controls: Preset grid */}
-                <div className="flex flex-col gap-2.5 pl-4 max-lg:pl-0 max-lg:pt-3">
-                    <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wide">Preset memory</div>
-                    
-                    <div className="grid grid-cols-6 gap-1.5">
-                        {Array.from({ length: 12 }).map((_, idx) => {
-                            const presetNum = idx + 1;
-                            const isCurrent = state.activePreset === presetNum;
-                            const hasPresetDefined = presets.some(p => p.id === presetNum);
-                            
+                </section>
+                <section className="ssnn-memory-bank" aria-label="Preset memory">
+                    <h3>Preset memory</h3>
+                    <div className="ssnn-memory-grid">
+                        {Array.from({ length: 12 }, (_, index) => {
+                            const id = index + 1;
+                            const preset = presets.find(item => item.id === id);
                             return (
-                                <button
-                                    key={presetNum}
-                                    type="button"
+                                <button key={id} type="button" className="ssnn-lab-key"
+                                    data-empty={!preset}
+                                    aria-label={preset ? 'Preset ' + id + ': ' + preset.name : 'Empty preset slot ' + id}
+                                    aria-pressed={state.activePreset === id}
                                     onClick={() => {
-                                        const p = presets.find(pr => pr.id === presetNum);
-                                        if (p) {
-                                            applyPreset(p);
+                                        if (preset) {
+                                            applyPreset(preset);
                                         } else {
-                                            // Instantiate default layout on empty slots
-                                            const emptyPreset = {
-                                                id: presetNum,
-                                                name: `UserPreset_${presetNum}`,
-                                                state: createDefaultSSNNState()
-                                            };
+                                            const emptyPreset = { id, name: 'UserPreset_' + id, state: createDefaultSSNNState() };
                                             savePreset(emptyPreset);
                                             setPresets(loadAllPresets());
                                             applyPreset(emptyPreset);
                                         }
-                                    }}
-                                    className={`h-7 rounded text-[10px] font-bold font-mono transition-colors border ${
-                                        isCurrent 
-                                            ? 'bg-amber-500 text-slate-950 border-amber-500 shadow-[0_0_12px_rgba(245,158,11,0.25)]' 
-                                            : hasPresetDefined
-                                                ? 'bg-black/35 text-slate-300 border-white/10 hover:border-amber-500/50'
-                                                : 'bg-white/[0.01] text-slate-600 border-white/5 hover:border-white/10'
-                                    }`}
-                                >
-                                    {presetNum}
+                                    }}>
+                                    {id}
                                 </button>
                             );
                         })}
                     </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                        <button
-                            type="button"
-                            onClick={handleSavePreset}
-                            className="flex items-center justify-center gap-1 rounded bg-[#1e2535] hover:bg-[#252f44] py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300 border border-white/5"
-                        >
-                            <Save className="h-3 w-3" />
-                            IMP
+                    <div className="ssnn-memory-actions">
+                        <button type="button" className="ssnn-lab-key" onClick={handleSavePreset} title="Save current patch to the selected slot">
+                            <Save aria-hidden="true" /> Save slot
                         </button>
-                        <button
-                            type="button"
-                            onClick={handleSavePreset}
-                            className="flex items-center justify-center gap-1 rounded bg-[#1e2535] hover:bg-[#252f44] py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-300 border border-white/5"
-                        >
-                            <Save className="h-3 w-3" />
-                            EXP
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleDuplicatePreset}
-                            className="flex items-center justify-center gap-1 rounded bg-[#2c1d1a] hover:bg-[#382622] py-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-200 border border-white/5"
-                        >
-                            <RefreshCw className="h-3 w-3" />
-                            DUP
+                        {onOpenPreset && <button type="button" className="ssnn-lab-key" onClick={onOpenPreset}>Import</button>}
+                        {onSavePresetFile && <button type="button" className="ssnn-lab-key" onClick={onSavePresetFile}>Export</button>}
+                        <button type="button" className="ssnn-lab-key" onClick={handleDuplicatePreset} title="Duplicate preset">
+                            <RefreshCw aria-hidden="true" /> Duplicate
                         </button>
                     </div>
-
-
-                </div>
+                </section>
             </footer>
-            {presetDrafts}
+            {infoText && <span className="ssnn-run-status" role="status">{infoText}</span>}
+            {presetDrafts && <details className="ssnn-advanced ssnn-drafts" open>
+                <summary>Preset drafts</summary>
+                {presetDrafts}
+            </details>}
         </div>
     );
 
     // Helper for rendering parameters slider inside details block
-    function renderParamSlider(key: keyof SSNNState, label: string, min: number, max: number, step: number) {
+    function renderParamSlider(key: NumericSsnnParameter, label: string, min: number, max: number, step: number, hint?: string) {
+        const value = state[key];
         return (
-            <label className="flex flex-col gap-0.5 rounded bg-black/25 border border-white/5 p-2 w-full">
-                <div className="flex items-center justify-between text-[9px] font-bold text-slate-500 uppercase">
+            <label className="ssnn-range-row" key={key} title={hint}>
+                <span>
                     <span>{label}</span>
-                    <span className="font-mono text-slate-300">{(state[key] as number).toFixed(2)}</span>
-                </div>
+                    <output>{value.toFixed(step >= 1 ? 0 : step >= 0.1 ? 1 : 2)}</output>
+                </span>
                 <input
                     type="range"
+                    aria-label={label}
                     min={min}
                     max={max}
                     step={step}
-                    value={state[key] as number}
-                    onChange={(e) => handleParameterChange(key, parseFloat(e.target.value))}
-                    className="studio-range w-full accent-amber-500 cursor-ew-resize h-1"
+                    value={value}
+                    onChange={event => handleParameterChange(key, event.currentTarget.valueAsNumber)}
                 />
             </label>
         );

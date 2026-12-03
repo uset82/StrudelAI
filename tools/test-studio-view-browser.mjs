@@ -61,7 +61,8 @@ export function observeViewActivity() {
 export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const labels = { hub: 'Hub', code: 'Code', arrange: 'Arrange', garden: 'Garden', dj: 'DJ', ssnn: 'SSNN', voice: 'Voice' };
     const buttons = `Array.from(document.querySelectorAll('nav[aria-label="Studio workspaces"] button')).filter(el => el.getClientRects().length)`;
-    const selected = `${buttons}.filter(el => el.getAttribute('aria-pressed') === 'true').map(el => el.textContent.trim()).join(',')`;
+    const selected = `document.querySelector('nav[data-ssnn-menus] > [aria-current="page"]')?.textContent.trim()
+        || ${buttons}.filter(el => el.getAttribute('aria-pressed') === 'true').map(el => el.textContent.trim()).join(',')`;
     const expectView = async (view, hash = '#studio=' + view) => {
         await waitFor(() => evaluate(`(${selected}) === ${JSON.stringify(labels[view])} && location.hash === ${JSON.stringify(hash)}`), 'selected ' + view + ' at ' + hash);
         assert.equal(await evaluate('location.origin + location.pathname + location.search'), app.origin + app.pathname + app.search);

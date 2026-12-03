@@ -1,0 +1,199 @@
+.panel {
+    min-width: 0;
+    padding: 0 12px 3px;
+    overflow: hidden;
+    isolation: isolate;
+    border: var(--g3d-hairline);
+    border-radius: var(--g3d-radius-control);
+    background: radial-gradient(ellipse at 50% 110%, var(--g3d-canopy), var(--g3d-subsoil) 70%);
+    box-shadow: var(--g3d-shadow-pressed);
+    color: var(--g3d-bone);
+}
+
+.panelHeader,
+.dialogHeader,
+.toolbar,
+.selection {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.panelHeader,
+.dialogHeader {
+    justify-content: space-between;
+}
+
+.panelHeader {
+    position: relative;
+    z-index: 1;
+    gap: 6px;
+}
+
+.panelHeader h3 {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    color: var(--g3d-bone);
+    font-size: 14px;
+    font-weight: 630;
+    line-height: 1.2;
+}
+
+.panelHeader h3 svg {
+    flex-shrink: 0;
+    color: var(--g3d-sage);
+}
+
+.panelHeader button {
+    flex-shrink: 0;
+}
+
+.condensed {
+    height: clamp(55px, 8vh, 88px);
+    margin: -1px -5px 0;
+}
+
+.panel :is(.condensed, .scene) canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+}
+
+.dialog {
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: min(960px, calc(100% - 32px));
+    max-width: none;
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    padding: 18px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: var(--g3d-bone);
+    color-scheme: dark;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-panel);
+    background: var(--g3d-loam);
+    box-shadow: var(--g3d-shadow-panel);
+}
+
+.dialog::backdrop {
+    background: rgb(3 8 5 / 76%);
+}
+
+.dialogHeader h2 {
+    margin: 0 0 4px;
+    color: var(--g3d-bone);
+    font-size: 20px;
+    line-height: 1.15;
+}
+
+.dialogHeader p,
+.legend,
+.toolbar span {
+    margin: 0;
+    color: var(--g3d-sage);
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.status[data-active='true'] {
+    color: var(--g3d-sprout);
+}
+
+.toolbar {
+    margin: 14px 0 8px;
+}
+
+.scene {
+    width: 100%;
+    min-width: 0;
+    height: clamp(230px, 46dvh, 460px);
+    overflow: hidden;
+    border: var(--g3d-hairline);
+    border-radius: var(--g3d-radius-control);
+    background: radial-gradient(ellipse at 50% 86%, var(--g3d-canopy), var(--g3d-subsoil) 70%);
+}
+
+.scene[data-ssnn-inspector-view='2d'] canvas {
+    cursor: crosshair;
+}
+
+.loading {
+    display: grid;
+    height: 100%;
+    place-items: center;
+    color: var(--g3d-sage);
+    font-size: 13px;
+}
+
+.details {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 12px 0;
+}
+
+.selection > div {
+    display: grid;
+    gap: 3px;
+}
+
+.selection label,
+.readings dt {
+    color: var(--g3d-sage);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.panel .selection select {
+    min-width: 112px;
+    min-height: 44px;
+    padding: 6px 8px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: var(--g3d-radius-control);
+    background: var(--g3d-subsoil);
+    color: var(--g3d-bone);
+    font-size: 14px;
+}
+
+.selection select:focus-visible {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: 2px;
+}
+
+.readings {
+    display: flex;
+    align-self: center;
+    gap: 16px;
+    margin: 0;
+}
+
+.readings dd {
+    min-width: 6ch;
+    margin: 4px 0 0;
+    font-family: var(--g3d-mono);
+    font-size: 17px;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+    .dialog {
+        width: calc(100% - 16px);
+        max-height: calc(100dvh - 16px);
+        padding: 12px;
+    }
+
+    .panel { padding-inline: 8px; }
+    .panelHeader h3 { font-size: 13px; }
+    .dialogHeader h2 { font-size: 18px; }
+    .scene { height: clamp(160px, 35dvh, 330px); }
+    .details { flex-wrap: wrap; }
+    .readings { width: 100%; }
+}
