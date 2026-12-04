@@ -20,11 +20,11 @@ const QUOTA_COOLDOWN_MS = 60_000;
 const quotaCooldown = new Map<string, number>();
 const builtInFallbackCache = new Map<string, { until: number; value: unknown }>();
 
-function numericStatus(error: unknown): number | null {
+export function providerStatusCode(error: unknown): number | null {
     const candidate = error as { statusCode?: unknown; status?: unknown; response?: { status?: unknown } } | null;
     for (const value of [candidate?.statusCode, candidate?.status, candidate?.response?.status]) {
         const numeric = Number(value);
-        if (Number.isFinite(numeric) && numeric >= 100 && numeric <= 599) return numeric;
+        if (Number.isInteger(numeric) && numeric >= 100 && numeric <= 599) return numeric;
     }
     return null;
 }
@@ -45,7 +45,7 @@ function errorText(error: unknown) {
  * left to the existing chat fallback.
  */
 export function providerFailureKind(error: unknown): ProviderFailureKind | null {
-    const status = numericStatus(error);
+    const status = providerStatusCode(error);
     if (status === 429 || status === 402) return 'quota';
     if (status === 408) return 'timeout';
     if (status !== null) return 'unavailable';
