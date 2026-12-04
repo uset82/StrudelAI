@@ -25,6 +25,9 @@ const clipSchema = z.object({
     muted: z.boolean(),
     gain: z.number().min(0).max(4).optional(),
     audioAssetId: z.string().max(120).optional(),
+    audioDurationSeconds: z.number().positive().max(3600).optional(),
+    sourceOffsetSeconds: z.number().nonnegative().max(3600).optional(),
+    phaseInverted: z.boolean().optional(),
     waveformPeaks: z.array(z.number().min(0).max(1)).max(512).optional(),
     trimStartBars: z.number().min(0).max(256).optional(),
 });

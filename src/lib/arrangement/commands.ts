@@ -391,6 +391,8 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
             startBar: command.splitBar,
             lengthBars: rightLen,
             trimStartBars: (source.trimStartBars ?? 0) + leftLen,
+            ...(source.audioDurationSeconds ? { sourceOffsetSeconds: (source.sourceOffsetSeconds ?? 0)
+                + leftLen * 60 * arrangement.timeSignature.beats * 4 / (arrangement.timeSignature.noteValue * arrangement.bpm) } : {}),
         };
         const updated = sortedClips(lane.clips.flatMap((other) => other === source ? [leftClip, rightClip] : [other]));
         return saveClip(new Map([[lane.id, updated]]), lane.id, rightClip);
@@ -410,6 +412,10 @@ export function dispatchArrangementCommand(arrangement: ArrangementState, raw: u
         ...source,
         startBar: command.startBar ?? (command.type === 'duplicate_clip' && targetLane === lane ? source.startBar + source.lengthBars : source.startBar),
         lengthBars: command.type === 'resize_clip' ? command.lengthBars : source.lengthBars,
+        ...(source.audioDurationSeconds && command.type === 'resize_clip' && command.startBar !== undefined ? {
+            sourceOffsetSeconds: Math.max(0, (source.sourceOffsetSeconds ?? 0) + (command.startBar - source.startBar)
+                * 60 * arrangement.timeSignature.beats * 4 / (arrangement.timeSignature.noteValue * arrangement.bpm)),
+        } : {}),
         ...(command.type === 'duplicate_clip' ? { id: command.newClipId, name: `${source.name.slice(0, 115)} copy` } : {}),
     };
     if (command.type !== 'duplicate_clip' && targetLane === lane

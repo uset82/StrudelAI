@@ -221,12 +221,12 @@ function getScheduler() {
     return scheduler && typeof scheduler.start === 'function' && typeof scheduler.stop === 'function' ? scheduler : null;
 }
 
-export function setTempoBpm(bpm: number) {
+export function setTempoBpm(bpm: number, beatsPerCycle = DEFAULT_BEATS_PER_CYCLE) {
     const scheduler = getScheduler();
     if (!scheduler || typeof scheduler.setCps !== 'function') return;
 
     const clampedBpm = clampNumber(bpm, 40, 240);
-    const cps = bpmToCps(clampedBpm);
+    const cps = bpmToCps(clampedBpm, beatsPerCycle);
 
     try {
         const current = typeof scheduler.cps === 'number' ? scheduler.cps : null;
@@ -866,13 +866,28 @@ function buildTimedClipCode(
     laneGain: number,
     lanePan: number,
     totalBars: number,
+    barSeconds: number,
     globalFxSend?: { method: string; expr: string } | null,
 ): string | null {
     if (clip.muted || clip.gain === 0) {
         return null;
     }
 
-    const raw = stripExprPrefix(clip.pattern);
+    let raw = stripExprPrefix(clip.pattern);
+    // Each bar enters the correct contiguous source interval, including a transport start or loop inside the take.
+    if (clip.audioDurationSeconds && /^vocal_[a-f0-9]{32}$/.test(clip.audioAssetId ?? '')) {
+        const duration = clip.audioDurationSeconds;
+        const offset = clip.sourceOffsetSeconds ?? 0;
+        const begin = [], end = [], events = [];
+        for (let bar = 0; bar < totalBars; bar++) {
+            const seconds = offset + (bar - clip.startBar) * barSeconds;
+            const audible = bar >= clip.startBar && bar < clip.startBar + clip.lengthBars && seconds < duration;
+            events.push(audible ? clip.audioAssetId : '~');
+            begin.push(audible ? Math.min(1, Math.max(0, seconds / duration)).toFixed(8) : '0');
+            end.push(audible ? Math.min(1, (seconds + barSeconds) / duration).toFixed(8) : '1');
+        }
+        raw = `s(m("<${events.join(' ')}>")).begin(m("<${begin.join(' ')}>")).end(m("<${end.join(' ')}>")).attack(0).release(0)`;
+    }
     if (!raw || /^silence\s*;?$/i.test(raw)) return null;
 
     const startBar = Math.max(0, Math.round(clip.startBar));
@@ -893,10 +908,11 @@ function buildLaneCode(
     laneGain: number,
     lanePan: number,
     totalBars: number,
+    barSeconds: number,
     globalFxSend?: { method: string; expr: string } | null,
 ): string | null {
     const clipPatterns = lane.clips
-        .map((clip) => buildTimedClipCode(clip, lane, laneGain, lanePan, totalBars, globalFxSend))
+        .map((clip) => buildTimedClipCode(clip, lane, laneGain, lanePan, totalBars, barSeconds, globalFxSend))
         .filter((pattern): pattern is string => pattern !== null);
 
     if (clipPatterns.length === 0) {
@@ -947,7 +963,8 @@ export function buildArrangementCode(arrangement: ArrangementState, cycleOrigin 
             // An exported Strudel score carries the same levels and panning in the patterns themselves.
             const orbit = liveMixer ? getLiveArrangementOrbit(index) : getArrangementLaneOrbit(lane, index);
             const gain = liveMixer ? 1 : lane.volume * group.volume * dbToGain(lane.trimDb ?? 0);
-            const laneCode = buildLaneCode(lane, orbit, gain, liveMixer ? 0 : lane.pan, arrangement.totalBars, globalFxSend);
+            const barSeconds = 60 * arrangement.timeSignature.beats * 4 / (arrangement.timeSignature.noteValue * arrangement.bpm);
+            const laneCode = buildLaneCode(lane, orbit, gain, liveMixer ? 0 : lane.pan, arrangement.totalBars, barSeconds, globalFxSend);
             if (laneCode !== null) {
                 allLanePatterns.push(laneCode);
             }
