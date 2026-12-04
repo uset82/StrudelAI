@@ -42,6 +42,7 @@ export type GardenInterpretOptions = {
     timeoutMs?: number;
     provider?: GardenProvider;
     hasApiKey?: boolean;
+    /** Model overrides apply only to injected providers, never the real API. */
     models?: readonly string[];
 };
 
@@ -134,7 +135,7 @@ export async function interpretGardenRequest(
     const timeoutMs = Math.max(1, Math.min(30_000, options.timeoutMs ?? TIMEOUT_MS));
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-    const models = options.models?.length ? options.models : getOpenRouterModelCandidates();
+    const models = options.provider && options.models?.length ? options.models : getOpenRouterModelCandidates();
     const user = userInput(request);
     let failure: GardenProviderError = 'invalid_output';
 

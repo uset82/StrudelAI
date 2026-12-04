@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import 'dotenv/config';
+import { OPENROUTER_MODEL } from './src/lib/ai/openrouter-config';
 
 const client = new OpenAI({
     baseURL: 'https://openrouter.ai/api/v1',
@@ -14,7 +15,7 @@ async function main() {
     console.log('Testing OpenRouter API...');
     try {
         const completion = await client.chat.completions.create({
-            model: 'google/gemini-2.0-flash-exp:free',
+            model: OPENROUTER_MODEL,
             messages: [
                 { role: 'user', content: 'Say "API Working" if you can hear me.' }
             ],
