@@ -283,6 +283,12 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
     if (input.coding.action === 'builtin') {
         return builtInTake(input) ?? { type: 'chat', author: 'studio', message: 'There is no built-in take for this request.', retry: true };
     }
+    // Greetings and identity questions have a deterministic local answer. Sending them
+    // to the provider first wasted ~30 s on the hosted build.
+    const localChat = analyzeMultilingualChat(input.prompt);
+    if (localChat?.category === 'greeting' || localChat?.category === 'identity') {
+        return { type: 'chat', author: 'studio', message: localChat.reply };
+    }
     if (!complete && !OPENROUTER_API_KEY) return studioFailure(input, 'OpenRouter is not configured for this studio.', 'OpenRouter no está configurado en este estudio.');
     const source = getSource(input);
     if (source.length > 32768) return { type: 'chat', author: 'studio', message: 'Open a draft with at most 32,768 characters so I can work from its exact source.' };
