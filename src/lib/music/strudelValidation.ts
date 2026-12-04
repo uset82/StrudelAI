@@ -134,7 +134,7 @@ function isPlainRapOrHiphopPrompt(prompt: string) {
     return /\b(?:rap(?:per)?|hip-?hop|boom\s*bap|trap|eminem|eminen|slim\s+shady)\b/i.test(prompt) && !/\b(melod(?:y|ic)|hook|lead|topline|piano|sample)\b/i.test(prompt);
 }
 
-function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate, prompt: string): TrackValidationIssue[] {
+export function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate, prompt: string): TrackValidationIssue[] {
     const issues: TrackValidationIssue[] = [];
 
     if (parseDrumRateEdit(prompt) !== null) {

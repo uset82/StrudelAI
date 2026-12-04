@@ -30,6 +30,16 @@ export interface MultilingualChatResult {
     reply: string;
 }
 
+/** Interpret the command verb separately from the requested genre and constraints. */
+export function spanishMusicCommand(prompt: string) {
+    const match = /^[¿¡]?\s*(?:por favor[,\s]+)?(?:(?:puedes|podr[ií]as)\s+)?(toca|tócame|tocar(?:me)?|pon(?:me)?|poner(?:me)?|reproduce|reproducir|escribe|escribir|genera|generar|crea|crear|comp[oó]n|componer|haz(?:me)?)\s+(.+?)[!?.]*$/i.exec(prompt.trim());
+    if (!match) return undefined;
+    return {
+        play: /^(?:t[oó]c|pon|reproduc)/i.test(match[1]) && !/\b(?:sin\s+reproducir|no\s+(?:la\s+|lo\s+)?(?:toques|reproduzcas))\b/i.test(prompt),
+        description: match[2].replace(/[,\s]+por favor$/i, '').replace(/^(?:(?:un|una)\s+(?:(?:tema|pista|canci[oó]n)\s+de\s+)?|algo\s+de\s+)/i, '').trim(),
+    };
+}
+
 /**
  * Detect the likely language of a prompt.
  */
@@ -80,7 +90,7 @@ export function detectLanguage(text: string): SupportedLanguage {
         return 'it';
     }
 
-    return 'en';
+    return spanishMusicCommand(text) ? 'es' : 'en';
 }
 
 // DJ Feature Regexes

@@ -10,6 +10,7 @@ const input = (prompt: string, coding: CodingContext = { history: [] }) => ({ pr
 const salsa = {
     type: 'update_tracks', thought: '3–2 clave with piano montuno.', bpm: 96,
     tracks: { ...empty, drums: "s('vcsl_wood ~ ~ vcsl_wood ~ ~ vcsl_wood ~ ~ ~ vcsl_wood ~ vcsl_wood ~ ~ ~').slow(2)",
+        bass: "note(m('~ ~ ~ a1 ~ ~ d2 ~')).s('triangle')",
         melody: "note(m('~ [f4,a4] ~ [g4,bb4]')).s('piano')" },
 };
 const document = {
@@ -155,4 +156,31 @@ test('instrument and mix edits require a patch to existing source and new arrang
     }
     const composed = await answerCodingRequest(input('Make a track with a piano montuno and conga', { history: [], document }), async () => JSON.stringify(salsa));
     assert.equal(composed.type, 'update_tracks');
+});
+
+test('Spanish commands distinguish playing, writing and custom arrangements', async () => {
+    for (const [prompt, disposition] of [
+        ['¿Puedes tocar una salsa?', 'play'],
+        ['Por favor, ponme una salsa a 96 BPM sin bombo y con montuno de piano.', 'play'],
+        ['Escribe una salsa', 'draft'],
+        ['Genera una salsa', 'draft'],
+    ]) {
+        const reply = await answerCodingRequest(input(prompt, { history: [], action: 'builtin' }));
+        assert.equal(reply.type, 'update_tracks', prompt);
+        if (reply.type === 'update_tracks') {
+            assert.equal(reply.disposition, disposition);
+            assert.match(reply.tracks.melody ?? '', /piano/);
+            if (prompt.includes('96')) assert.equal(reply.bpm, 96);
+        }
+    }
+    const custom = await answerCodingRequest(input('toca una salsa con un solo de flauta'), async () => { throw { status: 429 }; });
+    assert.equal(custom.type, 'chat');
+    if (custom.type === 'chat') assert.equal(custom.builtInAvailable, undefined);
+    const drums = await answerCodingRequest(input('toca una salsa solo percusión', { history: [], action: 'builtin' }));
+    assert.equal(drums.type, 'update_tracks');
+    if (drums.type === 'update_tracks') {
+        assert.match(drums.tracks.drums ?? '', /vcsl_conga/);
+        assert.equal(drums.tracks.bass, 'silence');
+        assert.equal(drums.tracks.melody, 'silence');
+    }
 });
