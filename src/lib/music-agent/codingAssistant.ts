@@ -13,7 +13,7 @@ import { checkAssistantEdit } from '../studio/editorBridge';
 import { STUDIO_DRAFT_METHOD_NAMES, validateStrudelDraft, type StudioDraftPattern } from '../studio/strudelDraft';
 import { noteIsInScale } from '../../agents/StrudelCodeAudioValidationAgent/skills/validateNotesAgainstScale';
 import { buildLocalMusicAgentPipeline } from './pipeline';
-import { providerFailureKind } from './providerFallback';
+import { providerFailureKind, providerStatusCode } from './providerFallback';
 import { GENRE_STYLE_TRAITS } from './styleTraits';
 import { TRACK_IDS, TrackMapSchema } from './types';
 import type { CodingContext, CodingResponse } from './codingContract';
@@ -308,7 +308,22 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             const reason = providerFailureKind(error);
             if (deadline.aborted || reason === 'timeout') return studioFailure(input, 'OpenRouter timed out.', 'OpenRouter tardó demasiado en responder.');
             if (reason === 'quota') return studioFailure(input, 'OpenRouter has reached its request or credit limit.', 'OpenRouter ha alcanzado su límite de solicitudes o créditos.');
-            return studioFailure(input, 'OpenRouter is unavailable.', 'OpenRouter no está disponible.');
+            const status = providerStatusCode(error);
+            if (status === 401) return studioFailure(input,
+                'OpenRouter rejected the studio’s API key (401). The studio owner can update OPENROUTER_API_KEY on the server.',
+                'OpenRouter rechazó la clave API del estudio (401). El propietario puede actualizar OPENROUTER_API_KEY en el servidor.');
+            if (status === 403) return studioFailure(input,
+                'OpenRouter denied this request (403). The studio owner can check the account and provider access settings for openrouter/free.',
+                'OpenRouter denegó esta solicitud (403). El propietario puede revisar el acceso de la cuenta y los proveedores para openrouter/free.');
+            if (status === 404) return studioFailure(input,
+                'OpenRouter could not find the requested endpoint or model (404). The studio owner can check availability for openrouter/free.',
+                'OpenRouter no encontró el servicio o modelo solicitado (404). El propietario puede comprobar la disponibilidad de openrouter/free.');
+            if (status) return studioFailure(input,
+                'OpenRouter returned an error (HTTP ' + status + '). Try again in a moment.',
+                'OpenRouter devolvió un error (HTTP ' + status + '). Vuelve a intentarlo en un momento.');
+            return studioFailure(input,
+                'The studio could not get a response from OpenRouter. Try again or ask the studio owner to check the server connection.',
+                'El estudio no recibió respuesta de OpenRouter. Vuelve a intentarlo o pide al propietario que revise la conexión del servidor.');
         }
         try { return validateAnswer(raw, input); }
         catch (error) {

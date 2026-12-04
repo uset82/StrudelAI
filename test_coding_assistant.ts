@@ -144,6 +144,32 @@ test('explicit local salsa with a kick exclusion retains bass, piano montuno, an
     }
 });
 
+test('provider failures give safe, localized diagnostics and keep salsa available', async () => {
+    const internal = 'private-upstream-fixture';
+    for (const [status, en, es] of [
+        [401, /API key \(401\)/, /clave API del estudio \(401\)/],
+        [403, /denied.*403/, /denegó.*403/],
+        [404, /endpoint or model.*404/, /servicio o modelo.*404/],
+        [502, /error \(HTTP 502\)/, /error \(HTTP 502\)/],
+        [429, /credit limit/, /créditos/],
+        [408, /timed out/, /tardó demasiado/],
+        [undefined, /server connection/, /conexión del servidor/],
+    ] as const) {
+        for (const [prompt, expected] of [['play some salsa', en], ['toca una salsa', es]] as const) {
+            const reply = await answerCodingRequest(input(prompt), async () => {
+                throw { response: { status }, message: internal };
+            });
+            assert.equal(reply.type, 'chat');
+            if (reply.type === 'chat') {
+                assert.match(reply.message, expected);
+                assert.equal(reply.message.includes(internal), false);
+                assert.equal(reply.retry, true);
+                assert.equal(reply.builtInAvailable, true);
+            }
+        }
+    }
+});
+
 test('instrument and mix edits require a patch to existing source and new arrangements still compose', async () => {
     for (const prompt of ['Add reverb to the bass', 'Make the drums quieter', 'Transpose it up two semitones', 'Remove the kick']) {
         let attempts = 0;
