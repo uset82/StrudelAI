@@ -126,8 +126,8 @@ export function useWorkstationAudioController({
     }, [cancelPendingReeval]);
 
     const evaluateActiveWorkstation = useCallback(
-        async (id: number, audioReady?: Promise<boolean>, overrideCode?: string) => {
-            const canStart = () => id === generationRef.current;
+        async (id: number, audioReady?: Promise<boolean>, overrideCode?: string, audition?: { bpm?: number; current: () => boolean }): Promise<boolean | undefined> => {
+            const canStart = () => id === generationRef.current && (!audition || audition.current());
             if (audioReady) {
                 const unlocked = await audioReady;
                 if (!canStart()) return;
@@ -167,14 +167,16 @@ export function useWorkstationAudioController({
             ensureWorkstationMasterBus(knobs);
             applyWorkstationBusParams(knobs);
             applyWorkstationStemMutes(stemMuted, stemSolo, stemGain, true);
-            setTempoBpm(effectiveWorkstationBpm(bpm, pitchRatio));
+            setTempoBpm(effectiveWorkstationBpm(audition?.bpm ?? bpm, pitchRatio));
             hasLayerRef.current = true;
+            let started = false;
             await updateAudioLayer('presentation', compiled.code, { transportStart: {
                 canStart,
                 committed: () => {
                     if (!canStart()) return;
                     const current = useWorkstationStore.getState();
-                    if (overrideCode !== undefined) {
+                    started = true;
+                    if (overrideCode !== undefined && !audition) {
                         useWorkstationStore.setState({
                             appliedCode: overrideCode, tracks: score.tracks, customCode: score.customCode,
                         });
@@ -189,6 +191,7 @@ export function useWorkstationAudioController({
                     onAudioErrorRef.current?.('');
                 },
             }});
+            return started;
         },
         [],
     );
@@ -293,6 +296,10 @@ export function useWorkstationAudioController({
                 cancelPendingReeval();
                 await startPlayback(++generationRef.current, isPlaying ? undefined : unlockInGesture(), code);
             },
+            auditionCode: async (code, bpm, current) => {
+                cancelPendingReeval();
+                return (await evaluateActiveWorkstation(++generationRef.current, undefined, code, { bpm, current })) === true;
+            },
             toggleRecord,
             onBpmChange: (bpm: number) => {
                 const state = useWorkstationStore.getState();
@@ -334,7 +341,7 @@ export function useWorkstationAudioController({
             useWorkstationStore.getState().setIsRecording(false);
         };
     }, [
-        cancelPendingReeval, play,
+        cancelPendingReeval, evaluateActiveWorkstation, play,
         scheduleStrudelMacroReeval,
         startPlayback,
         stop,

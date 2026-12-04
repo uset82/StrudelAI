@@ -22,6 +22,7 @@ export interface WorkstationTransportBridge {
     play: () => Promise<void>;
     stop: () => void;
     evaluateCode: (code: string) => Promise<void>;
+    auditionCode?: (code: string, bpm: number | undefined, current: () => boolean) => Promise<boolean>;
     toggleRecord: () => Promise<void>;
     unlockGesture?: (previewStem?: InstrumentType) => void;
     refreshScore?: () => Promise<void>;

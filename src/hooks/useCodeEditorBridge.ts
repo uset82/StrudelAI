@@ -199,7 +199,7 @@ export function useCodeEditorBridge(options: EditorOptions) {
         return undo(state);
     };
 
-    return { snapshot, execute, runFromEditor, undoFromPanel, needsAudio };
+    return { snapshot, execute, runFromEditor, undoFromPanel, needsAudio, lastError: () => errors.current[0] };
 }
 
 export type CodeEditorBridge = ReturnType<typeof useCodeEditorBridge>;

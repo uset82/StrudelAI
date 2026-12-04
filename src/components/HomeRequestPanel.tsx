@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useRef, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUpRight, Code2, Mic, RotateCcw, Sparkles } from 'lucide-react';
 import type { StudioChatMessage } from './StudioChatDock';
 import { HomeDeckTransport } from './HomeDeckTransport';
 import type { useHomeSoundChat } from '@/hooks/useHomeSoundChat';
+import { chatTransport } from '@/lib/agent/requestIntent';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import '@/styles/optical-key.css';
 import {
@@ -23,6 +24,7 @@ export interface HomeRequestPanelProps {
     onSeeCode: (source: string, result: HomeResult) => void;
     onOpenStudioCode?: (source: string, result: HomeResult) => void;
     soundChat?: ReturnType<typeof useHomeSoundChat>;
+    codingCard?: ReactNode;
     onRetry?: () => void;
     busy?: boolean;
     error?: string | null;
@@ -38,7 +40,7 @@ export interface HomeRequestPanelProps {
  * The Home conversation and its recessed prompt composer, with the shared deck transport.
  */
 export function HomeRequestPanel({
-    messages, draft, onDraftChange, onSubmitRequest, onSeeCode, onOpenStudioCode, onRetry, soundChat,
+    messages, draft, onDraftChange, onSubmitRequest, onSeeCode, onOpenStudioCode, onRetry, soundChat, codingCard,
     busy, error, result, usedBuiltInGenerator, examplePrompt = HOME_EXAMPLE_PROMPT,
     inputId = 'home-music-request', className,
 }: HomeRequestPanelProps) {
@@ -54,7 +56,7 @@ export function HomeRequestPanel({
     }, [messages]);
 
     const submit = () => {
-        if (busy || !draft.trim()) return;
+        if ((busy && !chatTransport(draft)) || !draft.trim()) return;
         lastPrompt.current = draft;
         onSubmitRequest(draft);
         onDraftChange('');
@@ -82,6 +84,7 @@ export function HomeRequestPanel({
             </article>)}
         </div>}
 
+        {codingCard}
         {message && <div className={styles.alert} role="alert">
             <span>{message}</span>
             <button type="button" onClick={retry}><RotateCcw aria-hidden="true"/>Retry</button>
@@ -120,7 +123,7 @@ export function HomeRequestPanel({
                 </>}
                 <button type="button" className="optical-key optical-key--tab" onClick={soundChat.discard}>Discard</button>
             </section> : <div className={styles.suggestions} role="group" aria-label="Add sounds to this mix">
-                {soundChat.suggestions.map(prompt => <button type="button" key={prompt} className="optical-key optical-key--tab" disabled={busy} onClick={() => onSubmitRequest(prompt)}>{prompt}</button>)}
+                {soundChat.suggestions.map(prompt => <button type="button" key={prompt} className="optical-key optical-key--tab" disabled={busy} onClick={() => soundChat.submit(prompt)}>{prompt}</button>)}
             </div>}
             {soundChat.status && <p role="status">{soundChat.status}</p>}
         </div>}
@@ -129,15 +132,15 @@ export function HomeRequestPanel({
             <label htmlFor={inputId}>Music request</label>
             <span className={styles.sparkle} aria-hidden="true"><Sparkles /></span>
             <textarea id={inputId} ref={field} value={draft} onChange={event => onDraftChange(event.target.value)}
-                onKeyDown={onComposerKeyDown} rows={3} placeholder="Describe the music you want to create..."
+                onKeyDown={onComposerKeyDown} rows={3} placeholder="Ask for a track, a code edit, or an explanation…"
                 aria-describedby={`${inputId}-hint`} autoComplete="off" spellCheck={false}/>
             <button type="button" className={styles.mic} aria-label="Dictate the request" title="Voice input lives in the chat dock"
                 onClick={() => field.current?.focus()}><Mic aria-hidden="true"/></button>
             <button type="button" className={styles.example} onClick={useExample}>Use example</button>
-            <button type="submit" className={styles.generate} aria-label="Send" disabled={busy || !draft.trim()}>
-                Generate Music <ArrowUpRight aria-hidden="true"/>
+            <button type="submit" className={styles.generate} aria-label="Send" disabled={(busy && !chatTransport(draft)) || !draft.trim()}>
+                Send <ArrowUpRight aria-hidden="true"/>
             </button>
-            <small id={`${inputId}-hint`} className={styles.hint}>Enter to send · Shift+Enter for a new line. Generated music plays when it is ready.</small>
+            <small id={`${inputId}-hint`} className={styles.hint}>Enter to send · Shift+Enter for a new line</small>
             <p className={styles.status} role="status" aria-live="polite">{status}</p>
         </form>
     </section>;

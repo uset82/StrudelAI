@@ -1,4 +1,10 @@
-import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo, useSyncExternalStore, type RefObject } from 'react';
+import type { CodingContext, CodingResponse } from '@/lib/music-agent/codingContract';
+import type { CodingEditorAdapter } from '@/lib/studio/codingEditorAdapter';
+import { CodingConversation } from '@/lib/studio/codingConversation';
+import { homeAgentContext } from '@/lib/studio/homeSoundEdits';
+import { useWorkstationStore } from '@/store/useWorkstationStore';
+export type { CodingReview, CodingFailure } from '@/lib/studio/codingConversation';
 import { useMixerDraft } from './useMixerDraft';
 import { listStudioScenarios, studioScenarioIdSchema } from '@/lib/studio/scenarios';
 import { io, Socket } from 'socket.io-client';
@@ -28,7 +34,7 @@ import type { WorkstationContext } from '@/lib/music-agent/soundDesign';
 import { getMeterChannels } from '@/lib/audio/studioMeter';
 import { measurePcmLevel, measurePcmSpectrum } from '@/lib/audio/pcmMeasurement';
 import { isPureChatGreeting } from '@/lib/music/musicIntent';
-import { classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } from '@/lib/agent/requestIntent';
+import { chatTransport, classifyAgentRequest, isDirectTrackRequest, isRawStrudelRequest, STUDIO_MEDIA_IMPORT_GUIDANCE } from '@/lib/agent/requestIntent';
 import { createStudioProject, dispatchStudioCommand, parseStudioProject, reconcileStudioTracks, STUDIO_TRACKS, type StudioTrack } from '@/lib/studio/commands';
 import { createDefaultTracks } from '@/lib/studio/defaultTracks';
 import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
@@ -193,12 +199,16 @@ function hydrateSonicState(
     };
 }
 
-export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false, restoreRoom }: {
+export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false, restoreRoom, codingEditorRef }: {
     readSsnn: () => SSNNState;
     receiveSsnn: (settings: unknown) => void;
     playlistPlaying?: boolean;
     restoreRoom?: (session: SonicSessionState) => void;
+    codingEditorRef?: RefObject<CodingEditorAdapter | null>;
 }) {
+    const [coding] = useState(() => new CodingConversation());
+    const codingView = useSyncExternalStore(coding.subscribe, coding.snapshot, coding.snapshot);
+    const codingProjectionRef = useRef<SonicSessionState | null>(null);
     const roomRestored = useRef(false);
     const [state, setState] = useState<StudioRuntimeState | null>(null);
     const [studioProject, setStudioProject] = useState(createStudioProject);
@@ -259,7 +269,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     useEffect(() => () => {
         activeRequestRef.current?.abort();
         refinementRef.current?.abort();
-    }, []);
+        coding.discard();
+    }, [coding]);
 
     // Keep stateRef in sync
     useEffect(() => {
@@ -415,7 +426,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
 
     // Effect 2: sync engine when state changes
     useEffect(() => {
-        if (!state) return;
+        if (!state || codingProjectionRef.current === state) return;
 
         // The Playlist owns the main audio layer until its transport stops.
         if (playlistPlaying) {
@@ -877,7 +888,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     const postMusicRequest = useCallback((
         prompt: string, currentCode: string, currentState: SonicSessionState | null,
         signal: AbortSignal,
-        options?: { generationMode?: 'preview'; workstationContext?: WorkstationContext; home?: boolean },
+        options?: { generationMode?: 'preview'; workstationContext?: WorkstationContext; home?: boolean; codingContext?: CodingContext },
     ) => {
         const liveArrange = options?.home ? undefined : arrangementBridgeRef.current?.readContext();
         const arrangementContext = liveArrange
@@ -893,19 +904,103 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 currentState: currentState ? { ...currentState, ssnn: { ...readSsnn(), isEnabled: false, specListen: false } } : null,
                 frequencyData: frequencyDataRef.current,
                 generationMode: options?.generationMode,
+                codingContext: options?.codingContext,
                 ...(options?.workstationContext ? { workstationContext: options.workstationContext } : {}),
                 ...(arrangementContext ? { arrangementContext } : {}),
             }),
         });
     }, [readSsnn]);
 
+    // A reviewed editor score owns its playback. Reflect accepted stems in the mixer
+    // without letting the legacy state effect reserialize the document or start it.
+    const projectCodingTracks = useCallback((tracks: TrackMap, bpm?: number) => {
+        const before = stateRef.current;
+        // Coding arrangements are complete scores. A null stem is silent in the
+        // accepted score, while the legacy incremental track API treats it as a no-op.
+        const score = Object.fromEntries(STUDIO_TRACKS.map(id => [id, tracks[id] ?? 'silence']));
+        const next = applyAgentTrackUpdate(hydrateSonicState(before, false), { tracks: score, bpm });
+        next.isPlaying = before?.isPlaying ?? false;
+        next.useArrangement = false;
+        codingProjectionRef.current = next;
+        stateRef.current = next;
+        setState(next);
+        return () => {
+            if (stateRef.current !== next) return;
+            codingProjectionRef.current = before;
+            stateRef.current = before;
+            setState(before);
+        };
+    }, [applyAgentTrackUpdate]);
+
+    const sendCoding = useCallback(async (prompt: string) => {
+        const kind = classifyAgentRequest(prompt);
+        const editor = codingEditorRef?.current;
+        if (!editor || (kind !== 'chat' && kind !== 'session') || /^bpm\s*:\s*\d/i.test(prompt)) return false;
+        const transport = chatTransport(prompt);
+        if (transport) {
+            activeRequestRef.current?.abort();
+            setIsThinking(false);
+            if (!editor.transport(transport)) return false;
+            if (transport === 'stop') coding.stopped();
+            setMessages(messages => [...messages, transport === 'stop' ? 'System: Playback stopped.' : 'System: Play requested.']);
+            return true;
+        }
+        const log = (message: string) => setMessages(messages => [...messages, `AI: ${message}`]);
+        const run = async (action?: 'builtin'): Promise<void> => {
+            activeRequestRef.current?.abort();
+            discardVariation();
+            const controller = new AbortController();
+            activeRequestRef.current = controller;
+            setIsThinking(true);
+            coding.clearFailure();
+            try {
+                const doc = await editor.snapshot();
+                if (controller.signal.aborted) return;
+                const codingContext = coding.context(doc, action);
+                codingContext.lastPlaybackError ??= playbackError.slice(0, 500) || undefined;
+                const homeState = doc.documentId.startsWith('home/')
+                    ? homeAgentContext(useWorkstationStore.getState()) : undefined;
+                const session = homeState?.state ?? stateRef.current;
+                const current = hydrateSonicState({
+                    ...session, bpm: doc.bpm ?? session?.bpm, scale: doc.musicalKey ?? session?.scale,
+                    isPlaying: doc.playing ?? session?.isPlaying,
+                }, false);
+                const result = await postMusicRequest(prompt, doc.source,
+                    current, controller.signal, { home: Boolean(homeState), codingContext,
+                        workstationContext: homeState?.workstationContext ?? (doc.musicalKey ? { musicalKey: doc.musicalKey } : undefined) });
+                const data = await result.json();
+                if (controller.signal.aborted) return;
+                if (!result.ok) throw new Error(data?.error || 'The coding request failed. Please retry.');
+                if (!data || !['chat', 'update_tracks', 'code_proposal'].includes(data.type) ||
+                    !['openrouter', 'studio', 'builtin'].includes(data.author)) {
+                    throw new Error('The studio could not verify the coding response. Please retry.');
+                }
+                await coding.receive(prompt, data as CodingResponse, doc, editor, run, log,
+                    homeState ? undefined : projectCodingTracks, controller.signal);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                const message = error instanceof Error ? error.message : 'The coding request failed. Please retry.';
+                coding.failed(message, run);
+                log(message);
+            } finally {
+                if (activeRequestRef.current === controller) {
+                    activeRequestRef.current = null;
+                    setIsThinking(false);
+                }
+            }
+        };
+        await run();
+        return true;
+    }, [coding, codingEditorRef, discardVariation, playbackError, postMusicRequest, projectCodingTracks]);
+
     const sendHomeRequest = useCallback(async (prompt: string, previous?: HomeMusicResult): Promise<HomeMusicResult | null> => {
-        if (!prompt.trim() || activeRequestRef.current) return null;
+        if (!prompt.trim() || (activeRequestRef.current && !chatTransport(prompt))) return null;
+        setMessages(messages => [...messages, `You: ${prompt.trim()}`]);
+        if (await sendCoding(prompt)) return null;
         const controller = new AbortController();
         activeRequestRef.current = controller;
         discardVariation();
         setIsThinking(true);
-        setMessages(messages => [...messages, `You: ${prompt.trim()}`]);
         const reply = (message: string) => setMessages(messages => [...messages, `AI: ${message}`]);
         try {
             const context = previous?.state ?? stateRef.current;
@@ -966,7 +1061,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 setIsThinking(false);
             }
         }
-    }, [applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, postMusicRequest]);
+    }, [applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, postMusicRequest, sendCoding]);
 
     const sendCommand = useCallback(async (text: string) => {
         const trimmed = normalizeQuotes(text).trim();
@@ -1020,7 +1115,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             return;
         }
         const studioRequest = parseStudioChat(trimmed);
-        if (studioRequest) {
+        if (studioRequest && (studioRequest.type === 'open' || !codingEditorRef?.current)) {
             if (studioRequest.type === 'open') {
                 if (openStudioDraft(studioRequest.trackId, studioRequest.source)) {
                     setMessages(prev => [...prev, `Aether: The ${studioRequest.trackId} draft is open below and in Code. Test, audition or apply it there.`]);
@@ -1040,6 +1135,8 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         activeRequestRef.current?.abort();
         discardVariation();
         setIsThinking(false);
+
+        if (await sendCoding(trimmed)) return;
 
         // Check if it's a direct command (track: pattern or bpm: number)
         // or if it looks like raw Strudel code (s("..."), note(...), etc.)
@@ -1354,7 +1451,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 setIsThinking(false);
             }
         }
-    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, postMusicRequest, receiveSsnn]);
+    }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, postMusicRequest, receiveSsnn, sendCoding, codingEditorRef]);
 
     const startSession = useCallback(async () => {
         try {
@@ -1509,6 +1606,15 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         messages,
         sendCommand,
         sendHomeRequest,
+        codingReview: codingView.review,
+        codingFailure: codingView.failure,
+        previewCodingDraft: coding.preview,
+        playCodingDraft: coding.play,
+        applyCodingDraft: coding.apply,
+        undoCodingDraft: coding.undo,
+        discardCodingDraft: coding.discard,
+        retryCodingRequest: coding.retryRequest,
+        tryBuiltInTake: coding.tryBuiltIn,
         reviewHomeTracks,
         startSession,
         setLocalTransport,
