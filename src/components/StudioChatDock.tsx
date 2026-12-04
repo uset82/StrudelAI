@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AudioLines, Guitar, Layers, UserRound, Check, CornerDownRight, Disc3, Headphones, MessageSquare, Mic, MoreHorizontal, Play, Send, Square, X } from 'lucide-react';
 import { STUDIO_QUICK_PROMPTS } from '@/lib/dj/djQuickPrompts';
+import { chatTransport } from '@/lib/agent/requestIntent';
 import { dispatchDjSmartAction, parseDjSmartActions, type DjLocalActions } from '@/lib/studio/djChat';
 import { transitionPreview, type DjSmartAction } from '@/lib/studio/djSmartMixPlan';
 import type { DjView } from '@/lib/studio/browser-dj-session';
@@ -445,7 +446,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
             ) : !isGardenMode && mode !== 'dj' && <div className={styles.chips} aria-label="Quick prompts">{chips.map(chip => <button type="button" key={chip.id}
                 onClick={() => { onDraftChange(chip.prompt); field.current?.focus(); }}>{chip.listenFirst && <Headphones/>}{chip.label}</button>)}</div>}
             {(micError || error) && <p className={styles.error} role="alert">{micError || error}</p>}
-            <form className={styles.form} onSubmit={e => { e.preventDefault(); if (draft.trim() && !busy && onSend(draft.trim()) !== false) { follow.current = true; onDraftChange(''); } }}>
+            <form className={styles.form} onSubmit={e => { e.preventDefault(); if (draft.trim() && (!busy || chatTransport(draft)) && onSend(draft.trim()) !== false) { follow.current = true; onDraftChange(''); } }}>
                 <input name="music-prompt" ref={field} id={inputId} aria-label="Chat command input" value={draft}
                     autoComplete="off" placeholder={listening ? 'Listening…' : (placeholder ?? 'Message StrudelAI…')} onChange={e => onDraftChange(e.target.value)}/>
                 <button type="button" aria-label={listening ? 'Stop listening' : 'Start voice input'} aria-pressed={listening} title="Hold to dictate" className={styles.mic}
@@ -454,7 +455,7 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
                     onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) startMic(); } }}
                     onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); stopMic(); } }}
                     onClick={e => { if (e.detail === 0) { if (speech.current) stopMic(); else startMic(); } }}><Mic/></button>
-                <button type="submit" aria-label="Send prompt" title="Send prompt" className={styles.send} disabled={busy || !draft.trim()}><Send/></button>
+                <button type="submit" aria-label="Send prompt" title="Send prompt" className={styles.send} disabled={(busy && !chatTransport(draft)) || !draft.trim()}><Send/></button>
             </form>
         </div>
     </div>;

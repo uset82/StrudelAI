@@ -17,6 +17,10 @@ const WorkstationCanvas3D = dynamic(
 import { codeDraftRevision, editRoomDraft, openHomeTake, readRoomDrafts } from '@/lib/studio/homeCodeDrafts';
 import { useArrangementDraft } from '@/hooks/useArrangementDraft';
 import { useCodeEditorBridge } from '@/hooks/useCodeEditorBridge';
+import { useCodingEditorBinding } from '@/hooks/useCodingEditorBinding';
+import { chatTransport } from '@/lib/agent/requestIntent';
+import type { CodingEditorAdapter } from '@/lib/studio/codingEditorAdapter';
+import { CodingReviewCard } from './CodingReviewCard';
 import { useSsnnPresetDraft } from '@/hooks/useSsnnPresetDraft';
 import { useSsnnLabFiles } from '@/hooks/useSsnnLabFiles';
 import { useVoicePresetDraft } from '@/hooks/useVoicePresetDraft';
@@ -79,7 +83,8 @@ import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arran
 import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
 import './workstation.css';
 import './studioBotanicalShell.css';
-import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
+import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, isStudioTransportAudioRunning, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
+import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 import { ARRANGEMENT_LANE_CHOICES, ArrangementView, createDefaultArrangement } from './ArrangementView';
 import { ArrangeChatCard } from './ArrangeChatCard';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
@@ -194,7 +199,7 @@ function writeLocal(key: string, value: string | null) {
 type HomeTake = HomeMusicResult & { id: string; prompt: string; label: string };
 type BeginHomeCue = () => (take?: HomeTake) => void;
 
-function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, onSubmit, onRetry, onSeeCode, request, log, queuedTake, loadQueuedTake, discardQueuedTake, ...panel }: {
+function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, onSubmit, onRetry, onSeeCode, log, queuedTake, loadQueuedTake, discardQueuedTake, ...panel }: {
     result?: HomeTake;
     results: HomeTake[];
     onSelect: (index: number) => void;
@@ -202,27 +207,21 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     unlock: () => Promise<boolean>;
     onSubmit: (prompt: string, beginCue: BeginHomeCue) => void;
     onRetry: (beginCue: BeginHomeCue) => void;
-    request: (prompt: string, previous?: HomeMusicResult) => Promise<HomeMusicResult | null>;
     log: (prompt: string | null, message: string) => void;
     queuedTake: HomeTake | null;
     loadQueuedTake: (cue: BeginHomeCue) => void;
     discardQueuedTake: () => void;
-} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy'>) {
+} & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy' | 'codingCard'>) {
     const [audioError, setAudioError] = useState('');
     const { beginTakeCue, stop } = useWorkstationAudioController({
         result,
         unlock,
         onAudioError: setAudioError,
     });
-    const soundChat = useHomeSoundChat({ request, log, unlock });
+    const soundChat = useHomeSoundChat({ log, unlock });
     const submitRequest = (prompt: string) => {
-        if (soundChat.accepts(prompt)) {
-            discardQueuedTake();
-            void soundChat.submit(prompt);
-        } else {
-            soundChat.discard();
-            onSubmit(prompt, beginTakeCue);
-        }
+        soundChat.discard();
+        onSubmit(prompt, beginTakeCue);
     };
     const showHomeCode = () => {
         useWorkstationStore.getState().setOledTab('code');
@@ -351,15 +350,22 @@ export default function SonicInterface() {
     });
     const draftKey = 'strudelai:source:v1:' + encodeURIComponent(draftRoom) + ':';
     const [drafts, setDrafts] = useState(() => readRoomDrafts(draftKey, readLocal));
+    const draftsRef = useRef(drafts);
+    const codingEditorRef = useRef<CodingEditorAdapter | null>(null);
     const selectedDraft = drafts.items.find(d => d.id === drafts.active);
     const editorDraft = selectedDraft?.source ?? null;
     const draftTempo = selectedDraft?.bpm;
     const saveDrafts = (next: typeof drafts) => {
+        draftsRef.current = next;
         setDrafts(next);
         writeLocal(draftKey + 'drafts', JSON.stringify(next));
     };
-    const setEditorDraft = (source: string) => {
-        const next = editRoomDraft(drafts, source);
+    const setEditorDraft = (source: string, bpm?: number) => {
+        const next = editRoomDraft(draftsRef.current, source);
+        if (bpm !== undefined) {
+            const active = next.items.find(item => item.id === next.active);
+            if (active) active.bpm = bpm;
+        }
         saveDrafts(next);
         return { room: draftRoom, documentId: next.active, revision: codeDraftRevision(next.items.find(draft => draft.id === next.active)) };
     };
@@ -461,7 +467,9 @@ export default function SonicInterface() {
     };
     const resizeOrigin = useRef<{ x: number; width: number } | null>(null);
     const [promptDraft, setPromptDraft] = useState('');
-    const [selectedTrack, setSelectedTrack] = useState<InstrumentType>(() => viewFromFragment(window.location.hash) === 'code' ? 'bass' : 'drums');
+    const [selectedTrack, selectTrack] = useState<InstrumentType>(() => viewFromFragment(window.location.hash) === 'code' ? 'bass' : 'drums');
+    const explicitlySelectedStem = useRef<InstrumentType | undefined>(undefined);
+    const setSelectedTrack = (id: InstrumentType) => { explicitlySelectedStem.current = id; selectTrack(id); };
     const [beatPosition, setBeatPosition] = useState(0);
     const [unlockError, setUnlockError] = useState('');
     const [starting, setStarting] = useState(false);
@@ -548,6 +556,8 @@ export default function SonicInterface() {
         isConnected,
         messages,
         sendHomeRequest,
+        codingReview, codingFailure, previewCodingDraft, applyCodingDraft, playCodingDraft, undoCodingDraft,
+        discardCodingDraft, retryCodingRequest, tryBuiltInTake,
         reviewHomeTracks,
         sendCommand: sendMusicCommand,
         logLocalExchange,
@@ -585,7 +595,7 @@ export default function SonicInterface() {
         applyRecommendedTempo,
         dismissRhythmReport,
         restoreSonicStateSnapshot,
-    } = useSonicSocket({ readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: previewingProposal || (songMode && arrangement.isPlaying), restoreRoom });
+    } = useSonicSocket({ codingEditorRef, readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: previewingProposal || (songMode && arrangement.isPlaying), restoreRoom });
 
     const [pendingArrangementProposal, setPendingArrangementProposal] = useState<PendingArrangementProposal | null>(null);
     const [autoApplyArrange, setAutoApplyArrange] = useState(false);
@@ -792,6 +802,7 @@ export default function SonicInterface() {
     const reducedMotion = useGardenStore(s => s.reducedMotion);
     const sendCommand = useCallback(async (text: string) => {
         const prompt = text.trim();
+        if (chatTransport(prompt)) { await sendMusicCommand(prompt); return; }
         if (viewMode === 'djmixer' && handleSmartCommand(prompt)) return;
         if (/^\/view(?:\s|$)/i.test(prompt)) {
             const view = studioViewSchema.safeParse(prompt.slice(5).trim().toLowerCase());
@@ -1007,7 +1018,7 @@ export default function SonicInterface() {
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
     }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
-    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean): Promise<'playing' | 'idle' | 'superseded'> => {
+    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm = draftTempo): Promise<'playing' | 'idle' | 'superseded'> => {
         if (authorized && !authorized()) return 'superseded';
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
@@ -1022,10 +1033,10 @@ export default function SonicInterface() {
         if (!source.trim() || source.trim() === 'silence') { stopEditor(); return 'idle'; }
         setEditorPlayback('starting');
         try {
-            const unlocked = isTransportAudioUnlocked() || (!authorized && await startSession());
+            const unlocked = isStudioTransportAudioRunning() || (!authorized && await startSession());
             if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
-            if (typeof draftTempo === 'number' && draftTempo >= 40 && draftTempo <= 240) setTempoBpm(draftTempo);
+            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) setTempoBpm(auditionBpm);
             editorLayer.current = true;
             let committed = false;
             await updateAudioLayer('code-editor', source, authorized ? {
@@ -1045,7 +1056,7 @@ export default function SonicInterface() {
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
         }
-    }, [discardVariation, draftTempo, isTransportAudioUnlocked, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -1383,7 +1394,7 @@ export default function SonicInterface() {
     };
     const submit = (text: string) => {
         const prompt = text.trim();
-        if (!prompt || isThinking || gardenThinking) return false;
+        if (!prompt || ((isThinking || gardenThinking) && !chatTransport(prompt))) return false;
         variationRequest.current++;
         if (!/^\/view\s+(hub|code|arrange|garden|dj|ssnn|voice)$/i.test(prompt)) {
             rememberTrigger();
@@ -1585,8 +1596,8 @@ export default function SonicInterface() {
         </details>
     </>;
     const activeMusicalKey = gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale) ?? 'C minor';
-    const writeEditorSource = (source: string) => {
-        const written = setEditorDraft(source);
+    const writeEditorSource = (source: string, bpm?: number) => {
+        const written = setEditorDraft(source, bpm);
         setCurrentCode(source);
         setSourceRevision(value => value + 1);
         return written;
@@ -1600,6 +1611,50 @@ export default function SonicInterface() {
         audioUnlocked: isTransportAudioUnlocked, write: writeEditorSource, run: handleRunCode, stop,
         meter: () => readStudioMixerLevels(getStudioMasterAnalyser())?.master,
     });
+    const restoreCodingAudition = useRef<(() => void) | null>(null);
+    useCodingEditorBinding(codingEditorRef, presentation, {
+        read() {
+            const { active, items } = draftsRef.current;
+            const doc = items.find(item => item.id === active);
+            return { documentId: 'studio/' + draftRoom + '/' + active, revision: codeDraftRevision(doc),
+                source: doc?.source ?? formatStrudelDisplayCode(editorSource), selectedStem: explicitlySelectedStem.current,
+                bpm: doc?.bpm ?? tempo, musicalKey: activeMusicalKey, playing: editorPlayback === 'playing' || playing,
+                lastError: editorBridge.lastError() || playbackError || undefined };
+        },
+        write: (source, bpm) => { writeEditorSource(source, bpm); },
+        unlock: async gesture => {
+            if (isStudioTransportAudioRunning()) return true;
+            if (!gesture) return false;
+            unlockStrudelAudioInGesture();
+            return startSession();
+        },
+        audition: async (source, bpm, fresh) => {
+            const resume = editorPlayback === 'playing' ? () => { void handleRunCode(editorSource).catch(() => {}); }
+                : playlistRef.current.isPlaying ? () => updatePlaylist({ ...playlistRef.current, isPlaying: true })
+                : liveStateRef.current?.isPlaying ? () => setLocalTransport('start') : undefined;
+            const result = await handleRunCode(source, fresh, bpm);
+            if (result === 'playing') restoreCodingAudition.current = () => {
+                stopEditor();
+                setTempoBpm(tempo);
+                resume?.();
+            };
+            return result === 'playing';
+        },
+        stop: () => {
+            const restore = restoreCodingAudition.current;
+            restoreCodingAudition.current = null;
+            restore?.();
+        },
+        transport(action) {
+            restoreCodingAudition.current = null;
+            if (action === 'stop') stop();
+            else if (!playing && !patternArmed && !starting && editorPlayback === 'idle') void beginPlay();
+        },
+    });
+    const codingCard = (codingReview || codingFailure) && <CodingReviewCard
+        review={codingReview} failure={codingFailure} busy={isThinking} onPreview={previewCodingDraft}
+        onApply={applyCodingDraft} onPlay={playCodingDraft} onUndo={undoCodingDraft}
+        onDismiss={discardCodingDraft} onRetry={retryCodingRequest} onLocal={tryBuiltInTake}/>;
     const activeCodeDraft = studioProject.draft;
     const codeRefinementCard = viewMode === 'simple' && (activeCodeDraft || variation === 'ready' || variation === 'auditioning') ? (
         <CodeRefinementCard
@@ -1626,7 +1681,7 @@ export default function SonicInterface() {
         connected={isConnected}
         instrument={gardenView?.track ?? (viewMode === 'arrangement' ? 'Arrange' : viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
         gardenCard={gardenCard}
-        codeCard={codeRefinementCard}
+        codeCard={codingCard || codeRefinementCard}
         quickSuggestions={viewMode === 'arrangement' ? ARRANGE_QUICK_SUGGESTIONS : viewMode === 'simple' ? VIBECODER_QUICK_SUGGESTIONS : ssnnWorkspace ? SSNN_QUICK_SUGGESTIONS : undefined}
         menuTools={chatTools}
         placeholder={gardenActive ? 'Describe how you want this sound to evolve…' : viewMode === 'arrangement' ? 'Describe how you want to evolve the arrangement...' : viewMode === 'simple' ? 'Describe the music you want to code…'
@@ -1681,7 +1736,7 @@ export default function SonicInterface() {
                     value={promptDraft} onChange={e => setPromptDraft(e.currentTarget.value)}
                     aria-label="Chat command input" autoComplete="off" placeholder="e.g. a dusty Rhodes beat at 86 BPM"/>
                 <button type="button" className="wb-voice-input" onClick={() => void toggleRecording()} aria-label={isRecording ? 'Stop listening' : 'Start voice input'} aria-pressed={isRecording}>{isRecording ? <MicOff/> : <Mic/>}</button>
-                <button className="wb-generate" type="submit" disabled={isThinking} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
+                <button className="wb-generate" type="submit" disabled={isThinking && !chatTransport(promptDraft)} title="Send prompt"><Send/>{inChat ? 'Send' : 'Generate'}</button>
                 {!inChat && mobile && !landscapePhone && (
                     <button
                         type="button"
@@ -1784,6 +1839,7 @@ export default function SonicInterface() {
         ],
     };
     const submitHome = async (prompt: string, beginCue: BeginHomeCue) => {
+        if (chatTransport(prompt)) { await sendHomeRequest(prompt); return; }
         if (!prompt.trim() || pendingHome.current || isThinking) return;
         setHomeError('');
         if (/^\/view(?:\s|$)/i.test(prompt.trim())) { void sendCommand(prompt); return; }
@@ -1791,14 +1847,15 @@ export default function SonicInterface() {
         lastHomeRequest.current = prompt;
         setQueuedHomeTake(null);
         const base = useWorkstationStore.getState();
-        const finishCue = base.code === base.appliedCode ? beginCue() : undefined;
+        let finishCue: ReturnType<BeginHomeCue> | undefined;
         let take: HomeTake | undefined;
         try {
             const result = await sendHomeRequest(prompt, homeAgentContext(base));
             if (result) {
                 const received = { ...result, id: crypto.randomUUID(), prompt, label: prompt };
                 const current = useWorkstationStore.getState();
-                if (finishCue && current.isCueing && homeScoreMatches(base, current) && current.transportBridge === base.transportBridge) {
+                if (base.code === base.appliedCode && homeScoreMatches(base, current) && current.transportBridge === base.transportBridge) {
+                    finishCue = beginCue();
                     take = received;
                     setSelectedTake(homeTakes.length);
                     setHomeTakes(previous => [...previous, received]);
@@ -1814,7 +1871,7 @@ export default function SonicInterface() {
         }
     };
     if (presentation) return <StudioPresentation unlock={startSession} messages={chatMessages}
-        request={sendHomeRequest} log={logLocalExchange} queuedTake={queuedHomeTake} discardQueuedTake={() => setQueuedHomeTake(null)}
+        codingCard={codingCard} log={logLocalExchange} queuedTake={queuedHomeTake} discardQueuedTake={() => setQueuedHomeTake(null)}
         loadQueuedTake={beginCue => {
             if (!queuedHomeTake) return;
             const finish = beginCue();
