@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "postinstall": "node tools/patch-superdough.mjs",
+    "prep": "node tools/patch-superdough.mjs && node tools/prepare-voice-dsp.mjs && node tools/prepare-voice-inference.mjs",
+    "sites:install": "npm install --ignore-scripts && npm run prep",
     "dev": "tsx server.ts",
     "build": "next build",
     "start": "NODE_ENV=production tsx server.ts",

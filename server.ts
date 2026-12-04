@@ -1,6 +1,5 @@
-import { config } from 'dotenv';
-config({ path: '.env.local' });
-config({ path: '.env' }); // fallback
+// Must stay first: loads .env before any module reads process.env at module scope.
+import './src/server/loadEnv';
 import { createServer } from 'http';
 import { parse } from 'url';
 import next from 'next';
@@ -38,7 +37,9 @@ app.prepare().then(() => {
     // Setup Socket Logic
     setupSocket(io);
 
-    server.listen(port, () => {
-        console.log(`> Ready on http://${hostname}:${port}`);
+    // Bind every interface: container/PaaS hosts inject PORT and reach the
+    // process through their own network namespace, never through loopback.
+    server.listen(port, '0.0.0.0', () => {
+        console.log(`> Ready on http://0.0.0.0:${port}`);
     });
 });
