@@ -108,7 +108,7 @@ function miniCost(text: string, kind: MiniKind, offset: number): number {
             // Multiple postfix operators are rejected. This keeps the meaning of
             // the budget simple and prevents chained multipliers hiding density.
             const op = text[i];
-            if (op === "*" || op === "/" || op === "!") {
+            if (op === "*" || op === "/" || op === "!" || op === "@") {
                 i++;
                 const factor = text.slice(i).match(/^\d+/)?.[0];
                 const value = factor === undefined && op === "!" ? 2 : Number(factor);
@@ -116,7 +116,7 @@ function miniCost(text: string, kind: MiniKind, offset: number): number {
                     fail(`A mini-notation repeat or time factor must be an integer from 1 to ${STUDIO_DRAFT_LIMITS.rhythmFactor}.`);
                 }
                 i += factor?.length ?? 0;
-                if (op !== "/") term *= value;
+                if (op === "*" || op === "!") term *= value;
             }
             events += term;
             terms++;
