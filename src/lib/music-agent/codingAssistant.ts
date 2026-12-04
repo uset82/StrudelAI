@@ -243,7 +243,11 @@ function builtInGenre(prompt: string) {
     if (isDrumOnlyPrompt(prompt)) description = description.replace(/\b(?:only|just|pure|solo|sólo)\s+(?:drums?|percussion|percusi[oó]n|bater[ií]a)\b|\b(?:drums?|percussion)\s+only\b/g, '');
     if (genre === 'salsa') description = description.replace(/\b(?:with\s+)?no\s+kick\b|\bwithout\s+(?:a\s+)?kick\b|\bsin\s+bombo\b|\b(?:and|with)\s+(?:a\s+)?piano montuno\b|\b(?:y\s+)?con\s+(?:un\s+)?montuno de piano\b/g, '');
     const words = description.replace(/\b\d{2,3}\s*bpm\b/g, '')
-        .replace(/\b(?:please|play|some|write|make|generate|create|a|an|the|song|track|groove|beat|at|in|style|of)\b/g, '').replace(/[.!?,]/g, '').trim();
+        .replace(/\b(?:please|play|some|write|make|generate|create|a|an|the|song|track|groove|beat|at|in|style|of)\b/g, '')
+        // A bare Spanish request carries its article with no verb for spanishMusicCommand
+        // to strip, so "una salsa" never reached the alias list.
+        .replace(/\b(?:un|una|unos|unas|el|la|los|las)\b/g, '')
+        .replace(/[.!?,]/g, '').trim();
     return GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase() === words) || words === genre ? genre : undefined;
 }
 
@@ -266,7 +270,12 @@ function studioFailure(input: Input, english: string, spanish: string): CodingRe
     const chat = analyzeMultilingualChat(input.prompt);
     if (chat?.category === 'greeting' || chat?.category === 'identity') return { type: 'chat', author: 'studio', message: chat.reply };
     const message = detectLanguage(input.prompt) === 'es' ? spanish : english;
-    return { type: 'chat', author: 'studio', message, retry: true, ...(builtInTake(input) ? { builtInAvailable: true } : {}) };
+    // A provider failure must not dead-end a request the local generator can fulfil.
+    // Return the built-in take and keep the provider reason in the thought so the
+    // studio owner can still see why the model was skipped.
+    const take = builtInTake(input);
+    if (take) return { ...take, thought: `${take.thought} (${message})` };
+    return { type: 'chat', author: 'studio', message, retry: true };
 }
 
 /** Dependency injection keeps provider tests deterministic; the route always uses the pinned free router. */

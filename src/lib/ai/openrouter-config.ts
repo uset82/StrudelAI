@@ -15,13 +15,19 @@ export const OPENROUTER_API_KEY =
     getServerEnv('OPENROUTER_API_KEY') ||
     getServerEnv('OPENROUTER_KEY');
 
+// The free router regularly needs 20-25 s for the coding assistant's contract, so a
+// 15 s deadline cancelled requests that would otherwise have succeeded.
+const DEFAULT_TIMEOUT_MS = 45000;
+
 export const OPENROUTER_TIMEOUT_MS = (() => {
-    const raw = Number(getServerEnv('OPENROUTER_TIMEOUT_MS') || 15000);
-    return Number.isFinite(raw) ? raw : 15000;
+    const raw = Number(getServerEnv('OPENROUTER_TIMEOUT_MS') || DEFAULT_TIMEOUT_MS);
+    return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_TIMEOUT_MS;
 })();
 
-// All OpenRouter request paths use the free router. Provider failures can fall back locally.
-export const OPENROUTER_MODEL = 'openrouter/free';
+// Defaults to the free router. Provider failures can fall back locally, and
+// OPENROUTER_MODEL lets the owner pin a model that follows the JSON contract
+// more reliably without a code change.
+export const OPENROUTER_MODEL = getServerEnv('OPENROUTER_MODEL') || 'openrouter/free';
 
 export function getOpenRouterModelCandidates() {
     return [OPENROUTER_MODEL];
