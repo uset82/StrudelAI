@@ -4,16 +4,15 @@ import './instruments.css';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
     Mic, Play, Pause, Square, Download, Send,
-    Trash2, RefreshCw, Volume2, Upload,
+    Trash2, RefreshCw, Volume2, Upload, AudioLines, SlidersHorizontal, Wind, Radio, Cpu, Feather, Phone, Box,
 } from 'lucide-react';
-import { VoiceClip, VoiceStyle, VoiceEffectSettings, AmbienceType } from '../lib/voice-synthesizer/types';
+import { VoiceStyle, VoiceEffectSettings, AmbienceType } from '../lib/voice-synthesizer/types';
 import { voicePresets } from '../lib/voice-synthesizer/presets';
 import { ttsAdapter } from '../lib/voice-synthesizer/ttsAdapter';
 import { checkVoiceSafety } from '../lib/voice-synthesizer/safety';
 import { voiceAmbienceManager } from '../lib/voice-synthesizer/ambience';
 import type { StudioVoiceAmbience } from '../lib/studio/voicePlan';
 import {
-    decodeVoiceClip,
     renderProcessedAudio,
     renderVoiceBuffer,
     downloadBlob,
@@ -22,9 +21,24 @@ import {
 } from '../lib/voice-synthesizer/audioExport';
 import { captureMicrophone } from '../lib/voice-synthesizer/captureMicrophone';
 import styles from './VoiceLab.module.css';
+import { VoiceTimeline, type VoiceDisplayMode } from './voice/VoiceTimeline';
+import { VoiceFilterResponse } from './voice/VoiceFilterResponse';
+
+import type { ArrangementState } from '@/types/sonic';
+import { useVoiceTakeEditor } from '@/hooks/useVoiceTakeEditor';
+import { takeDuration, type SpeechProvenance, type VoiceTake } from '@/lib/voice-synthesizer/takeEdits';
+import { clearVoiceArrangeSamples, printVoiceAsset, type VoicePlacementAsset } from '@/lib/voice-synthesizer/voiceArrange';
+import { VoiceTakeActions } from './voice/VoiceTakeActions';
 
 type Props = {
     active: boolean;
+    projectId?: string;
+    getArrangement?: () => ArrangementState;
+    onPlaceTake?: (asset: VoicePlacementAsset, bar?: number) => void;
+    onRestoreArrangement?: (next: ArrangementState) => void;
+    voiceDraftState?: unknown;
+    validateVoiceDraftState?: (raw: unknown) => unknown;
+    onRestoreVoiceDraftState?: (raw: unknown) => void;
     presetId: VoiceStyle;
     effects: VoiceEffectSettings;
     preparedAmbience?: StudioVoiceAmbience;
@@ -33,19 +47,6 @@ type Props = {
     textSuggestion?: { text: string } | null;
     presetDrafts: React.ReactNode;
 };
-
-interface ClipVisualAnalysis {
-    sampleRateHz: number;
-    channels: number;
-    overviewPeaks: number[];
-    spectrogramCols: Uint8Array[];
-    bins: number;
-}
-
-const OVERVIEW_BAR_COUNT = 140;
-const FFT_SIZE = 256;
-const SPECTRAL_BINS = 96;
-const MAX_SPECTRAL_COLS = 180;
 
 export function formatVoiceEdisonDuration(durationSec?: number): string {
     if (durationSec === undefined || !Number.isFinite(durationSec) || durationSec < 0) {
@@ -56,130 +57,9 @@ export function formatVoiceEdisonDuration(durationSec?: number): string {
     return `${String(mins).padStart(2, '0')}:${secs.toFixed(3).padStart(6, '0')}`;
 }
 
-function computeOverviewPeaks(samples: Float32Array, bucketCount = OVERVIEW_BAR_COUNT): number[] {
-    if (samples.length === 0) return Array.from({ length: bucketCount }, () => 0.04);
-    const peaks: number[] = [];
-    let globalMax = 1e-4;
-    const step = Math.max(1, Math.floor(samples.length / bucketCount));
-
-    for (let b = 0; b < bucketCount; b++) {
-        const start = b * step;
-        const end = Math.min(samples.length, start + step);
-        let maxAbs = 0;
-        for (let i = start; i < end; i++) {
-            const v = Math.abs(samples[i]);
-            if (v > maxAbs) maxAbs = v;
-        }
-        if (maxAbs > globalMax) globalMax = maxAbs;
-        peaks.push(maxAbs);
-    }
-
-    return peaks.map((p) => Math.max(0.06, Math.min(1, p / globalMax)));
-}
-
-function radix2FftInPlace(real: Float64Array, imag: Float64Array): void {
-    const n = real.length;
-    let j = 0;
-    for (let i = 0; i < n; i++) {
-        if (i < j) {
-            const tr = real[i];
-            const ti = imag[i];
-            real[i] = real[j];
-            imag[i] = imag[j];
-            real[j] = tr;
-            imag[j] = ti;
-        }
-        let m = n >> 1;
-        while (m >= 1 && j >= m) {
-            j -= m;
-            m >>= 1;
-        }
-        j += m;
-    }
-
-    for (let len = 2; len <= n; len <<= 1) {
-        const half = len >> 1;
-        const angle = (-2 * Math.PI) / len;
-        const wStepR = Math.cos(angle);
-        const wStepI = Math.sin(angle);
-        for (let i = 0; i < n; i += len) {
-            let wr = 1;
-            let wi = 0;
-            for (let k = 0; k < half; k++) {
-                const evenIdx = i + k;
-                const oddIdx = evenIdx + half;
-                const tr = wr * real[oddIdx] - wi * imag[oddIdx];
-                const ti = wr * imag[oddIdx] + wi * real[oddIdx];
-                real[oddIdx] = real[evenIdx] - tr;
-                imag[oddIdx] = imag[evenIdx] - ti;
-                real[evenIdx] += tr;
-                imag[evenIdx] += ti;
-                const nextWr = wr * wStepR - wi * wStepI;
-                wi = wr * wStepI + wi * wStepR;
-                wr = nextWr;
-            }
-        }
-    }
-}
-
-function computeSpectrogram(samples: Float32Array): { cols: Uint8Array[]; bins: number } {
-    if (samples.length < FFT_SIZE) {
-        return { cols: [], bins: SPECTRAL_BINS };
-    }
-    const colCount = Math.min(MAX_SPECTRAL_COLS, Math.max(24, Math.floor(samples.length / 128)));
-    const hop = Math.max(1, Math.floor((samples.length - FFT_SIZE) / Math.max(1, colCount - 1)));
-    const window = new Float64Array(FFT_SIZE);
-    for (let i = 0; i < FFT_SIZE; i++) {
-        window[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (FFT_SIZE - 1)));
-    }
-
-    const real = new Float64Array(FFT_SIZE);
-    const imag = new Float64Array(FFT_SIZE);
-    const cols: Uint8Array[] = [];
-
-    for (let c = 0; c < colCount; c++) {
-        const offset = Math.min(samples.length - FFT_SIZE, c * hop);
-        for (let i = 0; i < FFT_SIZE; i++) {
-            real[i] = samples[offset + i] * window[i];
-            imag[i] = 0;
-        }
-        radix2FftInPlace(real, imag);
-
-        const col = new Uint8Array(SPECTRAL_BINS);
-        for (let b = 0; b < SPECTRAL_BINS; b++) {
-            const re = real[b + 1];
-            const im = imag[b + 1];
-            const mag = Math.sqrt(re * re + im * im) / (FFT_SIZE * 0.5);
-            const db = 20 * Math.log10(mag + 1e-6);
-            const norm = Math.max(0, Math.min(1, (db + 72) / 72));
-            col[b] = Math.round(norm * 255);
-        }
-        cols.push(col);
-    }
-
-    return { cols, bins: SPECTRAL_BINS };
-}
-
-function spectralColorCss(intensity: number): string {
-    const t = intensity / 255;
-    if (t < 0.25) {
-        const k = t / 0.25;
-        return `rgb(${Math.round(30 + k * 24)}, ${Math.round(41 + k * 45)}, ${Math.round(48 + k * 56)})`;
-    }
-    if (t < 0.58) {
-        const k = (t - 0.25) / 0.33;
-        return `rgb(${Math.round(54 + k * 92)}, ${Math.round(86 + k * 116)}, ${Math.round(104 + k * 16)})`;
-    }
-    if (t < 0.85) {
-        const k = (t - 0.58) / 0.27;
-        return `rgb(${Math.round(146 + k * 100)}, ${Math.round(202 - k * 19)}, ${Math.round(120 - k * 19)})`;
-    }
-    const k = (t - 0.85) / 0.15;
-    return `rgb(${Math.round(246 + k * 9)}, ${Math.round(183 + k * 59)}, ${Math.round(101 + k * 113)})`;
-}
-
 export function VoiceSynthesizer({
-    active,
+    active, projectId = 'default', getArrangement, onPlaceTake, onRestoreArrangement,
+    voiceDraftState, validateVoiceDraftState, onRestoreVoiceDraftState,
     presetId: selectedPresetId,
     effects,
     preparedAmbience,
@@ -188,10 +68,7 @@ export function VoiceSynthesizer({
     textSuggestion,
     presetDrafts,
 }: Props) {
-    const [clips, setClips] = useState<VoiceClip[]>([]);
-    const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
-    const [displayMode, setDisplayMode] = useState<'waveform' | 'spectral'>('waveform');
-    const [zoomLevel, setZoomLevel] = useState<1 | 2 | 4 | 8>(1);
+    const [displayMode, setDisplayMode] = useState<VoiceDisplayMode>('waveform');
     const [playProgress, setPlayProgress] = useState(0);
     const [text, setText] = useState('');
     const [activeAmbience, setActiveAmbience] = useState<AmbienceType>('none');
@@ -212,10 +89,7 @@ export function VoiceSynthesizer({
     const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
     // Refs
-    const waveContainerRef = useRef<HTMLDivElement | null>(null);
-    const spectralCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const wavesurferRef = useRef<import('wavesurfer.js').default | null>(null);
-    const clipAnalysisRef = useRef<Map<string, ClipVisualAnalysis>>(new Map());
     const captureAbort = useRef<AbortController | null>(null);
     const finishCapture = useRef<(() => void) | null>(null);
     const recordingTimerRef = useRef<number | null>(null);
@@ -224,12 +98,15 @@ export function VoiceSynthesizer({
     const viewGeneration = useRef(0);
     const fileGeneration = useRef(0);
     const noticeTimer = useRef<number | null>(null);
-    const clipUrls = useRef(new Set<string>());
     const registered = useRef(new Map<string, string>());
     const exportBusy = useRef(false);
 
-    const selectedClip = clips.find((c) => c.id === selectedClipId) || null;
-    const selectedAnalysis = selectedClip ? clipAnalysisRef.current.get(selectedClip.id) : undefined;
+    const takeEditor = useVoiceTakeEditor(projectId, active, setErrorMsg);
+    const { selectedClip } = takeEditor;
+    const { takes: clips, selected: selectedClipId } = takeEditor.doc.catalog;
+    const reportActionError = (err: unknown) => setErrorMsg(err instanceof Error ? err.message : 'The Voice project operation failed.');
+    const currentTake = useRef(selectedClip?.url);
+    useEffect(() => { currentTake.current = selectedClip?.url; }, [selectedClip?.url]);
 
     const releasePreview = useCallback(() => {
         const source = previewSource.current;
@@ -278,116 +155,19 @@ export function VoiceSynthesizer({
     }, [active, releasePreview, releaseRecorder]);
 
     useEffect(() => {
-        const urls = clipUrls.current;
         const samples = registered.current;
-        const analyses = clipAnalysisRef.current;
         return () => {
-            for (const url of urls) URL.revokeObjectURL(url);
             for (const url of samples.values()) URL.revokeObjectURL(url);
-            urls.clear();
             samples.clear();
-            analyses.clear();
         };
     }, []);
 
     useEffect(() => {
-        if (!active || !selectedClip) {
-            setPlayProgress(0);
-            return;
-        }
-        let cancelled = false;
-        let instance: import('wavesurfer.js').default | undefined;
-        void import('wavesurfer.js')
-            .then(({ default: WaveSurfer }) => {
-                if (cancelled || !waveContainerRef.current) return;
-                const ws = WaveSurfer.create({
-                    container: waveContainerRef.current,
-                    waveColor: '#9ec99e',
-                    progressColor: '#f6b765',
-                    cursorColor: '#edf0ed',
-                    height: 204,
-                    cursorWidth: 2,
-                    normalize: true,
-                });
-                instance = ws;
-                wavesurferRef.current = ws;
-                ws.on('finish', () => {
-                    setIsPlayingClean(false);
-                    setPlayProgress(0);
-                });
-                ws.on('timeupdate', (currentTime: number) => {
-                    const dur = ws.getDuration();
-                    if (dur > 0) setPlayProgress(Math.min(1, Math.max(0, currentTime / dur)));
-                });
-                return ws.load(selectedClip.url);
-            })
-            .catch(() => {
-                if (!cancelled) setErrorMsg('Unable to display this clip’s waveform.');
-            });
-        return () => {
-            cancelled = true;
-            if (wavesurferRef.current === instance) wavesurferRef.current = null;
-            instance?.destroy();
-            releasePreview();
-            setIsPlayingClean(false);
-            setIsPlayingProcessed(false);
-        };
-    }, [active, releasePreview, selectedClip]);
-
-    // Apply zoom level to WaveSurfer when loaded
-    useEffect(() => {
-        const ws = wavesurferRef.current;
-        if (!ws || !selectedClip) return;
-        try {
-            ws.zoom(zoomLevel === 1 ? 0 : zoomLevel * 45);
-        } catch {
-            // WaveSurfer may still be decoding; safe no-op
-        }
-    }, [zoomLevel, selectedClip]);
-
-    // Paint Spectral STFT canvas when in 'spectral' display mode
-    useEffect(() => {
-        if (displayMode !== 'spectral' || !spectralCanvasRef.current) return;
-        const canvas = spectralCanvasRef.current;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const width = 720;
-        const height = 210;
-        canvas.width = width;
-        canvas.height = height;
-
-        ctx.fillStyle = '#263138';
-        ctx.fillRect(0, 0, width, height);
-
-        const cols = selectedAnalysis?.spectrogramCols;
-        const bins = selectedAnalysis?.bins ?? SPECTRAL_BINS;
-        if (!cols || cols.length === 0) {
-            ctx.strokeStyle = 'rgba(202, 209, 209, 0.14)';
-            for (let y = 1; y < 4; y++) {
-                ctx.beginPath();
-                ctx.moveTo(0, (height * y) / 4);
-                ctx.lineTo(width, (height * y) / 4);
-                ctx.stroke();
-            }
-            return;
-        }
-
-        const colW = width / cols.length;
-        const binH = height / bins;
-        for (let x = 0; x < cols.length; x++) {
-            const col = cols[x];
-            const px = Math.floor(x * colW);
-            const pw = Math.max(1, Math.ceil(colW));
-            for (let b = 0; b < bins; b++) {
-                const val = col[b];
-                if (val <= 6) continue;
-                ctx.fillStyle = spectralColorCss(val);
-                const py = Math.floor(height - (b + 1) * binH);
-                ctx.fillRect(px, py, pw, Math.max(1, Math.ceil(binH)));
-            }
-        }
-    }, [displayMode, selectedAnalysis, selectedClipId]);
+        releasePreview();
+        setIsPlayingClean(false);
+        setIsPlayingProcessed(false);
+        setPlayProgress(0);
+    }, [active, selectedClip?.url, releasePreview]);
 
     const showSuccess = (msg: string) => {
         setSuccessMsg(msg);
@@ -395,57 +175,13 @@ export function VoiceSynthesizer({
         noticeTimer.current = window.setTimeout(() => setSuccessMsg(null), 4000);
     };
 
-    const addLocalClip = async (
-        blob: Blob,
-        source: 'recorded' | 'imported',
-        name: string,
-        generation: number,
-    ) => {
-        const selection = ++fileGeneration.current;
+    const addLocalClip = async (blob: Blob, source: VoiceTake['source'], name: string, generation: number, speech?: SpeechProvenance) => {
+        const ticket = ++fileGeneration.current;
+        const valid = () => generation === viewGeneration.current && ticket === fileGeneration.current;
         try {
-            const audio = await decodeVoiceClip(blob);
-            if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
-            if (clipUrls.current.size >= 12) {
-                setErrorMsg('Remove a clip before importing more than 12.');
-                return;
-            }
-            const pcm = audio.getChannelData(0);
-            const overviewPeaks = computeOverviewPeaks(pcm);
-            const { cols: spectrogramCols, bins } = computeSpectrogram(pcm);
-
-            const url = URL.createObjectURL(blob);
-            clipUrls.current.add(url);
-            const id = crypto.randomUUID();
-            clipAnalysisRef.current.set(id, {
-                sampleRateHz: audio.sampleRate,
-                channels: audio.numberOfChannels,
-                overviewPeaks,
-                spectrogramCols,
-                bins,
-            });
-
-            const clip: VoiceClip = {
-                id,
-                name,
-                source,
-                blob,
-                url,
-                duration: audio.duration,
-                createdAt: Date.now(),
-            };
-            setClips((previous) => [clip, ...previous]);
-            setSelectedClipId(clip.id);
-            showSuccess(source === 'imported' ? 'Audio imported locally.' : 'Voice clip recorded locally.');
-        } catch (error) {
-            if (generation !== viewGeneration.current || selection !== fileGeneration.current) return;
-            setErrorMsg(
-                error instanceof DOMException
-                    ? 'Could not decode audio. Import a mono or stereo WAV or MP3.'
-                    : error instanceof Error
-                      ? error.message
-                      : 'Could not import this audio.',
-            );
-        }
+            await takeEditor.add(blob, source, name, speech, valid);
+            if (valid()) showSuccess('Take saved to this project.');
+        } catch (err) { if (valid()) reportActionError(err); }
     };
 
     // ── Microphone Recording (Strictly Explicit Gesture Only) ────────────────
@@ -622,21 +358,8 @@ export function VoiceSynthesizer({
         onChangeEffect(param, val);
     };
 
-    const deleteClip = (id: string) => {
-        const target = clips.find((c) => c.id === id);
-        if (target) {
-            URL.revokeObjectURL(target.url);
-            clipUrls.current.delete(target.url);
-        }
-        clipAnalysisRef.current.delete(id);
-
-        const remaining = clips.filter((c) => c.id !== id);
-        setClips(remaining);
-
-        if (selectedClipId === id) {
-            setSelectedClipId(remaining.length > 0 ? remaining[0].id : null);
-        }
-    };
+    const deleteClip = (id: string) => void takeEditor.remove(id).catch(reportActionError);
+    const setSelectedClipId = (id: string) => void takeEditor.select(id).catch(reportActionError);
 
     const exportAudio = async () => {
         if (!selectedClip?.blob || exportBusy.current) return;
@@ -660,58 +383,33 @@ export function VoiceSynthesizer({
         }
     };
 
-    const sendToWorkspace = async () => {
-        if (!selectedClip?.blob || exportBusy.current) return;
-        const name = `voice_${selectedClip.name.slice(0, 48)}_${selectedClip.id.slice(0, 8)}`;
-        if (!registered.current.has(name) && registered.current.size >= 12) {
-            setErrorMsg('This page already has 12 Voice Lab samples.');
-            return;
-        }
-        const generation = viewGeneration.current;
-        exportBusy.current = true;
-        setIsRenderingExport(true);
-        setErrorMsg(null);
-
-        try {
-            const [{ registerLocalVoiceSample }, wav] = await Promise.all([
-                import('../lib/voice-synthesizer/registerLocalSample'),
-                renderProcessedAudio(selectedClip.blob, effects),
-            ]);
-            if (generation !== viewGeneration.current) return;
-            const url = registerLocalVoiceSample(name, wav);
-            const prior = registered.current.get(name);
-            if (prior) URL.revokeObjectURL(prior);
-            registered.current.set(name, url);
-            showSuccess(`Registered s("${name}") for this session. No audio started.`);
-        } catch {
-            if (generation === viewGeneration.current) {
-                setErrorMsg('Could not register this local clip as a Studio sample.');
-            }
-        } finally {
-            if (generation === viewGeneration.current) {
-                exportBusy.current = false;
-                setIsRenderingExport(false);
-            }
-        }
+    const registerSample = async (settings: VoiceEffectSettings = effects) => {
+        if (!selectedClip) throw Error('Select a take first.');
+        const name = `voice_${selectedClip.id.replaceAll('-', '')}`;
+        const [{ registerLocalVoiceSample }, wav] = await Promise.all([
+            import('../lib/voice-synthesizer/registerLocalSample'), renderProcessedAudio(selectedClip.blob, settings),
+        ]);
+        if (currentTake.current !== selectedClip.url) throw Error('The selected take changed.');
+        const url = registerLocalVoiceSample(name, wav);
+        const prior = registered.current.get(name);
+        if (prior) URL.revokeObjectURL(prior);
+        registered.current.set(name, url);
+        return name;
     };
 
-    const handleMinimapSeek = (event: React.MouseEvent<HTMLDivElement>) => {
-        if (!wavesurferRef.current || !selectedClip) return;
-        const rect = event.currentTarget.getBoundingClientRect();
-        if (rect.width <= 0) return;
-        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-        wavesurferRef.current.seekTo(ratio);
-        setPlayProgress(ratio);
+    const placeProcessedTake = async (settings: VoiceEffectSettings = effects, bar?: number) => {
+        if (!selectedClip || !onPlaceTake) throw Error('Select a take in the Studio first.');
+        const rendered = await renderVoiceBuffer(selectedClip.blob, settings);
+        if (currentTake.current !== selectedClip.url) throw Error('The selected take changed.');
+        const asset = await printVoiceAsset(projectId, selectedClip.name, rendered);
+        if (currentTake.current !== selectedClip.url) throw Error('The selected take changed.');
+        onPlaceTake(asset, bar);
     };
 
-    const overviewBars =
-        selectedAnalysis?.overviewPeaks ??
-        Array.from({ length: OVERVIEW_BAR_COUNT }, (_, idx) => (idx % 8 === 0 ? 0.14 : 0.06));
-    const windowWidthPct = Math.max(12.5, 100 / zoomLevel);
-    const windowLeftPct = Math.min(
-        100 - windowWidthPct,
-        Math.max(0, playProgress * 100 - windowWidthPct * 0.5),
-    );
+    const takeActions = <VoiceTakeActions editor={takeEditor} cursorSeconds={playProgress * (selectedClip?.duration ?? 0)}
+        projectId={projectId} getArrangement={getArrangement} onRestoreArrangement={onRestoreArrangement}
+        drafts={voiceDraftState} validateDrafts={validateVoiceDraftState} restoreDrafts={onRestoreVoiceDraftState}
+        onClearSamples={clearVoiceArrangeSamples} onNotice={showSuccess} onError={setErrorMsg} />;
 
     return (
         <div className={`instrument studio-scrollbar ${styles.edisonRoot}`}>
@@ -726,47 +424,26 @@ export function VoiceSynthesizer({
                 </div>
             )}
 
-            {/* ── Edison Sample Editor Frame (≥60% Height) ── */}
+            <header className={styles.labTitle}>
+                <Mic size={24} strokeWidth={1.6} /><h1>Voice Lab</h1>
+                <span>Recording &amp; vocal processing</span>
+            </header>
             <section className={styles.edisonFrame} aria-label="Voice Lab Edison sample editor">
                 <header className={styles.edisonHeader} role="group" aria-label="Edison clip info">
-                    <div className={styles.edisonTitleGroup}>
-                        <span className={styles.edisonBadge}>EDISON</span>
-                        <h2 className={styles.edisonClipTitle}>
-                            {selectedClip ? selectedClip.name : 'Voice Lab'}
-                        </h2>
-                    </div>
-
+                    <span className={styles.edisonBadge}>Edison</span>
                     <div className={styles.edisonMetaPills}>
-                        <span className={styles.edisonMetaPill}>
-                            {selectedAnalysis?.sampleRateHz ?? 48000} Hz
-                        </span>
-                        <span className={styles.edisonMetaPill}>
-                            {selectedAnalysis?.channels === 2 ? 'Stereo' : 'Mono'}
-                        </span>
-                        <span className={styles.edisonMetaPill}>
-                            {clips.length} {clips.length === 1 ? 'clip' : 'clips'}
-                        </span>
+                        {selectedClip && <>
+                            <span>{selectedClip.sampleRate.toLocaleString()} Hz</span>
+                            <span>{selectedClip.channels > 1 ? 'Stereo' : 'Mono'}</span>
+                        </>}
+                        <span>{clips.length} {clips.length === 1 ? 'clip' : 'clips'}</span>
                     </div>
-
-                    <span className={styles.edisonDuration}>
-                        {formatVoiceEdisonDuration(selectedClip?.duration)}
-                    </span>
-
+                    <span className={styles.edisonDuration} aria-label="Playhead time">{formatVoiceEdisonDuration(playProgress * (selectedClip?.duration ?? 0))}</span>
                     <div className={styles.modeSegment} role="group" aria-label="Sample display mode">
-                        <button
-                            type="button"
-                            aria-pressed={displayMode === 'waveform'}
-                            onClick={() => setDisplayMode('waveform')}
-                        >
-                            Waveform
-                        </button>
-                        <button
-                            type="button"
-                            aria-pressed={displayMode === 'spectral'}
-                            onClick={() => setDisplayMode('spectral')}
-                        >
-                            Spectral
-                        </button>
+                        {(['waveform', 'spectral', 'formants'] as const).map(mode =>
+                            <button type="button" key={mode} aria-pressed={displayMode === mode} onClick={() => setDisplayMode(mode)}>
+                                {mode[0].toUpperCase() + mode.slice(1)}
+                            </button>)}
                     </div>
                 </header>
 
@@ -819,7 +496,7 @@ export function VoiceSynthesizer({
                                             {clip.name}
                                         </button>
                                         <span className={styles.clipDurationTag}>
-                                            {clip.duration.toFixed(1)}s
+                                            {takeDuration(clip).toFixed(1)}s
                                         </span>
                                         <button
                                             type="button"
@@ -871,15 +548,23 @@ export function VoiceSynthesizer({
 
                             <button
                                 type="button"
-                                onClick={sendToWorkspace}
+                                onClick={() => void registerSample().then(name => showSuccess(`Registered s("${name}").`)).catch(reportActionError)}
                                 disabled={isRenderingExport}
                                 className={styles.btnSecondaryAction}
                                 title="Registers sample so you can write s('voice_filename') in live-code"
                             >
                                 <Send size={13} />
-                                Send to Workspace
+                                Register sample
                             </button>
 
+                            {onPlaceTake && <button type="button" className={styles.btnSecondaryAction} disabled={isRenderingExport}
+                                onClick={async () => {
+                                    if (exportBusy.current) return;
+                                    exportBusy.current = true; setIsRenderingExport(true);
+                                    try { await placeProcessedTake(); showSuccess('Placed take in Arrange.'); }
+                                    catch (err) { reportActionError(err); }
+                                    finally { exportBusy.current = false; setIsRenderingExport(false); }
+                                }}>Place in Arrange</button>}
                             <button
                                 type="button"
                                 onClick={exportAudio}
@@ -897,85 +582,12 @@ export function VoiceSynthesizer({
                     )}
                 </div>
 
-                {/* Dominant Recessed #263138 Sample Display (Waveform / Spectral FFT) */}
-                <div className={styles.viewportWell}>
-                    <div className={styles.zeroCrossLine} aria-hidden="true" />
-                    <div
-                        ref={waveContainerRef}
-                        className={styles.waveLayer}
-                        hidden={displayMode !== 'waveform'}
-                    />
-                    <div className={styles.spectralWrap} hidden={displayMode !== 'spectral'}>
-                        <canvas
-                            ref={spectralCanvasRef}
-                            className={styles.spectralCanvas}
-                            aria-label="Spectral frequency view"
-                        />
-                        <div className={styles.spectralAxis} aria-hidden="true">
-                            <span>18 kHz</span>
-                            <span>9 kHz</span>
-                            <span>4 kHz</span>
-                            <span>1 kHz</span>
-                            <span>100 Hz</span>
-                        </div>
-                    </div>
-                    {!selectedClip && (
-                        <span className={styles.emptyPrompt}>
-                            Record or import audio to view its waveform.
-                        </span>
-                    )}
-                </div>
-
-                {/* Bottom Edison Overview Minimap & Zoom Strip */}
-                <div className={styles.overviewBar}>
-                    <div
-                        className={styles.minimapTrack}
-                        role="slider"
-                        tabIndex={0}
-                        aria-label="Waveform overview position"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={Math.round(playProgress * 100)}
-                        onClick={handleMinimapSeek}
-                    >
-                        {overviewBars.map((peak, index) => (
-                            <span
-                                key={index}
-                                className={styles.minimapBar}
-                                style={{ height: `${Math.round(peak * 100)}%` }}
-                            />
-                        ))}
-                        {selectedClip && (
-                            <>
-                                <span
-                                    className={styles.minimapWindow}
-                                    style={{
-                                        left: `${windowLeftPct.toFixed(1)}%`,
-                                        width: `${windowWidthPct.toFixed(1)}%`,
-                                    }}
-                                />
-                                <span
-                                    className={styles.minimapPlayhead}
-                                    style={{ left: `${(playProgress * 100).toFixed(2)}%` }}
-                                />
-                            </>
-                        )}
-                    </div>
-
-                    <div className={styles.zoomControls} role="group" aria-label="Waveform zoom">
-                        <span>ZOOM</span>
-                        {([1, 2, 4, 8] as const).map((factor) => (
-                            <button
-                                key={factor}
-                                type="button"
-                                aria-pressed={zoomLevel === factor}
-                                onClick={() => setZoomLevel(factor)}
-                            >
-                                {factor}×
-                            </button>
-                        ))}
-                    </div>
-                </div>
+                <VoiceTimeline url={active ? selectedClip?.url : undefined} duration={selectedClip?.duration ?? 0}
+                    mode={displayMode} progress={playProgress} playing={isPlayingClean || isPlayingProcessed}
+                    selection={takeEditor.selection} onSelectionChange={takeEditor.setSelection} playerRef={wavesurferRef}
+                    onProgress={setPlayProgress} onCleanPlaying={setIsPlayingClean}
+                    onSeek={() => { if (isPlayingProcessed) stopProcessed(); }} onError={setErrorMsg} />
+                {takeActions}
             </section>
 
             {/* ── Lower Grouped Controls Dock: Voice Presets & TTS | DSP Rack | Ambience & Drafts ── */}
@@ -983,10 +595,10 @@ export function VoiceSynthesizer({
                 <div className={styles.dockColumn}>
                     <div className={styles.panelCard}>
                         <div className={styles.panelHeader}>
-                            <h3>Voice Preset</h3>
+                            <h3><Box size={16} />Voice Preset</h3>
                         </div>
                         <div className={styles.presetRow}>
-                            <label htmlFor="voice-preset">Voice preset</label>
+                            <label htmlFor="voice-preset" className="sr-only">Voice preset</label>
                             <select
                                 id="voice-preset"
                                 value={selectedPresetId}
@@ -1002,11 +614,21 @@ export function VoiceSynthesizer({
                                 {voicePresets.find((preset) => preset.id === selectedPresetId)?.description}
                             </p>
                         </div>
+                        <div className={styles.characterKeys} role="group" aria-label="Voice character">
+                            {([
+                                ['neutral', 'Clean', AudioLines], ['radio_announcer', 'Radio', Radio],
+                                ['robotic', 'Robotic', Cpu], ['whisper', 'Whisper', Feather],
+                                ['old_telephone', 'Telephone', Phone],
+                            ] as const).map(([id, name, Icon]) => <button type="button" key={id}
+                                aria-pressed={selectedPresetId === id} onClick={() => choosePreset(id)}>
+                                <Icon size={16} strokeWidth={1.5} /><span>{name}</span>
+                            </button>)}
+                        </div>
                     </div>
 
                     <div className={styles.panelCard}>
                         <div className={styles.panelHeader}>
-                            <h3>Speech Preview</h3>
+                            <h3><AudioLines size={16} />Speech Preview</h3>
                         </div>
                         <textarea
                             value={text}
@@ -1054,7 +676,7 @@ export function VoiceSynthesizer({
                 {/* Column 2: 10-Parameter Vocal DSP Rack */}
                 <div className={styles.panelCard}>
                     <div className={styles.panelHeader}>
-                        <h3>Effect Controls</h3>
+                        <h3><SlidersHorizontal size={16} />Effect Controls</h3>
                         <span>10 DSP Parameters</span>
                     </div>
 
@@ -1219,13 +841,14 @@ export function VoiceSynthesizer({
                             />
                         </div>
                     </div>
+                    <VoiceFilterResponse lowCut={effects.lowCut} highCut={effects.highCut} />
                 </div>
 
                 {/* Column 3: Atmosphere & Preset Drafts */}
                 <div className={styles.dockColumn}>
                     <div className={styles.panelCard}>
                         <div className={styles.panelHeader}>
-                            <h3>Ambience</h3>
+                            <h3><Wind size={16} />Ambience</h3>
                         </div>
                         {preparedAmbience && (
                             <button
