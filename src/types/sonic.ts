@@ -33,6 +33,8 @@ export interface Clip {
     gain?: number;             // Clip-level gain, 0-1.5
     phaseInverted?: boolean;   // Visual/audio inversion flag for DAW actions
     audioAssetId?: string;     // Optional imported/recorded AudioBuffer registry ID
+    audioDurationSeconds?: number;
+    sourceOffsetSeconds?: number; // Source-clock offset, preserved when song tempo changes.
     waveformPeaks?: number[];  // Optional cached normalized waveform peaks (0..1)
     trimStartBars?: number;    // Optional non-destructive start offset inside source audio
 }
