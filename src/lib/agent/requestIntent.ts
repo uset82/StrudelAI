@@ -18,6 +18,12 @@ export function getMusicGenStem(prompt: string): (typeof TRACK_IDS)[number] {
 export const isDirectTrackRequest = (prompt: string) =>
     /^(?:drums|bass|melody|voice|fx)\s*:\s*\S/i.test(prompt.trim());
 
+export function chatTransport(prompt: string): 'start' | 'stop' | undefined {
+    const verb = /^(?:please\s+)?(play|start|resume|stop|pause)(?:\s+(?:the\s+)?(?:playback|music|track|transport))?[.!?]?$/i.exec(prompt.trim())?.[1];
+    if (!verb) return undefined;
+    return /^(?:stop|pause)$/i.test(verb) ? 'stop' : 'start';
+}
+
 export const isRawStrudelRequest = (prompt: string) =>
     /^(?:\$:\s*|(?:s|sound|sample|note|stack|n|m|setcpm|setcps)\s*\(|silence$|\(\s*\(\s*\)\s*=>)/i.test(prompt.trim());
 

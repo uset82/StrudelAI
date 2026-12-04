@@ -1,4 +1,4 @@
-import { openai, MODEL_NAME } from '../ai/client';
+import { getOpenAIClient, MODEL_NAME } from '../ai/client';
 import { AGENT_TOOLS, executeTool } from './tool-bridge';
 import { ContextManager } from './context-manager';
 import { SonicSessionState, ChatMessage } from '../../types/sonic';
@@ -443,7 +443,7 @@ export class AgentRuntime {
                 };
                 const messagesToSend = [...this.history, stateMessage, actionInstruction] as ChatCompletionMessageParam[];
 
-                const completion = await openai.chat.completions.create({
+                const completion = await getOpenAIClient().chat.completions.create({
                     model: MODEL_NAME,
                     messages: messagesToSend,
                     tools: AGENT_TOOLS,
@@ -497,7 +497,7 @@ export class AgentRuntime {
                     }
 
                     // Second call to LLM to summarize/confirm actions
-                    const secondCompletion = await openai.chat.completions.create({
+                    const secondCompletion = await getOpenAIClient().chat.completions.create({
                         model: MODEL_NAME,
                         messages: this.history as ChatCompletionMessageParam[],
                         // @ts-expect-error - reasoning is a custom property

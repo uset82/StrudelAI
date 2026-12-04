@@ -40,6 +40,10 @@ const UNSAFE_TIME_FACTORS = /\.(?:fast|slow)\(\s*(?!0\.5\s*\)|1\s*\)|2\s*\)|4\s*
 const KNOWN_SAMPLE_TOKEN = /^(?:~|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat)$/i;
 const KNOWN_SYNTH_TOKEN = /^(?:sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
 
+function hasSalsaPercussion(drums: string) {
+    return /\b(?:vcsl_(?:wood|conga|bongo|cabasa|rim)|(?:rolandtr(?:808|909)_)?(?:rim|cb)|clave|cowbell|shaker)\b/i.test(drums);
+}
+
 function hasBalancedDelimiters(value: string) {
     const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' };
     const openers = new Set(Object.values(pairs));
@@ -140,6 +144,10 @@ function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate,
         return issues;
     }
 
+    if (template.id === 'salsa' && !hasSalsaPercussion(tracks.drums || '')) {
+        issues.push({ trackId: 'drums', reason: 'salsa needs a clave, bell, or hand-percussion part' });
+    }
+
     if (isDrumOnlyPrompt(prompt)) {
         if (!trackHasPattern(tracks.drums)) {
             issues.push({ trackId: 'drums', reason: 'drum-only requests require a drums track' });
@@ -163,6 +171,14 @@ function validateTemplateRequirements(tracks: TrackMap, template: GenreTemplate,
 
     const joined = Object.values(tracks).filter(Boolean).join(' ').toLowerCase();
     const genre = detectGenre(prompt);
+
+    if (genre === 'salsa') {
+        for (const trackId of ['bass', 'melody'] as const) {
+            if (tracks[trackId]?.trim() === 'silence') {
+                issues.push({ trackId, reason: 'a full salsa arrangement needs bass tumbao and a montuno' });
+            }
+        }
+    }
 
     const shouldRequireFullGenre = isBroadMusicRequest(prompt) || isRepairPrompt(prompt) || isHumanizePrompt(prompt);
 
@@ -349,6 +365,10 @@ function validateIntentRequirements(tracks: TrackMap, prompt: string, intent: Mu
             }
         }
 
+        if (intent.templateId === 'salsa' && !hasSalsaPercussion(tracks.drums || '')) {
+            issues.push({ trackId: 'drums', reason: 'salsa drums need clave, bell, or hand percussion' });
+        }
+
         if (intent.kind === 'repair_current_context') {
             const joined = Object.values(tracks).filter(Boolean).join(' ').toLowerCase();
             const harshSignals = (joined.match(/distort\((?:0\.[4-9]|1|[2-9])/g) || []).length;
@@ -436,8 +456,8 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
     if (drums && drums !== 'silence') {
         const hasDrumRole = /aether_rock_(?:kick|snare|hat)|rolandtr(?:808|909)_(?:bd|sd|cp|hh|oh)|\b(?:bd|sd|sn|cp|hh|kick|snare|clap|hat)\b|\.s\(['"](?:square|pink)['"]\)/i.test(drums);
         const tonalSynthDrums = /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[^>]*\b[a-g](?:#|b)?[0-8]\b[^>]*\b[a-g](?:#|b)?[0-8]\b|\b[a-g](?:#|b)?[4-7]\b/i.test(drums);
-        if (!hasDrumRole || tonalSynthDrums) {
-            issues.push({ trackId: 'drums', reason: 'drums track must contain kick/snare/hat roles, not tonal melodic synth material' });
+        if ((!hasDrumRole && !hasSalsaPercussion(drums)) || tonalSynthDrums) {
+            issues.push({ trackId: 'drums', reason: 'drums track requires percussion sounds' });
         }
     }
 

@@ -127,7 +127,7 @@ function layerForBody(body: string): 'kick' | 'snare' | 'hat' | 'other' {
 
 function primaryDrumBody(drums: string) {
     const bodies = miniBodies(drums);
-    return bodies.find((body) => layerForBody(body.body) !== 'other')?.body ?? '';
+    return bodies.find((body) => layerForBody(body.body) === 'kick')?.body ?? '';
 }
 
 function noteBody(code: string) {
@@ -192,20 +192,19 @@ function repairCycleDrift(tracks: TrackMap, clipLengthBars: number) {
     return changed ? next : null;
 }
 
-function lowPassCutoff(bass: string) {
-    const match = bass.match(/\.lpf\(\s*(\d+)\s*\)/i);
-    return match ? Number(match[1]) : null;
-}
-
 function repairKickBassClash(drums: string, bass: string) {
-    const kickCount = countLayerSteps(primaryDrumBody(drums));
-    const bassCount = countLayerSteps(noteBody(bass));
-    if (kickCount < 4 || bassCount < 4) return null;
-    const cutoff = lowPassCutoff(bass);
-    if (cutoff !== null && cutoff <= 240) return null;
-    return cutoff === null
-        ? `${bass}.lpf(220)`
-        : bass.replace(/\.lpf\(\s*\d+\s*\)/i, '.lpf(220)');
+    // Keep the authored bass timbre and avoid guessing onset times for nested
+    // mini-notation or patterns whose playback rate or phase has been shifted.
+    if (/\.lpf\(/i.test(bass) || /\.(?:fast|slow|early|late|off)\(/i.test(drums + bass)) return null;
+    const kicks = primaryDrumBody(drums).trim().split(/\s+/);
+    const notes = noteBody(bass).trim().split(/\s+/);
+    if (kicks.length < 4 || kicks.length !== notes.length
+        || !kicks.every(token => /^(?:~|\w+(?::\d+)?)$/.test(token))
+        || !notes.every(token => /^(?:~|[a-g][#b]?-?\d)$/i.test(token))) return null;
+    const kickSteps = kicks.flatMap((token, step) => layerForBody(token) === 'kick' ? [step] : []);
+    const denseBass = notes.filter(token => token !== '~').length > notes.length / 2;
+    if (!denseBass || kickSteps.length < 2 || !kickSteps.every(step => notes[step] !== '~')) return null;
+    return `${bass}.lpf(220)`;
 }
 
 function repairHeadroom(tracks: TrackMap, peakDbfs: number | undefined) {
@@ -285,7 +284,8 @@ export function analyzeRhythm(input: RhythmAnalysisInput): RhythmReport {
             issues.push('cycle_bar_drift');
             repairs.push('matched the slow/fast factor to the clip length');
         }
-        if (bass && repairKickBassClash(drums, bass)) {
+        const alignedDrums = offGridBody ? repairDrumGrid(drums, input.arrangement?.timeSignature) ?? drums : drums;
+        if (bass && repairKickBassClash(alignedDrums, bass)) {
             issues.push('kick_bass_clash');
             repairs.push('moved the bass low-pass down to 220 Hz');
         }

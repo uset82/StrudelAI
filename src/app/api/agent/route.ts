@@ -27,27 +27,34 @@ import {
     scrubUnsafeTracks, workstationResponseFields, type FrequencySnapshot,
 } from '@/lib/music-agent';
 import { isStrudelOverviewPrompt, strudelOverviewAnswer } from '@/lib/studio/strudelShowcase';
+import { codingContextSchema } from '@/lib/music-agent/codingContract';
+import { answerCodingRequest } from '@/lib/music-agent/codingAssistant';
 import { arrangementContextSchema } from '@/lib/studio/arrangeChatPlan';
 import { explainStrudelPattern, isInvalidPatternRepairRequest, isPatternExplanationRequest, patternCodeFromPrompt } from '@/lib/music-agent/patternChat';
 import { buildBassOnlyEdit, isBassOnlyEditRequest } from '@/lib/music-agent/bassEdit';
 import { repairPatternSource } from '@/lib/music-agent/patternRepair';
 import { validateStrudelCode } from '@/agents/StrudelCodeAudioValidationAgent';
 import { tryRuleBasedUpdate } from '@/lib/agent/runtime';
-import { classifyAgentRequest, getMusicGenStem, STUDIO_MEDIA_IMPORT_GUIDANCE, TRACK_IDS } from '@/lib/agent/requestIntent';
+import { chatTransport, classifyAgentRequest, getMusicGenStem, STUDIO_MEDIA_IMPORT_GUIDANCE, TRACK_IDS } from '@/lib/agent/requestIntent';
 import { VoiceStyle, VoiceEffectSettings, AmbienceType, VoiceGenerationCommand } from '@/lib/voice-synthesizer/types';
 
 // MusicGen server URL
 const MUSICGEN_URL = process.env.MUSICGEN_URL || 'http://localhost:5001';
 
 const MUSIC_AGENT_DEBUG = /^(1|true|yes)$/i.test(getServerEnv('MUSIC_AGENT_DEBUG'));
-// Initialize OpenRouter client (using OpenAI SDK with custom baseURL)
-const openai = new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: OPENROUTER_API_KEY,
-    timeout: OPENROUTER_TIMEOUT_MS,
-    maxRetries: 0,
-    defaultHeaders: OPENROUTER_HEADERS,
-});
+// Initialize OpenRouter client (using OpenAI SDK with custom baseURL).
+// Constructed only when a key exists: the SDK throws on an empty apiKey, which
+// would take down the whole route at import time instead of letting the
+// deterministic fallback below handle an unconfigured deployment.
+const openai = OPENROUTER_API_KEY
+    ? new OpenAI({
+        baseURL: 'https://openrouter.ai/api/v1',
+        apiKey: OPENROUTER_API_KEY,
+        timeout: OPENROUTER_TIMEOUT_MS,
+        maxRetries: 0,
+        defaultHeaders: OPENROUTER_HEADERS,
+    })
+    : null;
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -768,13 +775,13 @@ function getControlState(current: Partial<SonicSessionState> | null | undefined,
 
 export async function POST(req: Request) {
     try {
-        const { prompt, currentCode, currentState, frequencyData, generationMode, preview, arrangementContext, workstationContext } = await req.json();
+        const { prompt, currentCode, currentState, frequencyData, generationMode, preview, arrangementContext, workstationContext, codingContext } = await req.json();
 
         if (typeof prompt !== 'string' || !prompt.trim()) {
             return jsonWithCors({ error: 'Prompt is required' }, { status: 400 });
         }
 
-        if (isStrudelOverviewPrompt(prompt)) {
+        if (codingContext === undefined && isStrudelOverviewPrompt(prompt)) {
             return jsonWithCors({ type: 'chat', message: strudelOverviewAnswer() });
         }
 
@@ -783,6 +790,13 @@ export async function POST(req: Request) {
         const request = classifyAgentRequest(prompt);
         if (request === 'media_link') return jsonWithCors({ type: 'chat', message: STUDIO_MEDIA_IMPORT_GUIDANCE });
         const context = buildMusicContext({ currentState, currentCode });
+
+        if (codingContext !== undefined && generationMode !== 'variation' && (request === 'session' || request === 'chat')) {
+            const coding = codingContextSchema.safeParse(codingContext);
+            if (!coding.success || prompt.length > 8192) return jsonWithCors({ error: 'Invalid studio coding request.' }, { status: 400 });
+            if (!chatTransport(prompt)) return jsonWithCors(await answerCodingRequest({ prompt: prompt.trim(), coding: coding.data,
+                music: context, state: currentState, workstation, signal: req.signal }));
+        }
 
         if (generationMode !== 'variation' && isPatternExplanationRequest(prompt)) {
             const source = patternCodeFromPrompt(prompt, currentCode);
@@ -1024,7 +1038,7 @@ ${targetedGrounding}
         for (const model of getOpenRouterModelCandidates()) {
             attemptedModels.push(model);
             try {
-                completion = await openai.chat.completions.create({
+                completion = await openai!.chat.completions.create({
                     model,
                     messages: [
                         { role: "system", content: augmentedSystemPrompt },

@@ -98,6 +98,13 @@
       "badOutputSummary": "Single-bar dark techno loop repeated identically for 8 bars (LRA 0.4 LU) with triangle melody buried at gain(0.16) and pink-noise FX hitting identically on beat 4 of every single bar.",
       "rejectionReason": "Zero bar-to-bar harmonic or drum movement made an otherwise clean groove sound mechanical, the buried triangle melody did not register in listening QA, and every-bar beat-4 pink noise became predictable.",
       "fixTarget": "Add 2-bar C-minor bass progression and call-and-response filtered dark synth melody, 4-bar snare/hat turnarounds, and a 2-bar filtered pink-noise sweep."
+    },
+    {
+      "id": "negative-015",
+      "prompt": "play some salsa",
+      "badOutputSummary": "The reported built-in arrangement layered an 808 kick, 909 clap and filtered noise under a triangle bass reaching F#-1 and a slow single-note sine melody.",
+      "rejectionReason": "There was no two-bar son clave, anticipated tumbao bass or piano montuno to identify the request as salsa.",
+      "fixTarget": "Keep the clave audible, answer it with syncopated hand percussion, and interlock a playable bass tumbao with a chordal piano montuno."
     }
   ]
 }

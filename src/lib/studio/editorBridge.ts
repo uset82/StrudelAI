@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SUPPORTED_CHAINABLE, SUPPORTED_TOP_LEVEL } from '../../agents/StrudelCodeAudioValidationAgent/skills/validateMusicalSyntax';
 import { UNSAFE_CODE_PATTERN } from './codeSandbox';
 import { validateVibeCoderSyntax } from './codeStemSections';
+import { STUDIO_DRAFT_METHOD_NAMES } from './strudelDraft';
 
 export const EDITOR_SOURCE_LIMIT = 32_768;
 export const EDITOR_DIFF_LIMIT = EDITOR_SOURCE_LIMIT * 4 + 512;
@@ -218,6 +219,7 @@ export function lineDiff(old: string, next: string) {
 
 const ALLOWED_IDENTIFIERS = new Set([
     ...SUPPORTED_TOP_LEVEL, ...SUPPORTED_CHAINABLE,
+    ...STUDIO_DRAFT_METHOD_NAMES, 'slowcat',
     'sine', 'saw', 'square', 'tri', 'rand', 'perlin', 'cosine', 'saw2', 'square2', 'tri2', 'sine2',
     'cosine2', 'time', 'true', 'false',
 ]);
