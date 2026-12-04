@@ -253,6 +253,7 @@ function getTempoTarget(prompt: string, currentBpm: number) {
 }
 
 function drumTemplateForPrompt(prompt: string): GenreKey {
+    if (/\bsalsa\b/.test(prompt)) return 'salsa';
     if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/.test(prompt) && /\bclean\s+drums?\b/.test(prompt)) return 'tight_clean_drums';
     if (hasBlinkReference(prompt)) return 'pop_punk_drums';
     if (/^(?:low|lower|deeper)$/.test(prompt) || /\b(?:low|lower|deeper)\s+drums?\b/.test(prompt)) return 'low_drums';

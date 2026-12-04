@@ -1,4 +1,4 @@
-import { openai, MODEL_NAME } from '../lib/ai/client';
+import { getOpenAIClient, MODEL_NAME } from '../lib/ai/client';
 import { SonicSessionState } from '../types/sonic';
 import { ChatCompletionTool } from 'openai/resources/chat/completions';
 
@@ -88,7 +88,7 @@ IMPORTANT:
 
 export async function handleVoiceCommand(text: string, currentState: SonicSessionState) {
     try {
-        const completion = await openai.chat.completions.create({
+        const completion = await getOpenAIClient().chat.completions.create({
             model: MODEL_NAME,
             messages: [
                 { role: 'system', content: SYSTEM_PROMPT },

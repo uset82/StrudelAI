@@ -1,5 +1,5 @@
 /**
- * Multilingual Chat and Intent Detection for Aether Sonic
+ * Multilingual Chat and Intent Detection for StrudelAI
  * Handles conversational queries, greetings, language checks, studio feature explanations
  * (DJ Mixer, SSNN, Arrangement Timeline, Sound Garden, Voice Lab, Code REPL),
  * and capability inquiries in Spanish, English, French, German, Portuguese, and Italian.
@@ -225,9 +225,9 @@ const AFFIRMATION_REGEXES = [
 // Multilingual canned responses
 const CHAT_RESPONSES: Record<SupportedLanguage, Record<ChatCategory, string>> = {
     es: {
-        greeting: '¡Hola! Soy Aether Sonic, tu asistente de música algorítmica y síntesis en Strudel. ¿Qué tipo de música, ritmo o sonido te gustaría crear hoy?',
+        greeting: '¡Hola! Soy StrudelAI. ¿Con qué ritmo te gustaría empezar?',
         language_check: '¡Sí, hablo español perfectamente! También hablo inglés y otros idiomas. Puedo ayudarte a crear ritmos, sintetizar bajos, melodías, armonías y efectos en Strudel. ¿Qué estilo te gustaría crear?',
-        identity: 'Soy Aether Sonic, un asistente de inteligencia artificial especializado en composición algorítmica, síntesis de sonido en tiempo real y secuenciación musical con Strudel y Web Audio.',
+        identity: 'Soy StrudelAI, el asistente musical de este estudio. Puedo crear pistas con código Strudel o ayudarte a editar el patrón que tienes abierto.',
         capabilities: 'Puedo ayudarte a componer música en vivo en Strudel: generar patrones de batería (TR-909, TR-808, LinnDrum), bajos, melodías, armonías, efectos de sonido y mezclas completas separadas por canales. Dime un género (Rock, Techno, House, Lo-Fi, Reggaeton, etc.) o un cambio y lo programo para ti.',
         help: 'Para empezar, puedes pedirme cosas como:\n- "Crea un ritmo de Rock pesado a 132 BPM con batería acústica y bajo distorsionado"\n- "Haz una base de Lo-Fi hip hop relajante con acordes de piano y vinilo"\n- "Pon la melodía más rápida y añade reverberación"\n- "Aumenta el tempo a 128 BPM"',
         feature_dj: `🎧 **Guía del DJ Performance Mixer**:
@@ -279,9 +279,9 @@ El entorno de live coding de Strudel donde la música se genera mediante código
         general_chat: '¡Claro! Cuéntame qué tipo de música, arreglo o síntesis tienes en mente.',
     },
     en: {
-        greeting: 'Hey! I am Aether Sonic, your algorithmic music and Strudel synthesis assistant. What kind of track, groove, or sound do you want to create today?',
+        greeting: 'Hi! I’m StrudelAI. What kind of groove would you like to start with?',
         language_check: 'Yes! I speak English, Spanish, and multiple other languages. I can help you compose beats, synthesize basslines, leads, chords, and live audio in Strudel. What style would you like to build?',
-        identity: 'I am Aether Sonic, an AI assistant specialized in algorithmic music generation, live coding, and sound synthesis with Strudel and Web Audio.',
+        identity: 'I’m StrudelAI, the music assistant in this studio. I can write playable Strudel tracks or help you edit the pattern you have open.',
         capabilities: 'I can compose live Strudel music for you: drum patterns (TR-909, TR-808, etc.), basslines, leads, chord progressions, and audio effects split across 5 studio channels. Just tell me any genre, artist vibe, or tweak you want!',
         help: 'You can ask me things like:\n- "Create a punchy 90s breakbeat at 134 bpm with sub bass"\n- "Make a chill lo-fi beat with vinyl crackle and piano chords"\n- "Add a distorted rock guitar riff in E minor"\n- "Speed up to 140 bpm"',
         feature_dj: `🎧 **DJ Performance Mixer Guide**:
@@ -333,9 +333,9 @@ The live coding workspace where algorithmic music is generated and edited:
         general_chat: "Understood. Tell me what kind of musical vibe or changes you're after.",
     },
     fr: {
-        greeting: "Bonjour ! Je suis Aether Sonic, votre assistant de musique algorithmique sur Strudel. Quel style ou quel morceau aimeriez-vous créer aujourd'hui ?",
+        greeting: "Bonjour ! Je suis StrudelAI. Par quel rythme aimeriez-vous commencer ?",
         language_check: "Oui, je parle français couramment ! Je peux vous aider à composer des rythmes, des lignes de basse, des mélodies et des synthétiseurs avec Strudel. Quel genre voulez-vous créer ?",
-        identity: "Je suis Aether Sonic, un assistant IA conçu pour la création musicale algorithmique et la synthèse sonore en direct avec Strudel.",
+        identity: "Je suis StrudelAI, l’assistant musical de ce studio. Je peux créer des pistes avec Strudel ou vous aider à modifier le motif en cours.",
         capabilities: "Je peux générer et modifier du code Strudel en direct : batteries (TR-909, TR-808), basses, mélodies, accords et effets sonores. Demandez-moi n'importe quel genre musical !",
         help: 'Vous pouvez me demander par exemple :\n- "Crée un beat techno sombre à 135 bpm avec kick 909"\n- "Fais un morceau lo-fi avec du piano et du vinyle"\n- "Augmente le tempo à 140 bpm"',
         feature_dj: `🎧 **Guide du DJ Performance Mixer** :
@@ -354,9 +354,9 @@ La vue DJ est une console de mixage live à deux platines (**Deck A** et **Deck 
         general_chat: "Bien reçu. Dites-moi quel univers musical vous souhaitez explorer.",
     },
     de: {
-        greeting: "Hallo! Ich bin Aether Sonic, dein KI-Musikassistent für Strudel. Welche Musik oder welchen Rhythmus möchtest du heute erstellen?",
+        greeting: "Hallo! Ich bin StrudelAI. Mit welchem Rhythmus möchtest du anfangen?",
         language_check: "Ja, ich spreche Deutsch! Ich kann dir beim Erstellen von Beats, Basslines, Melodien und Sound-Synthese in Strudel helfen. Welchen Stil möchtest du ausprobieren?",
-        identity: "Ich bin Aether Sonic, ein KI-Assistent für algorithmische Musikkomposition und Live-Coding mit Strudel und Web Audio.",
+        identity: "Ich bin StrudelAI, dein Musikassistent in diesem Studio. Ich kann Tracks in Strudel schreiben oder dir helfen, dein aktuelles Pattern zu bearbeiten.",
         capabilities: "Ich kann Live-Strudel-Code generieren und steuern: Drums (TR-909, TR-808), Bässe, Melodien, Akkorde und Audioeffekte. Nenne mir einfach dein gewünschtes Genre!",
         help: 'Du kannst mir Befehle geben wie:\n- "Erstelle einen schnellen Drum & Bass Beat bei 174 BPM"\n- "Mach einen warmen Lo-Fi Chillhop Track mit E-Piano"\n- "Erhöhe das Tempo auf 130 BPM"',
         feature_dj: `🎧 **DJ Performance Mixer Anleitung**:
@@ -375,9 +375,9 @@ Die DJ-Ansicht ist eine 2-Deck-Live-Mixing-Konsole:
         general_chat: "Verstanden. Was für eine musikalische Idee hast du im Kopf?",
     },
     pt: {
-        greeting: "Olá! Sou o Aether Sonic, seu assistente de música algorítmica no Strudel. Que tipo de música, batida ou som você quer criar hoje?",
+        greeting: "Olá! Sou o StrudelAI. Com que ritmo você quer começar?",
         language_check: "Sim, eu falo português fluentemente! Posso te ajudar a compor batidas, sintetizar linhas de baixo, melodias e efeitos no Strudel. Qual estilo você quer criar?",
-        identity: "Sou o Aether Sonic, um assistente de IA focado em criação musical algorítmica, síntese sonora e live coding com Strudel.",
+        identity: "Sou o StrudelAI, o assistente musical deste estúdio. Posso criar faixas em Strudel ou ajudar você a editar o padrão que está aberto.",
         capabilities: "Posso compor e alterar música no Strudel em tempo real: baterias (TR-909, TR-808), baixos, melodias, acordes e efeitos. Peça qualquer gênero ou modificação!",
         help: 'Você pode me pedir coisas como:\n- "Crie um beat de Rock pesado a 132 BPM com baixo distorcido"\n- "Faça uma batida de Lo-Fi relaxante com piano e estalos de vinil"\n- "Aumente o tempo para 130 BPM"',
         feature_dj: `🎧 **Guia do DJ Performance Mixer**:
@@ -396,9 +396,9 @@ O modo DJ é uma mesa de mixagem ao vivo com dois decks (**Deck A** e **Deck B**
         general_chat: "Combinado. Conte-me qual vibe musical você quer explorar.",
     },
     it: {
-        greeting: "Ciao! Sono Aether Sonic, il tuo assistente di musica algoritmica su Strudel. Che tipo di musica o ritmo vorresti creare oggi?",
+        greeting: "Ciao! Sono StrudelAI. Da che ritmo vuoi cominciare?",
         language_check: "Sì, parlo italiano! Posso aiutarti a comporre ritmi, linee di basso, melodie ed effetti in Strudel. Che genere vorresti creare?",
-        identity: "Sono Aether Sonic, un assistente IA specializzato nella composizione algoritmica e nella sintesi sonora con Strudel.",
+        identity: "Sono StrudelAI, l’assistente musicale di questo studio. Posso creare tracce in Strudel o aiutarti a modificare il pattern che hai aperto.",
         capabilities: "Posso generare e modificare musica Strudel dal vivo: batterie (TR-909, TR-808), bassi, melodie, acordi ed effetti separati per canale. Chiedimi qualsiasi genere!",
         help: 'Puoi chiedermi ad esempio:\n- "Crea un ritmo Rock a 132 BPM con batteria e basso distorto"\n- "Fai una traccia Lo-Fi con pianoforte e rumore vinile"\n- "Aumenta il tempo a 130 BPM"',
         feature_dj: `🎧 **Guida al DJ Performance Mixer**:
@@ -417,9 +417,9 @@ La vista DJ è una console di mixaggio live a due deck (**Deck A** e **Deck B**)
         general_chat: "Ricevuto. Dimmi quale idea musicale hai in mente.",
     },
     other: {
-        greeting: 'Hey! I am Aether Sonic, your algorithmic music assistant for Strudel. What kind of music would you like to create today?',
+        greeting: 'Hi! I’m StrudelAI. What kind of groove would you like to start with?',
         language_check: 'Yes, I understand multiple languages! How can I help with your music and sound synthesis today?',
-        identity: 'I am Aether Sonic, an AI music coding assistant for Strudel and Web Audio.',
+        identity: 'I’m StrudelAI, the music assistant in this studio. I can write playable Strudel tracks or help you edit the pattern you have open.',
         capabilities: 'I can generate Strudel patterns for drums, bass, melody, voice, and effects across multiple genres.',
         help: 'Ask me to build a track, remix your current code, change tempo, or add effects!',
         feature_dj: 'The DJ Performance Mixer provides dual decks, vinyl jog wheels, 3-band EQ, Hot Cue, Loop, FX, four percussion Sampler pads per deck, and Beat Match sync.',

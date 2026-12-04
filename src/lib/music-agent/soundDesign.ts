@@ -66,7 +66,9 @@ export function keySemitoneShift(sourceKey: string, targetKey: string): number {
     const source = keyRoot(sourceKey);
     const target = keyRoot(targetKey);
     if (!source || !target) return 0;
-    return target.semitone - source.semitone;
+    const distance = target.semitone - source.semitone;
+    // Move to the nearest occurrence of the new tonic to preserve the register.
+    return distance > 6 ? distance - 12 : distance < -6 ? distance + 12 : distance;
 }
 
 function noteToMidi(note: string): { name: string; octave: number; semitone: number } | null {
@@ -112,10 +114,7 @@ export function transposeNoteExpression(code: string, semitones: number): string
 }
 
 export function transposeTracksToKey(tracks: TrackMap, sourceKey: string, targetKey: string): TrackMap {
-    const source = keyRoot(sourceKey);
-    const target = keyRoot(targetKey);
-    if (!source || !target) return tracks;
-    const shift = target.semitone - source.semitone;
+    const shift = keySemitoneShift(sourceKey, targetKey);
     if (shift === 0) return tracks;
     return {
         drums: tracks.drums,
@@ -136,14 +135,10 @@ export function applyWorkstationKnobs(tracks: TrackMap, knobs: Record<string, nu
     const next = { ...tracks };
     const reverb = knobs.reverb;
     const delay = knobs.delay;
-    const filter = knobs.filter;
     if (reverb !== undefined && reverb > 0.5) next.melody = append(next.melody, `.room(${(0.12 + reverb * 0.55).toFixed(2)})`);
     if (delay !== undefined && delay > 0.5) next.melody = append(next.melody, `.delay(${(0.08 + delay * 0.32).toFixed(2)})`);
-    if (filter !== undefined) {
-        const cutoff = Math.round(420 + filter * 3800);
-        next.bass = append(next.bass, `.lpf(${cutoff})`);
-        next.drums = append(next.drums, `.lpf(${Math.round(180 + filter * 500)})`);
-    }
+    // The filter knob drives the live master bus. Baking another low-pass into
+    // a stem prevents the player from opening the filter again on the hardware.
     return next;
 }
 
@@ -195,7 +190,7 @@ export function stageHeadroom(tracks: TrackMap): TrackMap {
     if (peak <= -1) return tracks;
     const factor = Math.pow(10, -1.15 / 20) / Math.pow(10, peak / 20);
     const scale = (code: string | null) => code
-        ? code.replace(/\.gain\(\s*(\d*\.?\d+)\s*\)/g, (_match, raw) => `.gain(${Math.max(0.03, Number(raw) * factor).toFixed(3)})`)
+        ? code.replace(/\.gain\(\s*(\d*\.?\d+)\s*\)/g, (_match, raw) => `.gain(${(Number(raw) * factor).toFixed(3)})`)
         : code;
     return {
         drums: scale(tracks.drums),

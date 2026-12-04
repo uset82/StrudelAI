@@ -7,13 +7,17 @@ import {
     getOpenRouterModelCandidates,
 } from '@/lib/ai/openrouter-config';
 
-const openai = new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: OPENROUTER_API_KEY,
-    timeout: OPENROUTER_TIMEOUT_MS,
-    maxRetries: 0,
-    defaultHeaders: OPENROUTER_HEADERS,
-});
+// Constructed only when a key exists: the SDK throws on an empty apiKey, which
+// would take down the route at import time on an unconfigured deployment.
+const openai = OPENROUTER_API_KEY
+    ? new OpenAI({
+        baseURL: 'https://openrouter.ai/api/v1',
+        apiKey: OPENROUTER_API_KEY,
+        timeout: OPENROUTER_TIMEOUT_MS,
+        maxRetries: 0,
+        defaultHeaders: OPENROUTER_HEADERS,
+    })
+    : null;
 
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
@@ -31,6 +35,12 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
     try {
+        if (!openai) {
+            // Unconfigured deployment: an empty completion is the honest answer.
+            // The editor simply offers nothing rather than failing the request.
+            return jsonWithCors({ completion: '' });
+        }
+
         const { code, cursorPosition } = await req.json();
 
         if (!code) {

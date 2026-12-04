@@ -95,6 +95,11 @@ assert.equal(detectGenre('techno italo 80s'), 'italo_80s');
 assert.equal(detectGenre('play some michael jackson'), 'pop_funk');
 assert.equal(detectGenre('something like eminem'), 'hiphop');
 assert.equal(detectGenre('something like eminen'), 'hiphop');
+assert.equal(detectGenre('play some salsa'), 'salsa');
+assert.equal(detectGenre('play cumbia'), 'latin');
+assert.equal(detectGenre('play reggaeton'), 'latin');
+assert.equal(validateGeneratedTracks(GENRE_TEMPLATES.latin.tracks, 'play some salsa').valid, false,
+    'the old 808/clap and sine loop should fail salsa review');
 assert.equal(isPureChatGreeting('rock'), false, 'a one-word genre must not be mistaken for small-talk');
 assert.equal(isPureChatGreeting('techno'), false, 'short recognized genres must reach music generation');
 assert.equal(isPureChatGreeting('jazz'), false, 'jazz must not be mistaken for small-talk');

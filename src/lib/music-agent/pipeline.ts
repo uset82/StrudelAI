@@ -6,6 +6,7 @@ import {
     TrackMap,
     buildIntentFallback,
     isElectronicBeatPrompt,
+    templateForIntent,
 } from '@/lib/music/genreTemplates';
 import { isStudioSoundId, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting } from '@/lib/music/musicIntent';
@@ -333,6 +334,7 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
         pop: ['C', 'G', 'Am', 'F'],
         jazz: ['Dm7', 'G7', 'Cmaj7', 'A7'],
         hiphop: ['Fm', 'Ab', 'Eb', 'Db'],
+        salsa: ['Cm7', 'Bb'],
         latin: ['Am', 'G', 'F', 'E'],
         reggae: ['Gm', 'F', 'Eb', 'F'],
         house: ['C', 'Dm', 'F', 'G'],
@@ -358,6 +360,7 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
         pop: ['c2', 'g1', 'a1', 'f1'],
         jazz: ['d2', 'f2', 'a1', 'c2'],
         hiphop: ['f1', 'ab1', 'eb1', 'db1'],
+        salsa: ['c2', 'bb1'],
         latin: ['a1', 'e2', 'g1', 'e2'],
         reggae: ['g1', 'd2', 'bb1', 'd2'],
         house: ['c2', 'g1', 'd2', 'f1'],
@@ -410,7 +413,7 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
 
 export function buildSoundPlan(brief: MusicBrief, theory: TheoryPlan): SoundPlan {
     const traits = GENRE_STYLE_TRAITS[brief.genre] || GENRE_STYLE_TRAITS.generic;
-    const drumPalette = traits.soundPalette.filter((item) => /drum|808|909|hat|snare|kick|breakbeat/i.test(item));
+    const drumPalette = traits.soundPalette.filter((item) => /drum|808|909|hat|snare|kick|breakbeat|clave|cabasa/i.test(item));
     const bassPalette = traits.soundPalette.filter((item) => /bass|sub|303|triangle/i.test(item));
     const melodyPalette = traits.soundPalette.filter((item) => /guitar|chord|piano|saw|supersaw|arp|hook/i.test(item));
     // 2.2 enhancement: use references/artist for palette differentiation (e.g. supersaw for tiesto trance)
@@ -708,16 +711,6 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
             tracks.fx = "s('pink').hpf(5200).lpf(11000).gain(0.025).room(0.2).slow(8)";
         }
     }
-    const workstationActive = Boolean(workstationBrief.workstationBars || workstationBrief.workstationKnobs
-        || (workstationBrief.targetKey && workstationBrief.targetKey !== workstationBrief.sourceKey));
-    if (workstationActive) {
-        tracks = applyWorkstationKnobs(tracks, workstationBrief.workstationKnobs);
-        tracks = stageHeadroom(tracks);
-    }
-    if (workstationBrief.targetKey && workstationBrief.sourceKey
-        && workstationBrief.targetKey !== workstationBrief.sourceKey) {
-        tracks = transposeTracksToKey(tracks, workstationBrief.sourceKey, workstationBrief.targetKey);
-    }
     if (brief.requestedScope === 'repair' && sound.instrumentIds?.guitar) {
         for (const id of ['voice', 'fx'] as const) {
             if (!intent.clearTracks.includes(id)) tracks[id] = context.tracks[id];
@@ -754,6 +747,8 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
         thought = `Tiësto-inspired uplifting trance: driving 909 kick, offbeat bass and bright supersaw layers at ${theory.bpm} BPM.`;
     } else if (/ufo|cosmic|alien/.test(refStr2) || (brief.genre === 'ambient' && /ufo|cosmic/.test(refStr2))) {
         thought = `UFO communication signals: slow ethereal pads, sparse pulses and atmospheric FX at ${theory.bpm} BPM.`;
+    } else if (brief.genre === 'salsa') {
+        thought = templateForIntent(intent).thought;
     } else if (brief.genre === 'generic') {
         thought = 'A balanced starting beat with drums, bass and a simple hook.';
     }
@@ -1045,14 +1040,17 @@ export function buildLocalMusicAgentPipeline(input: PipelineInput): MusicAgentPi
     // A rate edit or pure tempo edit preserves existing pattern structure verbatim.
     const preserveExactTracks = Boolean(intent.drumRateEdit) || intent.kind === 'tempo_change';
     const refined = preserveExactTracks ? generated : refineGeneratedTracks(generated, brief, context, intent, validation, review);
-    let finalTracks = scrubUnsafeTracks(refined.tracks).tracks;
-    if (input.workstationContext && !preserveExactTracks) {
-        const briefWithWorkstation = brief as BriefWithWorkstation;
-        const sourceKey = briefWithWorkstation.sourceKey || brief.key;
-        const targetKey = briefWithWorkstation.targetKey || brief.key;
-        if (sourceKey !== targetKey) finalTracks = transposeTracksToKey(finalTracks, sourceKey, targetKey);
-        finalTracks = applyWorkstationKnobs(finalTracks, input.workstationContext.knobs);
-        finalTracks = stageHeadroom(finalTracks);
+    const finalTracks = scrubUnsafeTracks(refined.tracks).tracks;
+    const workstationBrief = brief as BriefWithWorkstation;
+    if (!preserveExactTracks && (input.workstationContext || workstationBrief.targetKey)) {
+        const pitched = transposeTracksToKey(finalTracks, workstationBrief.sourceKey || brief.key, brief.key);
+        const staged = stageHeadroom(applyWorkstationKnobs(pitched, workstationBrief.workstationKnobs));
+        const contextual = brief.requestedScope === 'modify_current' || brief.requestedScope === 'repair';
+        for (const id of TRACK_IDS) {
+            // A preserved or edited live stem is already in the workstation key.
+            if (contextual && (!intent.targetTracks.includes(id) || (!intent.templateId && context.tracks[id]))) continue;
+            finalTracks[id] = staged[id];
+        }
     }
     const finalValidation = toValidationReport(validateGeneratedTracks(finalTracks, input.prompt, input.currentCode || undefined, intent));
     const finalReview = reviewMusicQuality(brief, { ...refined, tracks: finalTracks }, finalValidation);

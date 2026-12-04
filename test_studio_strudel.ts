@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as core from "@strudel/core";
 import { m } from "@strudel/mini";
 import { STUDIO_SOUND_DEMOS } from "./src/lib/audio/studioSoundCatalog";
+import { GENRE_TEMPLATES } from "./src/lib/music/genreTemplates";
 import { applyStudioSineRange } from "./src/lib/studio/strudelDraftSignal";
 import {
     interpretStrudelDraft,
@@ -68,6 +69,7 @@ assert.ok(new Set(stagedFx.map(({value}: {value: {gain: number}}) => value.gain)
 
 for (const source of [
     ...Object.values(STUDIO_SOUND_DEMOS),
+    ...Object.values(GENRE_TEMPLATES.salsa.tracks).filter((code): code is string => Boolean(code)),
     'sound("[bd sd, hh*4]").gain(0.75)',
     's("bd!2 sd").pan(-0.5)',
     'note("<e1 [a1 b1]> g1/2 ~").s("sawtooth").decay(0.16)',
@@ -90,6 +92,7 @@ for (const source of [
     's("bd").bank("RolandTR909")', 's("bd").orbit(16)', 's("bd").gain(2)',
     's("bd").fast(8).fast(8).fast(8)', 's("bd").delayfeedback(1)',
     's("bd").slow(-1)', 's("bd").slow(0.12500001)', 's("bd").gain(.8).vowel("x")',
+    'note("c4").fm(32)', 'note("c4").fmh(0)', 'note("c4").fmdecay(5)', 'note("c4").fmsustain(2)',
     's("pink").gain(sine.range(0, 3).slow(4))', 's("pink").lpf(sine.range(10, 7000).slow(4))',
     's("pink").gain(sine.range(0, 1).slow(0))', 's("pink").fast(sine.range(1, 4).slow(4))',
     's("pink").gain(sine.range(0, 1).slow(4).fast(3))', 's("pink").gain(sine.range(0, other()).slow(4))',

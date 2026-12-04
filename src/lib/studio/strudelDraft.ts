@@ -17,12 +17,15 @@ const METHODS = Object.freeze({
     gain: [0, 1.5], pan: [-1, 1], fast: [0.0625, 16], slow: [0.0625, 16],
     lpf: [20, 20000], hpf: [20, 20000], resonance: [0, 24], lpq: [0, 24],
     att: [0, 4], attack: [0, 4], decay: [0, 4], sustain: [0, 1],
-    rel: [0, 4], release: [0, 4], clip: [0.01, 2], speed: [0.25, 4],
+    rel: [0, 4], release: [0, 4], clip: [0.01, 4], speed: [0.25, 4],
+    fm: [0, 16], fmh: [0.125, 16], fmdecay: [0, 4], fmsustain: [0, 1],
     room: [0, 1], roomsize: [0, 8], delay: [0, 1], delaytime: [0.01, 2],
     delayfeedback: [0, 0.85], distort: [0, 1], crush: [1, 16],
     penv: [-48, 48], pdec: [0, 2], patt: [0, 2],
     lpenv: [-4, 4], lpdecay: [0, 2],
 } as const);
+
+export const STUDIO_DRAFT_METHOD_NAMES = Object.keys(METHODS);
 
 type NumberMethod = keyof typeof METHODS;
 type SignalMethod = "gain" | "lpf" | "hpf";

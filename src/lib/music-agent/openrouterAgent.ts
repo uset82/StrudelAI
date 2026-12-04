@@ -36,7 +36,6 @@ import {
 import {
     sanitizeStrudelTrack,
     scrubUnsafeTracks,
-    transposeTracksToKey,
     workstationResponseFields,
     type WorkstationContext,
 } from './soundDesign';
@@ -71,12 +70,23 @@ type AgentUpdateResponseWithDebug = AgentUpdateResponse & {
     bars?: number;
 };
 
-const agentClient = new OpenRouter({
-    apiKey: OPENROUTER_API_KEY,
-    timeoutMs: OPENROUTER_TIMEOUT_MS,
-    httpReferer: OPENROUTER_HEADERS['HTTP-Referer'],
-    appTitle: OPENROUTER_HEADERS['X-Title'],
-});
+// Built on first use. The OpenRouter client throws when the key is empty, and
+// constructing it at module scope took the whole route down at import time on
+// an unconfigured deployment instead of letting the caller fall back.
+let agentClient: OpenRouter | null = null;
+
+function getAgentClient(): OpenRouter {
+    if (!OPENROUTER_API_KEY) {
+        throw new Error('OPENROUTER_API_KEY is not configured; the music agent cannot call a provider.');
+    }
+    agentClient ??= new OpenRouter({
+        apiKey: OPENROUTER_API_KEY,
+        timeoutMs: OPENROUTER_TIMEOUT_MS,
+        httpReferer: OPENROUTER_HEADERS['HTTP-Referer'],
+        appTitle: OPENROUTER_HEADERS['X-Title'],
+    });
+    return agentClient;
+}
 
 function extractJson(text: string) {
     const direct = text.trim();
@@ -301,7 +311,7 @@ export async function refineWithOpenRouterAgent(params: {
             return null;
         }
         try {
-            const result = callModel(agentClient, {
+            const result = callModel(getAgentClient(), {
                 model,
                 input,
                 tools,
@@ -628,13 +638,9 @@ export async function runMusicAgentPipeline(params: {
     }
 
     if (params.workstationContext && finalResponse.type === 'update_tracks' && intent.kind !== 'tempo_change') {
-        const localBrief = local.brief as typeof local.brief & { sourceKey?: string; targetKey?: string };
-        const sourceKey = localBrief.sourceKey || localBrief.key;
-        const targetKey = localBrief.targetKey || params.workstationContext.musicalKey || localBrief.key;
         finalResponse = {
             ...finalResponse,
-            tracks: transposeTracksToKey(finalResponse.tracks, sourceKey, targetKey),
-            ...workstationResponseFields(finalResponse.tracks, finalResponse.bpm, params.workstationContext, targetKey),
+            ...workstationResponseFields(finalResponse.tracks, finalResponse.bpm, params.workstationContext, local.brief.key),
         };
     }
 

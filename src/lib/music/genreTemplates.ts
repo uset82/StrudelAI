@@ -13,6 +13,7 @@ export type GenreKey =
     | 'pop'
     | 'jazz'
     | 'hiphop'
+    | 'salsa'
     | 'latin'
     | 'reggae'
     | 'techno'
@@ -224,9 +225,28 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         requiredTracks: ['drums', 'bass'],
         qualityNotes: ['Leaves room for rap vocals', 'No melodic sine lead unless requested', '808-style bass is low and filtered', 'Kick and snare stay clear'],
     },
+    salsa: {
+        id: 'salsa',
+        aliases: ['salsa'],
+        intentTags: ['salsa', 'son clave', 'tumbao', 'montuno'],
+        bpm: 176,
+        key: 'C minor',
+        scale: 'C minor',
+        thought: 'Salsa with a two-bar 3–2 son clave and congas. The bass anticipates each chord change under a syncopated piano montuno.',
+        tracks: tracks({
+            // Each cycle is one 4/4 bar. Clave strikes 1, 2-and, 4 | 2, 3.
+            drums: "stack(s('vcsl_wood ~ ~ vcsl_wood ~ ~ vcsl_wood ~ ~ ~ vcsl_wood ~ vcsl_wood ~ ~ ~').slow(2).gain(0.34), " +
+                "s('~ vcsl_conga:1 vcsl_conga:0 ~ ~ vcsl_conga:1 vcsl_conga:0 vcsl_conga:0').gain(0.46), " +
+                "s('vcsl_cabasa:1 vcsl_cabasa:0').fast(4).gain(0.13))",
+            bass: "note(m('~ ~ ~ g2 ~ ~ bb1 ~ ~ ~ ~ f2 ~ ~ c2 ~')).slow(2).s('aether_rock_bass').clip(2.7).rel(0.07).gain(0.64)",
+            melody: "note(m('~ [g4,eb5] ~ c5 ~ [eb4,g4] ~ [d4,f4] bb4 ~ [d4,f4] ~ <bb4 d5> [f4,bb4] ~ [eb4,g4]')).slow(2).s('piano').fm(0.8).fmh(2).fmdecay(0.05).fmsustain(0).decay(0.14).sustain(0.18).rel(0.07).gain(0.43)",
+        }),
+        requiredTracks: ['drums', 'bass', 'melody'],
+        qualityNotes: ['Five clave strokes across two bars', 'Tumbao leaves beat one open', 'Short montuno voicings anticipate the harmony'],
+    },
     latin: {
         id: 'latin',
-        aliases: ['latin', 'salsa', 'cumbia', 'reggaeton'],
+        aliases: ['latin', 'cumbia', 'reggaeton'],
         intentTags: ['latin', 'syncopated', 'percussion'],
         bpm: 116,
         key: 'A minor',
@@ -977,7 +997,15 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
     },
 };
 
+const salsaPercussion: GenreTemplate = {
+    ...GENRE_TEMPLATES.salsa,
+    thought: 'Salsa percussion with a two-bar 3–2 son clave, conga open tones and a light cabasa pulse.',
+    requiredTracks: ['drums'],
+    tracks: tracks({ drums: GENRE_TEMPLATES.salsa.tracks.drums, bass: 'silence', melody: 'silence', voice: 'silence', fx: 'silence' }),
+};
+
 const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
+    ['salsa', /\bsalsa\b/i],
     ['breakbeat_90s', /\b(90s\s+breakbeat|old\s+school\s+breakbeat|rave\s+breakbeat|big\s+beat|the\s+prodigy|prodigy|fatboy\s+slim|chemical\s+brothers)\b/i],
     ['dnb', /\b(dnb|drum\s*(?:and|&)\s*bass|jungle|breakbeat|pendulum|noisia)\b/i],
     ['spacesynth', /\b(koto[-\s]*style\s+spacesynth|spacesynth|space\s+synth|synthwave|spacewave|chiptune|8-?bit|retrowave|vaporwave)\b/i],
@@ -991,7 +1019,7 @@ const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
     ['techno', /\b(techno|tekno|tehno|rave|industrial|tech house|electr[oó]nica|m[uú]sica\s*electr[oó]nica|daft\s*punk|kraftwerk|deadmau5|justice)\b/i],
     ['jazz', /\b(jazz|jaz|jazzy|swing|blues|bossa(?:\s*nova)?|miles\s*davis|coltrane)\b/i],
     ['funk', /\b(funk|fnuk|funky|groove|disco|nu-?disco|earth\s*wind\s*(?:and|&)\s*fire|chic|parliament|funkadelic)\b/i],
-    ['latin', /\b(latin|latino|m[uú]sica\s*latina|salsa|cumbia|reggaet[oó]n|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee|rosal[íi]a)\b/i],
+    ['latin', /\b(latin|latino|m[uú]sica\s*latina|cumbia|reggaet[oó]n|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee|rosal[íi]a)\b/i],
     ['reggae', /\b(reggae|dub(?!\s*step)|ska|bob\s*marley)\b/i],
     ['trance', /\b(trance|uplifting|euphoric|edm|progressive|big room|festival|dubstep|bass\s*music|tiesto|tiësto|armin\s+van\s+buuren|skrillex|calvin\s*harris|david\s*guetta|avicii)\b/i],
     ['acid', /\b(acid|303|squelchy)\b/i],
@@ -1060,8 +1088,11 @@ export function isDrumOnlyPrompt(prompt: string) {
     if (isAdditiveDrumEditPrompt(prompt)) return false;
     const p = prompt.toLowerCase();
     const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beats?)\b|\b(?:drums?|percussion|beats?)\s+only\b/.test(p);
-    const drumIntent = /\b(?:drums?|drum\s+(?:loop|beats?|pattern|track)|percussion|kick|snare|hi-?hat|hats?)\b/.test(p);
-    const fullArrangementSignals = /\b(?:bassline|bass|guitar|riff|melody|chords?|song|full|complete)\b/.test(p);
+    // "Salsa with no kick" requests a genre arrangement with a drum exclusion.
+    // Strip exclusions before deciding whether any percussion was requested.
+    const requested = p.replace(/\b(?:no|without|omit|exclude|remove|sin)\s+(?:(?:a|the|any)\s+)?(?:kick(?:\s+drums?)?s?|drums?|snare(?:s|\s+drums?)?|hi-?hats?|hats?|percussion)\b/g, '');
+    const drumIntent = /\b(?:drums?|drum\s+(?:loop|beats?|pattern|track)|percussion|kick|snare|hi-?hat|hats?)\b/.test(requested);
+    const fullArrangementSignals = /\b(?:bassline|bass|guitar|piano|montuno|keys|vocals?|voice|brass|strings|riff|melody|chords?|song|full|complete)\b/.test(p);
     const drumAndBassGenre = /\bdrum\s*(?:and|&)\s*bass\b/.test(p) && !/\b(?:dnb|jungle|breakbeat)\s+drums?\b/.test(p);
     return explicitOnly || (drumIntent && !fullArrangementSignals && !drumAndBassGenre && !isElectronicBeatPrompt(p));
 }
@@ -1161,6 +1192,7 @@ export function getTemplateForPrompt(prompt: string, currentCode?: string): Genr
     }
     if (/\b(?:triple\s*tap|triple|three\s*hit|3\s*hit)\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.triple_tap_drums;
     if (isDoubleTapDrumPrompt(prompt)) return GENRE_TEMPLATES.double_tap_drums;
+    if (/\bsalsa\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return salsaPercussion;
     if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/i.test(prompt) && /\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.tight_clean_drums;
     if (/\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.clean_drums;
     if (isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.drums;
@@ -1214,6 +1246,11 @@ const applyIntentClears = (tracks: TrackMap, intent: MusicIntent): TrackMap => {
     return next;
 };
 
+export function templateForIntent(intent: MusicIntent): GenreTemplate {
+    if (intent.templateId === 'salsa' && intent.targetTracks.length === 1 && intent.targetTracks[0] === 'drums') return salsaPercussion;
+    return GENRE_TEMPLATES[intent.templateId || 'generic'];
+}
+
 export function buildIntentFallback(intent: MusicIntent, context: MusicContext, thought?: string): AgentUpdateResponse {
     if (intent.kind === 'tempo_change') {
         return {
@@ -1233,7 +1270,7 @@ export function buildIntentFallback(intent: MusicIntent, context: MusicContext, 
         };
     }
 
-    const template = GENRE_TEMPLATES[intent.templateId] || GENRE_TEMPLATES.generic;
+    const template = templateForIntent(intent);
     const keepsCurrentContext = intent.kind === 'modify_current_track'
         || intent.kind === 'repair_current_context'
         || intent.kind === 'style_reference';
@@ -1279,7 +1316,7 @@ export function buildTemplateGrounding(intent: MusicIntent, context: MusicContex
 export function buildTemplateGrounding(promptOrIntent: string | MusicIntent, currentCodeOrContext?: string | MusicContext) {
     const template = typeof promptOrIntent === 'string'
         ? getTemplateForPrompt(promptOrIntent, typeof currentCodeOrContext === 'string' ? currentCodeOrContext : undefined)
-        : (promptOrIntent.templateId ? GENRE_TEMPLATES[promptOrIntent.templateId] : GENRE_TEMPLATES.generic);
+        : templateForIntent(promptOrIntent);
     const intentLines = typeof promptOrIntent === 'string'
         ? []
         : [

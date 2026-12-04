@@ -1,5 +1,18 @@
+import assert from 'node:assert/strict';
 import { isPureChatGreeting, getMultilingualChatReply } from './src/lib/music/musicIntent';
 import { analyzeMultilingualChat } from './src/lib/music/multilingualChat';
+
+for (const [prompt, language, category] of [
+    ['hi', 'en', 'greeting'],
+    ['who are you?', 'en', 'identity'],
+    ['hola', 'es', 'greeting'],
+    ['¿quién eres?', 'es', 'identity'],
+]) {
+    const result = analyzeMultilingualChat(prompt);
+    assert.equal(result?.language, language, prompt);
+    assert.equal(result?.category, category, prompt);
+    assert.match(getMultilingualChatReply(prompt), /\bStrudelAI\b/, prompt);
+}
 
 const testPrompts = [
     'how does the dj feautres works?',
