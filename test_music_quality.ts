@@ -96,6 +96,8 @@ assert.equal(detectGenre('play some michael jackson'), 'pop_funk');
 assert.equal(detectGenre('something like eminem'), 'hiphop');
 assert.equal(detectGenre('something like eminen'), 'hiphop');
 assert.equal(detectGenre('play some salsa'), 'salsa');
+assert.equal(detectGenre('toca una salsa'), 'salsa');
+assert.equal(validateGeneratedTracks(GENRE_TEMPLATES.latin.tracks, 'toca una salsa').valid, false);
 assert.equal(detectGenre('play cumbia'), 'latin');
 assert.equal(detectGenre('play reggaeton'), 'latin');
 assert.equal(validateGeneratedTracks(GENRE_TEMPLATES.latin.tracks, 'play some salsa').valid, false,

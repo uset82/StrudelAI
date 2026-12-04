@@ -11,6 +11,7 @@ import {
 import { isStudioSoundId, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting } from '@/lib/music/musicIntent';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
+import { detectLanguage } from '@/lib/music/multilingualChat';
 import { changeDrumRate } from '@/lib/music/stemRate';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { GENRE_STYLE_TRAITS } from './styleTraits';
@@ -748,7 +749,13 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     } else if (/ufo|cosmic|alien/.test(refStr2) || (brief.genre === 'ambient' && /ufo|cosmic/.test(refStr2))) {
         thought = `UFO communication signals: slow ethereal pads, sparse pulses and atmospheric FX at ${theory.bpm} BPM.`;
     } else if (brief.genre === 'salsa') {
-        thought = templateForIntent(intent).thought;
+        const salsa = templateForIntent(intent);
+        thought = salsa.thought;
+        if (detectLanguage(brief.prompt) === 'es') {
+            thought = salsa.requiredTracks.includes('bass')
+                ? 'Salsa con clave de son 3–2 y congas. El tumbao de bajo anticipa los cambios de acorde y el piano responde con un montuno sincopado.'
+                : 'Percusión de salsa con clave de son 3–2, congas y cabasa.';
+        }
     } else if (brief.genre === 'generic') {
         thought = 'A balanced starting beat with drums, bass and a simple hook.';
     }

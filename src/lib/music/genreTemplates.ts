@@ -1087,7 +1087,7 @@ export function isDrumOnlyPrompt(prompt: string) {
     if (parseDrumRateEdit(prompt)) return false;
     if (isAdditiveDrumEditPrompt(prompt)) return false;
     const p = prompt.toLowerCase();
-    const explicitOnly = /\b(?:pure|only|just|solo)\s+(?:drums?|percussion|beats?)\b|\b(?:drums?|percussion|beats?)\s+only\b/.test(p);
+    const explicitOnly = /\b(?:pure|only|just|solo|sólo)\s+(?:drums?|percussion|beats?|percusi[oó]n|bater[ií]a)\b|\b(?:drums?|percussion|beats?)\s+only\b/.test(p);
     // "Salsa with no kick" requests a genre arrangement with a drum exclusion.
     // Strip exclusions before deciding whether any percussion was requested.
     const requested = p.replace(/\b(?:no|without|omit|exclude|remove|sin)\s+(?:(?:a|the|any)\s+)?(?:kick(?:\s+drums?)?s?|drums?|snare(?:s|\s+drums?)?|hi-?hats?|hats?|percussion)\b/g, '');

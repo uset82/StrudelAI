@@ -38,6 +38,32 @@ async function main() {
     assert.equal(classifyAgentRequest('s("bd")'), 'direct_code');
     assert.equal((await (await post({ prompt: 'hi' })).json()).type, 'chat');
 
+    // The reported Canner conversation, exercised through both API contracts.
+    const history: { role: 'user' | 'assistant'; content: string }[] = [];
+    for (const prompt of ['hi', 'quien eres?']) {
+        const reply = await (await post({ prompt, codingContext: { history } })).json();
+        assert.equal(reply.type, 'chat');
+        assert.match(reply.message, /StrudelAI/i);
+        if (prompt === 'quien eres?') assert.match(reply.message, /soy/i);
+        history.push({ role: 'user', content: prompt }, { role: 'assistant', content: reply.message });
+    }
+    const spanishPrompt = 'toca una salsa';
+    const unavailable = await (await post({ prompt: spanishPrompt, codingContext: { history } })).json();
+    assert.equal(unavailable.retry, true);
+    assert.equal(unavailable.builtInAvailable, true);
+    assert.match(unavailable.message, /estudio/);
+    for (const codingContext of [undefined, { history, action: 'builtin' }]) {
+        const take = await (await post({ prompt: spanishPrompt, codingContext, currentState: fixture })).json();
+        assert.equal(take.type, 'update_tracks');
+        assert.match(take.thought, /tumbao/);
+        assert.match(take.tracks.drums, /vcsl_wood/);
+        assert.match(take.tracks.drums, /vcsl_conga/);
+        assert.match(take.tracks.bass, /aether_rock_bass/);
+        assert.match(take.tracks.melody, /piano/);
+        assert.doesNotMatch(take.tracks.bass, /lpf\(220\)|f#-1/);
+        if (codingContext) assert.equal(take.disposition, 'play');
+    }
+
     const salsaPrompt = 'play some salsa';
     const workstation = { musicalKey: 'C minor', bars: 16, knobs: { filter: 0.88 } };
     const salsa = await (await post({ prompt: salsaPrompt, workstationContext: workstation })).json();
