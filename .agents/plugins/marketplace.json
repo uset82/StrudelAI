@@ -8,7 +8,7 @@
       "name": "strudelai",
       "source": {
         "source": "local",
-        "path": "./StrudelAI-Sites-Plugin-Integration/public-plugin"
+        "path": "./StrudelAI-Sites-Plugin-Integration/public-plugin/codex"
       },
       "policy": {
         "installation": "AVAILABLE",

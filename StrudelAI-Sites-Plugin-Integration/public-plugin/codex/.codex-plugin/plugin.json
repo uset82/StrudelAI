@@ -1,0 +1,44 @@
+{
+  "name": "strudelai",
+  "version": "0.1.2",
+  "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
+  "author": {
+    "name": "Carlos Carpio"
+  },
+  "homepage": "https://strudelai.uset182.chatgpt.site/",
+  "repository": "https://github.com/uset82/StrudelAI",
+  "keywords": [
+    "music",
+    "live coding",
+    "Strudel",
+    "beat making",
+    "mixing"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "StrudelAI",
+    "developerName": "Carlos Carpio",
+    "shortDescription": "Compose and mix live beats",
+    "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
+    "category": "Creativity",
+    "capabilities": [
+      "Edit track patterns",
+      "Adjust track gain, mute, and solo"
+    ],
+    "websiteURL": "https://strudelai.uset182.chatgpt.site/",
+    "supportURL": "https://github.com/uset82/StrudelAI/issues",
+    "defaultPrompt": [
+      "Write a boom-bap groove with drums and bass in my paired studio.",
+      "Give the hi-hats a little more movement.",
+      "Turn down the bass and leave the other tracks alone."
+    ],
+    "logo": "./assets/strudelai.png",
+    "composerIcon": "./assets/strudelai.png"
+  },
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/paired-studio/SKILL.md"
+    }
+  }
+}

@@ -11,7 +11,11 @@ In the desktop Plugins directory, choose **Add plugin marketplace**. Set **Sourc
 StrudelAI-Sites-Plugin-Integration/public-plugin
 ```
 
-Select **Add marketplace**, open **StrudelAI Plugins**, and install **StrudelAI**. The catalog points directly to the same source used to build the upload ZIP. Each musician needs working production sign-in and must approve their own studio session to use the music controls. The OpenAI public directory has a separate submission and review process.
+Select **Add marketplace**, open **StrudelAI Plugins**, and install **StrudelAI**. For an existing installation, refresh the marketplace and check the installed version. Version 0.1.2 uses the desktop MCP format for the registered Auth0 client. Each musician signs in and approves their own studio session. Keep the studio tab open for playback and pairing.
+
+The desktop callback registered in Auth0 is `http://127.0.0.1:32471/callback/AG-n1lNgdUqM`. Codex listens on the musician's loopback interface during sign-in. The OpenAI directory connection uses its own redirect URI from the submission portal.
+
+The desktop files under `public-plugin/codex/` share the studio skill, icon, endpoint and client ID with the portable directory package. After editing the shared files, run `python sync_marketplace.py`. Use `python sync_marketplace.py --check` to verify the desktop package. `package_plugin.py` builds the separate OpenAI directory ZIP.
 
 ## Build the ZIP
 
