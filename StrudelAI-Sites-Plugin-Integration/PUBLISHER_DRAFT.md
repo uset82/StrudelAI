@@ -4,7 +4,7 @@
 
 ## Draft privacy policy
 
-Effective [date]. [Publisher’s legal name and address] provides the StrudelAI plugin. Contact [privacy contact] about how we handle your information.
+Effective [date]. Carlos Carpio provides the StrudelAI plugin. Contact [private privacy contact] about how we handle your information. [Confirm the publisher address or other notices required for the release.]
 
 **What the plugin uses.** When you connect a studio, we process an identifier from your sign-in provider, a temporary studio reference and the permissions you grant. These let us associate requests with your session and limit which studio they can affect.
 
@@ -12,15 +12,15 @@ The paired browser shares the pattern text for up to five instrument parts: drum
 
 **How the information moves.** The studio sends its shared state to our hosted pairing service. ChatGPT or Codex sends tool requests to that service and receives the requested patterns, settings or edit results. The service stores session state, proposed changes, request identifiers, timestamps and outcomes so it can deliver edits, avoid repeating them on retries, and report whether your browser applied them. We also process information needed to authenticate and rate-limit requests.
 
-**Who receives it.** OpenAI receives the tool inputs and results in the product you use. [Name the production identity, hosting, database and operational service providers, the data each receives, processing locations and any other recipients. Explain any additional uses, including analytics or model improvement, based on actual practices.]
+**Who receives it.** OpenAI receives the tool inputs and results in the product you use. ChatGPT Sites hosts the studio and the pairing service. Neon stores pairing records, shared studio state, edit results and rate-limit records. [Name the production sign-in provider, confirm processing locations and other recipients, and explain any additional uses based on actual practices.]
 
-**Your controls and retention.** You can disconnect the studio to revoke access for that session. Access also expires when the pairing session or its browser connection times out. A change you already applied can remain in the studio. Messages and tool results already in ChatGPT or Codex are subject to the controls of that product.
+**Your controls and retention.** You can disconnect the studio to revoke access and remove its active pairing record. The default pairing session expires after 20 minutes, an unused connection request after two minutes, and the browser connection after 30 seconds without a sync. The service cleans up expired session records during later pairing activity. A change you already applied can remain in the studio. Messages and tool results already in ChatGPT or Codex are subject to the controls of that product.
 
-[State actual retention periods for pairing records, edits, identifiers, operational logs, rate-limit records and backups. Identify who deletes each category, when, and how to request access, correction or deletion through the privacy contact. Verify deadlines, exceptions, and any notices required where the service is offered.]
+[Confirm the maximum retention periods for pairing records, edits, identifiers, operational logs, rate-limit records and backups. The session expiry times above describe access. Identify who deletes each category, when, and how to request access, correction or deletion through the private privacy contact. Verify deadlines, exceptions, and any notices required where the service is offered.]
 
 ## Draft service terms
 
-Effective [date]. These terms govern use of the StrudelAI plugin provided by [publisher’s legal name]. For help, contact [support contact].
+Effective [date]. These terms govern use of the StrudelAI plugin provided by Carlos Carpio. For general help, use the [StrudelAI issue tracker](https://github.com/uset82/StrudelAI/issues). The plugin has no purchases, paid upgrades, or checkout.
 
 **Using the studio.** Connect a studio you are authorized to control. Once you grant permission, requested pattern and mixer changes can affect that studio during the session. A change to a playing loop can be heard on the next cycle. When the studio is stopped, use **Run mix** to hear it. If your work has changed since a request was made, review the proposed change in the editor.
 

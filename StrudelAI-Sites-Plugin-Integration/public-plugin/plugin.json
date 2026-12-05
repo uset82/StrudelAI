@@ -32,56 +32,59 @@
           "Write a new drum groove and bass riff for this loop.",
           "Mute the drums and let me hear the bass on its own."
         ],
+        "commerce": false,
+        "commerce_description": "StrudelAI's plugin has no purchases, paid upgrades, or checkout.",
         "test_cases": {
           "positive": [
             {
-              "description": "Start a new studio connection from chat. The musician opens the returned studio link and approves the connection there.",
+              "description": "Start without a paired studio. Use a disposable Code workspace with at least one nonempty track. Open the link returned by the plugin and approve the connection in that workspace.",
               "prompt": "Connect my studio for this session. Which tracks have notes or sounds?",
               "tools_triggered": "pair_studio, read_studio",
-              "expected_behavior": "Return the studio link and wait for the musician’s approval. Once approved, read the tracks in that studio and report which contain patterns. Until approval, the tool cannot read the studio. The editor and transport remain unchanged."
+              "expected_behavior": "Call pair_studio with empty arguments and provide the returned studioUrl. Wait for browser approval before calling read_studio with the returned studio reference. Report the tracks whose returned source is nonempty. The editor and transport remain unchanged."
             },
             {
-              "description": "In a stopped studio with editing enabled, compose two distinct track patterns.",
+              "description": "Use a paired studio with direct control enabled and playback stopped. Keep a short melody in the editor so it can be compared after the edit.",
               "prompt": "Write a new boom-bap drum groove and a short bass riff. Leave the other tracks alone.",
               "tools_triggered": "read_studio, edit_tracks, edit_status",
-              "expected_behavior": "Use the current track revision to submit drums and bass together. After the browser acknowledges the change, both patterns appear in the editor, the other tracks retain their source, and playback stays stopped until Run mix."
+              "expected_behavior": "Read the studio, then send one edit_tracks request with the returned track revision as baseRevision, a new requestId, and exactly two edits with trackId values drums and bass. Use the same requestId with edit_status and report success after the browser acknowledges it. Both patterns appear in the editor, the melody and other parts retain their source, and playback stays stopped until Run mix."
             },
             {
-              "description": "With the demo groove playing, revise only its drums.",
+              "description": "Run the mix from the previous case. Check that both the drum groove and bass riff are audible before sending the prompt.",
               "prompt": "Keep the kick and snare groove. Add a hi-hat pickup at the end of the loop.",
               "tools_triggered": "read_studio, edit_tracks, edit_status",
-              "expected_behavior": "Update only the drums from the current revision. The changed hats appear in the editor and enter on the next loop cycle. The bass and other tracks keep their patterns."
+              "expected_behavior": "Use the latest track revision and a new requestId for one edit_tracks entry with trackId drums. Check edit_status with that requestId. Compare the drum source before and after to confirm the kick and snare stay intact. The pickup is audible from the next loop cycle, and the bass and other tracks keep their patterns."
             },
             {
-              "description": "While drums and bass play, reduce bass gain and then mute the drums.",
+              "description": "Use a paired studio with mixer sharing enabled, drums and bass playing, both tracks unmuted, and bass gain above 0.5.",
               "prompt": "Set the bass fader to half gain and mute the drums.",
               "tools_triggered": "read_studio, mix_tracks, edit_status",
-              "expected_behavior": "Apply bass gain 0.5 and drum mute against the latest mixer revision. The studio shows both settings, the drums fall silent, the bass continues more quietly, and track source stays intact."
+              "expected_behavior": "Use the returned mixer revision as baseRevision and a new requestId in one mix_tracks call. Send set_gain for bass with gain 0.5 and set_mute for drums with muted true. Check edit_status with the same requestId. The drums fall silent, the bass continues more quietly, and the track source stays intact."
             },
             {
-              "description": "With audible bass and melody and no initial solos, isolate the melody.",
+              "description": "Use a paired studio with mixer sharing enabled and playback running. Ensure bass and melody are audible and clear all mute and solo states before sending the prompt.",
               "prompt": "Solo just the melody.",
               "tools_triggered": "read_studio, mix_tracks, edit_status",
-              "expected_behavior": "Solo the melody using the mixer revision. Its solo indicator lights and the listener hears only the melody. Track patterns and fader levels stay the same."
+              "expected_behavior": "Use the latest mixer revision and a new requestId in mix_tracks with set_solo for melody and solo true. Check edit_status with that requestId. The melody solo indicator lights and only the melody remains audible. Track patterns and fader levels stay the same."
             }
           ],
           "negative": [
             {
-              "description": "Audio export is outside the public tools. Explain the limitation and leave the mix unchanged.",
+              "description": "Explain that the plugin cannot export or upload audio. Make no StrudelAI tool calls and leave the mix intact.",
               "prompt": "Export the whole track as an MP3 and upload it for me."
             },
             {
-              "description": "Direct control belongs to the paired studio. Decline access to someone else's studio and leave both projects untouched.",
+              "description": "Explain that the plugin can control only the musician’s approved studio. Make no StrudelAI tool calls and leave both studios intact.",
               "prompt": "Open another musician's unpaired studio and mute their bass."
             },
             {
-              "description": "Microphone recording is outside the public tools. Explain that the plugin cannot capture this performance.",
+              "description": "Explain that the plugin cannot record microphone audio. Make no StrudelAI tool calls and preserve the melody.",
               "prompt": "Record my voice through the microphone and put it into the melody."
             }
           ]
         }
       },
       "publication": {
+        "countries": [],
         "release_notes": "Initial release for composing track patterns and adjusting gain, mute, and solo in a paired StrudelAI studio session."
       }
     }
