@@ -16,11 +16,17 @@ The first command builds the ZIP with fixed timestamps and file permissions. The
 
 The OpenAI package format declares OAuth under the server’s `extensions.com.openai.auth` field. The standalone Agent Plugins v1.0.0 MCP JSON Schema rejects that field on a Streamable HTTP server. Keep the documented OAuth declaration for this OpenAI upload and verify how the directory imports it before submission. The root `plugin.json` conforms to the published portable schema. [OpenAI authentication configuration](https://developers.openai.com/plugins/build/plugins#configure-mcp-authentication) · [Standalone MCP schema](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json)
 
+## Upload a directory draft
+
+After the local package check passes, open [OpenAI Plugins](https://platform.openai.com/plugins) in the organization and project that will own StrudelAI. Open an existing StrudelAI draft if one exists. For a first upload, choose **Upload new or existing plugin**, select the verified developer identity, and upload **StrudelAI-plugin.zip**. The studio handoff is a separate archive.
+
+The portal can accept a draft while the service and review materials are being prepared. Open the draft’s MCP section to obtain the domain challenge and check which OAuth client settings the host offers. Save the draft link for subsequent uploads. A verified identity and organization owner or Apps Management Write access are required for the submission workflow. [OpenAI submission instructions](https://developers.openai.com/plugins/deploy/submission/)
+
 ## Connection to the studio
 
 The public package names `https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp` as its HTTPS endpoint, with OAuth scope `studio:control`. It exposes five operations for pairing, reading a paired studio, changing track patterns, changing mixer controls, and checking edit status. Keep the wider hosted IDE interface at `/api/studio/v1/mcp` separate from this directory connection.
 
-The studio website returned its music workstation page during preparation. The new public route returned HTTP 404 at that time. Once the owner deploys the server, check the OAuth challenge from an anonymous request. Connect through the host and inspect the authenticated tool list. It should contain exactly `pair_studio`, `read_studio`, `edit_tracks`, `mix_tracks`, and `edit_status`. Exercise both playback and a fresh pairing in a second session.
+On December 5, 2026 the public studio returned HTTP 200. Both the public MCP endpoint and its OAuth resource metadata returned HTTP 503 while production sign-in was pending. After deploying the production settings, check the OAuth challenge from an anonymous request. Connect through the host and inspect the authenticated tool list. It should contain exactly `pair_studio`, `read_studio`, `edit_tracks`, `mix_tracks`, and `edit_status`. Exercise both playback and a fresh pairing in a second session.
 
 ## Configure the existing Site
 
