@@ -12,6 +12,7 @@ export type CodingReview = {
     status: 'draft' | 'playing' | 'applied' | 'stale' | 'locked';
     previewing: boolean;
     canUndo: boolean;
+    workspace?: boolean;
     problem?: string;
 };
 export type CodingFailure = { message: string; builtInAvailable: boolean };
@@ -29,13 +30,14 @@ type Draft = {
 };
 const staleMessage = 'The editor changed. Regenerate this draft against the current source.';
 
-/** One instance per mounted studio. The server receives only completed chat turns. */
+/** One conversation per mounted studio. */
 export class CodingConversation {
     private history: CodingContext['history'] = [];
     private state: ChatView = { review: null, failure: null };
     private readonly listeners = new Set<() => void>();
     private draft?: Draft;
     private retry?: Resend;
+    private lastRequestError?: string;
     private busy = false;
     subscribe = (listener: () => void) => {
         this.listeners.add(listener);
@@ -59,7 +61,8 @@ export class CodingConversation {
         return {
             document: doc ? { documentId: doc.documentId, revision: doc.revision, sourceHash: doc.sourceHash,
                 source: doc.source, selection: doc.selection } : undefined,
-            selectedStem: doc?.selectedStem, lastPlaybackError: doc?.lastError?.slice(0, 500), history: [...this.history], action,
+            selectedStem: doc?.selectedStem, lastPlaybackError: doc?.lastError?.slice(0, 500),
+            lastRequestError: this.lastRequestError, history: [...this.history], action,
             pendingDraft: pending && doc && review && !pending.applied && review.status !== 'stale'
                 && pending.base.documentId === doc.documentId && pending.base.revision === doc.revision
                 && pending.base.sourceHash === doc.sourceHash
@@ -69,6 +72,7 @@ export class CodingConversation {
     clearFailure() { this.retry = undefined; if (this.state.failure) this.show({ failure: null }); }
     failed(message: string, retry: Resend, builtInAvailable = false) {
         this.retry = retry;
+        this.lastRequestError = message.slice(0, 500);
         this.show({ failure: { message, builtInAvailable } });
     }
     retryRequest = () => this.retry?.();
@@ -97,7 +101,8 @@ export class CodingConversation {
         if (reply.type === 'chat') {
             log(reply.author === 'openrouter' ? 'OpenRouter · ' + reply.message : reply.message);
             if (reply.retry) this.failed(reply.message, retry, reply.builtInAvailable);
-            else this.remember(prompt, reply.message);
+            else this.lastRequestError = undefined;
+            this.remember(prompt, reply.message);
             return;
         }
         if (!base) { this.failed('Open the studio editor and retry to review this code.', retry); return; }
@@ -115,12 +120,39 @@ export class CodingConversation {
             return;
         }
         if (this.state.review?.previewing) this.draft?.editor.stop();
-        this.draft = { editor, base, bpm: reply.bpm, retry, projectTracks,
+        const draft: Draft = { editor, base, bpm: reply.bpm, retry, projectTracks,
             tracks: reply.type === 'update_tracks' ? reply.tracks : undefined };
+        const author = reply.author === 'builtin' ? 'Built-in generator · ' : 'OpenRouter · ';
+        if (base.applyInWorkspace) {
+            try {
+                draft.applied = await editor.apply(base, source, draft.bpm, draft.tracks, signal);
+            } catch (error) {
+                if (signal?.aborted) return;
+                const message = editor.isCurrent(base) && error instanceof Error ? error.message : staleMessage;
+                this.failed(message, retry);
+                log(message);
+                return;
+            }
+            if (draft.tracks) draft.undoTracks = projectTracks?.(draft.tracks, draft.bpm);
+            this.draft = draft;
+            this.lastRequestError = undefined;
+            this.show({ review: { source, original: base.source, message: reply.thought, author: reply.author,
+                status: 'applied', previewing: false, canUndo: true, workspace: true } });
+            this.remember(prompt, reply.thought);
+            log(author + reply.thought);
+            void editor.updatePlaying(draft.applied).catch(error => {
+                if (this.draft !== draft || !draft.applied || !editor.isCurrent(draft.applied)) return;
+                const detail = error instanceof Error ? error.message : 'Press Run mix to try again.';
+                this.update({ problem: 'The editor was updated. Playback could not be updated. ' + detail });
+            });
+            return;
+        }
+        this.draft = draft;
+        this.lastRequestError = undefined;
         this.show({ review: { source, original: base.source, message: reply.thought, author: reply.author,
             status: 'draft', previewing: false, canUndo: false } });
         this.remember(prompt, reply.thought);
-        log((reply.author === 'builtin' ? 'Built-in generator · ' : 'OpenRouter · ') + reply.thought);
+        log(author + reply.thought);
         if (reply.disposition === 'play') await this.perform('play', false, signal);
     }
     private async perform(action: 'preview' | 'apply' | 'play' | 'undo', fromGesture = true, signal?: AbortSignal) {
@@ -140,9 +172,13 @@ export class CodingConversation {
         try {
             if (action === 'undo' && draft.applied) {
                 if (review.status === 'playing' || review.previewing) draft.editor.stop();
-                await draft.editor.undo(draft.applied);
+                const restored = draft.editor.undo(draft.applied);
                 draft.undoTracks?.();
                 if (this.draft === draft) this.discard();
+                if (review.workspace) void draft.editor.updatePlaying(restored).catch(error => {
+                    if (draft.editor.isCurrent(restored)) this.failed(
+                        error instanceof Error ? error.message : 'Press Run mix to hear the restored code.', draft.retry);
+                });
                 return;
             }
             if (draft.applied && action === 'play') {

@@ -371,7 +371,7 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
     return '';
 }
 
-function sanitizeCodeForEval(code: string) {
+function sanitizeCodeForEval(code: string, onTempo: (bpm: number) => void = setTempoBpm) {
     let cleaned = code;
 
     const looksLikeDrumMiniNotation = (body: string) => {
@@ -406,7 +406,7 @@ function sanitizeCodeForEval(code: string) {
         const parsed = parseFloat(cpmMatch[1]);
         if (!isNaN(parsed) && parsed > 20 && parsed < 500) {
             const bpmVal = (parsed <= 100 && code.includes('/4')) ? parsed * 4 : parsed;
-            setTempoBpm(bpmVal);
+            onTempo(bpmVal);
         }
     }
 
@@ -1289,6 +1289,7 @@ export async function initAudio() {
         await core.evalScope({
             studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
             studioGardenPAT: (rack: Parameters<typeof markGardenRack>[0]) => markGardenRack(rack, () => gardenCapture !== null),
+            studioCodeCycle: switchCodeAtCycle,
         });
 
         // @ts-expect-error - attaching to window
@@ -1353,14 +1354,18 @@ const pendingAudioLayers = new Map<string, symbol>();
 let activeDraftSlots: ReadonlyMap<number, PatternQuery> = new Map();
 let layerUpdateQueue: Promise<unknown> = Promise.resolve();
 let studioUpdateGeneration = 0;
+type CycleChange = { current: () => boolean; committed: () => void };
+type QueuedCodeCycle = { code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
+let queuedCodeCycle: QueuedCodeCycle | null = null;
 
 /**
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
  */
-export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots, transportStart, isPAT = false }: {
+export async function updateAudioLayer(layerId: string, code: string, { atBarBoundary = false, draftSlots, transportStart, isPAT = false, cycleChange }: {
     atBarBoundary?: boolean; draftSlots?: ReadonlyMap<number, PatternQuery>;
     transportStart?: StudioTransportStartGate; isPAT?: boolean;
+    cycleChange?: CycleChange;
 } = {}) {
     if (typeof window === 'undefined') return;
     if (transportStart && !transportStart.canStart()) return;
@@ -1379,6 +1384,23 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             if (transportStart && !transportStart.canStart()) return;
 
             const previous = audioLayers.get(layerId);
+            const scheduler = getScheduler();
+            if (layerId === 'code-editor') queuedCodeCycle = null;
+            if (cycleChange && layerId === 'code-editor') {
+                if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) return;
+                // Keep the old source in audioLayers until the scheduler actually crosses the cycle.
+                // Other layer refreshes must include the same pending switch, never its uncommitted source.
+                const staged: QueuedCodeCycle = { code, boundary: Math.ceil(scheduler.lastEnd), change: cycleChange, applied: false };
+                queuedCodeCycle = staged;
+                try {
+                    await evaluateLayers();
+                    transportStart?.committed();
+                } catch (error) {
+                    if (queuedCodeCycle === staged) queuedCodeCycle = null;
+                    throw error;
+                }
+                return;
+            }
             const previousDraftSlots = activeDraftSlots;
             const previousIsPAT = mainLayerIsPAT;
             if (layerId === 'main') {
@@ -1435,6 +1457,15 @@ async function evaluateLayers() {
     if (layerEntries.length > 0) {
         // Apply transition sweep to the target layer if active
         const processedLayers = layerEntries.map(([id, code]) => {
+            if (id === 'code-editor' && queuedCodeCycle) {
+                const stage = queuedCodeCycle;
+                if (stage.change.current()) {
+                    const before = sanitizeCodeForEval(code, () => {});
+                    const after = sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; });
+                    return `studioCodeCycle(\n${before}\n,\n${after}\n)`;
+                }
+                queuedCodeCycle = null;
+            }
             if (transitionSweep?.active && transitionSweep.layerId === id) {
                 const hpf = getTransitionSweepHpf();
                 if (hpf > 50) {
@@ -1463,6 +1494,7 @@ async function evaluateLayers() {
  */
 export function stopAudio() {
     studioUpdateGeneration++;
+    queuedCodeCycle = null;
     mainLayerIsPAT = false;
     gardenCapture?.cancel();
     pendingAudioLayers.clear();
@@ -1626,6 +1658,33 @@ function switchAtStudioBar(next: PatternQuery): PatternQuery {
         if (end.valueOf() <= boundary) return prior.query(query);
         return [
             ...prior.query(query.withSpan(() => new core.TimeSpan(begin, boundary))),
+            ...next.query(query.withSpan(() => new core.TimeSpan(boundary, end))),
+        ];
+    });
+}
+
+/** Called by the compiled Code layer. Unrelated PAT, playlist and DJ updates retain their own timing. */
+function switchCodeAtCycle(previous: PatternQuery, next: PatternQuery): PatternQuery {
+    const stage = queuedCodeCycle;
+    if (!stage) return previous;
+    return new core.Pattern((query: PatternQueryState) => {
+        const { begin, end } = query.span;
+        const { boundary } = stage;
+        if (end.valueOf() <= boundary) return previous.query(query);
+        if (!stage.applied) {
+            if (queuedCodeCycle !== stage || !stage.change.current()) return previous.query(query);
+            // Preview queries may look ahead. Only the transport clock can commit the source and BPM.
+            if (getScheduler()?.lastEnd >= boundary) {
+                stage.applied = true;
+                queuedCodeCycle = null;
+                audioLayers.set('code-editor', stage.code);
+                if (stage.sourceBpm) lockTempoBpm(stage.sourceBpm);
+                stage.change.committed();
+            }
+        }
+        if (begin.valueOf() >= boundary) return next.query(query);
+        return [
+            ...previous.query(query.withSpan(() => new core.TimeSpan(begin, boundary))),
             ...next.query(query.withSpan(() => new core.TimeSpan(boundary, end))),
         ];
     });

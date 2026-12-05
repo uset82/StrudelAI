@@ -84,7 +84,7 @@
 .mixerBank {
     flex: 1 1 0%;
     display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 3px;
     min-height: 112px;
 }
@@ -130,6 +130,15 @@
 .stripIcon {
     width: 12px;
     height: 12px;
+}
+
+.strip :disabled {
+    cursor: not-allowed;
+    opacity: .45;
+}
+
+span.stripHead {
+    cursor: default;
 }
 
 .stripHead span {

@@ -66,6 +66,7 @@ export function useCodingEditorBinding(ref: RefObject<CodingEditorAdapter | null
                 return writeHomeCodingSource(source, bpm, tracks);
             },
             unlock: studio.unlock,
+            updatePlaying: home ? undefined : studio.updatePlaying,
             async audition(source, bpm, fresh) {
                 if (!home) return studio.audition(source, bpm, fresh);
                 const take = useWorkstationStore.getState();

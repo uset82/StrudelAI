@@ -88,6 +88,11 @@ if (next.includes(legacyMeters)) {
 }
 // Set Home mixer levels before its first note creates an orbit.
 const homeRouting = 'export function ensureWorkstationOrbitOutput(id) { return id >= 11 && id <= 15 ? gt?.getOrbit(id)?.output ?? null : null; }';
+// Code uses dedicated stem gains. The stereo sum is the dry signal before master gain.
+const codeRouting = [
+    'export function getCodeMixerInput() { return gt?.output?.channelMerger ?? null; }',
+    'export function ensureCodeStemOutput(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.output ?? null : null; }',
+].join('\n');
 // The SONG mixer owns a separate set of orbits so its controls cannot alter PAT or DJ playback.
 const arrangementRouting = [
     'const arrangementOrbitDestinations = new WeakMap();',
@@ -100,7 +105,7 @@ const arrangementRouting = [
     '  arrangementOrbitDestinations.set(source, target);',
     '}',
 ].join('\n');
-for (const addition of [meters, djRouting, homeRouting, arrangementRouting]) {
+for (const addition of [meters, djRouting, homeRouting, arrangementRouting, codeRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 if (source !== next) writeFileSync(entry, next);

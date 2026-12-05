@@ -30,6 +30,9 @@ export interface MultilingualChatResult {
     reply: string;
 }
 
+// Anchor check-ins so “hola, hazme un ritmo” can still reach the music generator.
+const spanishCheckIn = /^(?:[¡¿]?hola[!,\s]+)?[¿¡]?\s*c[oó]mo\s+(?:vas|est[aá]s|te\s+va)[\s`'’!?.]*$/i;
+
 /** Interpret the command verb separately from the requested genre and constraints. */
 export function spanishMusicCommand(prompt: string) {
     const match = /^[¿¡]?\s*(?:por favor[,\s]+)?(?:(?:puedes|podr[ií]as)\s+)?(toca|tócame|tocar(?:me)?|pon(?:me)?|poner(?:me)?|reproduce|reproducir|escribe|escribir|genera|generar|crea|crear|comp[oó]n|componer|haz(?:me)?)\s+(.+?)[!?.]*$/i.exec(prompt.trim());
@@ -47,7 +50,7 @@ export function detectLanguage(text: string): SupportedLanguage {
     const lower = text.toLowerCase().trim();
 
     // 1. Inverted punctuation is uniquely Spanish
-    if (/[¿¡]/.test(text)) {
+    if (/[¿¡]/.test(text) || spanishCheckIn.test(lower)) {
         return 'es';
     }
 
@@ -457,6 +460,10 @@ export function analyzeMultilingualChat(prompt: string): MultilingualChatResult 
     const lang = detectLanguage(raw);
 
     const testMatch = (regex: RegExp) => regex.test(lower) || regex.test(cleaned);
+
+    if (spanishCheckIn.test(lower)) {
+        return { isChat: true, language: 'es', category: 'greeting', reply: '¡Todo bien! ¿Y tú? ¿Qué te apetece tocar hoy?' };
+    }
 
     // 1. Check DJ Feature Queries
     for (const regex of FEATURE_DJ_REGEXES) {

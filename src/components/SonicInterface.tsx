@@ -29,6 +29,8 @@ import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
+import { CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
+import { routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
@@ -83,7 +85,7 @@ import { dispatchArrangementCommand, type ArrangementCommand } from '@/lib/arran
 import type { ArrangementState, InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
 import './workstation.css';
 import './studioBotanicalShell.css';
-import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, isStudioTransportAudioRunning, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
+import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, isStudioTransportAudioRunning, lockTempoBpm, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
 import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 import { ARRANGEMENT_LANE_CHOICES, ArrangementView, createDefaultArrangement } from './ArrangementView';
 import { ArrangeChatCard } from './ArrangeChatCard';
@@ -283,45 +285,6 @@ const STARTER_SOURCE = `stack(
     .gain(0.06)
 )`;
 
-// The full-mix editor formats generated stacks on mount. A saved take retains the
-// author's spacing until they explicitly choose Format source.
-function DraftCodeView(props: React.ComponentProps<typeof StrudelCodeView> & { saved: boolean; code: string }) {
-    const { code, saved, onRun, onCodeChange } = props;
-    const [literal, setLiteral] = useState(() => saved && formatStrudelDisplayCode(code) !== code);
-    const [error, setError] = useState('');
-    const [live, setLive] = useState(false);
-    const pendingRun = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const cancelRun = () => { if (pendingRun.current) clearTimeout(pendingRun.current); };
-    useEffect(() => () => { if (pendingRun.current) clearTimeout(pendingRun.current); }, []);
-    const run = async (source = code) => {
-        cancelRun();
-        try { await onRun?.(source); setError(''); }
-        catch (problem) { setError(problem instanceof Error ? problem.message : 'Unable to run this pattern.'); }
-    };
-    const change = (source: string) => {
-        onCodeChange?.(source);
-        cancelRun();
-        if (live) pendingRun.current = setTimeout(() => void run(source), 800);
-    };
-    if (!literal) return <StrudelCodeView {...props}/>;
-    return <div className="wb-literal-source">
-        <div><strong>Full mix</strong><label><input type="checkbox" checked={live} onChange={e => { cancelRun(); setLive(e.target.checked); }}/> Live typing</label>
-            <button type="button" title="Run mix (Ctrl+Enter or ⌘+Enter)" onClick={() => void run()}>Run mix</button>
-            <button type="button" onClick={() => { cancelRun(); onCodeChange?.(formatStrudelDisplayCode(code)); setLiteral(false); }}>Format source</button>
-            <button type="button" onClick={async () => {
-                try { change(await navigator.clipboard.readText()); } catch { setError('Use Paste inside the editor.'); }
-            }}>Paste</button>
-            <button type="button" aria-label="Copy code" onClick={() => { void navigator.clipboard.writeText(code).catch(() => setError('Select the source and use Copy.')); }}>Copy</button></div>
-        {error && <p role="alert">{error}</p>}
-        <div className="studio-scrollbar"><div className="wb-literal-buffer">
-            <pre aria-hidden="true">{code.split(/(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b\w+(?=\())/g).map((token, i) =>
-                i % 2 ? <span key={i} data-token={token.startsWith('//') ? 'comment' : /^["']/.test(token) ? 'string' : /^\d/.test(token) ? 'number' : 'function'}>{token}</span> : token)}{'\n'}</pre>
-            <textarea id="strudel-code-editor" aria-label="Strudel code editor" value={code} wrap="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
-                onChange={e => change(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); void run(); } }}/>
-        </div></div>
-    </div>;
-}
-
 function TempoField({ value, playlist, onCommit }: { value: number; playlist: boolean; onCommit: (value: number) => void }) {
     const [entry, setEntry] = useState<string | null>(null);
     const commit = () => {
@@ -384,6 +347,8 @@ export default function SonicInterface() {
     const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
     const editorRequest = useRef(0);
     const editorLayer = useRef(false);
+    const [codeMixer] = useState(() => new CodePlaybackMixer());
+    const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
     const [transportMode, setTransportMode] = useState<TransportMode>(() => viewFromFragment(window.location.hash) === 'code' ? 'PAT' : 'SONG');
     const songMode = transportMode === 'SONG';
     const [previewingProposal, setPreviewingProposal] = useState(false);
@@ -1007,9 +972,10 @@ export default function SonicInterface() {
         editorRequest.current++;
         if (editorLayer.current) {
             editorLayer.current = false;
+            codeMixer.release();
             void updateAudioLayer('code-editor', 'silence').catch(() => {});
         }
-    }, []);
+    }, [codeMixer]);
     const stopEditor = useCallback(() => {
         releaseEditorLayer();
         setEditorPlayback('idle');
@@ -1018,10 +984,26 @@ export default function SonicInterface() {
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
     }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
-    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm = draftTempo): Promise<'playing' | 'idle' | 'superseded'> => {
+    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm = draftTempo, atBarBoundary = false): Promise<'playing' | 'idle' | 'superseded'> => {
         if (authorized && !authorized()) return 'superseded';
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
+        const routing = routeCodeMixerSource(source);
+        const current = () => ticket === editorRequest.current && (!authorized || authorized());
+        const activateMix = () => {
+            codeMixer.activate(routing.stems);
+            setPlayingCodeStems(routing.stems);
+            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
+        };
+        if (atBarBoundary) {
+            if (!previousLayer || !isStudioTransportAudioRunning()) return 'superseded';
+            await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
+                atBarBoundary: true,
+                transportStart: { canStart: current, committed: () => {} },
+                cycleChange: { current, committed: activateMix },
+            });
+            return current() ? 'playing' : 'superseded';
+        }
         discardVariation();
         transportRequest.current++;
         setStarting(false);
@@ -1036,18 +1018,18 @@ export default function SonicInterface() {
             const unlocked = isStudioTransportAudioRunning() || (!authorized && await startSession());
             if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
-            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) setTempoBpm(auditionBpm);
             editorLayer.current = true;
             let committed = false;
-            await updateAudioLayer('code-editor', source, authorized ? {
-                transportStart: { canStart: () => authorized() && ticket === editorRequest.current, committed: () => { committed = true; } },
-            } : undefined);
+            await updateAudioLayer('code-editor', routing.code, {
+                transportStart: { canStart: current, committed: () => { committed = true; } },
+            });
             if (ticket !== editorRequest.current) return 'superseded';
-            if (authorized && !committed) {
+            if (!committed) {
                 editorLayer.current = previousLayer;
                 setEditorPlayback(previousLayer ? 'playing' : 'idle');
                 return 'superseded';
             }
+            activateMix();
             setEditorPlayback('playing');
             return 'playing';
         } catch (error) {
@@ -1056,7 +1038,7 @@ export default function SonicInterface() {
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
         }
-    }, [discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [codeMixer, discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -1216,6 +1198,13 @@ export default function SonicInterface() {
     const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
     const incomingSource = currentCode.trim() && currentCode !== '// Audio Paused' && currentCode !== 'silence' ? currentCode : null;
     const editorSource = editorDraft ?? incomingSource ?? sessionSource ?? STARTER_SOURCE;
+    const previewCodeStems = useMemo(() => routeCodeMixerSource(editorSource).stems, [editorSource]);
+    // PAT owns its track controls; Code's master and return act on the same physical output.
+    useEffect(() => {
+        if (viewMode !== 'simple' || !livePlaying || editorLayer.current) return;
+        codeMixer.activate([]);
+        return () => { if (!editorLayer.current) codeMixer.release(); };
+    }, [livePlaying, viewMode, codeMixer]);
     const rackTake = homeTakes.findLast(take => take.state && take.source === editorDraft && take.bpm === draftTempo)?.state;
     const switchDraft = (id: string) => {
         const draft = drafts.items.find(d => d.id === id);
@@ -1231,7 +1220,8 @@ export default function SonicInterface() {
         ? Math.max(285, Math.min(window.innerWidth * .205, 388))
         : isPlaylist ? Math.max(300, Math.min(window.innerWidth * .205, 390)) : window.innerWidth * .252;
     const trackMixerView = isPlaylist || viewMode === 'simple';
-    const mixerVisible = mobile ? drawer === 'mixer' : trackMixerView ? mixerDock : instrumentMixer;
+    const mixerInDrawer = mobile || (narrow && landscapePhone);
+    const mixerVisible = mixerInDrawer ? drawer === 'mixer' : trackMixerView ? mixerDock : instrumentMixer;
     const [draftTools, setDraftTools] = useState(false);
     const [playlistDraftTools, setPlaylistDraftTools] = useState(false);
     const sourceDirty = Boolean(studioProject.draft || studioProject.multiDraft || arrangementDraftControls.draft || mixer.controls.draft);
@@ -1249,7 +1239,7 @@ export default function SonicInterface() {
         else setBrowserDock(open => !open);
     };
     const toggleMixer = () => {
-        if (mobile) {
+        if (mixerInDrawer) {
             if (drawer === 'mixer') closeDrawer();
             else { lastTrigger.current = mixerTrigger.current; setDrawer('mixer'); }
         }
@@ -1439,6 +1429,11 @@ export default function SonicInterface() {
         metering={isAudioReady && mixerVisible} onMute={muteLiveTrack}
         onSolo={soloLiveTrack}
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
+    const codeLab = <LiveSoundLaboratory analyser={analyser} playing={playing} tracks={state?.tracks}
+        selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onVolumeChange={editLiveGain}
+        onMute={muteLiveTrack} onSolo={soloLiveTrack} mixer={codeMixer}
+        codeStems={editorPlayback === 'playing' ? playingCodeStems : livePlaying ? null : previewCodeStems}
+        reducedMotion={Boolean(reducedMotion)}/>;
     const readChannelLevel = useCallback((id: string) => {
         if (!isAudioReady) return null;
         const current = audition ?? playlistRef.current;
@@ -1619,9 +1614,14 @@ export default function SonicInterface() {
             return { documentId: 'studio/' + draftRoom + '/' + active, revision: codeDraftRevision(doc),
                 source: doc?.source ?? formatStrudelDisplayCode(editorSource), selectedStem: explicitlySelectedStem.current,
                 bpm: doc?.bpm ?? tempo, musicalKey: activeMusicalKey, playing: editorPlayback === 'playing' || playing,
+                applyInWorkspace: viewMode === 'simple',
                 lastError: editorBridge.lastError() || playbackError || undefined };
         },
         write: (source, bpm) => { writeEditorSource(source, bpm); },
+        updatePlaying: async (source, bpm, fresh) => {
+            if (viewMode !== 'simple' || !editorLayer.current || editorPlayback !== 'playing' || !fresh()) return;
+            await handleRunCode(source, fresh, bpm, true);
+        },
         unlock: async gesture => {
             if (isStudioTransportAudioRunning()) return true;
             if (!gesture) return false;
@@ -1968,7 +1968,7 @@ export default function SonicInterface() {
                                 ? drafts.items.map(d => ({ id: d.id, label: d.label, active: drafts.active === d.id }))
                                 : [{ id: 'workspace', label: 'Workspace draft', active: true }];
                             const activePatternCount = Math.max(1, parseCodeStemSections(editorSource).length);
-                            const editorNode = <DraftCodeView key={sourceRevision} code={editorSource} saved={editorDraft !== null} tracks={state?.tracks} isConnected={isConnected}
+                            const editorNode = <StrudelCodeView key={sourceRevision} code={editorDraft ?? formatStrudelDisplayCode(editorSource)} tracks={state?.tracks} isConnected={isConnected}
                                 selectedTrack={selectedTrack}
                                 aiDraftTrack={studioProject.draft?.trackId ?? null}
                                 playing={playing}
@@ -2072,18 +2072,7 @@ export default function SonicInterface() {
                                 </div>
 
                                 {!mobile && !landscapePhone && mixerVisible && (
-                                    <LiveSoundLaboratory
-                                        analyser={analyser}
-                                        playing={playing}
-                                        tracks={state?.tracks}
-                                        selectedTrack={selectedTrack}
-                                        onSelectTrack={setSelectedTrack}
-                                        onVolumeChange={editLiveGain}
-                                        onMute={muteLiveTrack}
-                                        onSolo={soloLiveTrack}
-                                        onTrackFx={editLiveFx}
-                                        reducedMotion={Boolean(reducedMotion)}
-                                    />
+                                    codeLab
                                 )}
                             </div>;
                         })()}
@@ -2134,7 +2123,7 @@ export default function SonicInterface() {
             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
                     <div className="wb-dock-title"><span><SlidersHorizontal/>Mixer</span><button onClick={closeDrawer} aria-label="Close mixer"><X/></button></div>
-                    {songMode ? renderSongMixer((playing || previewingProposal) && isAudioReady) : liveMixer}
+                    {viewMode === 'simple' && !songMode ? codeLab : songMode ? renderSongMixer((playing || previewingProposal) && isAudioReady) : liveMixer}
                 </>}
             </div>
         </div>}
