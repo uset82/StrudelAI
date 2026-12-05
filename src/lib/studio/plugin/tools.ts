@@ -1,9 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
-import { HostedPairingError, hostedPairCodeSchema, hostedRequestIdSchema, hostedRevisionSchema } from '../hosted/types';
+import { HostedPairingError, hostedRequestIdSchema, hostedRevisionSchema } from '../hosted/types';
 import type { HostedCallContext, HostedPairingService } from '../hosted/service';
-import { CONTROL_SCOPE } from './auth';
+import { CONTROL_SCOPE, pluginOrigin } from './auth';
 
 const studio = z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/).describe('Opaque studio reference returned by pair_studio for this session.');
 const trackId = z.enum(STUDIO_TRACKS);
@@ -14,7 +14,7 @@ const mixOp = z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('set_solo'), trackId, solo: z.boolean() }),
 ]);
 const schemas = {
-    pair_studio: z.strictObject({ code: hostedPairCodeSchema }),
+    pair_studio: z.strictObject({}),
     read_studio: z.strictObject({ studio }),
     edit_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, edits: z.array(change).min(1).max(5) }),
     mix_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, operations: z.array(mixOp).min(1).max(12) }),
@@ -22,7 +22,7 @@ const schemas = {
 };
 type Tool = keyof typeof schemas;
 const descriptions: Record<Tool, [string, string]> = {
-    pair_studio: ['Pair a studio', 'Connect to the studio that generated this single-use code. Return its temporary reference and expiry.'],
+    pair_studio: ['Request a studio connection', 'Start a connection request. The musician opens its link or enters the request reference in their own studio and approves there. Read the studio only after approval.'],
     read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls, including their separate revisions.'],
     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Reuse requestId when retrying. Read edit_status for the browser result.'],
@@ -70,15 +70,13 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
     const context: HostedCallContext = { rateLimitKey: principal };
     const key = sessionKey(env);
     if (name === 'pair_studio') {
-        const input = schemas.pair_studio.parse(raw);
-        const { mcpSessionId } = await service.initializeMcpSession(context);
-        try {
-            const grant = await service.mcpRedeemPairing(mcpSessionId, input, context);
-            return { studio: seal(mcpSessionId, key, principal), expiresAt: grant.expiresAt, directControl: grant.scopes.some(scope => scope === 'control') };
-        } catch (error) {
-            await service.terminateMcpSession(mcpSessionId, context).catch(() => undefined);
-            throw error;
-        }
+        schemas.pair_studio.parse(raw);
+        const { mcpSessionId, unpairedExpiresAt } = await service.initializePluginPairing(context);
+        const connectionRequest = seal(mcpSessionId, key, 'browser-approval-only');
+        const link = new URL('/', pluginOrigin(env));
+        link.searchParams.set('studioRequest', connectionRequest);
+        link.hash = 'studio=code';
+        return { studio: seal(mcpSessionId, key, principal), connectionRequest, studioUrl: link.href, expiresAt: unpairedExpiresAt };
     }
     if (name === 'read_studio') {
         const input = schemas.read_studio.parse(raw);
@@ -105,4 +103,9 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
     }
     const { studio: ref, requestId, baseRevision, operations } = schemas.mix_tracks.parse(raw);
     return service.mcpProposeLaneDraft(open(ref, key, principal), { lane: 'mixer', requestId, plan: { version: 1, baseRevision, operations } }, direct);
+}
+
+/** Only the same-origin studio approval route accepts this non-authorizing reference. */
+export function openConnectionRequest(reference: string, env: NodeJS.ProcessEnv): string {
+    return open(reference, sessionKey(env), 'browser-approval-only');
 }

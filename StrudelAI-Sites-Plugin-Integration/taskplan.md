@@ -6,6 +6,7 @@ The plugin lets a musician pair one Code workspace, compose Strudel patterns and
 
 - [x] Identify the existing hosted pairing service and check the target Site. The legacy MCP endpoint reported that hosted pairing was disabled.
 - [x] Implement the five public tools and authenticated, per-musician pairing references. The transport regression verifies token claims, scope, public tool discovery and isolation between two users.
+- [x] Keep approval in the musician’s browser. A connection request can be opened or entered in the existing studio tab. Until the musician approves it there, it grants no access. The OAuth and browser regressions verify the flow.
 - [x] Grant direct control only to the paired session. The hosted regression exercises file storage and PGlite, including expiration, retry, revocation and comparison with read-only and draft-only sessions.
 - [x] Verify single and multi-track edits in the Code workspace. The browser test covers visible replacements, stopped playback, a change to a playing loop, conflict review and Undo.
 - [x] Verify actual audio during gain, mute and solo changes. The browser test compares drum and bass levels and checks the track source.

@@ -27,6 +27,8 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 
 The musician grants `control`, `read` and `draft` for one studio session. Explicit public edit actions can change track patterns and the shared mixer’s track gain, mute or solo. Ordinary proposal calls still stage edits for review.
 
+The plugin creates a pending connection request. The musician approves it in the studio browser. Approval checks the tab’s owner credentials, origin and active grant, then binds that studio and request in one storage transaction. Retrying the same approval returns the original grant. The public connection flow keeps studio authorization credentials in the browser.
+
 A browser sync includes `direct: true` beside the pending item when the server accepted an explicit control action. The browser returns `applied` after committing the edit, `staged` when it needs review, or `rejected` when it declines the request. A staged direct request can be applied or rejected within its original deadline. If a request was delivered but confirmation was lost, its status can report `applied: null`.
 
 ### Additive v1.1 `perform` Scope & Transport Commands (v1 unchanged)

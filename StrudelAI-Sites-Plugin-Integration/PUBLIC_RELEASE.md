@@ -53,13 +53,17 @@ Verify these exact routes after the owner publishes the deployment.
 
 The separate Site-native `POST /mcp` route uses the Sites dispatch identity. Set `STRUDEL_PLUGIN_SITES_GATEWAY=1` only behind the verified Sites gateway that authenticates the user and strips caller-supplied identity headers. The directory route always uses OAuth.
 
+When integrating into the existing Vinext Site, add `"mcp"` to the capabilities array in `.openai/hosting.json`. Keep the existing project ID and storage declarations. Vinext skips dot-prefixed App Router directories in this version. Merge the route dispatch from `sites-worker-entry.ts.template` into the existing `worker/index.ts` so the worker serves both `.well-known` responses directly and passes the original Site MCP request to its handler. Keep any other Site routes and worker hooks. The Next deployment discovers these handlers through its App Router.
+
+Verify the public browser consent flow on the deployed worker. An authenticated call to `pair_studio` with empty arguments returns a link and a pending studio reference. Open that link in the studio, grant direct control there, and confirm that its same-origin `POST /api/strudel-plugin/approve` succeeds. The plugin can read or change that session only after browser approval.
+
 For a local integration test, run `node test-public-http.mjs` in this folder with repository dependencies installed and OpenSSL on the path. The test starts a temporary Next project, a local HTTPS signing-key endpoint, and a file-backed development pairing store. The official MCP client signs in using a fixture token, pairs the owner tab through HTTP, changes a drum pattern, mutes that stem, and checks the browser acknowledgements. It also checks a second identity and revocation. The test supplies the owner messages that a tab would send. The public reviewer test below uses a real browser and checks the audible result.
 
 ## Reviewer walkthrough
 
 The package defines five positive and three negative cases. Use a dedicated demo account, a disposable project, and an authenticated ChatGPT connection to the exact release. The intended outcome for each case is in `public-plugin/plugin.json`. The following walkthrough is ready to run once the development connection exists. A recording and results from the live host are pending.
 
-1. Open the Code workspace in a visible tab. Authorize direct control and mixer access, then pair the tab. Keep the pairing code, login steps, and tokens outside the recording. Show the host read the project and name the tracks that contain music.
+1. Ask the plugin to connect to your studio. Open the returned link in a visible tab or enter its connection reference in the studio. Approve direct control and mixer access there. Confirm the plugin cannot read tracks before approval and can name the active tracks afterward. Keep login steps and tokens outside the recording.
 2. With the mix stopped, ask for new boom-bap drums and a bass riff. Show the updated patterns in the editor, confirm the other tracks are intact, and start the result with **Run mix**.
 3. Ask for a hi-hat pickup. Let the loop cross the next cycle and show that its bass pattern stays the same. Use the studio’s Undo and confirm the original drums return.
 4. Ask to set the bass fader to half gain and mute the drums. Capture the fader and mute indicator together with actual system audio. Reset the mute, add an audible melody, and ask to solo just that melody. Confirm the other stems fall silent, then undo.

@@ -1993,8 +1993,15 @@ export class HostedPairingService {
         };
     }
 
-    /** Create an unpaired hosted MCP session (`Mcp-Session-Id` stored strictly as SHA-256 hash). */
-    async initializeMcpSession(context?: HostedCallContext): Promise<{ mcpSessionId: string; unpairedExpiresAt: number }> {
+    initializeMcpSession(context?: HostedCallContext) {
+        return this.createMcpSession(false, context);
+    }
+
+    initializePluginPairing(context?: HostedCallContext) {
+        return this.createMcpSession(true, context);
+    }
+
+    private async createMcpSession(browserApproval: boolean, context?: HostedCallContext) {
         const now = this.now();
         await this.enforceRateLimit('mcp_initialize', context, now);
         const mcpStore = this.ensureMcpStore();
@@ -2008,6 +2015,7 @@ export class HostedPairingService {
             mcpSessionHash,
             createdAt: now,
             unpairedExpiresAt,
+            ...(browserApproval ? { browserApproval: true as const } : {}),
             sentDrafts: {},
         };
         await mcpStore.createMcpSession(record, {
@@ -2017,6 +2025,49 @@ export class HostedPairingService {
         });
         this.emit({ event: 'mcp_session_initialized', at: now });
         return { mcpSessionId, unpairedExpiresAt };
+    }
+
+    /** Called by the same-origin approval page after the musician explicitly consents. */
+    async approvePluginPairing(
+        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string },
+        context?: HostedCallContext,
+    ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
+        await this.enforceRateLimit('pair_redeem', context, this.now());
+        if (!hostedBearerSchema.safeParse(rawMcpSessionId).success ||
+            !hostedSessionIdSchema.safeParse(owner.sessionId).success ||
+            !hostedBearerSchema.safeParse(owner.ownerToken).success) throw unauthorizedError();
+        if (!this.store.commitPluginPairing) {
+            throw new HostedPairingError('storage_unavailable', 'Studio connection approval is unavailable.', 503);
+        }
+        const mcpStore = this.ensureMcpStore();
+        const mcpHash = hashSecret(rawMcpSessionId as string);
+        for (let attempt = 0; attempt < 8; attempt++) {
+            const [browser, mcp] = await Promise.all([this.store.getSession(owner.sessionId), mcpStore.getMcpSession(mcpHash)]);
+            const now = this.now();
+            if (!browser || !mcp?.browserApproval || !verifySecretHash(browser.ownerTokenHash, owner.ownerToken) ||
+                isHostedSessionExpired(browser, now, this.browserLeaseMs)) throw unauthorizedError();
+            if (browser.ownerOrigin !== ownerOrigin) throw invalidOriginError();
+            if (!browser.scopes.includes('control')) throw insufficientScopeError('control');
+
+            const grant = { sessionId: browser.sessionId, scopes: [...browser.scopes], expiresAt: browser.expiresAt };
+            if (mcp.pairingSessionId === browser.sessionId && verifyHexDigest(browser.mcpSessionHash, mcpHash)) return grant;
+            if (mcp.unpairedExpiresAt <= now) throw unauthorizedError();
+            if (mcp.pairingSessionId || browser.clientTokenHash || browser.mcpSessionHash) {
+                throw new HostedPairingError('already_paired', 'This request or studio is already connected.', 409);
+            }
+            // The owner browser determines its paired status from this hashed sentinel.
+            // Discard its random preimage so this flow never issues a legacy client token.
+            const nextBrowser = { ...browser, pairCodeHash: undefined, mcpSessionHash: mcpHash,
+                clientTokenHash: hashSecret(randomBytes(32).toString('base64url')) };
+            const nextMcp = { ...mcp, pairingSessionId: browser.sessionId };
+            const deadline = Math.min(mcp.unpairedExpiresAt, browser.expiresAt, browser.pairExpiresAt,
+                browser.lastBrowserSyncAt + this.browserLeaseMs);
+            if (await this.store.commitPluginPairing(nextBrowser, nextMcp, () => deadline - this.now())) {
+                this.emit({ event: 'mcp_session_paired', at: now, sessionId: browser.sessionId, projectId: browser.projectId });
+                return grant;
+            }
+        }
+        throw new HostedPairingError('pairing_busy', 'The studio connection changed. Retry this approval.', 409);
     }
 
     /** Validate a hosted MCP session for protocol requests (`ping`, `tools/list`, notifications) or `tools/call`. */
@@ -2038,7 +2089,7 @@ export class HostedPairingService {
             throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
         }
         const mcpSessionHash = hashSecret(parsedId.data);
-        const mcpSession = await mcpStore.getMcpSession(mcpSessionHash);
+        let mcpSession = await mcpStore.getMcpSession(mcpSessionHash);
         if (!mcpSession) {
             throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
         }
@@ -2046,11 +2097,16 @@ export class HostedPairingService {
         if (!mcpSession.pairingSessionId) {
             const currentNow = this.now();
             if (mcpSession.unpairedExpiresAt <= currentNow) {
-                await mcpStore.deleteMcpSession(mcpSessionHash);
-                this.emit({ event: 'mcp_session_terminated', at: currentNow, errorCode: 'session_expired' });
-                throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
+                // A browser approval can finish after this read but before pruning.
+                // Check the current record under the store's version guard.
+                mcpSession = await mcpStore.updateMcpSession<StoredHostedMcpSession | null>(mcpSessionHash, latest =>
+                    latest?.pairingSessionId ? { kind: 'noop', result: latest } : { kind: 'delete', result: null });
+                if (!mcpSession) {
+                    this.emit({ event: 'mcp_session_terminated', at: currentNow, errorCode: 'session_expired' });
+                    throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
+                }
             }
-            return { mcpSessionHash, mcpSession, pairingSession: null, now: currentNow };
+            if (!mcpSession.pairingSessionId) return { mcpSessionHash, mcpSession, pairingSession: null, now: currentNow };
         }
 
         const pairingSession = await this.store.getSession(mcpSession.pairingSessionId);
@@ -2109,7 +2165,10 @@ export class HostedPairingService {
         rawArgs: unknown,
         context?: HostedCallContext,
     ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
-        const { mcpSessionHash, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { mcpSessionHash, mcpSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (mcpSession.browserApproval || mcpSession.pairingSessionId) {
+            throw new HostedPairingError('invalid_pair_code', 'This session cannot redeem a studio code.', 401);
+        }
         await this.enforceRateLimit('pair_redeem', context, now);
         const mcpStore = this.ensureMcpStore();
 

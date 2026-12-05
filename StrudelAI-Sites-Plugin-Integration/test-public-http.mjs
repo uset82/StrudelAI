@@ -133,11 +133,21 @@ try {
         assert.equal(res.ok, true, 'Owner HTTP status ' + res.status);
         return (await res.json()).result;
     }
-    const grant = await owner('pair/start', { projectId: 'fixture-project', snapshot, scopes: ['read', 'draft', 'control'] });
     const call = (client, name, args) => client.callTool({ name, arguments: args });
-    const pair = await call(alice, 'pair_studio', { code: grant.code });
+    const pair = await call(alice, 'pair_studio', {});
     assert.equal(pair.isError, false);
-    const studio = pair.structuredContent.studio;
+    const { studio, connectionRequest, studioUrl } = pair.structuredContent;
+    assert.equal(new URL(studioUrl).origin, canonicalOrigin);
+    assert.equal(new URL(studioUrl).searchParams.get('studioRequest'), connectionRequest);
+    assert.equal((await call(alice, 'read_studio', { studio })).isError, true);
+    const grant = await owner('pair/start', { projectId: 'fixture-project', snapshot, scopes: ['read', 'draft', 'control'] });
+    const approval = { connectionRequest, sessionId: grant.sessionId, ownerToken: grant.ownerToken };
+    const approve = browserOrigin => fetchApp('/api/strudel-plugin/approve', {
+        method: 'POST', headers: { Origin: browserOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify(approval),
+    });
+    assert.equal((await approve('https://unrelated.example.test')).status, 403);
+    assert.equal((await approve(origin)).status, 200);
     const read = await call(alice, 'read_studio', { studio });
     assert.deepEqual(read.structuredContent.tracks, tracks);
     assert.equal((await call(bob, 'read_studio', { studio })).isError, true);
@@ -152,7 +162,8 @@ try {
     snapshot.revision = 1;
     snapshot.tracks.drums = source;
     await sync({ snapshot, ack: { requestId, status: 'applied' } });
-    assert.equal((await call(alice, 'edit_status', { studio, requestId })).structuredContent.applied, true);
+    const receipt = (await call(alice, 'edit_status', { studio, requestId })).structuredContent;
+    assert.equal(receipt.status, 'applied');
     const mix = { studio, requestId: 'fixture-mute', baseRevision: 0,
         operations: [{ type: 'set_mute', trackId: 'drums', muted: true }] };
     assert.equal((await call(alice, 'mix_tracks', mix)).structuredContent.status, 'pending');
@@ -166,7 +177,7 @@ try {
     assert.deepEqual(final.tracks, tracks);
     await owner('owner/' + grant.sessionId + '/revoke', {}, grant.ownerToken);
     assert.equal((await call(alice, 'read_studio', { studio })).isError, true);
-    console.log('PASS: Next routes, domain challenge, OAuth metadata and token verification, SDK negotiation, five tools, track and mixer acknowledgements, user isolation and revocation.');
+    console.log('PASS: Next routes, domain challenge, OAuth metadata and token verification, SDK negotiation, five tools, browser-only approval, pending access, track and mixer acknowledgements, user isolation and revocation.');
 } finally {
     await Promise.allSettled(clients.map(client => client.close()));
     if (next && next.exitCode === null && next.signalCode === null) {

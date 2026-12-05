@@ -51,6 +51,17 @@ const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejecte
 
 const safeId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
 
+function readConnectionRequest(value: string) {
+    const input = value.trim();
+    if (/^[A-Za-z0-9_-]{40,240}$/.test(input)) return input;
+    try {
+        const url = new URL(input);
+        if (url.origin !== window.location.origin) return null;
+        const marker = url.searchParams.get('studioRequest') ?? '';
+        return /^[A-Za-z0-9_-]{40,240}$/.test(marker) ? marker : null;
+    } catch { return null; }
+}
+
 function isGardenRequest(value: unknown): value is StudioPairedGardenVariation {
     if (!value || typeof value !== 'object' || !('kind' in value) || value.kind !== 'garden') return false;
     const pending = value as StudioPairedGardenVariation;
@@ -138,6 +149,8 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canControl, setCanControl] = useState(false);
+    const [connectionRequest, setConnectionRequest] = useState('');
+    const panelRef = useRef<HTMLDetailsElement>(null);
     const [review, setReview] = useState<(ControlReview & { direct: boolean }) | null>(null);
     const [undoControl, setUndoControl] = useState<(() => boolean) | null>(null);
     const reviewedAcks = useRef(new Map<string, StudioDirectAck>());
@@ -164,6 +177,20 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
     const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
+
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('studioRequest')) return;
+        const marker = readConnectionRequest(url.searchParams.get('studioRequest') ?? '');
+        url.searchParams.delete('studioRequest');
+        window.history.replaceState(window.history.state, '', url);
+        const inner = panelRef.current;
+        const outer = inner?.parentElement?.closest('details');
+        if (inner) inner.open = true;
+        if (outer) outer.open = true;
+        if (marker) setConnectionRequest(marker);
+        else setNotice('This connection request is invalid. Ask StrudelAI in ChatGPT for a new request.');
+    }, []);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -386,8 +413,9 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
         };
     }, [session, djEvents, garden, onGardenExchange]);
 
-    const start = async () => {
+    const start = async (publicRequest?: string) => {
         if (startup.current || currentSession.current || hostedPairing === null) return;
+        if (publicRequest && (!canControl || !sameOriginHosted || !readConnectionRequest(publicRequest))) return;
         if (!canStartBrowserPairing(window.location, relayConfig)) {
             setNotice(sameOriginHosted ? 'Studio pairing requires HTTPS, or HTTP on this device. Use a snapshot instead.' : 'Live pairing works only with a locally running copy of the Studio. Use a snapshot on this site.');
             return;
@@ -399,16 +427,20 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
             const sharingEditor = !relayConfig.prefix && shareEditor;
             const direct = relayConfig.prefix && canControl ? createBrowserStudioControl(() => currentProps.current.directPort) : undefined;
             const directSnapshot = direct?.snapshot();
-            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform && (Boolean(relayConfig.prefix) || sharingEditor), sharingEditor && canEditEditor, Boolean(direct));
-            const sharingDj = Boolean(relayConfig.prefix) && shareDj;
+            const scopes = browserPairingScopes(relayConfig, canDraft, !publicRequest && canPerform && (Boolean(relayConfig.prefix) || sharingEditor), sharingEditor && canEditEditor, Boolean(direct));
+            const sharingDj = !publicRequest && Boolean(relayConfig.prefix) && shareDj;
             const sharingGarden = !relayConfig.prefix && shareGarden;
             const plant = sharingGarden ? garden?.inspect() : null;
             const dj = createDjBrowserSession(sharingDj, () => djPort.current, reviewDj);
             const djSnapshot = dj.snapshot();
             const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
+            const shared = {
+                shareArrangement: !publicRequest && shareArrangement, shareSsnn: !publicRequest && shareSsnn,
+                shareVoice: !publicRequest && shareVoice, shareMixer: shareMixer || Boolean(direct), shareEditor: sharingEditor,
+            };
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes,
-                snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer: shareMixer || Boolean(direct), shareEditor: sharingEditor }, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, direct ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, shared, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, direct ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
@@ -416,10 +448,25 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
                 throw new Error('Invalid Studio pairing response.');
             }
             const active: OwnerSession = {
-                ...result, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'), shareEditor: sharingEditor,
-                directResults: new Map(),
-                shareArrangement, shareSsnn, shareVoice, shareMixer: shareMixer || Boolean(direct), shareDj: sharingDj, shareGarden:sharingGarden, dj,
+                ...result, ...shared, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'),
+                directResults: new Map(), shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
+            if (publicRequest) {
+                try {
+                    const res = await fetch('/api/strudel-plugin/approve', {
+                        method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ connectionRequest: publicRequest, sessionId: active.sessionId, ownerToken: active.ownerToken }),
+                        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+                    });
+                    if (res.status !== 200 || (await res.json()).approved !== true || controller.signal.aborted) throw new Error('Connection approval failed.');
+                    active.code = '';
+                    setConnectionRequest('');
+                } catch (error) {
+                    await relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, signal: AbortSignal.timeout(2000) }).catch(() => {});
+                    throw error;
+                }
+            }
             currentSession.current = active;
             djEvents.current = dj;
             reviewedAcks.current.clear();
@@ -431,10 +478,10 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
             setCanEditEditor(false);
             setRemoteActivity([]);
             setSession(active);
-            setPaired(false);
-            setNotice(direct ? 'Use this one-time code to pair StrudelAI in ChatGPT.' : 'Enter the one-time code in your IDE client.');
+            setPaired(Boolean(publicRequest));
+            setNotice(publicRequest ? 'ChatGPT is connected to this Code workspace for this session.' : 'Enter the one-time code in your IDE client.');
         } catch (error) {
-            if (!controller.signal.aborted) setNotice(sameOriginHosted
+            if (!controller.signal.aborted) setNotice(publicRequest ? 'Could not authorize this request. Check the request in your own ChatGPT conversation and try again.' : sameOriginHosted
                 ? 'Could not start Studio pairing. Check that the server is available, or use a snapshot.'
                 : error instanceof TypeError ? 'Start the local Studio bridge and check its configured origin.' : 'Could not start a local pairing.');
         } finally {
@@ -483,7 +530,7 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
     };
 
     return (
-        <details data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
+        <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
             <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {(session?.direct || canControl) ? 'ChatGPT can directly change labelled Code patterns and mixer gain, mute and solo for this session.' : allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>
             {!session ? (
@@ -506,7 +553,16 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
                         <label className={editorPermission}><input className={editorCheckbox} type="checkbox" checked={canEditEditor} disabled={busy || !shareEditor} onChange={event => setCanEditEditor(event.currentTarget.checked)} /> Allow edits I approve in chat (Undo available)</label>
                         <label className={editorPermission}><input className={editorCheckbox} type="checkbox" checked={canPerform} disabled={busy || !shareEditor} onChange={event => setCanPerform(event.currentTarget.checked)} /> Allow Run/Stop in this tab</label>
                     </fieldset>}
-                    <button type="button" className={button} disabled={busy || hostedPairing === null} onClick={() => void start()}>Create pairing code</button>
+                    {(sameOriginHosted || connectionRequest) && <div className="my-2">
+                        <label className="grid gap-1">Connection request from your own StrudelAI chat
+                            <input aria-label="ChatGPT connection request" value={connectionRequest} maxLength={1024} autoComplete="off" spellCheck={false}
+                                onChange={event => setConnectionRequest(event.currentTarget.value)} placeholder="Paste request or studio link" disabled={busy}/>
+                        </label>
+                        <button type="button" className="optical-key optical-key--commit" disabled={busy || !canControl || !sameOriginHosted || !readConnectionRequest(connectionRequest)}
+                            onClick={() => void start(readConnectionRequest(connectionRequest) ?? undefined)}>Authorize this studio session</button>
+                        {connectionRequest && hostedPairing === 'disabled' && <p>Hosted pairing is disabled on this Site.</p>}
+                    </div>}
+                    {!connectionRequest && <button type="button" className={button} disabled={busy || hostedPairing === null} onClick={() => void start()}>Create pairing code</button>}
                 </>
             ) : (
                 <div className="flex flex-wrap items-center gap-2">
@@ -521,7 +577,7 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
                     {session.allowEdit && <span className="text-[var(--g3d-sage)]">Approved edits allowed</span>}
                     {session.shareDj && <span className="text-slate-400">DJ shared</span>}
                     {session.shareGarden && <span className="text-slate-400">Grow shared</span>}
-                    {!paired && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
+                    {!paired && session.code && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
                 </div>
             )}

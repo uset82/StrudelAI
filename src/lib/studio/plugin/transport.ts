@@ -13,7 +13,7 @@ const rpc = z.object({
 const versions = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'];
 const about = {
     serverInfo: { name: 'strudelai', version: '1.0.0' }, capabilities: { tools: {} },
-    instructions: 'Open the Code workspace, pair this session, and read its current revision before an edit. Check edit_status for the browser acknowledgement. Audio is played by the studio. Ask the musician to use Run mix when stopped.',
+    instructions: 'Start with pair_studio. Ask the musician to approve the connection in their own Code workspace, then read its current revision before editing. Check edit_status for the browser acknowledgement. Audio plays in the studio. Use Run mix when stopped.',
 };
 const cache = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Authorization, Origin' };
 function json(body: unknown, status = 200, extra?: Record<string, string>) {
@@ -32,11 +32,11 @@ interface Options {
 export async function handlePluginRequest(request: Request, surface: 'directory' | 'sites', options: Options = {}): Promise<Response> {
     const env = options.env ?? process.env;
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...cache, Allow: 'POST' } });
-    if (request.headers.has('Origin') && request.headers.get('Origin') !== pluginOrigin(env)) {
-        return failure(null, -32000, 'Origin is not allowed.', 403);
-    }
     let id: string | number | null = null;
     try {
+        if (request.headers.has('Origin') && request.headers.get('Origin') !== pluginOrigin(env)) {
+            return failure(null, -32000, 'Origin is not allowed.', 403);
+        }
         // The directory transport uses OAuth. The Site route relies on its authenticated dispatch.
         const principal = surface === 'directory'
             ? await authenticatePlugin(request, env, options.verifyKey)
@@ -71,7 +71,9 @@ export async function handlePluginRequest(request: Request, surface: 'directory'
                         if (!(error instanceof z.ZodError) && !(error instanceof HostedPairingError)) throw error;
                         const detail = error instanceof z.ZodError
                             ? { code: 'invalid_input', message: 'Check the tool arguments against its schema.' }
-                            : { code: error.code, message: error.message, ...(error.diagnostics ? { diagnostics: error.diagnostics } : {}) };
+                            : { code: error.code, message: error.code === 'not_paired'
+                                ? 'Approve a connection in your own Code workspace before using this studio.' : error.message,
+                                ...(error.diagnostics ? { diagnostics: error.diagnostics } : {}) };
                         return result({ content: [{ type: 'text', text: JSON.stringify(detail) }], structuredContent: detail, isError: true });
                     }
                 });

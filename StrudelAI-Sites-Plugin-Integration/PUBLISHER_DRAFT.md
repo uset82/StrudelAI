@@ -1,0 +1,35 @@
+# StrudelAI privacy policy and service terms
+
+**Owner review draft.** Bracketed items need verified information. Before publication, confirm that the descriptions match the production release and publish the two documents at separate, stable URLs.
+
+## Draft privacy policy
+
+Effective [date]. [Publisher’s legal name and address] provides the StrudelAI plugin. Contact [privacy contact] about how we handle your information.
+
+**What the plugin uses.** When you connect a studio, we process an identifier from your sign-in provider, a temporary studio reference and the permissions you grant. These let us associate requests with your session and limit which studio they can affect.
+
+The paired browser shares the pattern text for up to five instrument parts: drums, bass, melody, voice and effects. A request to read your studio can return all five parts to ChatGPT or Codex, even when your next edit is to one part. When the mixer is shared, the plugin can return tempo, each track’s gain, mute and solo settings, and the revision numbers that identify the state you are editing. A voice pattern is text; playback takes place in your studio.
+
+**How the information moves.** The studio sends its shared state to our hosted pairing service. ChatGPT or Codex sends tool requests to that service and receives the requested patterns, settings or edit results. The service stores session state, proposed changes, request identifiers, timestamps and outcomes so it can deliver edits, avoid repeating them on retries, and report whether your browser applied them. We also process information needed to authenticate and rate-limit requests.
+
+**Who receives it.** OpenAI receives the tool inputs and results in the product you use. [Name the production identity, hosting, database and operational service providers, the data each receives, processing locations and any other recipients. Explain any additional uses, including analytics or model improvement, based on actual practices.]
+
+**Your controls and retention.** You can disconnect the studio to revoke access for that session. Access also expires when the pairing session or its browser connection times out. A change you already applied can remain in the studio. Messages and tool results already in ChatGPT or Codex are subject to the controls of that product.
+
+[State actual retention periods for pairing records, edits, identifiers, operational logs, rate-limit records and backups. Identify who deletes each category, when, and how to request access, correction or deletion through the privacy contact. Verify deadlines, exceptions, and any notices required where the service is offered.]
+
+## Draft service terms
+
+Effective [date]. These terms govern use of the StrudelAI plugin provided by [publisher’s legal name]. For help, contact [support contact].
+
+**Using the studio.** Connect a studio you are authorized to control. Once you grant permission, requested pattern and mixer changes can affect that studio during the session. A change to a playing loop can be heard on the next cycle. When the studio is stopped, use **Run mix** to hear it. If your work has changed since a request was made, review the proposed change in the editor.
+
+**Your material.** Use material you have permission to share and edit. Review the rights that apply to any samples or third-party material you use before publishing a track. [Specify the publisher’s verified terms for user contributions, generated output and any permission needed to operate the service. Add applicable software, sample or bank notices after license review.]
+
+**Service and disputes.** [Specify the applicable eligibility and use conditions, support process, changes or termination, and any warranty, liability, dispute and governing-law terms the publisher has adopted. Confirm applicable consumer protections and notices for the release territories.]
+
+## Release checks for the owner
+
+- [ ] Verify the released public pairing flow in ChatGPT and Codex. The musician should approve a specific studio in the browser, and chat should receive a reference bound to the signed-in user. Confirm that authorization secrets stay out of chat and tool arguments. [Plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines/#42-data-collection)
+- [ ] Verify the production data flow, recipients, retention periods, deletion procedure and contacts. Session expiry limits access. A deletion schedule for database records, logs and backups needs its own verification. [Privacy policy requirements](https://developers.openai.com/plugins/plugin-guidelines/#41-privacy-policy)
+- [ ] Approve the two documents, replace every placeholder, and check the published URLs as a signed-out visitor. Use the verified publisher name and URLs in the submission. [Submission guide](https://developers.openai.com/plugins/deploy/submission/)

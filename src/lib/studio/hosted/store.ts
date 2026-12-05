@@ -81,6 +81,7 @@ export const storedHostedMcpSessionSchema = z.strictObject({
     mcpSessionHash: sha256HexSchema,
     createdAt: timestampSchema,
     unpairedExpiresAt: timestampSchema,
+    browserApproval: z.literal(true).optional(),
     pairingSessionId: hostedSessionIdSchema.optional(),
     sentDrafts: z.record(z.string(), storedHostedMcpSentDraftSchema),
 });
@@ -154,6 +155,8 @@ export interface StoredHostedMcpSession {
     mcpSessionHash: string;
     createdAt: number;
     unpairedExpiresAt: number;
+    /** This plugin request can be linked only by the owner browser. */
+    browserApproval?: true;
     /** Linked pairing session ID once `hosted_pair_redeem` succeeds. */
     pairingSessionId?: string;
     /** Proposals submitted by THIS MCP session for stateless `applied` derivation. */
@@ -281,4 +284,7 @@ export interface HostedPairingStore {
         mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,
     ): Promise<T>;
     deleteMcpSession?(mcpSessionHash: string): Promise<boolean>;
+    /** Atomically link both rows only if their current versions still match. */
+    commitPluginPairing?(browser: StoredHostedSession, mcp: StoredHostedMcpSession,
+        remainingMs: () => number): Promise<boolean>;
 }

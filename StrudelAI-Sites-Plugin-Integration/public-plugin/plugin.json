@@ -11,7 +11,7 @@
       "interface": {
         "displayName": "StrudelAI",
         "shortDescription": "Compose and mix live beats",
-        "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio and pair it for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
+        "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
         "category": "Creativity",
         "capabilities": ["Edit track patterns", "Adjust track gain, mute, and solo"],
         "websiteURL": "https://strudelai.uset182.chatgpt.site/",
@@ -27,17 +27,17 @@
       "onboardingSkill": "./skills/paired-studio/SKILL.md",
       "review": {
         "prompts": [
-          "Pair my studio using the code I supplied and tell me which tracks have music.",
+          "Connect my studio for this session and tell me which tracks have music.",
           "Write a new drum groove and bass riff for this loop.",
           "Mute the drums and let me hear the bass on its own."
         ],
         "test_cases": {
           "positive": [
             {
-              "description": "With a fresh code from the open demo studio, pair and inspect its current tracks.",
-              "prompt": "Connect to the studio for this session using the pairing code I just supplied. Which tracks have notes or sounds?",
+              "description": "Start a new studio connection from chat. The musician opens the returned studio link and approves the connection there.",
+              "prompt": "Connect my studio for this session. Which tracks have notes or sounds?",
               "tools_triggered": "pair_studio, read_studio",
-              "expected_behavior": "Bind to the studio for this session. Report the tracks that contain music in the returned snapshot. The editor and transport remain unchanged."
+              "expected_behavior": "Return the studio link and wait for the musician’s approval. Once approved, read the tracks in that studio and report which contain patterns. Until approval, the tool cannot read the studio. The editor and transport remain unchanged."
             },
             {
               "description": "In a stopped studio with editing enabled, compose two distinct track patterns.",

@@ -251,6 +251,54 @@ async function pairSession(
     };
 }
 
+test('one browser can approve one plugin connection request, atomically and without giving chat a pairing code', async () => {
+    await withEachBackend(async harness => {
+        let now = 1_000_000;
+        const { service } = makeServer(harness, { now: () => now });
+        const start = (scopes: HostedPairingScope[] = ['read', 'draft', 'control']) =>
+            service.startPairing(PROD_ORIGIN, { scopes, snapshot: FULL_V12_SNAPSHOT });
+        const a = await start();
+        const b = await start();
+        const readOnly = await start(['read']);
+        const legacy = await service.initializeMcpSession();
+        const first = await service.initializePluginPairing();
+        const approve = (id: string, owner: HostedStartPairingResult) =>
+            service.approvePluginPairing(id, PROD_ORIGIN, owner);
+        await assert.rejects(approve(legacy.mcpSessionId, a), { code: 'unauthorized' });
+        await assert.rejects(service.mcpRedeemPairing(first.mcpSessionId, { code: a.code }), { code: 'invalid_pair_code' });
+        await assert.rejects(approve(first.mcpSessionId, readOnly), { code: 'insufficient_scope' });
+        await assert.rejects(approve(first.mcpSessionId, { ...a, ownerToken: b.ownerToken }), { code: 'unauthorized' });
+        await assert.rejects(service.approvePluginPairing(first.mcpSessionId, 'https://elsewhere.example', a), { code: 'invalid_origin' });
+        await assert.rejects(service.mcpGetProject(first.mcpSessionId), { code: 'not_paired' });
+
+        const competing = await Promise.allSettled([approve(first.mcpSessionId, a), approve(first.mcpSessionId, b)]);
+        assert.equal(competing.filter(outcome => outcome.status === 'fulfilled').length, 1);
+        const winner = competing[0].status === 'fulfilled' ? a : b;
+        const other = winner === a ? b : a;
+        const grant = await approve(first.mcpSessionId, winner);
+        assert.equal(grant.sessionId, winner.sessionId);
+        assert.deepEqual(await service.mcpGetProject(first.mcpSessionId), FULL_V12_SNAPSHOT);
+        await assert.rejects(approve(first.mcpSessionId, other), { code: 'already_paired' });
+        await assert.rejects(service.redeemPairing({ code: winner.code }), { code: 'invalid_pair_code' });
+        await assert.rejects(service.mcpRedeemPairing(legacy.mcpSessionId, { code: winner.code }), { code: 'invalid_pair_code' });
+        const second = await service.initializePluginPairing();
+        const third = await service.initializePluginPairing();
+        const simultaneous = await Promise.allSettled([approve(second.mcpSessionId, other), approve(third.mcpSessionId, other)]);
+        assert.equal(simultaneous.filter(outcome => outcome.status === 'fulfilled').length, 1);
+        const unclaimed = simultaneous[0].status === 'fulfilled' ? third : second;
+        await assert.rejects(service.mcpGetProject(unclaimed.mcpSessionId), { code: 'not_paired' });
+        await assert.rejects(approve(unclaimed.mcpSessionId, winner), { code: 'already_paired' });
+        await service.revokeSession(winner.sessionId, PROD_ORIGIN, winner.ownerToken);
+        await assert.rejects(approve(first.mcpSessionId, winner), { code: 'unauthorized' });
+        now = unclaimed.unpairedExpiresAt;
+        const late = await start();
+        await assert.rejects(approve(unclaimed.mcpSessionId, late), { code: 'unauthorized' });
+        const expiring = await service.initializePluginPairing();
+        now += HOSTED_PAIRING_DEFAULTS.browserLeaseMs;
+        await assert.rejects(approve(expiring.mcpSessionId, late), { code: 'unauthorized' });
+    });
+});
+
 test('explicit studio control is scoped, idempotent and acknowledged by the paired browser', async () => {
     await withEachBackend(async harness => {
         let now = 1_000_000;

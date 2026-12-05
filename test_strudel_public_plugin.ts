@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { generateKeyPair, SignJWT } from 'jose';
 import { handlePluginRequest } from './src/lib/studio/plugin/transport';
+import { approveStudioRequest } from './src/lib/studio/plugin/approve';
 import { CONTROL_SCOPE, MCP_PATH, METADATA_PATH, resourceMetadata } from './src/lib/studio/plugin/auth';
 import { FileHostedPairingStore } from './src/lib/studio/hosted/fileStore';
 import { HostedPairingService } from './src/lib/studio/hosted/service';
@@ -15,7 +16,7 @@ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user
     const dir = await mkdtemp(join(tmpdir(), 'strudel-plugin-'));
     const service = new HostedPairingService({ store: new FileHostedPairingStore({ filePath: join(dir, 'store.json') }) });
     const issuer = 'https://id.example.test', origin = 'https://studio.example.test', audience = origin + MCP_PATH;
-    const env = { ...process.env, STRUDEL_PLUGIN_ORIGIN: origin, STRUDEL_PLUGIN_OAUTH_ISSUER: issuer,
+    const env = { ...process.env, STRUDEL_PLUGIN_ORIGIN: origin, STRUDEL_PLUGIN_OAUTH_ISSUER: issuer, AETHER_HOSTED_PAIRING_ORIGINS: origin,
         STRUDEL_PLUGIN_SESSION_KEY: randomBytes(32).toString('hex'), STRUDEL_PLUGIN_SITES_GATEWAY: '1' };
     const keys = await generateKeyPair('ES256');
     async function token(sub: string, scope: string = CONTROL_SCOPE, aud: string = audience, exp = '5m') {
@@ -54,10 +55,22 @@ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user
         assert.ok((await (await handle(siteReq, 'sites')).json()).result.supportedVersions.includes('2026-07-28'));
         let snapshot = { revision: 0, tracks: { drums: 's("bd")', bass: '', melody: '', voice: '', fx: '' } };
         const grant = await service.startPairing(origin, { scopes: ['read', 'draft', 'control'], snapshot });
-        const paired = await call('pair_studio', { code: grant.code });
+        assert.equal((await call('pair_studio', { code: grant.code })).isError, true);
+        const paired = await call('pair_studio', {});
         assert.equal(paired.isError, false);
-        const { studio } = paired.structuredContent;
-        assert.equal(paired.structuredContent.directControl, true);
+        const { studio, connectionRequest, studioUrl } = paired.structuredContent;
+        assert.equal(new URL(studioUrl).searchParams.get('studioRequest'), connectionRequest);
+        assert.equal((await call('read_studio', { studio })).isError, true);
+        const approve = (marker: string, from: string, token: string) => approveStudioRequest(
+            new Request(origin + '/api/strudel-plugin/approve', { method: 'POST',
+                headers: { Origin: from, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ connectionRequest: marker, sessionId: grant.sessionId, ownerToken: token }) }),
+            env, (_, callback) => callback(service));
+        assert.equal((await approve(connectionRequest, 'https://wrong.example', grant.ownerToken)).status, 403);
+        assert.notEqual((await approve(connectionRequest, origin, 'x'.repeat(43))).status, 200);
+        assert.notEqual((await approve(studio, origin, grant.ownerToken)).status, 200);
+        assert.equal((await approve(connectionRequest, origin, grant.ownerToken)).status, 200);
+        assert.equal((await call('read_studio', { studio: connectionRequest })).isError, true);
         assert.equal((await call('read_studio', { studio })).structuredContent.tracks.drums, 's("bd")');
         assert.equal((await call('read_studio', { studio }, bob)).structuredContent.code, 'not_paired');
         assert.equal((await call('mix_tracks', { studio, requestId: 'fx', baseRevision: 0, operations: [{ type: 'set_tempo', bpm: 140 }] })).isError, true);

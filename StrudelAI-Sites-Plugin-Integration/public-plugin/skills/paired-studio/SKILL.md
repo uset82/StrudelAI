@@ -5,7 +5,9 @@ description: Connect a StrudelAI Code session, compose or revise its live track 
 
 # Pair a studio
 
-For a new session, have the musician complete the plugin connection and open the [StrudelAI Code workspace](https://strudelai.uset182.chatgpt.site/#studio=code). Direct them to the hosted pairing controls in Code to enable direct edits, share mixer controls if needed, and generate a one-time pairing code. Redeem the supplied code with `pair_studio`. Use the returned `studio` reference for subsequent calls in this session. Keep the code out of replies. A disconnect or an expired grant requires fresh pairing.
+For a new session, have the musician complete the plugin’s OAuth connection and call `pair_studio` with empty arguments. Give the musician the returned `studioUrl` to open the Code workspace. They can also enter the returned `connectionRequest` in the studio’s pairing panel. The musician grants direct control there and shares mixer settings for mixer edits. Approval and credentials stay inside the studio. Never ask them to paste a pairing code, owner token, password, or access token into chat.
+
+Use the returned `studio` reference for subsequent calls in this session. If the connection is pending, wait for the musician to approve it before reading or changing the project. A disconnect or an expired grant requires fresh pairing.
 
 # Compose and mix
 
