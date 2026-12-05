@@ -41,6 +41,10 @@ Use Neon Postgres for session storage and an OAuth provider that can issue the c
 3. In the publisher’s Auth0 tenant, enable signup for external musicians. Register `https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp` as the API identifier, choose RS256 signing, and add the `studio:control` API permission. Enable the Resource Parameter Compatibility Profile so the token audience matches the resource requested by ChatGPT. Use the tenant’s discovery document for the issuer and public signing key URL. Match the client registration method to the directory package before the live test. [Auth0 API permissions](https://auth0.com/docs/get-started/apis/add-api-permissions) · [Auth0 MCP resource configuration](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0)
 4. Complete the remaining server settings below. Run the migration, deploy from the owner workspace and test a fresh musician’s login, browser approval, and disconnect before directory submission. The musician only needs their own sign-in and studio.
 
+The registered Auth0 issuer is `https://dev-s34i4iwzpzy3oauh.us.auth0.com/`. Its discovery document advertises `https://dev-s34i4iwzpzy3oauh.us.auth0.com/.well-known/jwks.json` and PKCE S256. The public client ID in `public-plugin/mcp.json` belongs to **StrudelAI for ChatGPT**. The API uses RS256 and 20-minute access tokens. Its client grant authorizes signed-in musicians for `studio:control`. Auth0's resource parameter profile is set to `compatibility`.
+
+In the OpenAI connection setup, copy the exact redirect URI shown for this StrudelAI connection. Register it under **Allowed Callback URLs** on that Auth0 client. Use authorization code with S256 and token endpoint authentication method `none`. Verify public sign-up, consent and a complete redirect back to OpenAI with a dedicated musician account.
+
 Use the Site's server-side environment settings for the following values.
 
 | Setting | Value or purpose |

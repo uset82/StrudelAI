@@ -8,6 +8,11 @@
         "com.openai": {
           "auth": {
             "type": "oauth",
+            "client": {
+              "mode": "provided",
+              "clientId": "e2nIx1dJ9YaaoG10rPBqjyunSeAfOq1w",
+              "tokenEndpointAuthMethod": "none"
+            },
             "baseScopes": ["studio:control"]
           }
         }
