@@ -1234,7 +1234,39 @@ assert.match(buildStrudelCode(clearSolo), /\/\/\s+\d+\.\s+Melody/i, 'clearing so
 const soloMuted = applyStudioMixerOperations(mutedMixer, [{ type: 'set_solo', trackId: 'drums', solo: true }]);
 assert.equal(buildStrudelCode(soloMuted), 'silence', 'an explicit mute remains effective even when that channel is soloed');
 
-void verifyStudioPlaybackPatterns().then(() => {
+async function verifyCloudflareMusicGenFallback() {
+    const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const originalFetch = globalThis.fetch;
+    const { POST } = await import('./src/app/api/agent/route');
+    let outboundRequests = 0;
+
+    try {
+        Object.defineProperty(globalThis, 'navigator', {
+            configurable: true,
+            value: { userAgent: 'Cloudflare-Workers' },
+        });
+        globalThis.fetch = async () => {
+            outboundRequests++;
+            throw new Error('Unexpected outbound request from the local music fallback');
+        };
+
+        const response = await POST(new Request('http://localhost/api/agent', {
+            method: 'POST',
+            body: JSON.stringify({ prompt: 'generate AI drums' }),
+        }));
+        const result = await response.json();
+        assert.equal(response.status, 200);
+        assert.equal(result.type, 'update_tracks');
+        assert.ok(hasTrack(result.tracks.drums) && result.tracks.drums !== 'silence');
+        assert.equal(outboundRequests, 0);
+    } finally {
+        globalThis.fetch = originalFetch;
+        if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
+        else Reflect.deleteProperty(globalThis, 'navigator');
+    }
+}
+
+void verifyStudioPlaybackPatterns().then(verifyCloudflareMusicGenFallback).then(() => {
     console.log('Music quality regression tests passed.');
 }).catch((error: unknown) => {
     console.error(error);

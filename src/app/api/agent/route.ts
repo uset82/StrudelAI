@@ -10,6 +10,7 @@ import {
     OPENROUTER_TIMEOUT_MS,
     getOpenRouterModelCandidates,
     getServerEnv,
+    isCloudflareWorker,
 } from '@/lib/ai/openrouter-config';
 import {
     TrackMap,
@@ -940,7 +941,7 @@ export async function POST(req: Request) {
 
         if (request === 'direct_code') return jsonWithCors({ type: 'code', code: prompt.trim() });
 
-        if (request === 'musicgen') {
+        if (request === 'musicgen' && !isCloudflareWorker()) {
             const stemType = getMusicGenStem(prompt);
             const result = await generateMusicGenSample(stemType, prompt);
 
