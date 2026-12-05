@@ -2,6 +2,17 @@
 
 The upload source lives in `public-plugin/`. The build produces `StrudelAI-plugin.zip` with the manifest, a single remote MCP connection, the paired studio skill, and the studio spiral icon. The other skills in the integration folder belong to the broader Site handoff and stay outside this release.
 
+## Install from the public Git marketplace
+
+In the desktop Plugins directory, choose **Add plugin marketplace**. Set **Source** to `uset82/StrudelAI` and **Git ref** to `codex/strudelai-public-plugin`. Enter these two directories in **Sparse paths**, one per line, to download the catalog and plugin without fetching the studio assets.
+
+```text
+.agents/plugins
+StrudelAI-Sites-Plugin-Integration/public-plugin
+```
+
+Select **Add marketplace**, open **StrudelAI Plugins**, and install **StrudelAI**. The catalog points directly to the same source used to build the upload ZIP. Each musician needs working production sign-in and must approve their own studio session to use the music controls. The OpenAI public directory has a separate submission and review process.
+
 ## Build the ZIP
 
 Run the following commands from this directory with Python 3.9 or later.
