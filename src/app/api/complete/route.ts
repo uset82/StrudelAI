@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import {
     OPENROUTER_API_KEY,
+    OPENROUTER_FREE_MODEL,
     OPENROUTER_HEADERS,
     OPENROUTER_TIMEOUT_MS,
     OPENROUTER_MODEL,
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
 
         const before = code.slice(Math.max(0, cursorPosition - 2000), cursorPosition);
         const after = code.slice(cursorPosition, cursorPosition + 500);
-        const model = OPENROUTER_MODEL.endsWith(':free') ? OPENROUTER_MODEL : 'openrouter/free';
+        const model = OPENROUTER_MODEL.endsWith(':free') ? OPENROUTER_MODEL : OPENROUTER_FREE_MODEL;
         const response = await openai.chat.completions.create({
             model, max_tokens: 64, temperature: 0.1,
             messages: [
