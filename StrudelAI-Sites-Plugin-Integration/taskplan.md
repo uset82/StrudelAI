@@ -12,6 +12,7 @@ The plugin lets a musician pair one Code workspace, compose Strudel patterns and
 - [x] Verify actual audio during gain, mute and solo changes. The browser test compares drum and bass levels and checks the track source.
 - [x] Build and inspect the reproducible directory ZIP. It includes the remote MCP connection, five first-release tools described in the skill and eight reviewer scenarios. See [public release instructions](PUBLIC_RELEASE.md).
 - [x] Run the production build on the GitHub main-based release branch. The focused tests and MCP SDK HTTP test passed. The production browser test verified direct editing, Undo, manual conflict handling, drum mute, half gain, solo, and revocation.
+- [x] Build the existing Site’s Vinext Worker with the plugin and test the compiled Worker locally at the canonical HTTPS origin. It served the domain challenge and OAuth metadata, listed five tools for a fixture gateway identity, and rejected unauthenticated MCP requests and cross-origin approval. The Worker used local test settings.
 
 ## Publish and test with independent users
 

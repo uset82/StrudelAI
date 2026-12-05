@@ -55,6 +55,14 @@ The separate Site-native `POST /mcp` route uses the Sites dispatch identity. Set
 
 When integrating into the existing Vinext Site, add `"mcp"` to the capabilities array in `.openai/hosting.json`. Keep the existing project ID and storage declarations. Vinext skips dot-prefixed App Router directories in this version. Merge the route dispatch from `sites-worker-entry.ts.template` into the existing `worker/index.ts` so the worker serves both `.well-known` responses directly and passes the original Site MCP request to its handler. Keep any other Site routes and worker hooks. The Next deployment discovers these handlers through its App Router.
 
+The worker rehearsal used Vinext 1.0.0-beta.5 and Wrangler 4.92.0. The five-stage build passed. To repeat its checks, build the Site with `npm run build` from its project directory. Then run the following command from this integration folder, passing the Site project that contains `dist/server/wrangler.json` and its installed dependencies.
+
+```sh
+node test-sites-worker.mjs "/path/to/built-sites-project"
+```
+
+The test loads the actual built worker with the project's Miniflare dependency. It checks the exact domain proof, public OAuth resource and scope, the five Site tools for a fixture gateway identity, and rejection of unsigned access and invalid browser approvals. All requests stay local. Direct dispatch preserves the HTTPS request origin that the Site gateway checks.
+
 Verify the public browser consent flow on the deployed worker. An authenticated call to `pair_studio` with empty arguments returns a link and a pending studio reference. Open that link in the studio, grant direct control there, and confirm that its same-origin `POST /api/strudel-plugin/approve` succeeds. The plugin can read or change that session only after browser approval.
 
 For a local integration test, run `node test-public-http.mjs` in this folder with repository dependencies installed and OpenSSL on the path. The test starts a temporary Next project, a local HTTPS signing-key endpoint, and a file-backed development pairing store. The official MCP client signs in using a fixture token, pairs the owner tab through HTTP, changes a drum pattern, mutes that stem, and checks the browser acknowledgements. It also checks a second identity and revocation. The test supplies the owner messages that a tab would send. The public reviewer test below uses a real browser and checks the audible result.
