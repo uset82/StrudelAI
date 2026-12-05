@@ -10,6 +10,7 @@
     "com.openai": {
       "interface": {
         "displayName": "StrudelAI",
+        "developerName": "Carlos Carpio",
         "shortDescription": "Compose and mix live beats",
         "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
         "category": "Creativity",
