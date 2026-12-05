@@ -60,7 +60,9 @@ test('plain beat requests produce playable tracks without waiting for a provider
     }
     assert.equal(calls, 0);
     const occupied = await answerCodingRequest({
-        ...input('Make a 90 BPM boom-bap beat.', { document, history: [], selectedStem: 'bass' }),
+        ...input('Make a 90 BPM boom-bap beat.', {
+            document: { ...document, selection: { start: 18, end: 24 } }, history: [], selectedStem: 'bass',
+        }),
         music: buildMusicContext({ currentCode: document.source, currentState: { bpm: 120 } }),
     }, async () => { calls++; throw Error('offline'); });
     assert.equal(calls, 0);

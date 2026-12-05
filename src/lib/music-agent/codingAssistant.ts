@@ -285,7 +285,9 @@ function builtInGenre(prompt: string) {
 function builtInTake(input: Input): Extract<CodingResponse, { type: 'update_tracks' }> | null {
     const genre = builtInGenre(input.prompt);
     const selection = input.coding.document?.selection;
-    if (!genre || input.coding.pendingDraft || (selection && selection.start !== selection.end) || wantsEdit(input.prompt)) return null;
+    const composing = englishComposition.test(input.prompt) || wantsPlay(input.prompt) || Boolean(spanishMusicCommand(input.prompt));
+    if (!genre || input.coding.pendingDraft || wantsEdit(input.prompt)) return null;
+    if (selection && selection.start !== selection.end && !composing) return null;
     const drumsOnly = isDrumOnlyPrompt(input.prompt);
     // These exact genre/beat requests compose a new piece even if a previous take is open.
     const candidate = buildLocalMusicAgentPipeline({ prompt: input.prompt, currentState: { bpm: input.music.currentBpm },
