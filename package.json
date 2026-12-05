@@ -1,5 +1,5 @@
 {
-  "name": "music-app",
+  "name": "strudelai",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -21,7 +21,8 @@
     "test:studio-hosted": "node --test \"tools/studio-hosted/tests/*.test.mjs\"",
     "test:studio-hosted-pairing": "tsx --test test_studio_hosted_pairing.ts test_studio_hosted_route.ts test_studio_hosted_store_conformance.ts test_studio_hosted_t05.ts test_studio_hosted_postgres.ts test_studio_hosted_ratelimit.ts test_studio_hosted_perform.ts test_studio_hosted_mcp.ts test_studio_hosted_preflight.ts test_studio_hosted_lanes_contract.ts test_studio_hosted_v12.ts",
     "test:studio-hosted-production": "node --test tools/test-studio-hosted-production.mjs",
-    "test:studio": "tsx --test test_studio_commands.ts test_studio_strudel.ts test_studio_mixer.ts test_studio_arrangement.ts test_studio_garden.ts test_studio_ssnn.ts test_studio_voice.ts test_studio_dj.ts test_studio_dj_phase.ts test_studio_dj_transition.ts test_studio_dj_set.ts test_studio_dj_analysis.ts test_studio_dj_cue.ts test_studio_dj_routing.ts test_studio_dj_recording.ts test_studio_dj_project.ts test_studio_discovery.ts test_studio_pairing.ts test_studio_scenarios.ts test_studio_browser_scenarios.ts test_studio_joined_bass.ts"
+    "test:studio": "tsx --test test_studio_commands.ts test_studio_strudel.ts test_studio_mixer.ts test_studio_arrangement.ts test_studio_garden.ts test_studio_ssnn.ts test_studio_voice.ts test_studio_dj.ts test_studio_dj_phase.ts test_studio_dj_transition.ts test_studio_dj_set.ts test_studio_dj_analysis.ts test_studio_dj_cue.ts test_studio_dj_routing.ts test_studio_dj_recording.ts test_studio_dj_project.ts test_studio_discovery.ts test_studio_pairing.ts test_studio_scenarios.ts test_studio_browser_scenarios.ts test_studio_joined_bass.ts",
+    "build:cloudflare": "opennextjs-cloudflare build"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.19.1",
@@ -48,7 +49,7 @@
     "jsdom": "^27.2.0",
     "lucide-react": "^0.554.0",
     "meyda": "^5.6.3",
-    "next": "^16.0.10",
+    "next": "16.5.0",
     "openai": "^6.9.1",
     "pitchfinder": "^2.3.4",
     "react": "19.2.0",
@@ -65,6 +66,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1",
     "@netlify/plugin-nextjs": "^5.15.1",
+    "@opennextjs/cloudflare": "1.20.20",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20.19.25",
     "@types/react": "^19.2.6",
@@ -76,6 +78,7 @@
     "tailwindcss": "^4",
     "ts-node": "^10.9.2",
     "tsx": "^4.20.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "4.171.0"
   }
 }
