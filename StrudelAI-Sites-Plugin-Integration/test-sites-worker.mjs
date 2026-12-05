@@ -18,9 +18,9 @@ const modules = [];
 for (const file of files) {
     if (!file.isFile() || !/\.m?js$/.test(file.name)) continue;
     const path = join(file.parentPath, file.name);
-    const module = { type: 'ESModule', path, contents: await readFile(path, 'utf8') };
-    if (path === entry) modules.unshift(module);
-    else modules.push(module);
+    const workerModule = { type: 'ESModule', path, contents: await readFile(path, 'utf8') };
+    if (path === entry) modules.unshift(workerModule);
+    else modules.push(workerModule);
 }
 assert.equal(modules[0]?.path, entry, 'Missing configured worker entry');
 

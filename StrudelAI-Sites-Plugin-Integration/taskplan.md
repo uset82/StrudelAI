@@ -16,7 +16,9 @@ The plugin lets a musician pair one Code workspace, compose Strudel patterns and
 
 ## Publish and test with independent users
 
-- [ ] Obtain owner/editor source access to the **existing Site**. The current connection reports no publishing role and the write credential request returns “Sites project not found.”
+- [x] Confirm the existing Site's owner and public audience in the owning workspace. Read its version 3 source and integrate the repairs with its current studio code.
+- [x] Build the corrected Site candidate at source commit `b0aa74ce9d3398939ecc6a41c4128af4a747d092`. The final 38 focused tests, music quality, changed-file lint, and compiled Worker test passed.
+- [ ] Push that corrected commit from the owner workspace, save its matching build archive, and publish. The connection used for the latest save attempt returned “Sites project not found.” The last verified public version is 3, and its directory endpoint returned HTTP 404.
 - [ ] Configure production pairing storage, OAuth, the session encryption key and the exact allowed studio origin. Verify browser pairing on the deployed Site.
 - [ ] Serve the directory verification challenge on the MCP domain. Complete the dashboard domain check, connect the public endpoint and scan its tools.
 - [ ] Supply the verified publisher identity, published privacy and terms URLs, review credentials and a recording from the live integration. Keep credentials in the review portal.

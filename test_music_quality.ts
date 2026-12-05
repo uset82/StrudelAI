@@ -35,6 +35,7 @@ import {
 import { cleanStrudelCode } from './src/lib/music/codeExtractor';
 import { tryRuleBasedUpdate } from './src/lib/agent/runtime';
 import { executeTool } from './src/lib/agent/tool-bridge';
+import { answerCodingRequest } from './src/lib/music-agent/codingAssistant';
 import { mapFftDecibelsToSsnnBands } from './src/lib/ssnn/fft';
 import { getSsnnOutputCharacter } from './src/lib/ssnn/dsp';
 import { createDefaultSSNNState } from './src/lib/ssnn/engine';
@@ -1165,6 +1166,20 @@ async function verifyStudioPlaybackPatterns() {
     assert.equal(malformed.newState, undefined);
     await strudelCore.evalScope(strudelCore, strudelMini);
     strudelMini.miniAllStrings();
+    const boomBap = await answerCodingRequest({
+        prompt: 'Make a 90 BPM boom-bap groove with drums and bass.',
+        coding: { history: [] },
+        music: buildMusicContext({}),
+    }, async () => assert.fail('The built-in groove should need no provider.'));
+    assert.ok(boomBap.type === 'update_tracks');
+    assert.equal(boomBap.bpm, 90);
+    assert.equal(boomBap.disposition, 'draft');
+    for (const role of ['drums', 'bass'] as const) {
+        const code = boomBap.tracks[role];
+        assert.ok(code && code !== 'silence');
+        const { pattern } = await strudelCore.evaluate(code);
+        assert.ok(pattern.queryArc(0, 1).length, `The boom-bap ${role} should schedule in the installed engine.`);
+    }
     const bassSolo = structuredClone(arrangement);
     const sub = bassSolo.groups[0].lanes.find(lane => lane.type === 'bass')!;
     sub.solo = true;

@@ -24,6 +24,17 @@ The studio website returned its music workstation page during preparation. The n
 
 ## Configure the existing Site
 
+### First-time setup for the owner
+
+The public studio can open and play music on its own. To use the directory plugin, each musician needs an account that the plugin can recognize, and the studio needs a database to remember which session that musician approved.
+
+If you are setting up both services for the first time, start by connecting the Neon plugin in the workspace that owns the Site. Neon offers Postgres and a managed OAuth provider in beta. If that provider is available for your project, verify that it issues a signed token with the required audience and scope and that a new external musician can sign in. Auth0 is another sign-in option. [Neon authentication and storage FAQ](https://neon.com/faqs)
+
+1. Open the ChatGPT workspace where StrudelAI appears under Sites you own. Check that its URL is `https://strudelai.uset182.chatgpt.site` and its audience is Public.
+2. For sign-in, one option is an Auth0 tenant controlled by the publisher. Enable signup for people outside the publisher’s workspace. Register the public MCP URL as the API identifier, enable resource parameter compatibility, and add the `studio:control` permission. Use the tenant’s discovery document for the issuer and public signing key URL. Match the client registration method to the directory package before the live test. [Auth0 MCP resource configuration](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0)
+3. For pairing storage, create a StrudelAI Postgres project in the publisher’s Neon account. Put its connection string directly into the Site’s secure setting named `AETHER_HOSTED_PAIRING_DATABASE_URL`. The string contains a database password. [Neon console](https://console.neon.tech)
+4. Complete the remaining server settings below. Run the migration, deploy from the owner workspace and test a fresh musician’s login, browser approval, and disconnect before directory submission. The musician only needs their own sign-in and studio.
+
 Use the Site's server-side environment settings for the following values.
 
 | Setting | Value or purpose |
