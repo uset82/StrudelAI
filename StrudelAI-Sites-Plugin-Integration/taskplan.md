@@ -1,0 +1,22 @@
+# StrudelAI public plugin release
+
+The plugin lets a musician pair one Code workspace, compose Strudel patterns and change each stem’s gain, mute and solo. The studio plays the audio. An installed plugin needs a fresh grant for each studio session.
+
+## Local implementation and verification
+
+- [x] Identify the existing hosted pairing service and check the target Site. The legacy MCP endpoint reported that hosted pairing was disabled.
+- [x] Implement the five public tools and authenticated, per-musician pairing references. The transport regression verifies token claims, scope, public tool discovery and isolation between two users.
+- [x] Grant direct control only to the paired session. The hosted regression exercises file storage and PGlite, including expiration, retry, revocation and comparison with read-only and draft-only sessions.
+- [x] Verify single and multi-track edits in the Code workspace. The browser test covers visible replacements, stopped playback, a change to a playing loop, conflict review and Undo.
+- [x] Verify actual audio during gain, mute and solo changes. The browser test compares drum and bass levels and checks the track source.
+- [x] Build and inspect the reproducible directory ZIP. It includes the remote MCP connection, five first-release tools described in the skill and eight reviewer scenarios. See [public release instructions](PUBLIC_RELEASE.md).
+- [x] Run the production build on the GitHub main-based release branch. The focused tests and MCP SDK HTTP test passed. The production browser test verified direct editing, Undo, manual conflict handling, drum mute, half gain, solo, and revocation.
+
+## Publish and test with independent users
+
+- [ ] Obtain owner/editor source access to the **existing Site**. The current connection reports no publishing role and the write credential request returns “Sites project not found.”
+- [ ] Configure production pairing storage, OAuth, the session encryption key and the exact allowed studio origin. Verify browser pairing on the deployed Site.
+- [ ] Serve the directory verification challenge on the MCP domain. Complete the dashboard domain check, connect the public endpoint and scan its tools.
+- [ ] Supply the verified publisher identity, published privacy and terms URLs, review credentials and a recording from the live integration. Keep credentials in the review portal.
+- [ ] Run an authenticated edit from ChatGPT or Codex against the live Site. Confirm the visible edit and audible mixer change in the paired browser.
+- [ ] Submit for OpenAI review and publish after approval. Have an independent user find the listing, install it, pair, edit and disconnect. Confirm their old grant no longer controls the studio.

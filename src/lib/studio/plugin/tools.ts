@@ -1,0 +1,108 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { STUDIO_TRACKS } from '../commands';
+import { HostedPairingError, hostedPairCodeSchema, hostedRequestIdSchema, hostedRevisionSchema } from '../hosted/types';
+import type { HostedCallContext, HostedPairingService } from '../hosted/service';
+import { CONTROL_SCOPE } from './auth';
+
+const studio = z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/).describe('Opaque studio reference returned by pair_studio for this session.');
+const trackId = z.enum(STUDIO_TRACKS);
+const change = z.strictObject({ trackId, source: z.string().max(4096) });
+const mixOp = z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('set_gain'), trackId, gain: z.number().min(0).max(1) }),
+    z.strictObject({ type: z.literal('set_mute'), trackId, muted: z.boolean() }),
+    z.strictObject({ type: z.literal('set_solo'), trackId, solo: z.boolean() }),
+]);
+const schemas = {
+    pair_studio: z.strictObject({ code: hostedPairCodeSchema }),
+    read_studio: z.strictObject({ studio }),
+    edit_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, edits: z.array(change).min(1).max(5) }),
+    mix_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, operations: z.array(mixOp).min(1).max(12) }),
+    edit_status: z.strictObject({ studio, requestId: hostedRequestIdSchema }),
+};
+type Tool = keyof typeof schemas;
+const descriptions: Record<Tool, [string, string]> = {
+    pair_studio: ['Pair a studio', 'Connect to the studio that generated this single-use code. Return its temporary reference and expiry.'],
+    read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls, including their separate revisions.'],
+    edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
+    mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Reuse requestId when retrying. Read edit_status for the browser result.'],
+    edit_status: ['Check an edit', 'Read the status of a change requested through this plugin. A pending receipt means the browser has not confirmed the edit.'],
+};
+export const pluginTools = (Object.keys(schemas) as Tool[]).map(name => {
+    const readOnly = name === 'read_studio' || name === 'edit_status';
+    const { $schema, ...inputSchema } = z.toJSONSchema(schemas[name]);
+    void $schema;
+    return {
+        name, title: descriptions[name][0], description: descriptions[name][1], inputSchema,
+        annotations: { readOnlyHint: readOnly, destructiveHint: name === 'edit_tracks' || name === 'mix_tracks', openWorldHint: false },
+        securitySchemes: [{ type: 'oauth2', scopes: [CONTROL_SCOPE] }],
+    };
+});
+
+// Legacy MCP sessions carry authority themselves. Never send their raw IDs through chat.
+// Bind each opaque reference to the authenticated musician. The hosted store enforces its lifetime.
+function sessionKey(env: NodeJS.ProcessEnv): Buffer {
+    const secret = env.STRUDEL_PLUGIN_SESSION_KEY;
+    if (!secret || Buffer.byteLength(secret) < 32) throw new HostedPairingError('unavailable', 'Studio session keys are not configured.', 503);
+    return createHash('sha256').update('strudel-plugin-ref-v1\0').update(secret).digest();
+}
+function seal(id: string, key: Buffer, principal: string): string {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(Buffer.from(principal));
+    const data = Buffer.concat([cipher.update(id, 'utf8'), cipher.final()]);
+    return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString('base64url');
+}
+function open(reference: string, key: Buffer, principal: string): string {
+    try {
+        const buffer = Buffer.from(reference, 'base64url');
+        const decipher = createDecipheriv('aes-256-gcm', key, buffer.subarray(0, 12));
+        decipher.setAuthTag(buffer.subarray(12, 28));
+        decipher.setAAD(Buffer.from(principal));
+        return Buffer.concat([decipher.update(buffer.subarray(28)), decipher.final()]).toString('utf8');
+    } catch {
+        throw new HostedPairingError('not_paired', 'Pair your studio again to continue.', 403);
+    }
+}
+
+export async function callPluginTool(service: HostedPairingService, env: NodeJS.ProcessEnv, principal: string, name: string, raw: unknown) {
+    if (!Object.hasOwn(schemas, name)) throw new HostedPairingError('unknown_tool', 'Unknown StrudelAI tool.', 400);
+    const context: HostedCallContext = { rateLimitKey: principal };
+    const key = sessionKey(env);
+    if (name === 'pair_studio') {
+        const input = schemas.pair_studio.parse(raw);
+        const { mcpSessionId } = await service.initializeMcpSession(context);
+        try {
+            const grant = await service.mcpRedeemPairing(mcpSessionId, input, context);
+            return { studio: seal(mcpSessionId, key, principal), expiresAt: grant.expiresAt, directControl: grant.scopes.some(scope => scope === 'control') };
+        } catch (error) {
+            await service.terminateMcpSession(mcpSessionId, context).catch(() => undefined);
+            throw error;
+        }
+    }
+    if (name === 'read_studio') {
+        const input = schemas.read_studio.parse(raw);
+        const snapshot = await service.mcpGetProject(open(input.studio, key, principal), context);
+        const mix = snapshot.mixer;
+        const tracks = mix && Object.fromEntries(STUDIO_TRACKS.map(track => {
+            const { gain, muted, solo } = mix.tracks[track];
+            return [track, { gain, muted, solo }];
+        }));
+        return { revision: snapshot.revision, tracks: snapshot.tracks, mixer: mix ? { revision: mix.revision, bpm: mix.bpm, tracks } : null };
+    }
+    if (name === 'edit_status') {
+        const input = schemas.edit_status.parse(raw);
+        const receipt = await service.mcpGetRequestStatus(open(input.studio, key, principal), input.requestId, { ...context, directControl: true });
+        const { requestId, status, applied, expiresAt, reason, diagnostics } = receipt;
+        return { requestId, status, applied, expiresAt, reason, diagnostics };
+    }
+    const direct: HostedCallContext = { ...context, directControl: true };
+    if (name === 'edit_tracks') {
+        const { studio: ref, requestId, baseRevision, edits } = schemas.edit_tracks.parse(raw);
+        const id = open(ref, key, principal);
+        if (edits.length === 1) return service.mcpProposeDraft(id, { ...edits[0], baseRevision, requestId }, direct);
+        return service.mcpProposeMultiTrackDraft(id, { baseRevision, requestId, edits }, direct);
+    }
+    const { studio: ref, requestId, baseRevision, operations } = schemas.mix_tracks.parse(raw);
+    return service.mcpProposeLaneDraft(open(ref, key, principal), { lane: 'mixer', requestId, plan: { version: 1, baseRevision, operations } }, direct);
+}

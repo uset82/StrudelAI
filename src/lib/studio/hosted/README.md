@@ -23,6 +23,12 @@ All responses use `{ ok: true, result }` or `{ ok: false, error: { code, message
 | `POST /api/studio/v1/sessions/{id}/<lane>-drafts` | `Bearer <clientToken>`, scope `draft` | Additive v1.2 lane endpoints (`arrange-drafts`, `ssnn-drafts`, `voice-drafts`, `mixer-drafts`, `dj-drafts`) validated against `src/lib/studio/hostedLanes.ts`. Requires the browser to share that lane (`409 <lane>_unavailable`), shares the single-pending queue and request cap, and enforces monotonic lane revisions. |
 | `GET /api/studio/v1/sessions/{id}/requests/{requestId}` | `Bearer <clientToken>`, scope `draft` | Returns `{ requestId, status, expiresAt, reason?, diagnostics? }` (no `baseRevision` or `applied` fields) where `status` is `pending`, `staged`, `rejected`, or `expired`. **`staged` means received for browser review, never applied.** Rejected track drafts may include up to 10 `diagnostics` (`{ line, column, message }`). |
 
+### Direct control from the public plugin
+
+The musician grants `control`, `read` and `draft` for one studio session. Explicit public edit actions can change track patterns and the shared mixer’s track gain, mute or solo. Ordinary proposal calls still stage edits for review.
+
+A browser sync includes `direct: true` beside the pending item when the server accepted an explicit control action. The browser returns `applied` after committing the edit, `staged` when it needs review, or `rejected` when it declines the request. A staged direct request can be applied or rejected within its original deadline. If a request was delivered but confirmation was lost, its status can report `applied: null`.
+
 ### Additive v1.1 `perform` Scope & Transport Commands (v1 unchanged)
 
 The `perform` scope is strictly additive and opt-in: browsers only include `"perform"` in `POST /pair/start` `scopes` when the musician explicitly enables the opt-in checkbox (unchecked by default). Without `"perform"`, v1 routes and `/owner/{id}/sync` responses remain unchanged.

@@ -19,7 +19,7 @@ import {
     hostedProjectIdSchema,
     hostedRequestIdSchema,
     hostedRevisionSchema,
-    hostedScopeSchema,
+    hostedScopesSchema,
     hostedSessionIdSchema,
     type HostedCommandStatus,
     type HostedDraftStatus,
@@ -44,6 +44,7 @@ export const storedHostedPendingSchema = z.union([
 
 export const storedHostedDraftRequestSchema = z.strictObject({
     draft: storedHostedPendingSchema,
+    direct: z.literal(true).optional(),
     delivered: z.boolean(),
     status: hostedDraftStatusSchema,
     reason: z.string().max(240).optional(),
@@ -98,7 +99,7 @@ export const storedHostedSessionSchema = z.strictObject({
     createdAt: timestampSchema,
     expiresAt: timestampSchema,
     lastBrowserSyncAt: timestampSchema,
-    scopes: z.array(hostedScopeSchema).min(1).max(3),
+    scopes: hostedScopesSchema,
     snapshot: hostedSnapshotSchemaV12,
     seenSnapshots: z
         .strictObject({
@@ -120,6 +121,7 @@ export interface StoredHostedLaneFingerprint {
 
 export interface StoredHostedDraftRequest {
     draft: HostedPairingPendingItem;
+    direct?: true;
     delivered: boolean;
     status: HostedDraftStatus;
     reason?: string;

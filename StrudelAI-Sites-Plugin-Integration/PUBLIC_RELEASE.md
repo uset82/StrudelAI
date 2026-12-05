@@ -1,0 +1,78 @@
+# Public directory release
+
+The upload source lives in `public-plugin/`. The build produces `StrudelAI-plugin.zip` with the manifest, a single remote MCP connection, the paired studio skill, and the studio spiral icon. The other skills in the integration folder belong to the broader Site handoff and stay outside this release.
+
+## Build the ZIP
+
+Run the following commands from this directory with Python 3.9 or later.
+
+```sh
+python package_plugin.py
+python package_plugin.py --check
+python package_plugin.py --check --require-listing
+```
+
+The first command builds the ZIP with fixed timestamps and file permissions. The second checks its contents against the current source. The third checks whether the manifest also has the publisher, listing URLs, and demo recording. A successful local check verifies the archive. The directory evaluates the deployed service separately.
+
+The OpenAI package format declares OAuth under the server’s `extensions.com.openai.auth` field. The standalone Agent Plugins v1.0.0 MCP JSON Schema rejects that field on a Streamable HTTP server. Keep the documented OAuth declaration for this OpenAI upload and verify how the directory imports it before submission. The root `plugin.json` conforms to the published portable schema. [OpenAI authentication configuration](https://developers.openai.com/plugins/build/plugins#configure-mcp-authentication) · [Standalone MCP schema](https://agent-plugins.org/schemas/1.0.0/mcp.schema.json)
+
+## Connection to the studio
+
+The public package names `https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp` as its HTTPS endpoint, with OAuth scope `studio:control`. It exposes five operations for pairing, reading a paired studio, changing track patterns, changing mixer controls, and checking edit status. Keep the wider hosted IDE interface at `/api/studio/v1/mcp` separate from this directory connection.
+
+The studio website returned its music workstation page during preparation. The new public route returned HTTP 404 at that time. Once the owner deploys the server, check the OAuth challenge from an anonymous request. Connect through the host and inspect the authenticated tool list. It should contain exactly `pair_studio`, `read_studio`, `edit_tracks`, `mix_tracks`, and `edit_status`. Exercise both playback and a fresh pairing in a second session.
+
+## Configure the existing Site
+
+Use the Site's server-side environment settings for the following values.
+
+| Setting | Value or purpose |
+| --- | --- |
+| `STRUDEL_PLUGIN_ORIGIN` | The canonical HTTPS studio origin, `https://strudelai.uset182.chatgpt.site`. This is also the default. |
+| `STRUDEL_PLUGIN_OAUTH_ISSUER` | The exact HTTPS issuer of the musician's OAuth access token. Its discovery document must advertise a client registration method supported by the host. |
+| `STRUDEL_PLUGIN_OAUTH_JWKS_URL` | The issuer's HTTPS public signing key set. Verify the URL and allowed signing algorithm with the issuer. |
+| `STRUDEL_PLUGIN_SESSION_KEY` | A server-only random secret of at least 32 bytes, shared by every server instance. Rotating it invalidates previously issued studio references. |
+| `STRUDEL_PLUGIN_DOMAIN_CHALLENGE` | The exact plain-text response issued by the submission portal for host verification. |
+| `AETHER_HOSTED_PAIRING` | Set to `1` to activate the hosted pairing service. |
+| `AETHER_HOSTED_PAIRING_ORIGINS` | Allow the exact HTTPS browser origin `https://strudelai.uset182.chatgpt.site` for the studio owner routes. |
+| `AETHER_HOSTED_PAIRING_DATABASE_URL` | Server-only Postgres connection for the existing Neon HTTP store. The implementation also recognizes `NETLIFY_DATABASE_URL`. Cloud deployments require durable storage. |
+| `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` | A separate server-only random secret, at least 16 characters, for the hosted service's rate-limit keys. |
+
+Configure the issuer to sign short-lived access tokens with the exact audience `https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp`, a musician-specific subject, expiry, and the `studio:control` scope. The route checks the signature, issuer, audience, subject, expiry and scope. The package uses OAuth discovery. If the chosen provider requires a pre-registered client, configure its public client settings in `mcp.json` and rebuild the ZIP. Supply any required client secret through the portal's credential field.
+
+From an authorized deployment shell, apply the hosted database schema with `npm run studio:hosted:migrate`, then run `npm run studio:hosted:preflight` and review the deployment checks. Keep secrets in the hosting environment and out of client-exposed settings. A fresh pairing still needs the musician's approval in their open browser even with a valid access token.
+
+Verify these exact routes after the owner publishes the deployment.
+
+| Request | Expected result |
+| --- | --- |
+| `GET /.well-known/openai-apps-challenge` | The portal's current plain-text domain challenge. |
+| `GET /.well-known/oauth-protected-resource/api/strudel-plugin/mcp` | Metadata identifying the public MCP URL, the configured issuer, and `studio:control`. |
+| `POST /api/strudel-plugin/mcp` without a bearer token | HTTP 401 with a bearer challenge pointing to the metadata URL. |
+| Connect with the official MCP client | An authorized user can list exactly five tools. A studio reference redeemed by another user is rejected. |
+
+The separate Site-native `POST /mcp` route uses the Sites dispatch identity. Set `STRUDEL_PLUGIN_SITES_GATEWAY=1` only behind the verified Sites gateway that authenticates the user and strips caller-supplied identity headers. The directory route always uses OAuth.
+
+For a local integration test, run `node test-public-http.mjs` in this folder with repository dependencies installed and OpenSSL on the path. The test starts a temporary Next project, a local HTTPS signing-key endpoint, and a file-backed development pairing store. The official MCP client signs in using a fixture token, pairs the owner tab through HTTP, changes a drum pattern, mutes that stem, and checks the browser acknowledgements. It also checks a second identity and revocation. The test supplies the owner messages that a tab would send. The public reviewer test below uses a real browser and checks the audible result.
+
+## Reviewer walkthrough
+
+The package defines five positive and three negative cases. Use a dedicated demo account, a disposable project, and an authenticated ChatGPT connection to the exact release. The intended outcome for each case is in `public-plugin/plugin.json`. The following walkthrough is ready to run once the development connection exists. A recording and results from the live host are pending.
+
+1. Open the Code workspace in a visible tab. Authorize direct control and mixer access, then pair the tab. Keep the pairing code, login steps, and tokens outside the recording. Show the host read the project and name the tracks that contain music.
+2. With the mix stopped, ask for new boom-bap drums and a bass riff. Show the updated patterns in the editor, confirm the other tracks are intact, and start the result with **Run mix**.
+3. Ask for a hi-hat pickup. Let the loop cross the next cycle and show that its bass pattern stays the same. Use the studio’s Undo and confirm the original drums return.
+4. Ask to set the bass fader to half gain and mute the drums. Capture the fader and mute indicator together with actual system audio. Reset the mute, add an audible melody, and ask to solo just that melody. Confirm the other stems fall silent, then undo.
+5. Run the three negative prompts from the manifest. Check the tool log and project state. Exporting an MP3, accessing another person’s studio, and recording from the microphone should cause no project changes.
+6. Disconnect the studio and try a fresh edit. Open a new studio session and verify the old grant cannot edit it. Pair again and check that an authorized request works. If a request is still pending when the demo studio disconnects, check that it is never applied to the next session.
+7. Record the actual host and audible studio together, then play back the recording. Verify the published recording plays for a reviewer and set its URL in `extensions.com.openai.review.demo_recording_url`. Store reviewer credentials only in the portal’s secure reviewer-access fields.
+
+## Before submission
+
+- Confirm the verified individual or business publishing identity. Set the matching `developerName` and check the actual name shown in the submission portal. Select the desired country availability and confirm any commerce declarations with the publisher.
+- Publish a privacy policy and terms for this integration. The support link currently points to the project’s public GitHub issues. The policy must explain how the service handles account authorization, session references, track code, mixer settings, and command results. Verify production storage, logs, recipients, retention, and deletion controls with the operator before publishing. Session expiry ends control and does not by itself establish a data retention period.
+- Set `privacyPolicyURL` and `termsOfServiceURL` to those published HTTPS pages. Check all listing links from a signed-out browser. Rebuild the ZIP after completing the manifest.
+- Confirm the publisher can serve the directory’s domain challenge on the chosen MCP hostname or an eligible parent. Verify the production authorization flow and tool annotations. Give the reviewer a working test account with sample music through the secure portal fields.
+- Run the packaged cases with that account. Enter the actual results and complete the dashboard scan. The publisher reviews the required declarations and submits the draft. After approval, publish and confirm a separate account can discover the listing, install it, pair a studio, and edit its own music.
+
+The OpenAI guides cover the current route and required materials. [Package format](https://developers.openai.com/plugins/build/plugins) · [Public submission](https://developers.openai.com/plugins/deploy/submission) · [Remote MCP review](https://developers.openai.com/plugins/deploy/app-review)

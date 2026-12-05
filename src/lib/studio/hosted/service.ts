@@ -106,6 +106,8 @@ export interface HostedPairingServiceOptions {
 
 export interface HostedCallContext {
     rateLimitKey?: string;
+    /** Set only by the authenticated public adapter for an explicit track or mixer edit. */
+    directControl?: boolean;
 }
 
 function getOwnEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
@@ -218,10 +220,15 @@ function invalidOriginError(): HostedPairingError {
     return new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing session.', 403);
 }
 
+function isDraftExpired(request: StoredHostedDraftRequest, now: number): boolean {
+    const awaitingBrowser = request.status === 'pending' || (request.direct === true && request.status === 'staged');
+    return awaitingBrowser && request.draft.expiresAt <= now;
+}
+
 function sweepRequestExpiries(session: StoredHostedSession, now: number): boolean {
     let changed = false;
     for (const request of Object.values(session.requests)) {
-        if (request.status === 'pending' && request.draft.expiresAt <= now) {
+        if (isDraftExpired(request, now)) {
             request.status = 'expired';
             request.updatedAt = now;
             changed = true;
@@ -244,7 +251,7 @@ function sweepCommandExpiries(session: StoredHostedSession, now: number): boolea
 }
 
 function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedDraftReceipt {
-    const status = request.status === 'pending' && request.draft.expiresAt <= now ? 'expired' : request.status;
+    const status = isDraftExpired(request, now) ? 'expired' : request.status;
     return {
         requestId: request.draft.requestId,
         status,
@@ -549,6 +556,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
@@ -729,6 +737,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
                     prior.kind === 'range' ||
@@ -915,6 +924,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind !== 'multi_track' ||
                     prior.baseRevision !== input.baseRevision ||
@@ -1096,6 +1106,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind !== 'range' ||
                     prior.trackId !== input.trackId ||
@@ -1499,7 +1510,7 @@ export class HostedPairingService {
                   ok: true;
                   projectId: string;
                   value: HostedSyncResult;
-                  ackAudit?: { requestId: string; status: 'staged' | 'rejected' };
+                  ackAudit?: { requestId: string; status: 'staged' | 'applied' | 'rejected' };
                   autoRejectedRequestId?: string;
                   commandAckAudit?: {
                       requestId: string;
@@ -1597,7 +1608,11 @@ export class HostedPairingService {
             }
 
             const ackTarget = ack ? getOwnEntry(session.requests, ack.requestId) : undefined;
-            if (ack && (!ackTarget || !ackTarget.delivered || !['pending', 'expired', ack.status].includes(ackTarget.status))) {
+            const completingReview = ackTarget?.direct && ackTarget.status === 'staged' &&
+                (ack?.status === 'applied' || ack?.status === 'rejected');
+            if (ack && (!ackTarget?.delivered ||
+                (!completingReview && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
+                (ack.status === 'applied' && (!ackTarget.direct || !session.scopes.includes('control'))))) {
                 return preserveSweep({
                     ok: false,
                     error: new HostedPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409),
@@ -1638,8 +1653,8 @@ export class HostedPairingService {
                 }
             }
 
-            let ackAudit: { requestId: string; status: 'staged' | 'rejected' } | undefined;
-            if (ack && ackTarget && ackTarget.status === 'pending') {
+            let ackAudit: { requestId: string; status: 'staged' | 'applied' | 'rejected' } | undefined;
+            if (ack && ackTarget && (ackTarget.status === 'pending' || completingReview)) {
                 // Acknowledging `staged` records that the browser queued the draft for review;
                 // it never implies automatic application. A manual local apply may advance
                 // the snapshot revision before this ack arrives.
@@ -1713,7 +1728,14 @@ export class HostedPairingService {
             let autoRejectedRequestId: string | undefined;
             const pending = Object.values(session.requests).find((request) => request.status === 'pending');
             if (pending) {
-                if ('kind' in pending.draft && pending.draft.kind === 'multi_track') {
+                // The browser has the latest editable buffer and gives the musician a review
+                // when a direct edit conflicts. Keep the originally authorized revision intact.
+                if (pending.direct && session.scopes.includes('control') &&
+                    (!('kind' in pending.draft) || pending.draft.kind !== 'mixer' || snapshot.mixer)) {
+                    pending.delivered = true;
+                    pending.updatedAt = currentNow;
+                    pendingItem = structuredClone(pending.draft);
+                } else if ('kind' in pending.draft && pending.draft.kind === 'multi_track') {
                     if (pending.draft.baseRevision !== snapshot.revision) {
                         pending.status = 'rejected';
                         pending.reason = 'The browser project changed before the draft was acknowledged.';
@@ -1797,6 +1819,7 @@ export class HostedPairingService {
             const value: HostedSyncResult = {
                 paired,
                 pending: pendingItem,
+                ...(pendingItem && pending?.direct && session.scopes.includes('control') ? { direct: true as const } : {}),
                 ...(includeCommandField ? { command: deliveredCommand } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
             };
@@ -2210,12 +2233,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -2229,6 +2253,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
@@ -2293,6 +2318,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -2370,6 +2396,18 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.', 400);
         }
         const requestId = parsedReqId.data;
+        const direct = getOwnEntry(pairingSession.requests, requestId);
+        if (context?.directControl && !direct?.direct) {
+            // Public edit receipts never describe requests from the legacy review lanes.
+            return { requestId, status: null, applied: null };
+        }
+        if (direct?.direct) {
+            if (!pairingSession.scopes.includes('control')) throw insufficientScopeError('control');
+            const receipt = projectReceipt(direct, now);
+            // Only a browser commit is evidence that an immediate edit was applied.
+            const awaitingConfirmation = direct.delivered && (receipt.status === 'pending' || receipt.status === 'expired');
+            return { ...receipt, applied: awaitingConfirmation ? null : receipt.status === 'applied' };
+        }
         const sent = getOwnEntry(mcpSession.sentDrafts, requestId);
         if (!sent) {
             const structuredRequest = getOwnEntry(pairingSession.requests, requestId);
@@ -2698,6 +2736,13 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
         }
         const input = parsedLane.value;
+        if (context?.directControl) {
+            const mixer = lane === 'mixer' ? parseHostedLaneRequest('mixer', { requestId, plan: candidate.plan }) : null;
+            if (!mixer?.ok || !mixer.value.plan.operations.every(op =>
+                op.type === 'set_gain' || op.type === 'set_mute' || op.type === 'set_solo')) {
+                throw new HostedPairingError('invalid_input', 'Studio control accepts track gain, mute and solo only for the mixer.', 400);
+            }
+        }
 
         type SubmitOutcome =
             | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
@@ -2711,12 +2756,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -2731,6 +2777,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
                     prior.kind === 'range' ||
@@ -2803,6 +2850,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -3064,12 +3112,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -3084,6 +3133,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind !== 'multi_track' ||
                     prior.baseRevision !== input.baseRevision ||
@@ -3148,6 +3198,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -3255,12 +3306,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -3275,6 +3327,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind !== 'range' ||
                     prior.trackId !== input.trackId ||
@@ -3381,6 +3434,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,

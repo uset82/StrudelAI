@@ -31,6 +31,7 @@ import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
 import { CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
 import { routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
+import type { BrowserControlPort } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
@@ -1573,6 +1574,29 @@ export default function SonicInterface() {
         setSourceRevision(value => value + 1);
         return written;
     };
+    const readPairedDocument = () => {
+        const { active, items } = draftsRef.current;
+        const doc = items.find(item => item.id === active);
+        return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
+            bpm: doc?.bpm ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
+    };
+    const pairedControlPort: BrowserControlPort = {
+        read: readPairedDocument,
+        strips: codeMixer.snapshot,
+        setStrips: changes => codeMixer.setStrips(changes),
+        write(source, authorized) {
+            const written = writeEditorSource(source);
+            if (!editorLayer.current) return;
+            const fresh = () => {
+                const { active, items } = draftsRef.current;
+                const doc = items.find(item => item.id === active);
+                return authorized() && active === written.documentId && codeDraftRevision(doc) === written.revision;
+            };
+            void handleRunCode(source, fresh, readPairedDocument().bpm, true).catch(error => {
+                setUnlockError(error instanceof Error ? error.message : 'Could not update the playing loop.');
+            });
+        },
+    };
     const editorBridge = useCodeEditorBridge({
         room: draftRoom, documentId: selectedDraft?.id ?? 'live', label: selectedDraft?.label ?? 'Live editor',
         revision: codeDraftRevision(selectedDraft), source: editorDraft ?? formatStrudelDisplayCode(editorSource),
@@ -2006,7 +2030,7 @@ export default function SonicInterface() {
                                                     writeEditorSource(sessionSource);
                                                 }}>Load session code</button>}
                                                 <MixerDraftPanel {...mixer.controls}/>
-                                                <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                <StudioPairingPanel directPort={pairedControlPort} project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>

@@ -11,6 +11,8 @@ import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/vo
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
 import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
 import { createBrowserPerformSession, type BrowserPerformActivity } from '@/lib/studio/browser-perform';
+import { createBrowserStudioControl, type BrowserStudioControl, type BrowserControlPort, type ControlReview } from '@/lib/studio/browser-studio-control';
+import type { StudioDirectAck } from '@/lib/studio/browser-pairing-types';
 import { browserSharedSnapshot, browserWireAck } from '@/lib/studio/browser-shared-lanes';
 import { createDjBrowserSession, isPairedDjDraft, type DjBrowserPort, type DjReview } from '@/lib/studio/browser-dj-session';
 import { isHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
@@ -25,8 +27,8 @@ const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
-type SyncReply = { pending: unknown; paired: boolean };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
+type SyncReply = { pending: unknown; paired: boolean; direct?: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
 type EditorActivity = { requestId: string; action: EditorCommand['action']; result: EditorCommandResult; undone?: boolean };
@@ -113,7 +115,8 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge }: {
+export function StudioPairingPanel({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge }: {
+    directPort: BrowserControlPort;
     project: StudioProject;
     onGardenExchange: (request: string, reply: string) => void;
     stageDraft: (draft: StudioPairedTrackProposal) => StudioPairingAck;
@@ -134,6 +137,10 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     editorBridge: CodeEditorBridge;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
+    const [canControl, setCanControl] = useState(false);
+    const [review, setReview] = useState<(ControlReview & { direct: boolean }) | null>(null);
+    const [undoControl, setUndoControl] = useState<(() => boolean) | null>(null);
+    const reviewedAcks = useRef(new Map<string, StudioDirectAck>());
     const [canDraft, setCanDraft] = useState(false);
     const [canPerform, setCanPerform] = useState(false);
     const [shareEditor, setShareEditor] = useState(false);
@@ -154,7 +161,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     const currentSession = useRef<OwnerSession | null>(null);
     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
-    const currentProps = useRef({ project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
+    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
 
@@ -166,22 +173,28 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         return () => controller.abort();
     }, []);
 
-    useLayoutEffect(() => { currentProps.current = { project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
-        [project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
+    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
+        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
 
-    useEffect(() => () => {
-        startup.current?.abort();
-        const active = currentSession.current;
-        currentSession.current = null;
-        performSession.current?.close();
-        if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
+    useEffect(() => {
+        const end = () => {
+            startup.current?.abort();
+            const active = currentSession.current;
+            currentSession.current = null;
+            performSession.current?.close();
+            if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
+        };
+        const leaving = () => { end(); setSession(null); setReview(null); setPaired(false); };
+        window.addEventListener('pagehide', leaving);
+        return () => { window.removeEventListener('pagehide', leaving); end(); };
     }, []);
 
     useEffect(() => {
         if (!session) return;
         const controller = new AbortController();
         let timer: number | undefined;
-        let ack: StudioPairingAck | StudioEditorCommandAck | undefined;
+        let ack: StudioDirectAck | StudioEditorCommandAck | undefined;
+        const directResults = session.directResults;
         let lastAck: StudioPairingAck | undefined;
         const editorAcks = new Map<string, StudioEditorCommandAck>();
         let wasPaired = false;
@@ -207,7 +220,9 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             let attempt: ReturnType<typeof perform.beginSync> | undefined;
             try {
                 const now = Date.now();
-                if (now >= session.expiresAt) {
+                if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
+                    void relay(session.relay, ownerPath(session, 'revoke'), {}, { token: session.ownerToken, keepalive: true }).catch(() => {});
+                    setReview(null);
                     currentSession.current = null;
                     perform.close();
                     setSession(null);
@@ -221,16 +236,18 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 const djSnapshot = session.dj.snapshot();
                 const commandUpdate = session.dj.update();
                 const djAck = session.dj.receipt();
-                const outgoing = ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
+                const reviewed = reviewedAcks.current.values().next().value;
+                const outgoing = reviewed ?? ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
                 const wireAck = outgoing && ('result' in outgoing
                     ? (session.relay.prefix ? undefined : outgoing)
-                    : browserWireAck(outgoing, Boolean(session.relay.prefix)));
+                    : outgoing.status === 'applied' ? outgoing : browserWireAck(outgoing, Boolean(session.relay.prefix)));
                 const plant = session.shareGarden ? garden?.inspect() : null;
                 const editor = session.shareEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
                 if (!isCurrent()) return;
+                const directSnapshot = session.direct?.snapshot();
                 attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
-                    snapshot: { ...browserSharedSnapshot(currentProps.current.project, session, { ...currentProps.current, editor }, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
                     ...(wireAck ? { ack: wireAck } : {}),
                     ...(commandUpdate ? { commandUpdate } : {}),
                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
@@ -243,11 +260,37 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 else perform.failSync(attempt);
                 attempt = undefined;
                 retryDelay = perform.hasPendingAck() ? 100 : 750;
-                ack = undefined;
+                if (reviewed) {
+                    reviewedAcks.current.delete(reviewed.requestId);
+                    directResults.set(reviewed.requestId, reviewed);
+                    if (ack?.requestId === reviewed.requestId) ack = undefined;
+                } else ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;
                 const pendingEditor = !session.relay.prefix && result.pending ? browserEditorCommandSchema.safeParse(result.pending) : null;
-                if (pendingEditor?.success) {
+                if (result.direct || (session.direct && (isDraft(result.pending) || isMultiTrackDraft(result.pending)
+                    || isHostedBrowserRangeDraft(result.pending) || isMixerDraft(result.pending)))) {
+                    const cmd = result.pending;
+                    if (!isDraft(cmd) && !isMultiTrackDraft(cmd) && !isHostedBrowserRangeDraft(cmd) && !isMixerDraft(cmd)) {
+                        throw new Error('Unsupported direct control request.');
+                    }
+                    const cached = directResults.get(cmd.requestId);
+                    if (cached) ack = cached;
+                    else {
+                        const authorized = () => isCurrent() && result.paired && navigator.onLine &&
+                            Date.now() < Math.min(session.expiresAt, cmd.expiresAt);
+                        const outcome = session.direct && authorized() && (!isMixerDraft(cmd) || session.shareMixer)
+                            ? session.direct.receive(cmd, authorized, !result.direct)
+                            : { ack: { requestId: cmd.requestId, status: 'rejected' as const, reason: 'Direct control is unavailable.' } };
+                        ack = outcome.ack;
+                        directResults.set(cmd.requestId, ack);
+                        if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct) });
+                        if (outcome.undo && ack.status === 'applied') setUndoControl(() => outcome.undo!);
+                        setNotice(ack.status === 'applied' ? 'Change applied to your Code workspace.' :
+                            ack.status === 'staged' ? 'Compare the proposed edit below.' : ack.reason ?? 'The change could not be applied.');
+                    }
+                    retryDelay = 100;
+                } else if (pendingEditor?.success) {
                     const { requestId, command, expiresAt } = pendingEditor.data;
                     ack = editorAcks.get(requestId);
                     if (!ack) {
@@ -323,7 +366,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                 if (attempt) perform.failSync(attempt);
                 if (error instanceof PairingRefused && (error.status === 401 || error.status === 403)) {
                     session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
-                    setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
+                    setReview(null); setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
                 }
                 setPaired(false);
                 const service = session.relay.origin ? 'The local bridge' : 'The Studio pairing service';
@@ -354,7 +397,9 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         startup.current = controller;
         try {
             const sharingEditor = !relayConfig.prefix && shareEditor;
-            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform && (Boolean(relayConfig.prefix) || sharingEditor), sharingEditor && canEditEditor);
+            const direct = relayConfig.prefix && canControl ? createBrowserStudioControl(() => currentProps.current.directPort) : undefined;
+            const directSnapshot = direct?.snapshot();
+            const scopes = browserPairingScopes(relayConfig, canDraft, canPerform && (Boolean(relayConfig.prefix) || sharingEditor), sharingEditor && canEditEditor, Boolean(direct));
             const sharingDj = Boolean(relayConfig.prefix) && shareDj;
             const sharingGarden = !relayConfig.prefix && shareGarden;
             const plant = sharingGarden ? garden?.inspect() : null;
@@ -363,19 +408,23 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes,
-                snapshot: { ...browserSharedSnapshot(currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer, shareEditor: sharingEditor }, { ...currentProps.current, editor }, currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, { shareArrangement, shareSsnn, shareVoice, shareMixer: shareMixer || Boolean(direct), shareEditor: sharingEditor }, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, direct ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
                 || !Number.isFinite(result.expiresAt) || !Number.isFinite(result.pairExpiresAt)) {
                 throw new Error('Invalid Studio pairing response.');
             }
-            const active = {
-                ...result, relay: relayConfig, allowDraft: canDraft, allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'), shareEditor: sharingEditor,
-                shareArrangement, shareSsnn, shareVoice, shareMixer, shareDj: sharingDj, shareGarden:sharingGarden, dj,
+            const active: OwnerSession = {
+                ...result, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'), shareEditor: sharingEditor,
+                directResults: new Map(),
+                shareArrangement, shareSsnn, shareVoice, shareMixer: shareMixer || Boolean(direct), shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
             currentSession.current = active;
             djEvents.current = dj;
+            reviewedAcks.current.clear();
+            setReview(null);
+            setCanControl(false);
             setShareDj(false);
             setCanPerform(false);
             setShareEditor(false);
@@ -383,7 +432,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
             setRemoteActivity([]);
             setSession(active);
             setPaired(false);
-            setNotice('Enter the one-time code in your IDE client.');
+            setNotice(direct ? 'Use this one-time code to pair StrudelAI in ChatGPT.' : 'Enter the one-time code in your IDE client.');
         } catch (error) {
             if (!controller.signal.aborted) setNotice(sameOriginHosted
                 ? 'Could not start Studio pairing. Check that the server is available, or use a snapshot.'
@@ -400,6 +449,8 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
         const active = currentSession.current;
         if (!active) return;
         active.dj.close();
+        setReview(null);
+        reviewedAcks.current.clear();
         currentSession.current = null;
         performSession.current?.close();
         setSession(null);
@@ -434,7 +485,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
     return (
         <details data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
-            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>
+            <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {(session?.direct || canControl) ? 'ChatGPT can directly change labelled Code patterns and mixer gain, mute and solo for this session.' : allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>
             {!session ? (
                 <>
                         <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareArrangement} disabled={busy} onChange={(event) => setShareArrangement(event.currentTarget.checked)} /> Share arrangement lanes, clips and markers (no clip code)</label>
@@ -444,6 +495,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                         {!relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareGarden} disabled={busy} onChange={event => setShareGarden(event.currentTarget.checked)}/> Share current Grow plant and variations</label>}
                         {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={shareDj} disabled={busy} onChange={event => setShareDj(event.currentTarget.checked)} /> Share DJ with the IDE (bundled track IDs only)</label>}
                     <label className="my-2 flex items-center gap-2"><input type="checkbox" checked={canDraft} disabled={busy} onChange={(event) => setCanDraft(event.currentTarget.checked)} /> Allow the IDE to propose drafts for my review</label>
+                    {relayConfig.prefix && <label className={editorPermission}><input className={editorCheckbox} data-studio-pairing-control type="checkbox" checked={canControl} disabled={busy} onChange={event => setCanControl(event.currentTarget.checked)} /> Allow ChatGPT to edit track patterns and mixer gain, mute and solo in this studio session</label>}
                     {relayConfig.prefix && <label className="my-2 flex items-center gap-2"><input data-studio-pairing-perform type="checkbox" checked={canPerform} disabled={busy} onChange={(event) => setCanPerform(event.currentTarget.checked)} /> Allow playback control</label>}
                     {!relayConfig.prefix && <fieldset className="my-2 border-0 p-0">
                         <legend className="sr-only">Code editor permissions</legend>
@@ -465,6 +517,7 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     {session.shareMixer && <span className="text-slate-400">{mixer ? 'Mixer settings shared' : 'Mixer settings unavailable to share'}</span>}
                     {session.allowPerform && <span className="text-slate-400">Playback control allowed</span>}
                     {session.shareEditor && <span className="text-[var(--g3d-sage)]">Code editor shared</span>}
+                    {session.direct && <span>ChatGPT controls this Code workspace</span>}
                     {session.allowEdit && <span className="text-[var(--g3d-sage)]">Approved edits allowed</span>}
                     {session.shareDj && <span className="text-slate-400">DJ shared</span>}
                     {session.shareGarden && <span className="text-slate-400">Grow shared</span>}
@@ -472,6 +525,26 @@ export function StudioPairingPanel({ project, stageDraft, arrangement, stagePair
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
                 </div>
             )}
+            {review && session && <section aria-label="Review studio change">
+                <details open><summary>Current</summary><pre className="max-h-36 overflow-auto">{review.before}</pre></details>
+                <details open><summary>Proposed</summary><pre className="max-h-36 overflow-auto">{review.after}</pre></details>
+                <button type="button" className="optical-key optical-key--commit" onClick={() => {
+                    const applied = review.apply();
+                    if (review.direct) reviewedAcks.current.set(review.requestId, applied ? { requestId: review.requestId, status: 'applied' } :
+                        { requestId: review.requestId, status: 'rejected', reason: 'The pairing or score changed before review.' });
+                    if (applied && review.undo) setUndoControl(() => review.undo!);
+                    setNotice(applied ? 'Reviewed edit applied.' : 'The pairing or score changed. Request a fresh edit.');
+                    setReview(null);
+                }}>Apply reviewed change</button>
+                <button type="button" className="optical-key optical-key--secondary" onClick={() => {
+                    if (review.direct) reviewedAcks.current.set(review.requestId, { requestId: review.requestId, status: 'rejected', reason: 'Musician kept their edit.' });
+                    setReview(null); setNotice('Kept your current score.');
+                }}>Keep my edit</button>
+            </section>}
+            {undoControl && <button className="optical-key optical-key--secondary" type="button" onClick={() => {
+                setNotice(undoControl() ? 'Last plugin change undone.' : 'The studio changed after this edit. Undo is unavailable.');
+                setUndoControl(null);
+            }}>Undo last plugin change</button>}
             {notice && <p role="status" className="mt-2">{notice}</p>}
             {!relayConfig.prefix && editorActivity.length > 0 && (
                 <ol aria-label="Recent editor actions" className="mt-2 max-h-48 space-y-1 overflow-y-auto text-[11px] text-[var(--g3d-sage)]">

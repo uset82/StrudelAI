@@ -66,3 +66,4 @@ export type StudioPairedGardenVariation = {
 export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit | StudioPairedGardenVariation;
 
 export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: HostedDiagnostic[]; garden?: GardenVariationReceipt };
+export type StudioDirectAck = StudioPairingAck | { requestId: string; status: 'applied' };
