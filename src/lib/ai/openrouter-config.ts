@@ -24,10 +24,16 @@ export const OPENROUTER_TIMEOUT_MS = (() => {
     return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_TIMEOUT_MS;
 })();
 
-// Defaults to the free router. Provider failures can fall back locally, and
-// OPENROUTER_MODEL lets the owner pin a model that follows the JSON contract
-// more reliably without a code change.
-export const OPENROUTER_MODEL = getServerEnv('OPENROUTER_MODEL') || 'openrouter/free';
+export const OPENROUTER_FREE_MODEL = 'openrouter/free';
+
+export function isCloudflareWorker() {
+    return globalThis.navigator?.userAgent === 'Cloudflare-Workers';
+}
+
+// Cloudflare production and previews always use the free router. Other hosts can pin a model.
+export const OPENROUTER_MODEL = isCloudflareWorker()
+    ? OPENROUTER_FREE_MODEL
+    : getServerEnv('OPENROUTER_MODEL') || OPENROUTER_FREE_MODEL;
 
 export function getOpenRouterModelCandidates() {
     return [OPENROUTER_MODEL];
