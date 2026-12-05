@@ -4,7 +4,7 @@ import {
     OPENROUTER_API_KEY,
     OPENROUTER_HEADERS,
     OPENROUTER_TIMEOUT_MS,
-    getOpenRouterModelCandidates,
+    OPENROUTER_MODEL,
 } from '@/lib/ai/openrouter-config';
 
 // Constructed only when a key exists: the SDK throws on an empty apiKey, which
@@ -35,77 +35,28 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
     try {
-        if (!openai) {
-            // Unconfigured deployment: an empty completion is the honest answer.
-            // The editor simply offers nothing rather than failing the request.
+        if (!openai || req.signal.aborted) return jsonWithCors({ completion: '' });
+
+        const { code, cursorPosition = code?.length } = await req.json();
+        if (typeof code !== 'string' || !code || !Number.isInteger(cursorPosition) || cursorPosition < 0 || cursorPosition > code.length) {
             return jsonWithCors({ completion: '' });
         }
 
-        const { code, cursorPosition } = await req.json();
-
-        if (!code) {
-            return jsonWithCors({ completion: '' });
-        }
-
-        console.log('[Complete API] Request:', { codeLength: code.length, cursorPosition });
-
-        // Get code before and after cursor
-        const beforeCursor = code.substring(0, cursorPosition);
-
-        // Take only the last few lines for context to save tokens and focus attention
-        const recentContext = beforeCursor.split('\n').slice(-5).join('\n');
-
-        const prompt = `Complete this Strudel music code.
-Context: ${recentContext}
-Next chars:`;
-
-        let response;
-        let lastError: unknown;
-        for (const model of getOpenRouterModelCandidates()) {
-            try {
-                console.log('[Complete API] Prompting model:', model);
-                response = await openai.chat.completions.create({
-                    model,
-                    messages: [{ role: 'user', content: prompt }],
-                    max_tokens: 15, // Very short completion
-                    temperature: 0.1, // Extremely deterministic
-                    stop: ['\n', ';', ')', '  '], // Stop immediately at boundaries
-                    presence_penalty: 0.0,
-                    frequency_penalty: 0.5, // Discourage repetition
-                });
-                break;
-            } catch (err) {
-                lastError = err;
-                console.warn(`[Complete API] Model failed (${model})`, err);
-            }
-        }
-
-        if (!response) {
-            throw lastError || new Error('No OpenRouter model returned a completion');
-        }
-
-        const completion = response.choices[0]?.message?.content || '';
-        console.log('[Complete API] Raw completion:', completion);
-
-        // Clean up the completion
-        let cleaned = completion
-            .replace(/^```.*\n?/gm, '')  // Remove code fences
-            .replace(/\n```$/gm, '')
-            .replace(/^Completion:/i, '') // Remove "Completion:" prefix if present
-            .trim();
-
-        // If the model repeated the last part of the input, remove it
-        const lastWord = recentContext.trim().split(/[\s(.]+/).pop() || '';
-        if (lastWord && cleaned.startsWith(lastWord)) {
-            cleaned = cleaned.substring(lastWord.length);
-        }
-
-        console.log('[Complete API] Cleaned completion:', cleaned);
-
-        return jsonWithCors({ completion: cleaned });
-    } catch (error: unknown) {
-        console.error('[Complete API] Error:', error);
-        const message = error instanceof Error ? error.message : String(error);
-        return jsonWithCors({ completion: '', error: message }, { status: 500 });
+        const before = code.slice(Math.max(0, cursorPosition - 2000), cursorPosition);
+        const after = code.slice(cursorPosition, cursorPosition + 500);
+        const model = OPENROUTER_MODEL.endsWith(':free') ? OPENROUTER_MODEL : 'openrouter/free';
+        const response = await openai.chat.completions.create({
+            model, max_tokens: 64, temperature: 0.1,
+            messages: [
+                { role: 'system', content: 'Complete Strudel code at the cursor. Return only the short insertion between before and after. Preserve surrounding code. Do not repeat the prefix or suffix, explain, or use Markdown.' },
+                { role: 'user', content: JSON.stringify({ before, after }) },
+            ],
+        }, { signal: req.signal });
+        const raw = response.choices[0]?.message?.content || '';
+        const insertion = raw.replace(/^```[^\n]*\n|\n```\s*$/g, '');
+        return jsonWithCors({ completion: insertion.trim() ? insertion : '' });
+    } catch {
+        // The local completion list works without the provider, including after a timeout.
+        return jsonWithCors({ completion: '' });
     }
 }

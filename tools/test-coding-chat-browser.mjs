@@ -2,8 +2,9 @@
 // Drive the real UI and POST handler. Only the model transport is replaced.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
-import { chromium } from 'playwright-core';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { launchGardenBrowser, pcmStats, saveWav } from './garden3d-browser.mjs';
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:43179');
 assert.ok(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname));
@@ -12,11 +13,17 @@ const require = createRequire(import.meta.url);
 const { POST } = require('../src/app/api/agent/route.ts');
 const { GENRE_TEMPLATES } = require('../src/lib/music/genreTemplates.ts');
 const compose = 'Play salsa at 96 BPM with no kick and a piano montuno.';
+const beat = 'Make a 90 BPM boom-bap beat.';
 const write = 'Write an eight-bar bass line in D minor.';
 const edit = 'Keep that groove, but change only the last bar of bass.';
+const hiHats = 'Change only the hi-hats.';
+const hatGain = 0.0313;
+const hatSource = /\bs\((['"])[^'"\n]*?(?:_hh|\bhh\b)[^'"\n]*\1\)(?:\.gain\([\d.]+\))?/i;
+const quietHat = expression => expression.replace(/(?:\.gain\([\d.]+\))?$/, '.gain(' + hatGain + ')');
 const phrase = 'slowcat(' + ['d2', 'f2', 'a1', 'g1', 'd2', 'f2', 'a1', 'c2'].map(note => 'note("' + note + '")').join(', ') + ').s("triangle")';
 const stems = { drums: null, bass: phrase, melody: null, voice: null, fx: null };
 const completions = [];
+const hatRepairs = [];
 let offline = false;
 globalThis.fetch = async (url, options) => {
     assert.equal(String(url), 'https://openrouter.ai/api/v1/chat/completions');
@@ -29,20 +36,25 @@ globalThis.fetch = async (url, options) => {
     if (turn.request === compose) answer = { type: 'update_tracks', thought: 'Clave with a piano montuno.', bpm: 96, tracks: GENRE_TEMPLATES.salsa.tracks };
     else if (turn.request === write) answer = { type: 'update_tracks', thought: 'An eight-bar D minor bass line.', bpm: 96, tracks: stems };
     else if (turn.request === edit) {
-        assert.equal(turn.pendingDraft, true);
+        assert.equal(turn.pendingDraft, false);
         assert.ok(messages.some(m => m.role === 'user' && m.content === write));
         answer = { type: 'edit', thought: 'Changed the ending to F.', before: 'note("c2")', after: 'note("f2 ~ d2")' };
+    } else if (turn.request === hiHats) {
+        if (messages.at(-1)?.content.startsWith('Studio validation failed')) hatRepairs.push(messages.at(-1).content);
+        const before = turn.editableSource.match(hatSource)?.[0];
+        assert.ok(before, 'the generated beat should provide a hi-hat pattern');
+        answer = { type: 'edit', thought: 'Lowered the hi-hats.', before, after: quietHat(before) };
     } else answer = { type: 'chat', message: 'The rests leave space between the notes.' };
     return Response.json({ choices: [{ message: { role: 'assistant', content: JSON.stringify(answer) } }] });
 };
 
-const executablePath = process.env.AETHER_QA_BROWSER || (process.platform === 'win32' ?
-    ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(existsSync) : undefined);
-const browser = await chromium.launch({ executablePath, args: ['--autoplay-policy=no-user-gesture-required'] });
+const qa = await launchGardenBrowser({ origin: origin.origin, disableWebGL: true });
 try {
-    const page = await browser.newPage({ viewport: { width: 1520, height: 920 } });
+    const { page } = qa;
+    await page.setViewportSize({ width: 1520, height: 920 });
     const results = [];
     const requests = [];
+    const timings = [];
     let responseGate;
     await page.route('**/api/complete', route => route.fulfill({ json: { completion: '' } }));
     await page.route('**/api/agent', async route => {
@@ -60,9 +72,10 @@ try {
     async function submit(field, prompt) {
         const count = results.length;
         await field.fill(prompt);
+        const started = performance.now();
         await field.press('Enter');
-        await page.waitForTimeout(20);
         await until(() => results.length > count, 'API response to ' + prompt);
+        timings.push({ prompt, responseMs: Math.round(performance.now() - started) });
         return results.at(-1);
     }
     async function until(read, label) {
@@ -71,6 +84,19 @@ try {
             await page.waitForTimeout(100);
         }
         throw Error('Timed out waiting for ' + label);
+    }
+    async function capture(label) {
+        await page.waitForFunction(() => window.__gardenQaPcm.recordingReady());
+        await page.evaluate(() => window.__gardenQaPcm.start());
+        await page.waitForTimeout(process.argv[3] ? 8500 : 1900);
+        const audio = (await page.evaluate(() => window.__gardenQaPcm.stop())).find(pcm => pcm.chunks.length);
+        const stats = audio && pcmStats(audio);
+        assert.ok(stats?.rms > 0.001, `${label} must reach the real Web Audio output`);
+        if (process.argv[3]) {
+            await mkdir(process.argv[3], { recursive: true });
+            await saveWav(join(process.argv[3], label + '.wav'), audio);
+        }
+        return stats;
     }
     const review = page.getByRole('region', { name: 'Coding assistant review' });
     const button = name => review.getByRole('button', { name, exact: true });
@@ -90,43 +116,123 @@ try {
     const original = "// musician's unsaved source\ns('~ hh')";
     await editor.fill(original);
     const chat = page.locator('input[aria-label="Chat command input"]:visible').first();
+    const beforeGreetingCalls = completions.length;
+    const conversation = page.getByRole('log', { name: 'Studio conversation' });
+    for (const prompt of ['hi', 'como vas?', 'que paso`?']) {
+        const reply = await submit(chat, prompt);
+        assert.equal(reply.type, 'chat');
+        assert.equal(reply.author, 'studio');
+        await until(async () => (await conversation.innerText()).includes(reply.message), 'chat reply in the transcript');
+        assert.equal(await editor.inputValue(), original);
+    }
+    assert.equal(completions.length, beforeGreetingCalls);
     const draft = await submit(chat, write);
     assert.equal(draft.type, 'update_tracks');
     assert.equal(draft.disposition, 'draft');
     await review.waitFor();
-    assert.equal(await editor.inputValue(), original);
-    await button('Preview').click();
-    await button('Stop preview').waitFor();
-    assert.equal(await editor.inputValue(), original);
-    await button('Stop preview').click();
+    await until(async () => (await editor.inputValue()).includes(phrase), 'generated bass inserted directly');
+    const generated = await editor.inputValue();
+    assert.equal(await review.locator('pre').count(), 0);
+    assert.equal(await page.locator('[data-studio-main-transport="playing"]').count(), 0);
     const followup = await submit(chat, edit);
     assert.equal(followup.type, 'code_proposal', JSON.stringify(followup));
     const changed = phrase.replace('note("c2")', 'note("f2 ~ d2")');
     assert.ok(followup.source.includes(changed));
-    await button('Apply').click();
     await until(async () => (await editor.inputValue()) === followup.source, 'exact edited revision');
     await button('Undo').click();
-    await until(async () => (await editor.inputValue()) === original, 'exact original draft');
+    await until(async () => (await editor.inputValue()) === generated, 'exact previous revision');
     const why = await submit(chat, 'Why are there gaps between the notes?');
     assert.equal(why.type, 'chat');
-    assert.equal(await editor.inputValue(), original);
-    await submit(chat, write);
-    await review.waitFor();
-    await editor.fill(original + '\n// changed while reviewing');
-    await button('Apply').click();
-    await until(async () => (await page.locator('body').innerText()).includes('Regenerate'), 'stale revision guard');
-    assert.equal(await editor.inputValue(), original + '\n// changed while reviewing');
+    assert.equal(await editor.inputValue(), generated);
+    const groove = await submit(chat, beat);
+    assert.equal(groove.type, 'update_tracks', JSON.stringify(groove));
+    await until(async () => /90 BPM/.test(await editor.inputValue()) && (await editor.inputValue()).includes('Drums'), 'generated boom-bap score');
+    const boomBapSource = await editor.inputValue();
+    await page.getByRole('button', { name: 'Run mix', exact: true }).click();
+    await until(() => page.evaluate(() => Boolean(window.getStudioAudioOutput?.())), 'Code mix output');
+    const boomBap = await capture('boom-bap');
+
+    let release;
+    responseGate = new Promise(resolve => { release = resolve; });
+    const priorHatEdit = requests.length;
+    const priorHatResult = results.length;
+    await chat.fill(hiHats);
+    await chat.press('Enter');
+    let expectedCycle;
+    try {
+        await until(() => requests.length > priorHatEdit, 'active score received for hi-hat edit');
+        await page.waitForFunction(() => {
+            const cycle = window.__strudelScheduler__.lastEnd;
+            return cycle % 1 > .34 && cycle % 1 < .5;
+        });
+        expectedCycle = await page.evaluate(() => Math.ceil(window.__strudelScheduler__.lastEnd));
+    } finally {
+        release();
+        responseGate = undefined;
+    }
+    const hats = boomBapSource.match(hatSource)?.[0];
+    assert.ok(hats);
+    const expectedSource = boomBapSource.replace(hats, quietHat(hats));
+    await until(() => results.length > priorHatResult, 'hi-hat edit response');
+    const hatReply = results.at(-1);
+    assert.equal(hatReply.type, 'code_proposal', JSON.stringify({ hatReply, hatRepairs }));
+    assert.equal(hatReply.source, expectedSource);
+    await until(async () => (await editor.inputValue()) === expectedSource, 'only the hi-hats changed in the editor');
+    await page.waitForFunction(cycle => window.__strudelScheduler__.lastEnd >= cycle + .99, expectedCycle);
+    const scheduled = await page.evaluate(cycle => window.__strudelScheduler__.pattern.queryArc(cycle - 1, cycle + 1)
+        .filter(hap => hap.hasOnset() && hap.whole).map(hap => {
+            const { s, orbit, gain } = hap.value;
+            return { cycle: hap.whole.begin.valueOf(), s, orbit, gain };
+        }), expectedCycle);
+    // Offline sample fallback can synthesize the hats with pink noise. Their orbit and new gain identify the edited notes.
+    const changedHat = scheduled.find(event => event.orbit === 96 && Math.abs(event.gain - hatGain) < .00001);
+    assert.equal(Math.floor(changedHat?.cycle), expectedCycle, JSON.stringify({ expectedCycle, changedHat }));
+    const bassOnsets = cycle => scheduled.filter(event => event.orbit === 97 && Math.floor(event.cycle) === cycle)
+        .map(event => event.cycle - cycle);
+    assert.ok(bassOnsets(expectedCycle - 1).length, 'the bass is audible before the edit');
+    assert.deepEqual(bassOnsets(expectedCycle - 1), bassOnsets(expectedCycle), 'the bass stays in time across the edit');
+    assert.ok(await page.locator('[data-studio-main-transport="playing"]').count());
+    await button('Undo').click();
+    await until(async () => (await editor.inputValue()) === boomBapSource, 'Undo restores the entire beat');
+
+    responseGate = new Promise(resolve => { release = resolve; });
+    const pending = requests.length;
+    const staleReplies = conversation
+        .getByText('The editor changed. Regenerate this draft against the current source.', { exact: true });
+    const staleBeforeTyping = await staleReplies.count();
+    try {
+        await chat.fill(write);
+        await chat.press('Enter');
+        await until(() => requests.length > pending, 'generation request while running');
+        await page.getByRole('button', { name: 'Stop audio', exact: true }).click();
+    } finally {
+        release();
+        responseGate = undefined;
+    }
+    await until(async () => (await editor.inputValue()).includes(phrase), 'code received after Stop');
+    assert.equal(await page.locator('[data-studio-main-transport="playing"]').count(), 0);
+
+    responseGate = new Promise(resolve => { release = resolve; });
+    const beforeTyping = requests.length;
+    try {
+        await chat.fill(write);
+        await chat.press('Enter');
+        await until(() => requests.length > beforeTyping, 'generation request before typing');
+        await editor.fill(original + '\n// changed while generating');
+    } finally {
+        release();
+        responseGate = undefined;
+    }
+    await until(async () => (await staleReplies.count()) > staleBeforeTyping, 'stale reply after new typing');
+    assert.equal(await editor.inputValue(), original + '\n// changed while generating');
 
     await editor.evaluate(el => {
         const offset = el.value.indexOf("s('~ hh')");
         el.setSelectionRange(offset, offset + "s('~ hh')".length);
     });
-    let release;
     responseGate = new Promise(resolve => { release = resolve; });
     const prior = requests.length;
     await chat.fill('Explain this selection.');
-    const staleReplies = page.getByRole('log', { name: 'Studio conversation' })
-        .getByText('The editor changed. Regenerate this draft against the current source.', { exact: true });
     const staleCount = await staleReplies.count();
     try {
         await chat.press('Enter');
@@ -152,22 +258,7 @@ try {
     await until(async () => await button('Play').isVisible() || await button('Undo').isVisible(), 'unlock or applied state');
     if (await button('Play').isVisible()) await button('Play').click();
     await until(async () => await button('Undo').isVisible(), 'playing arrangement committed');
-    const peak = await page.evaluate(async () => {
-        const output = window.getStudioAudioOutput();
-        const analyser = output.context.createAnalyser();
-        output.connect(analyser);
-        try {
-            const buffer = new Float32Array(analyser.fftSize);
-            let peak = 0;
-            for (let i = 0; i < 65; i++) {
-                analyser.getFloatTimeDomainData(buffer);
-                for (const sample of buffer) peak = Math.max(peak, Math.abs(sample));
-                await new Promise(resolve => setTimeout(resolve, 50));
-            }
-            return peak;
-        } finally { output.disconnect(analyser); }
-    });
-    assert.ok(peak > 0.001, 'the authored arrangement must reach the real Web Audio output');
+    const salsa = await capture('salsa');
     const beforeStop = requests.length;
     responseGate = new Promise(resolve => { release = resolve; });
     try {
@@ -184,24 +275,22 @@ try {
     }
     await until(() => results.length === requests.length, 'cancelled provider reply drained');
     offline = true;
-    const failure = await submit(home, compose);
+    const failure = await submit(home, 'Explain the fine timing of each hit in the current loop.');
     assert.equal(failure.retry, true);
-    assert.equal(failure.builtInAvailable, true);
     const failedDoc = requests.at(-1).codingContext.document;
     const failedAt = results.length;
     await button('Retry').click();
     await until(() => results.length > failedAt && results.at(-1)?.retry, 'provider retry');
     assert.equal(requests.at(-1).codingContext.document.sourceHash, failedDoc.sourceHash);
     const beforeLocal = completions.length;
-    await page.getByRole('button', { name: 'Try built-in take', exact: true }).click();
-    await until(() => results.at(-1)?.author === 'builtin', 'explicit local choice');
-    const local = results.at(-1);
+    const local = await submit(home, compose);
+    assert.equal(local.author, 'builtin');
     assert.equal(local.bpm, 96);
     assert.match(local.tracks.melody, /piano/);
     assert.match(local.tracks.bass, /note\(/);
     assert.doesNotMatch(local.tracks.drums, /\b(?:bd|kick)\b/i);
-    assert.equal(completions.length, beforeLocal, 'choosing local never contacts OpenRouter');
-    console.log('Studio and Home coding chat passed with a mocked OpenRouter transport. Measured master peak: ' + peak.toFixed(4));
+    assert.equal(completions.length, beforeLocal, 'the recognized composition never contacts OpenRouter');
+    console.log(JSON.stringify({ result: 'Studio and Home coding chat passed with a mocked OpenRouter transport', timings, changedHat, boomBap, salsa }));
 } finally {
-    await browser.close();
+    await qa.close();
 }

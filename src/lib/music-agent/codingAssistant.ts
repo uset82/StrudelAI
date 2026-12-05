@@ -47,7 +47,7 @@ const completeOnOpenRouter: Complete = async (messages, signal) => {
 const rules = [
     'You are StrudelAI, the coding assistant inside a live music studio. Respond in the language of the request.',
     'Write original, playable Strudel that implements the user’s instructions. Use recent turns to resolve references. Prioritize explicit tempo, key, exclusions, bar counts and instrument changes over genre defaults.',
-    'Return one JSON object with double-quoted property names. To explain, diagnose, ask a single clarifying question or offer an alternative instrument, use {"type":"chat","message":"..."}. State only what the code, controls or error support; you cannot hear the audio.',
+    'Return one JSON object with double-quoted property names. To explain, diagnose, ask a single clarifying question or offer an alternative instrument, use {"type":"chat","message":"..."}. Send requested music as update_tracks or edit, never as chat or code inside the thought. Describe the musical change in one short sentence. The editor selection provides context only when the user asks to edit or discuss it. State only what the code, controls or error support; you cannot hear the audio.',
     'For a newly composed piece or a newly written stem, use {"type":"update_tracks","thought":"...","bpm":120,"tracks":{"drums":"...","bass":"...","melody":"...","voice":null,"fx":null}}. Always include all five keys drums, bass, melody, voice and fx; use null for unused roles. Never omit a key.',
     'For edits or repairs to the current code or pending draft use {"type":"edit","thought":"...","before":"...","after":"..."} with an optional "bpm". before must be an exact, uniquely anchored, contiguous portion of the editable source. Preserve surrounding bytes, comments, unrelated stems and earlier bars. Inside a selection, only edit that range. Prefer the smallest change. For blank source only, before may be empty.',
     'Each Strudel cycle is a bar in 4/4. For explicit N-bar phrases use slowcat with whole expressions, one per bar (up to eight per group). Write audible, varied bars.',
@@ -61,7 +61,9 @@ const rules = [
 const wantsPlay = (prompt: string) => (spanishMusicCommand(prompt)?.play ?? /(?:^\s*(?:(?:please|can you|could you|would you|i want you to)\s+)*|\b(?:and|then)\s+(?:also\s+)?)(?:play|perform|start playback)\b/i.test(prompt))
     && !/\b(?:don['’]?t|do not|without|no)\s+(?:start\s+)?play(?:ing|back)?\b|\bbefore\s+(?:you\s+)?play/i.test(prompt)
     && !/^\s*(?:why|how|when|what|can (?:this|it)|por qu[eé]|c[oó]mo)\b/i.test(prompt);
-const wantsExplanation = (prompt: string) => /^\s*(?:why|explain|what (?:is|does|are)|how (?:does|do I|can I)|por qu[eé]|explica)\b/i.test(prompt);
+const wantsExplanation = (prompt: string) => /^\s*[¿¡]?(?:(?:can|could) you |puedes )?(?:why|explain|what (?:is|does|are)|how (?:does|do I|can I|to)|show me how|por qu[eé]|explica(?:rme|r|me)?|c[oó]mo (?:funciona|se |puedo)|qu[eé] (?:hace|es))\b/i.test(prompt);
+const englishComposition = /^\s*(?:please[, ]+)?(?:(?:can|could|would) you |i(?:'d like| want) (?:you to )?)?(?:make|write|compose|create|generate|build|give me)\b/i;
+const strudelInMessage = /`{3}|\b(?:stack|slowcat|note|sound|s|n)\s*\(/;
 const wantsEdit = (prompt: string) => /\b(?:change|edit|fix|repair|replace|swap|rewrite|debug|correct|cambia|corrige|arregla)\b/i.test(prompt)
     || /\bkeep\s+(?:that|the same|everything else|this)\b/i.test(prompt)
     || /^(?:please\s+)?(?:remove|omit|drop|transpose|mute|unmute|double|halve|quantize|humanize|retime|retune)\b/i.test(prompt.trim())
@@ -97,7 +99,7 @@ function period(pattern: StudioDraftPattern): number {
 }
 
 function explicitStem(prompt: string) {
-    const names = { drums: /\b(?:drums?|percussion)\b/i, bass: /\b(?:bass|bassline)\b/i,
+    const names = { drums: /\b(?:drums?|percussion|(?:hi(?:gh)?[-\s]?)?hats?|hh)\b/i, bass: /\b(?:bass|bassline)\b/i,
         melody: /\b(?:melody|lead|piano|guitar)\b/i, voice: /\b(?:voice|vocals?)\b/i, fx: /\b(?:fx|effects)\b/i };
     const stems = TRACK_IDS.filter(id => names[id].test(prompt));
     return stems.length === 1 ? stems[0] : undefined;
@@ -164,7 +166,19 @@ function parseProviderJson(text: string): unknown {
 function validateAnswer(raw: string, input: Input): CodingResponse {
     const text = raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
     const parsed = resultSchema.parse(parseProviderJson(text));
-    if (parsed.type === 'chat') return { ...parsed, author: 'openrouter' };
+    if (parsed.type === 'chat') {
+        const musicRequest = wantsEdit(input.prompt) || wantsPlay(input.prompt) || spanishMusicCommand(input.prompt)
+            || englishComposition.test(input.prompt);
+        if (!wantsExplanation(input.prompt) && (strudelInMessage.test(parsed.message) ||
+            (musicRequest && !ambiguousStemRequest(input) && !parsed.message.includes('?')))) {
+            throw Error('Return the requested music in update_tracks or edit. Use chat only for a necessary clarification.');
+        }
+        return { ...parsed, author: 'openrouter' };
+    }
+    // Keep valid code even when a model repeats it in its human-readable summary.
+    if (strudelInMessage.test(parsed.thought)) {
+        parsed.thought = detectLanguage(input.prompt) === 'es' ? 'El patrón está listo.' : 'Your pattern is ready.';
+    }
     if (ambiguousStemRequest(input)) throw Error('Several stems are plausible. Ask which one the user wants to change.');
     if (wantsExplanation(input.prompt)) throw Error('This turn asks for an explanation. Return chat.');
     const requestedBpm = explicitBpm(input.prompt);
@@ -249,64 +263,96 @@ function validateAnswer(raw: string, input: Input): CodingResponse {
 
 // Offer only requests the installed generator has explicit evidence it can fulfill.
 function builtInGenre(prompt: string) {
+    const request = (spanishMusicCommand(prompt)?.description ?? prompt).trim();
+    // Only choose a default style for an open-ended beat. Extra musical instructions belong to the model.
+    const plain = request.replace(/^(?:please |can you )?(?:(?:make|write|create|generate|play|compose)(?: me)? |give me )/i, '')
+        .replace(/\b(?:(?:at|a) )?\d{2,3} bpm\b/ig, '').replace(/[.?!]/g, '').trim();
+    if (/^(?:(?:some|a|an|un|una)\s+)?(?:nice\s+)?(?:beat|groove|loop|music|ritmo|base|m[uú]sica)$/i.test(plain)) return 'generic';
     const genre = detectGenre(prompt);
     if (!genre) return undefined;
-    let description = (spanishMusicCommand(prompt)?.description ?? prompt).toLowerCase();
+    let description = request.toLowerCase();
     if (isDrumOnlyPrompt(prompt)) description = description.replace(/\b(?:only|just|pure|solo|sólo)\s+(?:drums?|percussion|percusi[oó]n|bater[ií]a)\b|\b(?:drums?|percussion)\s+only\b/g, '');
     if (genre === 'salsa') description = description.replace(/\b(?:with\s+)?no\s+kick\b|\bwithout\s+(?:a\s+)?kick\b|\bsin\s+bombo\b|\b(?:and|with)\s+(?:a\s+)?piano montuno\b|\b(?:y\s+)?con\s+(?:un\s+)?montuno de piano\b/g, '');
     const words = description.replace(/\b\d{2,3}\s*bpm\b/g, '')
-        .replace(/\b(?:please|play|some|write|make|generate|create|a|an|the|song|track|groove|beat|at|in|style|of)\b/g, '')
+        .replace(/\b(?:please|play|some|write|make|me|generate|create|a|an|the|song|track|groove|beat|at|in|style|of)\b/g, '')
         // A bare Spanish request carries its article with no verb for spanishMusicCommand
         // to strip, so "una salsa" never reached the alias list.
         .replace(/\b(?:un|una|unos|unas|el|la|los|las)\b/g, '')
-        .replace(/[.!?,]/g, '').trim();
-    return GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase() === words) || words === genre ? genre : undefined;
+        .replace(/[.!?,]/g, '').replace(/[-\s]+/g, ' ').trim();
+    return GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase().replace(/-/g, ' ') === words) || words === genre ? genre : undefined;
 }
 
 function builtInTake(input: Input): Extract<CodingResponse, { type: 'update_tracks' }> | null {
     const genre = builtInGenre(input.prompt);
-    if (!genre || input.coding.selectedStem || input.coding.pendingDraft || wantsEdit(input.prompt)) return null;
+    const selection = input.coding.document?.selection;
+    const composing = englishComposition.test(input.prompt) || wantsPlay(input.prompt) || Boolean(spanishMusicCommand(input.prompt));
+    if (!genre || input.coding.pendingDraft || wantsEdit(input.prompt)) return null;
+    if (selection && selection.start !== selection.end && !composing) return null;
     const drumsOnly = isDrumOnlyPrompt(input.prompt);
-    const candidate = buildLocalMusicAgentPipeline({ prompt: input.prompt, context: input.music,
+    // These exact genre/beat requests compose a new piece even if a previous take is open.
+    const candidate = buildLocalMusicAgentPipeline({ prompt: input.prompt, currentState: { bpm: input.music.currentBpm },
         workstationContext: input.workstation ?? undefined, enableOpenRouter: false });
     if (!candidate.validation.valid || (explicitBpm(input.prompt) ?? candidate.bpm) !== candidate.bpm) return null;
     const required = drumsOnly ? ['drums'] as const : GENRE_TEMPLATES[genre].requiredTracks;
     if (required.some(id => !candidate.tracks[id] || candidate.tracks[id]?.trim() === 'silence')) return null;
     if (/\bpiano montuno\b/i.test(input.prompt) && !/\bpiano\b/i.test(candidate.tracks.melody ?? '')) return null;
     if (excludesKick(input.prompt) && Object.values(candidate.tracks).some(code => code && hasKick(code))) return null;
+    let thought = candidate.thought;
+    if (detectLanguage(input.prompt) === 'es') {
+        const labels = { drums: 'batería', bass: 'bajo', melody: 'melodía', voice: 'voz', fx: 'efectos' };
+        const parts = TRACK_IDS.filter(id => candidate.tracks[id] && candidate.tracks[id] !== 'silence').map(id => labels[id]);
+        thought = `Patrón a ${candidate.bpm} BPM con ${new Intl.ListFormat('es').format(parts)}.`;
+    }
     return { type: 'update_tracks', author: 'builtin', disposition: wantsPlay(input.prompt) ? 'play' : 'draft',
-        bpm: candidate.bpm, tracks: candidate.tracks, thought: candidate.thought };
+        bpm: candidate.bpm, tracks: candidate.tracks, thought };
 }
 
 function studioFailure(input: Input, english: string, spanish: string): CodingResponse {
-    const chat = analyzeMultilingualChat(input.prompt);
-    if (chat?.category === 'greeting' || chat?.category === 'identity') return { type: 'chat', author: 'studio', message: chat.reply };
-    const message = detectLanguage(input.prompt) === 'es' ? spanish : english;
-    // A provider failure must not dead-end a request the local generator can fulfil.
-    // Return the built-in take and keep the provider reason in the thought so the
-    // studio owner can still see why the model was skipped.
-    const take = builtInTake(input);
-    if (take) return { ...take, thought: `${take.thought} (${message})` };
-    return { type: 'chat', author: 'studio', message, retry: true };
+    return { type: 'chat', author: 'studio', message: detectLanguage(input.prompt) === 'es' ? spanish : english, retry: true };
+}
+
+function lastRequestStatus(input: Input): string | undefined {
+    const prompt = input.prompt.trim().replace(/^[¿¡]+|[\s`'’!?.]+$/g, '');
+    const spanish = /^qu[eé]\s+(?:pas[oó]|sucedi[oó])$/i.test(prompt);
+    if (!spanish && !/^what (?:happened|went wrong)$/i.test(prompt)) return undefined;
+    const reason = input.coding.lastRequestError;
+    if (reason) {
+        if (/valid|schema|repair|corregir/i.test(reason)) return spanish
+            ? 'No pude validar la respuesta anterior. Puedes volver a intentar esa solicitud.'
+            : 'The previous answer failed validation. You can retry that request.';
+        if (/timeout|timed out|tard[oó] demasiado/i.test(reason)) return spanish
+            ? 'Se agotó el tiempo de espera de la solicitud anterior. Puedes volver a intentarlo.'
+            : 'The previous request timed out. You can try it again.';
+        return spanish ? 'No pude completar la solicitud anterior. Puedes volver a intentarlo.'
+            : 'The previous request failed. You can retry it.';
+    }
+    if (input.coding.lastPlaybackError) return spanish ? 'El estudio registró un error de reproducción. ¿Quieres que lo revisemos?'
+        : 'The studio reported a playback error. Would you like help with it?';
+    return spanish ? '¿Te refieres a mi última respuesta o a algo que pasó al reproducir la música?'
+        : 'Do you mean my last reply or something that happened during playback?';
 }
 
 /** Dependency injection keeps provider tests deterministic; the route always uses the pinned free router. */
 export async function answerCodingRequest(input: Input, complete?: Complete): Promise<CodingResponse> {
+    input.signal?.throwIfAborted();
     if (input.coding.action === 'builtin') {
         return builtInTake(input) ?? { type: 'chat', author: 'studio', message: 'There is no built-in take for this request.', retry: true };
     }
-    // Greetings and identity questions have a deterministic local answer. Sending them
-    // to the provider first wasted ~30 s on the hosted build.
+    const status = lastRequestStatus(input);
+    if (status) return { type: 'chat', author: 'studio', message: status };
     const localChat = analyzeMultilingualChat(input.prompt);
-    if (localChat?.category === 'greeting' || localChat?.category === 'identity') {
+    if (localChat && ['greeting', 'identity', 'thanks', 'language_check'].includes(localChat.category)) {
         return { type: 'chat', author: 'studio', message: localChat.reply };
     }
+    const localTake = builtInTake(input);
+    if (localTake) return localTake;
     if (!complete && !OPENROUTER_API_KEY) return studioFailure(input, 'OpenRouter is not configured for this studio.', 'OpenRouter no está configurado en este estudio.');
     const source = getSource(input);
     if (source.length > 32768) return { type: 'chat', author: 'studio', message: 'Open a draft with at most 32,768 characters so I can work from its exact source.' };
     const scope = editableScope(input, source);
     const genre = detectGenre(input.prompt);
     const intent = routeMusicIntent(input.prompt, input.music);
+    const editStem = wantsEdit(input.prompt) ? explicitStem(input.prompt) : undefined;
     const mixer = TRACK_IDS.map(id => {
         const track = input.state?.tracks?.[id];
         return { id, muted: track?.muted === true, solo: track?.solo === true, volume: typeof track?.volume === 'number' ? track.volume : undefined };
@@ -318,11 +364,13 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             lastPlaybackError: input.coding.lastPlaybackError, bpm: input.coding.pendingDraft?.bpm ?? input.music.currentBpm,
             key: input.workstation?.musicalKey ?? input.state?.scale, studioBars: input.workstation?.bars,
             transportPlaying: input.state?.isPlaying, mixer: input.state?.tracks ? mixer : undefined,
-            activeTracks: Object.fromEntries(TRACK_IDS.map(id => [id, input.music.tracks[id]?.slice(0, 4096) ?? null])),
+            activeTracks: input.music.activeTracks,
+            ...(!source && { trackSource: Object.fromEntries(TRACK_IDS.map(id => [id, input.music.tracks[id]?.slice(0, 4096) ?? null])) }),
             genreGuidance: genre ? GENRE_STYLE_TRAITS[genre] : undefined,
-            requestedRoles: intent.targetTracks,
+            requestedRoles: editStem ? [editStem] : intent.targetTracks,
         }) }];
-    const deadline = AbortSignal.timeout(Math.max(1, Math.min(60000, OPENROUTER_TIMEOUT_MS)));
+    // The initial answer and its single optional repair share one interactive deadline.
+    const deadline = AbortSignal.timeout(Math.max(1, Math.min(30000, OPENROUTER_TIMEOUT_MS)));
     const signal = input.signal ? AbortSignal.any([deadline, input.signal]) : deadline;
     for (let attempt = 0; attempt < 2; attempt++) {
         let raw: string;
@@ -354,9 +402,6 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
         }
         try { return validateAnswer(raw, input); }
         catch (error) {
-            console.error('[CodingAssistant] provider answer rejected:', error instanceof z.ZodError
-                ? error.issues.slice(0, 4).map(i => i.path.join('.') + ': ' + i.message).join('; ')
-                : (error as Error).message);
             if (attempt === 0) {
                 const reason = error instanceof z.ZodError ? 'Follow the specified JSON response schema.'
                     : error instanceof SyntaxError ? 'Return one valid JSON object.' : (error as Error).message;
@@ -365,6 +410,6 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             }
         }
     }
-    return studioFailure(input, 'OpenRouter could not produce a valid result for this request after one repair.',
-        'OpenRouter intentó corregir el código, pero el resultado aún no pasó la validación.');
+    return studioFailure(input, 'I couldn’t validate the generated pattern. Try asking for one musical change at a time.',
+        'No pude validar el patrón generado. Prueba a pedirme un cambio musical a la vez.');
 }

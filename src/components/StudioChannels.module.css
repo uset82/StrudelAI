@@ -1059,8 +1059,72 @@
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
 }
 
-.editor .editorCursor {
+.sourceTextarea {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 12px 16px 12px 68px;
+    border: 0;
+    background: transparent;
+    color: transparent;
+    font-family: var(--font-geist-mono), Consolas, monospace;
+    font-size: 13px;
+    line-height: 24px;
+    white-space: pre;
+    overflow: hidden;
+    outline: none;
+    resize: none;
+}
+
+.editor .sourceTextarea, .editor .wrapTextarea {
     caret-color: var(--g3d-chlorophyll, #7ee058);
+    pointer-events: auto;
+    user-select: text;
+    font-variant-ligatures: none;
+    tab-size: 2;
+}
+
+.sourceTextarea::placeholder, .wrapTextarea::placeholder { color: var(--g3d-lichen-text, #8fa293); }
+
+.completions {
+    position: absolute;
+    z-index: 30;
+    bottom: 4px;
+    left: 52px;
+    max-width: calc(100% - 60px);
+    max-height: min(42%, 224px);
+    overflow: auto;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 6px;
+    background: var(--g3d-subsoil);
+    box-shadow: var(--g3d-shadow-raised);
+}
+
+.completions button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 4px 8px;
+    border-inline-start: 2px solid transparent;
+    color: var(--g3d-sage);
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+.completions button[aria-selected="true"], .completions button:hover {
+    border-color: var(--g3d-brass);
+    color: var(--g3d-bone);
+    background: var(--g3d-moss);
+}
+
+@media (max-width: 639px) {
+    .sourceTextarea { padding-left: 48px; }
 }
 
 .editorFooter {

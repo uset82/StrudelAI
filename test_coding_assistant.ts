@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { answerCodingRequest } from './src/lib/music-agent/codingAssistant';
 import type { CodingContext } from './src/lib/music-agent/codingContract';
 import { buildMusicContext } from './src/lib/music/musicIntent';
+import { buildDisplayCode } from './src/lib/music-agent/soundDesign';
+import { checkAssistantEdit } from './src/lib/studio/editorBridge';
 
 const music = buildMusicContext({});
 const empty = { drums: null, bass: null, melody: null, voice: null, fx: null };
@@ -19,9 +21,71 @@ const document = {
 };
 const edit = (before: string, after: string) => JSON.stringify({ type: 'edit', thought: 'Updated the bass.', before, after });
 
+test('Spanish check-ins and questions about a failed turn stay in chat with a stem selected', async () => {
+    const noProvider = async () => assert.fail('conversational turns should use no provider calls');
+    const context: CodingContext = { document, history: [], selectedStem: 'drums' };
+    for (const prompt of ['como vas?', '¿Cómo te va?', 'hola, ¿cómo estás?']) {
+        const reply = await answerCodingRequest(input(prompt, context), noProvider);
+        assert.equal(reply.type, 'chat');
+        if (reply.type === 'chat') assert.match(reply.message, /bien/i);
+    }
+    const reply = await answerCodingRequest(input('que paso`?', {
+        ...context, lastRequestError: 'OpenRouter could not produce a valid result for this request after one repair.',
+    }), noProvider);
+    assert.equal(reply.type, 'chat');
+    if (reply.type === 'chat') {
+        assert.match(reply.message, /validar/);
+        assert.doesNotMatch(reply.message, /drums|batería|[0-9]+ BPM/i);
+    }
+});
+
+test('plain beat requests produce playable tracks without waiting for a provider', async () => {
+    let calls = 0;
+    for (const prompt of ['make me a nice beat', 'hazme un ritmo', 'make a house beat at 124 BPM', 'make a 90 BPM boom-bap beat']) {
+        const reply = await answerCodingRequest(input(prompt), async () => { calls++; throw Error('offline'); });
+        assert.equal(reply.type, 'update_tracks', prompt);
+        if (reply.type === 'update_tracks') {
+            assert.equal(reply.author, 'builtin');
+            assert.ok(checkAssistantEdit('', buildDisplayCode(reply.tracks, { bpm: reply.bpm })).ok);
+            assert.ok(reply.tracks.drums?.trim());
+            assert.ok(reply.tracks.bass?.trim());
+            if (prompt.includes('124')) assert.equal(reply.bpm, 124);
+            if (prompt.includes('90')) {
+                assert.equal(reply.bpm, 90);
+                assert.match(reply.tracks.drums ?? '', /RolandTR808_bd/);
+                assert.match(reply.tracks.bass ?? '', /note\(/);
+            }
+            if (prompt.startsWith('hazme')) assert.match(reply.thought, /batería/);
+        }
+    }
+    assert.equal(calls, 0);
+    const occupied = await answerCodingRequest({
+        ...input('Make a 90 BPM boom-bap beat.', {
+            document: { ...document, selection: { start: 18, end: 24 } }, history: [], selectedStem: 'bass',
+        }),
+        music: buildMusicContext({ currentCode: document.source, currentState: { bpm: 120 } }),
+    }, async () => { calls++; throw Error('offline'); });
+    assert.equal(calls, 0);
+    assert.equal(occupied.type, 'update_tracks');
+    if (occupied.type === 'update_tracks') {
+        assert.equal(occupied.bpm, 90);
+        assert.match(occupied.tracks.drums ?? '', /RolandTR808_bd/);
+    }
+});
+
+test('a custom composition returned as chat code is repaired into editor tracks', async () => {
+    let calls = 0;
+    const reply = await answerCodingRequest(input('Make a drum beat with a three-hit pickup'), async () =>
+        ++calls === 1 ? JSON.stringify({ type: 'chat', message: 'Here you go: s("bd bd sd")' }) :
+            JSON.stringify({ ...salsa, thought: 'Here is s("bd bd sd")', tracks: { ...empty, drums: "s('bd bd sd')" } }));
+    assert.equal(reply.type, 'update_tracks');
+    if (reply.type === 'update_tracks') assert.doesNotMatch(reply.thought, /s\("/);
+    assert.equal(calls, 2);
+});
+
 test('an excluded kick triggers one repair and a validated arrangement plays at the requested tempo', async () => {
     let requests = 0;
-    const result = await answerCodingRequest(input('Play salsa at 96 BPM with no kick and a piano montuno'), async messages => {
+    const result = await answerCodingRequest(input('Play salsa at 96 BPM with no kick and a piano montuno, with crisp accents'), async messages => {
         requests++;
         if (requests === 1) return JSON.stringify({ ...salsa, tracks: { ...salsa.tracks, drums: "s('bd sd')" } });
         assert.match(messages.at(-1)!.content, /excluded kick/);
@@ -103,7 +167,7 @@ test('describing music to play over does not request playback', async () => {
     if (result.type === 'update_tracks') assert.equal(result.disposition, 'draft');
 });
 
-test('invalid code, outages and limits never apply an automatic fallback', async () => {
+test('failed custom requests keep their scope, while supported genres work offline', async () => {
     let calls = 0;
     const invalid = await answerCodingRequest(input('Write an eight-bar bass'), async () => {
         calls++;
@@ -113,20 +177,18 @@ test('invalid code, outages and limits never apply an automatic fallback', async
     assert.equal(invalid.type, 'chat');
     if (invalid.type === 'chat') { assert.equal(invalid.retry, true); assert.equal(invalid.builtInAvailable, undefined); }
     calls = 0;
-    const quota = await answerCodingRequest(input('play some salsa'), async () => { calls++; throw { status: 429 }; });
+    const quota = await answerCodingRequest(input('play salsa with a flute solo'), async () => { calls++; throw { status: 429 }; });
     assert.equal(calls, 1);
     assert.equal(quota.type, 'chat');
-    if (quota.type === 'chat') assert.equal(quota.builtInAvailable, true);
+    if (quota.type === 'chat') assert.equal(quota.builtInAvailable, undefined);
     const local = await answerCodingRequest(input('play some salsa', { history: [], action: 'builtin' }), async () => assert.fail('should not call provider'));
     assert.equal(local.author, 'builtin');
 });
 
 test('explicit local salsa with a kick exclusion retains bass, piano montuno, and 96 BPM', async () => {
     const prompt = 'Play salsa at 96 BPM with no kick and a piano montuno.';
-    const failure = await answerCodingRequest(input(prompt), async () => { throw { status: 429 }; });
-    assert.equal(failure.type, 'chat');
-    if (failure.type === 'chat') assert.equal(failure.builtInAvailable, true);
     const local = await answerCodingRequest(input(prompt, { history: [], action: 'builtin' }));
+    assert.deepEqual(await answerCodingRequest(input(prompt), async () => { throw { status: 429 }; }), local);
     assert.equal(local.type, 'update_tracks');
     if (local.type === 'update_tracks') {
         assert.equal(local.bpm, 96);
@@ -144,7 +206,7 @@ test('explicit local salsa with a kick exclusion retains bass, piano montuno, an
     }
 });
 
-test('provider failures give safe, localized diagnostics and keep salsa available', async () => {
+test('custom requests get safe, localized diagnostics when the provider is unavailable', async () => {
     const internal = 'private-upstream-fixture';
     for (const [status, en, es] of [
         [401, /API key \(401\)/, /clave API del estudio \(401\)/],
@@ -155,7 +217,7 @@ test('provider failures give safe, localized diagnostics and keep salsa availabl
         [408, /timed out/, /tardó demasiado/],
         [undefined, /server connection/, /conexión del servidor/],
     ] as const) {
-        for (const [prompt, expected] of [['play some salsa', en], ['toca una salsa', es]] as const) {
+        for (const [prompt, expected] of [['play salsa with a flute solo', en], ['toca una salsa con un solo de flauta', es]] as const) {
             const reply = await answerCodingRequest(input(prompt), async () => {
                 throw { response: { status }, message: internal };
             });
@@ -164,10 +226,36 @@ test('provider failures give safe, localized diagnostics and keep salsa availabl
                 assert.match(reply.message, expected);
                 assert.equal(reply.message.includes(internal), false);
                 assert.equal(reply.retry, true);
-                assert.equal(reply.builtInAvailable, true);
+                assert.equal(reply.builtInAvailable, undefined);
             }
         }
     }
+});
+
+test('a slow edit and its repair share one deadline and never replace the draft with another song', async (t) => {
+    const deadline = new AbortController();
+    const budget = t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+        assert.ok(ms > 0 && ms <= 30_000);
+        return deadline.signal;
+    });
+    let attempts = 0;
+    const failure = await answerCodingRequest(input('Change the bass in the last bar', { history: [], document }), async (_, signal) => {
+        assert.equal(signal, deadline.signal);
+        if (++attempts === 1) return 'invalid JSON';
+        deadline.abort(new Error('timeout'));
+        return edit("note('a1')", "note('g1')");
+    });
+    assert.equal(budget.mock.callCount(), 1);
+    assert.equal(attempts, 2);
+    assert.equal(failure.type, 'chat');
+    if (failure.type === 'chat') assert.match(failure.message, /timed out/);
+});
+
+test('an explicit explanation can include a short Strudel example in chat', async () => {
+    const reply = await answerCodingRequest(input('How do I change the kick?', { history: [], document }), async () =>
+        JSON.stringify({ type: 'chat', message: 'In s("bd ~ bd ~"), bd plays the kick.' }));
+    assert.equal(reply.type, 'chat');
+    if (reply.type === 'chat') assert.match(reply.message, /bd plays/);
 });
 
 test('instrument and mix edits require a patch to existing source and new arrangements still compose', async () => {
@@ -182,6 +270,28 @@ test('instrument and mix edits require a patch to existing source and new arrang
     }
     const composed = await answerCodingRequest(input('Make a track with a piano montuno and conga', { history: [], document }), async () => JSON.stringify(salsa));
     assert.equal(composed.type, 'update_tracks');
+});
+
+test('naming the hi-hats targets drums even when Bass was last selected', async () => {
+    const source = document.source.replace("s('bd sd')", "stack(s('bd sd'), s('hh*4').gain(0.2))");
+    const ctx: CodingContext = { document: { ...document, source }, history: [], selectedStem: 'bass' };
+    for (const name of ['hi-hats', 'hihats', 'high hats', 'hats', 'hh']) {
+        let calls = 0;
+        const reply = await answerCodingRequest(input('Change only the ' + name, ctx), async messages => {
+            if (++calls === 1) {
+                const state = JSON.parse(messages.at(-1)!.content);
+                assert.deepEqual(state.requestedRoles, ['drums']);
+                const { start, end } = state.editableRange;
+                assert.match(source.slice(start, end), /hh\*4/);
+                assert.doesNotMatch(source.slice(start, end), /note\(/);
+                return edit("note('d2')", "note('f2')");
+            }
+            return edit('hh*4', 'hh*8');
+        });
+        assert.equal(calls, 2);
+        assert.equal(reply.type, 'code_proposal', name);
+        if (reply.type === 'code_proposal') assert.equal(reply.source, source.replace('hh*4', 'hh*8'));
+    }
 });
 
 test('Spanish commands distinguish playing, writing and custom arrangements', async () => {

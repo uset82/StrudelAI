@@ -113,6 +113,8 @@ assert.equal(isPureChatGreeting('synth'), false, 'synth prompt must not be mista
 assert.equal(isPureChatGreeting('chill'), false, 'mood prompt must not be mistaken for small-talk');
 assert.equal(isPureChatGreeting('dark'), false, 'mood prompt must not be mistaken for small-talk');
 assert.equal(isPureChatGreeting('hi'), true, 'hi is a greeting');
+assert.equal(isPureChatGreeting('como vas?'), true, 'an informal Spanish check-in stays in chat');
+assert.equal(isPureChatGreeting('¿Cómo vas? Hazme una base de hip hop'), false, 'a greeting followed by a music request still reaches the generator');
 assert.equal(isPureChatGreeting('hello'), true, 'hello is a greeting');
 assert.equal(isPureChatGreeting('hey there'), true, 'hey there is a greeting');
 assert.equal(isPureChatGreeting('what\'s up'), true, 'what is up is conversational');
@@ -576,7 +578,7 @@ assert.equal(formatStrudelDisplayCode(formattedRawStack), formattedRawStack, 'di
 const strudelCodeViewSource = readFileSync('src/components/StrudelCodeView.tsx', 'utf-8');
 assert.match(strudelCodeViewSource, /<textarea[\s\S]*aria-label="Strudel code editor"/, 'workspace should keep one editable textarea code editor');
 assert.match(strudelCodeViewSource, /onClick=\{copyCodeToClipboard\}\s+aria-label="Copy code"/, 'workspace should expose an accessible Copy code action');
-assert.match(strudelCodeViewSource, /onClick=\{replaceWorkspaceCode\}\s+aria-label="Replace workspace code"/, 'workspace should expose an accessible replace workspace code action');
+assert.match(strudelCodeViewSource, /aria-label="Format source"/, 'workspace should expose an accessible format source action');
 assert.match(strudelCodeViewSource, /strudel-code-highlight[\s\S]*aria-hidden="true"/, 'syntax highlight layer should remain accessibility-hidden');
 assert.doesNotMatch(strudelCodeViewSource, /Formatted \(selectable for copy\)|Selectable formatted Strudel code stack/i, 'workspace must not render a duplicate read-only formatted code box');
 
@@ -976,7 +978,7 @@ const invalidMelodicDrums = validateGeneratedTracks({
     fx: 'silence',
 }, 'drums only');
 assert.equal(invalidMelodicDrums.valid, false, 'melodic synth material should not validate as drums');
-assert.ok(invalidMelodicDrums.issues.some((issue) => issue.reason.includes('kick/snare/hat')), JSON.stringify(invalidMelodicDrums.issues));
+assert.ok(invalidMelodicDrums.issues.some((issue) => issue.trackId === 'drums' && /percussion/.test(issue.reason)), JSON.stringify(invalidMelodicDrums.issues));
 
 // ─── Regression: clean Strudel chains (no redundant nested parens) ─────────────
 const nastyNestedVoice = "(((((stack(note(m('<c4 e4 g4>'))).s('sawtooth').vowel('a').room(0.84)).delay(0.72)).slow(1.10)).gain(0.54)))";

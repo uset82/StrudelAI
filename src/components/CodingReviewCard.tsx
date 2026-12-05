@@ -15,7 +15,7 @@ interface ReviewProps {
 }
 
 export function CodingReviewCard({ review, failure, busy, onPreview, onApply, onPlay, onUndo, onDismiss, onRetry, onLocal }: ReviewProps) {
-    const diff = useMemo(() => review && lineDiff(review.original, review.source).diff, [review]);
+    const diff = useMemo(() => review && !review.workspace && lineDiff(review.original, review.source).diff, [review]);
     const retry = <button type="button" disabled={busy} className="optical-key" onClick={onRetry}>Retry</button>;
     if (!review && !failure) return null;
     const applied = review?.status === 'playing' || review?.status === 'applied';
@@ -27,17 +27,18 @@ export function CodingReviewCard({ review, failure, busy, onPreview, onApply, on
             </div>
         </div>}
         {review && <div>
-            <strong>{review.author === 'openrouter' ? 'OpenRouter' : 'Built-in generator'} · {applied ? 'Applied code' : 'Code draft'}</strong>
-            <details open={!applied} key={review.source}>
+            <strong>{review.workspace && applied ? 'Code updated in workspace'
+                : `${review.author === 'openrouter' ? 'OpenRouter' : 'Built-in generator'} · ${applied ? 'Applied code' : 'Code draft'}`}</strong>
+            {!review.workspace && <details open={!applied} key={review.source}>
                 <summary>Code</summary><pre tabIndex={0}>{review.source}</pre>
-            </details>
+            </details>}
             {diff && <details><summary>Changes</summary><pre tabIndex={0}>{diff}</pre></details>}
             {review.problem && <p role="status">{review.problem}</p>}
             <div className={styles.actions}>
                 {review.status === 'stale' ? (!failure && retry) : <>
                     {!applied && <button type="button" className={'optical-key' + (review.previewing ? ' optical-key--alive' : '')}
                         aria-pressed={review.previewing} disabled={busy} onClick={onPreview}>{review.previewing ? 'Stop preview' : 'Preview'}</button>}
-                    {(review.status === 'locked' || review.status === 'applied') && <button type="button" className="optical-key" disabled={busy} onClick={onPlay}>Play</button>}
+                    {!review.workspace && (review.status === 'locked' || review.status === 'applied') && <button type="button" className="optical-key" disabled={busy} onClick={onPlay}>Play</button>}
                     {!applied && <button type="button" className="optical-key optical-key--commit" disabled={busy} onClick={onApply}>Apply</button>}
                     {review.canUndo && <button type="button" className="optical-key" disabled={busy} onClick={onUndo}>Undo</button>}
                 </>}

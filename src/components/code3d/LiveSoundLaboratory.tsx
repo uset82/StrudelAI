@@ -1,12 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
     Activity,
     AudioLines,
     BarChart3,
     Drum,
-    Guitar,
     Headphones,
     Keyboard,
     LayoutGrid,
@@ -14,8 +13,9 @@ import {
     SlidersHorizontal,
     Waves,
 } from 'lucide-react';
-import { getStudioMasterAnalyser, readStudioMixerLevels, readStudioStemLevel } from '@/lib/audio/studioMeter';
-import type { InstrumentType, SonicSessionState, TrackState } from '@/types/sonic';
+import { readStudioStemLevel } from '@/lib/audio/studioMeter';
+import type { CodeMixChannel, CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
+import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { BotanicalSpectrumCanvas, StereoOscilloscopeCanvas } from './AudioTelemetryCanvases';
 import styles from './LiveSoundLaboratory.module.css';
 
@@ -28,27 +28,25 @@ export interface LiveSoundLaboratoryProps {
     onVolumeChange: (track: InstrumentType, value: number) => void;
     onMute: (track: InstrumentType) => void;
     onSolo: (track: InstrumentType) => void;
-    onTrackFx?: (track: InstrumentType, effect: keyof NonNullable<TrackState['fx']>, value: number) => void;
+    mixer: CodePlaybackMixer;
+    codeStems: readonly InstrumentType[] | null;
     reducedMotion?: boolean;
 }
 
 type LabChannelDef = {
-    id: string;
+    id: CodeMixChannel;
     label: string;
-    orbitTrack: InstrumentType | 'master' | 'reverb';
-    selectRole: InstrumentType;
     Icon: React.ComponentType<{ className?: string }>;
 };
 
 const LAB_CHANNELS: LabChannelDef[] = [
-    { id: 'audio', label: 'Audio', orbitTrack: 'master', selectRole: 'fx', Icon: Headphones },
-    { id: 'vocals', label: 'Vocals', orbitTrack: 'voice', selectRole: 'voice', Icon: Mic },
-    { id: 'drums', label: 'Drums', orbitTrack: 'drums', selectRole: 'drums', Icon: Drum },
-    { id: 'bass', label: 'Bass', orbitTrack: 'bass', selectRole: 'bass', Icon: AudioLines },
-    { id: 'guitar', label: 'Guitar', orbitTrack: 'melody', selectRole: 'melody', Icon: Guitar },
-    { id: 'piano', label: 'Piano', orbitTrack: 'melody', selectRole: 'melody', Icon: Keyboard },
-    { id: 'other', label: 'Other', orbitTrack: 'fx', selectRole: 'fx', Icon: LayoutGrid },
-    { id: 'reverb', label: 'Reverb', orbitTrack: 'reverb', selectRole: 'fx', Icon: Waves },
+    { id: 'master', label: 'Master', Icon: Headphones },
+    { id: 'voice', label: 'Vocals', Icon: Mic },
+    { id: 'drums', label: 'Drums', Icon: Drum },
+    { id: 'bass', label: 'Bass', Icon: AudioLines },
+    { id: 'melody', label: 'Melody', Icon: Keyboard },
+    { id: 'fx', label: 'FX', Icon: LayoutGrid },
+    { id: 'reverb', label: 'Reverb', Icon: Waves },
 ];
 
 function gainToDbLabel(gain: number): string {
@@ -66,10 +64,12 @@ export function LiveSoundLaboratory({
     onVolumeChange,
     onMute,
     onSolo,
-    onTrackFx,
+    mixer,
+    codeStems,
     reducedMotion = false,
 }: LiveSoundLaboratoryProps) {
     const meterFills = useRef<Record<string, HTMLSpanElement | null>>({});
+    const mix = useSyncExternalStore(mixer.subscribe, mixer.snapshot, mixer.snapshot);
 
     // Real-time GPU transform-only (scaleY) vertical meter loop — zero cold AudioContext, real telemetry only
     useEffect(() => {
@@ -78,7 +78,7 @@ export function LiveSoundLaboratory({
             for (const ch of LAB_CHANNELS) {
                 const el = fills[ch.id];
                 if (el) {
-                    el.style.transform = 'scaleY(0.04)';
+                    el.style.transform = 'scaleY(0)';
                     delete el.dataset.warm;
                 }
             }
@@ -90,24 +90,12 @@ export function LiveSoundLaboratory({
         const tick = (now: number) => {
             if (!document.hidden && now - last >= (reducedMotion ? 100 : 33)) {
                 last = now;
-                const liveAnalyser = analyser ?? getStudioMasterAnalyser();
-                const mix = readStudioMixerLevels(liveAnalyser);
-                const masterRms = mix?.master ? Math.min(1, Math.pow(10, mix.master.rmsDbfs / 20) * 3.2) : 0;
-
                 for (const ch of LAB_CHANNELS) {
                     const el = fills[ch.id];
                     if (!el) continue;
-                    let norm = 0;
-                    if (ch.orbitTrack === 'master') {
-                        norm = masterRms;
-                    } else if (ch.orbitTrack === 'reverb') {
-                        const revSend = tracks?.[selectedTrack]?.fx?.reverb ?? 0.25;
-                        norm = masterRms * Math.max(0.25, revSend);
-                    } else {
-                        const reading = mix?.tracks?.[ch.orbitTrack] ?? readStudioStemLevel(ch.orbitTrack);
-                        norm = reading ? Math.min(1, Math.pow(10, reading.rmsDbfs / 20) * 3.4) : 0;
-                    }
-                    const clamped = Math.max(0.04, Math.min(1, norm));
+                    const reading = ch.id === 'master' || ch.id === 'reverb' || codeStems
+                        ? mixer.level(ch.id) : readStudioStemLevel(ch.id);
+                    const clamped = reading ? Math.max(0, Math.min(1, Math.pow(10, reading.rmsDbfs / 20) * 3.4)) : 0;
                     el.style.transform = `scaleY(${clamped.toFixed(3)})`;
                     if (clamped > 0.78) el.dataset.warm = 'true';
                     else delete el.dataset.warm;
@@ -118,7 +106,7 @@ export function LiveSoundLaboratory({
 
         raf = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(raf);
-    }, [analyser, playing, tracks, selectedTrack, reducedMotion]);
+    }, [mixer, playing, codeStems, reducedMotion]);
 
     return (
         <section className={styles.lab} aria-label="Live Sound Laboratory" data-live-sound-lab="true">
@@ -162,7 +150,7 @@ export function LiveSoundLaboratory({
                     </div>
                 </div>
 
-                {/* Col 3: 8-Channel CNC Brass Hardware Mixer */}
+                {/* Master, five stem outputs and the stereo reverb return. */}
                 <div className={styles.card}>
                     <div className={styles.cardHeading}>
                         <SlidersHorizontal aria-hidden="true" />
@@ -171,17 +159,12 @@ export function LiveSoundLaboratory({
                     <div className={styles.mixerBank} role="group" aria-label="Studio channel mixer">
                         {LAB_CHANNELS.map((ch) => {
                             const Icon = ch.Icon;
-                            const roleState = tracks?.[ch.selectRole];
-                            const isReverb = ch.orbitTrack === 'reverb';
-                            const isPrimaryTrack =
-                                (ch.id === 'drums' && selectedTrack === 'drums') ||
-                                (ch.id === 'bass' && selectedTrack === 'bass') ||
-                                (ch.id === 'guitar' && selectedTrack === 'melody') ||
-                                (ch.id === 'vocals' && selectedTrack === 'voice') ||
-                                (ch.id === 'other' && selectedTrack === 'fx');
-                            const value = isReverb
-                                ? (tracks?.[selectedTrack]?.fx?.reverb ?? 0.45)
-                                : (roleState?.volume ?? 0.8);
+                            const stem = ch.id === 'master' || ch.id === 'reverb' ? null : ch.id;
+                            const isReverb = ch.id === 'reverb';
+                            const enabled = !stem || (codeStems ? codeStems.includes(stem) : Boolean(tracks?.[stem]));
+                            const roleState = !stem || codeStems ? mix[ch.id] : tracks?.[stem];
+                            const isPrimaryTrack = stem === selectedTrack;
+                            const value = roleState?.volume ?? 1;
                             const isMuted = Boolean(roleState?.muted);
                             const isSolo = Boolean(roleState?.solo);
 
@@ -190,18 +173,19 @@ export function LiveSoundLaboratory({
                                     key={ch.id}
                                     className={styles.strip}
                                     data-lab-channel={ch.id}
-                                    data-selected={isPrimaryTrack ? 'true' : undefined}
+                                    title={enabled ? undefined : 'No separate stem in this source. Use the Master fader.'}
+                                    data-selected={enabled && isPrimaryTrack ? 'true' : undefined}
                                 >
-                                    <button
-                                        type="button"
+                                    {stem ? <button type="button"
                                         className={styles.stripHead}
                                         aria-pressed={isPrimaryTrack}
                                         title={`Select ${ch.label}`}
-                                        onClick={() => onSelectTrack(ch.selectRole)}
+                                        disabled={!enabled}
+                                        onClick={() => onSelectTrack(stem)}
                                     >
                                         <Icon className={styles.stripIcon} />
                                         <span>{ch.label}</span>
-                                    </button>
+                                    </button> : <span className={styles.stripHead}><Icon className={styles.stripIcon}/><span>{ch.label}</span></span>}
 
                                     <div className={styles.faderRow}>
                                         <input
@@ -211,14 +195,12 @@ export function LiveSoundLaboratory({
                                             max={1}
                                             step={0.01}
                                             value={value}
-                                            aria-label={`${ch.label} ${isReverb ? 'reverb send' : 'level'}`}
+                                            disabled={!enabled}
+                                            aria-label={`${ch.label} ${isReverb ? 'return' : 'level'}`}
                                             onChange={(e) => {
                                                 const next = Number(e.target.value);
-                                                if (isReverb && onTrackFx) {
-                                                    onTrackFx(selectedTrack, 'reverb', next);
-                                                } else {
-                                                    onVolumeChange(ch.selectRole, next);
-                                                }
+                                                if (stem && !codeStems) onVolumeChange(stem, next);
+                                                else mixer.set(ch.id, { volume: next });
                                             }}
                                         />
                                         <span className={styles.meterTrack} aria-hidden="true">
@@ -232,7 +214,7 @@ export function LiveSoundLaboratory({
                                     </div>
 
                                     <span className={styles.dbReadout}>
-                                        {isReverb ? `${Math.round(value * 100)}%` : gainToDbLabel(value)}
+                                        {!enabled ? '—' : isReverb ? `${Math.round(value * 100)}%` : gainToDbLabel(value)}
                                     </span>
 
                                     <div className={styles.stripMs}>
@@ -242,20 +224,22 @@ export function LiveSoundLaboratory({
                                             data-kind="mute"
                                             aria-pressed={isMuted}
                                             aria-label={`Mute ${ch.label}`}
-                                            onClick={() => onMute(ch.selectRole)}
+                                            disabled={!enabled}
+                                            onClick={() => stem && !codeStems ? onMute(stem) : mixer.set(ch.id, { muted: !isMuted })}
                                         >
                                             M
                                         </button>
-                                        <button
+                                        {stem && <button
                                             type="button"
                                             className={styles.msKey}
                                             data-kind="solo"
                                             aria-pressed={isSolo}
                                             aria-label={`Solo ${ch.label}`}
-                                            onClick={() => onSolo(ch.selectRole)}
+                                            disabled={!enabled}
+                                            onClick={() => !codeStems ? onSolo(stem) : mixer.set(ch.id, { solo: !isSolo })}
                                         >
                                             S
-                                        </button>
+                                        </button>}
                                     </div>
                                 </div>
                             );

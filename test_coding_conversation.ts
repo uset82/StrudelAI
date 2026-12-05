@@ -10,14 +10,18 @@ const arrangement = {
     tracks: { drums: null, bass: 'note("d2 a1").s("triangle")', melody: null, fx: null, voice: null },
 } satisfies CodingResponse;
 
-function session() {
-    let live = { documentId: 'one', revision: 0, source: '// Original\ns("hh")', bpm: 120 };
+function session(applyInWorkspace = false) {
+    let live = { documentId: 'one', revision: 0, source: '// Original\ns("hh")', bpm: 120, applyInWorkspace };
     let heard = '', unlocked = false;
+    let cycle: (() => void) | undefined;
     const editor = createCodingEditorAdapter(() => ({
         read: () => live,
         write: (source, bpm) => { live = { ...live, revision: live.revision + 1, source, bpm: bpm ?? live.bpm }; },
         unlock: async gesture => unlocked || gesture && (unlocked = true),
         audition: async (source, _bpm, current) => { if (!current()) return false; heard = source; return true; },
+        updatePlaying: async (source, _bpm, current) => {
+            if (heard) cycle = () => { if (heard && current()) heard = source; };
+        },
         stop: () => { heard = ''; },
     }));
     const conversation = new CodingConversation();
@@ -25,9 +29,55 @@ function session() {
     const retry = async (action?: 'builtin') => { actions.push(action); };
     const receive = async (response: CodingResponse) => conversation.receive('write a bass line', response,
         await editor.snapshot(), editor, retry, () => {});
-    return { conversation, receive, editor, retry, actions, live: () => live, heard: () => heard,
+    return { conversation, receive, editor, retry, actions, live: () => live, heard: () => heard, cycle: () => cycle?.(),
         switchDocument: () => { live = { ...live, documentId: 'two' }; } };
 }
+
+test('the Code workspace applies valid code immediately with Undo, even when audio is locked', async () => {
+    const s = session(true);
+    const original = s.live();
+    await s.receive({ ...arrangement, disposition: 'play' });
+    const review = s.conversation.snapshot().review!;
+    assert.equal(review.status, 'applied');
+    assert.equal(review.workspace, true);
+    assert.equal(s.live().source, review.source);
+    assert.equal(s.heard(), '');
+    assert.equal(s.conversation.context(await s.editor.snapshot()).pendingDraft, undefined);
+    await s.conversation.undo();
+    assert.equal(s.live().source, original.source);
+    assert.equal(s.live().bpm, original.bpm);
+});
+
+test('live workspace applies and undoes at the next cycle, and Stop cancels a queued change', async () => {
+    const s = session(true);
+    const original = s.live().source;
+    await s.editor.play(await s.editor.snapshot(), original, undefined, true);
+    await s.receive(arrangement);
+    const applied = s.live().source;
+    assert.notEqual(applied, original);
+    assert.equal(s.heard(), original);
+    s.cycle();
+    assert.equal(s.heard(), applied);
+    await s.conversation.undo();
+    assert.equal(s.heard(), applied);
+    s.cycle();
+    assert.equal(s.heard(), original);
+    const pending = await s.editor.snapshot();
+    s.editor.stop();
+    await s.conversation.receive('write a bass line', arrangement, pending, s.editor, s.retry, () => {});
+    s.cycle();
+    assert.equal(s.live().source, applied);
+    assert.equal(s.heard(), '');
+});
+
+test('a musical reply for an old document leaves the current editor untouched', async () => {
+    const s = session(true);
+    const old = await s.editor.snapshot();
+    s.switchDocument();
+    await s.conversation.receive('write a bass line', arrangement, old, s.editor, s.retry, () => {});
+    assert.equal(s.live().source, old.source);
+    assert.match(s.conversation.snapshot().failure!.message, /editor changed/i);
+});
 
 test('draft, preview, apply, playback and undo preserve source and tempo', async () => {
     const s = session();

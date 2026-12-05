@@ -15,6 +15,7 @@ export const codingContextSchema = z.object({
     document: codingDocumentSchema.optional(),
     selectedStem: TrackIdSchema.optional(),
     lastPlaybackError: z.string().max(500).optional(),
+    lastRequestError: z.string().max(500).optional(),
     history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(2048) })).max(12),
     pendingDraft: z.object({ source: z.string().max(32768), bpm: z.number().int().min(40).max(240).optional() }).optional(),
     action: z.literal('builtin').optional(),

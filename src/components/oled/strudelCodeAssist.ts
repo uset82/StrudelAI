@@ -1,41 +1,15 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
-import { snippetCompletion, type Completion, type CompletionContext } from '@codemirror/autocomplete';
-import { STUDIO_SOUNDS } from '@/lib/audio/studioSoundCatalog';
+import { snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
+import { strudelCompletionRange } from '@/lib/strudel/editorCompletions';
 import { HOME_VOICE_SAMPLE, useHomeVoiceSession } from '@/lib/studio/homeVoiceSession';
 
-const snippets: Record<string, string> = {
-    s: 's("${bd ~ sd ~}")', note: 'note("${c3 eb3 g3}")', n: 'n("${0 2 4}")',
-    stack: 'stack(\n  ${s("bd sd")},\n  ${note("c2 g2").s("sine")}\n)', slowcat: 'slowcat(${s("bd")}, ${s("sd")})',
-};
-const methods: Record<string, string> = {
-    gain: '0.7', lpf: '1200', hpf: '160', resonance: '2', pan: '0.5', fast: '2', slow: '2',
-    room: '0.3', roomsize: '2', delay: '0.25', delaytime: '0.375', delayfeedback: '0.3',
-    attack: '0.01', release: '0.3', speed: '1', crush: '8', s: '"sine"', scale: '"C:minor"',
-};
-const patterns = Object.entries(snippets).map(([label, template]) => snippetCompletion(template, { label, type: 'function', detail: 'Strudel pattern' }));
-const modifiers = Object.entries(methods).map(([label, example]) => snippetCompletion(
-    label + '(${' + example + '})', { label, type: 'method', detail: 'Strudel modifier' },
-));
-const sounds: Completion[] = [
-    ...Object.entries({ bd: 'Kick', sd: 'Snare', hh: 'Closed hat', oh: 'Open hat', cp: 'Clap', rim: 'Rimshot',
-        sine: 'Sine wave', triangle: 'Triangle wave', sawtooth: 'Sawtooth wave', square: 'Square wave', white: 'White noise' })
-        .map(([label, detail]) => ({ label, detail, type: 'constant' })),
-    ...Object.entries(STUDIO_SOUNDS).map(([label, sound]) => ({ label, detail: sound.label, type: 'constant' })),
-];
-const notes = [1, 2, 3, 4, 5].flatMap(octave => ['c', 'd', 'eb', 'e', 'f', 'g', 'ab', 'a', 'bb', 'b']
-    .map(note => ({ label: note + octave, type: 'constant', detail: 'Note' })));
-
 export function strudelCompletions(context: CompletionContext) {
-    const before = context.state.sliceDoc(context.state.doc.lineAt(context.pos).from, context.pos);
-    const word = context.matchBefore(/[\w#]*$/);
-    if (!word || (!word.text && !context.explicit && !before.endsWith('.'))) return null;
-    const literal = /\b(s|sound|note)\s*\(\s*(["'])(?:(?!\2).)*$/.exec(before);
-    const voice = useHomeVoiceSession.getState().take
-        ? [{ label: HOME_VOICE_SAMPLE, detail: 'Your voice take', type: 'constant' }]
-        : [];
-    const options = literal ? (literal[1] === 'note' ? notes : [...sounds, ...voice])
-        : /\.\w*$/.test(before) ? modifiers : patterns;
-    return { from: word.from, options, validFor: /^[\w#]*$/ };
+    const range = strudelCompletionRange(context.state.doc.toString(), context.pos, context.explicit,
+        useHomeVoiceSession.getState().take ? HOME_VOICE_SAMPLE : undefined);
+    if (!range) return null;
+    const hasArguments = /^\s*\(/.test(context.state.sliceDoc(range.to));
+    const options = range.options.map(option => option.template && !hasArguments ? snippetCompletion(option.template, option) : option);
+    return { from: range.from, to: range.to, options };
 }
 
 export interface StrudelIssue {

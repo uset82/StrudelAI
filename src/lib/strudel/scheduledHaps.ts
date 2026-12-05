@@ -1,4 +1,5 @@
 import { STUDIO_ORBITS } from '../audio/studioMeter';
+import { CODE_ORBITS } from '../studio/codeMixerRouting';
 
 export type StudioTrackId = 'drums' | 'bass' | 'melody' | 'voice' | 'fx';
 
@@ -15,7 +16,8 @@ export interface ScheduledHapEvent {
 
 type Listener = (event: ScheduledHapEvent) => void;
 const notes: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
-const tracks = new Map(Object.entries(STUDIO_ORBITS).map(([track, orbit]) => [orbit, track as StudioTrackId]));
+const tracks = new Map([...Object.entries(STUDIO_ORBITS), ...Object.entries(CODE_ORBITS)]
+    .map(([track, orbit]) => [orbit, track as StudioTrackId]));
 const noteName = /^([a-g])([#b♯♭s]?)(-?\d+)?$/iu;
 
 function finite(value: unknown): value is number {
