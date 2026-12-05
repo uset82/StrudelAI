@@ -1,6 +1,6 @@
 {
   "name": "strudelai",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
   "author": {
     "name": "Carlos Carpio"

@@ -11,7 +11,7 @@ In the desktop Plugins directory, choose **Add plugin marketplace**. Set **Sourc
 StrudelAI-Sites-Plugin-Integration/public-plugin
 ```
 
-Select **Add marketplace**, open **StrudelAI Plugins**, and install **StrudelAI**. For an existing installation, refresh the marketplace and check the installed version. Version 0.1.2 uses the desktop MCP format for the registered Auth0 client. Each musician signs in and approves their own studio session. Keep the studio tab open for playback and pairing.
+Select **Add marketplace**, open **StrudelAI Plugins**, and install **StrudelAI**. For an existing installation, refresh the marketplace and check the installed version. Version 0.1.3 loads the registered Auth0 client and reads the studio audience from the server’s OAuth metadata. Each musician signs in and approves their own studio session. Keep the studio tab open for playback and pairing.
 
 The desktop callback registered in Auth0 is `http://127.0.0.1:32471/callback/AG-n1lNgdUqM`. Codex listens on the musician's loopback interface during sign-in. The OpenAI directory connection uses its own redirect URI from the submission portal.
 

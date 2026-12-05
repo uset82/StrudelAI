@@ -9,7 +9,7 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent / "public-plugin"
 DESKTOP = SOURCE / "codex"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 CALLBACK_PORT = 32471
 
 
@@ -44,7 +44,8 @@ def contents():
         "type": "http",
         "url": endpoint,
         "scopes": auth["baseScopes"],
-        "oauth_resource": endpoint,
+        # Codex takes the resource from protected-resource discovery. A static
+        # override would add a second resource parameter to the Auth0 request.
         "oauth": {
             "clientId": auth["client"]["clientId"],
             "callbackUrl": f"http://127.0.0.1:{CALLBACK_PORT}/callback/{callback_id}",
