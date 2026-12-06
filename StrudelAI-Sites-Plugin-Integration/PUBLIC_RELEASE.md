@@ -45,6 +45,18 @@ On December 5, 2026 the public studio returned HTTP 200. Both the public MCP end
 
 ## Configure the existing Site
 
+### Restore production sign-in on StrudelAI
+
+The existing public Site is `appgprj_6b12ea53abec8191b66eef1cb8420e33`. Its version 4 Worker at Site source commit `b0aa74ce9d3398939ecc6a41c4128af4a747d092` already serves the plugin routes. On December 6, 2026 that build returned the expected OAuth metadata and Bearer challenge locally with the public settings below. The live deployment still returned HTTP 503 on both routes.
+
+- [ ] Open StrudelAI in the owning workspace. Read its production settings revision and identify the saved version behind the current successful deployment. Record its deployment ID. Keep the public audience and any newer studio work.
+- [ ] Apply [the five production settings](production-pairing.settings.json) through Sites' production environment settings. The JSON can also be passed directly to `update_environment_variables`. It contains only public values and updates only those keys.
+- [ ] Keep the existing Neon secret `AETHER_HOSTED_PAIRING_DATABASE_URL`. Confirm that `STRUDEL_PLUGIN_SESSION_KEY` and `AETHER_HOSTED_PAIRING_RATE_KEY_SECRET` are separate, persistent server secrets. If either is missing, generate 32 random bytes for that key, encode them as base64 or hex, and store it as a secret. Record the settings revision after saving.
+- [ ] From the GitHub release checkout, run `npm run studio:plugin:preflight` in a server environment with the intended production bindings supplied securely. It verifies the five public values, pairing secrets, database access, three tables and required indexes. The Site settings panel redacts secrets on read. A skipped database query leaves this step open.
+- [ ] In Sites, redeploy the current saved studio version, wait for success, and record the new deployment ID and the settings revision it uses. The existing public address is [the Code studio](https://strudelai.uset182.chatgpt.site/#studio=code).
+- [ ] Run `npm run studio:plugin:verify` from the release checkout. Both checks must pass. The first verifies HTTP 200, the canonical resource, exact Auth0 issuer and scope. The second sends an anonymous MCP initialization and verifies HTTP 401 and its Bearer challenge.
+- [ ] Start sign-in from the installed Git marketplace plugin, grant `studio:control`, then call `pair_studio` with `{}`. Give the returned `studioUrl` to the musician. In that tab the musician approves direct control and mixer sharing. Verify a read, a track edit and a mixer change. While stopped, use **Run mix** to hear the beat. During playback listen across the next cycle. Confirm the applied edits with `edit_status`, then disconnect.
+
 ### First-time setup for the owner
 
 The public studio can open and play music on its own. To use the directory plugin, each musician needs an account that the plugin can recognize, and the studio needs a database to remember which session that musician approved.

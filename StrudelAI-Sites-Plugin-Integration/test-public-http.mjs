@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { verifyPublicSignIn } from './verify-production-sign-in.mjs';
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // Next's webpack entrypoint paths must be relative to a directory on the same drive as its modules.
@@ -21,7 +22,6 @@ const fixture = await mkdtemp(join(tempRoot, 'strudel-next-plugin-'));
 const host = '127.0.0.1';
 const canonicalOrigin = 'https://studio.example.test';
 const endpoint = '/api/strudel-plugin/mcp';
-const metadataPath = '/.well-known/oauth-protected-resource' + endpoint;
 const directoryChallenge = 'fixture-public-domain-proof';
 const clients = [];
 let next, issuer, modulesLinked = false;
@@ -96,13 +96,8 @@ try {
         if (response.status >= 500) throw new Error(path + ' failed: ' + response.status + '\n' + logs);
         return response;
     }
-    const meta = await fetchApp(metadataPath);
-    assert.equal(meta.status, 200);
-    assert.equal((await meta.json()).resource, canonicalOrigin + endpoint);
+    await verifyPublicSignIn({ origin: canonicalOrigin, issuer: authority, request: fetchApp });
     assert.equal(await (await fetchApp('/.well-known/openai-apps-challenge')).text(), directoryChallenge);
-    const anonymous = await fetchApp(endpoint, { method: 'POST' });
-    assert.equal(anonymous.status, 401);
-    assert.match(anonymous.headers.get('www-authenticate'), /resource_metadata=.*oauth-protected-resource/);
 
     async function connect(sub) {
         const token = await new SignJWT({ scope: 'studio:control' })

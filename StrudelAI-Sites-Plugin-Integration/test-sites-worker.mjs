@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { verifyPublicSignIn } from './verify-production-sign-in.mjs';
 
 const [projectPath] = process.argv.slice(2);
 if (!projectPath) throw new Error('Usage: node test-sites-worker.mjs <built-sites-project-directory>');
@@ -24,22 +25,20 @@ for (const file of files) {
 }
 assert.equal(modules[0]?.path, entry, 'Missing configured worker entry');
 
-const origin = 'https://studio.example.test';
-const issuer = 'https://issuer.example.test';
+const settings = JSON.parse(await readFile(new URL('./production-pairing.settings.json', import.meta.url), 'utf8'));
+const production = Object.fromEntries(settings.set_values.map(({ key, value }) => [key, value]));
+const origin = production.STRUDEL_PLUGIN_ORIGIN;
 const challenge = 'local-worker-domain-challenge';
-const endpoint = '/api/strudel-plugin/mcp';
-const metadataPath = '/.well-known/oauth-protected-resource' + endpoint;
 const mf = new Miniflare({
     modules,
     modulesRoot: dist,
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
     bindings: {
-        STRUDEL_PLUGIN_ORIGIN: origin,
-        STRUDEL_PLUGIN_OAUTH_ISSUER: issuer,
+        ...production,
+        // These fixtures exercise the separate Site gateway and domain proof locally.
         STRUDEL_PLUGIN_DOMAIN_CHALLENGE: challenge,
         STRUDEL_PLUGIN_SITES_GATEWAY: '1',
-        AETHER_HOSTED_PAIRING_ORIGINS: origin,
     },
     outboundService: () => new Response('External network disabled in the worker smoke test', { status: 503 }),
 });
@@ -59,10 +58,10 @@ try {
     const head = await check('/.well-known/openai-apps-challenge', 200, { method: 'HEAD' });
     assert.equal(await head.text(), '');
     await check('/.well-known/openai-apps-challenge', 405, post({}));
-    const meta = await (await check(metadataPath, 200)).json();
-    assert.equal(meta.resource, origin + endpoint);
-    assert.deepEqual(meta.authorization_servers, [issuer]);
-    assert.deepEqual(meta.scopes_supported, ['studio:control']);
+    await verifyPublicSignIn({
+        origin, issuer: production.STRUDEL_PLUGIN_OAUTH_ISSUER,
+        request: (path, options) => mf.dispatchFetch(origin + path, options),
+    });
 
     const list = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
     const site = await check('/mcp', 200, post(list, { 'oai-authenticated-user-id': 'local-fixture' }));
@@ -70,10 +69,6 @@ try {
     assert.deepEqual(result.result.tools.map(tool => tool.name).sort(),
         ['edit_status', 'edit_tracks', 'mix_tracks', 'pair_studio', 'read_studio']);
     await check('/mcp', 401, post(list));
-    const denied = await check(endpoint, 401, post(list));
-    const auth = denied.headers.get('WWW-Authenticate') ?? '';
-    assert.ok(auth.includes('resource_metadata="' + origin + metadataPath + '"'));
-    assert.ok(auth.includes('scope="studio:control"'));
 
     const approve = '/api/strudel-plugin/approve';
     await check(approve, 403, post({}));
