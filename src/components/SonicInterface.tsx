@@ -407,6 +407,27 @@ export default function SonicInterface() {
     const [landscapePromptOpen, setLandscapePromptOpen] = useState(false);
     const [portraitPromptCollapsed, setPortraitPromptCollapsed] = useState(false);
     const codeModeGroupRef = useRef<HTMLDivElement>(null);
+    const toolsPopoverRef = useRef<HTMLDetailsElement>(null);
+    const [reviewPending, setReviewPending] = useState(false);
+    useEffect(() => {
+        const dismissOutside = (event: PointerEvent) => {
+            const popover = toolsPopoverRef.current;
+            if (popover?.open && !event.composedPath().includes(popover)) popover.open = false;
+        };
+        const dismissEscape = (event: KeyboardEvent) => {
+            const popover = toolsPopoverRef.current;
+            if (!popover?.open || event.key !== 'Escape' || event.defaultPrevented) return;
+            event.preventDefault();
+            popover.open = false;
+            popover.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
+        };
+        document.addEventListener('pointerdown', dismissOutside, true);
+        document.addEventListener('keydown', dismissEscape);
+        return () => {
+            document.removeEventListener('pointerdown', dismissOutside, true);
+            document.removeEventListener('keydown', dismissEscape);
+        };
+    }, []);
     useEffect(() => {
         if (viewMode !== 'simple') return;
         const frame = requestAnimationFrame(() => {
@@ -1319,6 +1340,7 @@ export default function SonicInterface() {
             const target = event.target instanceof HTMLElement ? event.target : null;
             if (target?.closest('[data-ssnn-menus]')) return;
             if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
+            if (event.code === 'Space' && toolsPopoverRef.current?.contains(target)) return;
             if (event.code === 'Space' && target?.closest(
                 '[data-studio-chat-dock] :is(button, a, summary, audio), .wb-prompt button, .ssnn-lab :is(button, a, summary, [role="button"])',
             )) return;
@@ -2017,9 +2039,21 @@ export default function SonicInterface() {
                                                 </button>
                                             ))}
                                         </div>
-                                        <details className={vibeStyles.toolsPopover}>
-                                            <summary className="optical-key optical-key--secondary" aria-label="Studio IDE pairing and mixer drafts" title="IDE pairing & mixer drafts">
+                                        <span className="sr-only" role="status">{reviewPending ? 'A studio edit is waiting for review.' : ''}</span>
+                                        <details ref={toolsPopoverRef} className={vibeStyles.toolsPopover} onToggle={event => {
+                                            const popover = event.currentTarget;
+                                            if (event.target === popover && popover.open && reviewPending) {
+                                                const review = popover.querySelector<HTMLElement>('[data-studio-change-review]');
+                                                const pairing = review?.closest('details');
+                                                if (pairing) pairing.open = true;
+                                                review?.focus();
+                                            }
+                                        }}>
+                                            <summary className="optical-key optical-key--secondary"
+                                                aria-label={reviewPending ? 'Review pending studio edit' : 'Studio IDE pairing and mixer drafts'}
+                                                title={reviewPending ? 'Review pending studio edit' : 'IDE pairing & mixer drafts'}>
                                                 <Wrench size={13} aria-hidden="true"/>
+                                                {reviewPending && <span>Review edit</span>}
                                             </summary>
                                             <div className={vibeStyles.toolsMenu}>
                                                 {rackTake && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
@@ -2030,7 +2064,7 @@ export default function SonicInterface() {
                                                     writeEditorSource(sessionSource);
                                                 }}>Load session code</button>}
                                                 <MixerDraftPanel {...mixer.controls}/>
-                                                <StudioPairingPanel directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                <StudioPairingPanel onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>

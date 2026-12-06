@@ -23,7 +23,7 @@ const schemas = {
 type Tool = keyof typeof schemas;
 const descriptions: Record<Tool, [string, string]> = {
     pair_studio: ['Request a studio connection', 'Show studioUrl and its local approval deadline from expiresAt. The musician can paste the full link in the Code tab containing their draft or open it for a new tab. Read the studio after approval.'],
-    read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls, including their separate revisions.'],
+    read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls with their separate revisions. When available, check scoreState and editableTrackIds before editing and mixer.routedTrackIds before mixing.'],
     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Reuse requestId when retrying. Read edit_status for the browser result.'],
     edit_status: ['Check an edit', 'Read the status of a change requested through this plugin. A pending receipt means the browser has not confirmed the edit.'],
@@ -87,7 +87,16 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
             const { gain, muted, solo } = mix.tracks[track];
             return [track, { gain, muted, solo }];
         }));
-        return { revision: snapshot.revision, tracks: snapshot.tracks, mixer: mix ? { revision: mix.revision, bpm: mix.bpm, tracks } : null };
+        const { scoreState } = snapshot;
+        return {
+            revision: snapshot.revision, tracks: snapshot.tracks,
+            ...(scoreState ? { scoreState, editableTrackIds: scoreState === 'unmapped' ? [] : STUDIO_TRACKS } : {}),
+            ...(scoreState === 'unmapped' ? {
+                recoveryHint: 'Ask the musician to place their existing music in a top-level stack with one labelled section per track. For example: stack(\n  // drums\n  s("bd*4")\n). Read the studio again after they finish.',
+            } : {}),
+            mixer: mix ? { revision: mix.revision, bpm: mix.bpm, tracks,
+                ...(mix.routedTrackIds ? { routedTrackIds: mix.routedTrackIds } : {}) } : null,
+        };
     }
     if (name === 'edit_status') {
         const input = schemas.edit_status.parse(raw);

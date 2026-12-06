@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useGardenComparison } from './GardenComparisonContext';
+import styles from './code3d/VibeCoderWorkspace.module.css';
 import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
 import type { StudioPairedGardenVariation } from '@/lib/studio/gardenPaired';
 import { STUDIO_TRACKS, type StudioProject } from '@/lib/studio/commands';
@@ -144,7 +145,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge }: {
+export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
     directPort: BrowserControlPort;
     project: StudioProject;
     projectName: string;
@@ -166,6 +167,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     isTransportAudioUnlocked: () => boolean;
     performPairedTransport: (action: StudioTransportAction, stillAuthorized: () => boolean) => boolean;
     editorBridge: CodeEditorBridge;
+    onReviewPending: (pending: boolean) => void;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canControl, setCanControl] = useState(false);
@@ -174,7 +176,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const [consentedDocument, setConsentedDocument] = useState<string | null>(null);
     const consentHintId = useId();
     const panelRef = useRef<HTMLDetailsElement>(null);
-    const [review, setReview] = useState<(ControlReview & { direct: boolean }) | null>(null);
+    const [review, setReview] = useState<(ControlReview & { direct: boolean; expiresAt: number }) | null>(null);
     const [undoControl, setUndoControl] = useState<(() => boolean) | null>(null);
     const reviewedAcks = useRef(new Map<string, StudioDirectAck>());
     const [canDraft, setCanDraft] = useState(false);
@@ -203,6 +205,20 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const publicForm = connectionRequest !== null;
     const request = connectionRequest ? readConnectionRequest(connectionRequest) : null;
     const publicConsent = consentedDocument !== null && consentedDocument === directPort.read().id;
+
+    useEffect(() => {
+        if (!review) return;
+        onReviewPending(true);
+        if (panelRef.current) panelRef.current.open = true;
+        const timer = window.setTimeout(() => {
+            setReview(null);
+            setNotice('This edit expired. Ask for a fresh change to review.');
+        }, Math.max(0, review.expiresAt - Date.now()));
+        return () => {
+            window.clearTimeout(timer);
+            onReviewPending(false);
+        };
+    }, [review, onReviewPending]);
 
     useEffect(() => {
         const url = new URL(window.location.href);
@@ -310,7 +326,10 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (!isCurrent()) return;
                 if (commandUpdate) session.dj.sent(commandUpdate);
                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
-                if (wasPaired && !result.paired) session.dj.close();
+                if (wasPaired && !result.paired) {
+                    session.dj.close();
+                    setReview(null);
+                }
                 if (navigator.onLine) perform.acceptSync(attempt, result);
                 else perform.failSync(attempt);
                 attempt = undefined;
@@ -339,7 +358,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                             : { ack: { requestId: cmd.requestId, status: 'rejected' as const, reason: 'Direct control is unavailable.' } };
                         ack = outcome.ack;
                         directResults.set(cmd.requestId, ack);
-                        if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct) });
+                        if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct), expiresAt: Math.min(session.expiresAt, cmd.expiresAt) });
                         if (outcome.undo && ack.status === 'applied') setUndoControl(() => outcome.undo!);
                         setNotice(ack.status === 'applied' ? 'Change applied to your Code workspace.' :
                             ack.status === 'staged' ? 'Compare the proposed edit below.' : ack.reason ?? 'The change could not be applied.');
@@ -585,7 +604,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
 
     return (
         <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
-            <summary className="cursor-pointer font-medium text-slate-100">{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
+            <summary className={styles.pairingDisclosure}>{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
             {!session && !publicForm && (
                 <a href="/install/index.html" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">
                     Get the StrudelAI plugin
@@ -597,7 +616,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             {!session ? (
                 <>
                     {(sameOriginHosted || publicForm) && <label className="my-2 grid gap-1">ChatGPT connection request
-                        <input aria-label="ChatGPT connection request" value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
+                        <input aria-label="ChatGPT connection request" className={styles.pairingInput} value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
                             onChange={event => {
                                 const value = event.currentTarget.value;
                                 setConnectionRequest(value || null);
@@ -656,7 +675,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
                 </div>
             )}
-            {review && session && <section aria-label="Review studio change">
+            {review && session && <section aria-label="Review studio change" tabIndex={-1} data-studio-change-review>
                 <details open><summary>Current</summary><pre className="max-h-36 overflow-auto">{review.before}</pre></details>
                 <details open><summary>Proposed</summary><pre className="max-h-36 overflow-auto">{review.after}</pre></details>
                 <button type="button" className="optical-key optical-key--commit" onClick={() => {

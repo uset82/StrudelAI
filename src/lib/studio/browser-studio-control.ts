@@ -1,6 +1,6 @@
 import { CODE_STEMS, readCodeMixerStack } from './codeMixerRouting';
 import { checkAssistantEdit } from './editorBridge';
-import { spliceHostedRange, toHostedDiagnostics } from './hostedLanes';
+import { spliceHostedRange, toHostedDiagnostics, type StudioScoreState } from './hostedLanes';
 import { validateStrudelDraft } from './strudelDraft';
 import type { CodeMixerStrip } from '../audio/codePlaybackMixer';
 import type { StudioTrack, StudioProject } from './commands';
@@ -31,14 +31,16 @@ function inspectScore(doc: Document) {
         tracks[part.stem] = doc.source.slice(part.start, part.end);
     }
     const blank = !doc.source.trim() || doc.source.trim() === 'silence';
-    const editable = blank || Boolean(stack && stack.parts.length && stack.parts.length === roles.size);
-    return { ...doc, tracks, stack, editable, blank };
+    const uniquelyLabelled = stack && roles.size > 0 && stack.parts.length === roles.size;
+    const scoreState: StudioScoreState = blank ? 'blank' : uniquelyLabelled ? 'labelled' : 'unmapped';
+    const routedTrackIds = CODE_STEMS.filter(id => roles.has(id));
+    return { ...doc, tracks, stack, scoreState, routedTrackIds };
 }
 
 function replacePatterns(score: Score, edits: Edit[]) {
-    if (!score.editable) throw Error('Use a stack with one labelled section for each track to edit this score.');
+    if (score.scoreState === 'unmapped') throw Error('Use a stack with one labelled section for each track to edit this score.');
     const lines = (items: Edit[]) => items.map(e => '// ' + e.trackId.toUpperCase() + '\n  ' + e.source).join(',\n  ');
-    if (score.blank) return 'stack(\n  ' + lines(edits) + '\n)';
+    if (score.scoreState === 'blank') return 'stack(\n  ' + lines(edits) + '\n)';
     const stack = score.stack!;
     let next = score.source;
     for (const part of stack.parts.slice().reverse()) {
@@ -76,19 +78,22 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
         history.delete(scoreRevision - 40);
         return score;
     };
-    const readMixer = () => {
+    const readMixer = (score: Score) => {
         const strips = port().strips();
-        const key = JSON.stringify([port().read().bpm, ...CODE_STEMS.map(stem => strips[stem])]);
+        const key = JSON.stringify([port().read().bpm, score.routedTrackIds, ...CODE_STEMS.map(stem => strips[stem])]);
         if (key !== lastMix) { mixerRevision++; lastMix = key; }
         return strips;
     };
     const snapshot = () => {
         const score = readScore();
-        const strips = readMixer();
+        const strips = readMixer(score);
         const tracks = Object.fromEntries(CODE_STEMS.map(id => [id, {
             gain: strips[id].volume, muted: strips[id].muted, solo: strips[id].solo, fx: neutralFx,
         }])) as StudioMixerSnapshot['tracks'];
-        return { project: { revision: scoreRevision, tracks: score.tracks }, mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks } };
+        return {
+            project: { revision: scoreRevision, tracks: score.tracks, scoreState: score.scoreState },
+            mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks, routedTrackIds: score.routedTrackIds },
+        };
     };
 
     function receive(command: Command, authorized: () => boolean, forReview = false): Result {
@@ -99,13 +104,13 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             const score = readScore();
             if (port().read().rackPlaying) return reject('The rack is playing. Stop its transport and use Run mix for the Code workspace.');
             if ('kind' in command && command.kind === 'mixer') {
-                const strips = readMixer();
+                const strips = readMixer(score);
                 if (mixerRevision !== command.plan.baseRevision) return reject('The mixer changed. Read the current settings and try again.');
                 const before: Partial<Strips> = {}, after: Partial<Strips> = {};
                 for (const op of command.plan.operations) {
                     if (op.type !== 'set_gain' && op.type !== 'set_mute' && op.type !== 'set_solo') return reject('This grant allows gain, mute and solo only.');
                     const id = op.trackId;
-                    if (!score.stack?.parts.some(part => part.stem === id)) return reject('This score has no separately routed ' + id + ' stem.');
+                    if (!score.routedTrackIds.includes(id)) return reject('This score has no separately routed ' + id + ' stem.');
                     before[id] = strips[id];
                     const strip = after[id] ?? strips[id];
                     after[id] = op.type === 'set_gain' ? { ...strip, volume: op.gain }
@@ -139,7 +144,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             // The draft protocol accepts an expr: prefix and a trailing semicolon.
             // Inside the editor's stack each entry must be a JavaScript expression.
             const expressions = edits.map(edit => ({ ...edit, source: edit.source.trim().replace(/^expr:\s*/, '').replace(/;\s*$/, '') }));
-            const needsFullReview = base.editable && !score.editable && base.source !== score.source;
+            const needsFullReview = base.scoreState !== 'unmapped' && score.scoreState === 'unmapped' && base.source !== score.source;
             const source = replacePatterns(needsFullReview ? base : score, expressions);
             const checked = checkAssistantEdit(score.source, source);
             if (!checked.ok) return reject(checked.diagnostics[0].slice(0, 120));

@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createBrowserStudioControl } from './src/lib/studio/browser-studio-control';
 import { CODE_STEMS, routeCodeMixerSource } from './src/lib/studio/codeMixerRouting';
 import { browserPairingScopes, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
+import { browserSharedSnapshot } from './src/lib/studio/browser-shared-lanes';
+import { FileHostedPairingStore } from './src/lib/studio/hosted/fileStore';
+import { HostedPairingService } from './src/lib/studio/hosted/service';
+import { callPluginTool, openConnectionRequest } from './src/lib/studio/plugin/tools';
 import type { CodeMixerStrip } from './src/lib/audio/codePlaybackMixer';
 import type { StudioTrack } from './src/lib/studio/commands';
 
 const original = 'stack(\n // Drums\n s("bd*4"),\n // Bass\n note("a2 ~").s("sine"),\n)';
 const ttl = () => Date.now() + 10000;
-function fixture() {
-    const doc = { id: 'p1', source: original, bpm: 120 };
+function fixture(source = original) {
+    const doc = { id: 'p1', source, bpm: 120 };
     const strips = Object.fromEntries(CODE_STEMS.map(s => [s, { volume: 1, muted: false, solo: false }])) as Record<StudioTrack, CodeMixerStrip>;
     const control = createBrowserStudioControl(() => ({
         read: () => doc, write: source => { doc.source = source; },
@@ -26,6 +34,81 @@ test('hosted direct control requires an explicit checkbox and never grants local
     assert.deepEqual(browserPairingScopes(local, false, false, false, true), ['read']);
     assert.deepEqual(browserPairingScopes(hosted), ['read']);
     assert.deepEqual(browserPairingScopes(hosted, false, false, false, true), ['read', 'draft', 'control']);
+});
+test('hosted plugin reads distinguish blank, mapped and protected scores and advertise the actual mixer routes', async () => {
+    const { control, doc } = fixture('');
+    const consent = { shareArrangement: false, shareSsnn: false, shareVoice: false, shareMixer: true };
+    const snapshot = () => {
+        const { project, mixer } = control.snapshot();
+        return browserSharedSnapshot(project, consent, { mixer });
+    };
+    const origin = 'https://studio.example.test';
+    const env = { ...process.env, STRUDEL_PLUGIN_ORIGIN: origin, STRUDEL_PLUGIN_SESSION_KEY: randomBytes(32).toString('hex') };
+    const directory = await mkdtemp(join(tmpdir(), 'strudel-score-read-'));
+    try {
+        const service = new HostedPairingService({ store: new FileHostedPairingStore({ filePath: join(directory, 'sessions.json') }) });
+        const call = (name: string, args: unknown) => callPluginTool(service, env, 'test-musician', name, args);
+        const pairing = await call('pair_studio', {});
+        assert.ok('studio' in pairing && pairing.studio && pairing.connectionRequest);
+        const { studio, connectionRequest } = pairing;
+        const grant = await service.startPairing(origin, { scopes: ['read', 'draft', 'control'], snapshot: snapshot() });
+        await service.approvePluginPairing(openConnectionRequest(connectionRequest, env), origin, grant);
+        const read = async () => {
+            await service.syncBrowser(grant.sessionId, origin, grant.ownerToken, { snapshot: snapshot() });
+            const result = await call('read_studio', { studio });
+            assert.ok('tracks' in result);
+            return result;
+        };
+        const edit = async (trackId: StudioTrack, source: string) => {
+            const baseRevision = control.snapshot().project.revision;
+            const requestId = 'edit-' + baseRevision;
+            await call('edit_tracks', { studio, requestId, baseRevision, edits: [{ trackId, source }] });
+            const delivery = await service.syncBrowser(grant.sessionId, origin, grant.ownerToken, { snapshot: snapshot() });
+            assert.ok(delivery.direct && delivery.pending && !('kind' in delivery.pending));
+            const { ack } = control.receive(delivery.pending, () => true);
+            await service.syncBrowser(grant.sessionId, origin, grant.ownerToken, { snapshot: snapshot(), ack });
+            const receipt = await call('edit_status', { studio, requestId });
+            assert.ok('status' in receipt);
+            return receipt.status;
+        };
+        const empty = await read();
+        assert.equal(empty.scoreState, 'blank');
+        assert.deepEqual(empty.editableTrackIds, CODE_STEMS);
+        assert.deepEqual(empty.mixer?.routedTrackIds, []);
+        assert.equal(await edit('drums', 's("hh*8")'), 'applied');
+        assert.equal((await read()).tracks.drums, 's("hh*8")');
+
+        const standalone = 'note("a3*4").s("sine")';
+        doc.source = standalone;
+        const unmapped = await read();
+        assert.equal(unmapped.scoreState, 'unmapped');
+        assert.deepEqual(unmapped.tracks, empty.tracks);
+        assert.deepEqual(unmapped.editableTrackIds, []);
+        assert.deepEqual(unmapped.mixer?.routedTrackIds, []);
+        assert.match(unmapped.recoveryHint ?? '', /stack\(\n\s*\/\/ drums\n/);
+        assert.ok(!JSON.stringify(unmapped).includes('a3*4'));
+        assert.equal(await edit('drums', 's("bd*4")'), 'rejected');
+        assert.equal(doc.source, standalone);
+
+        doc.source = original;
+        const labelled = await read();
+        assert.equal(labelled.scoreState, 'labelled');
+        assert.deepEqual(labelled.editableTrackIds, CODE_STEMS);
+        assert.deepEqual(labelled.mixer?.routedTrackIds, ['drums', 'bass']);
+        assert.equal(labelled.recoveryHint, undefined);
+        assert.equal(await edit('fx', 's("pink").gain(0.1)'), 'applied');
+        const added = await read();
+        assert.deepEqual(added.mixer?.routedTrackIds, ['drums', 'bass', 'fx']);
+        assert.ok(added.mixer!.revision > labelled.mixer!.revision);
+
+        doc.source = 'stack(\n // drums\n s("bd"),\n // drums\n s("sd")\n)';
+        const duplicates = await read();
+        assert.equal(duplicates.scoreState, 'unmapped');
+        assert.deepEqual(duplicates.editableTrackIds, []);
+        assert.deepEqual(duplicates.mixer?.routedTrackIds, ['drums']);
+    } finally {
+        await rm(directory, { recursive: true, force: true });
+    }
 });
 test('multi-track writes group inserted and existing stems and preserve exact formatting on undo', () => {
     const { control, doc } = fixture();

@@ -42,6 +42,9 @@ const mixerLevelsSchema = z.strictObject({
 });
 export const mixerSnapshotSchema = z.strictObject({
     revision, bpm,
+    // Only the paired Code editor knows which of the five strips have routed audio.
+    routedTrackIds: z.array(trackId).max(trackId.options.length)
+        .refine(ids => new Set(ids).size === ids.length, 'Routed tracks must be unique.').optional(),
     // Older local clients did not send scale; a legacy atonal project may use N/A.
     scale: z.union([studioScaleSchema, z.literal('N/A')]).optional(),
     tracks: z.strictObject({ drums: trackSnapshot, bass: trackSnapshot, melody: trackSnapshot, voice: trackSnapshot, fx: trackSnapshot }),

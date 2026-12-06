@@ -108,7 +108,11 @@ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user
         now = expiresAt + 1;
         assert.equal((await call('read_studio', { studio: original.studio })).structuredContent.code, 'mcp_session_not_found');
         assert.equal((await call('read_studio', { studio: connectionRequest })).isError, true);
-        assert.equal((await call('read_studio', { studio })).structuredContent.tracks.drums, 's("bd")');
+        const legacyRead = (await call('read_studio', { studio })).structuredContent;
+        assert.equal(legacyRead.tracks.drums, 's("bd")');
+        assert.ok(!Object.hasOwn(legacyRead, 'scoreState'));
+        assert.ok(!Object.hasOwn(legacyRead, 'editableTrackIds'));
+        assert.ok(!Object.hasOwn(legacyRead, 'recoveryHint'));
         assert.equal((await call('read_studio', { studio }, bob)).structuredContent.code, 'not_paired');
         assert.equal((await call('mix_tracks', { studio, requestId: 'fx', baseRevision: 0, operations: [{ type: 'set_tempo', bpm: 140 }] })).isError, true);
         const edit = { studio, requestId: 'beat', baseRevision: 0, edits: [{ trackId: 'drums', source: 's("bd hh")' }] };

@@ -288,6 +288,7 @@ export class HostedPairingError extends Error {
 export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
     return {
         revision: snapshot.revision,
+        ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
         tracks: {
             drums: snapshot.tracks.drums,
             bass: snapshot.tracks.bass,

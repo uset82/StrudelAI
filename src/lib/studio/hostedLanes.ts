@@ -164,7 +164,11 @@ export function hostedLaneSnapshotRevision(lane: HostedLane, snapshot: { revisio
     return lane === 'dj' && 'djRevision' in snapshot ? snapshot.djRevision : (snapshot as { revision: number }).revision;
 }
 
+const scoreStateSchema = z.enum(['blank', 'labelled', 'unmapped']);
+export type StudioScoreState = z.infer<typeof scoreStateSchema>;
+
 export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
+    scoreState: scoreStateSchema.optional(),
     arrangement: arrangementSnapshotSchema.optional(),
     ssnn: ssnnSnapshotSchema.optional(),
     voice: voiceSnapshotSchema.optional(),

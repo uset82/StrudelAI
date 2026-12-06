@@ -17,13 +17,14 @@ let serviceClockOffset = 0;
 const service = new HostedPairingService({
     store: new FileHostedPairingStore({ filePath: join(folder, 'room.json') }),
     now: () => Date.now() + serviceClockOffset,
+    commandTtlMs: 12_000,
 });
 const handler = createHostedPairingHttpHandler(service, { allowedOrigins: [origin] });
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
 const { page, context } = qa;
+context.setDefaultTimeout(60_000);
 const env = { STRUDEL_PLUGIN_SESSION_KEY: randomBytes(32).toString('hex'), AETHER_HOSTED_PAIRING_ORIGINS: origin };
 const call = (name, input) => callPluginTool(service, env, 'browser-qa-musician', name, input);
-let paused = false;
 let delayedId;
 let responseHeld = false;
 let dropFirstAck;
@@ -102,7 +103,6 @@ try {
     await context.route('**/api/studio/capabilities', route => route.fulfill({ json: { hostedPairing: 'enabled' } }));
     await context.route('**/api/studio/v1/**', async route => {
         const incoming = route.request();
-        if (paused && incoming.url().endsWith('/sync')) await until(() => !paused, 'resume owner sync');
         const body = incoming.postDataJSON();
         if (incoming.url().endsWith('/pair/start')) starts.push({ scopes: body.scopes, snapshot: body.snapshot });
         if (incoming.url().endsWith('/revoke')) revocations++;
@@ -170,14 +170,48 @@ try {
     assert.equal(starts.length, 0);
     await assert.rejects(call('read_studio', { studio: firstRequest.studio }));
 
-    expireDuringApproval = firstRequest.expiresAt;
     await consent.check();
+    const viewports = [{ width: 390, height: 844 }, { width: 1440, height: 900 }];
+    for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        const disclosure = panel.locator(':scope > summary');
+        assert.ok((await disclosure.boundingBox()).height >= 44);
+        const field = await input.evaluate(el => ({
+            height: el.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(el).fontSize),
+            border: parseFloat(getComputedStyle(el).borderLeftWidth), overflow: document.documentElement.scrollWidth > innerWidth,
+        }));
+        assert.ok(field.height >= 44 && field.fontSize >= 16 && field.border >= 1 && !field.overflow, JSON.stringify(field));
+        await disclosure.click();
+        await input.waitFor({ state: 'hidden' });
+        await disclosure.click();
+        await input.focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await consent.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Tab');
+        assert.ok(await approve.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'hidden' });
+        assert.ok(await tools.evaluate(el => el === document.activeElement));
+        await openTools();
+        assert.equal(await input.inputValue(), firstLink);
+        assert.ok(await consent.isChecked());
+        const rack = page.getByRole('button', { name: 'Channel rack', exact: true });
+        await rack.click();
+        await panel.waitFor({ state: 'hidden' });
+        assert.equal(await rack.getAttribute('aria-pressed'), 'true');
+        await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+        await openTools();
+        assert.equal(await input.inputValue(), firstLink);
+        assert.equal(await editor.inputValue(), score);
+    }
+    expireDuringApproval = firstRequest.expiresAt;
     await approve.click();
     await panel.getByText(/fresh (pairing |studio )?(request|link)/i).first().waitFor();
     await until(() => revocations === 1, 'clean up the unusable request');
     assert.equal(await input.isVisible(), true);
     assert.equal(await editor.inputValue(), score);
     await assert.rejects(call('read_studio', { studio: firstRequest.studio }));
+    serviceClockOffset = 0;
     const request = await call('pair_studio', {});
     await input.fill(fixtureLink(request, 'qa-plugin'));
     assert.equal(await consent.isChecked(), false);
@@ -197,13 +231,31 @@ try {
     assert.equal(starts.length, 3);
     for (const { scopes, snapshot } of starts) {
         assert.deepEqual(scopes.toSorted(), ['control', 'draft', 'read']);
-        assert.deepEqual(Object.keys(snapshot).sort(), ['mixer', 'revision', 'tracks']);
+        assert.deepEqual(Object.keys(snapshot).sort(), ['mixer', 'revision', 'scoreState', 'tracks']);
+        assert.equal(snapshot.scoreState, 'labelled');
+        assert.deepEqual(snapshot.mixer.routedTrackIds, ['drums', 'bass']);
     }
     assert.equal(await panel.getByLabel('IDE pairing code').count(), 0);
     const edit = (requestId, baseRevision, edits) => call('edit_tracks', { studio: request.studio, requestId, baseRevision, edits });
     const project = () => call('read_studio', { studio: request.studio });
     const receipt = requestId => call('edit_status', { studio: request.studio, requestId });
     const applied = id => until(async () => (await receipt(id)).status === 'applied', id);
+    for (const viewport of viewports) {
+        await page.setViewportSize(viewport);
+        await openTools();
+        await panel.getByRole('button', { name: 'Disconnect IDE' }).focus();
+        await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'hidden' });
+        assert.ok(await tools.evaluate(el => el === document.activeElement));
+        await openTools();
+        await panel.getByText('ChatGPT controls this Code workspace', { exact: true }).waitFor();
+        const rack = page.getByRole('button', { name: 'Channel rack', exact: true });
+        await rack.click();
+        await panel.waitFor({ state: 'hidden' });
+        assert.equal(await rack.getAttribute('aria-pressed'), 'true');
+        await page.getByRole('button', { name: 'Code editor', exact: true }).click();
+        assert.equal((await project()).tracks.drums.includes('a5*8'), true);
+    }
     const snapshot = await project();
     const approvedSnapshot = starts.at(-1).snapshot;
     assert.equal(snapshot.revision, approvedSnapshot.revision);
@@ -215,10 +267,14 @@ try {
     assert.equal(await localEditor.inputValue(), localDraft);
     const bass = snapshot.tracks.bass.replace('0.3', '0.26');
     const drums = snapshot.tracks.drums.replace('0.3', '0.32');
-    dropFirstAck = 'both';
-    await edit('both', snapshot.revision, [{ trackId: 'bass', source: bass }, { trackId: 'drums', source: drums }]);
-    await applied('both');
-    assert.ok((await editor.inputValue()).includes(bass) && (await editor.inputValue()).includes(drums));
+    const melody = 'note("c4 eb4 g4").s("sine").gain(0.1)';
+    dropFirstAck = 'three-tracks';
+    await edit('three-tracks', snapshot.revision, [
+        { trackId: 'bass', source: bass }, { trackId: 'drums', source: drums }, { trackId: 'melody', source: melody },
+    ]);
+    await applied('three-tracks');
+    const editedScore = await editor.inputValue();
+    for (const pattern of [bass, drums, melody]) assert.ok(editedScore.includes(pattern));
     assert.equal(await page.locator('[data-studio-main-transport="playing"]').count(), 0);
     assert.equal(await panel.isVisible(), false);
     await openTools();
@@ -227,6 +283,7 @@ try {
     await panel.getByRole('button', { name: 'Undo last plugin change' }).click();
     assert.equal(await editor.inputValue(), score);
     await tools.click();
+    await page.getByRole('button', { name: 'Living Code', exact: true }).click();
     await page.getByRole('button', { name: 'Run mix', exact: true }).click();
     await page.waitForSelector('[data-studio-main-transport="playing"]');
     const both = await measure();
@@ -252,21 +309,62 @@ try {
     await until(async () => (await measure()).drums < solo.drums - 8, 'changed drum level on the playing loop');
     await page.getByRole('button', { name: 'Stop audio', exact: true }).click();
 
-    await openTools();
-    paused = true;
-    const rev = (await project()).revision;
-    await edit('conflict', rev, [{ trackId: 'drums', source: 's("bd")' }]);
-    const manual = (await editor.inputValue()).replace('0.075', '0.079');
-    await editor.fill(manual);
-    paused = false;
-    await until(async () => (await receipt('conflict')).status === 'staged', 'conflict review');
-    assert.equal(await editor.inputValue(), manual);
+    const reviewAction = page.getByLabel('Review pending studio edit', { exact: true });
+    const review = panel.getByRole('region', { name: 'Review studio change' });
+    const stageConflict = async (id, manualPattern) => {
+        if (await panel.isVisible()) await page.keyboard.press('Escape');
+        await panel.waitFor({ state: 'hidden' });
+        const before = await editor.inputValue();
+        await until(async () => before.includes((await project()).tracks.drums), 'sync the base score');
+        const base = await project();
+        const manual = before.replace(base.tracks.drums, manualPattern);
+        assert.notEqual(manual, before);
+        responseHeld = false;
+        delayedId = id;
+        try {
+            await edit(id, base.revision, [{ trackId: 'drums', source: 's("bd")' }]);
+            await until(() => responseHeld, 'browser sync containing ' + id);
+            await editor.fill(manual);
+        } finally { delayedId = undefined; }
+        await until(async () => (await receipt(id)).status === 'staged', 'conflict review');
+        assert.equal(await panel.isVisible(), false);
+        assert.equal(await editor.inputValue(), manual);
+        assert.ok(await editor.evaluate(el => document.activeElement === el));
+        assert.equal(await reviewAction.innerText(), 'Review edit');
+        await page.getByRole('status').filter({ hasText: 'A studio edit is waiting for review.' }).waitFor();
+        return manual;
+    };
+    const openReview = async (activation = 'pointer') => {
+        if (activation === 'keyboard') await reviewAction.press('Space');
+        else await reviewAction.click();
+        await review.waitFor();
+        await until(() => review.evaluate(el => el === document.activeElement), 'focus requested review');
+    };
+    await stageConflict('conflict-keep', 's("hh*2")');
+    await openReview('keyboard');
     await panel.getByRole('button', { name: 'Keep my edit' }).click();
-    await until(async () => (await receipt('conflict')).status === 'rejected', 'discard receipt');
+    await until(async () => (await receipt('conflict-keep')).status === 'rejected', 'discard receipt');
+    assert.equal((await project()).tracks.drums, 's("hh*2")');
+    await reviewAction.waitFor({ state: 'detached' });
+    await stageConflict('conflict-apply', 's("hh*3")');
+    await openReview();
+    await panel.getByRole('button', { name: 'Apply reviewed change' }).click();
+    await applied('conflict-apply');
+    assert.equal((await project()).tracks.drums, 's("bd")');
+    assert.ok((await editor.inputValue()).includes('s("bd")'));
+    await reviewAction.waitFor({ state: 'detached' });
+    await stageConflict('conflict-expire', 's("hh*4")');
+    await reviewAction.waitFor({ state: 'detached', timeout: 40000 });
+    assert.equal((await receipt('conflict-expire')).status, 'expired');
+    assert.equal((await project()).tracks.drums, 's("hh*4")');
+    const manual = await stageConflict('conflict-disconnect', 's("hh*5")');
+    await openReview();
+    responseHeld = false;
     delayedId = 'late';
     await edit(delayedId, (await project()).revision, [{ trackId: 'bass', source: 'note("g3")' }]);
     await until(() => responseHeld, 'owner response containing the queued edit');
     await panel.getByRole('button', { name: 'Disconnect IDE' }).click();
+    await reviewAction.waitFor({ state: 'detached' });
     delayedId = undefined;
     await until(async () => { try { await project(); return false; } catch { return true; } }, 'revoked session');
     assert.equal(await editor.inputValue(), manual);
@@ -279,7 +377,6 @@ try {
     await panel.getByRole('button', { name: 'Disconnect IDE' }).click();
     console.log(JSON.stringify({ publicConsent: true, restoredWrenchFocus: true, idePairingCodeVisible: true, twoTabDrafts: true, localOnlyTab: true, expiryRecovery: true, temporaryFailureRecovery: true, directPatterns: true, undo: true, conflict: true, cancelledDelivery: true, revoked: true, both, muted, solo }));
 } finally {
-    paused = false;
     delayedId = undefined;
     await context.unrouteAll({ behavior: 'wait' });
     await qa.close();
