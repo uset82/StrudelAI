@@ -24,3 +24,14 @@ The plugin lets a musician pair one Code workspace, compose Strudel patterns and
 - [ ] Supply the verified publisher identity, published privacy and terms URLs, review credentials and a recording from the live integration. Keep credentials in the review portal.
 - [ ] Run an authenticated edit from ChatGPT or Codex against the live Site. Confirm the visible edit and audible mixer change in the paired browser.
 - [ ] Submit for OpenAI review and publish after approval. Have an independent user find the listing, install it, pair, edit and disconnect. Confirm their old grant no longer controls the studio.
+
+### Implementation and verification · 6 December 2026
+
+The 0.1.4 source implements a single track and mixer grant, shows the project, draft and approval deadline, and keeps the chosen draft when a request expires. The public transport and studio now distinguish an unusable request from a temporary outage. The SDK HTTP test and 27 focused tests passed. The production-build browser regression passed with three open tabs, a clock-controlled expiry during approval, retry after service failure, edit receipts, Undo, conflict review and revocation. Muting drums reduced their test tone by 44.6 dB while bass varied by less than 0.1 dB.
+
+The Sites Worker built on the saved version 4 source passed its compiled-worker checks. Production acceptance is tracked below.
+
+- [x] Verify production OAuth discovery (HTTP 200), anonymous initialization (HTTP 401), desktop sign-in and five tools on 6 December 2026.
+- [ ] Deploy the revised public Site from its owning workspace and authorize a disposable project in the chosen Code tab.
+- [ ] Verify an applied edit, Undo and an audible mixer change through the installed plugin.
+- [ ] Disconnect the live studio and confirm the old grant is rejected.

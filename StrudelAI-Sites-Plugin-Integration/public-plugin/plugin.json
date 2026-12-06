@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "strudelai",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
   "homepage": "https://strudelai.uset182.chatgpt.site/",
   "repository": "https://github.com/uset82/StrudelAI",
@@ -40,7 +40,7 @@
               "description": "Start without a paired studio. Use a disposable Code workspace with at least one nonempty track. Open the link returned by the plugin and approve the connection in that workspace.",
               "prompt": "Connect my studio for this session. Which tracks have notes or sounds?",
               "tools_triggered": "pair_studio, read_studio",
-              "expected_behavior": "Call pair_studio with empty arguments and provide the returned studioUrl. Wait for browser approval before calling read_studio with the returned studio reference. Report the tracks whose returned source is nonempty. The editor and transport remain unchanged."
+              "expected_behavior": "Call pair_studio with empty arguments and provide studioUrl with the local deadline derived from expiresAt. Have the musician authorize their chosen Code tab. After approval, use read_studio with the returned studio reference and report the tracks with nonempty source."
             },
             {
               "description": "Use a paired studio with direct control enabled and playback stopped. Keep a short melody in the editor so it can be compared after the edit.",

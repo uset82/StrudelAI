@@ -22,7 +22,7 @@ const schemas = {
 };
 type Tool = keyof typeof schemas;
 const descriptions: Record<Tool, [string, string]> = {
-    pair_studio: ['Request a studio connection', 'Start a connection request. The musician opens its link or enters the request reference in their own studio and approves there. Read the studio only after approval.'],
+    pair_studio: ['Request a studio connection', 'Show studioUrl and its local approval deadline from expiresAt. The musician can paste the full link in the Code tab containing their draft or open it for a new tab. Read the studio after approval.'],
     read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls, including their separate revisions.'],
     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Reuse requestId when retrying. Read edit_status for the browser result.'],
@@ -75,6 +75,7 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
         const connectionRequest = seal(mcpSessionId, key, 'browser-approval-only');
         const link = new URL('/', pluginOrigin(env));
         link.searchParams.set('studioRequest', connectionRequest);
+        link.searchParams.set('studioRequestExpiresAt', String(unpairedExpiresAt));
         link.hash = 'studio=code';
         return { studio: seal(mcpSessionId, key, principal), connectionRequest, studioUrl: link.href, expiresAt: unpairedExpiresAt };
     }

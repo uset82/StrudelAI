@@ -5,9 +5,13 @@ description: Connect a StrudelAI Code session, compose or revise its live track 
 
 # Pair a studio
 
-For a new session, have the musician complete the plugin’s OAuth connection and call `pair_studio` with empty arguments. Give the musician the returned `studioUrl` to open the Code workspace. They can also enter the returned `connectionRequest` in the studio’s pairing panel. The musician grants direct control there and shares mixer settings for mixer edits. Approval and credentials stay inside the studio. Never ask them to paste a pairing code, owner token, password, or access token into chat.
+Call `pair_studio` with empty arguments after the musician signs in. Give them the returned `studioUrl` and the local deadline calculated from `expiresAt` (Unix milliseconds). Include the time zone. A new request uses the current OAuth sign-in.
 
-Use the returned `studio` reference for subsequent calls in this session. If the connection is pending, wait for the musician to approve it before reading or changing the project. A disconnect or an expired grant requires fresh pairing.
+For a fresh workspace, open the link. To pair an existing draft, stay in its Code tab, open the wrench labeled **Studio IDE pairing and mixer drafts**, expand the pairing panel and paste the whole link into **ChatGPT connection request**. If a tab offers only **Connect an IDE locally**, copy its unsaved code before opening the link in an updated tab. Check the project and draft shown there before approval.
+
+Ask the musician to select **Allow ChatGPT to edit track patterns and share mixer settings for gain, mute and solo**, then **Authorize this studio session**. Older studios label that permission **Allow ChatGPT to edit track patterns and mixer gain, mute and solo in this studio session**. It includes mixer access. Keep approval and credentials in the studio. Never ask for a pairing code, owner token, password, or access token in chat.
+
+Use the returned `studio` reference for this session. While the request is pending, wait for browser approval. For an expired or disconnected session, call `pair_studio` again and give the new link and deadline. The musician can replace the old link in their chosen tab. A temporary service failure can be retried while the request is valid.
 
 # Compose and mix
 

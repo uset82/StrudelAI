@@ -9,7 +9,6 @@ from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent / "public-plugin"
 DESKTOP = SOURCE / "codex"
-VERSION = "0.1.3"
 CALLBACK_PORT = 32471
 
 
@@ -27,7 +26,7 @@ def contents():
     callback_id = base64.urlsafe_b64encode(hashlib.sha256(endpoint.encode()).digest()[:9]).decode()
     manifest = {
         "name": plugin["name"],
-        "version": VERSION,
+        "version": plugin["version"],
         "description": plugin["description"],
         "author": {"name": listing["developerName"]},
         "homepage": plugin["homepage"],
@@ -74,7 +73,7 @@ def main():
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-    print(f"StrudelAI desktop marketplace package {VERSION} is up to date.")
+    print("StrudelAI desktop marketplace package is up to date.")
 
 
 if __name__ == "__main__":

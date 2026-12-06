@@ -41,6 +41,16 @@ The portal can accept a draft while the service and review materials are being p
 
 ## Connection to the studio
 
+### Pair the intended Code tab
+
+1. After OAuth sign-in, request a studio connection. The plugin returns a link and its local approval deadline.
+2. For an existing draft, stay in the tab containing it. Open the wrench labeled **Studio IDE pairing and mixer drafts**, expand **Connect an IDE to Studio**, and paste the entire link into **ChatGPT connection request**. For a fresh studio, open the link directly. If the current tab offers only **Connect an IDE locally**, copy its unsaved draft first and paste it into the new Code tab before approval.
+3. Check the displayed project and draft. Select **Allow ChatGPT to edit track patterns and share mixer settings for gain, mute and solo**, then **Authorize this studio session**. On older studio builds, the checkbox reads **Allow ChatGPT to edit track patterns and mixer gain, mute and solo in this studio session**. Both versions include mixer access in that grant.
+4. If the request expires, ask for a fresh link and paste it in the same draft. Your existing sign-in can be reused. If the studio reports a temporary service failure, retry while the link is valid.
+
+On 6 December 2026 the public Site returned HTTP 200 for OAuth resource metadata and the expected HTTP 401 Bearer challenge for anonymous initialization. Desktop plugin 0.1.3 completed OAuth and exposed all five tools. Production approval and audible edits with the revised studio need a separate live check.
+
+
 The public package names `https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp` as its HTTPS endpoint, with OAuth scope `studio:control`. It exposes five operations for pairing, reading a paired studio, changing track patterns, changing mixer controls, and checking edit status. Keep the wider hosted IDE interface at `/api/studio/v1/mcp` separate from this directory connection.
 
 On December 5, 2026 the public studio returned HTTP 200. Both the public MCP endpoint and its OAuth resource metadata returned HTTP 503 while production sign-in was pending. After deploying the production settings, check the OAuth challenge from an anonymous request. Connect through the host and inspect the authenticated tool list. It should contain exactly `pair_studio`, `read_studio`, `edit_tracks`, `mix_tracks`, and `edit_status`. Exercise both playback and a fresh pairing in a second session.
@@ -49,7 +59,7 @@ On December 5, 2026 the public studio returned HTTP 200. Both the public MCP end
 
 ### Restore production sign-in on StrudelAI
 
-The existing public Site is `appgprj_6b12ea53abec8191b66eef1cb8420e33`. Its version 4 Worker at Site source commit `b0aa74ce9d3398939ecc6a41c4128af4a747d092` already serves the plugin routes. On December 6, 2026 that build returned the expected OAuth metadata and Bearer challenge locally with the public settings below. The live deployment still returned HTTP 503 on both routes.
+The existing public Site is `appgprj_6b12ea53abec8191b66eef1cb8420e33`. Its version 4 Worker at Site source commit `b0aa74ce9d3398939ecc6a41c4128af4a747d092` already serves the plugin routes. On December 6, 2026 that build returned the expected OAuth metadata and Bearer challenge locally with the public settings below. The live deployment returned HTTP 503 on both routes during that earlier check. A later run on 6 December passed discovery and anonymous initialization.
 
 - [ ] Open StrudelAI in the owning workspace. Read its production settings revision and identify the saved version behind the current successful deployment. Record its deployment ID. Keep the public audience and any newer studio work.
 - [ ] Apply [the five production settings](production-pairing.settings.json) through Sites' production environment settings. The JSON can also be passed directly to `update_environment_variables`. It contains only public values and updates only those keys.
@@ -57,7 +67,7 @@ The existing public Site is `appgprj_6b12ea53abec8191b66eef1cb8420e33`. Its vers
 - [ ] From the GitHub release checkout, run `npm run studio:plugin:preflight` in a server environment with the intended production bindings supplied securely. It verifies the five public values, pairing secrets, database access, three tables and required indexes. The Site settings panel redacts secrets on read. A skipped database query leaves this step open.
 - [ ] In Sites, redeploy the current saved studio version, wait for success, and record the new deployment ID and the settings revision it uses. The existing public address is [the Code studio](https://strudelai.uset182.chatgpt.site/#studio=code).
 - [ ] Run `npm run studio:plugin:verify` from the release checkout. Both checks must pass. The first verifies HTTP 200, the canonical resource, exact Auth0 issuer and scope. The second sends an anonymous MCP initialization and verifies HTTP 401 and its Bearer challenge.
-- [ ] Start sign-in from the installed Git marketplace plugin, grant `studio:control`, then call `pair_studio` with `{}`. Give the returned `studioUrl` to the musician. In that tab the musician approves direct control and mixer sharing. Verify a read, a track edit and a mixer change. While stopped, use **Run mix** to hear the beat. During playback listen across the next cycle. Confirm the applied edits with `edit_status`, then disconnect.
+- [ ] Start sign-in from the installed Git marketplace plugin, grant `studio:control`, then call `pair_studio` with `{}`. Give the returned `studioUrl` to the musician. Follow **Pair the intended Code tab** above to authorize the combined track and mixer permission. Verify a read, a track edit and a mixer change. While stopped, use **Run mix** to hear the beat. During playback listen across the next cycle. Confirm the applied edits with `edit_status`, then disconnect.
 
 ### First-time setup for the owner
 
@@ -113,7 +123,7 @@ node test-sites-worker.mjs "/path/to/built-sites-project"
 
 The test loads the actual built worker with the project's Miniflare dependency. It checks the exact domain proof, public OAuth resource and scope, the five Site tools for a fixture gateway identity, and rejection of unsigned access and invalid browser approvals. All requests stay local. Direct dispatch preserves the HTTPS request origin that the Site gateway checks.
 
-Verify the public browser consent flow on the deployed worker. An authenticated call to `pair_studio` with empty arguments returns a link and a pending studio reference. Open that link in the studio, grant direct control there, and confirm that its same-origin `POST /api/strudel-plugin/approve` succeeds. The plugin can read or change that session only after browser approval.
+Verify the public browser consent flow on the deployed worker. An authenticated call to `pair_studio` with empty arguments returns a link and a pending studio reference. Follow **Pair the intended Code tab** above and confirm that its same-origin `POST /api/strudel-plugin/approve` succeeds. The plugin can read or change that session only after browser approval.
 
 For a local integration test, run `node test-public-http.mjs` in this folder with repository dependencies installed and OpenSSL on the path. The test starts a temporary Next project, a local HTTPS signing-key endpoint, and a file-backed development pairing store. The official MCP client signs in using a fixture token, pairs the owner tab through HTTP, changes a drum pattern, mutes that stem, and checks the browser acknowledgements. It also checks a second identity and revocation. The test supplies the owner messages that a tab would send. The public reviewer test below uses a real browser and checks the audible result.
 
@@ -121,7 +131,7 @@ For a local integration test, run `node test-public-http.mjs` in this folder wit
 
 The package defines five positive and three negative cases. Use a dedicated demo account, a disposable project, and an authenticated ChatGPT connection to the exact release. The intended outcome for each case is in `public-plugin/plugin.json`. The following walkthrough is ready to run once the development connection exists. A recording and results from the live host are pending.
 
-1. Ask the plugin to connect to your studio. Open the returned link in a visible tab or enter its connection reference in the studio. Approve direct control and mixer access there. Confirm the plugin cannot read tracks before approval and can name the active tracks afterward. Keep login steps and tokens outside the recording.
+1. Ask the plugin to connect to your studio. Follow **Pair the intended Code tab** above. Confirm the project and draft before selecting **Authorize this studio session**. Confirm the plugin cannot read tracks before approval and can name the active tracks afterward. Keep login steps and tokens outside the recording.
 2. With the mix stopped, ask for new boom-bap drums and a bass riff. Show the updated patterns in the editor, confirm the other tracks are intact, and start the result with **Run mix**.
 3. Ask for a hi-hat pickup. Let the loop cross the next cycle and show that its bass pattern stays the same. Use the studio’s Undo and confirm the original drums return.
 4. Ask to set the bass fader to half gain and mute the drums. Capture the fader and mute indicator together with actual system audio. Reset the mute, add an audible melody, and ask to solo just that melody. Confirm the other stems fall silent, then undo.

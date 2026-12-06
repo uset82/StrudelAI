@@ -13,16 +13,39 @@ const { approveStudioRequest } = require('../src/lib/studio/plugin/approve');
 const { callPluginTool } = require('../src/lib/studio/plugin/tools');
 const origin = loopbackOrigin(process.argv[2] ?? 'http://127.0.0.1:3163');
 const folder = await mkdtemp(join(tmpdir(), 'strudel-plugin-browser-'));
-const service = new HostedPairingService({ store: new FileHostedPairingStore({ filePath: join(folder, 'room.json') }) });
+let serviceClockOffset = 0;
+const service = new HostedPairingService({
+    store: new FileHostedPairingStore({ filePath: join(folder, 'room.json') }),
+    now: () => Date.now() + serviceClockOffset,
+});
 const handler = createHostedPairingHttpHandler(service, { allowedOrigins: [origin] });
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
-const { page } = qa;
+const { page, context } = qa;
 const env = { STRUDEL_PLUGIN_SESSION_KEY: randomBytes(32).toString('hex'), AETHER_HOSTED_PAIRING_ORIGINS: origin };
 const call = (name, input) => callPluginTool(service, env, 'browser-qa-musician', name, input);
 let paused = false;
 let delayedId;
 let responseHeld = false;
 let dropFirstAck;
+const consentLabel = 'Allow ChatGPT to edit track patterns and share mixer settings for gain, mute and solo';
+
+async function openTools(target = page) {
+    const panel = target.locator('[data-studio-pairing-panel]');
+    if (!await panel.isVisible()) await target.getByLabel('Studio IDE pairing and mixer drafts').click();
+    if (await panel.getAttribute('open') === null) await panel.locator('summary').first().click();
+    return panel;
+}
+
+// The public tool emits a canonical HTTPS URL. Keep its actual request parameters on loopback.
+function fixtureLink(request, room) {
+    const link = new URL(request.studioUrl);
+    const local = new URL('/', origin);
+    local.search = link.search;
+    local.searchParams.set('room', room);
+    local.hash = link.hash;
+    return local.href;
+}
+
 async function until(test, name) {
     for (let i = 0; i < 100; i++) {
         if (await test()) return;
@@ -55,20 +78,34 @@ async function measure() {
 }
 
 try {
-    const request = await call('pair_studio', {});
+    const starts = [];
     let approvals = 0;
-    await page.route('**/api/strudel-plugin/approve', async route => {
+    let revocations = 0;
+    let expireDuringApproval;
+    let failNextApproval = false;
+    await context.route('**/api/strudel-plugin/approve', async route => {
         approvals++;
+        if (failNextApproval) {
+            failNextApproval = false;
+            return route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Studio approval is temporarily unavailable.' } } });
+        }
+        if (expireDuringApproval !== undefined) {
+            // Let the musician open a valid link, then advance the service clock while their POST is in flight.
+            serviceClockOffset = expireDuringApproval + 1 - Date.now();
+            expireDuringApproval = undefined;
+        }
         const response = await approveStudioRequest(new Request(route.request().url(), {
             method: 'POST', headers: { ...await route.request().allHeaders(), origin }, body: route.request().postData(),
         }), env, async (_, handle) => handle(service));
         await route.fulfill({ status: response.status, json: await response.json() });
     });
-    await page.route('**/api/studio/capabilities', route => route.fulfill({ json: { hostedPairing: 'enabled' } }));
-    await page.route('**/api/studio/v1/**', async route => {
+    await context.route('**/api/studio/capabilities', route => route.fulfill({ json: { hostedPairing: 'enabled' } }));
+    await context.route('**/api/studio/v1/**', async route => {
         const incoming = route.request();
         if (paused && incoming.url().endsWith('/sync')) await until(() => !paused, 'resume owner sync');
         const body = incoming.postDataJSON();
+        if (incoming.url().endsWith('/pair/start')) starts.push({ scopes: body.scopes, snapshot: body.snapshot });
+        if (incoming.url().endsWith('/revoke')) revocations++;
         if (dropFirstAck && body?.ack?.requestId === dropFirstAck) {
             // A dropped POST never reaches the service. It will redeliver until the original receipt arrives.
             dropFirstAck = undefined;
@@ -84,40 +121,95 @@ try {
         }
         await route.fulfill({ status: response.status, contentType: 'application/json', body: JSON.stringify(payload) });
     });
-    const deepLink = new URL(request.studioUrl);
-    await page.goto(origin + '/' + deepLink.search + '&room=qa-plugin' + deepLink.hash, { waitUntil: 'domcontentloaded' });
+    // An older tab can have only the local relay. Opening the hosted workflow must preserve this tab's draft.
+    const localTab = await context.newPage();
+    await localTab.route('**/api/studio/capabilities', route => route.fulfill({ json: { hostedPairing: 'disabled' } }));
+    await localTab.goto(origin + '/?room=qa-local-tab#studio=code', { waitUntil: 'domcontentloaded' });
+    const localDraft = 's("cp*3").gain(0.12)';
+    const localEditor = localTab.locator('#strudel-code-editor');
+    await localEditor.fill(localDraft);
+    const localPanel = await openTools(localTab);
+    await localPanel.getByText('Connect an IDE locally', { exact: true }).waitFor();
+    assert.equal(await localPanel.getByRole('button', { name: 'Create pairing code' }).isVisible(), true);
+
+    // The musician's intended draft is already open when a link opens a separate Code tab.
+    await page.goto(origin + '/?room=qa-plugin#studio=code', { waitUntil: 'domcontentloaded' });
     const editor = page.locator('#strudel-code-editor');
     await editor.waitFor({ timeout: 60000 });
     const score = 'stack(\n // drums\n note("a5*8").s("sine").gain(0.3).release(0.02),\n // bass\n note("a3*8").s("sine").gain(0.3).release(0.02)\n)';
     await editor.fill(score);
-    const panel = page.locator('[data-studio-pairing-panel]');
+    const panel = await openTools();
     const tools = page.getByLabel('Studio IDE pairing and mixer drafts');
-    const openTools = async () => {
-        if (!await panel.isVisible()) await tools.click();
-        if (!await panel.locator('input').first().isVisible() && !await panel.locator('button').first().isVisible())
-            await panel.locator('summary').first().click();
-    };
-    await openTools();
     const input = panel.getByRole('textbox', { name: 'ChatGPT connection request' });
-    assert.equal(await input.inputValue(), request.connectionRequest);
-    assert.equal(new URL(page.url()).searchParams.has('studioRequest'), false);
+    await input.waitFor();
+    const firstRequest = await call('pair_studio', {});
+    const linkTab = await context.newPage();
+    const firstLink = fixtureLink(firstRequest, 'qa-link-tab');
+    await linkTab.goto(firstLink, { waitUntil: 'domcontentloaded' });
+    const linkEditor = linkTab.locator('#strudel-code-editor');
+    const linkDraft = 'stack(\n // drums\n s("bd*3").gain(0.41)\n)';
+    await linkEditor.fill(linkDraft);
+    const linkPanel = linkTab.locator('[data-studio-pairing-panel]');
+    await linkPanel.getByRole('textbox', { name: 'ChatGPT connection request' }).waitFor();
+    assert.ok((await linkPanel.getByRole('textbox', { name: 'ChatGPT connection request' }).inputValue()).includes(firstRequest.connectionRequest));
+    assert.equal(new URL(linkTab.url()).searchParams.has('studioRequest'), false);
+    const linkDeadline = linkPanel.locator('time');
+    await linkDeadline.waitFor();
+    assert.equal(await linkDeadline.getAttribute('datetime'), new Date(firstRequest.expiresAt).toISOString());
+    await input.fill(firstLink);
+    await page.bringToFront();
     const approve = panel.getByRole('button', { name: 'Authorize this studio session' });
+    const consent = panel.getByRole('checkbox', { name: consentLabel, exact: true });
+    await consent.waitFor();
+    assert.equal(await consent.isChecked(), false);
+    assert.equal(await panel.getByRole('checkbox').count(), 1);
+    await panel.getByText('Select the permission above to authorize this tab.', { exact: true }).waitFor();
+    await panel.getByText(/This Code tab will share .+Workspace draft/).waitFor();
     assert.equal(await approve.isDisabled(), true);
     assert.equal(approvals, 0);
-    await assert.rejects(call('read_studio', { studio: request.studio }));
-    // Pasting a request into the current tab preserves its exact draft.
-    await input.fill('');
-    await input.fill(request.connectionRequest);
-    await panel.locator('[data-studio-pairing-control]').check();
+    assert.equal(starts.length, 0);
+    await assert.rejects(call('read_studio', { studio: firstRequest.studio }));
+
+    expireDuringApproval = firstRequest.expiresAt;
+    await consent.check();
+    await approve.click();
+    await panel.getByText(/fresh (pairing |studio )?(request|link)/i).first().waitFor();
+    await until(() => revocations === 1, 'clean up the unusable request');
+    assert.equal(await editor.inputValue(), score);
+    await assert.rejects(call('read_studio', { studio: firstRequest.studio }));
+    const request = await call('pair_studio', {});
+    await input.fill(fixtureLink(request, 'qa-plugin'));
+    assert.equal(await consent.isChecked(), false);
+    await consent.check();
+    failNextApproval = true;
+    await approve.click();
+    await panel.getByRole('status').filter({ hasText: /temporarily unavailable.*try authorizing again/i }).waitFor();
+    await until(() => revocations === 2, 'clean up after temporary approval failure');
+    assert.equal(await editor.inputValue(), score);
+    assert.ok((await input.inputValue()).includes(request.connectionRequest));
+    await consent.check();
     await approve.click();
     await panel.getByText('ChatGPT is connected to this Code workspace for this session.').waitFor();
-    assert.equal(approvals, 1);
+    assert.equal(approvals, 3);
+    assert.equal(starts.length, 3);
+    for (const { scopes, snapshot } of starts) {
+        assert.deepEqual(scopes.toSorted(), ['control', 'draft', 'read']);
+        assert.deepEqual(Object.keys(snapshot).sort(), ['mixer', 'revision', 'tracks']);
+    }
     assert.equal(await panel.getByLabel('IDE pairing code').count(), 0);
     const edit = (requestId, baseRevision, edits) => call('edit_tracks', { studio: request.studio, requestId, baseRevision, edits });
     const project = () => call('read_studio', { studio: request.studio });
     const receipt = requestId => call('edit_status', { studio: request.studio, requestId });
     const applied = id => until(async () => (await receipt(id)).status === 'applied', id);
     const snapshot = await project();
+    const approvedSnapshot = starts.at(-1).snapshot;
+    assert.equal(snapshot.revision, approvedSnapshot.revision);
+    assert.deepEqual(snapshot.tracks, approvedSnapshot.tracks);
+    assert.match(snapshot.tracks.drums, /a5\*8/);
+    assert.match(snapshot.tracks.bass, /a3\*8/);
+    assert.equal(await editor.inputValue(), score);
+    assert.equal(await linkEditor.inputValue(), linkDraft);
+    assert.equal(await localEditor.inputValue(), localDraft);
     const bass = snapshot.tracks.bass.replace('0.3', '0.26');
     const drums = snapshot.tracks.drums.replace('0.3', '0.32');
     dropFirstAck = 'both';
@@ -172,11 +264,13 @@ try {
     await until(async () => { try { await project(); return false; } catch { return true; } }, 'revoked session');
     assert.equal(await editor.inputValue(), manual);
     assert.equal(await panel.locator('[data-studio-pairing-control]').isChecked(), false);
-    console.log(JSON.stringify({ publicConsent: true, directPatterns: true, undo: true, conflict: true, cancelledDelivery: true, revoked: true, both, muted, solo }));
+    assert.equal(await linkEditor.inputValue(), linkDraft);
+    assert.equal(await localEditor.inputValue(), localDraft);
+    console.log(JSON.stringify({ publicConsent: true, twoTabDrafts: true, localOnlyTab: true, expiryRecovery: true, temporaryFailureRecovery: true, directPatterns: true, undo: true, conflict: true, cancelledDelivery: true, revoked: true, both, muted, solo }));
 } finally {
     paused = false;
     delayedId = undefined;
-    await page.unrouteAll({ behavior: 'wait' });
+    await context.unrouteAll({ behavior: 'wait' });
     await qa.close();
     await rm(folder, { recursive: true, force: true });
 }
