@@ -532,6 +532,11 @@ export function StudioPairingPanel({ directPort, project, stageDraft, arrangemen
     return (
         <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className="cursor-pointer font-medium text-slate-100">{sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
+            {!session && !connectionRequest && (
+                <a href="/install/index.html" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">
+                    Get the StrudelAI plugin
+                </a>
+            )}
             <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {(session?.direct || canControl) ? 'ChatGPT can directly change labelled Code patterns and mixer gain, mute and solo for this session.' : allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>
             {!session ? (
                 <>

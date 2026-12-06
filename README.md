@@ -1,5 +1,7 @@
 # 🎵 StrudelAI - Aether Sonic Interface
 
+[Install the StrudelAI plugin for ChatGPT or Codex](https://uset82.github.io/StrudelAI/). Each musician signs in and pairs their own studio.
+
 **AI-Powered Live Coding Music System** with Voice Control, Synplant Genetic Sound Design, and Professional DJ Tools.
 
 🌐 **Live Demo:** [https://strudelzeroai.app.canner.ca/](https://strudelzeroai.app.canner.ca/) (or mirror at [https://strudelai.netlify.app](https://strudelai.netlify.app))

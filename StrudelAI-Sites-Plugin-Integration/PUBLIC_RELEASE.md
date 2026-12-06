@@ -4,6 +4,8 @@ The upload source lives in `public-plugin/`. The build produces `StrudelAI-plugi
 
 ## Install from the public Git marketplace
 
+Share [Install StrudelAI](https://uset82.github.io/StrudelAI/) with musicians. On desktop the setup link opens a prefilled Codex message. Sending it installs the Git marketplace plugin. In ChatGPT web, eligible workspace users can download the portable ZIP and upload it under **Plugins → Add → Upload plugin archive**. The public ChatGPT directory provides its own Install button after listing approval and publication. [OpenAI installation guide](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+
 In the desktop Plugins directory, choose **Add plugin marketplace**. Set **Source** to `uset82/StrudelAI` and **Git ref** to `codex/strudelai-public-plugin`. Enter these two directories in **Sparse paths**, one per line, to download the catalog and plugin without fetching the studio assets.
 
 ```text
