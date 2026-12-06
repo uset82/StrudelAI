@@ -1,5 +1,6 @@
 import type { LiveTake, LiveBoundary, LiveReceipt } from './liveTake';
 import { CODE_STEMS, readCodeMixerStack } from './codeMixerRouting';
+import { sharedLiveTake } from './performanceProtocol';
 import { checkAssistantEdit } from './editorBridge';
 import { spliceHostedRange, toHostedDiagnostics, type StudioScoreState } from './hostedLanes';
 import { validateStrudelDraft } from './strudelDraft';
@@ -9,7 +10,7 @@ import type { StudioMixerSnapshot } from './mixerPlan';
 import type { StudioDirectAck, StudioPairedMixerEdit, StudioPairedTrackProposal } from './browser-pairing-types';
 
 type Tracks = StudioProject['tracks'];
-type Strips = Record<StudioTrack, CodeMixerStrip>;
+type StripChanges = Partial<Record<StudioTrack, Partial<CodeMixerStrip>>>;
 type Document = { id: string; source: string; bpm: number; rackPlaying?: boolean };
 export type LiveMixOperation =
     | { type: 'set_gain'; trackId: StudioTrack; gain: number; from?: number; durationBars?: number }
@@ -28,8 +29,9 @@ export type BrowserControlPort = {
     performance?: BrowserPerformancePort;
     read(): Document;
     write(source: string, current: () => boolean): void;
-    strips(): Strips;
-    setStrips(changes: Partial<Strips>): void;
+    targetStrip(track: StudioTrack): CodeMixerStrip;
+    effectiveStrip(track: StudioTrack): CodeMixerStrip;
+    setStrips(changes: StripChanges): void;
 };
 type Edit = { trackId: StudioTrack; source: string };
 type Command = StudioPairedTrackProposal | StudioPairedMixerEdit;
@@ -82,17 +84,17 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
     const history = new Map<number, Score>();
     const cues = new Map<string, {key: string; receipt: LiveReceipt}>();
     let unsubscribe: (() => void) | undefined;
-    function rememberCue(command: Command, arm: () => LiveReceipt): Result {
+    function cueKey(command: Command) {
         const {expiresAt, ...musicalInput} = command;
         void expiresAt;
-        const key = JSON.stringify(musicalInput);
-        const prior = cues.get(command.requestId);
+        return JSON.stringify(musicalInput);
+    }
+    function rememberCue(command: Command, arm: () => LiveReceipt): Result {
         const take = port().performance!.take;
-        if (prior && prior.key === key) return {ack: prior.receipt};
-        if (prior || take.receipt(command.requestId)) return {ack: {requestId: command.requestId, status: 'rejected',
+        if (take.receipt(command.requestId)) return {ack: {requestId: command.requestId, status: 'rejected',
             reason: 'This cue identifier already belongs to another change.'}};
         const receipt = arm();
-        cues.set(command.requestId, {key, receipt});
+        cues.set(command.requestId, {key: cueKey(command), receipt});
         // A second take can clear the live engine's receipts before the owner relay reconnects.
         unsubscribe ??= take.subscribe(() => {
             for (const [id, cue] of cues) {
@@ -123,22 +125,29 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
         return score;
     };
     const readMixer = (score: Score) => {
-        const strips = port().strips();
-        const key = JSON.stringify([port().read().bpm, score.routedTrackIds, ...CODE_STEMS.map(stem => strips[stem])]);
+        const mixer = port();
+        const key = JSON.stringify([mixer.read().bpm, score.routedTrackIds, ...CODE_STEMS.map(stem => mixer.targetStrip(stem))]);
         if (key !== lastMix) { mixerRevision++; lastMix = key; }
-        return strips;
+        return mixer;
     };
     const snapshot = () => {
         const score = readScore();
-        const strips = readMixer(score);
-        const tracks = Object.fromEntries(CODE_STEMS.map(id => [id, {
-            gain: strips[id].volume, muted: strips[id].muted, solo: strips[id].solo, fx: neutralFx,
-        }])) as StudioMixerSnapshot['tracks'];
+        const mixer = readMixer(score);
+        const effective: NonNullable<StudioMixerSnapshot['effective']> = {};
+        const tracks = Object.fromEntries(CODE_STEMS.map(id => {
+            const target = mixer.targetStrip(id);
+            const live = mixer.effectiveStrip(id);
+            if (live.volume !== target.volume || live.muted !== target.muted || live.solo !== target.solo) {
+                effective[id] = {gain: live.volume, muted: live.muted, solo: live.solo};
+            }
+            return [id, {gain: target.volume, muted: target.muted, solo: target.solo, fx: neutralFx}];
+        })) as StudioMixerSnapshot['tracks'];
         const take = port().performance?.take.snapshot();
         return {
-            ...(take ? { performance: { ...take, ledger: take.ledger.slice(-12) } } : {}),
+            ...(take ? { performance: sharedLiveTake(take) } : {}),
             project: { revision: scoreRevision, tracks: score.tracks, scoreState: score.scoreState },
-            mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks, routedTrackIds: score.routedTrackIds },
+            mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks, routedTrackIds: score.routedTrackIds,
+                ...(Object.keys(effective).length ? {effective} : {}) },
         };
     };
 
@@ -152,22 +161,28 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             const options = 'performance' in command ? command.performance : undefined;
             const runtime = port().performance;
             if (options && (!runtime || forReview)) return reject('Timed commands require direct control of a live take.');
+            const prior = cues.get(requestId);
+            if (prior) return prior.key === cueKey(command) ? {ack: prior.receipt} : reject('This cue identifier already belongs to another change.');
             const validGrant = () => authorized() && port().read().id === documentId;
             if ('kind' in command && command.kind === 'mixer') {
-                const strips = readMixer(score);
+                const mixer = readMixer(score);
                 if (mixerRevision !== command.plan.baseRevision) return reject('The mixer changed. Read the current settings and try again.');
-                const before: Partial<Strips> = {}, after: Partial<Strips> = {};
+                const before: StripChanges = {}, after: StripChanges = {};
                 for (const op of command.plan.operations) {
                     if (op.type !== 'set_gain' && op.type !== 'set_mute' && op.type !== 'set_solo') return reject('This grant allows gain, mute and solo only.');
                     const id = op.trackId;
                     if (!score.routedTrackIds.includes(id)) return reject('This score has no separately routed ' + id + ' stem.');
-                    before[id] = strips[id];
-                    const strip = after[id] ?? strips[id];
-                    after[id] = op.type === 'set_gain' ? { ...strip, volume: op.gain }
-                        : op.type === 'set_mute' ? { ...strip, muted: op.muted } : { ...strip, solo: op.solo };
+                    const current = mixer.targetStrip(id);
+                    const was = before[id] ??= {};
+                    const next = after[id] ??= {};
+                    if (op.type === 'set_gain') { was.volume = current.volume; next.volume = op.gain; }
+                    if (op.type === 'set_mute') { was.muted = current.muted; next.muted = op.muted; }
+                    if (op.type === 'set_solo') { was.solo = current.solo; next.solo = op.solo; }
                 }
-                const matches = (expected: Partial<Strips>) => Object.entries(expected).every(([id, strip]) =>
-                    JSON.stringify(port().strips()[id as StudioTrack]) === JSON.stringify(strip));
+                const matches = (expected: StripChanges) => Object.entries(expected).every(([id, strip]) => {
+                    const current = port().targetStrip(id as StudioTrack);
+                    return (Object.keys(strip) as (keyof CodeMixerStrip)[]).every(key => current[key] === strip[key]);
+                });
                 const apply = () => {
                     if (!authorized() || !matches(before) || port().read().id !== documentId) return false;
                     port().setStrips(after);
@@ -195,7 +210,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
                     });
                     return rememberCue(command, () => runtime.take.arm({requestId, timing: options.timing, label: 'Mix ' + Object.keys(after).join(', '), changes,
                         prepare: (at, current) => runtime.scheduleMix(operations, {...at, requestId}, () => validGrant() && current()),
-                        applied: () => validGrant() && runtime.commitMix(operations, requestId),
+                        applied: () => runtime.commitMix(operations, requestId),
                         cancel: () => runtime.cancel?.(requestId)}));
                 }
                 if (forReview) return { ack: { requestId, status: 'staged' },

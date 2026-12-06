@@ -86,6 +86,9 @@ for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, route
 if (next.includes(legacyMeters)) {
     next = next.replace(legacyMeters, meters);
 }
+// Every send and effect returns through the orbit sum. Gate it separately from the output fader.
+const codeGate = 'export function ensureCodeStemGate(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.summingNode ?? null : null; }';
+if (!next.includes(codeGate)) next = `${next.trimEnd()}\n\n${codeGate}\n`;
 // Set Home mixer levels before its first note creates an orbit.
 const homeRouting = 'export function ensureWorkstationOrbitOutput(id) { return id >= 11 && id <= 15 ? gt?.getOrbit(id)?.output ?? null : null; }';
 // Code uses dedicated stem gains. The stereo sum is the dry signal before master gain.

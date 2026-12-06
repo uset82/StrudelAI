@@ -86,7 +86,7 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
         const snapshot = await service.mcpGetProject(open(input.studio, key, principal), context);
         const mix = snapshot.mixer;
         const tracks = mix && Object.fromEntries(STUDIO_TRACKS.map(track => {
-            const { gain, muted, solo } = mix.tracks[track];
+            const { gain, muted, solo } = mix.effective?.[track] ?? mix.tracks[track];
             return [track, { gain, muted, solo }];
         }));
         const { scoreState } = snapshot;

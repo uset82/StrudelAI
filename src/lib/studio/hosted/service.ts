@@ -78,7 +78,7 @@ function collectLaneFingerprints(
         const value = snapshot[lane];
         if (value !== undefined) {
             // Live meter levels change while mixer controls stay at the same revision.
-            const controls = lane === 'mixer' ? { ...value, levels: undefined }
+            const controls = lane === 'mixer' ? { ...value, levels: undefined, effective: undefined }
                 : lane === 'ssnn' ? { ...value, match: undefined } : value;
             out[lane] = {
                 revision: hostedLaneSnapshotRevision(lane, value),

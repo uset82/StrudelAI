@@ -34,13 +34,19 @@ try {
     await panel.getByLabel('Ramp bars').fill('3');
     await panel.getByRole('button',{name:'Arm fader ramp'}).click();
     await panel.getByText(/Armed.*bar 2/i).waitFor({timeout:1700});
-    await page.waitForFunction(() => {
+    const level = () => page.getByRole('slider',{name:'Bass level',exact:true}).inputValue().then(Number);
+    const reach = (min,max) => page.waitForFunction(([lo,hi]) => {
         const gain = Number(document.querySelector('input[aria-label="Bass level"]')?.value);
-        return gain >= .43 && gain <= .45;
-    }, undefined, {polling:20, timeout:6000});
-    const cutoffGain = Number(await page.getByRole('slider',{name:'Bass level',exact:true}).inputValue());
+        return gain >= lo && gain <= hi;
+    }, [min,max], {polling:10, timeout:6000});
+    await reach(.32,.36);
     await context.setOffline(true);
-    // The controller sends no commands. Simulate both a lost client and an absent operator.
+    await reach(.435,.445);
+    await context.setOffline(false);
+    const reconnectGain = await level();
+    assert.ok(Math.abs(reconnectGain-.44)<=.025,'Fader on reconnect '+reconnectGain);
+    // The remainder of the ramp and the recorder run with no controller.
+    await context.setOffline(true);
     await panel.getByText('Bar 6 / 9', {exact:true}).waitFor({timeout:18000});
     await context.setOffline(false);
     assert.ok((await panel.locator('summary').textContent()).includes('Handover'));
@@ -50,10 +56,12 @@ try {
     await (await master).saveAs(wavInput);
     await context.setOffline(false);
     await panel.getByText('Ended', {exact:true}).waitFor();
-    const logDownload = page.waitForEvent('download');
-    await panel.getByRole('button',{name:'Download take log'}).click();
+    const saved = panel.getByLabel('Saved take', {exact:true});
+    await saved.waitFor();
+    const [logDownload] = await Promise.all([page.waitForEvent('download'),
+        panel.getByRole('button',{name:'Download take log',exact:true}).click()]);
     const ledgerPath = join(folder,'ledger.json');
-    await (await logDownload).saveAs(ledgerPath);
+    await logDownload.saveAs(ledgerPath);
     const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
     const sampleRate = 12000;
     const data = execFileSync('ffmpeg', ['-loglevel','error','-i',wavInput,'-ac','1','-ar',String(sampleRate),'-f','f32le','pipe:1'],{maxBuffer:8_000_000});
@@ -80,12 +88,18 @@ try {
     for(let t=2;t<5;t+=.125) if(band(t,.75,110)<band(start,.75,110)) start=t;
     const bassRiseDb = band(12,2,110)-band(start,.75,110);
     const hatChangeDb = band(12,2,1760)-band(start,1,1760);
+    const ramp = ledger.ledger.find(e => e.changes.some(c => c.kind==='gainFrom' && c.value===.3));
+    assert.ok(ramp);
+    const reconnectTime = ledger.start.downbeatOffsetSeconds + ramp.seconds + (reconnectGain-.3)*6/.7;
+    const cycleWindow = reconnectTime-.25;
+    // Eight seconds later the same oscillator plays the same envelope at unity.
+    const measuredReconnectGain = 10**((band(cycleWindow,.5,110)-band(cycleWindow+8,.5,110))/20);
+    assert.ok(Math.abs(measuredReconnectGain-reconnectGain)<.07,'Recorded bass amplitude on reconnect '+measuredReconnectGain);
     assert.ok(bassRiseDb>6 && bassRiseDb<12,'Expected physical bass ramp, measured '+bassRiseDb+' dB');
     assert.ok(Math.abs(hatChangeDb)<1.5,'Hat variation '+hatChangeDb+' dB');
     const hatBins=Array.from({length:16},(_,i)=>band(3+i*.75,.75,1760));
     assert.ok(Math.max(...hatBins)-Math.min(...hatBins)<2,'Hat pulse lost during disconnect');
-    assert.ok(ledger.ledger.some(e => e.changes.some(c => c.kind === 'gainFrom' && c.value === .3)));
-    console.log(JSON.stringify({folder,length,cutoffGain,bassRiseDb,hatChangeDb,masterSavedOffline:true}));
+    console.log(JSON.stringify({folder,length,reconnectGain,measuredReconnectGain,bassRiseDb,hatChangeDb,masterSavedOffline:true}));
 } catch (error) {
     console.error('Panel', await page.locator('[data-live-take]').innerText().catch(() => ''),
         'Location',page.url(),'Console',qa.collectConsoleErrors());

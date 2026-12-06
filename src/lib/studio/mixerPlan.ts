@@ -40,6 +40,7 @@ const mixerLevelsSchema = z.strictObject({
     master: level,
     tracks: z.strictObject({ drums: level.optional(), bass: level.optional(), melody: level.optional(), voice: level.optional(), fx: level.optional() }).optional(),
 });
+const effectiveStrip = z.strictObject({gain: unit, muted: z.boolean(), solo: z.boolean()});
 export const mixerSnapshotSchema = z.strictObject({
     revision, bpm,
     // Only the paired Code editor knows which of the five strips have routed audio.
@@ -48,6 +49,8 @@ export const mixerSnapshotSchema = z.strictObject({
     // Older local clients did not send scale; a legacy atonal project may use N/A.
     scale: z.union([studioScaleSchema, z.literal('N/A')]).optional(),
     tracks: z.strictObject({ drums: trackSnapshot, bass: trackSnapshot, melody: trackSnapshot, voice: trackSnapshot, fx: trackSnapshot }),
+    // During quantized automation, tracks contains the revisioned settings and effective follows the audio clock.
+    effective: z.partialRecord(trackId, effectiveStrip).optional(),
     levels: mixerLevelsSchema.optional(),
 });
 export type StudioMixerSnapshot = z.infer<typeof mixerSnapshotSchema>;

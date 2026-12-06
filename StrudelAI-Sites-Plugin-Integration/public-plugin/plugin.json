@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "strudelai",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
   "homepage": "https://strudelai.uset182.chatgpt.site/",
   "repository": "https://github.com/uset82/StrudelAI",
@@ -85,7 +85,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Initial release for composing track patterns and adjusting gain, mute, and solo in a paired StrudelAI studio session."
+        "release_notes": "Arm track edits and mixer moves on a live take, read the current bar and fader levels, and recover confirmed changes after reconnecting."
       }
     }
   }

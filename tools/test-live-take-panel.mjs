@@ -43,6 +43,13 @@ try {
     const manual = candidate.replace('e5*8','c5*8');
     await editor.fill(manual);
     await page.getByRole('button',{name:'Run mix', exact:true}).click();
+    for (const kind of ['mute','solo']) {
+        await take.getByLabel('Mix change').selectOption(kind);
+        await take.getByRole('button',{name:'Arm '+kind, exact:true}).click();
+        const armed = take.locator('summary').getByText(new RegExp('Armed.*bass '+kind+' on'));
+        await armed.waitFor();
+        await armed.waitFor({state:'hidden'});
+    }
     const audio = await recorded;
     assert.ok(/\.webm$|\.ogg$|\.m4a$/.test(audio.suggestedFilename()));
     assert.ok((await readFile(await audio.path())).length > 5000);
@@ -52,6 +59,13 @@ try {
     const log = JSON.parse(await readFile(await (await logPromise).path(),'utf8'));
     assert.equal(log.start.source,source);
     assert.ok(log.ledger.some(e => e.label === 'bass fader ramp'));
+    const mute = log.ledger.find(e => e.label === 'bass mute on');
+    const solo = log.ledger.find(e => e.label === 'bass solo on');
+    assert.ok(mute && solo && mute.bar < solo.bar);
+    for (const [entry,kind] of [[mute,'mute'],[solo,'solo']]) {
+        assert.deepEqual(entry.changes,[{track:'bass',kind,value:true}]);
+        assert.ok(Math.abs(entry.seconds-(entry.bar-1)*2)<.01);
+    }
     assert.ok(log.ledger.some(e => e.changes.some(c => c.track === 'drums' && c.kind === 'gain' && c.value === .99)));
     assert.ok(log.ledger.find(e => e.label === 'High answer')?.changes.some(e => e.kind === 'source' && e.value === candidate));
     assert.ok(log.ledger.find(e => e.label === 'Run mix')?.changes.some(e => e.kind === 'source' && e.value === manual));

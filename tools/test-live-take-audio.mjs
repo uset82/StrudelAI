@@ -12,7 +12,7 @@ const bundle = await build({
     plugins:[{name:'synthetic-stem-input',setup(b){
         b.onResolve({filter:/^(superdough|\.\/studioMeter)$/},args=>({path:args.path,namespace:'audio-fixture'}));
         b.onLoad({filter:/.*/,namespace:'audio-fixture'},({path})=>({contents:path==='superdough'
-            ? 'export const ensureCodeStemOutput = id => window.inputs[id]; export const getCodeMixerInput = () => null'
+            ? 'export const ensureCodeStemOutput = id => window.inputs[id]; export const ensureCodeStemGate = id => window.gates[id]; export const getCodeMixerInput = () => null'
             : 'export const getStudioMasterOutput = () => window.master; export const getMeterChannels = () => null; export const getOutputAnalyser = () => null; export const readStudioOrbitLevel = () => null'}));
     }}],
 });
@@ -30,14 +30,16 @@ try {
         const ctx = new AudioContext({sampleRate:48000});
         const master = window.master = ctx.createGain();
         const inputs = window.inputs = {96:ctx.createGain(),97:ctx.createGain()};
+        const gates = window.gates = {96:ctx.createGain(),97:ctx.createGain()};
+        gates[96].connect(inputs[96]); gates[97].connect(inputs[97]);
         const destination = ctx.createMediaStreamDestination();
         master.connect(destination);
         const bass = ctx.createOscillator(), hats = ctx.createOscillator();
         bass.frequency.value = 100;
         hats.frequency.value = 3000;
         const hatVolume = ctx.createGain();
-        hats.connect(hatVolume).connect(inputs[96]);
-        bass.connect(inputs[97]);
+        hats.connect(hatVolume).connect(gates[96]);
+        bass.connect(gates[97]);
         inputs[96].connect(master); inputs[97].connect(master);
         const mixer = new window.fixtureTypes.CodePlaybackMixer();
         mixer.activate(['bass','drums']);
@@ -73,7 +75,7 @@ try {
         bass.start(origin); hats.start(origin);bass.stop(origin+takeLength);hats.stop(origin+takeLength);
         await new Promise(done=>setTimeout(done,450));
         const cmd={requestId:'bass-rise',label:'Bass',timing:{takeId:snap.takeId,afterBar:1,quantize:'next_bar'},
-            changes:[{kind:'gain',track:'bass',value:.76}],prepare:at=>mixer.scheduleGainRamp('bass',.12,.76,at.audioTime,at.audioTime+2)};
+            changes:[{kind:'gain',track:'bass',value:.76}],prepare:at=>{mixer.scheduleGainRamp('bass',.12,.76,at.audioTime,at.audioTime+2);}};
         const ack=take.arm(cmd);
         // No controls or fader writes from here, including when the gain passes 0.44.
         await finished;
@@ -108,5 +110,103 @@ try {
     [.12,.44,.76].forEach((value,i)=>assert.ok(Math.abs(measured.samples[i]-value)<.025,'PCM amplitude at fader checkpoint '+i));
     assert.ok(measured.hats.every(peak=>peak>.19 && peak<.21) && measured.gap<.001,'hat onsets and intervening silence survive the ramp');
     assert.equal(measured.gain,.76);
-    console.log(JSON.stringify(measured,null,2));
+    const gates = await page.evaluate(async () => {
+        const ctx = new AudioContext({sampleRate:48000});
+        const module = URL.createObjectURL(new Blob([`
+            class GateProbe extends AudioWorkletProcessor {
+                readings = [];
+                constructor() {
+                    super();
+                    this.port.onmessage = () => this.port.postMessage(this.readings);
+                }
+                process(inputs) {
+                    const [drums, bass] = inputs[0];
+                    if (drums && bass) this.readings.push([currentFrame / sampleRate, drums[0], bass[0]]);
+                    return true;
+                }
+            }
+            registerProcessor('gate-probe', GateProbe);
+        `], {type:'text/javascript'}));
+        await ctx.audioWorklet.addModule(module);
+        URL.revokeObjectURL(module);
+        await ctx.resume();
+        const muted = window.master = ctx.createGain();
+        muted.gain.value = 0;
+        muted.connect(ctx.destination);
+        const input = window.inputs = {96:ctx.createGain(),97:ctx.createGain()};
+        const gate = window.gates = {96:ctx.createGain(),97:ctx.createGain()};
+        const split = ctx.createChannelMerger(2);
+        const signals = [96,97].map((id,lane) => {
+            const signal = ctx.createConstantSource();
+            signal.offset.value = .5;
+            signal.connect(gate[id]).connect(input[id]).connect(split,0,lane);
+            signal.start();
+            return signal;
+        });
+        const tap = new AudioWorkletNode(ctx,'gate-probe',{channelCount:2,channelCountMode:'explicit'});
+        split.connect(tap).connect(muted);
+        const mixer = new window.fixtureTypes.CodePlaybackMixer();
+        mixer.activate(['drums','bass']);
+        const barSeconds = .8, origin = ctx.currentTime + .15;
+        const take = new window.fixtureTypes.LiveTake({clock:() => ({
+            audioTime:ctx.currentTime,cycle:(ctx.currentTime-origin)/barSeconds,
+            scheduledThrough:(ctx.currentTime-origin+.02)/barSeconds,secondsPerBar:barSeconds,
+        })});
+        const {takeId} = take.begin({bpm:240/barSeconds,bars:8,sections:[],tailSeconds:0});
+        async function until(at) {
+            while (ctx.currentTime < at) await new Promise(resolve => setTimeout(resolve,10));
+        }
+        await until(origin+.02);
+        const receipts=[];
+        async function checkBoundary(id, afterBar, changes, cancel = false) {
+            let landed;
+            const cmd = {requestId:id,timing:{takeId,afterBar,quantize:'next_bar'},label:id,changes:[],
+                prepare:at=>{landed=mixer.scheduleGates(id,changes,at.audioTime);}, applied:()=>landed(),
+                cancel:()=>mixer.cancelGates(id)};
+            const ack=take.arm(cmd);
+            if (ack.status !== 'armed') throw Error(JSON.stringify(ack));
+            if (cancel) take.cancel(id,'Explicit cancellation before the downbeat.');
+            const at=origin+afterBar*barSeconds;
+            await until(at-.14);
+            // A suspended controller and a stalled main thread cannot run the JS receipt observer.
+            const finish = performance.now()+340;
+            while (performance.now()<finish) { /* audio worklet and native AudioParams keep rendering */ }
+            // Reconcile even when explicit disconnect lands before the next observer tick.
+            receipts.push(take.cancel(id,'Control disconnected.'));
+        }
+        await checkBoundary('solo-bass',1,{bass:{solo:true}});
+        await checkBoundary('mute-bass',2,{bass:{muted:true}});
+        await checkBoundary('clear-solo',3,{bass:{solo:false}});
+        await checkBoundary('cancel-unmute',4,{bass:{muted:false}},true);
+        await checkBoundary('unmute',5,{bass:{muted:false}});
+        const rows=await new Promise(resolve=>{tap.port.onmessage=e=>resolve(e.data);tap.port.postMessage('read');});
+        const levels=(t)=> {
+            const row=rows.find(r=>r[0]>=t);
+            if(!row) throw Error('Capture ended before the requested gate boundary.');
+            return row.slice(1);
+        };
+        const atBars=Array.from({length:5},(_,i)=>{
+            const boundary=origin+(i+1)*barSeconds;
+            return {bar:i+2, before:levels(boundary-.02), after:levels(boundary+.025)};
+        });
+        const crossing=(i,lane,on)=>{
+            const target=origin+i*barSeconds;
+            const row=rows.find(row=>row[0]>=target-.025 && (on ? row[lane+1]>.25 : row[lane+1]<.25));
+            return row ? 1000*(row[0]-target) : null;
+        };
+        const delayMs=[crossing(1,0,false),crossing(2,1,false),crossing(3,0,true),crossing(5,1,true)];
+        for(const signal of signals) signal.stop();
+        take.dispose(); mixer.release(); await ctx.close();
+        return {atBars,delayMs,receipts};
+    });
+    const expected=[[.5,.5],[0,.5],[0,0],[.5,0],[.5,0],[.5,.5]];
+    gates.atBars.forEach(({before,after},i)=>{
+        for(const [actual,wanted] of [[before,expected[i]],[after,expected[i+1]]]) {
+            assert.ok(actual.every((value,lane)=>Math.abs(value-wanted[lane])<.002),JSON.stringify({i,actual,wanted}));
+        }
+    });
+    assert.ok(gates.delayMs.every(delta=>delta!==null && delta>=-3 && delta<=7),'sample-level gate arrival: '+gates.delayMs);
+    assert.deepEqual(gates.receipts.map(r=>r.status),['applied','applied','applied','expired','applied']);
+    assert.deepEqual(gates.receipts.map(r=>r.actualBar),[2,3,4,4,6]);
+    console.log(JSON.stringify({ramp:measured, gates},null,2));
 } finally {await browser.close();}

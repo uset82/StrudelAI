@@ -64,6 +64,8 @@ export class LiveTake {
         this.publish({ledger:[...this.view.ledger,{requestId,label,changes,bar,seconds}]}, true);
     }
     cancel(requestId: string, reason: string) {
+        // An audio gate may already have sounded while its JS receipt observer was asleep.
+        if (this.pending.has(requestId)) this.reconcileNow();
         return this.pending.has(requestId) ? this.expire(requestId,reason) : this.receipt(requestId);
     }
     private publish(patch: Partial<LiveTakeSnapshot>, save = false) {
@@ -81,7 +83,7 @@ export class LiveTake {
         if (!clock || !(clock.secondsPerBar > 0)) throw Error('Run the Code mix before starting a take.');
         if (!Number.isInteger(config.bars) || config.bars < 1 || config.bars > 4096 ||
             !Number.isFinite(config.tailSeconds) || config.tailSeconds < 0 || config.tailSeconds > 60)
-            throw Error('Choose 1–4096 bars and a tail of 0–60 seconds.');
+            throw Error('Choose 1Ã¢â‚¬â€œ4096 bars and a tail of 0Ã¢â‚¬â€œ60 seconds.');
         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
         if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1)
             throw Error('The take tempo must match the playing Code transport.');
@@ -111,11 +113,15 @@ export class LiveTake {
         this.publish({state:'tail',bar:this.config.bars});
         this.config.onTail?.();
     };
-    private expire(id: string, reason: string, actualBar = this.view.bar) {
+    private expire(id: string, reason: string, actualBar?: number) {
         const receipt = this.receipts.get(id)!;
         if (receipt.status !== 'armed') return receipt;
         const item = this.pending.get(id);
         this.pending.delete(id);
+        if (actualBar === undefined) {
+            const clock = this.options.clock();
+            actualBar = clock && this.config ? Math.max(0, Math.min(this.config.bars, Math.floor(clock.cycle-this.origin)+1)) : this.view.bar;
+        }
         const result: LiveReceipt = { ...receipt, status:'expired', actualBar, reason };
         this.receipts.set(id,result);
         try { item?.command.cancel?.(); } finally { this.publishNext(); }
@@ -148,19 +154,16 @@ export class LiveTake {
         } catch (error) { return this.expire(requestId,String(error).slice(0,120)); }
         return this.receipts.get(requestId)!;
     }
-    /** Public so tests can drive the same observer with a deterministic audio clock. */
-    tick = () => {
-        const session = this.config;
-        if (!session) return;
+    private reconcileNow() {
         const clock = this.options.clock();
-        if (!clock || Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
-            if (!this.tailStarted || !this.cancelEnd) this.stop();
-            return;
-        }
-        const elapsed = Math.max(0,clock.audioTime-this.downbeat);
-        const bar = Math.max(0,Math.min(session.bars,Math.floor(clock.cycle-this.origin)+1));
+        if (!clock || !this.config || !this.pending.size) return;
+        const bar = Math.max(0, Math.min(this.config.bars, Math.floor(clock.cycle - this.origin) + 1));
+        this.reconcile(clock, bar);
+    }
+
+    private reconcile(clock: LiveClock, bar: number) {
         let ledger = this.view.ledger;
-        for (const [id,item] of this.pending) {
+        for (const [id,item] of [...this.pending].sort((a,b) => a[1].boundary.audioTime-b[1].boundary.audioTime)) {
             if (clock.audioTime < item.boundary.audioTime) continue;
             let confirmed: boolean;
             try { confirmed = item.ready && (item.command.applied?.() ?? true); }
@@ -173,16 +176,33 @@ export class LiveTake {
             this.receipts.set(id,{requestId:id,status:'applied',targetBar:item.boundary.bar,actualBar:item.boundary.bar});
             ledger = [...ledger,{requestId:id,label:item.command.label,bar:item.boundary.bar,seconds:item.boundary.audioTime-this.downbeat,changes:item.command.changes}];
         }
-        const changedLedger = ledger !== this.view.ledger;
+        if (ledger !== this.view.ledger) {
+            this.publish({ledger});
+            this.publishNext();
+        }
+    }
+
+    /** Public so tests can drive the same observer with a deterministic audio clock. */
+    tick = () => {
+        const session = this.config;
+        if (!session) return;
+        const clock = this.options.clock();
+        if (!clock || Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
+            if (!this.tailStarted || !this.cancelEnd) this.stop();
+            return;
+        }
+        const elapsed = Math.max(0,clock.audioTime-this.downbeat);
+        const bar = Math.max(0,Math.min(session.bars,Math.floor(clock.cycle-this.origin)+1));
+        this.reconcile(clock, bar);
         const section = session.sections.filter(item => item.bar <= Math.max(1,bar)).at(-1)?.name ?? '';
-        this.publish({bar,section,elapsedSeconds:elapsed,state:clock.cycle >= this.origin + session.bars ? 'tail':'running',ledger});
-        if (changedLedger) this.publishNext();
+        this.publish({bar,section,elapsedSeconds:elapsed,state:clock.cycle >= this.origin + session.bars ? 'tail':'running'});
         if (clock.audioTime >= this.end-session.tailSeconds) this.startTail();
         if (clock.audioTime >= this.end) this.stop();
     };
     stop() {
         if (!this.config) return;
         const { onEnd } = this.config;
+        this.reconcileNow();
         this.config = undefined;
         clearInterval(this.timer);
         this.cancelTail?.();

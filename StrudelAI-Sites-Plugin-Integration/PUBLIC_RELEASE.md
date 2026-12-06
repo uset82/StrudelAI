@@ -19,6 +19,14 @@ The desktop callback registered in Auth0 is `http://127.0.0.1:32471/callback/AG-
 
 The desktop files under `public-plugin/codex/` share the studio skill, icon, endpoint and client ID with the portable directory package. After editing the shared files, run `python sync_marketplace.py`. Use `python sync_marketplace.py --check` to verify the desktop package. `package_plugin.py` builds the separate OpenAI directory ZIP.
 
+## Deploy the 0.1.6 live-take changes to Sites
+
+Start from the current source of the existing StrudelAI Site. Integrate the live-take application and tests from the marketplace release. If the checkout already includes the handoff commit `b11cadb`, bring in the subsequent release changes and preserve the Site's existing Worker routes, configuration and arrangement routing.
+
+The Vinext checkout has its own manifest and lockfile. Apply [the worker type and dependency patch](sites-worker-types-0.1.6.patch) at the root of that checkout with `git apply --check` followed by `git apply`. If the Site has newer dependencies, reconcile the hunks with them. The patch scopes Worker declarations to the Worker entry and its bindings, aligns the agent's Zod version with the app and supplies the Socket.IO server types through the runtime package.
+
+Install the Site's locked dependencies, run its postinstall to register the native stem gates, then run `npx tsc --noEmit` and the Site build. Use `node StrudelAI-Sites-Plugin-Integration/test-sites-worker.mjs <built-site-directory>` for the Worker smoke test. On the published Site, verify one approved session with a scheduled edit and mixer change and check the previous take's two downloads after a reload.
+
 ## Build the ZIP
 
 Run the following commands from this directory with Python 3.9 or later.

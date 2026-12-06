@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LiveTake } from './src/lib/studio/liveTake';
+import { liveTakeSnapshotSchema } from './src/lib/studio/performanceProtocol';
 import { createBrowserStudioControl } from './src/lib/studio/browser-studio-control';
 import { CODE_STEMS, routeCodeMixerSource } from './src/lib/studio/codeMixerRouting';
 import { browserPairingScopes, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
@@ -20,14 +21,50 @@ const ttl = () => Date.now() + 10000;
 function fixture(source = original) {
     const doc = { id: 'p1', source, bpm: 120 };
     const strips = Object.fromEntries(CODE_STEMS.map(s => [s, { volume: 1, muted: false, solo: false }])) as Record<StudioTrack, CodeMixerStrip>;
+    const targetStrip = (id: StudioTrack) => strips[id];
+    const setStrips = (changes: Partial<Record<StudioTrack, Partial<CodeMixerStrip>>>) => {
+        for (const id of CODE_STEMS) if (changes[id]) strips[id] = {...strips[id], ...changes[id]};
+    };
     const control = createBrowserStudioControl(() => ({
         read: () => doc, write: source => { doc.source = source; },
-        strips: () => strips, setStrips: changes => { Object.assign(strips, changes); },
+        targetStrip, effectiveStrip: targetStrip, setStrips,
     }));
     const project = control.snapshot().project;
     const drum = { requestId: 'r1', baseRevision: project.revision, source: 's("hh*8")', trackId: 'drums' as const, expiresAt: ttl() };
-    return { control, doc, strips, drum };
+    return { control, doc, strips, drum, targetStrip, setStrips };
 }
+
+test('large editor revisions stay intact locally and cannot invalidate a paired heartbeat', () => {
+    const {doc, targetStrip, setStrips} = fixture();
+    const clock = {cycle:.5, scheduledThrough:.55, audioTime:1, secondsPerBar:2};
+    const take = new LiveTake({clock:() => clock});
+    const longLabel = '長い駅名'.repeat(80);
+    const largeSource = ' '.repeat(40_000) + 's("bd")';
+    const control = createBrowserStudioControl(() => ({
+        read: () => doc, write: source => { doc.source = source; },
+        targetStrip, effectiveStrip:targetStrip, setStrips,
+        performance:{take,scheduleSource(){},scheduleMix(){},commitSource(){return true;},commitMix(){return true;}},
+    }));
+    try {
+        const started = take.begin({bpm:120,bars:32,tailSeconds:1,sections:[{bar:1,name:longLabel}]});
+        take.arm({requestId:'next',timing:{takeId:started.takeId,afterBar:0,quantize:'next_bar'},
+            label:longLabel,changes:[],prepare(){}});
+        for (let i=0; i<13; i++) {
+            take.confirmNow(longLabel, [{track:'editor',kind:'source',value:i === 12 ? largeSource : 'x'.repeat(4_096)}]);
+        }
+        const local = take.snapshot();
+        const published = liveTakeSnapshotSchema.parse(control.snapshot().performance);
+        assert.equal(published.ledger.length,12);
+        assert.equal(published.section.length,160);
+        assert.equal(published.next?.label.length,160);
+        assert.equal(published.ledger.at(-1)?.label.length,160);
+        assert.match(String(published.ledger.at(-1)?.changes[0].value),/40007 characters saved in the studio take log/);
+        assert.ok(JSON.stringify(published).length < 25000);
+        assert.equal(local.section,longLabel);
+        assert.equal(local.ledger.length,13);
+        assert.equal(local.ledger.at(-1)?.changes[0].value,largeSource);
+    } finally { take.dispose(); }
+});
 
 test('hosted direct control requires an explicit checkbox and never grants local relay edit or transport', () => {
     const local = resolveBrowserPairingRelay(false, undefined);
@@ -192,16 +229,19 @@ test('a durable armed fade survives a missing client, retries once, and expires 
     cycle = 13.25;
     take.tick();
     const doc = {id: 'show', bpm:120, source:original};
-    const {strips} = fixture();
+    const {strips, targetStrip, setStrips} = fixture();
+    let effectiveGain = 1;
     let prepareCount = 0, commitCount = 0;
     const control = createBrowserStudioControl(() => ({
         read: () => doc, write: source => {doc.source = source;},
-        strips: () => strips, setStrips: changes => Object.assign(strips, changes),
+        targetStrip, setStrips,
+        effectiveStrip: id => id === 'bass' ? {...strips[id], volume:effectiveGain} : strips[id],
         performance: {
             take, scheduleSource: () => {}, commitSource: () => true,
             scheduleMix: (ops, at) => {
                 assert.equal(at.cycle, 21);
-                assert.deepEqual(ops, [{type:'set_gain', trackId:'bass', gain:1, from:.44, durationBars:2}]);
+                assert.deepEqual(ops, [{type:'set_gain', trackId:'bass', gain:.85, from:.44, durationBars:2}]);
+                strips.bass.volume = .85;
                 prepareCount++;
             },
             commitMix: () => { commitCount++; return true; },
@@ -228,7 +268,7 @@ test('a durable armed fade survives a missing client, retries once, and expires 
         const view = await call('read_studio',{studio});
         assert.ok('performance' in view && view.performance?.bar === 1 && view.performance.takeId);
         const timing = {quantize:'next_phrase',takeId:view.performance.takeId,afterBar:view.performance.bar};
-        const ops = [{type:'set_gain',trackId:'bass',gain:1,from:.44,durationBars:2}];
+        const ops = [{type:'set_gain',trackId:'bass',gain:.85,from:.44,durationBars:2}];
         const args = {studio, requestId:'bass-ride', baseRevision:0, timing, operations:ops};
         assert.equal((await call('mix_tracks',args) as {status:string}).status,'pending');
         const delivery = await sync();
@@ -236,6 +276,7 @@ test('a durable armed fade survives a missing client, retries once, and expires 
         const cmd = delivery.pending;
         const armed = control.receive(cmd, () => true).ack;
         assert.equal(armed.status,'armed');
+        assert.equal(control.snapshot().mixer.revision,1);
         assert.equal(control.receive(cmd, () => true).ack.status,'armed');
         await sync(armed);
         service = reopen();
@@ -243,6 +284,7 @@ test('a durable armed fade survives a missing client, retries once, and expires 
         await assert.rejects(() => call('mix_tracks',{...args,timing:{...timing,afterBar:2}}),/different draft/);
         const receipt = await call('edit_status',{studio,requestId:args.requestId});
         assert.ok('targetBar' in receipt && receipt.targetBar === 9);
+        effectiveGain = .44;
         cycle = 21.01;
         take.tick();
         await sync(control.receipt(args.requestId));
@@ -253,7 +295,26 @@ test('a durable armed fade survives a missing client, retries once, and expires 
         assert.equal(commitCount,1);
         const recovered = await call('read_studio',{studio});
         assert.ok('performance' in recovered && recovered.performance?.ledger[0]?.bar === 9);
-        assert.ok(recovered.mixer?.tracks?.bass);
+        assert.ok(recovered.mixer?.tracks);
+        assert.equal(recovered.mixer.tracks.bass.gain,.44);
+        const rampRevision = recovered.mixer.revision;
+        effectiveGain = .67;
+        await sync();
+        const continued = await call('read_studio',{studio});
+        assert.ok('mixer' in continued && continued.mixer?.tracks);
+        assert.equal(continued.mixer.tracks.bass.gain,.67);
+        assert.equal(continued.mixer.revision,rampRevision);
+        const mute = {studio, requestId:'manual-during-fade', baseRevision:rampRevision,
+            operations:[{type:'set_mute',trackId:'bass',muted:true}]};
+        await call('mix_tracks',mute);
+        const immediate = await sync();
+        assert.ok(immediate.direct && immediate.pending && 'kind' in immediate.pending && immediate.pending.kind === 'mixer');
+        const result = control.receive(immediate.pending,() => true);
+        assert.equal(result.ack.status,'applied');
+        await sync(result.ack);
+        assert.equal(strips.bass.volume,.85);
+        assert.equal(strips.bass.muted,true);
+        assert.equal(control.snapshot().mixer.revision,rampRevision+1);
         const late = {studio, requestId:'late', baseRevision:0,timing,edits:[{trackId:'bass',source:'note("a2*2")'}]};
         await call('edit_tracks',late);
         const lateDelivery = await sync();

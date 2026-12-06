@@ -29,9 +29,10 @@ import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
-import { CodePlaybackMixer, type CodeMixChannel, type CodeMixerStrip } from '@/lib/audio/codePlaybackMixer';
+import { CodePlaybackMixer, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
 import { readCodeMixerStack, routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
 import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
+import { TakeArchive, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { LiveTakePanel, type TakeMove, type TakeSetup } from './code3d/LiveTakePanel';
 import { readLiveTakeClock } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
@@ -202,6 +203,15 @@ function writeLocal(key: string, value: string | null) {
     catch { /* Drafts are still held in memory when browser storage is unavailable. */ }
 }
 
+function takeLog(snapshot: LiveTakeSnapshot, start: TakeStart | null): TakeLog {
+    return {version:1, ...snapshot, ...(start?.takeId === snapshot.takeId ? {start} : {})};
+}
+
+function savedTakeStart(key: string): TakeStart | null {
+    try { return JSON.parse(readLocal(key + ':start') || 'null'); }
+    catch { return null; }
+}
+
 type HomeTake = HomeMusicResult & { id: string; prompt: string; label: string };
 type BeginHomeCue = () => (take?: HomeTake) => void;
 
@@ -362,6 +372,13 @@ export default function SonicInterface() {
         } catch { /* A malformed local log cannot interrupt audio. */ }
         return new LiveTake({clock:readLiveTakeClock, previous, persist:snap => writeLocal(takeStorageKey, JSON.stringify(snap))});
     }, [takeStorageKey]);
+    const archive = useMemo(() => new TakeArchive(draftRoom), [draftRoom]);
+    const takeStart = useRef<TakeStart | null>(null);
+    useEffect(() => {
+        const previous = liveTake.snapshot();
+        if (previous.takeId) takeStart.current = savedTakeStart(takeStorageKey);
+        void archive.restore(previous.takeId ? takeLog(previous, takeStart.current) : undefined);
+    }, [archive, liveTake, takeStorageKey]);
     useEffect(() => () => liveTake.stop(), [liveTake]);
     useEffect(() => {
         const scope = window as Window & {getLiveTakeOrigin?: () => number};
@@ -369,7 +386,7 @@ export default function SonicInterface() {
         return () => { if (scope.getLiveTakeOrigin === liveTake.originCycle) delete scope.getLiveTakeOrigin; };
     }, [liveTake]);
     const scheduledSources = useRef(new Map<string, {source: string; committed: boolean}>());
-    const scheduledGains = useRef(new Map<string, InstrumentType[]>());
+    const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; ramps: InstrumentType[]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
     const [transportMode, setTransportMode] = useState<TransportMode>(() => viewFromFragment(window.location.hash) === 'code' ? 'PAT' : 'SONG');
     const songMode = transportMode === 'SONG';
@@ -1455,10 +1472,12 @@ export default function SonicInterface() {
         onSolo={soloLiveTrack}
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
     const applyManualStrip = (channel: CodeMixChannel, change: Partial<CodeMixerStrip>) => {
-        if (change.volume !== undefined) {
-            for (const [id, tracks] of scheduledGains.current) {
-                if (tracks.some(track => track === channel)) liveTake.cancel(id, 'The fader was moved manually.');
-            }
+        for (const [id, reservation] of scheduledMixes.current) {
+            const conflicts = reservation.operations.some(op => op.trackId === channel && (
+                (op.type === 'set_gain' && change.volume !== undefined) ||
+                (op.type === 'set_mute' && change.muted !== undefined) ||
+                (op.type === 'set_solo' && change.solo !== undefined)));
+            if (conflicts) liveTake.cancel(id, 'The control was changed manually.');
         }
         const before = codeMixer.snapshot()[channel];
         codeMixer.set(channel, change);
@@ -1670,29 +1689,32 @@ export default function SonicInterface() {
         },
         scheduleMix(operations, at, current) {
             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
-            const tracks: InstrumentType[] = [];
-            scheduledGains.current.set(at.requestId, tracks);
+            const ramps: InstrumentType[] = [];
+            const confirmations: (() => boolean)[] = [];
+            scheduledMixes.current.set(at.requestId, { operations, ramps, confirmations });
+            const gates: GateChanges = {};
             for (const op of operations) {
                 if (op.type === 'set_gain') {
                     const start = op.durationBars ? op.from ?? codeMixer.gainAt(op.trackId) : op.gain;
-                    codeMixer.scheduleGainRamp(op.trackId, start, op.gain, at.audioTime, at.audioTime + (op.durationBars ?? 0) * at.secondsPerBar);
-                    tracks.push(op.trackId);
+                    confirmations.push(codeMixer.scheduleGainRamp(op.trackId, start, op.gain, at.audioTime, at.audioTime + (op.durationBars ?? 0) * at.secondsPerBar));
+                    ramps.push(op.trackId);
+                } else {
+                    gates[op.trackId] = { ...gates[op.trackId], ...(op.type === 'set_mute' ? { muted: op.muted } : { solo: op.solo }) };
                 }
             }
+            if (Object.keys(gates).length) confirmations.push(codeMixer.scheduleGates(at.requestId, gates, at.audioTime));
         },
-        commitMix(operations, requestId) {
-            if (!scheduledGains.current.has(requestId) || !editorLayer.current) return false;
-            for (const op of operations) {
-                if (op.type === 'set_mute') codeMixer.set(op.trackId, {muted:op.muted});
-                if (op.type === 'set_solo') codeMixer.set(op.trackId, {solo:op.solo});
-            }
-            scheduledGains.current.delete(requestId);
+        commitMix(_operations, requestId) {
+            const reservation = scheduledMixes.current.get(requestId);
+            if (!reservation || !reservation.confirmations.every(reached => reached())) return false;
+            scheduledMixes.current.delete(requestId);
             return true;
         },
         cancel(requestId) {
             scheduledSources.current.delete(requestId);
-            scheduledGains.current.get(requestId)?.forEach(id => codeMixer.cancelGainRamp(id));
-            scheduledGains.current.delete(requestId);
+            codeMixer.cancelGates(requestId);
+            scheduledMixes.current.get(requestId)?.ramps.forEach(id => codeMixer.cancelGainRamp(id));
+            scheduledMixes.current.delete(requestId);
         },
     };
     const armPanelMove = (move: TakeMove) => {
@@ -1720,22 +1742,29 @@ export default function SonicInterface() {
                 applied:() => current() && performancePort.commitSource(initial.source,requestId), cancel:() => performancePort.cancel?.(requestId)});
         } else {
             if (!readCodeMixerStack(soundingCode.current)?.parts.some(part => part.stem === move.track)) throw Error('This track needs a routed Code pattern.');
-            const operations: LiveMixOperation[] = [{type:'set_gain',trackId:move.track,gain:move.to,from:move.from,durationBars:move.bars}];
-            receipt = liveTake.arm({requestId,timing,label:move.track + ' fader ramp',changes:[
+            const operations: LiveMixOperation[] = move.type === 'ramp'
+                ? [{type:'set_gain',trackId:move.track,gain:move.to,from:move.from,durationBars:move.bars}]
+                : [move.control === 'mute' ? {type:'set_mute', trackId:move.track, muted:move.enabled}
+                    : {type:'set_solo', trackId:move.track, solo:move.enabled}];
+            const changes = move.type === 'ramp' ? [
                 {track:move.track,kind:'gainFrom',value:move.from},{track:move.track,kind:'gainTo',value:move.to},
-                {track:move.track,kind:'durationBars',value:move.bars}],
+                {track:move.track,kind:'durationBars',value:move.bars},
+            ] : [{track:move.track, kind:move.control, value:move.enabled}];
+            const label = move.track + ' ' + (move.type === 'ramp' ? 'fader ramp' : move.control + (move.enabled ? ' on' : ' off'));
+            receipt = liveTake.arm({requestId,timing,label,changes,
                 prepare:(at, stillArmed) => performancePort.scheduleMix(operations, {...at,requestId}, () => currentDocument() && stillArmed()),
-                applied:() => currentDocument() && performancePort.commitMix(operations,requestId), cancel:() => performancePort.cancel?.(requestId)});
+                applied:() => performancePort.commitMix(operations,requestId), cancel:() => performancePort.cancel?.(requestId)});
         }
         if (receipt.status === 'expired') throw Error(receipt.reason);
     };
     const pairedControlPort: BrowserControlPort = {
         performance: performancePort,
         read: readPairedDocument,
-        strips: codeMixer.snapshot,
+        targetStrip: track => codeMixer.targetStrip(track),
+        effectiveStrip: track => codeMixer.effectiveStrip(track),
         setStrips: changes => {
             const before = codeMixer.snapshot();
-            codeMixer.setStrips(changes);
+            codeMixer.updateStrips(changes);
             const after = codeMixer.snapshot();
             const controls = Object.keys(changes).flatMap(key => {
                 const channel = key as InstrumentType;
@@ -1920,7 +1949,7 @@ export default function SonicInterface() {
         if (active && active.recorder.state !== 'inactive') active.recorder.stop();
         setMasterRecording(false);
     }, []);
-    const startMasterRecorder = useCallback((name: string) => {
+    const startMasterRecorder = useCallback((name: string, takeId?: string) => {
         if (masterRecorderRef.current) throw Error('Finish the current recording first.');
         const masterAnalyser = getStudioMasterAnalyser();
         const ctx = masterAnalyser?.context;
@@ -1942,10 +1971,16 @@ export default function SonicInterface() {
                 disconnect();
                 if (masterRecorderRef.current?.recorder === recorder) masterRecorderRef.current = null;
                 setMasterRecording(false);
-                if (chunks.length > 0) {
-                    const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+                const blob = chunks.length ? new Blob(chunks, { type: recorder.mimeType || 'audio/webm' }) : null;
+                let filename = '';
+                if (blob) {
                     const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
-                    triggerFileDownload(blob, name + '.' + extension);
+                    filename = name + '.' + extension;
+                    triggerFileDownload(blob, filename);
+                }
+                if (takeId && liveTake.snapshot().takeId === takeId) {
+                    liveTake.stop();
+                    void archive.save(takeLog(liveTake.snapshot(), takeStart.current), blob, filename);
                 }
             };
             recorder.onerror = () => {
@@ -1961,7 +1996,7 @@ export default function SonicInterface() {
             disconnect();
             throw error;
         }
-    }, [liveTake]);
+    }, [liveTake, archive]);
     useEffect(() => stopMasterRecorder, [stopMasterRecorder]);
     const toggleMasterRecord = async () => {
         if (masterRecorderRef.current) {
@@ -1988,7 +2023,7 @@ export default function SonicInterface() {
             onTail:() => { void updateAudioLayer('code-editor', 'silence').catch(() => {}); },
             onEnd:() => { stopMasterRecorder(); stopEditor(); }});
         try {
-            const recordedAt = startMasterRecorder((slugifyFilename(projectName) || 'strudelai') + '-take-' + running.takeId.slice(0,8));
+            const recordedAt = startMasterRecorder((slugifyFilename(projectName) || 'strudelai') + '-take-' + running.takeId.slice(0,8), running.takeId);
             liveTake.setRecording(true);
             const clock = readLiveTakeClock();
             if (!clock) throw Error('The Code clock stopped before the first bar.');
@@ -1996,6 +2031,7 @@ export default function SonicInterface() {
             const downbeat = clock.audioTime + (origin - clock.cycle) * clock.secondsPerBar;
             const before = {takeId:running.takeId, source:doc.source, bpm:doc.bpm, ...setup,
                 mixer:codeMixer.snapshot(), downbeatOffsetSeconds:downbeat - recordedAt};
+            takeStart.current = before;
             writeLocal(takeStorageKey + ':start', JSON.stringify(before));
             const routing = routeCodeMixerSource(doc.source);
             let staged = false;
@@ -2012,9 +2048,7 @@ export default function SonicInterface() {
     };
     const exportRecordedTake = () => {
         const snap = liveTake.snapshot();
-        const source = readLocal(takeStorageKey + ':start');
-        const start = source ? JSON.parse(source) : null;
-        const log = {version:1, ...(start?.takeId === snap.takeId ? {start} : {}), ...snap};
+        const log = takeLog(snap, takeStart.current);
         triggerFileDownload(JSON.stringify(log, null, 2), 'take-' + snap.takeId.slice(0,8) + '-ledger.json', 'application/json');
     };
     const openHome = () => {
@@ -2263,7 +2297,7 @@ export default function SonicInterface() {
                                         </details>
                                     </div>
                                 </header>
-                                <LiveTakePanel take={liveTake} masterRecording={masterRecording} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
+                                <LiveTakePanel take={liveTake} archive={archive} masterRecording={masterRecording} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
                                 <div className={vibeStyles.stageArea}>
                                     <div
                                         className={vibeStyles.splitGrid}

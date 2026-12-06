@@ -185,7 +185,7 @@ function snapshotFingerprints(snapshot: PairingSnapshot) {
         const value = snapshot[lane];
         if (value) {
             // Meter readings and match progress move independently of control revisions.
-            const controls = lane === 'mixer' ? { ...value, levels: undefined }
+            const controls = lane === 'mixer' ? { ...value, levels: undefined, effective: undefined }
                 : lane === 'ssnn' ? { ...value, match: undefined } : value;
             result[lane] = { revision: (value as { revision: number }).revision, digest: hash(JSON.stringify(controls)).toString('hex') };
         }
