@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LiveTake } from './src/lib/studio/liveTake';
 import { createBrowserStudioControl } from './src/lib/studio/browser-studio-control';
 import { CODE_STEMS, routeCodeMixerSource } from './src/lib/studio/codeMixerRouting';
 import { browserPairingScopes, resolveBrowserPairingRelay } from './src/lib/studio/browser-pairing-relay';
@@ -182,4 +183,90 @@ test('mixer change updates the actual strips in one batch, preserves the score a
     assert.equal(control.receive(plan, () => true).ack.status, 'rejected');
     strips.bass = { ...strips.bass, volume: .8 };
     assert.equal(result.undo?.(), false);
+});
+
+test('a durable armed fade survives a missing client, retries once, and expires a late phrase', async () => {
+    let cycle = 12.2;
+    const take = new LiveTake({clock: () => ({cycle, scheduledThrough: cycle + .04, audioTime: cycle * 2, secondsPerBar: 2})});
+    take.begin({bars: 208, bpm: 120, sections: [{bar: 1, name: 'Andén'}], tailSeconds: 1});
+    cycle = 13.25;
+    take.tick();
+    const doc = {id: 'show', bpm:120, source:original};
+    const {strips} = fixture();
+    let prepareCount = 0, commitCount = 0;
+    const control = createBrowserStudioControl(() => ({
+        read: () => doc, write: source => {doc.source = source;},
+        strips: () => strips, setStrips: changes => Object.assign(strips, changes),
+        performance: {
+            take, scheduleSource: () => {}, commitSource: () => true,
+            scheduleMix: (ops, at) => {
+                assert.equal(at.cycle, 21);
+                assert.deepEqual(ops, [{type:'set_gain', trackId:'bass', gain:1, from:.44, durationBars:2}]);
+                prepareCount++;
+            },
+            commitMix: () => { commitCount++; return true; },
+        },
+    }));
+    const snapshot = () => {
+        const {project,mixer,performance} = control.snapshot();
+        return {...project,mixer,performance};
+    };
+    const dir = await mkdtemp(join(tmpdir(), 'strudel-live-clock-'));
+    try {
+        const origin = 'https://studio.example.test';
+        const env = {...process.env, STRUDEL_PLUGIN_ORIGIN:origin, STRUDEL_PLUGIN_SESSION_KEY:randomBytes(32).toString('hex')};
+        const reopen = () => new HostedPairingService({store:new FileHostedPairingStore({filePath:join(dir,'sessions.json')})});
+        let service = reopen();
+        const call = (name:string, args:unknown) => callPluginTool(service,env,'musician',name,args);
+        const pair = await call('pair_studio',{});
+        assert.ok('studio' in pair && pair.studio && pair.connectionRequest);
+        const {studio} = pair;
+        const owner = await service.startPairing(origin,{scopes:['read','draft','control'],snapshot:snapshot()});
+        await service.approvePluginPairing(openConnectionRequest(pair.connectionRequest,env),origin,owner);
+        const sync = (ack?:unknown) => service.syncBrowser(owner.sessionId,origin,owner.ownerToken,
+            {snapshot:snapshot(), ...(ack ? {ack} : {})});
+        const view = await call('read_studio',{studio});
+        assert.ok('performance' in view && view.performance?.bar === 1 && view.performance.takeId);
+        const timing = {quantize:'next_phrase',takeId:view.performance.takeId,afterBar:view.performance.bar};
+        const ops = [{type:'set_gain',trackId:'bass',gain:1,from:.44,durationBars:2}];
+        const args = {studio, requestId:'bass-ride', baseRevision:0, timing, operations:ops};
+        assert.equal((await call('mix_tracks',args) as {status:string}).status,'pending');
+        const delivery = await sync();
+        assert.ok(delivery.direct && delivery.pending && 'kind' in delivery.pending && delivery.pending.kind === 'mixer');
+        const cmd = delivery.pending;
+        const armed = control.receive(cmd, () => true).ack;
+        assert.equal(armed.status,'armed');
+        assert.equal(control.receive(cmd, () => true).ack.status,'armed');
+        await sync(armed);
+        service = reopen();
+        assert.equal((await call('mix_tracks',args) as {status:string}).status,'armed');
+        await assert.rejects(() => call('mix_tracks',{...args,timing:{...timing,afterBar:2}}),/different draft/);
+        const receipt = await call('edit_status',{studio,requestId:args.requestId});
+        assert.ok('targetBar' in receipt && receipt.targetBar === 9);
+        cycle = 21.01;
+        take.tick();
+        await sync(control.receipt(args.requestId));
+        const confirmed = await call('edit_status',{studio,requestId:args.requestId});
+        assert.ok('actualBar' in confirmed && confirmed.actualBar === 9 && 'applied' in confirmed && confirmed.applied === true);
+        assert.equal((await call('mix_tracks',args) as {status:string}).status,'applied');
+        assert.equal(prepareCount,1);
+        assert.equal(commitCount,1);
+        const recovered = await call('read_studio',{studio});
+        assert.ok('performance' in recovered && recovered.performance?.ledger[0]?.bar === 9);
+        assert.ok(recovered.mixer?.tracks?.bass);
+        const late = {studio, requestId:'late', baseRevision:0,timing,edits:[{trackId:'bass',source:'note("a2*2")'}]};
+        await call('edit_tracks',late);
+        const lateDelivery = await sync();
+        assert.ok(lateDelivery.direct && lateDelivery.pending && !('kind' in lateDelivery.pending));
+        const missed = control.receive(lateDelivery.pending,() => true).ack;
+        assert.equal(missed.status,'expired');
+        await sync(missed);
+        const outcome = await call('edit_status',{studio, requestId:'late'});
+        assert.ok('actualBar' in outcome && outcome.actualBar === 9 && outcome.status === 'expired');
+        assert.equal(doc.source,original);
+        await assert.rejects(() => call('mix_tracks',{...args,timing:undefined}),/ramp requires/);
+    } finally {
+        take.dispose();
+        await rm(dir,{recursive:true,force:true});
+    }
 });

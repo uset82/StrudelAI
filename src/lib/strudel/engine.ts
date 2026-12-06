@@ -13,6 +13,7 @@ import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
+import type { LiveClock } from '@/lib/studio/liveTake';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 
 export { prepareStudioSamples };
@@ -1353,7 +1354,32 @@ const pendingAudioLayers = new Map<string, symbol>();
 let activeDraftSlots: ReadonlyMap<number, PatternQuery> = new Map();
 let layerUpdateQueue: Promise<unknown> = Promise.resolve();
 let studioUpdateGeneration = 0;
-type CycleChange = { current: () => boolean; committed: () => void };
+export function readLiveTakeClock(): LiveClock | null {
+    const scheduler = getScheduler();
+    if (!scheduler?.started || !Number.isFinite(scheduler.seconds_at_cps_change) || !scheduler.cps) return null;
+    const context: AudioContext = superdough.getAudioContext();
+    if (!context || context.state !== 'running') return null;
+    const audioTime = context.currentTime;
+    // Invert Cyclist's onTrigger timestamp, including the latency it adds to every hap.
+    const cycle = scheduler.num_cycles_at_cps_change +
+        (audioTime - scheduler.seconds_at_cps_change - scheduler.latency) * scheduler.cps;
+    return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / scheduler.cps,
+        alarm: (when, fn) => {
+            const source = context.createBufferSource();
+            source.buffer = context.createBuffer(1,1,context.sampleRate);
+            source.connect(context.destination);
+            source.onended = () => { source.disconnect(); fn(); };
+            source.start(when);
+            return () => {
+                source.onended = null;
+                try { source.stop(); } catch { /* A completed source has already ended. */ }
+                source.disconnect();
+            };
+        },
+    };
+}
+
+type CycleChange = { current: () => boolean; committed: () => void; boundary?: number };
 type QueuedCodeCycle = { code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
 let queuedCodeCycle: QueuedCodeCycle | null = null;
 
@@ -1389,7 +1415,9 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) return;
                 // Keep the old source in audioLayers until the scheduler actually crosses the cycle.
                 // Other layer refreshes must include the same pending switch, never its uncommitted source.
-                const staged: QueuedCodeCycle = { code, boundary: Math.ceil(scheduler.lastEnd), change: cycleChange, applied: false };
+                const boundary = cycleChange.boundary ?? Math.ceil(scheduler.lastEnd);
+                if (boundary < scheduler.lastEnd) throw Error('The requested cycle has already been scheduled.');
+                const staged: QueuedCodeCycle = { code, boundary, change: cycleChange, applied: false };
                 queuedCodeCycle = staged;
                 try {
                     await evaluateLayers();

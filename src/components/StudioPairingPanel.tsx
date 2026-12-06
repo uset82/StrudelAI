@@ -251,6 +251,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         const end = () => {
             startup.current?.abort();
             const active = currentSession.current;
+            active?.direct?.close();
             currentSession.current = null;
             performSession.current?.close();
             if (active) void relay(active.relay, ownerPath(active, 'revoke'), {}, { token: active.ownerToken, keepalive: true }).catch(() => {});
@@ -292,6 +293,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
+                    session.direct?.close();
                     void relay(session.relay, ownerPath(session, 'revoke'), {}, { token: session.ownerToken, keepalive: true }).catch(() => {});
                     setReview(null);
                     currentSession.current = null;
@@ -307,18 +309,23 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const djSnapshot = session.dj.snapshot();
                 const commandUpdate = session.dj.update();
                 const djAck = session.dj.receipt();
+                for (const [id, prior] of directResults) {
+                    if (prior.status !== 'armed' || reviewedAcks.current.has(id)) continue;
+                    const final = session.direct?.receipt(id);
+                    if (final && final.status !== 'armed') reviewedAcks.current.set(id, final);
+                }
                 const reviewed = reviewedAcks.current.values().next().value;
                 const outgoing = reviewed ?? ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
                 const wireAck = outgoing && ('result' in outgoing
                     ? (session.relay.prefix ? undefined : outgoing)
-                    : outgoing.status === 'applied' ? outgoing : browserWireAck(outgoing, Boolean(session.relay.prefix)));
+                    : outgoing.status === 'staged' || outgoing.status === 'rejected' ? browserWireAck(outgoing, Boolean(session.relay.prefix)) : outgoing);
                 const plant = session.shareGarden ? garden?.inspect() : null;
                 const editor = session.shareEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
                 if (!isCurrent()) return;
                 const directSnapshot = session.direct?.snapshot();
                 attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
-                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
                     ...(wireAck ? { ack: wireAck } : {}),
                     ...(commandUpdate ? { commandUpdate } : {}),
                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
@@ -351,8 +358,9 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     const cached = directResults.get(cmd.requestId);
                     if (cached) ack = cached;
                     else {
-                        const authorized = () => isCurrent() && result.paired && navigator.onLine &&
-                            Date.now() < Math.min(session.expiresAt, cmd.expiresAt);
+                        const timed = 'performance' in cmd && Boolean(cmd.performance);
+                        const authorized = () => isCurrent() && result.paired && (timed || navigator.onLine) &&
+                            Date.now() < (timed ? session.expiresAt : Math.min(session.expiresAt, cmd.expiresAt));
                         const outcome = session.direct && authorized() && (!isMixerDraft(cmd) || session.shareMixer)
                             ? session.direct.receive(cmd, authorized, !result.direct)
                             : { ack: { requestId: cmd.requestId, status: 'rejected' as const, reason: 'Direct control is unavailable.' } };
@@ -361,6 +369,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                         if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct), expiresAt: Math.min(session.expiresAt, cmd.expiresAt) });
                         if (outcome.undo && ack.status === 'applied') setUndoControl(() => outcome.undo!);
                         setNotice(ack.status === 'applied' ? 'Change applied to your Code workspace.' :
+                            ack.status === 'armed' ? 'Change armed for bar ' + ack.targetBar + '.' :
                             ack.status === 'staged' ? 'Compare the proposed edit below.' : ack.reason ?? 'The change could not be applied.');
                     }
                     retryDelay = 100;
@@ -439,7 +448,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (!isCurrent()) return;
                 if (attempt) perform.failSync(attempt);
                 if (error instanceof PairingRefused && (error.status === 401 || error.status === 403)) {
-                    session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
+                    session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
                     setReview(null); setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
                 }
                 setPaired(false);
@@ -487,7 +496,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             };
             const result = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
                 scopes,
-                snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, shared, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, direct ? undefined : currentProps.current.meter), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, shared, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, direct ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
             }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
             if (controller.signal.aborted) return;
             if (!safeId(result.sessionId) || !safeId(result.ownerToken) || typeof result.code !== 'string' || result.code.length > 30
@@ -561,6 +570,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const disconnect = async () => {
         const active = currentSession.current;
         if (!active) return;
+        active.direct?.close();
         active.dj.close();
         setReview(null);
         reviewedAcks.current.clear();

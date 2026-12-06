@@ -29,9 +29,12 @@ import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
-import { CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
-import { routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
-import type { BrowserControlPort } from '@/lib/studio/browser-studio-control';
+import { CodePlaybackMixer, type CodeMixChannel, type CodeMixerStrip } from '@/lib/audio/codePlaybackMixer';
+import { readCodeMixerStack, routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
+import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
+import { LiveTakePanel, type TakeMove, type TakeSetup } from './code3d/LiveTakePanel';
+import { readLiveTakeClock } from '@/lib/strudel/engine';
+import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
@@ -349,6 +352,24 @@ export default function SonicInterface() {
     const editorRequest = useRef(0);
     const editorLayer = useRef(false);
     const [codeMixer] = useState(() => new CodePlaybackMixer());
+    const soundingCode = useRef('');
+    const takeStorageKey = draftKey + 'confirmed-take';
+    const liveTake = useMemo(() => {
+        let previous: LiveTakeSnapshot | undefined;
+        try {
+            const saved = JSON.parse(readLocal(takeStorageKey) || 'null') as LiveTakeSnapshot | null;
+            if (saved?.takeId && Array.isArray(saved.ledger)) previous = saved;
+        } catch { /* A malformed local log cannot interrupt audio. */ }
+        return new LiveTake({clock:readLiveTakeClock, previous, persist:snap => writeLocal(takeStorageKey, JSON.stringify(snap))});
+    }, [takeStorageKey]);
+    useEffect(() => () => liveTake.stop(), [liveTake]);
+    useEffect(() => {
+        const scope = window as Window & {getLiveTakeOrigin?: () => number};
+        scope.getLiveTakeOrigin = liveTake.originCycle;
+        return () => { if (scope.getLiveTakeOrigin === liveTake.originCycle) delete scope.getLiveTakeOrigin; };
+    }, [liveTake]);
+    const scheduledSources = useRef(new Map<string, {source: string; committed: boolean}>());
+    const scheduledGains = useRef(new Map<string, InstrumentType[]>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
     const [transportMode, setTransportMode] = useState<TransportMode>(() => viewFromFragment(window.location.hash) === 'code' ? 'PAT' : 'SONG');
     const songMode = transportMode === 'SONG';
@@ -997,9 +1018,12 @@ export default function SonicInterface() {
         const routing = routeCodeMixerSource(source);
         const current = () => ticket === editorRequest.current && (!authorized || authorized());
         const activateMix = () => {
+            const changed = soundingCode.current !== source;
+            soundingCode.current = source;
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
             if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
+            if (changed) liveTake.confirmNow('Run mix', [{track:'editor',kind:'source',value:source}]);
         };
         if (atBarBoundary) {
             if (!previousLayer || !isStudioTransportAudioRunning()) return 'superseded';
@@ -1044,7 +1068,7 @@ export default function SonicInterface() {
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
         }
-    }, [codeMixer, discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [codeMixer, liveTake, discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -1271,6 +1295,7 @@ export default function SonicInterface() {
         updatePlaylist({ ...playlistRef.current, isPlaying: true });
     };
     const stop = () => {
+        liveTake.stop();
         stopEditor();
         transportRequest.current++;
         setStarting(false);
@@ -1429,9 +1454,23 @@ export default function SonicInterface() {
         metering={isAudioReady && mixerVisible} onMute={muteLiveTrack}
         onSolo={soloLiveTrack}
         onVolumeChange={editLiveGain} onTrackFx={editLiveFx}/></>;
+    const applyManualStrip = (channel: CodeMixChannel, change: Partial<CodeMixerStrip>) => {
+        if (change.volume !== undefined) {
+            for (const [id, tracks] of scheduledGains.current) {
+                if (tracks.some(track => track === channel)) liveTake.cancel(id, 'The fader was moved manually.');
+            }
+        }
+        const before = codeMixer.snapshot()[channel];
+        codeMixer.set(channel, change);
+        const after = codeMixer.snapshot()[channel];
+        const controls = (['volume', 'muted', 'solo'] as const).filter(key => change[key] !== undefined && before[key] !== after[key]);
+        liveTake.confirmNow(channel + ' mixer', controls.map(key => ({
+            track:channel, kind:key === 'volume' ? 'gain' : key, value:after[key],
+        })));
+    };
     const codeLab = <LiveSoundLaboratory analyser={analyser} playing={playing} tracks={state?.tracks}
         selectedTrack={selectedTrack} onSelectTrack={setSelectedTrack} onVolumeChange={editLiveGain}
-        onMute={muteLiveTrack} onSolo={soloLiveTrack} mixer={codeMixer}
+        onMute={muteLiveTrack} onSolo={soloLiveTrack} mixer={codeMixer} onSetStrip={applyManualStrip}
         codeStems={editorPlayback === 'playing' ? playingCodeStems : livePlaying ? null : previewCodeStems}
         reducedMotion={Boolean(reducedMotion)}/>;
     const readChannelLevel = useCallback((id: string) => {
@@ -1602,10 +1641,109 @@ export default function SonicInterface() {
         return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
             bpm: doc?.bpm ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
     };
+    const performancePort: BrowserPerformancePort = {
+        take: liveTake,
+        async scheduleSource(source, at, current) {
+            if (!editorLayer.current || !current()) throw Error('The Code mix is no longer playing.');
+            if (scheduledSources.current.size) throw Error('Another editor change is armed.');
+            const routing = routeCodeMixerSource(source);
+            const job = {source, committed:false};
+            scheduledSources.current.set(at.requestId, job);
+            await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
+                atBarBoundary:true, cycleChange: {
+                    boundary:at.cycle, current:() => current() && scheduledSources.current.get(at.requestId) === job,
+                    committed:() => {
+                        job.committed = true;
+                        soundingCode.current = source;
+                        codeMixer.activate(routing.stems);
+                        setPlayingCodeStems(routing.stems);
+                    },
+                },
+            });
+        },
+        commitSource(source, requestId) {
+            const job = scheduledSources.current.get(requestId);
+            if (!job?.committed || job.source !== source) return false;
+            if (readPairedDocument().source !== source) writeEditorSource(source);
+            scheduledSources.current.delete(requestId);
+            return true;
+        },
+        scheduleMix(operations, at, current) {
+            if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
+            const tracks: InstrumentType[] = [];
+            scheduledGains.current.set(at.requestId, tracks);
+            for (const op of operations) {
+                if (op.type === 'set_gain') {
+                    const start = op.durationBars ? op.from ?? codeMixer.gainAt(op.trackId) : op.gain;
+                    codeMixer.scheduleGainRamp(op.trackId, start, op.gain, at.audioTime, at.audioTime + (op.durationBars ?? 0) * at.secondsPerBar);
+                    tracks.push(op.trackId);
+                }
+            }
+        },
+        commitMix(operations, requestId) {
+            if (!scheduledGains.current.has(requestId) || !editorLayer.current) return false;
+            for (const op of operations) {
+                if (op.type === 'set_mute') codeMixer.set(op.trackId, {muted:op.muted});
+                if (op.type === 'set_solo') codeMixer.set(op.trackId, {solo:op.solo});
+            }
+            scheduledGains.current.delete(requestId);
+            return true;
+        },
+        cancel(requestId) {
+            scheduledSources.current.delete(requestId);
+            scheduledGains.current.get(requestId)?.forEach(id => codeMixer.cancelGainRamp(id));
+            scheduledGains.current.delete(requestId);
+        },
+    };
+    const armPanelMove = (move: TakeMove) => {
+        const snapshot = liveTake.snapshot();
+        const requestId = crypto.randomUUID();
+        const timing = {takeId:snapshot.takeId, afterBar:snapshot.bar, quantize:move.grid};
+        const initial = readPairedDocument();
+        const currentDocument = () => readPairedDocument().id === initial.id;
+        let receipt;
+        if (move.type === 'edit') {
+            const before = soundingCode.current;
+            if (before === initial.source) throw Error('Change a pattern in the editor before arming it.');
+            const prev = readCodeMixerStack(before);
+            const next = readCodeMixerStack(initial.source);
+            const changes: {track:string; kind:string; value:string}[] = prev && next ? next.parts.flatMap(part => {
+                const old = prev.parts.find(item => item.stem === part.stem);
+                const value = initial.source.slice(part.start, part.end);
+                return old && before.slice(old.start,old.end) === value ? [] : [{track:part.stem, kind:'pattern', value}];
+            }) : [];
+            // Include the actual full revision for replay, including removed tracks and outer score edits.
+            changes.push({track:'editor', kind:'source', value:initial.source});
+            const current = () => currentDocument() && readPairedDocument().source === initial.source;
+            receipt = liveTake.arm({requestId, timing, label:move.label, changes,
+                prepare:(at, stillArmed) => performancePort.scheduleSource(initial.source, {...at,requestId}, () => current() && stillArmed()),
+                applied:() => current() && performancePort.commitSource(initial.source,requestId), cancel:() => performancePort.cancel?.(requestId)});
+        } else {
+            if (!readCodeMixerStack(soundingCode.current)?.parts.some(part => part.stem === move.track)) throw Error('This track needs a routed Code pattern.');
+            const operations: LiveMixOperation[] = [{type:'set_gain',trackId:move.track,gain:move.to,from:move.from,durationBars:move.bars}];
+            receipt = liveTake.arm({requestId,timing,label:move.track + ' fader ramp',changes:[
+                {track:move.track,kind:'gainFrom',value:move.from},{track:move.track,kind:'gainTo',value:move.to},
+                {track:move.track,kind:'durationBars',value:move.bars}],
+                prepare:(at, stillArmed) => performancePort.scheduleMix(operations, {...at,requestId}, () => currentDocument() && stillArmed()),
+                applied:() => currentDocument() && performancePort.commitMix(operations,requestId), cancel:() => performancePort.cancel?.(requestId)});
+        }
+        if (receipt.status === 'expired') throw Error(receipt.reason);
+    };
     const pairedControlPort: BrowserControlPort = {
+        performance: performancePort,
         read: readPairedDocument,
         strips: codeMixer.snapshot,
-        setStrips: changes => codeMixer.setStrips(changes),
+        setStrips: changes => {
+            const before = codeMixer.snapshot();
+            codeMixer.setStrips(changes);
+            const after = codeMixer.snapshot();
+            const controls = Object.keys(changes).flatMap(key => {
+                const channel = key as InstrumentType;
+                return (['volume','muted','solo'] as const).filter(control => before[channel][control] !== after[channel][control])
+                    .map(control => ({track:channel,kind:control === 'volume' ? 'gain' : control,value:after[channel][control]}));
+            });
+            liveTake.confirmNow('Paired mixer', controls);
+        },
         write(source, authorized) {
             const written = writeEditorSource(source);
             if (!editorLayer.current) return;
@@ -1777,55 +1915,108 @@ export default function SonicInterface() {
     const currentBeat = Math.floor((beatPosition % 1) * arrangement.timeSignature.beats + 0.001) + 1;
     const [masterRecording, setMasterRecording] = useState(false);
     const masterRecorderRef = useRef<{ recorder: MediaRecorder; dest: MediaStreamAudioDestinationNode; source: AudioNode } | null>(null);
-    const toggleMasterRecord = useCallback(async () => {
-        const activeRec = masterRecorderRef.current;
-        if (activeRec) {
-            try { activeRec.recorder.stop(); } catch { /* ignore */ }
-            try { activeRec.source.disconnect(activeRec.dest); } catch { /* ignore */ }
-            masterRecorderRef.current = null;
-            setMasterRecording(false);
-            return;
-        }
-        if (!isTransportAudioUnlocked() && !await startSession()) return;
+    const stopMasterRecorder = useCallback(() => {
+        const active = masterRecorderRef.current;
+        if (active && active.recorder.state !== 'inactive') active.recorder.stop();
+        setMasterRecording(false);
+    }, []);
+    const startMasterRecorder = useCallback((name: string) => {
+        if (masterRecorderRef.current) throw Error('Finish the current recording first.');
         const masterAnalyser = getStudioMasterAnalyser();
         const ctx = masterAnalyser?.context;
         if (!masterAnalyser || !(ctx instanceof AudioContext) || typeof MediaRecorder === 'undefined') {
-            setSpeechError('Live audio recording requires an unlocked Web Audio session.');
-            return;
+            throw Error('Live audio recording requires an unlocked Web Audio session.');
         }
+        const dest = ctx.createMediaStreamDestination();
+        masterAnalyser.connect(dest);
+        const disconnect = () => {
+            masterAnalyser.disconnect(dest);
+            dest.stream.getTracks().forEach(track => track.stop());
+        };
         try {
-            const dest = ctx.createMediaStreamDestination();
-            masterAnalyser.connect(dest);
             const chunks: BlobPart[] = [];
             const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : undefined;
             const recorder = mimeType ? new MediaRecorder(dest.stream, { mimeType }) : new MediaRecorder(dest.stream);
             recorder.ondataavailable = ev => { if (ev.data.size > 0) chunks.push(ev.data); };
             recorder.onstop = () => {
+                disconnect();
+                if (masterRecorderRef.current?.recorder === recorder) masterRecorderRef.current = null;
+                setMasterRecording(false);
                 if (chunks.length > 0) {
                     const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${projectName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'strudelai-take'}.webm`;
-                    a.click();
-                    setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+                    triggerFileDownload(blob, name + '.' + extension);
                 }
+            };
+            recorder.onerror = () => {
+                setSpeechError('The master recorder encountered an error. Keep the partial take and record again.');
+                liveTake.stop();
             };
             recorder.start();
             masterRecorderRef.current = { recorder, dest, source: masterAnalyser };
             setMasterRecording(true);
-            if (!playing) void beginPlay();
-        } catch {
-            setSpeechError('Unable to arm live audio recorder in this browser.');
+            setSpeechError('');
+            return ctx.currentTime;
+        } catch (error) {
+            disconnect();
+            throw error;
         }
-    }, [beginPlay, playing, projectName, startSession]);
-    useEffect(() => () => {
-        const activeRec = masterRecorderRef.current;
-        if (!activeRec) return;
-        try { activeRec.recorder.stop(); } catch { /* ignore */ }
-        try { activeRec.source.disconnect(activeRec.dest); } catch { /* ignore */ }
-        masterRecorderRef.current = null;
-    }, []);
+    }, [liveTake]);
+    useEffect(() => stopMasterRecorder, [stopMasterRecorder]);
+    const toggleMasterRecord = async () => {
+        if (masterRecorderRef.current) {
+            liveTake.stop();
+            stopMasterRecorder();
+            return;
+        }
+        try {
+            if (!isTransportAudioUnlocked() && !await startSession()) return;
+            startMasterRecorder(slugifyFilename(projectName) || 'strudelai-take');
+            if (!playing) void beginPlay();
+        } catch (error) { setSpeechError(error instanceof Error ? error.message : 'Could not start the recorder.'); }
+    };
+    const startRecordedTake = async (setup: TakeSetup) => {
+        const doc = readPairedDocument();
+        if (masterRecorderRef.current) throw Error('Finish the current recording first.');
+        if (!doc.source.trim() || doc.source.trim() === 'silence') throw Error('Enter a Code score before recording.');
+        if (!editorLayer.current || !readLiveTakeClock()) {
+            // Prime a silent Code layer on the user's gesture. The requested score gets one musical origin.
+            if (await handleRunCode('s("~")', undefined, doc.bpm) !== 'playing') throw Error('Could not unlock Code playback.');
+        }
+        lockTempoBpm(doc.bpm);
+        const running = liveTake.begin({...setup, bpm:doc.bpm,
+            onTail:() => { void updateAudioLayer('code-editor', 'silence').catch(() => {}); },
+            onEnd:() => { stopMasterRecorder(); stopEditor(); }});
+        try {
+            const recordedAt = startMasterRecorder((slugifyFilename(projectName) || 'strudelai') + '-take-' + running.takeId.slice(0,8));
+            liveTake.setRecording(true);
+            const clock = readLiveTakeClock();
+            if (!clock) throw Error('The Code clock stopped before the first bar.');
+            const origin = liveTake.originCycle();
+            const downbeat = clock.audioTime + (origin - clock.cycle) * clock.secondsPerBar;
+            const before = {takeId:running.takeId, source:doc.source, bpm:doc.bpm, ...setup,
+                mixer:codeMixer.snapshot(), downbeatOffsetSeconds:downbeat - recordedAt};
+            writeLocal(takeStorageKey + ':start', JSON.stringify(before));
+            const routing = routeCodeMixerSource(doc.source);
+            let staged = false;
+            const current = () => liveTake.snapshot().takeId === running.takeId && liveTake.snapshot().state === 'running';
+            await updateAudioLayer('code-editor', routing.code, {atBarBoundary:true,
+                transportStart:{canStart:current,committed:() => { staged = true; }},
+                cycleChange:{boundary:origin, current, committed:() => {
+                    soundingCode.current = doc.source;
+                    codeMixer.activate(routing.stems);
+                    setPlayingCodeStems(routing.stems);
+                }}});
+            if (!staged) throw Error('The first downbeat passed before the score was ready. Start another take.');
+        } catch (error) { liveTake.stop(); throw error; }
+    };
+    const exportRecordedTake = () => {
+        const snap = liveTake.snapshot();
+        const source = readLocal(takeStorageKey + ':start');
+        const start = source ? JSON.parse(source) : null;
+        const log = {version:1, ...(start?.takeId === snap.takeId ? {start} : {}), ...snap};
+        triggerFileDownload(JSON.stringify(log, null, 2), 'take-' + snap.takeId.slice(0,8) + '-ledger.json', 'application/json');
+    };
     const openHome = () => {
         stopOnHome.current();
         const url = studioHomeUrl(new URL(location.href));
@@ -2072,7 +2263,7 @@ export default function SonicInterface() {
                                         </details>
                                     </div>
                                 </header>
-
+                                <LiveTakePanel take={liveTake} masterRecording={masterRecording} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
                                 <div className={vibeStyles.stageArea}>
                                     <div
                                         className={vibeStyles.splitGrid}

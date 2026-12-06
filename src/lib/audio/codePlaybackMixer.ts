@@ -8,6 +8,13 @@ export type CodeMixChannel = 'master' | InstrumentType | 'reverb';
 export type CodeMixerStrip = { volume: number; muted: boolean; solo: boolean };
 type Strip = CodeMixerStrip;
 type Mix = Record<CodeMixChannel, Strip>;
+type GainRamp = { from:number; to:number; start:number; end:number; before:number; audible?:boolean };
+
+function rampLevel(ramp: GainRamp, now: number) {
+    if (now < ramp.start) return ramp.before;
+    if (now >= ramp.end) return ramp.to;
+    return ramp.from + (ramp.to - ramp.from) * ((now-ramp.start) / (ramp.end-ramp.start));
+}
 
 /** A short, deterministic stereo room impulse, allocated only when the return is used. */
 function createRoom(context: BaseAudioContext) {
@@ -35,15 +42,69 @@ export class CodePlaybackMixer {
     private stemOutputs = new Map<InstrumentType, { node: GainNode; baseGain: number }>();
     private room: { input: AudioNode; convolver: ConvolverNode; wet: GainNode } | null = null;
     private stems: readonly InstrumentType[] = [];
+    private ramps = new Map<InstrumentType,GainRamp>();
+    private rampDisplayTimer?: ReturnType<typeof setInterval>;
 
     subscribe = (notify: () => void) => { this.listeners.add(notify); return () => { this.listeners.delete(notify); }; };
     snapshot = () => this.mix;
 
+    /** The interpolated fader level on the audio thread, even if the UI timer was throttled. */
+    gainAt(channel: CodeMixChannel) {
+        const ramp = this.ramps.get(channel as InstrumentType);
+        return ramp && this.master ? rampLevel(ramp,this.master.context.currentTime) : this.mix[channel].volume;
+    }
+
+    scheduleGainRamp(stem: InstrumentType, from: number, to: number, start: number, end: number) {
+        const output = this.stemOutputs.get(stem);
+        if (!output || !this.master || this.master.context.state !== 'running') throw Error('The requested stem is not routed to a running Code mixer.');
+        const now = this.master.context.currentTime;
+        if (![from,to,start,end].every(Number.isFinite) || from < 0 || from > 1 || to < 0 || to > 1 || end < start || start < now)
+            throw Error('Invalid fader range or a musical boundary in the past.');
+        const active = this.ramps.get(stem);
+        if (active && now < active.end) throw Error('This fader already has a pending or active ramp.');
+        const before = this.gainAt(stem);
+        this.ramps.set(stem,{from,to,start,end,before});
+        this.apply();
+        this.rampDisplayTimer ??= setInterval(() => this.refreshFaders(),80);
+    }
+
+    cancelGainRamp(stem: InstrumentType) {
+        const ramp = this.ramps.get(stem);
+        if (!ramp) return;
+        const volume = this.gainAt(stem);
+        this.ramps.delete(stem);
+        const output = this.stemOutputs.get(stem)?.node;
+        if (output) output.gain.cancelScheduledValues(output.context.currentTime);
+        this.mix = { ...this.mix, [stem]:{...this.mix[stem],volume} };
+        this.apply();
+        this.refreshFaders();
+        this.listeners.forEach(notify => notify());
+    }
+
+    private refreshFaders() {
+        let changed = false;
+        for (const [stem,ramp] of this.ramps) {
+            const volume = this.gainAt(stem);
+            if (this.mix[stem].volume !== volume) {
+                this.mix = {...this.mix,[stem]:{...this.mix[stem],volume}};
+                changed = true;
+            }
+            if (this.master && this.master.context.currentTime >= ramp.end) this.ramps.delete(stem);
+        }
+        if (!this.ramps.size) { clearInterval(this.rampDisplayTimer); this.rampDisplayTimer = undefined; }
+        if (changed) this.listeners.forEach(notify => notify());
+    }
+
     set(channel: CodeMixChannel, changes: Partial<Strip>) {
+        if (changes.volume !== undefined) this.cancelGainRamp(channel as InstrumentType);
         this.setStrips({ [channel]: { ...this.mix[channel], ...changes } });
     }
 
     setStrips(changes: Partial<Mix>) {
+        for (const [key,strip] of Object.entries(changes)) {
+            const stem = key as InstrumentType;
+            if (strip.volume !== this.mix[stem]?.volume) this.cancelGainRamp(stem);
+        }
         this.mix = { ...this.mix, ...changes };
         this.apply();
         this.listeners.forEach(notify => notify());
@@ -83,7 +144,17 @@ export class CodePlaybackMixer {
                 this.stemOutputs.set(stem, output);
             }
             const { muted, solo, volume } = this.mix[stem];
-            smooth(output.node.gain, muted || (hasSolo && !solo) ? 0 : volume * output.baseGain);
+            const audible = !muted && (!hasSolo || solo);
+            const ramp = this.ramps.get(stem);
+            if (!ramp) { smooth(output.node.gain,audible ? volume * output.baseGain : 0); continue; }
+            if (ramp.audible === audible) continue;
+            ramp.audible = audible;
+            const gain = output.node.gain;
+            const scale = audible ? output.baseGain : 0;
+            gain.cancelScheduledValues(now);
+            gain.setValueAtTime(rampLevel(ramp,now)*scale,now);
+            if (now < ramp.start) gain.setValueAtTime(ramp.from*scale,ramp.start);
+            if (now < ramp.end) gain.linearRampToValueAtTime(ramp.to*scale,ramp.end);
         }
         const wetLevel = this.mix.reverb.muted ? 0 : this.mix.reverb.volume;
         if (wetLevel && !this.room) {
@@ -107,6 +178,10 @@ export class CodePlaybackMixer {
     }
 
     private releaseStem(stem: InstrumentType) {
+        if (this.ramps.has(stem)) {
+            this.mix = {...this.mix,[stem]:{...this.mix[stem],volume:this.gainAt(stem)}};
+            this.ramps.delete(stem);
+        }
         const output = this.stemOutputs.get(stem);
         if (output && output.node.context.state !== 'closed') {
             const now = output.node.context.currentTime;
@@ -131,5 +206,7 @@ export class CodePlaybackMixer {
         }
         this.master = null;
         this.stems = [];
+        clearInterval(this.rampDisplayTimer);
+        this.rampDisplayTimer = undefined;
     }
 }

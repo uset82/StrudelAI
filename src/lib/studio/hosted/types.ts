@@ -36,7 +36,7 @@ export const hostedRequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const hostedRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const hostedTrackSourceSchema = z.string().max(32_768);
 export const hostedScopeSchema = z.enum(['read', 'draft', 'perform', 'control']);
-export const hostedDraftStatusSchema = z.enum(['pending', 'staged', 'applied', 'rejected', 'expired']);
+export const hostedDraftStatusSchema = z.enum(['pending', 'armed', 'staged', 'applied', 'rejected', 'expired']);
 export const hostedCommandStatusSchema = z.enum(['pending', 'scheduled', 'rejected', 'expired']);
 export const hostedTransportActionSchema = z.enum(['start', 'stop']);
 
@@ -93,7 +93,9 @@ export const hostedDraftRequestSchema = z.strictObject({
 
 export const hostedAckSchema = z.strictObject({
     requestId: hostedRequestIdSchema,
-    status: z.enum(['staged', 'applied', 'rejected']),
+    status: z.enum(['staged', 'armed', 'applied', 'expired', 'rejected']),
+    targetBar: hostedRevisionSchema.optional(),
+    actualBar: hostedRevisionSchema.optional(),
     reason: z.string().max(120).optional(),
 });
 
@@ -140,6 +142,8 @@ export interface HostedRedeemResult {
 export interface HostedDraftReceipt {
     requestId: string;
     status: HostedDraftStatus;
+    targetBar?: number;
+    actualBar?: number;
     expiresAt: number;
     reason?: string;
     diagnostics?: HostedDiagnostic[];
@@ -288,6 +292,7 @@ export class HostedPairingError extends Error {
 export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
     return {
         revision: snapshot.revision,
+        ...(snapshot.performance ? { performance: structuredClone(snapshot.performance) } : {}),
         ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
         tracks: {
             drums: snapshot.tracks.drums,

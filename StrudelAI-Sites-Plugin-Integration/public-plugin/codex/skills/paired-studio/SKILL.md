@@ -24,3 +24,9 @@ When the studio supplies `scoreState`, use `editableTrackIds` for pattern change
 - Use the response's request ID with `edit_status` to check whether the browser applied the request. For an uncertain retry, check the existing request first. Reuse its request ID when retrying the same operation. For a staged conflict, direct the musician to **Review edit** on the wrench (or open the pairing panel in older studios). Read the receipt again after they apply the proposal or keep their edit.
 
 Describe the outcome that the studio acknowledges. A queued change is still waiting. For stopped playback, tell the musician to use **Run mix** to hear the change. An accepted pattern edit during playback takes effect on the next cycle. Audio plays in the studio tab. The musician can undo an applied change there.
+
+## Perform to the studio clock
+
+While a take is running, `read_studio.performance` supplies its `takeId`, one-based `bar`, section, recording state, next armed cue and the twelve most recent confirmed changes. Supply `timing` on `edit_tracks` or `mix_tracks` with that take ID, the observed bar as `afterBar`, and `quantize` set to `next_bar` or `next_phrase`. Eight-bar phrases begin at bars 1, 9, 17 and so on. For a gain ride include `from`, `gain` (destination) and `durationBars` in one `set_gain` operation.
+
+Use one unique request ID per cue and reuse it after an uncertain reply. An armed receipt gives the target bar. An applied receipt confirms the actual bar. If a cue expires, read the playhead again and choose the next musical opportunity with a fresh request ID. After a connection interruption inspect both the take and the effective fader values before requesting another change. A studio without a performance snapshot supports the original untimed operations.

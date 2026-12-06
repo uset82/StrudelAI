@@ -1,0 +1,26 @@
+.panel {
+    flex: none;
+    min-width: 0;
+    color: var(--g3d-bone);
+    background: var(--g3d-loam);
+    border-bottom: 1px solid var(--g3d-lichen);
+    font-size: .8rem;
+}
+.panel summary { cursor: pointer; padding: .5rem .85rem; }
+.panel summary strong { margin-right: .8rem; }
+.panel summary span { margin-right: .75rem; font-variant-numeric: tabular-nums; color: var(--g3d-sage); }
+.panel summary [data-recording] { color: var(--g3d-sprout); }
+.controls { max-height: 32vh; overflow: auto; padding: 0 .8rem .6rem; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .35rem; }
+.row label { display: grid; gap: .18rem; }
+.row input, .row select, .row textarea {
+    background: var(--g3d-subsoil); border: 1px solid var(--g3d-lichen); border-radius: 4px;
+    color: var(--g3d-bone); font: inherit; padding: .35rem; max-width: 12rem;
+}
+.row input[type=number] { width: 4.8rem; }
+.row button { min-height: 2.75rem; padding: .35rem .65rem; }
+.panel :focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
+.controls p { color: var(--g3d-rust, salmon); }
+@media (max-width: 600px) {
+    .panel summary, .row input, .row select { min-height: 44px; }
+}

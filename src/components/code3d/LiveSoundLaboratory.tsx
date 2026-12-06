@@ -14,7 +14,7 @@ import {
     Waves,
 } from 'lucide-react';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
-import type { CodeMixChannel, CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
+import type { CodeMixChannel, CodeMixerStrip, CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { BotanicalSpectrumCanvas, StereoOscilloscopeCanvas } from './AudioTelemetryCanvases';
 import styles from './LiveSoundLaboratory.module.css';
@@ -29,6 +29,7 @@ export interface LiveSoundLaboratoryProps {
     onMute: (track: InstrumentType) => void;
     onSolo: (track: InstrumentType) => void;
     mixer: CodePlaybackMixer;
+    onSetStrip?: (channel: CodeMixChannel, changes: Partial<CodeMixerStrip>) => void;
     codeStems: readonly InstrumentType[] | null;
     reducedMotion?: boolean;
 }
@@ -65,11 +66,16 @@ export function LiveSoundLaboratory({
     onMute,
     onSolo,
     mixer,
+    onSetStrip,
     codeStems,
     reducedMotion = false,
 }: LiveSoundLaboratoryProps) {
     const meterFills = useRef<Record<string, HTMLSpanElement | null>>({});
     const mix = useSyncExternalStore(mixer.subscribe, mixer.snapshot, mixer.snapshot);
+    const setStrip = (channel: CodeMixChannel, changes: Partial<CodeMixerStrip>) => {
+        if (onSetStrip) onSetStrip(channel, changes);
+        else mixer.set(channel, changes);
+    };
 
     // Real-time GPU transform-only (scaleY) vertical meter loop — zero cold AudioContext, real telemetry only
     useEffect(() => {
@@ -200,7 +206,7 @@ export function LiveSoundLaboratory({
                                             onChange={(e) => {
                                                 const next = Number(e.target.value);
                                                 if (stem && !codeStems) onVolumeChange(stem, next);
-                                                else mixer.set(ch.id, { volume: next });
+                                                else setStrip(ch.id, { volume: next });
                                             }}
                                         />
                                         <span className={styles.meterTrack} aria-hidden="true">
@@ -225,7 +231,7 @@ export function LiveSoundLaboratory({
                                             aria-pressed={isMuted}
                                             aria-label={`Mute ${ch.label}`}
                                             disabled={!enabled}
-                                            onClick={() => stem && !codeStems ? onMute(stem) : mixer.set(ch.id, { muted: !isMuted })}
+                                            onClick={() => stem && !codeStems ? onMute(stem) : setStrip(ch.id, { muted: !isMuted })}
                                         >
                                             M
                                         </button>
@@ -236,7 +242,7 @@ export function LiveSoundLaboratory({
                                             aria-pressed={isSolo}
                                             aria-label={`Solo ${ch.label}`}
                                             disabled={!enabled}
-                                            onClick={() => !codeStems ? onSolo(stem) : mixer.set(ch.id, { solo: !isSolo })}
+                                            onClick={() => !codeStems ? onSolo(stem) : setStrip(ch.id, { solo: !isSolo })}
                                         >
                                             S
                                         </button>}

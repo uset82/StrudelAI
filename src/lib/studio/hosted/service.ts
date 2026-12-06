@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import type { LiveCommandOptions } from '../performanceProtocol';
 import type { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import {
@@ -108,6 +109,7 @@ export interface HostedCallContext {
     rateLimitKey?: string;
     /** Set only by the authenticated public adapter for an explicit track or mixer edit. */
     directControl?: boolean;
+    performance?: LiveCommandOptions;
 }
 
 function getOwnEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
@@ -256,6 +258,8 @@ function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedD
         requestId: request.draft.requestId,
         status,
         expiresAt: request.draft.expiresAt,
+        ...(request.targetBar !== undefined ? {targetBar: request.targetBar} : {}),
+        ...(request.actualBar !== undefined ? {actualBar: request.actualBar} : {}),
         ...(request.reason ? { reason: request.reason } : {}),
         ...(request.diagnostics ? { diagnostics: structuredClone(request.diagnostics) } : {}),
     };
@@ -1510,7 +1514,7 @@ export class HostedPairingService {
                   ok: true;
                   projectId: string;
                   value: HostedSyncResult;
-                  ackAudit?: { requestId: string; status: 'staged' | 'applied' | 'rejected' };
+                  ackAudit?: { requestId: string; status: 'staged' | 'armed' | 'applied' | 'expired' | 'rejected' };
                   autoRejectedRequestId?: string;
                   commandAckAudit?: {
                       requestId: string;
@@ -1610,8 +1614,11 @@ export class HostedPairingService {
             const ackTarget = ack ? getOwnEntry(session.requests, ack.requestId) : undefined;
             const completingReview = ackTarget?.direct && ackTarget.status === 'staged' &&
                 (ack?.status === 'applied' || ack?.status === 'rejected');
-            if (ack && (!ackTarget?.delivered ||
-                (!completingReview && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
+            const timed = ackTarget?.direct && 'performance' in ackTarget.draft && ackTarget.draft.performance;
+            const completingArmed = timed && ackTarget.status === 'armed' && (ack?.status === 'applied' || ack?.status === 'expired');
+            const timedStatus = ack?.status === 'armed' || ack?.status === 'expired' || ack?.targetBar !== undefined || ack?.actualBar !== undefined;
+            if (ack && ((!timed && timedStatus) || !ackTarget?.delivered ||
+                (!completingReview && !completingArmed && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
                 (ack.status === 'applied' && (!ackTarget.direct || !session.scopes.includes('control'))))) {
                 return preserveSweep({
                     ok: false,
@@ -1653,12 +1660,14 @@ export class HostedPairingService {
                 }
             }
 
-            let ackAudit: { requestId: string; status: 'staged' | 'applied' | 'rejected' } | undefined;
-            if (ack && ackTarget && (ackTarget.status === 'pending' || completingReview)) {
+            let ackAudit: { requestId: string; status: 'staged' | 'armed' | 'applied' | 'expired' | 'rejected' } | undefined;
+            if (ack && ackTarget && (ackTarget.status === 'pending' || completingReview || completingArmed || (timed && ackTarget.status === 'expired' && ack.status !== 'armed'))) {
                 // Acknowledging `staged` records that the browser queued the draft for review;
                 // it never implies automatic application. A manual local apply may advance
                 // the snapshot revision before this ack arrives.
                 ackTarget.status = ack.status;
+                ackTarget.targetBar = ack.targetBar;
+                ackTarget.actualBar = ack.actualBar;
                 ackTarget.reason = ack.reason;
                 ackTarget.diagnostics = ack.diagnostics ? structuredClone(ack.diagnostics) : undefined;
                 ackTarget.updatedAt = currentNow;
@@ -2313,6 +2322,7 @@ export class HostedPairingService {
                 const prior = existing.draft;
                 if (
                     Boolean(existing.direct) !== Boolean(context?.directControl) ||
+                    JSON.stringify('performance' in prior ? prior.performance : undefined) !== JSON.stringify(context?.performance) ||
                     'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
@@ -2349,6 +2359,10 @@ export class HostedPairingService {
                 });
             }
 
+            if (context?.performance && (!context.directControl || !session.snapshot.performance)) {
+                return preserveSweep({ok: false, error: new HostedPairingError('performance_unavailable', 'This studio has no live performance clock.', 409)});
+            }
+
             if (Object.values(session.requests).some((req) => req.status === 'pending')) {
                 return preserveSweep({
                     ok: false,
@@ -2372,6 +2386,7 @@ export class HostedPairingService {
                 trackId: input.trackId,
                 source: input.source,
                 baseRevision: input.baseRevision,
+                ...(context?.performance ? {performance: context.performance} : {}),
                 expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {
@@ -2464,7 +2479,7 @@ export class HostedPairingService {
             if (!pairingSession.scopes.includes('control')) throw insufficientScopeError('control');
             const receipt = projectReceipt(direct, now);
             // Only a browser commit is evidence that an immediate edit was applied.
-            const awaitingConfirmation = direct.delivered && (receipt.status === 'pending' || receipt.status === 'expired');
+            const awaitingConfirmation = direct.delivered && (receipt.status === 'pending' || (receipt.status === 'expired' && receipt.actualBar === undefined));
             return { ...receipt, applied: awaitingConfirmation ? null : receipt.status === 'applied' };
         }
         const sent = getOwnEntry(mcpSession.sentDrafts, requestId);
@@ -2837,6 +2852,7 @@ export class HostedPairingService {
                 const prior = existing.draft;
                 if (
                     Boolean(existing.direct) !== Boolean(context?.directControl) ||
+                    JSON.stringify('performance' in prior ? prior.performance : undefined) !== JSON.stringify(context?.performance) ||
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
                     prior.kind === 'range' ||
@@ -2882,6 +2898,10 @@ export class HostedPairingService {
                 }
             }
 
+            if (context?.performance && (!context.directControl || !session.snapshot.performance)) {
+                return preserveSweep({ok: false, error: new HostedPairingError('performance_unavailable', 'This studio has no live performance clock.', 409)});
+            }
+
             if (Object.values(session.requests).some((req) => req.status === 'pending')) {
                 return preserveSweep({
                     ok: false,
@@ -2904,6 +2924,7 @@ export class HostedPairingService {
                 kind: lane,
                 requestId: input.requestId,
                 plan: structuredClone(input.plan),
+                ...(context?.performance ? {performance: context.performance} : {}),
                 expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             } as HostedPendingLaneItem;
             const record: StoredHostedDraftRequest = {
@@ -3193,6 +3214,7 @@ export class HostedPairingService {
                 const prior = existing.draft;
                 if (
                     Boolean(existing.direct) !== Boolean(context?.directControl) ||
+                    JSON.stringify('performance' in prior ? prior.performance : undefined) !== JSON.stringify(context?.performance) ||
                     !('kind' in prior) ||
                     prior.kind !== 'multi_track' ||
                     prior.baseRevision !== input.baseRevision ||
@@ -3229,6 +3251,10 @@ export class HostedPairingService {
                 });
             }
 
+            if (context?.performance && (!context.directControl || !session.snapshot.performance)) {
+                return preserveSweep({ok: false, error: new HostedPairingError('performance_unavailable', 'This studio has no live performance clock.', 409)});
+            }
+
             if (Object.values(session.requests).some((req) => req.status === 'pending')) {
                 return preserveSweep({
                     ok: false,
@@ -3252,6 +3278,7 @@ export class HostedPairingService {
                 requestId: input.requestId,
                 baseRevision: input.baseRevision,
                 edits: input.edits.map((edit) => ({ trackId: edit.trackId, source: edit.source })),
+                ...(context?.performance ? {performance: context.performance} : {}),
                 expiresAt: Math.min(currentNow + this.commandTtlMs, session.expiresAt),
             };
             const record: StoredHostedDraftRequest = {

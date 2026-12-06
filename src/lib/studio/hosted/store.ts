@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { liveCommandSchema } from '../performanceProtocol';
 import { STUDIO_TRACKS, type StudioTrack } from '../commands';
 import {
     HOSTED_MAX_DIAGNOSTICS,
@@ -32,6 +33,7 @@ const sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const timestampSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 export const storedHostedDraftSchema = hostedDraftRequestSchema.extend({
+    performance: liveCommandSchema.optional(),
     expiresAt: timestampSchema,
 });
 
@@ -47,6 +49,8 @@ export const storedHostedDraftRequestSchema = z.strictObject({
     direct: z.literal(true).optional(),
     delivered: z.boolean(),
     status: hostedDraftStatusSchema,
+    targetBar: hostedRevisionSchema.optional(),
+    actualBar: hostedRevisionSchema.optional(),
     reason: z.string().max(240).optional(),
     diagnostics: z.array(hostedDiagnosticSchema).min(1).max(HOSTED_MAX_DIAGNOSTICS).optional(),
     createdAt: timestampSchema,
@@ -125,6 +129,8 @@ export interface StoredHostedDraftRequest {
     direct?: true;
     delivered: boolean;
     status: HostedDraftStatus;
+    targetBar?: number;
+    actualBar?: number;
     reason?: string;
     diagnostics?: HostedDiagnostic[];
     createdAt: number;

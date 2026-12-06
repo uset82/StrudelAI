@@ -13,6 +13,7 @@ import {
     hostedSyncSchema,
     hostedTransportCommandSchema,
 } from './hosted/types';
+import { liveCommandSchema, liveTakeSnapshotSchema } from './performanceProtocol';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
@@ -143,7 +144,7 @@ export const hostedPendingLaneItemSchema = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('arrangement'), requestId: hostedRequestIdSchema, plan: arrangementPlanSchema, expiresAt }),
     z.strictObject({ kind: z.literal('ssnn'), requestId: hostedRequestIdSchema, plan: ssnnPresetPlanSchema, expiresAt }),
     z.strictObject({ kind: z.literal('voice'), requestId: hostedRequestIdSchema, plan: voicePresetPlanSchema, expiresAt }),
-    z.strictObject({ kind: z.literal('mixer'), requestId: hostedRequestIdSchema, plan: mixerPlanSchema, expiresAt }),
+    z.strictObject({ kind: z.literal('mixer'), requestId: hostedRequestIdSchema, plan: mixerPlanSchema, performance: liveCommandSchema.optional(), expiresAt }),
     z.strictObject({ kind: z.literal('dj'), requestId: hostedRequestIdSchema, plan: djSetPlanSchema, expiresAt }),
 ]);
 export type HostedPendingLaneItem = z.infer<typeof hostedPendingLaneItemSchema>;
@@ -169,6 +170,7 @@ export type StudioScoreState = z.infer<typeof scoreStateSchema>;
 
 export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
     scoreState: scoreStateSchema.optional(),
+    performance: liveTakeSnapshotSchema.optional(),
     arrangement: arrangementSnapshotSchema.optional(),
     ssnn: ssnnSnapshotSchema.optional(),
     voice: voiceSnapshotSchema.optional(),
@@ -247,6 +249,7 @@ export type HostedMultiTrackDraftRequest = z.infer<typeof hostedMultiTrackDraftR
 /** Delivered to the browser in sync, next to the other pending kinds. */
 export const hostedPendingMultiTrackDraftSchema = hostedMultiTrackDraftRequestSchema.extend({
     kind: z.literal('multi_track'),
+    performance: liveCommandSchema.optional(),
     expiresAt,
 });
 export type HostedPendingMultiTrackDraft = z.infer<typeof hostedPendingMultiTrackDraftSchema>;
@@ -313,6 +316,8 @@ export function spliceHostedRange(
 export const hostedDraftReceiptSchemaV12 = z.strictObject({
     requestId: hostedRequestIdSchema,
     status: hostedDraftStatusSchema,
+    actualBar: hostedRevisionSchema.optional(),
+    targetBar: hostedRevisionSchema.optional(),
     expiresAt,
     reason: z.string().max(120).optional(),
     diagnostics: diagnostics.optional(),

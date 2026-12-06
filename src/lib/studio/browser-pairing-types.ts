@@ -1,3 +1,4 @@
+import type { LiveCommandOptions } from './performanceProtocol';
 import type { StudioTrack } from './commands';
 import type { StudioArrangementPlan } from './arrangementPlan';
 import type { StudioSsnnPresetPlan } from './ssnnPlan';
@@ -18,6 +19,7 @@ export const browserEditorCommandSchema = z.strictObject({
 export type StudioEditorCommandAck = { requestId: string; status: 'done' | 'rejected'; result: EditorCommandResult };
 
 export type StudioPairingDraft = {
+    performance?: LiveCommandOptions;
     requestId: string;
     trackId: StudioTrack;
     source: string;
@@ -50,6 +52,7 @@ export type StudioPairedVoicePreset = {
 };
 
 export type StudioPairedMixerEdit = {
+    performance?: LiveCommandOptions;
     kind: 'mixer';
     requestId: string;
     plan: z.infer<typeof mixerPlanSchema>;
@@ -66,4 +69,4 @@ export type StudioPairedGardenVariation = {
 export type StudioPairingPending = StudioPairingDraft | StudioPairedArrangementDraft | StudioPairedSsnnPreset | StudioPairedVoicePreset | StudioPairedMixerEdit | StudioPairedGardenVariation;
 
 export type StudioPairingAck = { requestId: string; status: 'staged' | 'rejected'; reason?: string; diagnostics?: HostedDiagnostic[]; garden?: GardenVariationReceipt };
-export type StudioDirectAck = StudioPairingAck | { requestId: string; status: 'applied' };
+export type StudioDirectAck = StudioPairingAck | { requestId: string; status: 'applied' | 'expired' | 'armed'; targetBar?: number; actualBar?: number; reason?: string };

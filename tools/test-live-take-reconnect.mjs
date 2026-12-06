@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { launchGardenBrowser } from './garden3d-browser.mjs';
+
+// A short, audible calibration set. Measure the native recorder file, independently of UI receipts.
+const origin = process.argv[2] ?? 'http://127.0.0.1:3197';
+const qa = await launchGardenBrowser({ origin, disableWebGL: true });
+const { page, context } = qa;
+const folder = await mkdtemp(join(tmpdir(), 'strudel-take-reconnect-'));
+const source = `stack(
+  // BASS
+  note("a2*4").s("sine").attack(.005).release(.035).gain(.42),
+  // DRUMS
+  note("a6*8").s("triangle").decay(.04).sustain(0).release(.02).gain(.2)
+)`;
+try {
+    await qa.open('code', { width: 1600, height: 980 });
+    const editor = page.getByRole('textbox', { name:'Strudel code editor' });
+    await editor.fill(source);
+    await page.getByRole('button', { name:'Run mix', exact:true }).click();
+    await page.waitForFunction(() => window.__gardenQaPcm?.recordingReady?.());
+    const panel = page.locator('[data-live-take]');
+    await panel.locator('summary').click();
+    await panel.getByLabel('Length (bars)').fill('9');
+    await panel.getByLabel('Echo tail (s)').fill('0.6');
+    await panel.getByLabel('Section map').fill('1 Incoming\n5 Handover');
+    const master = page.waitForEvent('download', { timeout:45000 });
+    await panel.getByRole('button',{name:'Start recorded take'}).click();
+    await panel.getByText('Bar 1 / 9', {exact:true}).waitFor();
+    await panel.getByLabel('From', {exact:true}).fill('0.30');
+    await panel.getByLabel('Ramp bars').fill('3');
+    await panel.getByRole('button',{name:'Arm fader ramp'}).click();
+    await panel.getByText(/Armed.*bar 2/i).waitFor({timeout:1700});
+    await page.waitForFunction(() => {
+        const gain = Number(document.querySelector('input[aria-label="Bass level"]')?.value);
+        return gain >= .43 && gain <= .45;
+    }, undefined, {polling:20, timeout:6000});
+    const cutoffGain = Number(await page.getByRole('slider',{name:'Bass level',exact:true}).inputValue());
+    await context.setOffline(true);
+    // The controller sends no commands. Simulate both a lost client and an absent operator.
+    await panel.getByText('Bar 6 / 9', {exact:true}).waitFor({timeout:18000});
+    await context.setOffline(false);
+    assert.ok((await panel.locator('summary').textContent()).includes('Handover'));
+    assert.ok(Number(await page.getByRole('slider',{name:'Bass level',exact:true}).inputValue()) > .985);
+    await context.setOffline(true);
+    const wavInput = join(folder,'rehearsal.webm');
+    await (await master).saveAs(wavInput);
+    await context.setOffline(false);
+    await panel.getByText('Ended', {exact:true}).waitFor();
+    const logDownload = page.waitForEvent('download');
+    await panel.getByRole('button',{name:'Download take log'}).click();
+    const ledgerPath = join(folder,'ledger.json');
+    await (await logDownload).saveAs(ledgerPath);
+    const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
+    const sampleRate = 12000;
+    const data = execFileSync('ffmpeg', ['-loglevel','error','-i',wavInput,'-ac','1','-ar',String(sampleRate),'-f','f32le','pipe:1'],{maxBuffer:8_000_000});
+    const pcm = new Float32Array(data.buffer, data.byteOffset, data.length/4);
+    // Compare spectral amplitude of each isolated part, on eighth-note blocks.
+    function band(start, duration, hz) {
+        let energy = 0, blocks = 0;
+        for (let offset = Math.round(start*sampleRate); offset + 300 < (start+duration)*sampleRate; offset += 300) {
+            let re=0, im=0;
+            for (let j=0;j<300;j++) {
+                const phase = 2*Math.PI*hz*j/sampleRate;
+                const sample = pcm[offset+j]*(.5-.5*Math.cos(2*Math.PI*j/299));
+                re+=sample*Math.cos(phase); im+=sample*Math.sin(phase);
+            }
+            energy+=re*re+im*im; ++blocks;
+        }
+        return 10*Math.log10(energy/blocks);
+    }
+    const length = pcm.length/sampleRate;
+    assert.ok(length>=18 && length<22,'Unexpected capture duration '+length);
+    // Bar 2 starts at an unknown 0–2 s pre-roll plus 2 s. Use the recurrent
+    // hat to compare equal-length windows around the measured bass minimum.
+    let start = 2;
+    for(let t=2;t<5;t+=.125) if(band(t,.75,110)<band(start,.75,110)) start=t;
+    const bassRiseDb = band(12,2,110)-band(start,.75,110);
+    const hatChangeDb = band(12,2,1760)-band(start,1,1760);
+    assert.ok(bassRiseDb>6 && bassRiseDb<12,'Expected physical bass ramp, measured '+bassRiseDb+' dB');
+    assert.ok(Math.abs(hatChangeDb)<1.5,'Hat variation '+hatChangeDb+' dB');
+    const hatBins=Array.from({length:16},(_,i)=>band(3+i*.75,.75,1760));
+    assert.ok(Math.max(...hatBins)-Math.min(...hatBins)<2,'Hat pulse lost during disconnect');
+    assert.ok(ledger.ledger.some(e => e.changes.some(c => c.kind === 'gainFrom' && c.value === .3)));
+    console.log(JSON.stringify({folder,length,cutoffGain,bassRiseDb,hatChangeDb,masterSavedOffline:true}));
+} catch (error) {
+    console.error('Panel', await page.locator('[data-live-take]').innerText().catch(() => ''),
+        'Location',page.url(),'Console',qa.collectConsoleErrors());
+    throw error;
+} finally {
+    await qa.close();
+}
