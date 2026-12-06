@@ -1,0 +1,10 @@
+{
+  "project_id": "appgprj_6b12ea53abec8191b66eef1cb8420e33",
+  "set_values": [
+    {"key": "STRUDEL_PLUGIN_OAUTH_ISSUER", "value": "https://dev-s34i4iwzpzy3oauh.us.auth0.com/"},
+    {"key": "STRUDEL_PLUGIN_OAUTH_JWKS_URL", "value": "https://dev-s34i4iwzpzy3oauh.us.auth0.com/.well-known/jwks.json"},
+    {"key": "STRUDEL_PLUGIN_ORIGIN", "value": "https://strudelai.uset182.chatgpt.site"},
+    {"key": "AETHER_HOSTED_PAIRING", "value": "1"},
+    {"key": "AETHER_HOSTED_PAIRING_ORIGINS", "value": "https://strudelai.uset182.chatgpt.site"}
+  ]
+}

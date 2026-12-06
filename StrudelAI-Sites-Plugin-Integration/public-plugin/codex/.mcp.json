@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "strudelai": {
+      "type": "http",
+      "url": "https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp",
+      "scopes": [
+        "studio:control"
+      ],
+      "oauth": {
+        "clientId": "e2nIx1dJ9YaaoG10rPBqjyunSeAfOq1w",
+        "callbackUrl": "http://127.0.0.1:32471/callback/AG-n1lNgdUqM",
+        "callbackPort": 32471
+      }
+    }
+  }
+}

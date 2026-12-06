@@ -252,7 +252,7 @@ function validateAnswer(raw: string, input: Input): CodingResponse {
         lengths.push(period(valid.pattern));
     }
     if (!lengths.length) throw Error('Return an audible requested stem or ask a clarifying question.');
-    if (builtInGenre(input.prompt) === 'salsa') {
+    if (builtInRequest(input.prompt)?.genre === 'salsa') {
         const [issue] = validateTemplateRequirements(parsed.tracks, GENRE_TEMPLATES.salsa, input.prompt);
         if (issue) throw Error(issue.trackId + ': ' + issue.reason);
     }
@@ -262,13 +262,19 @@ function validateAnswer(raw: string, input: Input): CodingResponse {
 }
 
 // Offer only requests the installed generator has explicit evidence it can fulfill.
-function builtInGenre(prompt: string) {
-    const request = (spanishMusicCommand(prompt)?.description ?? prompt).trim();
+function builtInRequest(prompt: string) {
+    const genre = detectGenre(prompt);
+    // These are the roles the stock hip-hop template already provides.
+    const localPrompt = genre === 'hiphop'
+        ? prompt.replace(/\s+with\s+(?:drums\s+and\s+bass|bass\s+and\s+drums)(?=[.!?]?\s*$)/i, '')
+        : prompt;
+    const request = (spanishMusicCommand(localPrompt)?.description ?? localPrompt).trim();
     // Only choose a default style for an open-ended beat. Extra musical instructions belong to the model.
     const plain = request.replace(/^(?:please |can you )?(?:(?:make|write|create|generate|play|compose)(?: me)? |give me )/i, '')
         .replace(/\b(?:(?:at|a) )?\d{2,3} bpm\b/ig, '').replace(/[.?!]/g, '').trim();
-    if (/^(?:(?:some|a|an|un|una)\s+)?(?:nice\s+)?(?:beat|groove|loop|music|ritmo|base|m[uú]sica)$/i.test(plain)) return 'generic';
-    const genre = detectGenre(prompt);
+    if (/^(?:(?:some|a|an|un|una)\s+)?(?:nice\s+)?(?:beat|groove|loop|music|ritmo|base|m[uú]sica)$/i.test(plain)) {
+        return { genre: 'generic' as const, prompt: localPrompt };
+    }
     if (!genre) return undefined;
     let description = request.toLowerCase();
     if (isDrumOnlyPrompt(prompt)) description = description.replace(/\b(?:only|just|pure|solo|sólo)\s+(?:drums?|percussion|percusi[oó]n|bater[ií]a)\b|\b(?:drums?|percussion)\s+only\b/g, '');
@@ -279,18 +285,20 @@ function builtInGenre(prompt: string) {
         // to strip, so "una salsa" never reached the alias list.
         .replace(/\b(?:un|una|unos|unas|el|la|los|las)\b/g, '')
         .replace(/[.!?,]/g, '').replace(/[-\s]+/g, ' ').trim();
-    return GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase().replace(/-/g, ' ') === words) || words === genre ? genre : undefined;
+    const matchesGenre = GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase().replace(/-/g, ' ') === words) || words === genre;
+    return matchesGenre ? { genre, prompt: localPrompt } : undefined;
 }
 
 function builtInTake(input: Input): Extract<CodingResponse, { type: 'update_tracks' }> | null {
-    const genre = builtInGenre(input.prompt);
+    const request = builtInRequest(input.prompt);
     const selection = input.coding.document?.selection;
     const composing = englishComposition.test(input.prompt) || wantsPlay(input.prompt) || Boolean(spanishMusicCommand(input.prompt));
-    if (!genre || input.coding.pendingDraft || wantsEdit(input.prompt)) return null;
+    if (!request || input.coding.pendingDraft || wantsEdit(input.prompt)) return null;
     if (selection && selection.start !== selection.end && !composing) return null;
     const drumsOnly = isDrumOnlyPrompt(input.prompt);
     // These exact genre/beat requests compose a new piece even if a previous take is open.
-    const candidate = buildLocalMusicAgentPipeline({ prompt: input.prompt, currentState: { bpm: input.music.currentBpm },
+    const { genre, prompt } = request;
+    const candidate = buildLocalMusicAgentPipeline({ prompt, currentState: { bpm: input.music.currentBpm },
         workstationContext: input.workstation ?? undefined, enableOpenRouter: false });
     if (!candidate.validation.valid || (explicitBpm(input.prompt) ?? candidate.bpm) !== candidate.bpm) return null;
     const required = drumsOnly ? ['drums'] as const : GENRE_TEMPLATES[genre].requiredTracks;

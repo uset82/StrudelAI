@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
-import type { StudioPairingAck, StudioPairingDraft } from '../browser-pairing-types';
+import type { StudioDirectAck, StudioPairingDraft } from '../browser-pairing-types';
 import type {
     HostedCommandStatusV12,
     HostedCommandV12,
@@ -35,8 +35,8 @@ export const hostedBearerSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const hostedRequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 export const hostedRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const hostedTrackSourceSchema = z.string().max(32_768);
-export const hostedScopeSchema = z.enum(['read', 'draft', 'perform']);
-export const hostedDraftStatusSchema = z.enum(['pending', 'staged', 'rejected', 'expired']);
+export const hostedScopeSchema = z.enum(['read', 'draft', 'perform', 'control']);
+export const hostedDraftStatusSchema = z.enum(['pending', 'staged', 'applied', 'rejected', 'expired']);
 export const hostedCommandStatusSchema = z.enum(['pending', 'scheduled', 'rejected', 'expired']);
 export const hostedTransportActionSchema = z.enum(['start', 'stop']);
 
@@ -69,12 +69,13 @@ export const hostedSnapshotSchema = z.strictObject({
     tracks: hostedTracksSchema,
 });
 
+export const hostedScopesSchema = z.array(hostedScopeSchema).min(1).max(4)
+    .refine(scopes => new Set(scopes).size === scopes.length, 'Scopes must be unique.')
+    .refine(scopes => !scopes.includes('control') || (scopes.includes('read') && scopes.includes('draft')),
+        'Studio control requires read and draft access.');
+
 export const hostedStartPairingSchema = z.strictObject({
-    scopes: z
-        .array(hostedScopeSchema)
-        .min(1)
-        .max(3)
-        .refine((scopes) => new Set(scopes).size === scopes.length, 'Scopes must be unique.'),
+    scopes: hostedScopesSchema,
     snapshot: hostedSnapshotSchema,
     projectId: hostedProjectIdSchema.optional(),
 });
@@ -92,7 +93,7 @@ export const hostedDraftRequestSchema = z.strictObject({
 
 export const hostedAckSchema = z.strictObject({
     requestId: hostedRequestIdSchema,
-    status: z.enum(['staged', 'rejected']),
+    status: z.enum(['staged', 'applied', 'rejected']),
     reason: z.string().max(120).optional(),
 });
 
@@ -113,7 +114,7 @@ export type HostedPairingSnapshot = HostedSnapshotV12;
 export type HostedStartPairingInput = z.infer<typeof hostedStartPairingSchema>;
 export type HostedDraftInput = z.infer<typeof hostedDraftRequestSchema>;
 export type HostedSyncInput = z.infer<typeof hostedSyncSchema>;
-export type HostedPairingAck = StudioPairingAck;
+export type HostedPairingAck = StudioDirectAck;
 export type HostedPairingDraft = StudioPairingDraft;
 export type HostedPairingPendingItem =
     | HostedPairingDraft
@@ -165,6 +166,8 @@ export interface HostedCommandAckResult {
 export interface HostedSyncResult {
     paired: boolean;
     pending: HostedPairingPendingItem | null;
+    /** Explicit control request for this browser session. Ordinary draft deliveries omit this. */
+    direct?: true;
     command?: HostedDeliveredCommand | null;
     commandAckResult?: HostedCommandAckResult;
 }
@@ -285,6 +288,7 @@ export class HostedPairingError extends Error {
 export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
     return {
         revision: snapshot.revision,
+        ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
         tracks: {
             drums: snapshot.tracks.drums,
             bass: snapshot.tracks.bass,

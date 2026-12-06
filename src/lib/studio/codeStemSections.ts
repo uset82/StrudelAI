@@ -12,6 +12,7 @@ export interface VibeCoderSyntaxReport {
     valid: boolean;
     message: string;
     activePatterns: number;
+    repair?: string;
 }
 
 const HEADER_RULES: Array<{ pattern: RegExp; track: InstrumentType; label: string }> = [
@@ -119,11 +120,18 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
     const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
     let quote: string | null = null;
     let inLineComment = false;
+    let inBlockComment = false;
+    const unsupportedHelper = /\.bank\s*\(|\.slider\s*\(|\banalyze\s*\(/iy;
+    let hasUnsupportedHelper = false;
 
     for (let i = 0; i < trimmed.length; i++) {
         const ch = trimmed[i];
         const next = trimmed[i + 1];
 
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') { inBlockComment = false; i++; }
+            continue;
+        }
         if (inLineComment) {
             if (ch === '\n') inLineComment = false;
             continue;
@@ -136,6 +144,11 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
             if (ch === quote) quote = null;
             continue;
         }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true;
+            i++;
+            continue;
+        }
         if (ch === '/' && next === '/') {
             inLineComment = true;
             i++;
@@ -144,6 +157,10 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
         if (ch === '"' || ch === "'" || ch === '`') {
             quote = ch;
             continue;
+        }
+        if (ch === '.' || ch === 'a' || ch === 'A') {
+            unsupportedHelper.lastIndex = i;
+            if (unsupportedHelper.test(trimmed)) hasUnsupportedHelper = true;
         }
         if (ch === '(' || ch === '[' || ch === '{') {
             stack.push(ch);
@@ -154,13 +171,17 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
         }
     }
 
+    if (inBlockComment) return { valid: false, message: 'Unclosed block comment', activePatterns };
     if (quote) {
         return { valid: false, message: 'Unterminated string literal', activePatterns };
     }
     if (stack.length > 0) {
-        return { valid: false, message: `Unclosed '${stack[stack.length - 1]}'`, activePatterns };
+        const closing: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+        const suffix = stack.slice().reverse().map(open => closing[open]).join('');
+        const repair = source + (inLineComment ? '\n' : '') + suffix;
+        return { valid: false, message: `Unclosed '${stack[stack.length - 1]}'`, activePatterns, repair };
     }
-    if (/\.bank\s*\(|\.slider\s*\(|\banalyze\s*\(/i.test(trimmed)) {
+    if (hasUnsupportedHelper) {
         return { valid: false, message: 'Unsupported Strudel helper', activePatterns };
     }
 

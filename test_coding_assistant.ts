@@ -83,6 +83,23 @@ test('a custom composition returned as chat code is repaired into editor tracks'
     assert.equal(calls, 2);
 });
 
+test('default hip-hop roles use the stock beat and extra modifiers still reach the provider', async () => {
+    const compose = (prompt: string) => answerCodingRequest(input(prompt), async () => assert.fail('stock beat must stay local'));
+    const stock = await compose('Make a 90 BPM boom-bap groove.');
+    assert.equal(stock.type, 'update_tracks');
+    for (const roles of ['drums and bass', 'bass and drums']) {
+        assert.deepEqual(await compose(`Make a 90 BPM boom-bap groove with ${roles}.`), stock);
+    }
+    for (const roles of ['only drums and bass', 'drums and bass and a flute solo']) {
+        let calls = 0;
+        await answerCodingRequest(input(`Make a 90 BPM boom-bap groove with ${roles}.`), async () => {
+            calls++;
+            throw { status: 429 };
+        });
+        assert.equal(calls, 1, roles);
+    }
+});
+
 test('an excluded kick triggers one repair and a validated arrangement plays at the requested tempo', async () => {
     let requests = 0;
     const result = await answerCodingRequest(input('Play salsa at 96 BPM with no kick and a piano montuno, with crisp accents'), async messages => {

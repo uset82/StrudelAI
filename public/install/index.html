@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Get the StrudelAI music plugin for ChatGPT or Codex and connect your own live music studio.">
+  <title>Install StrudelAI</title>
+  <link rel="icon" href="./strudelai.png">
+  <link rel="stylesheet" href="./install.css">
+</head>
+<body>
+  <main>
+    <header>
+      <img src="./strudelai.png" width="76" height="76" alt="">
+      <div>
+        <h1>Install StrudelAI</h1>
+        <p>Write beats and mix tracks from chat. Hear them in your own StrudelAI studio.</p>
+      </div>
+    </header>
+    <div class="platforms">
+      <section aria-labelledby="web">
+        <h2 id="web">ChatGPT web</h2>
+        <p>Download the ZIP, then open <a href="https://chatgpt.com/plugins">ChatGPT Plugins</a> and choose <strong>Add → Upload plugin archive</strong>. Select the ZIP as downloaded.</p>
+        <a class="key" href="https://raw.githubusercontent.com/uset82/StrudelAI/refs/heads/codex/strudelai-public-plugin/StrudelAI-Sites-Plugin-Integration/StrudelAI-plugin.zip" download="StrudelAI-plugin.zip">Download plugin ZIP</a>
+        <p class="note">If Upload is missing, ask your workspace admin to add the plugin.</p>
+      </section>
+      <section aria-labelledby="desktop">
+        <h2 id="desktop">Codex desktop</h2>
+        <p>Open the setup message in Codex and select <strong>Send</strong>. It adds the StrudelAI marketplace and installs the plugin.</p>
+        <a class="key" href="codex://new?prompt=Install%20the%20StrudelAI%20music%20plugin%20for%20me.%20Run%20these%20Codex%20commands%20in%20order%2C%20stopping%20if%20either%20fails%3A%0Acodex%20plugin%20marketplace%20add%20uset82%2FStrudelAI%20--ref%20codex%2Fstrudelai-public-plugin%20--sparse%20.agents%2Fplugins%20--sparse%20StrudelAI-Sites-Plugin-Integration%2Fpublic-plugin%0Acodex%20plugin%20add%20strudelai%40strudelai-plugins%0AThen%20help%20me%20sign%20in%20and%20pair%20my%20own%20StrudelAI%20studio.">Set up in Codex</a>
+        <p class="note">Already added the marketplace? <a href="codex://plugins/install/strudelai?marketplace=strudelai-plugins">Open the install card</a>.</p>
+        <details>
+          <summary>Set up manually</summary>
+          <p>Run these commands in order in a terminal with the Codex CLI installed.</p>
+          <pre><code>codex plugin marketplace add uset82/StrudelAI --ref codex/strudelai-public-plugin --sparse .agents/plugins --sparse StrudelAI-Sites-Plugin-Integration/public-plugin
+codex plugin add strudelai@strudelai-plugins</code></pre>
+        </details>
+      </section>
+    </div>
+    <footer>
+      <h2>Connect your studio</h2>
+      <p>After installing, ask StrudelAI to <strong>“Pair my studio.”</strong> Sign in, open the personal link it gives you, and choose <strong>Authorize this studio session</strong>. Audio plays in that tab.</p>
+      <a href="https://strudelai.uset182.chatgpt.site/#studio=code">Open the music studio</a>
+    </footer>
+  </main>
+</body>
+</html>

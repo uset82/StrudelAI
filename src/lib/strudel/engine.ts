@@ -18,6 +18,7 @@ import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap,
 export { prepareStudioSamples };
 
 const scheduledHapFeed = createScheduledHapFeed();
+let replState: { evalError?: unknown } | undefined;
 
 export function subscribeScheduledHaps(listener: (event: ScheduledHapEvent) => void): () => void {
     return scheduledHapFeed.subscribe(listener);
@@ -1270,7 +1271,7 @@ export async function initAudio() {
 
         await ensureSynths();
 
-        const { scheduler, evaluate: replEvaluate } = webaudioRepl({
+        const { scheduler, evaluate: replEvaluate, state } = webaudioRepl({
             getTime: () => ctx.currentTime,
             editPattern: switchAtStudioBar,
             defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
@@ -1281,6 +1282,7 @@ export async function initAudio() {
                 return webaudioOutput(hap, deadline, duration, cps, time);
             },
         });
+        replState = state;
         // These bindings contain compiled musical patterns, not draft JavaScript.
         // Only engine-generated fixed slot numbers enter the legacy layer expression.
         await core.evalScope({
@@ -1784,7 +1786,12 @@ async function internalEvaluate(code: string) {
     if (!result && flatPrepared !== codeToEval) {
         result = await replEvaluate(flatPrepared);
     }
-    if (!result) throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
+    if (!result) {
+        const error = replState?.evalError;
+        const method = error instanceof Error && /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(error.message);
+        if (method) throw new Error(`This pattern does not support the method ${method[1]}().`);
+        throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
+    }
 
     // Ensure scheduler is running
     const scheduler = getScheduler();

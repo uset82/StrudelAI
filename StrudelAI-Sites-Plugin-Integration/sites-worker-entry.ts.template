@@ -1,0 +1,24 @@
+import handler from "vinext/server/fetch-handler";
+import { GET as readDomainChallenge } from "../src/app/.well-known/openai-apps-challenge/route";
+import { GET as readResourceMetadata } from "../src/app/.well-known/oauth-protected-resource/api/strudel-plugin/mcp/route";
+import { POST as siteMcp } from "../src/app/mcp/route";
+
+// Vinext's file-system router skips dot-prefixed directories. Serve the same
+// Next handlers explicitly at their public discovery URLs on the Sites worker.
+export default {
+  fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext) {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/mcp' && request.method === 'POST') return siteMcp(request);
+    if (pathname === '/.well-known/openai-apps-challenge' ||
+        pathname === '/.well-known/oauth-protected-resource/api/strudel-plugin/mcp') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+      }
+      const result = pathname === '/.well-known/openai-apps-challenge'
+        ? readDomainChallenge() : readResourceMetadata();
+      return request.method === 'HEAD'
+        ? new Response(null, { status: result.status, headers: result.headers }) : result;
+    }
+    return handler.fetch(request, env, ctx);
+  },
+};

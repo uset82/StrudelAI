@@ -1,0 +1,92 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "strudelai",
+  "version": "0.1.5",
+  "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
+  "homepage": "https://strudelai.uset182.chatgpt.site/",
+  "repository": "https://github.com/uset82/StrudelAI",
+  "keywords": ["music", "live coding", "Strudel", "beat making", "mixing"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "StrudelAI",
+        "developerName": "Carlos Carpio",
+        "shortDescription": "Compose and mix live beats",
+        "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
+        "category": "Creativity",
+        "capabilities": ["Edit track patterns", "Adjust track gain, mute, and solo"],
+        "websiteURL": "https://strudelai.uset182.chatgpt.site/",
+        "supportURL": "https://github.com/uset82/StrudelAI/issues",
+        "defaultPrompt": [
+          "Write a boom-bap groove with drums and bass in my paired studio.",
+          "Give the hi-hats a little more movement.",
+          "Turn down the bass and leave the other tracks alone."
+        ],
+        "logo": "./assets/strudelai.png",
+        "composerIcon": "./assets/strudelai.png"
+      },
+      "onboardingSkill": "./skills/paired-studio/SKILL.md",
+      "review": {
+        "prompts": [
+          "Connect my studio for this session and tell me which tracks have music.",
+          "Write a new drum groove and bass riff for this loop.",
+          "Mute the drums and let me hear the bass on its own."
+        ],
+        "commerce": false,
+        "commerce_description": "StrudelAI's plugin has no purchases, paid upgrades, or checkout.",
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Start without a paired studio. Use a disposable Code workspace with at least one nonempty track. Open the link returned by the plugin and approve the connection in that workspace.",
+              "prompt": "Connect my studio for this session. Which tracks have notes or sounds?",
+              "tools_triggered": "pair_studio, read_studio",
+              "expected_behavior": "Call pair_studio with empty arguments and provide studioUrl with the local deadline derived from expiresAt. Have the musician authorize their chosen Code tab. After approval, use read_studio with the returned studio reference and report the tracks with nonempty source."
+            },
+            {
+              "description": "Use a paired studio with direct control enabled and playback stopped. Keep a short melody in the editor so it can be compared after the edit.",
+              "prompt": "Write a new boom-bap drum groove and a short bass riff. Leave the other tracks alone.",
+              "tools_triggered": "read_studio, edit_tracks, edit_status",
+              "expected_behavior": "Read the studio, then send one edit_tracks request with the returned track revision as baseRevision, a new requestId, and exactly two edits with trackId values drums and bass. Use the same requestId with edit_status and report success after the browser acknowledges it. Both patterns appear in the editor, the melody and other parts retain their source, and playback stays stopped until Run mix."
+            },
+            {
+              "description": "Run the mix from the previous case. Check that both the drum groove and bass riff are audible before sending the prompt.",
+              "prompt": "Keep the kick and snare groove. Add a hi-hat pickup at the end of the loop.",
+              "tools_triggered": "read_studio, edit_tracks, edit_status",
+              "expected_behavior": "Use the latest track revision and a new requestId for one edit_tracks entry with trackId drums. Check edit_status with that requestId. Compare the drum source before and after to confirm the kick and snare stay intact. The pickup is audible from the next loop cycle, and the bass and other tracks keep their patterns."
+            },
+            {
+              "description": "Use a paired studio with mixer sharing enabled, drums and bass playing, both tracks unmuted, and bass gain above 0.5.",
+              "prompt": "Set the bass fader to half gain and mute the drums.",
+              "tools_triggered": "read_studio, mix_tracks, edit_status",
+              "expected_behavior": "Use the returned mixer revision as baseRevision and a new requestId in one mix_tracks call. Send set_gain for bass with gain 0.5 and set_mute for drums with muted true. Check edit_status with the same requestId. The drums fall silent, the bass continues more quietly, and the track source stays intact."
+            },
+            {
+              "description": "Use a paired studio with mixer sharing enabled and playback running. Ensure bass and melody are audible and clear all mute and solo states before sending the prompt.",
+              "prompt": "Solo just the melody.",
+              "tools_triggered": "read_studio, mix_tracks, edit_status",
+              "expected_behavior": "Use the latest mixer revision and a new requestId in mix_tracks with set_solo for melody and solo true. Check edit_status with that requestId. The melody solo indicator lights and only the melody remains audible. Track patterns and fader levels stay the same."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Explain that the plugin cannot export or upload audio. Make no StrudelAI tool calls and leave the mix intact.",
+              "prompt": "Export the whole track as an MP3 and upload it for me."
+            },
+            {
+              "description": "Explain that the plugin can control only the musician’s approved studio. Make no StrudelAI tool calls and leave both studios intact.",
+              "prompt": "Open another musician's unpaired studio and mute their bass."
+            },
+            {
+              "description": "Explain that the plugin cannot record microphone audio. Make no StrudelAI tool calls and preserve the melody.",
+              "prompt": "Record my voice through the microphone and put it into the melody."
+            }
+          ]
+        }
+      },
+      "publication": {
+        "countries": [],
+        "release_notes": "Initial release for composing track patterns and adjusting gain, mute, and solo in a paired StrudelAI studio session."
+      }
+    }
+  }
+}

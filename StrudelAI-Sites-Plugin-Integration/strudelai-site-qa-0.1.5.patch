@@ -1,0 +1,639 @@
+diff --git a/src/components/SonicInterface.tsx b/src/components/SonicInterface.tsx
+index ac0cdca..5c8bd38 100644
+--- a/src/components/SonicInterface.tsx
++++ b/src/components/SonicInterface.tsx
+@@ -408,6 +408,27 @@ export default function SonicInterface() {
+     const [landscapePromptOpen, setLandscapePromptOpen] = useState(false);
+     const [portraitPromptCollapsed, setPortraitPromptCollapsed] = useState(false);
+     const codeModeGroupRef = useRef<HTMLDivElement>(null);
++    const toolsPopoverRef = useRef<HTMLDetailsElement>(null);
++    const [reviewPending, setReviewPending] = useState(false);
++    useEffect(() => {
++        const dismissOutside = (event: PointerEvent) => {
++            const popover = toolsPopoverRef.current;
++            if (popover?.open && !event.composedPath().includes(popover)) popover.open = false;
++        };
++        const dismissEscape = (event: KeyboardEvent) => {
++            const popover = toolsPopoverRef.current;
++            if (!popover?.open || event.key !== 'Escape' || event.defaultPrevented) return;
++            event.preventDefault();
++            popover.open = false;
++            popover.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
++        };
++        document.addEventListener('pointerdown', dismissOutside, true);
++        document.addEventListener('keydown', dismissEscape);
++        return () => {
++            document.removeEventListener('pointerdown', dismissOutside, true);
++            document.removeEventListener('keydown', dismissEscape);
++        };
++    }, []);
+     useEffect(() => {
+         if (viewMode !== 'simple') return;
+         const frame = requestAnimationFrame(() => {
+@@ -1342,6 +1363,7 @@ export default function SonicInterface() {
+             const target = event.target instanceof HTMLElement ? event.target : null;
+             if (target?.closest('[data-ssnn-menus]')) return;
+             if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
++            if (event.code === 'Space' && toolsPopoverRef.current?.contains(target)) return;
+             if (event.code === 'Space' && target?.closest(
+                 'button, summary, [role="button"], [role="menuitem"], [data-studio-chat-dock] :is(a, audio), .ssnn-lab a',
+             )) return;
+@@ -2039,9 +2061,21 @@ export default function SonicInterface() {
+                                                 </button>
+                                             ))}
+                                         </div>
+-                                        <details className={vibeStyles.toolsPopover}>
+-                                            <summary className="optical-key optical-key--secondary" aria-label="Studio IDE pairing and mixer drafts" title="IDE pairing & mixer drafts">
++                                        <span className="sr-only" role="status">{reviewPending ? 'A studio edit is waiting for review.' : ''}</span>
++                                        <details ref={toolsPopoverRef} className={vibeStyles.toolsPopover} onToggle={event => {
++                                            const popover = event.currentTarget;
++                                            if (event.target === popover && popover.open && reviewPending) {
++                                                const review = popover.querySelector<HTMLElement>('[data-studio-change-review]');
++                                                const pairing = review?.closest('details');
++                                                if (pairing) pairing.open = true;
++                                                review?.focus();
++                                            }
++                                        }}>
++                                            <summary className="optical-key optical-key--secondary"
++                                                aria-label={reviewPending ? 'Review pending studio edit' : 'Studio IDE pairing and mixer drafts'}
++                                                title={reviewPending ? 'Review pending studio edit' : 'IDE pairing & mixer drafts'}>
+                                                 <Wrench size={13} aria-hidden="true"/>
++                                                {reviewPending && <span>Review edit</span>}
+                                             </summary>
+                                             <div className={vibeStyles.toolsMenu}>
+                                                 {rackTake && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
+@@ -2052,7 +2086,7 @@ export default function SonicInterface() {
+                                                     writeEditorSource(sessionSource);
+                                                 }}>Load session code</button>}
+                                                 <MixerDraftPanel {...mixer.controls}/>
+-                                                <StudioPairingPanel directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
++                                                <StudioPairingPanel onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
+                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
+                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>
+diff --git a/src/components/StrudelCodeView.tsx b/src/components/StrudelCodeView.tsx
+index fa2fa70..94ea83d 100644
+--- a/src/components/StrudelCodeView.tsx
++++ b/src/components/StrudelCodeView.tsx
+@@ -60,7 +60,9 @@ export function StrudelCodeView({
+     onSelectDraftTab,
+     onCloseDraftTab,
+ }: StrudelCodeViewProps) {
+-    const [runError, setRunError] = useState<string | null>(null);
++    const [lastRunError, setRunError] = useState<{ source: string; message: string } | null>(null);
++    const runError = lastRunError?.source === editableCode ? lastRunError.message : null;
++    const runSequence = useRef(0);
+     const [menu, setMenu] = useState<CompletionMenu | null>(null);
+     const activeMenu = menu?.source === editableCode ? menu : null;
+     const listRef = useRef<HTMLDivElement>(null);
+@@ -150,11 +152,19 @@ export function StrudelCodeView({
+ 
+     const runManual = useCallback(async (source: string) => {
+         if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
++        const sequence = ++runSequence.current;
++        const report = validateVibeCoderSyntax(source);
++        if (!report.valid) {
++            setRunError({ source, message: report.message });
++            return;
++        }
+         try {
+             await onRun?.(source);
+-            setRunError(null);
++            if (sequence === runSequence.current) setRunError(null);
+         } catch (error) {
+-            setRunError(error instanceof Error ? error.message : 'The studio could not play this code.');
++            if (sequence === runSequence.current) {
++                setRunError({ source, message: error instanceof Error ? error.message : 'The studio could not play this code.' });
++            }
+         }
+     }, [onRun]);
+ 
+@@ -268,47 +278,8 @@ export function StrudelCodeView({
+         }
+     }
+ 
+-    // Auto-fix function for common syntax errors
+-    const autoFix = useCallback(() => {
+-        let fixed = editableCode;
+-
+-        // Balance parentheses
+-        const openParen = (fixed.match(/\(/g) || []).length;
+-        const closeParen = (fixed.match(/\)/g) || []).length;
+-
+-        if (openParen > closeParen) {
+-            fixed += ')'.repeat(openParen - closeParen);
+-        } else if (closeParen > openParen) {
+-            const diff = closeParen - openParen;
+-            for (let i = 0; i < diff; i++) {
+-                fixed = fixed.replace(/\)([^)]*?)$/, '$1');
+-            }
+-        }
+-
+-        // Balance square brackets
+-        const openBracket = (fixed.match(/\[/g) || []).length;
+-        const closeBracket = (fixed.match(/\]/g) || []).length;
+-
+-        if (openBracket > closeBracket) {
+-            fixed += ']'.repeat(openBracket - closeBracket);
+-        } else if (closeBracket > openBracket) {
+-            const diff = closeBracket - openBracket;
+-            for (let i = 0; i < diff; i++) {
+-                fixed = fixed.replace(/\]([^\]]*?)$/, '$1');
+-            }
+-        }
+-
+-        // Remove trailing commas before closing parentheses
+-        fixed = fixed.replace(/,\s*\)/g, ')');
+-
+-        // Fix common spacing issues
+-        fixed = fixed.replace(/\s+\)/g, ')');
+-        fixed = fixed.replace(/\(\s+/g, '(');
+-
+-        handleCodeChange(fixed, true);
+-        setRunError(null);
+-        console.log('[StrudelCodeView] Auto-fixed code');
+-    }, [editableCode, handleCodeChange]);
++    const repair = syntaxReport.repair;
++    const canRepair = repair !== undefined && repair !== editableCode && validateVibeCoderSyntax(repair).valid;
+ 
+     const editorLines = useMemo(() => editableCode.split('\n'), [editableCode]);
+     const editorLineCount = Math.max(16, editorLines.length + 4);
+@@ -370,13 +341,13 @@ export function StrudelCodeView({
+             {runError && (
+                 <div role="alert" className={styles.editorErrorBar}>
+                     <div>{runError}</div>
+-                    <button
++                    {canRepair && <button
+                         type="button"
+-                        onClick={autoFix}
++                        onClick={() => { handleCodeChange(repair); setRunError(null); }}
+                         className={styles.editorErrorBtn}
+                     >
+                         Auto-Fix
+-                    </button>
++                    </button>}
+                 </div>
+             )}
+ 
+diff --git a/src/components/StudioPairingPanel.tsx b/src/components/StudioPairingPanel.tsx
+index 34adf61..7392c82 100644
+--- a/src/components/StudioPairingPanel.tsx
++++ b/src/components/StudioPairingPanel.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+ import { useGardenComparison } from './GardenComparisonContext';
++import styles from './code3d/VibeCoderWorkspace.module.css';
+ import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
+ import type { StudioPairedGardenVariation } from '@/lib/studio/gardenPaired';
+ import { STUDIO_TRACKS, type StudioProject } from '@/lib/studio/commands';
+@@ -144,7 +145,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
+     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
+ }
+ 
+-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents: djEventsRef, reviewDj, meter, onGardenExchange, editorBridge }: {
++export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents: djEventsRef, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
+     directPort: BrowserControlPort;
+     project: StudioProject;
+     projectName: string;
+@@ -166,6 +167,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+     isTransportAudioUnlocked: () => boolean;
+     performPairedTransport: (action: StudioTransportAction, stillAuthorized: () => boolean) => boolean;
+     editorBridge: CodeEditorBridge;
++    onReviewPending: (pending: boolean) => void;
+ }) {
+     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
+     const [canControl, setCanControl] = useState(false);
+@@ -174,7 +176,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+     const [consentedDocument, setConsentedDocument] = useState<string | null>(null);
+     const consentHintId = useId();
+     const panelRef = useRef<HTMLDetailsElement>(null);
+-    const [review, setReview] = useState<(ControlReview & { direct: boolean }) | null>(null);
++    const [review, setReview] = useState<(ControlReview & { direct: boolean; expiresAt: number }) | null>(null);
+     const [undoControl, setUndoControl] = useState<(() => boolean) | null>(null);
+     const reviewedAcks = useRef(new Map<string, StudioDirectAck>());
+     const [canDraft, setCanDraft] = useState(false);
+@@ -204,6 +206,20 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+     const request = connectionRequest ? readConnectionRequest(connectionRequest) : null;
+     const publicConsent = consentedDocument !== null && consentedDocument === directPort.read().id;
+ 
++    useEffect(() => {
++        if (!review) return;
++        onReviewPending(true);
++        if (panelRef.current) panelRef.current.open = true;
++        const timer = window.setTimeout(() => {
++            setReview(null);
++            setNotice('This edit expired. Ask for a fresh change to review.');
++        }, Math.max(0, review.expiresAt - Date.now()));
++        return () => {
++            window.clearTimeout(timer);
++            onReviewPending(false);
++        };
++    }, [review, onReviewPending]);
++
+     useEffect(() => {
+         const frame = window.requestAnimationFrame(() => {
+             const url = new URL(window.location.href);
+@@ -313,7 +329,10 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+                 if (!isCurrent()) return;
+                 if (commandUpdate) session.dj.sent(commandUpdate);
+                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
+-                if (wasPaired && !result.paired) session.dj.close();
++                if (wasPaired && !result.paired) {
++                    session.dj.close();
++                    setReview(null);
++                }
+                 if (navigator.onLine) perform.acceptSync(attempt, result);
+                 else perform.failSync(attempt);
+                 attempt = undefined;
+@@ -342,7 +361,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+                             : { ack: { requestId: cmd.requestId, status: 'rejected' as const, reason: 'Direct control is unavailable.' } };
+                         ack = outcome.ack;
+                         directResults.set(cmd.requestId, ack);
+-                        if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct) });
++                        if (outcome.review) setReview({ ...outcome.review, direct: Boolean(result.direct), expiresAt: Math.min(session.expiresAt, cmd.expiresAt) });
+                         if (outcome.undo && ack.status === 'applied') setUndoControl(() => outcome.undo!);
+                         setNotice(ack.status === 'applied' ? 'Change applied to your Code workspace.' :
+                             ack.status === 'staged' ? 'Compare the proposed edit below.' : ack.reason ?? 'The change could not be applied.');
+@@ -588,14 +607,14 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+ 
+     return (
+         <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
+-            <summary className="cursor-pointer font-medium text-slate-100">{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
++            <summary className={styles.pairingDisclosure}>{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
+             {publicForm
+                 ? <p className="my-2 max-w-lg">This Code tab will share <strong>{projectName} / {draftLabel}</strong>. ChatGPT can read the five track patterns and adjust their mixer controls for this session.</p>
+                 : <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {(session?.direct || canControl) ? 'ChatGPT can directly change labelled Code patterns and mixer gain, mute and solo for this session.' : allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>}
+             {!session ? (
+                 <>
+                     {(sameOriginHosted || publicForm) && <label className="my-2 grid gap-1">ChatGPT connection request
+-                        <input aria-label="ChatGPT connection request" value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
++                        <input aria-label="ChatGPT connection request" className={styles.pairingInput} value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
+                             onChange={event => {
+                                 const value = event.currentTarget.value;
+                                 setConnectionRequest(value || null);
+@@ -654,7 +673,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
+                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
+                 </div>
+             )}
+-            {review && session && <section aria-label="Review studio change">
++            {review && session && <section aria-label="Review studio change" tabIndex={-1} data-studio-change-review>
+                 <details open><summary>Current</summary><pre className="max-h-36 overflow-auto">{review.before}</pre></details>
+                 <details open><summary>Proposed</summary><pre className="max-h-36 overflow-auto">{review.after}</pre></details>
+                 <button type="button" className="optical-key optical-key--commit" onClick={() => {
+diff --git a/src/components/code3d/VibeCoderWorkspace.module.css b/src/components/code3d/VibeCoderWorkspace.module.css
+index d40c3e5..3ef0c9c 100644
+--- a/src/components/code3d/VibeCoderWorkspace.module.css
++++ b/src/components/code3d/VibeCoderWorkspace.module.css
+@@ -191,6 +191,36 @@
+     display: none;
+ }
+ 
++.pairingDisclosure {
++    box-sizing: border-box;
++    min-height: 44px;
++    padding-block: 12px;
++    line-height: 20px;
++    cursor: pointer;
++    font-weight: 500;
++    color: var(--g3d-bone);
++}
++
++.pairingInput {
++    box-sizing: border-box;
++    width: 100%;
++    min-width: 0;
++    min-height: 44px;
++    padding: 8px 10px;
++    border: 1px solid var(--g3d-sage);
++    border-radius: 6px;
++    background: var(--g3d-subsoil);
++    color: var(--g3d-bone);
++    box-shadow: var(--g3d-shadow-pressed);
++    font-size: 16px;
++}
++
++.pairingDisclosure:focus-visible,
++.pairingInput:focus-visible {
++    outline: 2px solid var(--g3d-brass);
++    outline-offset: 2px;
++}
++
+ .toolsMenu {
+     position: absolute;
+     right: 0;
+@@ -280,8 +310,9 @@
+     .toolsPopover > summary {
+         min-width: 44px;
+         min-height: 44px;
+-        display: inline-grid;
+-        place-items: center;
++        display: inline-flex;
++        align-items: center;
++        justify-content: center;
+     }
+     .splitGrid {
+         display: flex;
+diff --git a/src/lib/strudel/engine.ts b/src/lib/strudel/engine.ts
+index feead26..9dd6c1b 100644
+--- a/src/lib/strudel/engine.ts
++++ b/src/lib/strudel/engine.ts
+@@ -18,6 +18,7 @@ import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap,
+ export { prepareStudioSamples };
+ 
+ const scheduledHapFeed = createScheduledHapFeed();
++let replState: { evalError?: unknown } | undefined;
+ 
+ export function subscribeScheduledHaps(listener: (event: ScheduledHapEvent) => void): () => void {
+     return scheduledHapFeed.subscribe(listener);
+@@ -1273,7 +1274,7 @@ export async function initAudio() {
+ 
+         await ensureSynths();
+ 
+-        const { scheduler, evaluate: replEvaluate } = webaudioRepl({
++        const { scheduler, evaluate: replEvaluate, state } = webaudioRepl({
+             getTime: () => ctx.currentTime,
+             editPattern: switchAtStudioBar,
+             defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
+@@ -1284,6 +1285,7 @@ export async function initAudio() {
+                 return webaudioOutput(hap, deadline, duration, cps, time);
+             },
+         });
++        replState = state;
+         // These bindings contain compiled musical patterns, not draft JavaScript.
+         // Only engine-generated fixed slot numbers enter the legacy layer expression.
+         await core.evalScope({
+@@ -1787,7 +1789,12 @@ async function internalEvaluate(code: string) {
+     if (!result && flatPrepared !== codeToEval) {
+         result = await replEvaluate(flatPrepared);
+     }
+-    if (!result) throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
++    if (!result) {
++        const error = replState?.evalError;
++        const method = error instanceof Error && /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(error.message);
++        if (method) throw new Error(`This pattern does not support the method ${method[1]}().`);
++        throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
++    }
+ 
+     // Ensure scheduler is running
+     const scheduler = getScheduler();
+diff --git a/src/lib/studio/browser-shared-lanes.ts b/src/lib/studio/browser-shared-lanes.ts
+index 2a44c41..3673c5c 100644
+--- a/src/lib/studio/browser-shared-lanes.ts
++++ b/src/lib/studio/browser-shared-lanes.ts
+@@ -3,7 +3,7 @@ import type { StudioArrangementSnapshot } from './arrangementPlan';
+ import type { StudioSsnnSnapshot } from './ssnnPlan';
+ import type { StudioVoiceSnapshot } from './voicePlan';
+ import type { StudioMixerSnapshot } from './mixerPlan';
+-import { toHostedDiagnostics } from './hostedLanes';
++import { toHostedDiagnostics, type StudioScoreState } from './hostedLanes';
+ import type { StudioPairingAck } from './browser-pairing-types';
+ import type { EditorSnapshot } from './editorBridge';
+ import { readSsnnMatchBrowserSnapshot } from './ssnnMatchBridge';
+@@ -16,11 +16,13 @@ export type LaneSnapshots = {
+ export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean };
+ 
+ // Project a fresh allowlist on every start/sync. Never spread the whole project or hook props.
+-export function browserSharedSnapshot({ tracks, revision }: Pick<StudioProject, 'tracks' | 'revision'>, consent: LaneConsent, lanes: LaneSnapshots, meter?: () => StudioMixerSnapshot['levels']) {
++type SharedProject = Pick<StudioProject, 'tracks' | 'revision'> & { scoreState?: StudioScoreState };
++export function browserSharedSnapshot({ tracks, revision, scoreState }: SharedProject, consent: LaneConsent, lanes: LaneSnapshots, meter?: () => StudioMixerSnapshot['levels']) {
+     const levels = consent.shareMixer && lanes.mixer ? meter?.() : undefined;
+     const match = consent.shareSsnn && lanes.ssnn ? readSsnnMatchBrowserSnapshot() : undefined;
+     return {
+         tracks, revision,
++        ...(scoreState ? { scoreState } : {}),
+         ...(consent.shareArrangement && lanes.arrangement ? { arrangement: lanes.arrangement } : {}),
+         ...(consent.shareSsnn && lanes.ssnn ? { ssnn: match ? { ...lanes.ssnn, match } : lanes.ssnn } : {}),
+         ...(consent.shareVoice && lanes.voice ? { voice: lanes.voice } : {}),
+diff --git a/src/lib/studio/browser-studio-control.ts b/src/lib/studio/browser-studio-control.ts
+index 1f2bd03..30f3ac7 100644
+--- a/src/lib/studio/browser-studio-control.ts
++++ b/src/lib/studio/browser-studio-control.ts
+@@ -1,6 +1,6 @@
+ import { CODE_STEMS, readCodeMixerStack } from './codeMixerRouting';
+ import { checkAssistantEdit } from './editorBridge';
+-import { spliceHostedRange, toHostedDiagnostics } from './hostedLanes';
++import { spliceHostedRange, toHostedDiagnostics, type StudioScoreState } from './hostedLanes';
+ import { validateStrudelDraft } from './strudelDraft';
+ import type { CodeMixerStrip } from '../audio/codePlaybackMixer';
+ import type { StudioTrack, StudioProject } from './commands';
+@@ -31,14 +31,16 @@ function inspectScore(doc: Document) {
+         tracks[part.stem] = doc.source.slice(part.start, part.end);
+     }
+     const blank = !doc.source.trim() || doc.source.trim() === 'silence';
+-    const editable = blank || Boolean(stack && stack.parts.length && stack.parts.length === roles.size);
+-    return { ...doc, tracks, stack, editable, blank };
++    const uniquelyLabelled = stack && roles.size > 0 && stack.parts.length === roles.size;
++    const scoreState: StudioScoreState = blank ? 'blank' : uniquelyLabelled ? 'labelled' : 'unmapped';
++    const routedTrackIds = CODE_STEMS.filter(id => roles.has(id));
++    return { ...doc, tracks, stack, scoreState, routedTrackIds };
+ }
+ 
+ function replacePatterns(score: Score, edits: Edit[]) {
+-    if (!score.editable) throw Error('Use a stack with one labelled section for each track to edit this score.');
++    if (score.scoreState === 'unmapped') throw Error('Use a stack with one labelled section for each track to edit this score.');
+     const lines = (items: Edit[]) => items.map(e => '// ' + e.trackId.toUpperCase() + '\n  ' + e.source).join(',\n  ');
+-    if (score.blank) return 'stack(\n  ' + lines(edits) + '\n)';
++    if (score.scoreState === 'blank') return 'stack(\n  ' + lines(edits) + '\n)';
+     const stack = score.stack!;
+     let next = score.source;
+     for (const part of stack.parts.slice().reverse()) {
+@@ -76,19 +78,22 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
+         history.delete(scoreRevision - 40);
+         return score;
+     };
+-    const readMixer = () => {
++    const readMixer = (score: Score) => {
+         const strips = port().strips();
+-        const key = JSON.stringify([port().read().bpm, ...CODE_STEMS.map(stem => strips[stem])]);
++        const key = JSON.stringify([port().read().bpm, score.routedTrackIds, ...CODE_STEMS.map(stem => strips[stem])]);
+         if (key !== lastMix) { mixerRevision++; lastMix = key; }
+         return strips;
+     };
+     const snapshot = () => {
+         const score = readScore();
+-        const strips = readMixer();
++        const strips = readMixer(score);
+         const tracks = Object.fromEntries(CODE_STEMS.map(id => [id, {
+             gain: strips[id].volume, muted: strips[id].muted, solo: strips[id].solo, fx: neutralFx,
+         }])) as StudioMixerSnapshot['tracks'];
+-        return { project: { revision: scoreRevision, tracks: score.tracks }, mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks } };
++        return {
++            project: { revision: scoreRevision, tracks: score.tracks, scoreState: score.scoreState },
++            mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks, routedTrackIds: score.routedTrackIds },
++        };
+     };
+ 
+     function receive(command: Command, authorized: () => boolean, forReview = false): Result {
+@@ -99,13 +104,13 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
+             const score = readScore();
+             if (port().read().rackPlaying) return reject('The rack is playing. Stop its transport and use Run mix for the Code workspace.');
+             if ('kind' in command && command.kind === 'mixer') {
+-                const strips = readMixer();
++                const strips = readMixer(score);
+                 if (mixerRevision !== command.plan.baseRevision) return reject('The mixer changed. Read the current settings and try again.');
+                 const before: Partial<Strips> = {}, after: Partial<Strips> = {};
+                 for (const op of command.plan.operations) {
+                     if (op.type !== 'set_gain' && op.type !== 'set_mute' && op.type !== 'set_solo') return reject('This grant allows gain, mute and solo only.');
+                     const id = op.trackId;
+-                    if (!score.stack?.parts.some(part => part.stem === id)) return reject('This score has no separately routed ' + id + ' stem.');
++                    if (!score.routedTrackIds.includes(id)) return reject('This score has no separately routed ' + id + ' stem.');
+                     before[id] = strips[id];
+                     const strip = after[id] ?? strips[id];
+                     after[id] = op.type === 'set_gain' ? { ...strip, volume: op.gain }
+@@ -139,7 +144,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
+             // The draft protocol accepts an expr: prefix and a trailing semicolon.
+             // Inside the editor's stack each entry must be a JavaScript expression.
+             const expressions = edits.map(edit => ({ ...edit, source: edit.source.trim().replace(/^expr:\s*/, '').replace(/;\s*$/, '') }));
+-            const needsFullReview = base.editable && !score.editable && base.source !== score.source;
++            const needsFullReview = base.scoreState !== 'unmapped' && score.scoreState === 'unmapped' && base.source !== score.source;
+             const source = replacePatterns(needsFullReview ? base : score, expressions);
+             const checked = checkAssistantEdit(score.source, source);
+             if (!checked.ok) return reject(checked.diagnostics[0].slice(0, 120));
+diff --git a/src/lib/studio/codeStemSections.ts b/src/lib/studio/codeStemSections.ts
+index f2b705e..ae63bfc 100644
+--- a/src/lib/studio/codeStemSections.ts
++++ b/src/lib/studio/codeStemSections.ts
+@@ -12,6 +12,7 @@ export interface VibeCoderSyntaxReport {
+     valid: boolean;
+     message: string;
+     activePatterns: number;
++    repair?: string;
+ }
+ 
+ const HEADER_RULES: Array<{ pattern: RegExp; track: InstrumentType; label: string }> = [
+@@ -119,11 +120,18 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
+     const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+     let quote: string | null = null;
+     let inLineComment = false;
++    let inBlockComment = false;
++    const unsupportedHelper = /\.bank\s*\(|\.slider\s*\(|\banalyze\s*\(/iy;
++    let hasUnsupportedHelper = false;
+ 
+     for (let i = 0; i < trimmed.length; i++) {
+         const ch = trimmed[i];
+         const next = trimmed[i + 1];
+ 
++        if (inBlockComment) {
++            if (ch === '*' && next === '/') { inBlockComment = false; i++; }
++            continue;
++        }
+         if (inLineComment) {
+             if (ch === '\n') inLineComment = false;
+             continue;
+@@ -136,6 +144,11 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
+             if (ch === quote) quote = null;
+             continue;
+         }
++        if (ch === '/' && next === '*') {
++            inBlockComment = true;
++            i++;
++            continue;
++        }
+         if (ch === '/' && next === '/') {
+             inLineComment = true;
+             i++;
+@@ -145,6 +158,10 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
+             quote = ch;
+             continue;
+         }
++        if (ch === '.' || ch === 'a' || ch === 'A') {
++            unsupportedHelper.lastIndex = i;
++            if (unsupportedHelper.test(trimmed)) hasUnsupportedHelper = true;
++        }
+         if (ch === '(' || ch === '[' || ch === '{') {
+             stack.push(ch);
+         } else if (ch === ')' || ch === ']' || ch === '}') {
+@@ -154,13 +171,17 @@ export function validateVibeCoderSyntax(source: string): VibeCoderSyntaxReport {
+         }
+     }
+ 
++    if (inBlockComment) return { valid: false, message: 'Unclosed block comment', activePatterns };
+     if (quote) {
+         return { valid: false, message: 'Unterminated string literal', activePatterns };
+     }
+     if (stack.length > 0) {
+-        return { valid: false, message: `Unclosed '${stack[stack.length - 1]}'`, activePatterns };
++        const closing: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
++        const suffix = stack.slice().reverse().map(open => closing[open]).join('');
++        const repair = source + (inLineComment ? '\n' : '') + suffix;
++        return { valid: false, message: `Unclosed '${stack[stack.length - 1]}'`, activePatterns, repair };
+     }
+-    if (/\.bank\s*\(|\.slider\s*\(|\banalyze\s*\(/i.test(trimmed)) {
++    if (hasUnsupportedHelper) {
+         return { valid: false, message: 'Unsupported Strudel helper', activePatterns };
+     }
+ 
+diff --git a/src/lib/studio/hosted/types.ts b/src/lib/studio/hosted/types.ts
+index ca5741c..3028e82 100644
+--- a/src/lib/studio/hosted/types.ts
++++ b/src/lib/studio/hosted/types.ts
+@@ -288,6 +288,7 @@ export class HostedPairingError extends Error {
+ export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
+     return {
+         revision: snapshot.revision,
++        ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
+         tracks: {
+             drums: snapshot.tracks.drums,
+             bass: snapshot.tracks.bass,
+diff --git a/src/lib/studio/hostedLanes.ts b/src/lib/studio/hostedLanes.ts
+index cc0dcd8..1346f18 100644
+--- a/src/lib/studio/hostedLanes.ts
++++ b/src/lib/studio/hostedLanes.ts
+@@ -164,7 +164,11 @@ export function hostedLaneSnapshotRevision(lane: HostedLane, snapshot: { revisio
+     return lane === 'dj' && 'djRevision' in snapshot ? snapshot.djRevision : (snapshot as { revision: number }).revision;
+ }
+ 
++const scoreStateSchema = z.enum(['blank', 'labelled', 'unmapped']);
++export type StudioScoreState = z.infer<typeof scoreStateSchema>;
++
+ export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
++    scoreState: scoreStateSchema.optional(),
+     arrangement: arrangementSnapshotSchema.optional(),
+     ssnn: ssnnSnapshotSchema.optional(),
+     voice: voiceSnapshotSchema.optional(),
+diff --git a/src/lib/studio/mixerPlan.ts b/src/lib/studio/mixerPlan.ts
+index 125c212..b89d398 100644
+--- a/src/lib/studio/mixerPlan.ts
++++ b/src/lib/studio/mixerPlan.ts
+@@ -42,6 +42,9 @@ const mixerLevelsSchema = z.strictObject({
+ });
+ export const mixerSnapshotSchema = z.strictObject({
+     revision, bpm,
++    // Only the paired Code editor knows which of the five strips have routed audio.
++    routedTrackIds: z.array(trackId).max(trackId.options.length)
++        .refine(ids => new Set(ids).size === ids.length, 'Routed tracks must be unique.').optional(),
+     // Older local clients did not send scale; a legacy atonal project may use N/A.
+     scale: z.union([studioScaleSchema, z.literal('N/A')]).optional(),
+     tracks: z.strictObject({ drums: trackSnapshot, bass: trackSnapshot, melody: trackSnapshot, voice: trackSnapshot, fx: trackSnapshot }),
+diff --git a/src/lib/studio/plugin/tools.ts b/src/lib/studio/plugin/tools.ts
+index a342e43..0a3f671 100644
+--- a/src/lib/studio/plugin/tools.ts
++++ b/src/lib/studio/plugin/tools.ts
+@@ -23,7 +23,7 @@ const schemas = {
+ type Tool = keyof typeof schemas;
+ const descriptions: Record<Tool, [string, string]> = {
+     pair_studio: ['Request a studio connection', 'Show studioUrl and its local approval deadline from expiresAt. The musician can paste the full link in the Code tab containing their draft or open it for a new tab. Read the studio after approval.'],
+-    read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls, including their separate revisions.'],
++    read_studio: ['Read studio tracks and mixer', 'Read the five track patterns and shared mixer controls with their separate revisions. When available, check scoreState and editableTrackIds before editing and mixer.routedTrackIds before mixing.'],
+     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
+     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Reuse requestId when retrying. Read edit_status for the browser result.'],
+     edit_status: ['Check an edit', 'Read the status of a change requested through this plugin. A pending receipt means the browser has not confirmed the edit.'],
+@@ -87,7 +87,16 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
+             const { gain, muted, solo } = mix.tracks[track];
+             return [track, { gain, muted, solo }];
+         }));
+-        return { revision: snapshot.revision, tracks: snapshot.tracks, mixer: mix ? { revision: mix.revision, bpm: mix.bpm, tracks } : null };
++        const { scoreState } = snapshot;
++        return {
++            revision: snapshot.revision, tracks: snapshot.tracks,
++            ...(scoreState ? { scoreState, editableTrackIds: scoreState === 'unmapped' ? [] : STUDIO_TRACKS } : {}),
++            ...(scoreState === 'unmapped' ? {
++                recoveryHint: 'Ask the musician to place their existing music in a top-level stack with one labelled section per track. For example: stack(\n  // drums\n  s("bd*4")\n). Read the studio again after they finish.',
++            } : {}),
++            mixer: mix ? { revision: mix.revision, bpm: mix.bpm, tracks,
++                ...(mix.routedTrackIds ? { routedTrackIds: mix.routedTrackIds } : {}) } : null,
++        };
+     }
+     if (name === 'edit_status') {
+         const input = schemas.edit_status.parse(raw);

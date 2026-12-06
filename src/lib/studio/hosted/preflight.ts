@@ -228,7 +228,7 @@ export async function evaluateHostedPairingPreflight(
     };
 }
 
-export function formatHostedPreflightTable(report: HostedPreflightReport): string {
+export function formatHostedPreflightTable(report: HostedPreflightReport, summaryOverride?: string): string {
     const nameWidth = Math.max('COMPROBACIÓN'.length, ...report.checks.map((c) => c.name.length));
     const statusWidth = 'ESTADO'.length;
     const header = `${'COMPROBACIÓN'.padEnd(nameWidth)}  ${'ESTADO'.padEnd(statusWidth)}  DETALLE`;
@@ -239,7 +239,7 @@ export function formatHostedPreflightTable(report: HostedPreflightReport): strin
     const summary = report.ok
         ? 'Resultado preflight: OK (listo para Deploy Preview).'
         : 'Resultado preflight: FALTA (corrige las filas marcadas antes de activar el preview).';
-    return [header, divider, ...rows, divider, summary].join('\n') + '\n';
+    return [header, divider, ...rows, divider, summaryOverride ?? summary].join('\n') + '\n';
 }
 
 export async function runHostedPairingPreflightCli(options: RunHostedPreflightOptions = {}): Promise<number> {

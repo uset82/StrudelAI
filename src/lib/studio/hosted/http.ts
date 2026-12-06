@@ -218,7 +218,7 @@ function jsonResponse<T>(status: number, body: HostedApiEnvelope<T>, allowOrigin
     return new Response(JSON.stringify(body), { status, headers });
 }
 
-async function readJsonBody(request: Request, limitBytes: number): Promise<unknown> {
+export async function readJsonBody(request: Request, limitBytes: number): Promise<unknown> {
     const contentType = request.headers.get('content-type') ?? '';
     if (!/^application\/json(?:;|$)/i.test(contentType)) {
         throw new HostedPairingError('invalid_content_type', 'Studio pairing requires application/json.', 415);

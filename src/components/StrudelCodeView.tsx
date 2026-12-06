@@ -60,7 +60,9 @@ export function StrudelCodeView({
     onSelectDraftTab,
     onCloseDraftTab,
 }: StrudelCodeViewProps) {
-    const [runError, setRunError] = useState<string | null>(null);
+    const [lastRunError, setRunError] = useState<{ source: string; message: string } | null>(null);
+    const runError = lastRunError?.source === editableCode ? lastRunError.message : null;
+    const runSequence = useRef(0);
     const [menu, setMenu] = useState<CompletionMenu | null>(null);
     const activeMenu = menu?.source === editableCode ? menu : null;
     const listRef = useRef<HTMLDivElement>(null);
@@ -150,11 +152,19 @@ export function StrudelCodeView({
 
     const runManual = useCallback(async (source: string) => {
         if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
+        const sequence = ++runSequence.current;
+        const report = validateVibeCoderSyntax(source);
+        if (!report.valid) {
+            setRunError({ source, message: report.message });
+            return;
+        }
         try {
             await onRun?.(source);
-            setRunError(null);
+            if (sequence === runSequence.current) setRunError(null);
         } catch (error) {
-            setRunError(error instanceof Error ? error.message : 'The studio could not play this code.');
+            if (sequence === runSequence.current) {
+                setRunError({ source, message: error instanceof Error ? error.message : 'The studio could not play this code.' });
+            }
         }
     }, [onRun]);
 
@@ -267,47 +277,8 @@ export function StrudelCodeView({
         }
     }
 
-    // Auto-fix function for common syntax errors
-    const autoFix = useCallback(() => {
-        let fixed = editableCode;
-
-        // Balance parentheses
-        const openParen = (fixed.match(/\(/g) || []).length;
-        const closeParen = (fixed.match(/\)/g) || []).length;
-
-        if (openParen > closeParen) {
-            fixed += ')'.repeat(openParen - closeParen);
-        } else if (closeParen > openParen) {
-            const diff = closeParen - openParen;
-            for (let i = 0; i < diff; i++) {
-                fixed = fixed.replace(/\)([^)]*?)$/, '$1');
-            }
-        }
-
-        // Balance square brackets
-        const openBracket = (fixed.match(/\[/g) || []).length;
-        const closeBracket = (fixed.match(/\]/g) || []).length;
-
-        if (openBracket > closeBracket) {
-            fixed += ']'.repeat(openBracket - closeBracket);
-        } else if (closeBracket > openBracket) {
-            const diff = closeBracket - openBracket;
-            for (let i = 0; i < diff; i++) {
-                fixed = fixed.replace(/\]([^\]]*?)$/, '$1');
-            }
-        }
-
-        // Remove trailing commas before closing parentheses
-        fixed = fixed.replace(/,\s*\)/g, ')');
-
-        // Fix common spacing issues
-        fixed = fixed.replace(/\s+\)/g, ')');
-        fixed = fixed.replace(/\(\s+/g, '(');
-
-        handleCodeChange(fixed, true);
-        setRunError(null);
-        console.log('[StrudelCodeView] Auto-fixed code');
-    }, [editableCode, handleCodeChange]);
+    const repair = syntaxReport.repair;
+    const canRepair = repair !== undefined && repair !== editableCode && validateVibeCoderSyntax(repair).valid;
 
     const editorLines = useMemo(() => editableCode.split('\n'), [editableCode]);
     const editorLineCount = Math.max(16, editorLines.length + 4);
@@ -369,13 +340,13 @@ export function StrudelCodeView({
             {runError && (
                 <div role="alert" className={styles.editorErrorBar}>
                     <div>{runError}</div>
-                    <button
+                    {canRepair && <button
                         type="button"
-                        onClick={autoFix}
+                        onClick={() => { handleCodeChange(repair); setRunError(null); }}
                         className={styles.editorErrorBtn}
                     >
                         Auto-Fix
-                    </button>
+                    </button>}
                 </div>
             )}
 

@@ -191,6 +191,36 @@
     display: none;
 }
 
+.pairingDisclosure {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: 12px;
+    line-height: 20px;
+    cursor: pointer;
+    font-weight: 500;
+    color: var(--g3d-bone);
+}
+
+.pairingInput {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--g3d-sage);
+    border-radius: 6px;
+    background: var(--g3d-subsoil);
+    color: var(--g3d-bone);
+    box-shadow: var(--g3d-shadow-pressed);
+    font-size: 16px;
+}
+
+.pairingDisclosure:focus-visible,
+.pairingInput:focus-visible {
+    outline: 2px solid var(--g3d-brass);
+    outline-offset: 2px;
+}
+
 .toolsMenu {
     position: absolute;
     right: 0;
@@ -280,8 +310,9 @@
     .toolsPopover > summary {
         min-width: 44px;
         min-height: 44px;
-        display: inline-grid;
-        place-items: center;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
     .splitGrid {
         display: flex;

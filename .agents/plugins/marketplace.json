@@ -1,0 +1,20 @@
+{
+  "name": "strudelai-plugins",
+  "interface": {
+    "displayName": "StrudelAI Plugins"
+  },
+  "plugins": [
+    {
+      "name": "strudelai",
+      "source": {
+        "source": "local",
+        "path": "./StrudelAI-Sites-Plugin-Integration/public-plugin/codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Creativity"
+    }
+  ]
+}
