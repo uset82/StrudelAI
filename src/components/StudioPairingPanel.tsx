@@ -519,6 +519,14 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             setSession(active);
             setPaired(Boolean(publicRequest));
             setNotice(publicRequest ? 'ChatGPT is connected to this Code workspace for this session.' : 'Enter the one-time code in your IDE client.');
+            if (publicRequest) {
+                const tools = panelRef.current?.parentElement?.closest('details');
+                if (tools?.open) {
+                    const returnFocus = tools.contains(document.activeElement) || document.activeElement === document.body;
+                    tools.open = false;
+                    if (returnFocus) tools.querySelector<HTMLElement>(':scope > summary')?.focus({ preventScroll: true });
+                }
+            }
         } catch (error) {
             if (!controller.signal.aborted) setNotice(publicRequest ? publicApprovalMessage(error) : sameOriginHosted
                 ? 'Could not start Studio pairing. Check that the server is available, or use a snapshot.'

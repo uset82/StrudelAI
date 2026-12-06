@@ -175,6 +175,7 @@ try {
     await approve.click();
     await panel.getByText(/fresh (pairing |studio )?(request|link)/i).first().waitFor();
     await until(() => revocations === 1, 'clean up the unusable request');
+    assert.equal(await input.isVisible(), true);
     assert.equal(await editor.inputValue(), score);
     await assert.rejects(call('read_studio', { studio: firstRequest.studio }));
     const request = await call('pair_studio', {});
@@ -185,11 +186,13 @@ try {
     await approve.click();
     await panel.getByRole('status').filter({ hasText: /temporarily unavailable.*try authorizing again/i }).waitFor();
     await until(() => revocations === 2, 'clean up after temporary approval failure');
+    assert.equal(await approve.isVisible(), true);
     assert.equal(await editor.inputValue(), score);
     assert.ok((await input.inputValue()).includes(request.connectionRequest));
     await consent.check();
     await approve.click();
-    await panel.getByText('ChatGPT is connected to this Code workspace for this session.').waitFor();
+    await panel.waitFor({ state: 'hidden' });
+    await until(() => tools.evaluate(summary => document.activeElement === summary), 'return keyboard focus to the wrench');
     assert.equal(approvals, 3);
     assert.equal(starts.length, 3);
     for (const { scopes, snapshot } of starts) {
@@ -217,6 +220,10 @@ try {
     await applied('both');
     assert.ok((await editor.inputValue()).includes(bass) && (await editor.inputValue()).includes(drums));
     assert.equal(await page.locator('[data-studio-main-transport="playing"]').count(), 0);
+    assert.equal(await panel.isVisible(), false);
+    await openTools();
+    await panel.getByText('ChatGPT controls this Code workspace', { exact: true }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: 'Disconnect IDE' }).isVisible(), true);
     await panel.getByRole('button', { name: 'Undo last plugin change' }).click();
     assert.equal(await editor.inputValue(), score);
     await tools.click();
@@ -266,7 +273,11 @@ try {
     assert.equal(await panel.locator('[data-studio-pairing-control]').isChecked(), false);
     assert.equal(await linkEditor.inputValue(), linkDraft);
     assert.equal(await localEditor.inputValue(), localDraft);
-    console.log(JSON.stringify({ publicConsent: true, twoTabDrafts: true, localOnlyTab: true, expiryRecovery: true, temporaryFailureRecovery: true, directPatterns: true, undo: true, conflict: true, cancelledDelivery: true, revoked: true, both, muted, solo }));
+    // An ordinary IDE needs the one-time code to stay on screen until its client pairs.
+    await panel.getByRole('button', { name: 'Create pairing code' }).click();
+    await panel.getByLabel('IDE pairing code').waitFor();
+    await panel.getByRole('button', { name: 'Disconnect IDE' }).click();
+    console.log(JSON.stringify({ publicConsent: true, restoredWrenchFocus: true, idePairingCodeVisible: true, twoTabDrafts: true, localOnlyTab: true, expiryRecovery: true, temporaryFailureRecovery: true, directPatterns: true, undo: true, conflict: true, cancelledDelivery: true, revoked: true, both, muted, solo }));
 } finally {
     paused = false;
     delayedId = undefined;
