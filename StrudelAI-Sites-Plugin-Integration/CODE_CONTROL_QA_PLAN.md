@@ -82,13 +82,13 @@ Two labelled sine tones isolated the mixer strips. These are peak levels in the 
 ## Release verification
 
 - [x] Run the focused editor, studio-control and pairing browser regressions on the release candidate. Exercise both a successful operation and its recovery path for each item above.
-- [ ] Repeat the three-track edit, two-tone mixer measurements, Undo and Disconnect against a disposable draft on the updated Site. Record the Site and plugin versions, receipts and audio levels beside the results before closing the checklist.
+- [x] Repeat the three-track edit, two-tone mixer measurements, Undo and Disconnect against a disposable draft on the updated Site. Record the Site and plugin versions, receipts and audio levels beside the results before closing the checklist.
 
 **Coverage.** The live tests used disposable drafts in Chromium, including a phone-sized viewport. Audio figures come from Web Audio analysis. Physical mobile browsers and speaker output were outside this run.
 
 ## Release candidate verification · plugin 0.1.5
 
-All six fixes passed candidate testing. The one open checkbox above is the repeat on the updated public Site. The original production measurements at the top of this report are from Site version 6 and plugin 0.1.4.
+All six fixes passed candidate testing. The original production measurements at the top of this report are from Site version 6 and plugin 0.1.4. The version 7 acceptance results follow below.
 
 - The default Next.js production build passed TypeScript. All 50 focused tests passed. The HTTP integration exercised OAuth, all five MCP tools, browser approval, write receipts and revocation.
 - In Chromium, the Run button and keyboard shortcuts preserved the invalid draft and the preceding 392 Hz loop. Repairing the delimiter played the visible 220 Hz score. A runtime error named the unknown method and remained actionable on retry. An ordinary comment mentioning an unsupported helper played successfully.
@@ -96,8 +96,29 @@ All six fixes passed candidate testing. The one open checkbox above is the repea
 - The 880 Hz drum tone measured −33.54 dB at unity, −79.37 dB muted and −39.56 dB when soloed at half gain. The 220 Hz bass tone measured −34.18 dB at unity, −34.24 dB during drum mute and −85.97 dB during drum solo. These were independent measurements against the local production build and an isolated pairing service.
 - The portable ZIP and Codex marketplace package both verified. The Site-adapted Worker also built and passed its compiled smoke test using the available saved Site source and the previous approval-close fix.
 
-### Complete publication from the owning Sites account
+## Production acceptance · Site 7 and Codex plugin 0.1.5
 
-The Sites connection in the release chat could read public version 6. Its editable-Sites list was empty and its source-write request returned “Sites project not found.” The GitHub release and the public Site have separate publication steps.
+On 6 December 2026 the owning Sites account reported a successful deployment of commit `08ba624f4491965fc8ed48cbe09894b9d8581988`, deployment `appgdep_6b154834e73081918d4a09892a843b58`, configuration revision 4. Codex read back version 7 and tested the [public studio](https://strudelai.uset182.chatgpt.site/) in disposable Chromium profiles.
 
-Open the existing StrudelAI Site in its owning account. Apply the [Site source patch](./strudelai-site-qa-0.1.5.patch) to the latest source, checking it first with `git apply --check --ignore-space-change`. The patch accounts for the Site-specific pairing code. Preserve any newer Site edits, the current public audience and production configuration. Build the Worker, run the compiled smoke test, then save and deploy the new version. Pair a disposable draft against the public URL, repeat the final checkbox, and record the deployed version, commit, receipts and audio measurements here.
+| Public studio check | Observed result |
+| --- | --- |
+| Invalid Run and Auto-Fix | The Run button and keyboard shortcuts preserved a stopped transport or the previous 392 Hz loop. The loop remained at −35.5 dB. Repairing the visible source produced 220 Hz at −36.2 dB. The unknown-method diagnostic named the method and remained available on retry. Manual correction restored playback. |
+| Pair, edit and Undo | Approval returned HTTP 200. The panel closed and focus returned to the wrench. The three-track request `v7-three-1796556996880` went from `pending` to `applied`. The editor and plugin readback contained the exact drum, bass and melody patterns. Voice and FX were preserved. Undo restored all 431 characters of the original score. |
+| Score readiness | A playable standalone pattern reported `unmapped`, an empty editable-track list, no routed strips and a labelled-stack hint. The refused write preserved the source. The truly empty editor reported `blank` and accepted the same drum edit. The original labelled score reported its four routed strips. |
+| Review with the panel closed | Each test briefly held a real browser sync while a musician and Codex edited the same track. The wrench announced the pending review while focus stayed in the editor. Keep produced `staged → rejected` for `v7-conflict-keep-1796557091032`. Apply produced `staged → applied` for `v7-conflict-apply-1796557101546`. The score matched each decision and the indicator cleared. |
+| Pairing form at 390×844 and 1440×900 | The input and disclosure each measured 44 px high. The input had 16 px text and a visible 1 px border. Tab reached consent and Authorize. Escape returned focus to the wrench. An outside tap or click closed the panel and selected Channel rack. Reopening preserved the pasted link, permission selection and score. Neither viewport overflowed horizontally. |
+| Disconnect | After stopping playback, all original tracks and mixer strips matched the starting snapshot. Disconnect returned HTTP 200. The old grant was refused by both `read_studio` and `edit_tracks`. The disposable profile was closed. |
+
+### Live mixer and audible code edits
+
+Each mixer request received an `applied` browser receipt. Measurements are peak levels from frequency bins at the browser’s master output during **Run mix**.
+
+| Operation | Drums, 880 Hz | Bass, 220 Hz | Receipt ID |
+| --- | ---: | ---: | --- |
+| Both at unity | −33.71 dB | −34.40 dB | Baseline |
+| Drums at half gain | −39.61 dB | −34.22 dB | `v7-gain-1796557018233` |
+| Drums solo at half gain | −39.73 dB | −88.69 dB | `v7-solo-1796557023465` |
+| Solo off, drums at unity and muted | −80.90 dB | −34.22 dB | `v7-mute-1796557029250` |
+| Both restored | −33.58 dB | −34.23 dB | `v7-restore-1796557033898` |
+
+In a separate playing-loop edit, reducing the drum pattern gain from 0.30 to 0.075 moved the drum tone from −33.71 to −45.61 dB after the next cycle. The bass stayed within 0.23 dB and playback continued. Receipt `v7-loop-1796557072408` was `applied`.
