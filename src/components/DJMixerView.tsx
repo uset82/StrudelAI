@@ -21,6 +21,7 @@ import { SILENCE_FLOOR_DBFS } from '@/lib/audio/pcmMeasurement';
 import { DJPlatterWheel } from './DJPlatterWheel';
 import { useDJFaderDrag, useDJKnobDrag } from './useDJControlDrag';
 import { DJRecordingPanel } from './DJRecordingPanel';
+import type { DjMixRecorder, DjScheduledPlay } from '@/lib/dj/mixRecording';
 import { DJBeatSuggestion } from './DJBeatSuggestion';
 import { DJCuePanel, type DjCuePreviewHandle } from './DJCuePanel';
 import { DJDownloadCatalog } from './DJDownloadCatalog';
@@ -233,7 +234,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [transitionStatus, setTransitionStatus] = useState('');
     const [approvedSetPlan, setApprovedSetPlan] = useState<StudioDjSetPlan | null>(null);
     const [cuedFollower, setCuedFollower] = useState<DeckId | null>(null);
-    const armedFollower = useRef<DeckId | null>(null);
+    const armedFollower = useRef<DjScheduledPlay | null>(null);
+    const mixRecorder = useRef<DjMixRecorder | null>(null);
     const chatPreview = useRef<{ intent: DjTransitionIntent; stamp: string } | null>(null);
     const [loadedSetPhrase, setLoadedSetPhrase] = useState<{ id: string; intent: DjTransitionIntent; previousChatId: string | undefined } | null>(null);
 
@@ -383,7 +385,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         if (audio) {
             if (pairedTransition.current?.plan === plan) pairedTransition.current.cancelledAt = audio.ctx.currentTime;
             if (armedFollower.current && audio.ctx.currentTime < plan.when) {
-                const a = armedFollower.current === 'A';
+                armedFollower.current.cancelled = true;
+                const a = armedFollower.current.deck === 'A';
                 (a ? audio.deckA : audio.deckB).deck.pause();
                 (a ? setDeckAPlaying : setDeckBPlaying)(false);
             }
@@ -717,7 +720,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
         transitionRef.current = plan;
         if (preparedCue !== null) {
-            armedFollower.current = followerId;
+            armedFollower.current = { deck: followerId, when: plan.when, cancelled: false };
+            mixRecorder.current?.observeTransport(followerId, true, armedFollower.current);
             (followerId === 'A' ? setDeckAPlaying : setDeckBPlaying)(true);
         }
         setTransition(plan);
@@ -2094,7 +2098,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             const player = a ? audio?.deckA.deck : audio?.deckB.deck;
             const stream = a ? tabSessionARef.current : tabSessionBRef.current;
             const effectiveTempo = a ? bpmA : bpmB;
-            const pendingStart = plan && armedFollower.current === deck && now < plan.when;
+            const pendingStart = plan && armedFollower.current?.deck === deck && now < plan.when;
             const playing = !!audio && !pendingStart && (stream ? (a ? deckAPlaying : deckBPlaying) :
                 item.kind === 'synthetic' ? committedPatterns.current[deck] : !!player?.isPlaying());
             let beatTempo: number | null = null;
@@ -2676,6 +2680,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             canStop={deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)}
                         />
                         <DJRecordingPanel
+                            recorder={mixRecorder} armedFollower={armedFollower}
                             projectState={{ plan: approvedSetPlan, transition, decks: {
                                 A: { bpm: deckAItem.bpm, downbeatSec: deckAItem.kind === 'uploaded' ? deckAItem.downbeatSec : null, speed: deckASpeed * pitchRateA, cues: hotcuesA, loop: loops.A,
                                     mix: {low: deckAEqLow, mid: deckAEqMid, high: deckAEqHigh, filter: deckAFilter, echo: echoA} },

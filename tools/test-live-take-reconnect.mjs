@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { launchGardenBrowser } from './garden3d-browser.mjs';
 
 // A short, audible calibration set. Measure the native recorder file, independently of UI receipts.
@@ -64,7 +64,22 @@ try {
     await logDownload.saveAs(ledgerPath);
     const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
     const sampleRate = 12000;
-    const data = execFileSync('ffmpeg', ['-loglevel','error','-i',wavInput,'-ac','1','-ar',String(sampleRate),'-f','f32le','pipe:1'],{maxBuffer:8_000_000});
+    const decode = flags => {
+        const result = spawnSync('ffmpeg', ['-nostdin','-xerror','-loglevel','error', ...flags,
+            '-i',wavInput,'-ac','1','-ar',String(sampleRate),'-f','f32le','pipe:1'], {maxBuffer:8_000_000});
+        if (result.error) throw result.error;
+        assert.equal(result.status, 0, result.stderr.toString());
+        return result;
+    };
+    // Chromium provides complete Opus packets in individual Matroska blocks. Some FFmpeg versions
+    // log a packet-header error when flushing the optional parser even when every packet decoded.
+    const direct = decode(['-fflags', '+noparse+nofillin']);
+    assert.equal(direct.stderr.toString().trim(), '', 'The container-delimited master must decode cleanly.');
+    const normal = decode([]);
+    const diagnostics = normal.stderr.toString().trim().split(/\r?\n/).filter(Boolean);
+    assert.ok(diagnostics.every(line => /^\[opus @ [0-9a-f]+\] Error parsing Opus packet header\.$/i.test(line.trim())), diagnostics.join('\n'));
+    assert.ok(direct.stdout.length > 0 && direct.stdout.equals(normal.stdout), 'Native and parser-assisted Opus decode must agree through the final sample.');
+    const data = direct.stdout;
     const pcm = new Float32Array(data.buffer, data.byteOffset, data.length/4);
     // Compare spectral amplitude of each isolated part, on eighth-note blocks.
     function band(start, duration, hz) {

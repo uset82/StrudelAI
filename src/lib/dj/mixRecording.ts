@@ -12,6 +12,8 @@ const cc0Url = 'https://creativecommons.org/publicdomain/zero/1.0/';
 const unknownCatalogCredit = 'The selected catalog credit is unavailable. Reimport the file with a current catalog credit or without a catalog credit.';
 
 type Deck = 'A' | 'B';
+/** Audio-clock entry armed on a stopped deck; cancellation before the downbeat suppresses its cue. */
+export type DjScheduledPlay = { deck: Deck; when: number; cancelled: boolean };
 export type DjRecordingAsset = { id: string; title: string; origin: DjFileOrigin | { kind: 'studio-pattern' }; deck?: Deck };
 export type DjMixCueEvent = {
     type: typeof cueTypes[number];
@@ -51,6 +53,7 @@ export type DjMixRecorder = {
     readonly maxDurationSeconds: number;
     readonly finished: Promise<DjMixExport>;
     recentBars: (bpm: number) => Blob;
+    observeTransport(deck: Deck, playing: boolean, entry?: DjScheduledPlay): void;
     mark: (event: DjMixCueEvent) => void;
     stop: () => Promise<DjMixExport>;
     cancel: () => void;
@@ -216,7 +219,8 @@ export async function startDjMixRecording({
     });
 
     const chunks: ArrayBuffer[] = [];
-    const marks: (DjMixCueEvent & { frame: number })[] = [];
+    const marks: (DjMixCueEvent & { frame: number; entry?: DjScheduledPlay })[] = [];
+    const transport: Partial<Record<Deck, { playing: boolean; entry?: DjScheduledPlay }>> = {};
     let frames = 0;
     let firstFrame: number | undefined;
     let state: DjMixState = 'recording';
@@ -262,9 +266,11 @@ export async function startDjMixRecording({
             const cueSheet: DjMixCueSheet = {
                 version: 1, sampleRate, frames, durationSeconds: frames / sampleRate,
                 stopReason: message.reason, assets: assetCredits,
-                marks: marks.filter(({ frame }) => frame <= start + frames).map(({ frame, ...event }) => ({
-                    ...event, offsetSeconds: Math.max(0, frame - start) / sampleRate,
-                })),
+                marks: marks.filter(({ frame, entry }) => !entry?.cancelled && frame < start + frames)
+                    .sort((a, b) => a.frame - b.frame)
+                    .map(({ frame, entry: _entry, ...event }) => ({
+                        ...event, offsetSeconds: Math.max(0, frame - start) / sampleRate,
+                    })),
             };
             state = 'done';
             cleanup();
@@ -321,6 +327,18 @@ export async function startDjMixRecording({
                 remaining -= length;
             }
             return new Blob([djMixPcmToWav(tail.reverse(), count, sampleRate)], {type: 'audio/wav'});
+        },
+        observeTransport(deck, playing, entry) {
+            if (state !== 'recording' || marks.length >= MAX_MARKS) return;
+            const assetId = assetCredits.find(credit => credit.deck === deck)?.id;
+            if (!assetId) return;
+            const prior = transport[deck];
+            // React reports "playing" as soon as a source is armed. Its source clock owns the mark.
+            if (prior && (prior.playing && !prior.entry?.cancelled) === playing &&
+                (!entry || entry === prior.entry)) return;
+            transport[deck] = { playing, entry };
+            const frame = Math.round((entry?.when ?? context.currentTime) * sampleRate);
+            marks.push({ type: playing ? 'play' : 'pause', deck, assetId, frame, entry });
         },
         mark(event) {
             if (state !== 'recording' || marks.length >= MAX_MARKS || !cueTypes.includes(event.type)) return;

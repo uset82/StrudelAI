@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { DJ_MIX_MAX_SECONDS, getDjRecordingBlocker, startDjMixRecording, type DjMixCueSheet, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
+import { DJ_MIX_MAX_SECONDS, getDjRecordingBlocker, startDjMixRecording, type DjMixCueSheet, type DjMixRecorder, type DjRecordingAsset, type DjScheduledPlay } from '@/lib/dj/mixRecording';
 import { startDjProjectJournal, type DjProjectExport, type DjProjectState } from '@/lib/dj/projectExport';
 import { TakeArchive } from '@/lib/studio/takeArchive';
 
@@ -14,6 +14,8 @@ type DeckId = 'A' | 'B';
 type MixState = { playingA: boolean; playingB: boolean; crossfader: number };
 
 interface Props extends MixState {
+    recorder: React.RefObject<DjMixRecorder | null>;
+    armedFollower: React.RefObject<DjScheduledPlay | null>;
     deckA: DjRecordingAsset | null;
     deckB: DjRecordingAsset | null;
     mediaBusy: boolean;
@@ -33,7 +35,7 @@ function download(blob: Blob, name: string) {
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, listenPrivately, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
+export function DJRecordingPanel({ recorder, armedFollower, deckA, deckB, mediaBusy, getSource, listenPrivately, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
     const [authorizedSources, setAuthorizedSources] = useState<string | null>(null);
     const [status, setStatus] = useState<'idle' | 'arming' | 'recording' | 'stopping'>('idle');
     const [notice, setNotice] = useState('');
@@ -45,8 +47,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, listenPri
     const currentProject = useRef(projectState);
     const capture = useRef<{ journal: ReturnType<typeof startDjProjectJournal>; clock: BaseAudioContext } | null>(null);
     const pending = useRef<AbortController | null>(null);
-    const recorder = useRef<DjMixRecorder | null>(null);
-    const previous = useRef<{ a?: boolean; b?: boolean; crossfader?: number; fadeTime: number }>({ fadeTime: -Infinity });
+    const previous = useRef<{ crossfader?: number; fadeTime: number }>({ fadeTime: -Infinity });
     const assets = [deckA, deckB].filter((asset): asset is DjRecordingAsset => asset !== null);
     const assetIdentities = JSON.stringify([deckA?.id, deckB?.id]);
     const allowsLocalExport = authorizedSources === assetIdentities;
@@ -74,26 +75,22 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, listenPri
         request?.abort();
         recorder.current?.cancel();
         recorder.current = null;
-    }, []);
+    }, [recorder]);
 
     useEffect(() => {
         const handle = recorder.current;
         if (status !== 'recording' || !handle) return;
         const last = previous.current;
-        const markTransport = (deck: DeckId, asset: DjRecordingAsset | null, playing: boolean, prior?: boolean) => {
-            if (asset && prior !== playing) handle.mark({ type: playing ? 'play' : 'pause', deck, assetId: asset.id });
-        };
-        markTransport('A', deckA, playingA, last.a);
-        markTransport('B', deckB, playingB, last.b);
-        last.a = playingA;
-        last.b = playingB;
+        const entry = armedFollower.current;
+        handle.observeTransport('A', playingA, playingA && entry?.deck === 'A' ? entry : undefined);
+        handle.observeTransport('B', playingB, playingB && entry?.deck === 'B' ? entry : undefined);
         const time = performance.now();
         if (last.crossfader !== crossfader && (time - last.fadeTime >= 100 || Math.abs(crossfader) === 1)) {
             handle.mark({ type: 'crossfade', value: crossfader });
             last.crossfader = crossfader;
             last.fadeTime = time;
         }
-    }, [crossfader, deckA, deckB, playingA, playingB, status]);
+    }, [armedFollower, recorder, crossfader, playingA, playingB, status]);
 
     const start = async () => {
         if (pending.current || mediaBusy || blocker || !archive || !validDuration) return;

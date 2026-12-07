@@ -205,6 +205,67 @@ test('worklet captures the supplied stereo master and exports observed-clock cue
     assert.equal(cueSheet.marks[0].trackOffsetSeconds, 8);
 });
 
+test('a scheduled deck play is marked once on its first PCM frame, after any intervening manual plays', async () => {
+    const { context, begin } = fixture(8000);
+    const recorder = await begin();
+    const node = context.node!;
+    const entry = { deck: 'B' as const, when: 0.15, cancelled: false };
+    recorder.observeTransport('B', false);
+    recorder.observeTransport('B', true, entry);
+    node.feed(0, 0, 800);
+    recorder.observeTransport('A', true);
+    recorder.observeTransport('B', true, entry);
+    node.feed(0.25, 0, 400);
+    node.feed(0.25, 0.5, 128);
+    recorder.observeTransport('B', true);
+
+    const { cueSheet, wav } = await recorder.stop();
+    assert.deepEqual(cueSheet.marks, [
+        { type: 'pause', deck: 'B', assetId: cc0Assets[1].id, offsetSeconds: 0 },
+        { type: 'play', deck: 'A', assetId: cc0Assets[0].id, offsetSeconds: 0.05 },
+        { type: 'play', deck: 'B', assetId: cc0Assets[1].id, offsetSeconds: 0.1 },
+    ]);
+    const wave = readWave(wav);
+    const bStart = Math.round(cueSheet.marks[2].offsetSeconds * wave.sampleRate);
+    assert.equal(wave.sample(bStart - 1, 1), 0);
+    assert.equal(wave.sample(bStart, 1), 16384);
+});
+
+test('cancelling an armed launch leaves no play or pause cue and a manual retry keeps its own time', async () => {
+    const { context, begin } = fixture(8000);
+    const recorder = await begin();
+    const node = context.node!;
+    const entry = { deck: 'B' as const, when: 0.25, cancelled: false };
+    recorder.observeTransport('B', false);
+    recorder.observeTransport('B', true, entry);
+    node.feed(0.25, 0, 800);
+    entry.cancelled = true;
+    recorder.observeTransport('B', false);
+    node.feed(0.25, 0, 400);
+    recorder.observeTransport('B', true);
+    node.feed(0.25, 0.5, 1000);
+    recorder.observeTransport('B', false);
+    node.feed(0.25, 0, 128);
+
+    const { cueSheet } = await recorder.stop();
+    assert.deepEqual(cueSheet.marks.map(({ type, offsetSeconds }) => [type, offsetSeconds]), [
+        ['pause', 0], ['play', 0.1], ['pause', 0.225],
+    ]);
+});
+
+test('entries on and beyond the first frame outside the take are absent at automatic stop', async () => {
+    const { context, begin } = fixture(8000);
+    const recorder = await begin(0.25);
+    const endTime = recorder.audioStartTime + recorder.maxDurationSeconds;
+    recorder.observeTransport('A', true, { deck: 'A', when: endTime, cancelled: false });
+    recorder.observeTransport('B', true, { deck: 'B', when: endTime + 1, cancelled: false });
+    context.node!.feed(0, 0, 2400);
+    const { cueSheet } = await recorder.finished;
+    assert.equal(cueSheet.stopReason, 'limit');
+    assert.equal(cueSheet.frames, 2000);
+    assert.deepEqual(cueSheet.marks, []);
+});
+
 test('cue sheet exports the catalog credit and change notice without attributing unrelated files', async () => {
     const entry = getDjDownload(barkTunesId);
     assert.ok(entry);

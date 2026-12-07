@@ -34,7 +34,15 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  import { createDjSplitCueRouter } from '@/lib/dj/splitCueOutput';
  import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
  import demoTracks from '@/lib/dj/demo-tracks.json';
-@@ -32,8 +32,10 @@
+@@ -21,6 +21,7 @@
+ import { DJPlatterWheel } from './DJPlatterWheel';
+ import { useDJFaderDrag, useDJKnobDrag } from './useDJControlDrag';
+ import { DJRecordingPanel } from './DJRecordingPanel';
++import type { DjMixRecorder, DjScheduledPlay } from '@/lib/dj/mixRecording';
+ import { DJBeatSuggestion } from './DJBeatSuggestion';
+ import { DJCuePanel, type DjCuePreviewHandle } from './DJCuePanel';
+ import { DJDownloadCatalog } from './DJDownloadCatalog';
+@@ -32,8 +33,10 @@
  import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
  import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
  import { createDjDeckSampler, createDjSamplerBank, DJ_SAMPLER_LABELS } from '@/lib/dj/sampler';
@@ -46,7 +54,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
  import { DEFAULT_DJ_SET, type DjLocalActions } from '@/lib/studio/djChat';
  import turntableStyles from './DJTurntable.module.css';
-@@ -49,9 +51,10 @@
+@@ -49,9 +52,10 @@
  type StrudelEngineModule = typeof import('@/lib/strudel/engine');
  
  let strudelEnginePromise: Promise<StrudelEngineModule> | null = null;
@@ -58,7 +66,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
      return strudelEnginePromise;
  }
  
-@@ -134,13 +137,18 @@
+@@ -134,13 +138,18 @@
      return src.replace(/\.gain\([^)]+\)\s*$/g, '').trim();
  }
  
@@ -78,7 +86,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          // Use .fast() to change pattern tempo (DJ pitch/tempo). This keeps the global scheduler BPM locked.
          expr = `(${expr}).fast(${opts.speed.toFixed(3)})`;
      }
-@@ -220,6 +228,7 @@
+@@ -220,11 +229,13 @@
      const [crossfader, setCrossfader] = useState(0);
      const crossfaderRef = useRef(0);
      const transitionRef = useRef<DjTransitionPlan | null>(null);
@@ -86,7 +94,14 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
      const [transition, setTransition] = useState<DjTransitionPlan | null>(null);
      const [transitionStatus, setTransitionStatus] = useState('');
      const [approvedSetPlan, setApprovedSetPlan] = useState<StudioDjSetPlan | null>(null);
-@@ -298,8 +307,6 @@
+     const [cuedFollower, setCuedFollower] = useState<DeckId | null>(null);
+-    const armedFollower = useRef<DeckId | null>(null);
++    const armedFollower = useRef<DjScheduledPlay | null>(null);
++    const mixRecorder = useRef<DjMixRecorder | null>(null);
+     const chatPreview = useRef<{ intent: DjTransitionIntent; stamp: string } | null>(null);
+     const [loadedSetPhrase, setLoadedSetPhrase] = useState<{ id: string; intent: DjTransitionIntent; previousChatId: string | undefined } | null>(null);
+
+@@ -298,8 +309,6 @@
      const [jogBendB, setJogBendB] = useState(0);
  
      const [transitionStyle, setTransitionStyle] = useState<DjSmartTransitionStyle>('smooth_blend');
@@ -95,7 +110,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  
      const [tabSupported, setTabSupported] = useState(false);
      const tabSessionARef = useRef<DjTabAudioSession | null>(null);
-@@ -347,6 +354,10 @@
+@@ -347,6 +356,10 @@
      const pendingEvalRef = useRef<number | null>(null);
      const desiredCodeRef = useRef<string>('');
      const appliedCodeRef = useRef<string>('');
@@ -106,7 +121,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
      const applySeqRef = useRef(0);
      const audioInitPromiseRef = useRef<Promise<void> | null>(null);
      const importAudioRef = useRef<HTMLInputElement | null>(null);
-@@ -363,38 +374,21 @@
+@@ -363,38 +376,22 @@
          setCrossfader(position);
      }, []);
  
@@ -140,7 +155,9 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          if (audio) {
 +            if (pairedTransition.current?.plan === plan) pairedTransition.current.cancelledAt = audio.ctx.currentTime;
              if (armedFollower.current && audio.ctx.currentTime < plan.when) {
-                 const a = armedFollower.current === 'A';
+-                const a = armedFollower.current === 'A';
++                armedFollower.current.cancelled = true;
++                const a = armedFollower.current.deck === 'A';
                  (a ? audio.deckA : audio.deckB).deck.pause();
                  (a ? setDeckAPlaying : setDeckBPlaying)(false);
              }
@@ -149,7 +166,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
              const position = cancelDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain, audio.ctx.currentTime);
              setFaderPosition(position * 2 - 1);
          }
-@@ -403,7 +397,7 @@
+@@ -403,7 +400,7 @@
          setTransitionStatus(reason);
          onDjNotice?.(reason);
          onTransitionEnd?.(end);
@@ -158,7 +175,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  
      const moveCrossfader = useCallback((position: number) => {
          cancelTransition('Transition cancelled by the manual crossfader.');
-@@ -418,7 +412,6 @@
+@@ -418,7 +415,6 @@
          mixerMounted.current = true;
          return () => {
              mixerMounted.current = false;
@@ -166,7 +183,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
              tabSessionARef.current?.stop();
              tabSessionBRef.current?.stop();
              tabSessionARef.current = null;
-@@ -449,7 +442,7 @@
+@@ -449,7 +445,7 @@
              audio.master.disconnect();
              djAudioRef.current = null;
          };
@@ -175,7 +192,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  
      const beginAudioInit = useCallback(() => {
          if (audioInitPromiseRef.current) return audioInitPromiseRef.current;
-@@ -615,10 +608,6 @@
+@@ -615,10 +611,6 @@
      }, [active, cancelPendingDemo]);
  
      useEffect(() => {
@@ -186,7 +203,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          if (!beatMatchStatus) return;
          const t = window.setTimeout(() => setBeatMatchStatus(null), 4600);
          return () => window.clearTimeout(t);
-@@ -660,25 +649,33 @@
+@@ -660,25 +652,33 @@
      const bpmA = deckABaseBpm * deckASpeed * (1 + jogBendA) * pitchRateA;
      const bpmB = deckBBaseBpm * deckBSpeed * (1 + jogBendB) * pitchRateB;
  
@@ -232,7 +249,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          const result = planDjTransition(intent, {
              now, crossfadeFraction: (crossfaderRef.current + 1) / 2,
              leader: intent.from === 'A' ? A : B, follower: intent.from === 'A' ? B : A,
-@@ -690,63 +687,31 @@
+@@ -690,77 +690,45 @@
              A.playbackRate, B.playbackRate, plan.startFraction, preparedStart ? preparedCue : null]);
          const note = `Ready: about ${plan.duration.toFixed(1)} s, starting at ${preparedStart ? `the next eight-bar phrase; deck ${followerId} enters at cue 1` : 'the leader’s next safe bar'} after confirmation.${plan.followerBarAligned ? '' : ' The follower’s beats match, but its bar starts do not line up.'}`;
          return { ready: true as const, note, stamp, plan, audio, followerId, preparedCue: preparedStart ? preparedCue : null };
@@ -313,8 +330,11 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
              setTransitionStatus('The audio engine could not schedule this fade. You can still use the crossfader.');
              return false;
          }
-@@ -755,12 +720,11 @@
-             armedFollower.current = followerId;
+         transitionRef.current = plan;
+         if (preparedCue !== null) {
+-            armedFollower.current = followerId;
++            armedFollower.current = { deck: followerId, when: plan.when, cancelled: false };
++            mixRecorder.current?.observeTransport(followerId, true, armedFollower.current);
              (followerId === 'A' ? setDeckAPlaying : setDeckBPlaying)(true);
          }
 -        const chosenStyle = styleOverride ?? transitionStyle;
@@ -329,7 +349,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
  
      useEffect(() => {
          const audio = djAudioRef.current;
-@@ -893,17 +857,13 @@
+@@ -893,17 +861,13 @@
  
              const deckAHasPattern = !tabLabelA && deckAPlaying && deckAItem.kind === 'synthetic';
              if (deckAHasPattern) {
@@ -349,7 +369,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
                  parts.push(`(${expression}).orbit(${DJ_STRUDEL_ORBITS.B})`);
              }
  
-@@ -934,8 +894,25 @@
+@@ -934,8 +898,25 @@
                      if (ownsClock && latest !== 'silence') setTempoBpm(bpm);
                      appliedCodeRef.current = latest;
                      await updateAudioLayer(djLayerId, latest);
@@ -375,7 +395,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
                          appliedCodeRef.current = '';
                          setMediaStatus({ message: 'Could not route the Strudel deck to the DJ master. File decks are still available.', error: true });
                      }
-@@ -965,8 +942,8 @@
+@@ -965,8 +946,8 @@
          tabLabelB,
          deckAItem,
          deckBItem,
@@ -386,7 +406,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          masterPitch,
          ensureDjAudio,
      ]);
-@@ -2076,6 +2053,188 @@
+@@ -2076,6 +2057,188 @@
          transitionStyle,
      ]);
  
@@ -431,7 +451,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
 +            const player = a ? audio?.deckA.deck : audio?.deckB.deck;
 +            const stream = a ? tabSessionARef.current : tabSessionBRef.current;
 +            const effectiveTempo = a ? bpmA : bpmB;
-+            const pendingStart = plan && armedFollower.current === deck && now < plan.when;
++            const pendingStart = plan && armedFollower.current?.deck === deck && now < plan.when;
 +            const playing = !!audio && !pendingStart && (stream ? (a ? deckAPlaying : deckBPlaying) :
 +                item.kind === 'synthetic' ? committedPatterns.current[deck] : !!player?.isPlaying());
 +            let beatTempo: number | null = null;
@@ -575,7 +595,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
      React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
          view() {
              const visibleDeck = (item: LibraryItem, playing: boolean): DjDeckView => {
-@@ -2088,7 +2247,7 @@
+@@ -2088,7 +2251,7 @@
              return { crossfader: (crossfaderRef.current + 1) / 2, decks: {
                  A: visibleDeck(deckAItem, !!audio?.deckA.deck.isPlaying() || (deckAPlaying && deckAItem.kind === 'synthetic')),
                  B: visibleDeck(deckBItem, !!audio?.deckB.deck.isPlaying() || (deckBPlaying && deckBItem.kind === 'synthetic')),
@@ -584,7 +604,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          },
          ready(plan) {
              if (!approvedSetPlan || plan.decks.A !== approvedSetPlan.decks.A || plan.decks.B !== approvedSetPlan.decks.B ||
-@@ -2119,35 +2278,7 @@
+@@ -2119,35 +2282,7 @@
              };
          },
          stopPreview() { cuePlayback.current?.stopPreview(); },
@@ -621,7 +641,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
          controlTurntable(action) {
              if (!active) return { ok: false, message: 'Open the DJ workspace first.' };
              const isA = action.deck === 'A';
-@@ -2217,64 +2348,14 @@
+@@ -2217,64 +2352,14 @@
              setTransitionStyle(style);
              const intent: DjTransitionIntent = { version: 1, from: action.from, bars: action.bars };
  
@@ -690,7 +710,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
              };
          },
          run(action) {
-@@ -2343,7 +2424,7 @@
+@@ -2343,7 +2428,7 @@
                          <p>Deck A: {deckAName} · Deck B: {deckBName}</p>
                      </div>
                      <div className="dj-performance-readouts">
@@ -699,9 +719,11 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
                          <span><ListMusic aria-hidden="true" />{browseCount} tracks</span>
                      </div>
                  </header>
-@@ -2596,8 +2677,10 @@
+@@ -2595,9 +2680,12 @@
+                             canStop={deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)}
                          />
                          <DJRecordingPanel
++                            recorder={mixRecorder} armedFollower={armedFollower}
                              projectState={{ plan: approvedSetPlan, transition, decks: {
 -                                A: { bpm: deckAItem.bpm, downbeatSec: deckAItem.kind === 'uploaded' ? deckAItem.downbeatSec : null, speed: deckASpeed * pitchRateA, cues: hotcuesA, loop: loops.A },
 -                                B: { bpm: deckBItem.bpm, downbeatSec: deckBItem.kind === 'uploaded' ? deckBItem.downbeatSec : null, speed: deckBSpeed * pitchRateB, cues: hotcuesB, loop: loops.B },
@@ -712,7 +734,7 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
                              } }}
                              getPositions={time => ({ A: djAudioRef.current?.deckA.deck.getCurrentTimeSec(time) ?? 0, B: djAudioRef.current?.deckB.deck.getCurrentTimeSec(time) ?? 0 })}
                              deckA={{ id: deckAItem.id, title: deckAItem.name, origin: deckAItem.kind === 'uploaded' ? deckAItem.origin : { kind: 'studio-pattern' }, deck: 'A' }}
-@@ -2607,6 +2690,8 @@
+@@ -2607,6 +2695,8 @@
                              crossfader={crossfader}
                              mediaBusy={mediaBusy}
                              getSource={getRecordingSource}
@@ -724,13 +746,13 @@ diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
 diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPanel.tsx
 --- a/src/components/DJRecordingPanel.tsx
 +++ b/src/components/DJRecordingPanel.tsx
-@@ -1,11 +1,15 @@
+@@ -1,19 +1,26 @@
  'use client';
  
 -import { useEffect, useRef, useState } from 'react';
 -import { getDjRecordingBlocker, startDjMixRecording, type DjMixExport, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
 +import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-+import { DJ_MIX_MAX_SECONDS, getDjRecordingBlocker, startDjMixRecording, type DjMixCueSheet, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
++import { DJ_MIX_MAX_SECONDS, getDjRecordingBlocker, startDjMixRecording, type DjMixCueSheet, type DjMixRecorder, type DjRecordingAsset, type DjScheduledPlay } from '@/lib/dj/mixRecording';
  import { startDjProjectJournal, type DjProjectExport, type DjProjectState } from '@/lib/dj/projectExport';
 -
 -const MAX_RECORDING_SECONDS = 120;
@@ -745,7 +767,10 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
  type DeckId = 'A' | 'B';
  type MixState = { playingA: boolean; playingB: boolean; crossfader: number };
  
-@@ -14,6 +18,7 @@
+ interface Props extends MixState {
++    recorder: React.RefObject<DjMixRecorder | null>;
++    armedFollower: React.RefObject<DjScheduledPlay | null>;
+     deckA: DjRecordingAsset | null;
      deckB: DjRecordingAsset | null;
      mediaBusy: boolean;
      getSource: () => Promise<AudioNode>;
@@ -753,12 +778,12 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
      lockDeckSources: (locked: boolean) => void;
      projectState: DjProjectState;
      getPositions: (audioTime: number) => Record<DeckId, number>;
-@@ -28,11 +33,15 @@
+@@ -28,21 +35,33 @@
      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
  }
  
 -export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
-+export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, listenPrivately, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
++export function DJRecordingPanel({ recorder, armedFollower, deckA, deckB, mediaBusy, getSource, listenPrivately, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
      const [authorizedSources, setAuthorizedSources] = useState<string | null>(null);
      const [status, setStatus] = useState<'idle' | 'arming' | 'recording' | 'stopping'>('idle');
      const [notice, setNotice] = useState('');
@@ -771,7 +796,11 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
      const currentProject = useRef(projectState);
      const capture = useRef<{ journal: ReturnType<typeof startDjProjectJournal>; clock: BaseAudioContext } | null>(null);
      const pending = useRef<AbortController | null>(null);
-@@ -43,6 +52,15 @@
+-    const recorder = useRef<DjMixRecorder | null>(null);
+-    const previous = useRef<{ a?: boolean; b?: boolean; crossfader?: number; fadeTime: number }>({ fadeTime: -Infinity });
++    const previous = useRef<{ crossfader?: number; fadeTime: number }>({ fadeTime: -Infinity });
+     const assets = [deckA, deckB].filter((asset): asset is DjRecordingAsset => asset !== null);
+     const assetIdentities = JSON.stringify([deckA?.id, deckB?.id]);
      const allowsLocalExport = authorizedSources === assetIdentities;
      const active = status !== 'idle';
      const blocker = getDjRecordingBlocker(assets, allowsLocalExport);
@@ -787,8 +816,35 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
  
      useEffect(() => {
          currentProject.current = projectState;
-@@ -78,19 +96,18 @@
-     }, [crossfader, deckA, deckB, playingA, playingB, status]);
+@@ -56,41 +75,36 @@
+         request?.abort();
+         recorder.current?.cancel();
+         recorder.current = null;
+-    }, []);
++    }, [recorder]);
+
+     useEffect(() => {
+         const handle = recorder.current;
+         if (status !== 'recording' || !handle) return;
+         const last = previous.current;
+-        const markTransport = (deck: DeckId, asset: DjRecordingAsset | null, playing: boolean, prior?: boolean) => {
+-            if (asset && prior !== playing) handle.mark({ type: playing ? 'play' : 'pause', deck, assetId: asset.id });
+-        };
+-        markTransport('A', deckA, playingA, last.a);
+-        markTransport('B', deckB, playingB, last.b);
+-        last.a = playingA;
+-        last.b = playingB;
++        const entry = armedFollower.current;
++        handle.observeTransport('A', playingA, playingA && entry?.deck === 'A' ? entry : undefined);
++        handle.observeTransport('B', playingB, playingB && entry?.deck === 'B' ? entry : undefined);
+         const time = performance.now();
+         if (last.crossfader !== crossfader && (time - last.fadeTime >= 100 || Math.abs(crossfader) === 1)) {
+             handle.mark({ type: 'crossfade', value: crossfader });
+             last.crossfader = crossfader;
+             last.fadeTime = time;
+         }
+-    }, [crossfader, deckA, deckB, playingA, playingB, status]);
++    }, [armedFollower, recorder, crossfader, playingA, playingB, status]);
  
      const start = async () => {
 -        if (pending.current || mediaBusy || blocker) return;
@@ -809,7 +865,7 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
              });
              if (request.signal.aborted) { handle.cancel(); return; }
              const journal = startDjProjectJournal(currentProject.current, source.context.currentTime, getPositions(handle.audioStartTime));
-@@ -102,8 +119,13 @@
+@@ -102,8 +116,13 @@
              setNotice(`Recording the DJ master, including crossfader, EQ and level changes (up to ${Math.floor(handle.maxDurationSeconds)} seconds).`);
              const result = await handle.finished;
              if (pending.current !== request) return;
@@ -825,7 +881,7 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
          } catch (error) {
              if (pending.current === request && !request.signal.aborted) {
                  setNotice(error instanceof Error ? error.message : 'The mix could not be recorded.');
-@@ -127,6 +149,19 @@
+@@ -127,6 +146,19 @@
          void handle.stop().catch(() => { /* the finished promise reports the error */ });
      };
  
@@ -845,7 +901,7 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
      const cancel = () => {
          capture.current = null;
          const request = pending.current;
-@@ -139,11 +174,34 @@
+@@ -139,11 +171,34 @@
          setNotice('Recording cancelled. Nothing was saved.');
      };
  
@@ -881,7 +937,7 @@ diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPan
                  {assets.some(({ origin }) => origin.kind === 'local') && (
                      <label className="flex items-start gap-2 text-slate-300">
                          <input type="checkbox" checked={allowsLocalExport} disabled={active} className="mt-0.5 accent-cyan-300"
-@@ -152,16 +210,29 @@
+@@ -152,16 +207,29 @@
                      </label>
                  )}
                  <p role="status" className="text-slate-300">{active || !blocker ? notice : blocker}</p>
@@ -1643,15 +1699,50 @@ diff --git a/src/lib/dj/mixRecording.ts b/src/lib/dj/mixRecording.ts
  const FRAME_BYTES = 4; // interleaved stereo 16-bit little-endian PCM
  const MAX_MARKS = 2048;
  const cueTypes = ['play', 'pause', 'crossfade', 'cue', 'loop', 'sync'] as const;
-@@ -50,6 +50,7 @@
+@@ -12,6 +12,8 @@
+ const unknownCatalogCredit = 'The selected catalog credit is unavailable. Reimport the file with a current catalog credit or without a catalog credit.';
+
+ type Deck = 'A' | 'B';
++/** Audio-clock entry armed on a stopped deck; cancellation before the downbeat suppresses its cue. */
++export type DjScheduledPlay = { deck: Deck; when: number; cancelled: boolean };
+ export type DjRecordingAsset = { id: string; title: string; origin: DjFileOrigin | { kind: 'studio-pattern' }; deck?: Deck };
+ export type DjMixCueEvent = {
+     type: typeof cueTypes[number];
+@@ -50,6 +52,8 @@
      readonly audioStartTime: number;
      readonly maxDurationSeconds: number;
      readonly finished: Promise<DjMixExport>;
 +    recentBars: (bpm: number) => Blob;
++    observeTransport(deck: Deck, playing: boolean, entry?: DjScheduledPlay): void;
      mark: (event: DjMixCueEvent) => void;
      stop: () => Promise<DjMixExport>;
      cancel: () => void;
-@@ -306,6 +307,21 @@
+@@ -215,7 +219,8 @@
+     });
+
+     const chunks: ArrayBuffer[] = [];
+-    const marks: (DjMixCueEvent & { frame: number })[] = [];
++    const marks: (DjMixCueEvent & { frame: number; entry?: DjScheduledPlay })[] = [];
++    const transport: Partial<Record<Deck, { playing: boolean; entry?: DjScheduledPlay }>> = {};
+     let frames = 0;
+     let firstFrame: number | undefined;
+     let state: DjMixState = 'recording';
+@@ -261,9 +266,11 @@
+             const cueSheet: DjMixCueSheet = {
+                 version: 1, sampleRate, frames, durationSeconds: frames / sampleRate,
+                 stopReason: message.reason, assets: assetCredits,
+-                marks: marks.filter(({ frame }) => frame <= start + frames).map(({ frame, ...event }) => ({
+-                    ...event, offsetSeconds: Math.max(0, frame - start) / sampleRate,
+-                })),
++                marks: marks.filter(({ frame, entry }) => !entry?.cancelled && frame < start + frames)
++                    .sort((a, b) => a.frame - b.frame)
++                    .map(({ frame, entry: _entry, ...event }) => ({
++                        ...event, offsetSeconds: Math.max(0, frame - start) / sampleRate,
++                    })),
+             };
+             state = 'done';
+             cleanup();
+@@ -306,6 +313,33 @@
          get audioStartTime() { return (firstFrame ?? requestedFrame) / sampleRate; },
          maxDurationSeconds: limitFrames / sampleRate,
          finished,
@@ -1669,6 +1760,18 @@ diff --git a/src/lib/dj/mixRecording.ts b/src/lib/dj/mixRecording.ts
 +                remaining -= length;
 +            }
 +            return new Blob([djMixPcmToWav(tail.reverse(), count, sampleRate)], {type: 'audio/wav'});
++        },
++        observeTransport(deck, playing, entry) {
++            if (state !== 'recording' || marks.length >= MAX_MARKS) return;
++            const assetId = assetCredits.find(credit => credit.deck === deck)?.id;
++            if (!assetId) return;
++            const prior = transport[deck];
++            // React reports "playing" as soon as a source is armed. Its source clock owns the mark.
++            if (prior && (prior.playing && !prior.entry?.cancelled) === playing &&
++                (!entry || entry === prior.entry)) return;
++            transport[deck] = { playing, entry };
++            const frame = Math.round((entry?.when ?? context.currentTime) * sampleRate);
++            marks.push({ type: playing ? 'play' : 'pause', deck, assetId, frame, entry });
 +        },
          mark(event) {
              if (state !== 'recording' || marks.length >= MAX_MARKS || !cueTypes.includes(event.type)) return;
