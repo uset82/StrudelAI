@@ -28,21 +28,22 @@ export const PAIR_CODE_PATTERN = /^[A-Za-z0-9_-]{24}$/;
 
 export const MAX_SOURCE_CHARS = 4096;
 
-export const DRAFT_STATUSES = Object.freeze(['pending', 'staged', 'rejected', 'expired']);
+export const DRAFT_STATUSES = Object.freeze(['pending', 'armed', 'staged', 'applied', 'rejected', 'expired']);
 
 // Open statuses are the live ones. rejected and expired are terminal.
-export const OPEN_STATUSES = Object.freeze(['pending', 'staged']);
+export const OPEN_STATUSES = Object.freeze(['pending', 'staged', 'armed', 'applied']);
 
 export const SCOPES = Object.freeze(['read', 'draft', 'perform']);
 
 export const TRANSPORT_ACTIONS = Object.freeze(['start', 'stop']);
 
 /**
- * v1.2 command statuses. pending/scheduled/rejected/expired are v1.1; completed and
- * cancelled exist only for a scheduled `perform_transition`, which the browser ends
- * with a commandUpdate in a later sync.
+ * v1.2 + Phase 4 command statuses.
  */
-export const COMMAND_STATUSES = Object.freeze(['pending', 'scheduled', 'rejected', 'expired', 'completed', 'cancelled']);
+export const COMMAND_STATUSES = Object.freeze(['pending', 'scheduled', 'armed', 'applied', 'rejected', 'expired', 'completed', 'cancelled']);
+
+export const SETLIST_ROUTE = 'setlist-drafts';
+export const CUE_ACTIONS = Object.freeze(['arm', 'cancel']);
 
 // ---------------------------------------------------------------------------------------------
 // v1.2 lane parity (mirrors src/lib/studio/hostedLanes.ts; shapes are copied here because
@@ -106,6 +107,10 @@ export const COMMAND_REJECT_REASONS = Object.freeze([
     'plan_not_ready',
     'deck_not_playing',
     'not_shared',
+    'setlist_not_approved',
+    'draft_not_approved',
+    'cue_already_fired',
+    'no_active_take',
 ]);
 
 /** Reasons a browser may cancel a scheduled perform_transition with. */
@@ -260,7 +265,51 @@ export function validateDjCommand(command) {
     return { ok: true };
 }
 
-/** v1.1 transport commands and v1.2 DJ commands share the same /commands route. */
+export function validateSetlistRequest(request) {
+    if (!isPlainObject(request)) {
+        return { ok: false, code: 'invalid_request', message: 'Setlist request must be an object.' };
+    }
+    const unknownKeys = Object.keys(request).filter((key) => key !== 'requestId' && key !== 'plan');
+    if (unknownKeys.length > 0) {
+        return { ok: false, code: 'invalid_request', message: `Unknown setlist request fields: ${unknownKeys.join(', ')}.` };
+    }
+    if (typeof request.requestId !== 'string' || !REQUEST_ID_PATTERN.test(request.requestId)) {
+        return { ok: false, code: 'invalid_request_id', message: 'requestId must match ^[A-Za-z0-9_-]{1,80}$.' };
+    }
+    if (!isPlainObject(request.plan) || request.plan.version !== 1 || typeof request.plan.name !== 'string' || !request.plan.name.trim()) {
+        return { ok: false, code: 'invalid_plan', message: 'plan must be a version 1 setlist object with a non-empty name.' };
+    }
+    if (!Array.isArray(request.plan.cues) || request.plan.cues.length === 0 || request.plan.cues.length > 32) {
+        return { ok: false, code: 'invalid_plan', message: 'plan.cues must contain 1 to 32 cues.' };
+    }
+    return { ok: true };
+}
+
+export function validateCueCommand(command) {
+    if (!isPlainObject(command) || command.type !== 'cue') {
+        return { ok: false, code: 'invalid_command', message: "command must be {type:'cue', ...}." };
+    }
+    if (!CUE_ACTIONS.includes(command.action)) {
+        return { ok: false, code: 'invalid_command', message: "cue action must be 'arm' or 'cancel'." };
+    }
+    if (command.action === 'cancel') {
+        if (typeof command.cueId !== 'string' || !REQUEST_ID_PATTERN.test(command.cueId)) {
+            return { ok: false, code: 'invalid_command', message: 'cancel cue requires cueId.' };
+        }
+        return { ok: true };
+    }
+    if (!isPlainObject(command.timing) || typeof command.timing.takeId !== 'string' || !REQUEST_ID_PATTERN.test(command.timing.takeId)
+        || !Number.isInteger(command.timing.afterBar) || command.timing.afterBar < 0
+        || !['next_bar', 'next_phrase'].includes(command.timing.quantize)) {
+        return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize}.' };
+    }
+    if (command.setlistRequestId === undefined && command.draftRequestId === undefined) {
+        return { ok: false, code: 'invalid_command', message: 'arm cue requires setlistRequestId or draftRequestId.' };
+    }
+    return { ok: true };
+}
+
+/** v1.1 transport, v1.2 DJ, and Phase 4 timed cue commands share the same /commands route. */
 export function validateCommand(command) {
     if (!isPlainObject(command)) {
         return { ok: false, code: 'invalid_command', message: 'command must be an object.' };
@@ -270,6 +319,9 @@ export function validateCommand(command) {
             return { ok: false, code: 'invalid_transport_action', message: "command must be {type:'transport', action:'start'|'stop'}." };
         }
         return { ok: true };
+    }
+    if (command.type === 'cue') {
+        return validateCueCommand(command);
     }
     return validateDjCommand(command);
 }

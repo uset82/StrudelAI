@@ -93,6 +93,15 @@ const INPUT_SCHEMAS = {
         additionalProperties: false,
     },
     hosted_dj_read: { type: 'object', properties: {}, additionalProperties: false },
+    hosted_dj_propose_set: {
+        type: 'object',
+        properties: {
+            plan: { type: 'object', description: 'DJ set plan matching djSetPlanSchema (version 1).' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Generated when omitted.' },
+        },
+        required: ['plan'],
+        additionalProperties: false,
+    },
     hosted_dj_perform: {
         type: 'object',
         properties: {
@@ -140,6 +149,49 @@ const INPUT_SCHEMAS = {
             requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key. Generated when omitted.' },
         },
         required: ['trackId', 'baseRevision', 'start', 'end', 'expected', 'replacement'],
+        additionalProperties: false,
+    },
+    hosted_pair_request: {
+        type: 'object',
+        properties: {
+            scopes: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', enum: ['read', 'draft', 'perform'] } },
+            clientLabel: { type: 'string', minLength: 1, maxLength: 80 },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
+        additionalProperties: false,
+    },
+    hosted_take_status: { type: 'object', properties: {}, additionalProperties: false },
+    hosted_setlist_propose: {
+        type: 'object',
+        properties: {
+            plan: { type: 'object', description: 'Version 1 setlist plan ({ version: 1, name, bpm?, endBar?, replacesRequestId?, cues: [...] }).' },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
+        required: ['plan'],
+        additionalProperties: false,
+    },
+    hosted_cue_arm: {
+        type: 'object',
+        properties: {
+            action: { type: 'string', enum: ['arm', 'cancel'] },
+            timing: {
+                type: 'object',
+                properties: {
+                    takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                    afterBar: { type: 'integer', minimum: 0 },
+                    quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
+                },
+                required: ['takeId', 'afterBar', 'quantize'],
+                additionalProperties: false,
+            },
+            ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+            operations: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+            setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            cueId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            draftRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            label: { type: 'string', minLength: 1, maxLength: 160 },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
         additionalProperties: false,
     },
 };
@@ -211,6 +263,13 @@ const TOOLS = [
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
     {
+        name: 'hosted_dj_propose_set',
+        title: 'Propose a DJ set plan',
+        description: 'Stage a DJ set plan (bundled demo tracks for decks A/B and transition) for musician review (draft scope). ' +
+            'Requires the browser to share the DJ lane; staging never decodes or starts playback automatically.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
         name: 'hosted_dj_perform',
         title: 'Queue a DJ transport command',
         description: 'Queue a short-lived DJ command: play deck A/B, perform the approved transition (planRequestId), or stop. ' +
@@ -231,6 +290,33 @@ const TOOLS = [
         description: 'Stage a [start, end) UTF-16 character range replacement on one track at baseRevision for review. ' +
             'expected must equal the exact slice read from the track; the browser rechecks the selection before staging and applies or undoes it as one revision. ' +
             'Never applies or plays automatically.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_pair_request',
+        title: 'Request browser-approved IDE pairing',
+        description: 'Ask the open browser studio to approve an IDE connection by confirming a short 3-word phrase. ' +
+            'No secret crosses chat or the terminal. Never grants control scope. Pass requestId to poll and finish pairing once approved.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_take_status',
+        title: 'Read live take status and meters',
+        description: 'Read live take bar, phrase, section, next armed cues, recent ledger entries, and peak/RMS meter levels (dBFS). Read-only.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_setlist_propose',
+        title: 'Propose a full live setlist for musician approval',
+        description: 'Stage a setlist of bar-timed cues (scores, ramps, mixer moves, gates) for one-click musician approval in the Code view (draft scope). ' +
+            'Updates during a running take may change only cues that have not fired and require re-approval.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_cue_arm',
+        title: 'Arm or cancel a timed live cue',
+        description: 'Arm a bar- or phrase-quantized cue (from an approved setlist or reviewed draft) under explicit perform scope (never control). ' +
+            'Arm at least 2 phrases (16 bars) ahead; acks transition armed (targetBar) -> applied (actualBar).',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
 ];
@@ -290,6 +376,10 @@ async function main() {
             requestId: args?.requestId ?? randomUUID(),
         }),
         hosted_dj_read: () => client.getDj(),
+        hosted_dj_propose_set: (args) => client.proposeDjSet({
+            plan: args?.plan,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
         hosted_dj_perform: (args) => client.performDj({
             action: args?.action,
             deck: args?.deck,
@@ -309,6 +399,23 @@ async function main() {
             end: args?.end,
             expected: args?.expected,
             replacement: args?.replacement,
+        }),
+        hosted_pair_request: (args) => client.requestPairing(args ?? {}),
+        hosted_take_status: () => client.getTakeStatus(),
+        hosted_setlist_propose: (args) => client.proposeSetlist({
+            plan: args?.plan,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_cue_arm: (args) => client.armCue({
+            action: args?.action,
+            timing: args?.timing,
+            ramps: args?.ramps,
+            operations: args?.operations,
+            setlistRequestId: args?.setlistRequestId,
+            cueId: args?.cueId,
+            draftRequestId: args?.draftRequestId,
+            label: args?.label,
+            requestId: args?.requestId ?? randomUUID(),
         }),
     };
 

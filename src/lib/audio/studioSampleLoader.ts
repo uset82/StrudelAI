@@ -1,12 +1,14 @@
 import { getAudioContext, loadBuffer, onTriggerSample, registerSound, samples as registerSuperdoughSamples } from 'superdough';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
-import { DOUGH_SAMPLES_BASE, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
+import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
 
 const SAMPLE_TIMEOUT_MS = 7_500;
+const DRUM_PROBE_TIMEOUT_MS = 4_500;
 const files = new Map<string, Promise<unknown>>();
+let drumSampleProbe: Promise<boolean> | null = null;
 const retries = new Map<string, number>();
 const synthFallbacksRegistered = new Set<StudioSoundId>();
 
@@ -138,7 +140,7 @@ export function registerGitHubDrumSounds() {
     }
 }
 
-function prewarmFile(path: string, id: string, ctx: AudioContext): Promise<unknown> {
+function prewarmFile(path: string, id: string, ctx: AudioContext, timeoutMs = SAMPLE_TIMEOUT_MS): Promise<unknown> {
     const existing = files.get(path);
     if (existing) return existing;
 
@@ -146,7 +148,7 @@ function prewarmFile(path: string, id: string, ctx: AudioContext): Promise<unkno
     // a temporary network failure does not poison the sound for the session.
     let timer: ReturnType<typeof setTimeout>;
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Sample decode timed out.')), SAMPLE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error('Sample decode timed out.')), timeoutMs);
     });
     const decoded = Promise.race([Promise.resolve(loadBuffer(sampleUrl(path), ctx, id)), timeout]).catch((error: unknown) => {
         files.delete(path);
@@ -155,6 +157,26 @@ function prewarmFile(path: string, id: string, ctx: AudioContext): Promise<unkno
     }).finally(() => clearTimeout(timer));
     files.set(path, decoded);
     return decoded;
+}
+
+/**
+ * Verify that the curated TR-909 drum sample bank can actually fetch and decode
+ * at least its primary kick sample before disabling synth fallbacks (F-002).
+ * Never invoked at cold load; only runs inside gesture-gated audio init.
+ */
+export async function probeGitHubDrumSamples(ctx: AudioContext): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (drumSampleProbe) return drumSampleProbe;
+    const probeUrl = GITHUB_DRUM_KITS.RolandTR909.samples.RolandTR909_bd?.[0];
+    if (!probeUrl) return false;
+    const attempt = prewarmFile(probeUrl, 'RolandTR909_bd', ctx, DRUM_PROBE_TIMEOUT_MS)
+        .then(() => true)
+        .catch(() => {
+            drumSampleProbe = null;
+            return false;
+        });
+    drumSampleProbe = attempt;
+    return attempt;
 }
 
 export async function prepareStudioSamples(code: string): Promise<void> {

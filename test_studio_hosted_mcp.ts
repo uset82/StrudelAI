@@ -110,7 +110,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 13 expected tools (v1/v1.1 + v1.2 lanes, DJ, multi-track & range).
+            // tools/list returns the 17 expected tools (v1/v1.1 + v1.2 + Phase 4/5 live DJ tools).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -128,6 +128,10 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_dj_perform',
                     'hosted_multi_draft_propose',
                     'hosted_range_draft_propose',
+                    'hosted_pair_request',
+                    'hosted_take_status',
+                    'hosted_setlist_propose',
+                    'hosted_cue_arm',
                 ],
             );
 
@@ -434,8 +438,8 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 13);
-                now += 120_000; // reaches pairTtlMs expiry while still unpaired!
+                assert.equal((await unpaired.client.listTools()).tools.length, 17);
+                now += 5 * 60_000; // reaches 5-min pairTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
                     (err) => err instanceof StreamableHTTPError && err.code === 404,
@@ -1434,6 +1438,303 @@ test('v1.2 hosted MCP tools (hosted_lane_propose, hosted_dj_read, hosted_dj_prop
                 }
             } finally {
                 await fullClient.client.close();
+            }
+        } finally {
+            await harness.cleanup();
+        }
+    }
+});
+
+test('Phase 4 & 5 Remote MCP: hosted_pair_request (no control, zero secrets), hosted_take_status, hosted_setlist_propose (unfired-only guard), and hosted_cue_arm (armed -> applied) on File & PGlite', async () => {
+    const backends = [
+        {
+            name: 'FileStore',
+            setup: async () => {
+                const dir = await mkdtemp(join(tmpdir(), 'strudel-hosted-mcp-p45-'));
+                const filePath = join(dir, 'store.json');
+                const limiter = new FixedWindowRateLimiter({ windowMs: 60_000 });
+                return {
+                    openStore: () => new FileHostedPairingStore({ filePath }),
+                    openRateLimiter: () => limiter,
+                    cleanup: () => rm(dir, { recursive: true, force: true }),
+                };
+            },
+        },
+        {
+            name: 'PGlite',
+            setup: async () => {
+                const pg = new PGlite();
+                await migrateHostedPairingPostgres(pg);
+                return {
+                    openStore: () => new PostgresHostedPairingStore({ sql: pg }),
+                    openRateLimiter: () => new PostgresHostedRateLimiter({ sql: pg, windowMs: 60_000, autoPrune: false }),
+                    cleanup: () => pg.close(),
+                };
+            },
+        },
+    ];
+    for (const backend of backends) {
+        const harness = await backend.setup();
+        try {
+            const now = 9_000_000;
+            const makeRoute = () =>
+                createHostedPairingNextRoute({
+                    getEnv: () => ({
+                        NODE_ENV: 'production',
+                        [HOSTED_PAIRING_ENABLED_ENV]: '1',
+                        [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                        [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_SECRET,
+                    }),
+                    createDurableStore: () => harness.openStore(),
+                    createRateLimiter: () => harness.openRateLimiter(),
+                    now: () => now,
+                });
+
+            const capturedResponses: string[] = [];
+            const transport = new StreamableHTTPClientTransport(
+                new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+                {
+                    fetch: async (input, init) => {
+                        const url = typeof input === 'string' ? input : input.toString();
+                        const headers = new Headers(init?.headers);
+                        headers.set(NETLIFY_CLIENT_IP_HEADER, '203.0.113.140');
+                        const res = await makeRoute().handleRequest(new Request(url, { ...init, headers }));
+                        capturedResponses.push(await res.clone().text());
+                        return res;
+                    },
+                },
+            );
+            const client = new Client({ name: `phase45-${backend.name}`, version: '1.0.0' });
+            await client.connect(transport);
+            try {
+                // F-017: AI can NEVER request control scope.
+                const deniedControl = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { scopes: ['read', 'draft', 'control'] },
+                });
+                assert.equal(deniedControl.isError, true, backend.name);
+                assert.equal(((deniedControl.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+
+                // Valid IDE-initiated pairing request returns phrase + requestId, zero secrets.
+                const reqOut = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { scopes: ['read', 'draft', 'perform'], clientLabel: 'Claude Live' },
+                });
+                assert.equal(reqOut.isError, false, backend.name);
+                const reqBody = reqOut.structuredContent as { requestId: string; phrase: string; status: string; scopes: string[] };
+                assert.equal(reqBody.status, 'pending');
+                assert.match(reqBody.phrase, /^[a-z]+-[a-z]+-[a-z]+$/);
+                assert.deepEqual(reqBody.scopes, ['read', 'draft', 'perform']);
+
+                // Browser lists pending IDE requests and approves via a non-control session.
+                const listRes = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/pair-requests`, {
+                        method: 'POST',
+                        headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.140' },
+                        body: '{}',
+                    }),
+                );
+                assert.equal(listRes.status, 200);
+                const listJson = (await listRes.json()) as { ok: true; result: { requests: Array<{ requestId: string; phrase: string }> } };
+                assert.ok(listJson.result.requests.some((r) => r.requestId === reqBody.requestId && r.phrase === reqBody.phrase));
+
+                const startRes = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/pair/start`, {
+                        method: 'POST',
+                        headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.140' },
+                        body: JSON.stringify({
+                            projectId: 'live-set-1',
+                            scopes: ['read', 'draft', 'perform'],
+                            snapshot: {
+                                ...SNAPSHOT_REV3,
+                                takeStatus: {
+                                    takeId: 'take-sunrise',
+                                    state: 'running',
+                                    bar: 12,
+                                    endBar: 64,
+                                    bpm: 128,
+                                    phrase: 2,
+                                    beatInBar: 3,
+                                    section: 'Intro',
+                                    recording: true,
+                                    elapsedSeconds: 21.5,
+                                    nextCues: [],
+                                    ledgerTail: [],
+                                    levels: { peakDbfs: -4.2, rmsDbfs: -13.8 },
+                                },
+                            },
+                        }),
+                    }),
+                );
+                const owner = ((await startRes.json()) as { ok: true; result: HostedStartPairingResult }).result;
+
+                const approveRes = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/pair-requests/${reqBody.requestId}/decide`, {
+                        method: 'POST',
+                        headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.140' },
+                        body: JSON.stringify({ decision: 'approve', sessionId: owner.sessionId, ownerToken: owner.ownerToken }),
+                    }),
+                );
+                assert.equal(approveRes.status, 200, backend.name);
+
+                // Immediately paired! Read takeStatus without DOM access.
+                const tsOut = await client.callTool({ name: 'hosted_take_status', arguments: {} });
+                assert.equal(tsOut.isError, false, backend.name);
+                const ts = tsOut.structuredContent as { bar: number; bpm: number; levels: { peakDbfs: number; rmsDbfs: number } };
+                assert.equal(ts.bar, 12);
+                assert.equal(ts.bpm, 128);
+                assert.equal(ts.levels.peakDbfs, -4.2);
+
+                // Phase 4: Proposing a setlist modifying an already-fired bar (<= 12) fails with cue_already_fired.
+                const firedErr = await client.callTool({
+                    name: 'hosted_setlist_propose',
+                    arguments: {
+                        requestId: 'setlist-late',
+                        plan: {
+                            version: 1,
+                            name: 'Late Set',
+                            cues: [{ id: 'cue-past', bar: 8, label: 'Past cue', kind: 'score', source: 's("bd*4")' }],
+                        },
+                    },
+                });
+                assert.equal(firedErr.isError, true, backend.name);
+                assert.equal(((firedErr.structuredContent as { error: { code: string } }).error).code, 'cue_already_fired');
+
+                // Valid future setlist stages cleanly; arming BEFORE approval fails with setlist_not_approved.
+                const setlistOut = await client.callTool({
+                    name: 'hosted_setlist_propose',
+                    arguments: {
+                        requestId: 'setlist-sunrise',
+                        plan: {
+                            version: 1,
+                            name: 'Sunrise Sketch',
+                            bpm: 128,
+                            endBar: 64,
+                            cues: [
+                                { id: 'cue-drop', bar: 33, label: 'Drop', kind: 'score', source: 'stack(\n  // DRUMS\n  s("bd*4")\n)' },
+                                { id: 'cue-ramp', bar: 41, label: 'Bass swell', kind: 'ramp', trackId: 'bass', from: 0.4, to: 1, durationBars: 4 },
+                            ],
+                        },
+                    },
+                });
+                assert.equal(setlistOut.isError, false, backend.name);
+
+                const unapprovedArm = await client.callTool({
+                    name: 'hosted_cue_arm',
+                    arguments: {
+                        requestId: 'cue-arm-early',
+                        setlistRequestId: 'setlist-sunrise',
+                        cueId: 'cue-drop',
+                        timing: { takeId: 'take-sunrise', afterBar: 24, quantize: 'next_phrase' },
+                    },
+                });
+                assert.equal(unapprovedArm.isError, true, backend.name);
+                assert.equal(((unapprovedArm.structuredContent as { error: { code: string } }).error).code, 'setlist_not_approved');
+
+                // Browser delivers setlist -> acks staged -> musician approves (ack applied).
+                const ownerHeaders = {
+                    Origin: PROD_ORIGIN,
+                    Authorization: `Bearer ${owner.ownerToken}`,
+                    'Content-Type': 'application/json',
+                    [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.140',
+                };
+                const snapWithTake = {
+                    ...SNAPSHOT_REV3,
+                    takeStatus: {
+                        takeId: 'take-sunrise',
+                        state: 'running',
+                        bar: 12,
+                        endBar: 64,
+                        bpm: 128,
+                        phrase: 2,
+                        beatInBar: 3,
+                        section: 'Intro',
+                        recording: true,
+                        elapsedSeconds: 21.5,
+                        nextCues: [],
+                        ledgerTail: [],
+                        levels: { peakDbfs: -4.2, rmsDbfs: -13.8 },
+                    },
+                };
+                const syncDeliver = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapWithTake }),
+                    }),
+                );
+                const syncDeliverJson = (await syncDeliver.json()) as { ok: true; result: { pending: { kind: string; requestId: string } } };
+                assert.equal(syncDeliverJson.result.pending.kind, 'setlist');
+
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapWithTake, ack: { requestId: 'setlist-sunrise', status: 'staged' } }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapWithTake, ack: { requestId: 'setlist-sunrise', status: 'applied' } }),
+                    }),
+                );
+
+                // Now hosted_cue_arm succeeds under perform scope -> browser acks armed (targetBar: 33) -> applied (actualBar: 33).
+                const armOut = await client.callTool({
+                    name: 'hosted_cue_arm',
+                    arguments: {
+                        requestId: 'cue-arm-33',
+                        setlistRequestId: 'setlist-sunrise',
+                        cueId: 'cue-drop',
+                        timing: { takeId: 'take-sunrise', afterBar: 24, quantize: 'next_phrase' },
+                    },
+                });
+                assert.equal(armOut.isError, false, backend.name);
+                assert.equal((armOut.structuredContent as { status: string }).status, 'pending');
+
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapWithTake }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: snapWithTake,
+                            commandAck: { requestId: 'cue-arm-33', status: 'armed', targetBar: 33 },
+                        }),
+                    }),
+                );
+                const armedStatus = await client.callTool({ name: 'hosted_command_status', arguments: { requestId: 'cue-arm-33' } });
+                assert.equal((armedStatus.structuredContent as { status: string }).status, 'armed');
+                assert.equal((armedStatus.structuredContent as { targetBar: number }).targetBar, 33);
+
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: snapWithTake,
+                            commandUpdate: { requestId: 'cue-arm-33', status: 'applied', actualBar: 33 },
+                        }),
+                    }),
+                );
+                const appliedStatus = await client.callTool({ name: 'hosted_command_status', arguments: { requestId: 'cue-arm-33' } });
+                assert.equal((appliedStatus.structuredContent as { status: string }).status, 'applied');
+                assert.equal((appliedStatus.structuredContent as { actualBar: number }).actualBar, 33);
+
+                // Verify zero token/ownerToken leakage across all MCP traffic.
+                const traffic = capturedResponses.join('\n');
+                assert.equal(traffic.includes('"token"'), false);
+                assert.equal(traffic.includes(owner.ownerToken), false);
+            } finally {
+                await client.close();
             }
         } finally {
             await harness.cleanup();

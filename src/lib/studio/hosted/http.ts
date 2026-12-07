@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { HOSTED_MULTI_TRACK_ROUTE, HOSTED_RANGE_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
+import { HOSTED_MULTI_TRACK_ROUTE, HOSTED_RANGE_ROUTE, HOSTED_SETLIST_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
 import { handleHostedMcpHttpRequest } from './mcp';
 import type { HostedPairingService } from './service';
 import {
@@ -18,9 +18,14 @@ const UUID_PATTERN = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
 const REQUEST_ID_PATTERN = '[A-Za-z0-9_-]{1,80}';
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9_/-]+$/;
 const BEARER_HEADER_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
-const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke)$`);
+const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke|renew|reissue-code)$`);
+const OWNER_PAIR_REQUESTS_PATTERN = /^\/owner\/pair-requests$/;
+const OWNER_PAIR_REQUEST_DECIDE_PATTERN = new RegExp(`^/owner/pair-requests/(${REQUEST_ID_PATTERN})/decide$`);
+const AGENT_PAIR_REQUEST_CLAIM_PATTERN = new RegExp(`^/pair/request/(${REQUEST_ID_PATTERN})/claim$`);
 const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
+const SESSION_TAKE_STATUS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/take-status$`);
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
+const SESSION_SETLIST_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/${HOSTED_SETLIST_ROUTE}$`);
 const SESSION_LANE_DRAFTS_PATTERN = new RegExp(
     `^/sessions/(${UUID_PATTERN})/(arrange-drafts|ssnn-drafts|voice-drafts|mixer-drafts|dj-drafts)$`,
 );
@@ -274,10 +279,18 @@ type MatchedRoute =
     | { channel: 'owner'; action: 'pair_start'; allow: string }
     | { channel: 'owner'; action: 'owner_sync'; sessionId: string; allow: string }
     | { channel: 'owner'; action: 'owner_revoke'; sessionId: string; allow: string }
+    | { channel: 'owner'; action: 'owner_renew'; sessionId: string; allow: string }
+    | { channel: 'owner'; action: 'owner_reissue'; sessionId: string; allow: string }
+    | { channel: 'owner'; action: 'owner_pair_requests'; allow: string }
+    | { channel: 'owner'; action: 'owner_pair_request_decide'; requestId: string; allow: string }
     | { channel: 'agent'; action: 'pair_redeem'; allow: string }
+    | { channel: 'agent'; action: 'pair_request'; allow: string }
+    | { channel: 'agent'; action: 'pair_request_claim'; requestId: string; allow: string }
     | { channel: 'agent'; action: 'mcp'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'take_status'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'setlist_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'multi_track_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'range_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'lane_drafts'; sessionId: string; lane: HostedLane; allow: string }
@@ -288,13 +301,32 @@ type MatchedRoute =
 function matchRoute(subpath: string): MatchedRoute | null {
     if (subpath === '/pair/start') return { channel: 'owner', action: 'pair_start', allow: 'POST, OPTIONS' };
     if (subpath === '/pair/redeem') return { channel: 'agent', action: 'pair_redeem', allow: 'POST' };
+    if (subpath === '/pair/request') return { channel: 'agent', action: 'pair_request', allow: 'POST' };
     if (subpath === '/mcp') return { channel: 'agent', action: 'mcp', allow: 'POST, DELETE' };
+
+    const pairClaimMatch = subpath.match(AGENT_PAIR_REQUEST_CLAIM_PATTERN);
+    if (pairClaimMatch) {
+        return { channel: 'agent', action: 'pair_request_claim', requestId: pairClaimMatch[1], allow: 'POST' };
+    }
+
+    if (OWNER_PAIR_REQUESTS_PATTERN.test(subpath)) {
+        return { channel: 'owner', action: 'owner_pair_requests', allow: 'POST, OPTIONS' };
+    }
+    const ownerDecideMatch = subpath.match(OWNER_PAIR_REQUEST_DECIDE_PATTERN);
+    if (ownerDecideMatch) {
+        return { channel: 'owner', action: 'owner_pair_request_decide', requestId: ownerDecideMatch[1], allow: 'POST, OPTIONS' };
+    }
 
     const ownerMatch = subpath.match(OWNER_ROUTE_PATTERN);
     if (ownerMatch) {
+        const op = ownerMatch[2];
+        const action =
+            op === 'sync' ? 'owner_sync' :
+            op === 'revoke' ? 'owner_revoke' :
+            op === 'renew' ? 'owner_renew' : 'owner_reissue';
         return {
             channel: 'owner',
-            action: ownerMatch[2] === 'sync' ? 'owner_sync' : 'owner_revoke',
+            action,
             sessionId: ownerMatch[1],
             allow: 'POST, OPTIONS',
         };
@@ -303,8 +335,14 @@ function matchRoute(subpath: string): MatchedRoute | null {
     const projectMatch = subpath.match(SESSION_PROJECT_PATTERN);
     if (projectMatch) return { channel: 'agent', action: 'project', sessionId: projectMatch[1], allow: 'GET' };
 
+    const takeStatusMatch = subpath.match(SESSION_TAKE_STATUS_PATTERN);
+    if (takeStatusMatch) return { channel: 'agent', action: 'take_status', sessionId: takeStatusMatch[1], allow: 'GET' };
+
     const draftsMatch = subpath.match(SESSION_DRAFTS_PATTERN);
     if (draftsMatch) return { channel: 'agent', action: 'drafts', sessionId: draftsMatch[1], allow: 'POST' };
+
+    const setlistMatch = subpath.match(SESSION_SETLIST_DRAFTS_PATTERN);
+    if (setlistMatch) return { channel: 'agent', action: 'setlist_drafts', sessionId: setlistMatch[1], allow: 'POST' };
 
     const multiTrackMatch = subpath.match(SESSION_MULTI_TRACK_DRAFTS_PATTERN);
     if (multiTrackMatch) {
@@ -481,7 +519,7 @@ export function createHostedPairingHttpHandler(
                     });
                 }
                 const expectedMethod =
-                    route.action === 'project' || route.action === 'request_status' || route.action === 'command_status'
+                    route.action === 'project' || route.action === 'take_status' || route.action === 'request_status' || route.action === 'command_status'
                         ? 'GET'
                         : 'POST';
                 if (method !== expectedMethod) {
@@ -503,14 +541,37 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'owner_revoke') {
                 await request.body?.cancel().catch(() => {});
                 result = await service.revokeSession(route.sessionId, corsOrigin!, token, callContext);
+            } else if (route.action === 'owner_renew') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.renewSession(route.sessionId, corsOrigin!, token, callContext);
+            } else if (route.action === 'owner_reissue') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.reissuePairCode(route.sessionId, corsOrigin!, token, callContext);
+            } else if (route.action === 'owner_pair_requests') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.listPendingPairRequests(corsOrigin!, callContext);
+            } else if (route.action === 'owner_pair_request_decide') {
+                const body = await readJsonBody(request, ownerBodyLimitBytes);
+                result = await service.decidePairRequest(route.requestId, corsOrigin!, body, callContext);
             } else if (route.action === 'pair_redeem') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.redeemPairing(body, callContext);
+            } else if (route.action === 'pair_request') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.createHttpPairRequest(body, callContext);
+            } else if (route.action === 'pair_request_claim') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.claimHttpPairRequest(route.requestId, token, callContext);
             } else if (route.action === 'project') {
                 result = await service.getProject(route.sessionId, token, callContext);
+            } else if (route.action === 'take_status') {
+                result = await service.getTakeStatus(route.sessionId, token, callContext);
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
+            } else if (route.action === 'setlist_drafts') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.submitSetlistDraft(route.sessionId, token, body, callContext);
             } else if (route.action === 'multi_track_drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitMultiTrackDraft(route.sessionId, token, body, callContext);

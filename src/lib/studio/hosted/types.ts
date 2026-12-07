@@ -9,14 +9,17 @@ import type {
     HostedPendingLaneItem,
     HostedPendingMultiTrackDraft,
     HostedPendingRangeDraft,
+    HostedPendingSetlistDraft,
     HostedSnapshotV12,
+    HostedTakeStatus,
 } from '../hostedLanes';
 
 export const STUDIO_HOSTED_API_PREFIX = '/api/studio/v1' as const;
 
 export const HOSTED_PAIRING_DEFAULTS = Object.freeze({
     sessionTtlMs: 20 * 60_000,
-    pairTtlMs: 2 * 60_000,
+    maxSessionLifetimeMs: 4 * 60 * 60_000,
+    pairTtlMs: 5 * 60_000,
     commandTtlMs: 30_000,
     performCommandTtlMs: 10_000,
     browserLeaseMs: 30_000,
@@ -122,7 +125,61 @@ export type HostedPairingPendingItem =
     | HostedPairingDraft
     | HostedPendingLaneItem
     | HostedPendingMultiTrackDraft
-    | HostedPendingRangeDraft;
+    | HostedPendingRangeDraft
+    | HostedPendingSetlistDraft;
+
+export type { HostedTakeStatus };
+
+export interface HostedRenewResult {
+    expiresAt: number;
+    maxExpiresAt: number;
+}
+
+export interface HostedReissueCodeResult {
+    code: string;
+    pairExpiresAt: number;
+    expiresAt: number;
+}
+
+export type HostedIdePairScope = 'read' | 'draft' | 'perform';
+
+export interface HostedPairRequestResult {
+    requestId: string;
+    phrase: string;
+    scopes: HostedIdePairScope[];
+    expiresAt: number;
+    status: 'pending' | 'approved' | 'denied';
+    /** Returned ONLY on HTTP/stdio POST /pair/request so the client holds it in memory for claiming; never returned by MCP tools. */
+    claimToken?: string;
+    sessionId?: string;
+    sessionExpiresAt?: number;
+}
+
+export interface HostedPendingPairRequestView {
+    requestId: string;
+    phrase: string;
+    scopes: HostedIdePairScope[];
+    clientLabel?: string;
+    expiresAt: number;
+}
+
+export interface HostedPairRequestDecideResult {
+    requestId: string;
+    decision: 'approve' | 'deny';
+    sessionId?: string;
+    scopes?: HostedPairingScope[];
+    expiresAt?: number;
+}
+
+export interface HostedPairRequestClaimResult {
+    requestId: string;
+    phrase: string;
+    status: 'pending' | 'approved' | 'denied';
+    sessionId?: string;
+    token?: string;
+    scopes?: HostedPairingScope[];
+    expiresAt?: number;
+}
 
 export interface HostedStartPairingResult {
     sessionId: string;
@@ -152,6 +209,8 @@ export interface HostedDraftReceipt {
 export interface HostedCommandReceipt {
     requestId: string;
     status: HostedCommandStatus;
+    targetBar?: number;
+    actualBar?: number;
     expiresAt: number;
     reason?: string;
 }
@@ -244,7 +303,12 @@ export interface HostedPairingAuditEvent {
         | 'pair_started'
         | 'pair_redeemed'
         | 'pair_redeem_failed'
+        | 'pair_requested'
+        | 'pair_request_decided'
+        | 'pair_code_reissued'
+        | 'session_renewed'
         | 'project_read'
+        | 'take_status_read'
         | 'draft_submitted'
         | 'draft_deduplicated'
         | 'draft_status_read'
@@ -272,7 +336,7 @@ export interface HostedPairingAuditEvent {
     requestId?: string;
     lane?: HostedLane;
     status?: HostedDraftStatus | HostedCommandStatus;
-    commandAction?: HostedTransportAction | 'play' | 'perform_transition';
+    commandAction?: HostedTransportAction | 'play' | 'perform_transition' | 'arm' | 'cancel';
     accepted?: boolean;
     errorCode?: string;
 }
@@ -293,6 +357,8 @@ export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairi
     return {
         revision: snapshot.revision,
         ...(snapshot.performance ? { performance: structuredClone(snapshot.performance) } : {}),
+        ...(snapshot.takeStatus ? { takeStatus: structuredClone(snapshot.takeStatus) } : {}),
+        ...(snapshot.editor ? { editor: structuredClone(snapshot.editor) } : {}),
         ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
         tracks: {
             drums: snapshot.tracks.drums,

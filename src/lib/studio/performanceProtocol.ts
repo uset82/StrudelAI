@@ -26,10 +26,23 @@ const recentEntries = 12;
 export function sharedLiveTake(take: LiveTakeSnapshot): LiveTakeSnapshot {
     let remainingText = 16_384;
     return {
-        ...take, section: take.section.slice(0, maxLabel),
-        next: take.next && {...take.next, label: take.next.label.slice(0, maxLabel)},
+        takeId: take.takeId,
+        bar: take.bar,
+        section: take.section.slice(0, maxLabel),
+        recording: take.recording,
+        state: take.state,
+        endBar: take.endBar,
+        elapsedSeconds: take.elapsedSeconds,
+        next: take.next && {
+            requestId: take.next.requestId,
+            label: take.next.label.slice(0, maxLabel),
+            targetBar: take.next.targetBar,
+        },
         ledger: take.ledger.slice(-recentEntries).map(entry => ({
-            ...entry, label: entry.label.slice(0, maxLabel),
+            requestId: entry.requestId,
+            label: entry.label.slice(0, maxLabel),
+            bar: entry.bar,
+            seconds: entry.seconds,
             changes: entry.changes.map(change => {
                 if (typeof change.value !== 'string') return change;
                 if (change.value.length <= 4096 && change.value.length <= remainingText) {

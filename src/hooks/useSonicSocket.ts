@@ -87,6 +87,32 @@ const pairedStartKey = Symbol('pairedTransportStart');
 type StartTicket = { allowsStart: () => boolean; began: boolean };
 type StudioRuntimeState = SonicSessionState & { [pairedStartKey]?: StartTicket };
 
+/**
+ * Ask /api/studio/capabilities whether this deployment runs in hosted standalone
+ * mode without a Socket.IO server (F-001). Loopback dev servers still connect.
+ */
+async function probeHostedStandalone(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1500);
+    try {
+        const response = await fetch('/api/studio/capabilities', { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) return false;
+        const payload = await response.json() as {
+            socket?: string;
+            access?: { socket?: string };
+            hostedPairing?: string;
+        } | null;
+        if (payload?.socket === 'standalone' || payload?.access?.socket === 'standalone') return true;
+        const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+        return payload?.hostedPairing === 'enabled' && !loopback;
+    } catch {
+        return false;
+    } finally {
+        window.clearTimeout(timer);
+    }
+}
+
 function resolveSocketUrl() {
     const fallback = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
@@ -228,6 +254,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     const audioInitPromiseRef = useRef<Promise<void> | null>(null);
     const lastDisplayedRef = useRef<string>('');
     const lastAppliedRef = useRef<string>('');
+    const mainLayerActiveRef = useRef(false);
     const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('idle');
     const [playbackError, setPlaybackError] = useState('');
     const [playbackRetry, setPlaybackRetry] = useState(0);
@@ -318,93 +345,93 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     }, [isAudioReady]);
 
     // Effect 1: socket connection
+    // Hosted standalone deployments have no Socket.IO server. Probe capabilities
+    // first so we never open a failing socket or emit reconnect storms (F-001).
     useEffect(() => {
-        // Prevent multiple socket instances
-        if (socketRef.current?.connected) {
-            console.log('[SonicSocket] Socket already connected, skipping initialization');
-            return;
-        }
+        if (socketRef.current?.connected) return;
 
-        console.log('[SonicSocket] Initializing socket...');
-        const socketUrl = resolveSocketUrl();
-        const roomId = resolveRoomId();
-        console.log('[SonicSocket] Connecting to:', socketUrl);
-        console.log('[SonicSocket] Room:', roomId);
+        let disposed = false;
+        const connectSocket = () => {
+            if (disposed) return;
+            const socketUrl = resolveSocketUrl();
+            const roomId = resolveRoomId();
 
-        const socket = io(socketUrl, {
-            query: { room: roomId },
-            transports: ['websocket', 'polling'],
-            reconnection: true,
-            reconnectionDelay: 1000,
-            reconnectionAttempts: 10,
-            timeout: 20000,
-            autoConnect: true
-        });
-        socketRef.current = socket;
+            const socket = io(socketUrl, {
+                query: { room: roomId },
+                transports: ['websocket', 'polling'],
+                reconnection: true,
+                reconnectionDelay: 1000,
+                reconnectionAttempts: 3,
+                timeout: 20000,
+                autoConnect: true
+            });
+            socketRef.current = socket;
 
-        // Connect the SSNN OSC Spike broadcaster to this client socket
-        import('@/lib/ssnn/osc').then(({ oscSpikeBroadcaster }) => {
-            oscSpikeBroadcaster.connectSocket((event, data) => {
-                if (socket.connected) {
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    socket.emit(event as any, data);
+            // Connect the SSNN OSC Spike broadcaster to this client socket
+            import('@/lib/ssnn/osc').then(({ oscSpikeBroadcaster }) => {
+                oscSpikeBroadcaster.connectSocket((event, data) => {
+                    if (socket.connected) {
+                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                        socket.emit(event as any, data);
+                    }
+                });
+            }).catch(err => {
+                console.warn('[SonicSocket] Failed to dynamic import oscSpikeBroadcaster:', err);
+            });
+
+            socket.on('connect', async () => {
+                setIsConnected(true);
+                setMessages(prev => [...prev, 'System: Connected to server']);
+            });
+
+            socket.on('disconnect', () => {
+                setIsConnected(false);
+                setMessages(prev => [...prev, 'System: Disconnected from server']);
+            });
+
+            socket.on('connect_error', (err) => {
+                const msg = (err as { message?: string })?.message || String(err);
+                setIsConnected(false);
+                if (!socketErrorNotifiedRef.current) {
+                    console.warn('[SonicSocket] WebSocket unavailable, running in standalone mode:', msg);
+                    setMessages(prev => [...prev, 'System: WebSocket unavailable, running in standalone mode.']);
+                    socketErrorNotifiedRef.current = true;
                 }
             });
-        }).catch(err => {
-            console.warn('[SonicSocket] Failed to dynamic import oscSpikeBroadcaster:', err);
-        });
 
-        socket.on('connect', async () => {
-            console.log('[SonicSocket] ✅ Connected to server');
-            setIsConnected(true);
-            setMessages(prev => [...prev, 'System: Connected to server']);
-        });
+            socket.on('sonic:state', (newState) => {
+                const session = hydrateSonicState({ ...newState, ssnn: undefined }, false);
+                if (!roomRestored.current) {
+                    roomRestored.current = true;
+                    restoreRoom?.(session);
+                }
+                setState(session);
+            });
 
-        socket.on('disconnect', () => {
-            console.log('[SonicSocket] ❌ Disconnected from server');
-            setIsConnected(false);
-            setMessages(prev => [...prev, 'System: Disconnected from server']);
-        });
+            socket.on('sonic:message', (msg) => {
+                setMessages(prev => [...prev, `AI: ${msg}`]);
+            });
 
-        socket.on('connect_error', (err) => {
-            const msg = (err as { message?: string })?.message || String(err);
-            setIsConnected(false);
-            // On some hosts or when using next dev without the custom server,
-            // the socket server won't exist. Treat this as a warning and fall back.
-            if (!socketErrorNotifiedRef.current) {
-                console.warn('[SonicSocket] WebSocket unavailable, running in standalone mode:', msg);
-                setMessages(prev => [...prev, 'System: WebSocket unavailable, running in standalone mode.']);
-                socketErrorNotifiedRef.current = true;
+            socket.on('sonic:error', (err) => {
+                console.error('[SonicSocket] Server error:', err);
+                setMessages(prev => [...prev, `Error: ${err}`]);
+            });
+        };
+
+        void probeHostedStandalone().then((standalone) => {
+            if (disposed) return;
+            if (standalone) {
+                if (!socketErrorNotifiedRef.current) {
+                    console.info('[SonicSocket] Hosted standalone mode: Socket.IO skipped.');
+                    socketErrorNotifiedRef.current = true;
+                }
+                return;
             }
-        });
-
-        socket.io.on('reconnect_attempt', (attempt) => {
-            console.log('[SonicSocket] Reconnect attempt', attempt);
-            setMessages(prev => [...prev, `System: Reconnecting... (attempt ${attempt})`]);
-        });
-
-        socket.on('sonic:state', (newState) => {
-            console.log('[SonicSocket] 📡 Received state:', newState);
-            const session = hydrateSonicState({ ...newState, ssnn: undefined }, false);
-            if (!roomRestored.current) {
-                roomRestored.current = true;
-                restoreRoom?.(session);
-            }
-            setState(session);
-        });
-
-        socket.on('sonic:message', (msg) => {
-            console.log('[SonicSocket] 🤖 Received message:', msg);
-            setMessages(prev => [...prev, `AI: ${msg}`]);
-        });
-
-        socket.on('sonic:error', (err) => {
-            console.error('[SonicSocket] Server error:', err);
-            setMessages(prev => [...prev, `Error: ${err}`]);
+            connectSocket();
         });
 
         return () => {
-            console.log('[SonicSocket] Cleaning up socket');
+            disposed = true;
             if (socketRef.current) {
                 socketRef.current.disconnect();
                 socketRef.current = null;
@@ -440,17 +467,25 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         const audition = state.isPlaying && studioAudition?.state === state ? studioAudition : null;
         const hash = JSON.stringify([displayHash, audition?.source, audition?.trackId]);
 
+        const wantsPlayback = state.isPlaying && displayCode !== 'silence';
+        // F-009: If the main rack layer is not active and playback is not requested,
+        // never clobber the Code editor's display code or interrupt audioLayers with a silence eval.
+        if (!wantsPlayback && !mainLayerActiveRef.current) {
+            if (!isAudioReady) setPlaybackStatus('idle');
+            return;
+        }
+
         if (displayHash !== lastDisplayedRef.current) {
             lastDisplayedRef.current = displayHash;
             setCurrentCode(displayCode);
         }
 
-        const wantsPlayback = state.isPlaying && displayCode !== 'silence';
         if (!isAudioReady) {
             setPlaybackStatus(wantsPlayback ? 'locked' : 'idle');
             return;
         }
         if (hash === lastAppliedRef.current) return;
+        mainLayerActiveRef.current = wantsPlayback;
         const transportArmed = state.isPlaying;
         const pendingStart = state[pairedStartKey];
         const cancelPairedStart = () => {

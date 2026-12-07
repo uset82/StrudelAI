@@ -1,0 +1,101 @@
+import type { InstrumentType } from '@/types/sonic';
+import { CODE_STEMS } from './codeMixerRouting';
+
+export type SetlistCue =
+    | {
+        id: string;
+        bar: number;
+        label: string;
+        kind: 'score';
+        source: string;
+        origin?: 'user' | 'ai';
+    }
+    | {
+        id: string;
+        bar: number;
+        label: string;
+        kind: 'ramp';
+        track: InstrumentType;
+        from: number;
+        to: number;
+        bars: number;
+        origin?: 'user' | 'ai';
+    }
+    | {
+        id: string;
+        bar: number;
+        label: string;
+        kind: 'gate';
+        track: InstrumentType;
+        control: 'mute' | 'solo';
+        enabled: boolean;
+        origin?: 'user' | 'ai';
+    };
+
+export type LiveSetlist = {
+    bars: number;
+    tailSeconds: number;
+    sectionsText: string;
+    checkTake?: boolean;
+    cues: SetlistCue[];
+};
+
+export const DEFAULT_LIVE_SETLIST: LiveSetlist = {
+    bars: 208,
+    tailSeconds: 2,
+    sectionsText: '',
+    checkTake: false,
+    cues: [],
+};
+
+const VALID_STEMS = new Set<string>(CODE_STEMS);
+
+export function isValidSetlistCue(value: unknown): value is SetlistCue {
+    if (!value || typeof value !== 'object') return false;
+    const raw = value as Record<string, unknown>;
+    if (typeof raw.id !== 'string' || !raw.id.trim()) return false;
+    if (typeof raw.bar !== 'number' || !Number.isInteger(raw.bar) || raw.bar < 1 || raw.bar > 4096) return false;
+    if (typeof raw.label !== 'string' || !raw.label.trim()) return false;
+    if (raw.kind === 'score') {
+        return typeof raw.source === 'string' && raw.source.trim().length > 0;
+    }
+    if (raw.kind === 'ramp') {
+        return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&
+            typeof raw.from === 'number' && Number.isFinite(raw.from) && raw.from >= 0 && raw.from <= 1 &&
+            typeof raw.to === 'number' && Number.isFinite(raw.to) && raw.to >= 0 && raw.to <= 1 &&
+            typeof raw.bars === 'number' && Number.isInteger(raw.bars) && raw.bars >= 1 && raw.bars <= 64;
+    }
+    if (raw.kind === 'gate') {
+        return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&
+            (raw.control === 'mute' || raw.control === 'solo') &&
+            typeof raw.enabled === 'boolean';
+    }
+    return false;
+}
+
+export function sortSetlistCues(cues: readonly SetlistCue[]): SetlistCue[] {
+    return [...cues].sort((a, b) => a.bar - b.bar || a.id.localeCompare(b.id));
+}
+
+export function parseStoredLiveSetlist(raw: string | null): LiveSetlist {
+    if (!raw) return { ...DEFAULT_LIVE_SETLIST };
+    try {
+        const parsed = JSON.parse(raw) as Partial<LiveSetlist> | null;
+        if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_LIVE_SETLIST };
+        const bars = typeof parsed.bars === 'number' && Number.isInteger(parsed.bars) && parsed.bars >= 1 && parsed.bars <= 4096
+            ? parsed.bars : DEFAULT_LIVE_SETLIST.bars;
+        const tailSeconds = typeof parsed.tailSeconds === 'number' && Number.isFinite(parsed.tailSeconds) && parsed.tailSeconds >= 0 && parsed.tailSeconds <= 60
+            ? parsed.tailSeconds : DEFAULT_LIVE_SETLIST.tailSeconds;
+        const sectionsText = typeof parsed.sectionsText === 'string' ? parsed.sectionsText : '';
+        const checkTake = Boolean(parsed.checkTake);
+        const cues = Array.isArray(parsed.cues) ? sortSetlistCues(parsed.cues.filter(isValidSetlistCue)) : [];
+        return { bars, tailSeconds, sectionsText, checkTake, cues };
+    } catch {
+        return { ...DEFAULT_LIVE_SETLIST };
+    }
+}
+
+export function isCheckTake(sections: readonly { bar: number; name: string }[], explicitCheckTake?: boolean): boolean {
+    if (explicitCheckTake) return true;
+    return sections.length > 0 && sections.every((s) => /^check\b/i.test(s.name.trim()));
+}

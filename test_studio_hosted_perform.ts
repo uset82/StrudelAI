@@ -1071,3 +1071,107 @@ test('perform edge cases: legacy v1 persisted sessions without commands field, c
     });
 });
 
+test('Phase 5 (F-016 & F-017): sliding renewal capped at 4h, /renew, /reissue-code without ending session, and HTTP /pair/request -> decide -> claim (File & PGlite)', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 10_000_000;
+        const service = new HostedPairingService({ store: harness.openStore(), now: () => now });
+        const handler = createHostedPairingHttpHandler(service, { allowedOrigins: [PROD_ORIGIN] });
+
+        // 1. Default code TTL is 5 minutes (300_000 ms).
+        const started = await callJson<HostedStartPairingResult>(handler, '/pair/start', {
+            headers: { Origin: PROD_ORIGIN },
+            body: { projectId: 'long-set', scopes: ['read', 'draft', 'perform'], snapshot: SNAPSHOT_REV3 },
+        });
+        assert.equal(started.status, 200);
+        assert.ok(started.payload.ok);
+        const owner = started.payload.result;
+        assert.equal(owner.pairExpiresAt, now + 5 * 60_000, harness.name);
+
+        const redeemed = await callJson<HostedRedeemResult>(handler, '/pair/redeem', { body: { code: owner.code } });
+        assert.ok(redeemed.payload.ok);
+        const client1 = redeemed.payload.result;
+        const ownerHeaders = { Origin: PROD_ORIGIN, Authorization: `Bearer ${owner.ownerToken}` };
+
+        // 2. Sliding renewal advances session expiry on sync + explicit /renew up to the 4h cap.
+        // Simulate periodic browser sync heartbeats every 20 s for 15 minutes (keeping the 30 s lease alive).
+        for (let step = 0; step < 45; step += 1) {
+            now += 20_000;
+            const hb = await callJson<HostedSyncResult>(handler, `/owner/${owner.sessionId}/sync`, {
+                headers: ownerHeaders,
+                body: { snapshot: SNAPSHOT_REV3 },
+            });
+            assert.equal(hb.status, 200, harness.name);
+        }
+        const renew1 = await callJson<{ expiresAt: number; maxExpiresAt: number }>(handler, `/owner/${owner.sessionId}/renew`, {
+            method: 'POST',
+            headers: ownerHeaders,
+            body: {},
+        });
+        assert.equal(renew1.status, 200, harness.name);
+        assert.ok(renew1.payload.ok);
+        assert.equal(renew1.payload.result.expiresAt, now + 20 * 60_000);
+        assert.equal(renew1.payload.result.maxExpiresAt, 10_000_000 + 4 * 60 * 60_000);
+
+        // 3. Reissue code keeps the same session alive and lets a new client redeem without ending session.
+        const reissued = await callJson<{ code: string; pairExpiresAt: number; expiresAt: number }>(
+            handler,
+            `/owner/${owner.sessionId}/reissue-code`,
+            { method: 'POST', headers: ownerHeaders, body: {} },
+        );
+        assert.equal(reissued.status, 200, harness.name);
+        assert.ok(reissued.payload.ok);
+        assert.notEqual(reissued.payload.result.code, owner.code);
+        assert.equal(reissued.payload.result.pairExpiresAt, now + 5 * 60_000);
+
+        const redeemed2 = await callJson<HostedRedeemResult>(handler, '/pair/redeem', {
+            body: { code: reissued.payload.result.code },
+        });
+        assert.equal(redeemed2.status, 200, harness.name);
+        assert.ok(redeemed2.payload.ok);
+        assert.equal(redeemed2.payload.result.sessionId, owner.sessionId);
+        assert.notEqual(redeemed2.payload.result.token, client1.token);
+
+        // 4. F-017 HTTP pair/request -> owner/pair-requests -> decide(approve) -> claim (single-use).
+        const pairReq = await callJson<{ requestId: string; phrase: string; claimToken: string; status: string }>(
+            handler,
+            '/pair/request',
+            { body: { scopes: ['read', 'draft', 'perform'], clientLabel: 'Stdio IDE' } },
+        );
+        assert.equal(pairReq.status, 200, harness.name);
+        assert.ok(pairReq.payload.ok);
+        const { requestId, phrase, claimToken } = pairReq.payload.result;
+        assert.match(phrase, /^[a-z]+-[a-z]+-[a-z]+$/);
+
+        const pendingList = await callJson<{ requests: Array<{ requestId: string; phrase: string }> }>(
+            handler,
+            '/owner/pair-requests',
+            { headers: { Origin: PROD_ORIGIN }, body: {} },
+        );
+        assert.equal(pendingList.status, 200);
+        assert.ok(pendingList.payload.ok && pendingList.payload.result.requests.some((r) => r.requestId === requestId));
+
+        const decided = await callJson(handler, `/owner/pair-requests/${requestId}/decide`, {
+            headers: { Origin: PROD_ORIGIN },
+            body: { decision: 'approve', sessionId: owner.sessionId, ownerToken: owner.ownerToken },
+        });
+        assert.equal(decided.status, 200, harness.name);
+
+        const claimed = await callJson<{ status: string; sessionId: string; token: string; scopes: string[] }>(
+            handler,
+            `/pair/request/${requestId}/claim`,
+            { method: 'POST', headers: { Authorization: `Bearer ${claimToken}` }, body: {} },
+        );
+        assert.equal(claimed.status, 200, harness.name);
+        assert.ok(claimed.payload.ok && claimed.payload.result.status === 'approved');
+        assert.equal(claimed.payload.result.sessionId, owner.sessionId);
+
+        // Second claim with the same claimToken fails (single-use).
+        const replayClaim = await callJson(handler, `/pair/request/${requestId}/claim`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${claimToken}` },
+            body: {},
+        });
+        assert.equal(replayClaim.status, 401, harness.name);
+    });
+});
+

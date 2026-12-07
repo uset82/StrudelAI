@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo, type KeyboardEvent } from 'react';
 import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, Wand2, WrapText, X, Zap } from 'lucide-react';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
-import { formatStrudelDisplayCode, subscribeScheduledHaps } from '@/lib/strudel/engine';
+import { formatStrudelDisplayCode, subscribeScheduledHaps, type DrumSampleStatus } from '@/lib/strudel/engine';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
 import { expandStrudelCompletion, strudelCompletionRange, type StrudelCompletion } from '@/lib/strudel/editorCompletions';
 import styles from './StudioChannels.module.css';
@@ -26,6 +26,7 @@ interface StrudelCodeViewProps {
     aiDraftTrack?: InstrumentType | null;
     playing?: boolean;
     isAudioReady?: boolean;
+    drumSampleStatus?: DrumSampleStatus;
     bpm?: number;
     musicalKey?: string | null;
     onUndo?: () => void;
@@ -52,6 +53,7 @@ export function StrudelCodeView({
     aiDraftTrack,
     playing = false,
     isAudioReady = false,
+    drumSampleStatus = 'idle',
     bpm,
     musicalKey,
     onUndo,
@@ -617,6 +619,14 @@ export function StrudelCodeView({
                         <i className={styles.footerDot} data-ready={isAudioReady ? 'true' : undefined} />
                         <span>{isAudioReady ? 'Audio engine ready' : 'Audio idle'}</span>
                     </span>
+                    {(isAudioReady || drumSampleStatus !== 'idle') && (
+                        <>
+                            <span className={styles.footerDivider} aria-hidden="true" />
+                            <span className={styles.footerMetric} data-drum-samples={drumSampleStatus === 'samples' ? 'samples' : 'fallback'}>
+                                {drumSampleStatus === 'samples' ? 'Drums: samples' : 'Drums: synth fallback'}
+                            </span>
+                        </>
+                    )}
                     <span className={styles.footerDivider} aria-hidden="true" />
                     <span className={styles.footerMetric}>{syntaxReport.activePatterns} active {syntaxReport.activePatterns === 1 ? 'pattern' : 'patterns'}</span>
                     {typeof bpm === 'number' && (

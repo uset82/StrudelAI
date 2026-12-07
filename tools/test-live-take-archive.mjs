@@ -19,13 +19,21 @@ async function download(label) {
 async function record(note) {
     const source = 'stack(\n // bass\n note("' + note + '*8").s("sine").gain(.3).release(.04)\n)';
     await page.locator('#strudel-code-editor').fill(source);
-    const master = await download('Start recorded take');
+    const existingIds = await saved.locator('option').evaluateAll(options => options.map(o => o.value)).catch(() => []);
+    let autoDownloaded = false;
+    const onAuto = () => { autoDownloaded = true; };
+    page.on('download', onAuto);
+    await page.getByRole('button',{name:'Start recorded take', exact:true}).click();
+    await page.locator('[data-live-take] summary').getByText('Ended', {exact:true}).waitFor({timeout:40000});
+    await page.waitForFunction(prevCount => document.querySelectorAll('select[aria-label="Saved take"] option').length > prevCount, existingIds.length);
+    assert.equal(autoDownloaded, false, 'F-013: takes stay in archive and must not auto-download by default');
+    page.off('download', onAuto);
+    const allIds = await saved.locator('option').evaluateAll(options => options.map(o => o.value));
+    const id = allIds.find(opt => !existingIds.includes(opt)) ?? allIds[0];
+    await saved.selectOption(id);
+    const master = await download('Download master');
     assert.match(master.name,/\.webm$/);
     assert.equal(master.bytes.subarray(0,4).toString('hex'),'1a45dfa3');
-    const shortId = master.name.match(/-take-([a-f\d]{8})\./)[1];
-    await page.waitForFunction(id => Array.from(document.querySelectorAll('option')).some(o => o.value.startsWith(id)),shortId);
-    const id = (await saved.locator('option').evaluateAll(options => options.map(o => o.value))).find(id => id.startsWith(shortId));
-    await saved.selectOption(id);
     const logged = await download('Download take log');
     const log = JSON.parse(logged.bytes.toString());
     assert.equal(log.takeId,id);
@@ -41,6 +49,22 @@ try {
     const first = await record('c3');
     const second = await record('e4');
     assert.notEqual(first.id,second.id);
+
+    // F-013: Check takes NEVER auto-download even when Auto-download masters is enabled.
+    await page.locator('[data-live-auto-download]').check();
+    await page.locator('[data-live-check-take]').check();
+    let checkAutoDownloaded = false;
+    const onCheckDl = () => { checkAutoDownloaded = true; };
+    page.on('download', onCheckDl);
+    await page.getByLabel('Length (bars)').fill('1');
+    await page.getByRole('button', { name: 'Start recorded take', exact: true }).click();
+    await page.locator('[data-live-take] summary').getByText('Ended', { exact: true }).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(300);
+    page.off('download', onCheckDl);
+    assert.equal(checkAutoDownloaded, false, 'F-013: check takes must never auto-download');
+    await page.locator('[data-live-check-take]').uncheck();
+    await page.locator('[data-live-auto-download]').uncheck();
+    await page.getByLabel('Length (bars)').fill('2');
     await page.reload({waitUntil:'domcontentloaded'});
     await page.getByLabel('Live take controls').click();
     for (const {id,master,logged} of [first,second]) {

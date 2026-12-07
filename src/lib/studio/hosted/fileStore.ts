@@ -356,4 +356,34 @@ export class FileHostedPairingStore implements HostedPairingStore {
             return true;
         });
     }
+
+    async listPendingMcpPairRequests(now: number): Promise<StoredHostedMcpSession[]> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            const found: StoredHostedMcpSession[] = [];
+            for (const entry of Object.values(doc.mcpSessions)) {
+                if (
+                    entry.idePairRequest &&
+                    entry.idePairRequest.status === 'pending' &&
+                    !entry.pairingSessionId &&
+                    entry.unpairedExpiresAt > now
+                ) {
+                    found.push(structuredClone(entry));
+                }
+            }
+            return found;
+        });
+    }
+
+    async findMcpSessionByPairRequestId(requestId: string): Promise<StoredHostedMcpSession | null> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            for (const entry of Object.values(doc.mcpSessions)) {
+                if (entry.idePairRequest?.requestId === requestId) {
+                    return structuredClone(entry);
+                }
+            }
+            return null;
+        });
+    }
 }

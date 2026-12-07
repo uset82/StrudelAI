@@ -5,6 +5,7 @@ import type { NextConfig } from "next";
 const hostedRouteTraceExcludes = ["docs/**", "NEWCHANGES/**", "*.pdf", "*.png"];
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   // Ensure Turbopack uses this project as the root (avoids picking D:\ by mistake)
   turbopack: {
     root: __dirname,

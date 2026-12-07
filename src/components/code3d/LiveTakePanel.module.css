@@ -6,21 +6,113 @@
     border-bottom: 1px solid var(--g3d-lichen);
     font-size: .8rem;
 }
-.panel summary { cursor: pointer; padding: .5rem .85rem; }
-.panel summary strong { margin-right: .8rem; }
-.panel summary span { margin-right: .75rem; font-variant-numeric: tabular-nums; color: var(--g3d-sage); }
-.panel summary [data-recording] { color: var(--g3d-sprout); }
-.controls { max-height: 32vh; overflow: auto; padding: 0 .8rem .6rem; }
-.row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .35rem; }
-.row label { display: grid; gap: .18rem; }
+.panel summary {
+    cursor: pointer;
+    padding: .5rem .85rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem .75rem;
+    list-style: none;
+}
+.panel summary::-webkit-details-marker { display: none; }
+.panel summary strong { margin-right: .25rem; color: var(--g3d-bone); }
+.panel summary span { font-variant-numeric: tabular-nums; color: var(--g3d-sage); }
+.panel summary [data-recording] { color: var(--g3d-sprout); font-weight: 600; }
+.tempoBadge { color: var(--g3d-brass) !important; font-weight: 600; }
+.controls { max-height: min(26vh, 210px); overflow: auto; padding: 0 .85rem .6rem; display: grid; gap: .4rem; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .25rem; }
+.row label { display: grid; gap: .18rem; color: var(--g3d-sage); }
+.checkLabel {
+    display: inline-flex !important;
+    align-items: center;
+    gap: .35rem;
+    min-height: 2.2rem;
+    cursor: pointer;
+    color: var(--g3d-bone) !important;
+}
 .row input, .row select, .row textarea {
     background: var(--g3d-subsoil); border: 1px solid var(--g3d-lichen); border-radius: 4px;
     color: var(--g3d-bone); font: inherit; padding: .35rem; max-width: 12rem;
 }
+.row input[type=checkbox] { width: auto; max-width: none; accent-color: var(--g3d-brass); }
 .row input[type=number] { width: 4.8rem; }
-.row button { min-height: 2.75rem; padding: .35rem .65rem; }
+.row button { min-height: 2.35rem; padding: .3rem .65rem; }
 .panel :focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
-.controls p { color: var(--g3d-rust, salmon); }
+.error { color: var(--g3d-rust, #e07a5f); margin: .2rem 0 0; }
+.notice { color: var(--g3d-brass); margin: .2rem 0 0; }
+.cueBlock {
+    border-top: 1px solid color-mix(in srgb, var(--g3d-lichen) 65%, transparent);
+    padding-top: .4rem;
+    display: grid;
+    gap: .3rem;
+}
+.cueHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+.cueHeader h4 {
+    margin: 0;
+    font-size: .74rem;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--g3d-sage);
+}
+.cueList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: .25rem;
+}
+.cueItem {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+    padding: .25rem .45rem;
+    border-radius: 4px;
+    background: var(--g3d-subsoil);
+    border: 1px solid color-mix(in srgb, var(--g3d-lichen) 55%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+.cueItem[data-status="applied"] { border-color: color-mix(in srgb, var(--g3d-sprout) 55%, transparent); }
+.cueItem[data-status="expired"] { border-color: color-mix(in srgb, var(--g3d-rust, #e07a5f) 65%, transparent); }
+.cueStatus {
+    font-size: .72rem;
+    padding: .08rem .35rem;
+    border-radius: 999px;
+    border: 1px solid var(--g3d-lichen);
+    text-transform: uppercase;
+}
+.cueCancel {
+    margin-left: auto;
+    min-height: 1.65rem !important;
+    padding: .1rem .4rem !important;
+    font-size: .75rem;
+}
+.ledgerTable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+.ledgerTable th, .ledgerTable td {
+    text-align: left;
+    padding: .24rem .4rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--g3d-lichen) 45%, transparent);
+    vertical-align: top;
+}
+.ledgerTable th {
+    color: var(--g3d-sage);
+    font-weight: 600;
+}
+.warnTag {
+    color: var(--g3d-brass);
+    font-size: .72rem;
+}
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }
 }

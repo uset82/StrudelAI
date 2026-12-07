@@ -1,10 +1,12 @@
 import type { CodeMixChannel, CodeMixerStrip } from '../audio/codePlaybackMixer';
+import type { InstrumentType } from '@/types/sonic';
 import type { LiveTakeSnapshot } from './liveTake';
 
 export type TakeStart = {
     takeId: string; source: string; bpm: number; bars: number; tailSeconds: number;
     sections: {bar: number; name: string}[]; mixer: Record<CodeMixChannel, CodeMixerStrip>;
     downbeatOffsetSeconds: number;
+    finalMix?: Partial<Record<InstrumentType, number>>;
 };
 export type TakeLog = LiveTakeSnapshot & { version: 1; start?: TakeStart };
 type TakeFiles = { log: TakeLog; audio: Blob | null; filename: string };

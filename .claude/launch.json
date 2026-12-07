@@ -7,6 +7,13 @@
       "runtimeArgs": ["--import", "tsx", "--input-type=module", "-e", "process.env.PORT = '3163'; await import('./server.ts');"],
       "port": 3163,
       "url": "http://127.0.0.1:3163"
+    },
+    {
+      "name": "strudel-live-dj-3171",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "process.env.AETHER_HOSTED_PAIRING = '1'; process.env.AETHER_HOSTED_PAIRING_ORIGINS = 'http://127.0.0.1:3171,http://localhost:3171'; process.argv = [process.execPath, './node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', '3171']; await import('./node_modules/next/dist/bin/next');"],
+      "port": 3171,
+      "url": "http://127.0.0.1:3171"
     }
   ]
 }

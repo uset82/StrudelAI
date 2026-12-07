@@ -698,6 +698,36 @@ export class PostgresHostedPairingStore implements HostedPairingStore {
         );
         return effectiveRowCount(deleted) === 1;
     }
+
+    async listPendingMcpPairRequests(now: number): Promise<StoredHostedMcpSession[]> {
+        const result = await this.exec<SessionRow>(
+            `SELECT version, data FROM ${this.mcpTable}
+             WHERE pairing_session_id IS NULL AND unpaired_expires_at > $1`,
+            [now],
+        );
+        const out: StoredHostedMcpSession[] = [];
+        for (const row of result.rows) {
+            const decoded = decodeMcpSessionRow(row);
+            if (decoded.idePairRequest?.status === 'pending') {
+                out.push(decoded);
+            }
+        }
+        return out;
+    }
+
+    async findMcpSessionByPairRequestId(requestId: string): Promise<StoredHostedMcpSession | null> {
+        const result = await this.exec<SessionRow>(
+            `SELECT version, data FROM ${this.mcpTable}`,
+            [],
+        );
+        for (const row of result.rows) {
+            const decoded = decodeMcpSessionRow(row);
+            if (decoded.idePairRequest?.requestId === requestId) {
+                return decoded;
+            }
+        }
+        return null;
+    }
 }
 
 export interface PostgresHostedRateLimiterOptions {

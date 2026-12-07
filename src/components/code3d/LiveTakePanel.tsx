@@ -2,20 +2,28 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import type { InstrumentType } from '@/types/sonic';
-import type { LiveTake } from '@/lib/studio/liveTake';
+import type { LiveChange, LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive } from '@/lib/studio/takeArchive';
+import { sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
 import styles from './LiveTakePanel.module.css';
 
-export type TakeSetup = { bars: number; tailSeconds: number; sections: { bar: number; name: string }[] };
+export type TakeSetup = {
+    bars: number;
+    tailSeconds: number;
+    sections: { bar: number; name: string }[];
+    checkTake?: boolean;
+    setlistCues?: SetlistCue[];
+};
 export type TakeGrid = 'next_bar' | 'next_phrase';
 export type TakeMove =
-    | { type: 'edit'; grid: TakeGrid; label: string }
-    | { type: 'gate'; grid: TakeGrid; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean }
-    | { type: 'ramp'; grid: TakeGrid; track: InstrumentType; from: number; to: number; bars: number };
+    | { type: 'edit'; grid: TakeGrid; label: string; targetBar?: number; source?: string }
+    | { type: 'gate'; grid: TakeGrid; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; targetBar?: number }
+    | { type: 'ramp'; grid: TakeGrid; track: InstrumentType; from: number; to: number; bars: number; targetBar?: number };
+export type TakeMoveOutcome = { notice?: string; targetBar?: number; leadBars?: number } | void;
 
-function readSections(text: string, endBar: number) {
+export function readSectionsText(text: string, endBar: number) {
     const result = text.split('\n').filter(line => line.trim()).map(line => {
         const match = line.trim().match(/^(\d+)\s+(.+)$/);
         if (!match) throw Error('Enter each section as its first bar followed by its name.');
@@ -27,18 +35,76 @@ function readSections(text: string, endBar: number) {
     return result;
 }
 
-export function LiveTakePanel({ take, archive, onStart, onMove, onExport, masterRecording }: {
-    take: LiveTake; onStart(config: TakeSetup): Promise<void>; onMove(move: TakeMove): void;
-    archive: TakeArchive; onExport(): void; masterRecording: boolean;
+function summarizeChanges(changes: readonly LiveChange[]): string {
+    if (!changes.length) return '–';
+    const gainFrom = changes.find(c => c.kind === 'gainFrom')?.value;
+    const gainTo = changes.find(c => c.kind === 'gainTo')?.value;
+    const dur = changes.find(c => c.kind === 'durationBars')?.value;
+    if (gainFrom !== undefined && gainTo !== undefined) {
+        return `${gainFrom} → ${gainTo}${dur ? ` (${dur}b)` : ''}`;
+    }
+    const finalGain = changes.find(c => c.kind === 'finalGain');
+    if (finalGain) {
+        return changes.map(c => `${c.track}=${c.value}`).join(', ');
+    }
+    const sourceChange = changes.find(c => c.kind === 'source');
+    if (sourceChange) {
+        const tracks = changes.filter(c => c.kind === 'pattern').map(c => c.track);
+        return tracks.length ? `code (${tracks.join(', ')})` : 'score snapshot';
+    }
+    return changes.map(c => `${c.track} ${c.kind}=${String(c.value)}`).join(', ');
+}
+
+function describeSetlistCue(cue: SetlistCue): string {
+    if (cue.kind === 'score') return 'score snapshot';
+    if (cue.kind === 'ramp') return `${cue.track} ${cue.from} → ${cue.to} (${cue.bars}b)`;
+    return `${cue.track} ${cue.control} ${cue.enabled ? 'on' : 'off'}`;
+}
+
+export function LiveTakePanel({
+    take,
+    archive,
+    takeBpm,
+    tempoUncommittedReason,
+    tempoLockedMessage,
+    currentEditorSource,
+    setlist,
+    onSetlistChange,
+    autoDownloadMasters,
+    onAutoDownloadMastersChange,
+    agentLatencyBars = 0,
+    onStart,
+    onMove,
+    onCancelCue,
+    onClearCues,
+    onExport,
+    masterRecording,
+}: {
+    take: LiveTake;
+    archive: TakeArchive;
+    takeBpm: number;
+    tempoUncommittedReason?: string;
+    tempoLockedMessage?: string;
+    currentEditorSource: string;
+    setlist: LiveSetlist;
+    onSetlistChange: (next: LiveSetlist) => void;
+    autoDownloadMasters: boolean;
+    onAutoDownloadMastersChange: (enabled: boolean) => void;
+    agentLatencyBars?: number;
+    onStart(config: TakeSetup): Promise<void>;
+    onMove(move: TakeMove): TakeMoveOutcome;
+    onCancelCue(requestId: string): void;
+    onClearCues(): void;
+    onExport(): void;
+    masterRecording: boolean;
 }) {
     const snap = useSyncExternalStore(take.subscribe, take.snapshot, take.snapshot);
     const savedTakes = useSyncExternalStore(archive.subscribe, archive.snapshot, archive.snapshot);
+    const [panelOpen, setPanelOpen] = useState(false);
     const [savedId, setSavedId] = useState('');
     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
-    const [bars, setBars] = useState(208);
-    const [tail, setTail] = useState(2);
-    const [sections, setSections] = useState('');
     const [grid, setGrid] = useState<TakeGrid>('next_bar');
+    const [cueBar, setCueBar] = useState(9);
     const [track, setTrack] = useState<InstrumentType>('bass');
     const [moveKind, setMoveKind] = useState('ramp');
     const [from, setFrom] = useState(0.44);
@@ -46,84 +112,572 @@ export function LiveTakePanel({ take, archive, onStart, onMove, onExport, master
     const [rampBars, setRampBars] = useState(2);
     const [label, setLabel] = useState('');
     const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
     const [starting, setStarting] = useState(false);
+    const [confirmStop, setConfirmStop] = useState(false);
+
     const active = snap.state === 'running' || snap.state === 'tail';
+    const cues = snap.cues ?? [];
+    const armedCues = cues.filter(c => c.status === 'armed');
     const showCurrentLog = Boolean(snap.takeId && (active || !savedTakes.some(item => item.takeId === snap.takeId)));
+    const bars = setlist.bars;
+    const tail = setlist.tailSeconds;
+    const sections = setlist.sectionsText;
+
+    const updateSetlist = (patch: Partial<LiveSetlist>) => {
+        onSetlistChange({ ...setlist, ...patch });
+    };
+
     const downloadSaved = async (audio: boolean) => {
         if (!selected) return;
         try {
             const files = await archive.get(selected.takeId);
             if (audio && files.audio) triggerFileDownload(files.audio, files.filename);
-            else if (!audio) triggerFileDownload(JSON.stringify(files.log, null, 2), 'take-' + selected.takeId.slice(0,8) + '-ledger.json', 'application/json');
+            else if (!audio) triggerFileDownload(JSON.stringify(files.log, null, 2), 'take-' + selected.takeId.slice(0, 8) + '-ledger.json', 'application/json');
             setError('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not read the saved take.'); }
     };
+
     const start = async () => {
-        setError(''); setStarting(true);
+        setError('');
+        setNotice('');
+        setConfirmStop(false);
+        if (tempoUncommittedReason) {
+            setError(tempoUncommittedReason);
+            return;
+        }
+        setStarting(true);
         try {
             if (!Number.isInteger(bars) || bars < 1 || bars > 4096 || !Number.isFinite(tail) || tail < 0 || tail > 60) {
-                throw Error('Use 1â€“4096 bars and a tail between 0 and 60 seconds.');
+                throw Error('Use 1–4096 bars and a tail between 0 and 60 seconds.');
             }
-            await onStart({ bars, tailSeconds: tail, sections: readSections(sections, bars) });
+            await onStart({
+                bars,
+                tailSeconds: tail,
+                sections: readSectionsText(sections, bars),
+                checkTake: Boolean(setlist.checkTake),
+                setlistCues: setlist.cues,
+            });
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not start the take.');
         } finally {
             setStarting(false);
         }
     };
+
+    const requestStop = () => {
+        if (!active) return;
+        if (masterRecording && !confirmStop) {
+            setConfirmStop(true);
+            return;
+        }
+        setConfirmStop(false);
+        take.stop();
+    };
+
     const arm = (move: TakeMove) => {
         setError('');
+        setNotice('');
         try {
             if (move.type === 'ramp' && (![move.from, move.to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
                 || !Number.isInteger(move.bars) || move.bars < 1 || move.bars > 64)) {
-                throw Error('Use gains from 0 to 1 and a ramp of 1â€“64 bars.');
+                throw Error('Use gains from 0 to 1 and a ramp of 1–64 bars.');
             }
-            onMove(move);
+            const outcome = onMove(move);
+            if (outcome?.notice) setNotice(outcome.notice);
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not arm the change.'); }
     };
-    return <details className={styles.panel} data-live-take={snap.state}>
-        <summary aria-label="Live take controls">
-            <strong>Live take</strong>
-            {snap.takeId && <><span>Bar {snap.bar} / {snap.endBar}</span><span>{snap.section}</span></>}
-            <span data-recording={masterRecording || undefined}>{masterRecording ? 'Recording' : snap.state === 'ended' ? 'Ended' : 'Standby'}</span>
-            {snap.next && <span>Armed Â· {snap.next.label} Â· bar {snap.next.targetBar}</span>}
-        </summary>
-        <div className={styles.controls}>
-            <div className={styles.row}>
-                <label>Length (bars)<input type="number" min={1} max={4096} value={bars} disabled={active || starting} onChange={e => setBars(e.target.valueAsNumber)}/></label>
-                <label>Echo tail (s)<input type="number" min={0} max={60} step={0.1} value={tail} disabled={active || starting} onChange={e => setTail(e.target.valueAsNumber)}/></label>
-                <label>Section map<textarea rows={2} placeholder={'1 Intro\n17 First drop'} value={sections} disabled={active || starting} onChange={e => setSections(e.target.value)}/></label>
-                <button type="button" className={'optical-key ' + (active ? 'optical-key--alive' : 'optical-key--commit')} disabled={starting || (!active && masterRecording)} onClick={() => active ? take.stop() : void start()}>{active ? 'Stop and save take' : 'Start recorded take'}</button>
-                {showCurrentLog && <button type="button" className="optical-key optical-key--secondary" onClick={onExport}>Download take log</button>}
+
+    const addSetlistScoreCue = () => {
+        setError('');
+        setNotice('');
+        if (!Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars) {
+            setError(`Choose a cue bar between 1 and ${bars}.`);
+            return;
+        }
+        if (!currentEditorSource.trim()) {
+            setError('Enter Strudel code in the editor before capturing a score cue.');
+            return;
+        }
+        const cue: SetlistCue = {
+            id: globalThis.crypto.randomUUID(),
+            bar: cueBar,
+            label: label.trim() || `Score @ bar ${cueBar}`,
+            kind: 'score',
+            source: currentEditorSource,
+            origin: 'user',
+        };
+        updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+        setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+    };
+
+    const addSetlistMixCue = () => {
+        setError('');
+        setNotice('');
+        if (!Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars) {
+            setError(`Choose a cue bar between 1 and ${bars}.`);
+            return;
+        }
+        if (moveKind === 'ramp') {
+            if (![from, to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+                || !Number.isInteger(rampBars) || rampBars < 1 || rampBars > 64) {
+                setError('Use gains from 0 to 1 and a ramp of 1–64 bars.');
+                return;
+            }
+            const cue: SetlistCue = {
+                id: globalThis.crypto.randomUUID(),
+                bar: cueBar,
+                label: label.trim() || `${track} fader ramp`,
+                kind: 'ramp',
+                track,
+                from,
+                to,
+                bars: rampBars,
+                origin: 'user',
+            };
+            updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+            setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+            return;
+        }
+        const control = moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo';
+        const enabled = moveKind === 'mute' || moveKind === 'solo';
+        const cue: SetlistCue = {
+            id: globalThis.crypto.randomUUID(),
+            bar: cueBar,
+            label: label.trim() || `${track} ${control} ${enabled ? 'on' : 'off'}`,
+            kind: 'gate',
+            track,
+            control,
+            enabled,
+            origin: 'user',
+        };
+        updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+        setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+    };
+
+    const removeSetlistCue = (id: string) => {
+        updateSetlist({ cues: setlist.cues.filter(c => c.id !== id) });
+    };
+
+    return (
+        <details
+            className={styles.panel}
+            data-live-take={snap.state}
+            open={panelOpen}
+            onToggle={event => setPanelOpen(event.currentTarget.open)}
+        >
+            <summary aria-label="Live take controls" data-live-summary>
+                <strong>Live take</strong>
+                <span className={styles.tempoBadge} data-live-take-tempo={takeBpm}>Take tempo {takeBpm} BPM</span>
+                {snap.takeId && <>
+                    <span data-live-bar>Bar {snap.bar} / {snap.endBar}</span>
+                    {active && <span data-live-phrase>Phrase {snap.phrase ?? Math.max(1, Math.floor(Math.max(0, snap.bar - 1) / 8) + 1)}</span>}
+                    {snap.section && <span data-live-section>{snap.section}</span>}
+                </>}
+                <span data-recording={masterRecording || undefined} data-live-status>
+                    {masterRecording ? 'Recording' : snap.state === 'ended' ? 'Ended' : active ? 'Running' : 'Standby'}
+                </span>
+                {snap.next && (
+                    <span data-live-next>
+                        Armed · {snap.next.label} · bar {snap.next.targetBar}
+                        {typeof snap.beatsToNextCue === 'number' && active ? ` · in ${snap.beatsToNextCue} beats` : ''}
+                    </span>
+                )}
+            </summary>
+
+            <div className={styles.controls}>
+                <div className={styles.row}>
+                    <label>
+                        Length (bars)
+                        <input
+                            type="number"
+                            min={1}
+                            max={4096}
+                            data-live-length
+                            value={bars}
+                            disabled={active || starting}
+                            onChange={e => updateSetlist({ bars: e.target.valueAsNumber })}
+                        />
+                    </label>
+                    <label>
+                        Echo tail (s)
+                        <input
+                            type="number"
+                            min={0}
+                            max={60}
+                            step={0.1}
+                            data-live-tail
+                            value={tail}
+                            disabled={active || starting}
+                            onChange={e => updateSetlist({ tailSeconds: e.target.valueAsNumber })}
+                        />
+                    </label>
+                    <label>
+                        Section map
+                        <textarea
+                            rows={2}
+                            data-live-sections
+                            placeholder={'1 Intro\n17 First drop'}
+                            value={sections}
+                            disabled={active || starting}
+                            onChange={e => updateSetlist({ sectionsText: e.target.value })}
+                        />
+                    </label>
+                    <label className={styles.checkLabel}>
+                        <input
+                            type="checkbox"
+                            data-live-check-take
+                            checked={Boolean(setlist.checkTake)}
+                            disabled={active || starting}
+                            onChange={e => updateSetlist({ checkTake: e.target.checked })}
+                        />
+                        <span>Check take</span>
+                    </label>
+                    <label className={styles.checkLabel}>
+                        <input
+                            type="checkbox"
+                            data-live-auto-download
+                            checked={autoDownloadMasters}
+                            onChange={e => onAutoDownloadMastersChange(e.target.checked)}
+                        />
+                        <span>Auto-download masters</span>
+                    </label>
+                    <button
+                        type="button"
+                        data-live-start
+                        className="optical-key optical-key--commit"
+                        disabled={active || starting || masterRecording || Boolean(tempoUncommittedReason)}
+                        title={tempoUncommittedReason || 'Start recorded take'}
+                        onClick={() => void start()}
+                    >
+                        Start recorded take
+                    </button>
+                    {!confirmStop ? (
+                        <button
+                            type="button"
+                            data-live-stop
+                            className={'optical-key ' + (active ? 'optical-key--alive' : 'optical-key--secondary')}
+                            disabled={!active}
+                            onClick={requestStop}
+                        >
+                            Stop take
+                        </button>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                data-live-confirm-stop
+                                className="optical-key optical-key--commit"
+                                onClick={requestStop}
+                            >
+                                Confirm stop &amp; save
+                            </button>
+                            <button
+                                type="button"
+                                data-live-keep-recording
+                                className="optical-key optical-key--secondary"
+                                onClick={() => setConfirmStop(false)}
+                            >
+                                Keep recording
+                            </button>
+                        </>
+                    )}
+                    {showCurrentLog && (
+                        <button
+                            type="button"
+                            data-live-export-log
+                            className="optical-key optical-key--secondary"
+                            onClick={onExport}
+                        >
+                            Download take log
+                        </button>
+                    )}
+                </div>
+
+                <div className={styles.row} data-live-cue-controls>
+                    {snap.state === 'running' ? (
+                        <label>
+                            Change on
+                            <select data-live-grid value={grid} onChange={e => setGrid(e.target.value as TakeGrid)}>
+                                <option value="next_bar">Next bar</option>
+                                <option value="next_phrase">Next 8-bar phrase</option>
+                            </select>
+                        </label>
+                    ) : (
+                        <label>
+                            Cue bar
+                            <input
+                                type="number"
+                                min={1}
+                                max={bars}
+                                data-live-cue-bar
+                                value={cueBar}
+                                disabled={active}
+                                onChange={e => setCueBar(e.target.valueAsNumber)}
+                            />
+                        </label>
+                    )}
+                    <label>
+                        Edit label
+                        <input
+                            type="text"
+                            maxLength={80}
+                            data-live-label
+                            placeholder="Tunnel answer"
+                            value={label}
+                            onChange={e => setLabel(e.target.value)}
+                        />
+                    </label>
+                    {snap.state === 'running' ? (
+                        <button
+                            type="button"
+                            data-live-arm-edit
+                            className="optical-key optical-key--secondary"
+                            onClick={() => arm({ type: 'edit', grid, label: label.trim() || 'Editor change' })}
+                        >
+                            Arm editor change
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            data-live-add-score-cue
+                            className="optical-key optical-key--secondary"
+                            disabled={active}
+                            onClick={addSetlistScoreCue}
+                        >
+                            Add score cue
+                        </button>
+                    )}
+                    <label>
+                        Fader
+                        <select data-live-track value={track} onChange={e => setTrack(e.target.value as InstrumentType)}>
+                            {CODE_STEMS.map(id => <option key={id} value={id}>{id}</option>)}
+                        </select>
+                    </label>
+                    <label>
+                        Mix change
+                        <select data-live-move-kind value={moveKind} onChange={e => setMoveKind(e.target.value)}>
+                            <option value="ramp">Fader ramp</option>
+                            <option value="mute">Mute</option>
+                            <option value="unmute">Unmute</option>
+                            <option value="solo">Solo</option>
+                            <option value="unsolo">Clear solo</option>
+                        </select>
+                    </label>
+                    {moveKind === 'ramp' ? (
+                        <>
+                            <label>
+                                From
+                                <input type="number" min={0} max={1} step=".01" data-live-from value={from} onChange={e => setFrom(e.target.valueAsNumber)} />
+                            </label>
+                            <label>
+                                To
+                                <input type="number" min={0} max={1} step=".01" data-live-to value={to} onChange={e => setTo(e.target.valueAsNumber)} />
+                            </label>
+                            <label>
+                                Ramp bars
+                                <input type="number" min={1} max={64} data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                            </label>
+                            {snap.state === 'running' ? (
+                                <button
+                                    type="button"
+                                    data-live-arm-mix
+                                    className="optical-key optical-key--secondary"
+                                    onClick={() => arm({ type: 'ramp', grid, track, from, to, bars: rampBars })}
+                                >
+                                    Arm fader ramp
+                                </button>
+                            ) : (
+                                <button
+                                    type="button"
+                                    data-live-add-mix-cue
+                                    className="optical-key optical-key--secondary"
+                                    disabled={active}
+                                    onClick={addSetlistMixCue}
+                                >
+                                    Add ramp cue
+                                </button>
+                            )}
+                        </>
+                    ) : snap.state === 'running' ? (
+                        <button
+                            type="button"
+                            data-live-arm-mix
+                            className="optical-key optical-key--secondary"
+                            onClick={() => arm({
+                                type: 'gate',
+                                grid,
+                                track,
+                                control: moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo',
+                                enabled: moveKind === 'mute' || moveKind === 'solo',
+                            })}
+                        >
+                            Arm {moveKind === 'unsolo' ? 'clear solo' : moveKind}
+                        </button>
+                    ) : (
+                        <button
+                            type="button"
+                            data-live-add-mix-cue
+                            className="optical-key optical-key--secondary"
+                            disabled={active}
+                            onClick={addSetlistMixCue}
+                        >
+                            Add {moveKind === 'unsolo' ? 'clear solo' : moveKind} cue
+                        </button>
+                    )}
+                </div>
+
+                {!active && setlist.cues.length > 0 && (
+                    <div className={styles.cueBlock} data-live-setlist>
+                        <div className={styles.cueHeader}>
+                            <h4>Setlist cues ({setlist.cues.length})</h4>
+                            <button
+                                type="button"
+                                data-live-clear-setlist
+                                className="optical-key optical-key--secondary"
+                                onClick={() => updateSetlist({ cues: [] })}
+                            >
+                                Clear setlist
+                            </button>
+                        </div>
+                        <ul className={styles.cueList}>
+                            {setlist.cues.map(cue => (
+                                <li key={cue.id} className={styles.cueItem} data-live-setlist-cue={cue.id}>
+                                    <strong>Bar {cue.bar}</strong>
+                                    <span>{cue.label}</span>
+                                    <span>{describeSetlistCue(cue)}</span>
+                                    {cue.origin === 'ai' && <span className={styles.cueStatus}>AI approved</span>}
+                                    <button
+                                        type="button"
+                                        className={`optical-key optical-key--secondary ${styles.cueCancel}`}
+                                        aria-label={`Remove ${cue.label}`}
+                                        onClick={() => removeSetlistCue(cue.id)}
+                                    >
+                                        ✕
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
+                {cues.length > 0 && (
+                    <div className={styles.cueBlock} data-live-cue-list>
+                        <div className={styles.cueHeader}>
+                            <h4>Cue queue ({armedCues.length} armed · {cues.length} total)</h4>
+                            {armedCues.length > 0 && (
+                                <button
+                                    type="button"
+                                    data-live-clear-cues
+                                    className="optical-key optical-key--secondary"
+                                    onClick={onClearCues}
+                                >
+                                    Clear cues
+                                </button>
+                            )}
+                        </div>
+                        <ul className={styles.cueList}>
+                            {cues.map(cue => (
+                                <li key={cue.requestId} className={styles.cueItem} data-status={cue.status} data-live-cue-item={cue.requestId}>
+                                    <strong>Bar {cue.targetBar}</strong>
+                                    <span>{cue.label}</span>
+                                    <span className={styles.cueStatus}>{cue.status}</span>
+                                    <span>lead +{cue.leadBars}b</span>
+                                    {cue.status === 'armed' && agentLatencyBars > 0 && cue.leadBars < agentLatencyBars && (
+                                        <span className={styles.warnTag} data-live-lead-warning>
+                                            Lead shorter than agent RTT ({agentLatencyBars}b)
+                                        </span>
+                                    )}
+                                    {cue.notice && <span className={styles.notice}>{cue.notice}</span>}
+                                    {cue.reason && <span className={styles.error}>{cue.reason}</span>}
+                                    {cue.status === 'armed' && (
+                                        <button
+                                            type="button"
+                                            data-live-cancel-cue={cue.requestId}
+                                            className={`optical-key optical-key--secondary ${styles.cueCancel}`}
+                                            aria-label={`Cancel ${cue.label}`}
+                                            onClick={() => onCancelCue(cue.requestId)}
+                                        >
+                                            ✕
+                                        </button>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
+                {(cues.length > 0 || snap.ledger.length > 0) && (
+                    <div className={styles.cueBlock}>
+                        <div className={styles.cueHeader}>
+                            <h4>Take ledger ({snap.ledger.length} confirmed)</h4>
+                        </div>
+                        <table className={styles.ledgerTable} data-live-ledger>
+                            <thead>
+                                <tr>
+                                    <th>Bar</th>
+                                    <th>Cue</th>
+                                    <th>Planned → Actual</th>
+                                    <th>Status</th>
+                                    <th>Value</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {(cues.length > 0 ? cues : snap.ledger.map(entry => ({
+                                    requestId: entry.requestId,
+                                    label: entry.label,
+                                    plannedBar: entry.plannedBar ?? entry.bar,
+                                    targetBar: entry.bar,
+                                    actualBar: entry.bar,
+                                    leadBars: 0,
+                                    status: 'applied' as const,
+                                    changes: entry.changes,
+                                    reason: undefined,
+                                    notice: undefined,
+                                }))).map(row => (
+                                    <tr key={row.requestId} data-live-ledger-row={row.status}>
+                                        <td>{row.actualBar ?? row.targetBar}</td>
+                                        <td>{row.label}</td>
+                                        <td>{row.plannedBar} → {row.actualBar ?? '–'}</td>
+                                        <td>{row.status}{row.reason ? `: ${row.reason}` : ''}</td>
+                                        <td>{summarizeChanges(row.changes)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+
+                {selected && (
+                    <div className={styles.row} data-live-archive>
+                        <label>
+                            Saved take
+                            <select aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
+                                {savedTakes.map(item => (
+                                    <option value={item.takeId} key={item.takeId}>
+                                        {new Date(item.savedAt).toLocaleString()} · {item.takeId.slice(0, 8)}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <button type="button" data-live-download-log className="optical-key optical-key--secondary" onClick={() => void downloadSaved(false)}>
+                            {showCurrentLog ? 'Download saved log' : 'Download take log'}
+                        </button>
+                        <button type="button" data-live-download-master className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved(true)}>
+                            Download master
+                        </button>
+                        {!selected.filename && <span>The audio is unavailable for this take.</span>}
+                        {archive.isTemporary(selected.takeId) && (
+                            <p role="status">Browser storage is unavailable. Download this take before closing the tab.</p>
+                        )}
+                    </div>
+                )}
+
+                {tempoUncommittedReason && <p role="alert" className={styles.error} data-live-tempo-uncommitted>{tempoUncommittedReason}</p>}
+                {tempoLockedMessage && <p role="alert" className={styles.error} data-live-tempo-locked>{tempoLockedMessage}</p>}
+                {notice && <p role="status" className={styles.notice} data-live-notice>{notice}</p>}
+                {error && <p role="alert" className={styles.error} data-live-error>{error}</p>}
             </div>
-            {snap.state === 'running' && <div className={styles.row}>
-                <label>Change on<select value={grid} onChange={e => setGrid(e.target.value as TakeGrid)}><option value="next_bar">Next bar</option><option value="next_phrase">Next 8-bar phrase</option></select></label>
-                <label>Edit label<input type="text" maxLength={80} placeholder="Tunnel answer" value={label} onChange={e => setLabel(e.target.value)}/></label>
-                <button type="button" className="optical-key optical-key--secondary" onClick={() => arm({type:'edit', grid, label:label.trim() || 'Editor change'})}>Arm editor change</button>
-                <label>Fader<select value={track} onChange={e => setTrack(e.target.value as InstrumentType)}>{CODE_STEMS.map(id => <option key={id} value={id}>{id}</option>)}</select></label>
-                <label>Mix change<select value={moveKind} onChange={e => setMoveKind(e.target.value)}>
-                    <option value="ramp">Fader ramp</option><option value="mute">Mute</option><option value="unmute">Unmute</option>
-                    <option value="solo">Solo</option><option value="unsolo">Clear solo</option>
-                </select></label>
-                {moveKind === 'ramp' ? <><label>From<input type="number" min={0} max={1} step=".01" value={from} onChange={e => setFrom(e.target.valueAsNumber)}/></label>
-                <label>To<input type="number" min={0} max={1} step=".01" value={to} onChange={e => setTo(e.target.valueAsNumber)}/></label>
-                <label>Ramp bars<input type="number" min={1} max={64} value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)}/></label>
-                <button type="button" className="optical-key optical-key--secondary" onClick={() => arm({type:'ramp', grid, track, from, to, bars:rampBars})}>Arm fader ramp</button></> :
-                    <button type="button" className="optical-key optical-key--secondary" onClick={() => arm({type:'gate', grid, track,
-                        control: moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo', enabled: moveKind === 'mute' || moveKind === 'solo'})}>
-                        Arm {moveKind === 'unsolo' ? 'clear solo' : moveKind}
-                    </button>}
-            </div>}
-            {selected && <div className={styles.row}>
-                <label>Saved take<select aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
-                    {savedTakes.map(item => <option value={item.takeId} key={item.takeId}>{new Date(item.savedAt).toLocaleString()} Â· {item.takeId.slice(0,8)}</option>)}
-                </select></label>
-                <button type="button" className="optical-key optical-key--secondary" onClick={() => void downloadSaved(false)}>{showCurrentLog ? 'Download saved log' : 'Download take log'}</button>
-                <button type="button" className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved(true)}>Download master</button>
-                {!selected.filename && <span>The audio is unavailable for this take.</span>}
-                {archive.isTemporary(selected.takeId) && <p role="status">Browser storage is unavailable. Download this take before closing the tab.</p>}
-            </div>}
-            {error && <p role="alert">{error}</p>}
-        </div>
-    </details>;
+        </details>
+    );
 }

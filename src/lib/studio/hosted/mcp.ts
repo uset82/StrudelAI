@@ -26,13 +26,14 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 });
 
 export const HOSTED_MCP_INSTRUCTIONS =
-    'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the client token never leaves the server. ' +
-    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes) or propose track, multi-track, character-range, or lane drafts for review. ' +
+    'Pair first with hosted_pair_request (browser-approved phrase, no secret crosses chat) or hosted_pair_redeem (one-use code shown by the browser studio); the client token never leaves the server. ' +
+    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes), read live take status via hosted_take_status, or propose track, multi-track, character-range, lane, or setlist drafts for review. ' +
     'Proposing only stages a draft; the server has no applied status. ' +
     'hosted_request_status derives applied from track and range proposals recorded by THIS MCP session (plus multi-track batches) and the published revision and track: ' +
     'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
     'false when it clearly did not happen; null for lane plans or requestIds this session never proposed. ' +
-    'hosted_transport and hosted_dj_perform require explicit perform permission and unlocked browser audio.';
+    'hosted_transport, hosted_dj_perform, and hosted_cue_arm require explicit perform permission and unlocked browser audio. ' +
+    'Latency rule: arm timed cues at least 2 phrases (16 bars) ahead; timed cues run only from a musician-approved setlist or reviewed draft.';
 
 export interface HostedMcpToolDefinition {
     name: string;
@@ -317,6 +318,105 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         },
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_pair_request',
+        title: 'Request browser-approved IDE pairing',
+        description:
+            'Ask the open browser studio to approve an IDE connection by confirming a short 3-word phrase. ' +
+            'No secret crosses chat or the terminal. Never grants control scope. Pass requestId to poll approval status.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                scopes: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 3,
+                    items: { type: 'string', enum: ['read', 'draft', 'perform'] },
+                    description: 'Requested scopes (subset of read, draft, perform; never control). Defaults to ["read","draft","perform"].',
+                },
+                clientLabel: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional IDE client label shown in the approval banner.' },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional request ID to create or poll status.' },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_take_status',
+        title: 'Read live take status and meters',
+        description:
+            'Read live take bar, phrase, section, next armed cues, recent ledger entries, and peak/RMS meter levels (dBFS) from studioMeter. Read-only.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_setlist_propose',
+        title: 'Propose a full live setlist for musician approval',
+        description:
+            'Stage a setlist of bar-timed cues (scores, ramps, mixer moves, gates) for one-click musician approval in the Code view (draft scope). ' +
+            'Updates during a running take may change only cues that have not fired and require re-approval.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                plan: { type: 'object', description: 'Version 1 setlist plan ({ version: 1, name, bpm?, endBar?, replacesRequestId?, cues: [...] }).' },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key.' },
+            },
+            required: ['plan'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_cue_arm',
+        title: 'Arm or cancel a timed live cue',
+        description:
+            'Arm a bar- or phrase-quantized cue (score snapshot from an approved setlist, reviewed draft, or timed mixer/ramp move) under explicit perform scope (never control). ' +
+            'Arm at least 2 phrases (16 bars) ahead; acks transition armed (with targetBar) -> applied (with actualBar).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['arm', 'cancel'], description: 'Defaults to arm.' },
+                timing: {
+                    type: 'object',
+                    properties: {
+                        takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                        afterBar: { type: 'integer', minimum: 0 },
+                        quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
+                    },
+                    required: ['takeId', 'afterBar', 'quantize'],
+                    additionalProperties: false,
+                },
+                ramps: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 5,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                            from: { type: 'number', minimum: 0, maximum: 1 },
+                            durationBars: { type: 'integer', minimum: 1, maximum: 256 },
+                        },
+                        required: ['trackId', 'from', 'durationBars'],
+                        additionalProperties: false,
+                    },
+                },
+                operations: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 5,
+                    items: { type: 'object', description: 'Mixer operation: set_gain, set_mute, or set_solo.' },
+                },
+                setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                cueId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                draftRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                label: { type: 'string', minLength: 1, maxLength: 160 },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -483,6 +583,18 @@ async function dispatchHostedMcpTool(
             return (await service.mcpProposeMultiTrackDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         case 'hosted_range_draft_propose':
             return (await service.mcpProposeRangeDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_pair_request':
+            return (await service.mcpRequestPairing(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_take_status': {
+            if (Object.keys(args).length > 0) {
+                throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
+            }
+            return (await service.mcpGetTakeStatus(mcpSessionId, context)) as unknown as Record<string, unknown>;
+        }
+        case 'hosted_setlist_propose':
+            return (await service.mcpProposeSetlistDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_cue_arm':
+            return (await service.mcpSubmitCueCommand(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }

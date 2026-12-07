@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FIXTURE, V12_FIXTURE, V12_LANES, V12_PLANS, makeBrowser, pairIde, withMock } from './helpers.mjs';
 import { StudioHostedHttpClient, StudioHostedError } from '../http-client.mjs';
+import { API_PREFIX } from '../contract.mjs';
 
 // Reference pair generated with the real validator (fixtures/generate-canonical-pairs.ts):
 // the browser stores "expr:" + the normalized code after Apply, not the literal proposal.
@@ -24,6 +25,21 @@ test('baseUrl accepts https anywhere and http only on loopback', () => {
     for (const baseUrl of ['http://10.1.2.3:8000', 'http://studio.example.com', 'ftp://x', 'not-a-url']) {
         assert.throws(() => new StudioHostedHttpClient({ baseUrl, session: 'x', token: 'y' }), expectCode('config_invalid'), baseUrl);
     }
+});
+
+test('--base-url ending in /api/studio/v1 is stripped instead of doubled (F-006)', async () => {
+    const urls = [];
+    const client = new StudioHostedHttpClient({
+        baseUrl: `http://127.0.0.1:43762${API_PREFIX}`,
+        session: 'sess-1',
+        token: 'tok-1',
+        fetch: async (url) => {
+            urls.push(String(url));
+            return new Response(JSON.stringify({ ok: true, result: { revision: 1, tracks: {} } }), { status: 200 });
+        },
+    });
+    await client.getProject();
+    assert.deepEqual(urls, [`http://127.0.0.1:43762${API_PREFIX}/sessions/sess-1/project`]);
 });
 
 test('without pairing every IDE operation fails with not_paired; redeem fixes it', async () => {

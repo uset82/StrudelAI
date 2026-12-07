@@ -18,6 +18,7 @@ import {
     PAIR_CODE_PATTERN,
     RANGE_ROUTE,
     REQUEST_ID_PATTERN,
+    SETLIST_ROUTE,
     TRANSPORT_ACTIONS,
     deriveApplied,
     normalizeRequestView,
@@ -28,6 +29,7 @@ import {
     validateLaneRequest,
     validateMultiTrackRequest,
     validateRangeRequest,
+    validateSetlistRequest,
 } from './contract.mjs';
 
 export class StudioHostedError extends Error {
@@ -39,6 +41,8 @@ export class StudioHostedError extends Error {
     }
 }
 
+let warnedAboutApiPrefix = false;
+
 export class StudioHostedHttpClient {
     #baseUrl;
     #session = null;
@@ -46,6 +50,7 @@ export class StudioHostedHttpClient {
     #scopes = null;
     #pairingExpiresAt = null;
     #sentDrafts = new Map();
+    #claimTokens = new Map();
     #lastProject = null;
     #timeoutMs;
     #fetchImpl;
@@ -53,7 +58,16 @@ export class StudioHostedHttpClient {
     constructor({ baseUrl, session, token, timeoutMs = 5000, fetch: fetchImpl = globalThis.fetch } = {}) {
         const baseCheck = validateBaseUrl(baseUrl);
         if (!baseCheck.ok) throw new StudioHostedError('config_invalid', baseCheck.reason);
-        this.#baseUrl = baseUrl.replace(/\/+$/, '');
+        const trimmed = baseUrl.replace(/\/+$/, '');
+        if (trimmed.endsWith(API_PREFIX)) {
+            if (!warnedAboutApiPrefix) {
+                warnedAboutApiPrefix = true;
+                console.warn(`[studio-hosted] --base-url already ends in ${API_PREFIX}; stripped the duplicate prefix.`);
+            }
+            this.#baseUrl = trimmed.slice(0, -API_PREFIX.length).replace(/\/+$/, '');
+        } else {
+            this.#baseUrl = trimmed;
+        }
         if (token !== undefined && (typeof token !== 'string' || token.length === 0)) {
             throw new StudioHostedError('config_invalid', 'token must be a non-empty string when provided.');
         }
@@ -169,6 +183,13 @@ export class StudioHostedHttpClient {
                 ...receipt,
                 kind: sent.lane,
                 applied: null,
+            };
+        }
+        if (sent.kind === 'setlist') {
+            return {
+                ...receipt,
+                kind: 'setlist',
+                applied: receipt.status === 'applied',
             };
         }
         const snapshot = await this.getProject();
@@ -352,7 +373,113 @@ export class StudioHostedHttpClient {
         return normalizeRequestView(receipt);
     }
 
-    async #send(path, { method = 'GET', body, auth = true } = {}) {
+    // Phase 4: GET /sessions/{id}/take-status [read]
+    async getTakeStatus() {
+        this.#requirePaired();
+        return this.#send(`/sessions/${encodeURIComponent(this.#session)}/take-status`);
+    }
+
+    // Phase 4: POST /sessions/{id}/setlist-drafts [draft]
+    async proposeSetlist({ plan, requestId } = {}) {
+        const check = validateSetlistRequest({ requestId, plan });
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/${SETLIST_ROUTE}`, {
+            method: 'POST',
+            body: { requestId, plan },
+        });
+        this.#sentDrafts.set(requestId, { kind: 'setlist' });
+        return normalizeRequestView(receipt);
+    }
+
+    // Phase 4: convenience wrapper matching remote MCP `hosted_dj_propose_set`
+    async proposeDjSet({ plan, requestId } = {}) {
+        return this.proposeLane({ lane: 'dj', plan, requestId });
+    }
+
+    // Phase 4: POST /sessions/{id}/commands [perform] — timed cue arm/cancel
+    async armCue({ action = 'arm', timing, ramps, operations, setlistRequestId, cueId, draftRequestId, label, requestId } = {}) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const command = action === 'cancel'
+            ? { type: 'cue', action: 'cancel', cueId }
+            : {
+                type: 'cue',
+                action: 'arm',
+                timing,
+                ...(ramps !== undefined ? { ramps } : {}),
+                ...(operations !== undefined ? { operations } : {}),
+                ...(setlistRequestId !== undefined ? { setlistRequestId } : {}),
+                ...(cueId !== undefined ? { cueId } : {}),
+                ...(draftRequestId !== undefined ? { draftRequestId } : {}),
+                ...(label !== undefined ? { label } : {}),
+            };
+        const check = validateCommand(command);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // Phase 5 (F-017): IDE-initiated phrase-approval pairing (no secret returned to caller).
+    async requestPairing({ scopes, clientLabel, requestId } = {}) {
+        if (requestId && this.#claimTokens.has(requestId)) {
+            const claimToken = this.#claimTokens.get(requestId);
+            const reply = await this.#send(`/pair/request/${encodeURIComponent(requestId)}/claim`, {
+                method: 'POST',
+                auth: false,
+                headers: { authorization: `Bearer ${claimToken}` },
+            });
+            if (reply?.status === 'approved' && typeof reply.sessionId === 'string' && typeof reply.token === 'string') {
+                this.#session = reply.sessionId;
+                this.#token = reply.token;
+                this.#scopes = Array.isArray(reply.scopes) ? [...reply.scopes] : null;
+                this.#pairingExpiresAt = Number.isInteger(reply.expiresAt) ? reply.expiresAt : null;
+                this.#claimTokens.delete(requestId);
+                this.#sentDrafts.clear();
+                this.#lastProject = null;
+                return {
+                    requestId: reply.requestId,
+                    phrase: reply.phrase,
+                    status: 'approved',
+                    sessionId: reply.sessionId,
+                    scopes: this.#scopes ? [...this.#scopes] : null,
+                    expiresAt: this.#pairingExpiresAt,
+                };
+            }
+            if (reply?.status === 'denied') {
+                this.#claimTokens.delete(requestId);
+            }
+            return {
+                requestId: reply.requestId,
+                phrase: reply.phrase,
+                status: reply.status,
+                ...(reply.expiresAt !== undefined ? { expiresAt: reply.expiresAt } : {}),
+            };
+        }
+        const body = {
+            ...(scopes !== undefined ? { scopes } : {}),
+            ...(clientLabel !== undefined ? { clientLabel } : {}),
+            ...(requestId !== undefined ? { requestId } : {}),
+        };
+        const reply = await this.#send('/pair/request', { method: 'POST', body, auth: false });
+        if (typeof reply?.claimToken === 'string' && typeof reply?.requestId === 'string') {
+            this.#claimTokens.set(reply.requestId, reply.claimToken);
+        }
+        return {
+            requestId: reply.requestId,
+            phrase: reply.phrase,
+            scopes: Array.isArray(reply.scopes) ? [...reply.scopes] : null,
+            expiresAt: reply.expiresAt,
+            status: reply.status ?? 'pending',
+        };
+    }
+
+    async #send(path, { method = 'GET', body, auth = true, headers: extraHeaders } = {}) {
         let response;
         try {
             response = await this.#fetchImpl(`${this.#baseUrl}${API_PREFIX}${path}`, {
@@ -360,6 +487,7 @@ export class StudioHostedHttpClient {
                 headers: {
                     ...(auth && this.#token ? { authorization: `Bearer ${this.#token}` } : {}),
                     ...(body ? { 'content-type': 'application/json' } : {}),
+                    ...(extraHeaders ?? {}),
                 },
                 ...(body ? { body: JSON.stringify(body) } : {}),
                 signal: AbortSignal.timeout(this.#timeoutMs),

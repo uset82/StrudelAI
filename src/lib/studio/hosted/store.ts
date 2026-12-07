@@ -9,6 +9,7 @@ import {
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
     hostedPendingRangeDraftSchema,
+    hostedPendingSetlistDraftSchema,
     hostedSnapshotSchemaV12,
     type HostedCommandV12,
     type HostedDiagnostic,
@@ -42,6 +43,7 @@ export const storedHostedPendingSchema = z.union([
     hostedPendingLaneItemSchema,
     hostedPendingMultiTrackDraftSchema,
     hostedPendingRangeDraftSchema,
+    hostedPendingSetlistDraftSchema,
 ]);
 
 export const storedHostedDraftRequestSchema = z.strictObject({
@@ -62,6 +64,8 @@ export const storedHostedPerformCommandSchema = z.strictObject({
     command: hostedCommandSchemaV12,
     delivered: z.boolean(),
     status: hostedCommandStatusSchemaV12,
+    targetBar: hostedRevisionSchema.optional(),
+    actualBar: hostedRevisionSchema.optional(),
     reason: z.string().max(240).optional(),
     expiresAt: timestampSchema,
     createdAt: timestampSchema,
@@ -79,6 +83,16 @@ export const storedHostedMcpSentDraftSchema = z.strictObject({
     source: z.string().max(4096),
 });
 
+export const storedIdePairRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    phrase: z.string().min(3).max(80),
+    requestedScopes: z.array(z.enum(['read', 'draft', 'perform'])).min(1).max(3),
+    clientLabel: z.string().min(1).max(80).optional(),
+    mode: z.enum(['mcp', 'http']),
+    status: z.enum(['pending', 'approved', 'denied']),
+    claimed: z.boolean().optional(),
+});
+
 export const storedHostedMcpSessionSchema = z.strictObject({
     schemaVersion: z.literal(1),
     version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -88,6 +102,7 @@ export const storedHostedMcpSessionSchema = z.strictObject({
     browserApproval: z.literal(true).optional(),
     pairingSessionId: hostedSessionIdSchema.optional(),
     sentDrafts: z.record(z.string(), storedHostedMcpSentDraftSchema),
+    idePairRequest: storedIdePairRequestSchema.optional(),
 });
 
 export const storedHostedSessionSchema = z.strictObject({
@@ -142,10 +157,22 @@ export interface StoredHostedPerformCommand {
     command: HostedCommandV12;
     delivered: boolean;
     status: HostedCommandStatus;
+    targetBar?: number;
+    actualBar?: number;
     reason?: string;
     expiresAt: number;
     createdAt: number;
     updatedAt: number;
+}
+
+export interface StoredIdePairRequest {
+    requestId: string;
+    phrase: string;
+    requestedScopes: ('read' | 'draft' | 'perform')[];
+    clientLabel?: string;
+    mode: 'mcp' | 'http';
+    status: 'pending' | 'approved' | 'denied';
+    claimed?: boolean;
 }
 
 export interface StoredHostedMcpSentDraft {
@@ -167,6 +194,8 @@ export interface StoredHostedMcpSession {
     pairingSessionId?: string;
     /** Proposals submitted by THIS MCP session for stateless `applied` derivation. */
     sentDrafts: Record<string, StoredHostedMcpSentDraft>;
+    /** Phase 5 (F-017): IDE-initiated phrase-approval pairing request attached to this session. */
+    idePairRequest?: StoredIdePairRequest;
 }
 
 export interface StoredHostedSession {
@@ -293,4 +322,8 @@ export interface HostedPairingStore {
     /** Atomically link both rows only if their current versions still match. */
     commitPluginPairing?(browser: StoredHostedSession, mcp: StoredHostedMcpSession,
         remainingMs: () => number): Promise<boolean>;
+    /** Phase 5 (F-017): list pending unexpired IDE-initiated pairing requests. */
+    listPendingMcpPairRequests?(now: number): Promise<StoredHostedMcpSession[]>;
+    /** Phase 5 (F-017): look up an MCP/HTTP pair request record by its public requestId. */
+    findMcpSessionByPairRequestId?(requestId: string): Promise<StoredHostedMcpSession | null>;
 }

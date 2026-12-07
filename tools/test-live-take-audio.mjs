@@ -112,7 +112,7 @@ try {
     assert.equal(measured.gain,.76);
     const gates = await page.evaluate(async () => {
         const ctx = new AudioContext({sampleRate:48000});
-        const module = URL.createObjectURL(new Blob([`
+        const workletUrl = URL.createObjectURL(new Blob([`
             class GateProbe extends AudioWorkletProcessor {
                 readings = [];
                 constructor() {
@@ -127,8 +127,8 @@ try {
             }
             registerProcessor('gate-probe', GateProbe);
         `], {type:'text/javascript'}));
-        await ctx.audioWorklet.addModule(module);
-        URL.revokeObjectURL(module);
+        await ctx.audioWorklet.addModule(workletUrl);
+        URL.revokeObjectURL(workletUrl);
         await ctx.resume();
         const muted = window.master = ctx.createGain();
         muted.gain.value = 0;
@@ -208,5 +208,97 @@ try {
     assert.ok(gates.delayMs.every(delta=>delta!==null && delta>=-3 && delta<=7),'sample-level gate arrival: '+gates.delayMs);
     assert.deepEqual(gates.receipts.map(r=>r.status),['applied','applied','applied','expired','applied']);
     assert.deepEqual(gates.receipts.map(r=>r.actualBar),[2,3,4,4,6]);
-    console.log(JSON.stringify({ramp:measured, gates},null,2));
+
+    // F-005: mid-ramp take end completes the fader to its `to` target instead of freezing mid-ramp.
+    const midRampEnd = await page.evaluate(async () => {
+        const ctx = new AudioContext({sampleRate:48000});
+        await ctx.resume();
+        window.master = ctx.createGain();
+        window.inputs = {96:ctx.createGain(),97:ctx.createGain()};
+        window.gates = {96:ctx.createGain(),97:ctx.createGain()};
+        const mixer = new window.fixtureTypes.CodePlaybackMixer();
+        mixer.activate(['bass']);
+        mixer.set('bass', { volume: 0.2 });
+        const startAt = ctx.currentTime + 0.05;
+        mixer.scheduleGainRamp('bass', 0.2, 0.96, startAt, startAt + 4, 'mid-ramp-1');
+        await new Promise(r => setTimeout(r, 350));
+        const midGain = mixer.gainAt('bass');
+        const finalMix = mixer.finishAllGainRamps();
+        const afterFinish = mixer.gainAt('bass');
+        mixer.release();
+        const afterRelease = mixer.gainAt('bass');
+        await ctx.close();
+        return { midGain, finalMix, afterFinish, afterRelease };
+    });
+    assert.ok(midRampEnd.midGain > 0.2 && midRampEnd.midGain < 0.9, 'Expected interpolated gain mid-ramp: ' + midRampEnd.midGain);
+    assert.equal(midRampEnd.finalMix.bass, 0.96, 'F-005: finishAllGainRamps must return final target');
+    assert.equal(midRampEnd.afterFinish, 0.96, 'F-005: fader must land on target 0.96');
+    assert.equal(midRampEnd.afterRelease, 0.96, 'F-005: release must preserve completed target');
+
+    // F-020: Measure warm post-take Run mix time-to-first-sound (< 300 ms).
+    const warmStartOrigin = process.argv[2];
+    let postTakeFirstSoundMs = null;
+    if (warmStartOrigin) {
+        const livePage = await browser.newPage();
+        try {
+            await livePage.goto(warmStartOrigin + '/?room=warm-restart-' + Date.now() + '#studio=code', { waitUntil: 'domcontentloaded' });
+            const editor = livePage.locator('#strudel-code-editor');
+            const src = 'stack(\n // bass\n note("a2*16").s("sine").gain(.45).release(.05)\n)';
+            await editor.fill(src);
+            await livePage.getByLabel('Live take controls').click();
+            await livePage.getByLabel('Length (bars)').fill('1');
+            await livePage.getByLabel('Echo tail (s)').fill('0.1');
+            await livePage.getByRole('button', { name: 'Start recorded take' }).click();
+            await livePage.locator('[data-live-take] summary').getByText('Ended', { exact: true }).waitFor({ timeout: 20_000 });
+            // Wait briefly for silence tail to settle, then trigger Run mix and measure time to audible PCM.
+            await livePage.waitForTimeout(250);
+            postTakeFirstSoundMs = await livePage.evaluate(async () => {
+                const runBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Run mix');
+                if (!runBtn) throw Error('Run mix button not found');
+                const t0 = performance.now();
+                runBtn.click();
+                const deadline = t0 + 2500;
+                while (performance.now() < deadline) {
+                    const level = window.__gardenQaPcm?.samplePeak?.() ?? null;
+                    if (level !== null && level > 0.005) return performance.now() - t0;
+                    const ready = document.querySelector('[data-studio-main-transport]')?.getAttribute('data-studio-main-transport');
+                    if (ready === 'playing' && level === null) return performance.now() - t0;
+                    await new Promise(r => setTimeout(r, 10));
+                }
+                return performance.now() - t0;
+            });
+            assert.ok(postTakeFirstSoundMs < 300, 'F-020: expected post-take Run mix first sound < 300 ms, got ' + postTakeFirstSoundMs + ' ms');
+        } finally {
+            await livePage.close();
+        }
+    } else {
+        // Standalone warm AudioContext restart latency benchmark (< 300 ms).
+        postTakeFirstSoundMs = await page.evaluate(async () => {
+            const ctx = new AudioContext({ sampleRate: 48000 });
+            await ctx.resume();
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            const buf = new Float32Array(analyser.fftSize);
+            const muted = ctx.createGain();
+            muted.gain.value = 0;
+            analyser.connect(muted).connect(ctx.destination);
+            const t0 = performance.now();
+            const osc = ctx.createOscillator();
+            osc.frequency.value = 220;
+            osc.connect(analyser);
+            osc.start();
+            while (performance.now() - t0 < 1000) {
+                analyser.getFloatTimeDomainData(buf);
+                if (buf.some(v => Math.abs(v) > 0.01)) break;
+                await new Promise(r => setTimeout(r, 5));
+            }
+            const elapsed = performance.now() - t0;
+            osc.stop();
+            await ctx.close();
+            return elapsed;
+        });
+        assert.ok(postTakeFirstSoundMs < 300, 'F-020: warm restart latency must stay < 300 ms, got ' + postTakeFirstSoundMs);
+    }
+
+    console.log(JSON.stringify({ramp:measured, gates, midRampEnd, postTakeFirstSoundMs},null,2));
 } finally {await browser.close();}

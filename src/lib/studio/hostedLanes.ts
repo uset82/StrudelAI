@@ -4,7 +4,6 @@ import { STUDIO_TRACKS } from './commands';
 import { djSetPlanSchema } from './djSetPlan';
 import {
     hostedAckSchema,
-    hostedCommandAckSchema,
     hostedCommandRequestSchema,
     hostedDraftStatusSchema,
     hostedRequestIdSchema,
@@ -13,7 +12,8 @@ import {
     hostedSyncSchema,
     hostedTransportCommandSchema,
 } from './hosted/types';
-import { liveCommandSchema, liveTakeSnapshotSchema } from './performanceProtocol';
+import { liveCommandSchema, liveRampSchema, liveTakeSnapshotSchema, liveTimingSchema } from './performanceProtocol';
+import { editorSnapshotSchema } from './editorBridge';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
@@ -168,9 +168,48 @@ export function hostedLaneSnapshotRevision(lane: HostedLane, snapshot: { revisio
 const scoreStateSchema = z.enum(['blank', 'labelled', 'unmapped']);
 export type StudioScoreState = z.infer<typeof scoreStateSchema>;
 
+export const hostedTakeStatusSchema = z.strictObject({
+    takeId: z.string().max(80),
+    state: z.enum(['idle', 'running', 'tail', 'ended']),
+    bar: z.number().int().nonnegative(),
+    endBar: z.number().int().nonnegative(),
+    bpm: z.number().min(40).max(240),
+    phrase: z.number().int().positive(),
+    beatInBar: z.number().int().min(1).max(4),
+    section: z.string().max(160),
+    recording: z.boolean(),
+    elapsedSeconds: z.number().nonnegative(),
+    nextCues: z.array(z.strictObject({
+        requestId: hostedRequestIdSchema,
+        label: z.string().max(160),
+        targetBar: z.number().int().nonnegative(),
+        kind: z.enum(['score', 'ramp', 'mixer', 'gate']).optional(),
+        leadBars: z.number().int().nonnegative().optional(),
+    })).max(32),
+    ledgerTail: z.array(z.strictObject({
+        requestId: hostedRequestIdSchema,
+        label: z.string().max(160),
+        plannedBar: z.number().int().nonnegative().optional(),
+        bar: z.number().int().nonnegative(),
+        seconds: z.number().nonnegative(),
+        status: z.enum(['applied', 'expired', 'cancelled']).optional(),
+    })).max(16),
+    levels: z.strictObject({
+        peakDbfs: z.number().min(-120).max(24),
+        rmsDbfs: z.number().min(-120).max(24),
+        tracks: z.record(z.string(), z.strictObject({
+            peakDbfs: z.number().min(-120).max(24),
+            rmsDbfs: z.number().min(-120).max(24),
+        })).optional(),
+    }).nullable(),
+});
+export type HostedTakeStatus = z.infer<typeof hostedTakeStatusSchema>;
+
 export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
     scoreState: scoreStateSchema.optional(),
     performance: liveTakeSnapshotSchema.optional(),
+    takeStatus: hostedTakeStatusSchema.optional(),
+    editor: editorSnapshotSchema.optional(),
     arrangement: arrangementSnapshotSchema.optional(),
     ssnn: ssnnSnapshotSchema.optional(),
     voice: voiceSnapshotSchema.optional(),
@@ -324,6 +363,58 @@ export const hostedDraftReceiptSchemaV12 = z.strictObject({
 });
 
 // ---------------------------------------------------------------------------------------------
+// Phase 4: Setlist drafts (draft scope) and timed live cues (perform scope).
+
+export const HOSTED_SETLIST_ROUTE = 'setlist-drafts' as const;
+
+export const hostedCueMixerOpSchema = z.discriminatedUnion('type', [
+    z.strictObject({ type: z.literal('set_gain'), trackId: z.enum(STUDIO_TRACKS), gain: z.number().min(0).max(1) }),
+    z.strictObject({ type: z.literal('set_mute'), trackId: z.enum(STUDIO_TRACKS), muted: z.boolean() }),
+    z.strictObject({ type: z.literal('set_solo'), trackId: z.enum(STUDIO_TRACKS), solo: z.boolean() }),
+]);
+export type HostedCueMixerOp = z.infer<typeof hostedCueMixerOpSchema>;
+
+export const hostedSetlistCueSchema = z.strictObject({
+    id: hostedRequestIdSchema,
+    bar: z.number().int().min(1).max(4096),
+    label: z.string().min(1).max(160),
+    kind: z.enum(['score', 'ramp', 'mixer', 'gate']),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    trackId: z.enum(STUDIO_TRACKS).optional(),
+    from: z.number().min(0).max(1).optional(),
+    to: z.number().min(0).max(1).optional(),
+    durationBars: z.number().int().min(1).max(256).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(5).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    gate: z.enum(['stop']).optional(),
+});
+export type HostedSetlistCue = z.infer<typeof hostedSetlistCueSchema>;
+
+export const hostedSetlistPlanSchema = z.strictObject({
+    version: z.literal(1),
+    name: z.string().min(1).max(120),
+    bpm: z.number().int().min(40).max(240).optional(),
+    endBar: z.number().int().min(1).max(4096).optional(),
+    replacesRequestId: hostedRequestIdSchema.optional(),
+    cues: z.array(hostedSetlistCueSchema).min(1).max(32)
+        .refine((cues) => new Set(cues.map((c) => c.id)).size === cues.length, 'Each setlist cue ID must be unique.'),
+});
+export type HostedSetlistPlan = z.infer<typeof hostedSetlistPlanSchema>;
+
+export const hostedSetlistDraftRequestSchema = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    plan: hostedSetlistPlanSchema,
+});
+export type HostedSetlistDraftRequest = z.infer<typeof hostedSetlistDraftRequestSchema>;
+
+export const hostedPendingSetlistDraftSchema = hostedSetlistDraftRequestSchema.extend({
+    kind: z.literal('setlist'),
+    expiresAt,
+});
+export type HostedPendingSetlistDraft = z.infer<typeof hostedPendingSetlistDraftSchema>;
+
+// ---------------------------------------------------------------------------------------------
 // Commands [perform]. v1.1 transport commands stay valid unchanged.
 
 /**
@@ -337,44 +428,96 @@ export const hostedDjCommandSchema = z.discriminatedUnion('action', [
 ]);
 export type HostedDjCommand = z.infer<typeof hostedDjCommandSchema>;
 
-export const hostedCommandSchemaV12 = z.union([hostedTransportCommandSchema, hostedDjCommandSchema]);
+/**
+ * Phase 4 timed live cues (`perform` scope, never `control`).
+ * Every `arm` command carries `timing` (`liveTimingSchema`) + optional `ramps` / mixer `operations`,
+ * and MUST reference an approved `setlistRequestId` or a reviewed `draftRequestId`.
+ */
+export const hostedCueArmCommandSchema = z.strictObject({
+    type: z.literal('cue'),
+    action: z.literal('arm'),
+    timing: liveTimingSchema,
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(5).optional(),
+    setlistRequestId: hostedRequestIdSchema.optional(),
+    cueId: hostedRequestIdSchema.optional(),
+    draftRequestId: hostedRequestIdSchema.optional(),
+    label: z.string().min(1).max(160).optional(),
+}).refine(
+    (cmd) => cmd.setlistRequestId !== undefined || cmd.draftRequestId !== undefined,
+    { message: 'A timed cue must reference an approved setlistRequestId or reviewed draftRequestId.' },
+);
+
+export const hostedCueCancelCommandSchema = z.strictObject({
+    type: z.literal('cue'),
+    action: z.literal('cancel'),
+    cueId: hostedRequestIdSchema,
+});
+
+export const hostedCueCommandSchema = z.union([hostedCueArmCommandSchema, hostedCueCancelCommandSchema]);
+export type HostedCueCommand = z.infer<typeof hostedCueCommandSchema>;
+
+export const hostedCommandSchemaV12 = z.union([hostedTransportCommandSchema, hostedDjCommandSchema, hostedCueCommandSchema]);
 export type HostedCommandV12 = z.infer<typeof hostedCommandSchemaV12>;
 export const hostedCommandRequestSchemaV12 = hostedCommandRequestSchema.extend({ command: hostedCommandSchemaV12 });
 
-/** The v1.1 statuses plus completed and cancelled, which exist only for a scheduled perform_transition. */
-export const hostedCommandStatusSchemaV12 = z.enum(['pending', 'scheduled', 'rejected', 'expired', 'completed', 'cancelled']);
+/** The v1.1 statuses plus completed/cancelled (DJ) and armed/applied (Phase 4 timed cues). */
+export const hostedCommandStatusSchemaV12 = z.enum(['pending', 'scheduled', 'armed', 'applied', 'rejected', 'expired', 'completed', 'cancelled']);
 export type HostedCommandStatusV12 = z.infer<typeof hostedCommandStatusSchemaV12>;
 
-/** user_action_required and late are the v1.1 reasons; the rest belong to DJ commands. */
-export const HOSTED_COMMAND_REJECT_REASONS = ['user_action_required', 'late', 'plan_not_ready', 'deck_not_playing', 'not_shared'] as const;
+/** user_action_required and late are the v1.1 reasons; the rest belong to DJ and timed cue commands. */
+export const HOSTED_COMMAND_REJECT_REASONS = [
+    'user_action_required',
+    'late',
+    'plan_not_ready',
+    'deck_not_playing',
+    'not_shared',
+    'setlist_not_approved',
+    'draft_not_approved',
+    'cue_already_fired',
+    'no_active_take',
+] as const;
 export type HostedCommandRejectReason = typeof HOSTED_COMMAND_REJECT_REASONS[number];
 export const HOSTED_COMMAND_CANCEL_REASONS = ['manual_override', 'stopped', 'revoked'] as const;
 export type HostedCommandCancelReason = typeof HOSTED_COMMAND_CANCEL_REASONS[number];
 
-/** The v1.1 ack, with a reason the agent can act on: required on rejection, absent on scheduling. */
-export const hostedCommandAckSchemaV12 = hostedCommandAckSchema.refine(
-    (ack) => ack.status === 'scheduled'
-        ? ack.reason === undefined
-        : (HOSTED_COMMAND_REJECT_REASONS as readonly string[]).includes(ack.reason ?? ''),
-    { message: 'A rejection needs a known reason; scheduling takes none.', path: ['reason'] },
+/** The v1.1/v1.2 ack, extended with `armed` + `targetBar` for Phase 4 timed cues. */
+export const hostedCommandAckSchemaV12 = z.strictObject({
+    requestId: hostedRequestIdSchema,
+    status: z.enum(['scheduled', 'armed', 'rejected']),
+    targetBar: hostedRevisionSchema.optional(),
+    reason: z.string().max(120).optional(),
+}).refine(
+    (ack) => {
+        if (ack.status === 'scheduled') return ack.reason === undefined && ack.targetBar === undefined;
+        if (ack.status === 'armed') return ack.reason === undefined && ack.targetBar !== undefined;
+        return ack.targetBar === undefined && (HOSTED_COMMAND_REJECT_REASONS as readonly string[]).includes(ack.reason ?? '');
+    },
+    { message: 'A rejection needs a known reason; armed requires targetBar; scheduling takes neither.', path: ['reason'] },
 );
+export type HostedCommandAckV12 = z.infer<typeof hostedCommandAckSchemaV12>;
 
-/** Sent by the browser in a later sync when a scheduled perform_transition ends. */
+/** Sent by the browser in a later sync when a scheduled perform_transition or armed cue ends. */
 export const hostedCommandUpdateSchema = z.discriminatedUnion('status', [
     z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('completed') }),
     z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('cancelled'), reason: z.enum(HOSTED_COMMAND_CANCEL_REASONS) }),
+    z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('applied'), actualBar: hostedRevisionSchema }),
+    z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('expired'), reason: z.string().max(120).optional() }),
 ]);
 export type HostedCommandUpdate = z.infer<typeof hostedCommandUpdateSchema>;
 
 export const hostedCommandReceiptSchemaV12 = z.strictObject({
     requestId: hostedRequestIdSchema,
     status: hostedCommandStatusSchemaV12,
+    targetBar: hostedRevisionSchema.optional(),
+    actualBar: hostedRevisionSchema.optional(),
     expiresAt,
     reason: z.string().max(120).optional(),
 });
 
 export function expectsCommandUpdate(command: HostedCommandV12) {
-    return command.type === 'dj' && command.action === 'perform_transition';
+    return (command.type === 'dj' && command.action === 'perform_transition')
+        || (command.type === 'cue' && command.action === 'arm');
 }
 
 export const hostedSyncSchemaV12 = hostedSyncSchema.extend({

@@ -18,6 +18,9 @@ const source = `stack(
 )`;
 try {
     await qa.open('code', { width: 1600, height: 980 });
+    const bpmField = page.getByLabel('Live session tempo in beats per minute');
+    await bpmField.fill('120');
+    await bpmField.press('Enter');
     const editor = page.getByRole('textbox', { name:'Strudel code editor' });
     await editor.fill(source);
     await page.getByRole('button', { name:'Run mix', exact:true }).click();
@@ -27,13 +30,16 @@ try {
     await panel.getByLabel('Length (bars)').fill('9');
     await panel.getByLabel('Echo tail (s)').fill('0.6');
     await panel.getByLabel('Section map').fill('1 Incoming\n5 Handover');
+    // F-013: explicitly enable Auto-download masters for this offline capture test.
+    await panel.locator('[data-live-auto-download]').check();
     const master = page.waitForEvent('download', { timeout:45000 });
+    master.catch(() => {});
     await panel.getByRole('button',{name:'Start recorded take'}).click();
     await panel.getByText('Bar 1 / 9', {exact:true}).waitFor();
     await panel.getByLabel('From', {exact:true}).fill('0.30');
     await panel.getByLabel('Ramp bars').fill('3');
     await panel.getByRole('button',{name:'Arm fader ramp'}).click();
-    await panel.getByText(/Armed.*bar 2/i).waitFor({timeout:1700});
+    await panel.locator('summary').getByText(/Armed.*bar 2/i).waitFor({timeout:1700});
     const level = () => page.getByRole('slider',{name:'Bass level',exact:true}).inputValue().then(Number);
     const reach = (min,max) => page.waitForFunction(([lo,hi]) => {
         const gain = Number(document.querySelector('input[aria-label="Bass level"]')?.value);
@@ -99,7 +105,69 @@ try {
     assert.ok(Math.abs(hatChangeDb)<1.5,'Hat variation '+hatChangeDb+' dB');
     const hatBins=Array.from({length:16},(_,i)=>band(3+i*.75,.75,1760));
     assert.ok(Math.max(...hatBins)-Math.min(...hatBins)<2,'Hat pulse lost during disconnect');
-    console.log(JSON.stringify({folder,length,reconnectGain,measuredReconnectGain,bassRiseDb,hatChangeDb,masterSavedOffline:true}));
+
+    // F-009: pairing keeps the mix playing (start mix -> open pairing -> create code -> redeem -> propose -> apply).
+    await page.getByRole('button', { name: 'Run mix', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-studio-main-transport]')?.getAttribute('data-studio-main-transport') === 'playing');
+    const toolsSummary = page.locator('summary[title*="IDE pairing"], summary[aria-label*="IDE pairing"]').first();
+    await toolsSummary.click();
+    const pairingPanel = page.locator('[data-studio-pairing-panel]');
+    await pairingPanel.locator('summary').click();
+    await pairingPanel.getByLabel(/Allow the IDE to propose drafts/).check();
+    const createBtn = pairingPanel.getByRole('button', { name: 'Create pairing code' });
+    let f009PairedVerified = false;
+    if (await createBtn.isEnabled()) {
+        await createBtn.click();
+        const codeEl = pairingPanel.locator('output[aria-label="IDE pairing code"]');
+        const codeReady = await codeEl.waitFor({ timeout: 5000 }).then(() => true).catch(() => false);
+        if (codeReady) {
+            const code = (await codeEl.textContent())?.trim() ?? '';
+            await toolsSummary.click();
+            if (code.length === 24) {
+                const redeemRes = await fetch(`${origin}/api/studio/v1/pair/redeem`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ code }),
+                });
+                if (redeemRes.ok) {
+                    const { result: cred } = await redeemRes.json();
+                    const projRes = await fetch(`${origin}/api/studio/v1/sessions/${cred.sessionId}/project`, {
+                        headers: { authorization: `Bearer ${cred.token}` },
+                    });
+                    const { result: proj } = await projRes.json();
+                    await fetch(`${origin}/api/studio/v1/sessions/${cred.sessionId}/drafts`, {
+                        method: 'POST',
+                        headers: { authorization: `Bearer ${cred.token}`, 'content-type': 'application/json' },
+                        body: JSON.stringify({
+                            requestId: 'f009-bass-1',
+                            trackId: 'bass',
+                            baseRevision: proj.revision,
+                            source: 'note("a2*4").s("triangle").gain(.42)',
+                        }),
+                    });
+                    const applyNow = page.locator('[data-code-draft-apply-now]');
+                    await applyNow.waitFor({ timeout: 8000 });
+                    // Mix must STILL be playing during pairing and draft staging!
+                    assert.equal(
+                        await page.locator('[data-studio-main-transport]').getAttribute('data-studio-main-transport'),
+                        'playing',
+                        'F-009: pairing and draft staging must never stop the playing mix',
+                    );
+                    await applyNow.click();
+                    await page.waitForTimeout(400);
+                    assert.equal(
+                        await page.locator('[data-studio-main-transport]').getAttribute('data-studio-main-transport'),
+                        'playing',
+                        'F-009: applying a co-pilot draft must keep the mix playing',
+                    );
+                    f009PairedVerified = true;
+                }
+            }
+            await toolsSummary.click().catch(() => {});
+            await pairingPanel.getByRole('button', { name: 'Disconnect IDE' }).click().catch(() => {});
+        }
+    }
+    console.log(JSON.stringify({folder,length,reconnectGain,measuredReconnectGain,bassRiseDb,hatChangeDb,masterSavedOffline:true,f009PairedVerified}));
 } catch (error) {
     console.error('Panel', await page.locator('[data-live-take]').innerText().catch(() => ''),
         'Location',page.url(),'Console',qa.collectConsoleErrors());

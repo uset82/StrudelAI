@@ -1,0 +1,62 @@
+.card {
+    display: grid;
+    gap: .45rem;
+    padding: .55rem .8rem;
+    background: var(--g3d-loam);
+    border-bottom: 1px solid var(--g3d-brass);
+    color: var(--g3d-bone);
+    font-size: .8rem;
+}
+.header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+.title {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-weight: 600;
+    color: var(--g3d-brass);
+}
+.diffGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: .45rem;
+}
+.pane {
+    background: var(--g3d-subsoil);
+    border: 1px solid var(--g3d-lichen);
+    border-radius: 4px;
+    padding: .35rem .5rem;
+    min-width: 0;
+}
+.paneTitle {
+    font-size: .7rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--g3d-sage);
+    margin-bottom: .25rem;
+}
+.code {
+    margin: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: .75rem;
+    max-height: 7.5rem;
+    overflow: auto;
+    color: var(--g3d-bone);
+}
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+}
+.error {
+    margin: 0;
+    color: var(--g3d-rust, #e07a5f);
+}

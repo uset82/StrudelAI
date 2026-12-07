@@ -10,6 +10,7 @@ import {
     validateStrudelDraft,
     type StudioDraftRuntime,
 } from "./src/lib/studio/strudelDraft";
+import { sanitizeCodeForEval } from "./src/lib/strudel/engine";
 
 type MusicPattern = ReturnType<typeof core.s>;
 const inputPattern = (value: string | number) => typeof value === "string" ? m(value) : value;
@@ -112,4 +113,14 @@ assert.throws(() => interpretStrudelDraft('s("bd"); s("sd")', {
     ...runtime, sound: () => { constructed = true; },
 }));
 assert.equal(constructed, false, "Invalid input must never reach the trusted pattern runtime.");
-console.log("Studio Strudel drafts: parser, bounded mini-notation, diagnostics, and real Strudel pattern queries passed.");
+
+// F-002: real drum samples survive evaluation when loaded; synth fallback applies only on failure.
+const real909 = sanitizeCodeForEval('stack(s("RolandTR909_bd*4"), s("~ cp"), s("hh*8"))', () => {}, { drumSamplesLoaded: true });
+assert.ok(real909.includes('RolandTR909_bd*4'), `Expected RolandTR909_bd to survive eval: ${real909}`);
+assert.ok(!real909.includes('square*4'), `Real drums must not be rewritten to synth square: ${real909}`);
+const realBd = sanitizeCodeForEval('s("bd*4").gain(0.8)', () => {}, { drumSamplesLoaded: true });
+assert.ok(realBd.includes('s("bd*4")'), `Expected s("bd*4") to survive eval: ${realBd}`);
+const synthFallback = sanitizeCodeForEval('s("RolandTR909_bd*4")', () => {}, { drumSamplesLoaded: false });
+assert.ok(!synthFallback.includes('RolandTR909_bd'), `Expected synth fallback when samples are unloaded: ${synthFallback}`);
+
+console.log("Studio Strudel drafts: parser, bounded mini-notation, diagnostics, drum sample preservation, and real Strudel pattern queries passed.");

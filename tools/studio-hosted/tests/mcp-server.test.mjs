@@ -41,8 +41,9 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
             const names = tools.result.tools.map((tool) => tool.name);
             assert.deepEqual(names, [
                 'hosted_pair_redeem', 'hosted_project_read', 'hosted_bass_read', 'hosted_draft_propose', 'hosted_request_status',
-                'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_perform',
+                'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_propose_set', 'hosted_dj_perform',
                 'hosted_multi_draft_propose', 'hosted_range_draft_propose',
+                'hosted_pair_request', 'hosted_take_status', 'hosted_setlist_propose', 'hosted_cue_arm',
             ]);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
@@ -452,7 +453,81 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 12);
+            assert.equal(tools.result.tools.length, 17);
+        } finally {
+            await mcp.stop();
+        }
+    });
+});
+
+test('Phase 4 & 5 stdio MCP tools: hosted_pair_request, hosted_take_status, hosted_setlist_propose, hosted_cue_arm, hosted_dj_propose_set', async () => {
+    await withMock(async (mock) => {
+        const browser = makeBrowser(mock, { snapshot: V12_FIXTURE });
+        const started = await browser.start({ scopes: ['read', 'draft', 'perform'] });
+        assert.equal(started.ok, true);
+        const mcp = startMcp({ args: ['--base-url', mock.url] });
+        try {
+            await handshake(mcp);
+
+            // F-017: request pairing -> zero secret in tool reply -> browser approves -> second call finishes pairing.
+            const req1 = await mcp.request('tools/call', { name: 'hosted_pair_request', arguments: { scopes: ['read', 'draft', 'perform'] } });
+            assert.equal(req1.result.isError, false);
+            const pendingReq = req1.result.structuredContent;
+            assert.equal(pendingReq.status, 'pending');
+            assert.equal('claimToken' in pendingReq, false);
+            assert.equal('token' in pendingReq, false);
+
+            const approveRes = await fetch(`${mock.url}${API_PREFIX}/owner/pair-requests/${pendingReq.requestId}/decide`, {
+                method: 'POST',
+                headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+                body: JSON.stringify({ decision: 'approve', sessionId: started.body.result.sessionId, ownerToken: started.body.result.ownerToken }),
+            });
+            assert.equal(approveRes.status, 200);
+
+            const req2 = await mcp.request('tools/call', { name: 'hosted_pair_request', arguments: { requestId: pendingReq.requestId } });
+            assert.equal(req2.result.isError, false);
+            assert.equal(req2.result.structuredContent.status, 'approved');
+            assert.equal('token' in req2.result.structuredContent, false);
+
+            // hosted_take_status works read-only.
+            const ts = await mcp.request('tools/call', { name: 'hosted_take_status', arguments: {} });
+            assert.equal(ts.result.isError, false);
+            assert.equal(ts.result.structuredContent.state, 'idle');
+
+            // hosted_dj_propose_set stages a DJ plan.
+            const djSet = await mcp.request('tools/call', { name: 'hosted_dj_propose_set', arguments: { requestId: 'stdio-dj-1', plan: V12_PLANS.dj } });
+            assert.equal(djSet.result.isError, false);
+            assert.equal(djSet.result.structuredContent.status, 'pending');
+            // Stage DJ plan so single-pending slot is cleared.
+            await browser.sync({ snapshot: V12_FIXTURE });
+            await browser.sync({ snapshot: V12_FIXTURE, ack: { requestId: 'stdio-dj-1', status: 'staged' } });
+
+            // hosted_setlist_propose + hosted_cue_arm lifecycle.
+            const setlist = await mcp.request('tools/call', {
+                name: 'hosted_setlist_propose',
+                arguments: {
+                    requestId: 'stdio-setlist-1',
+                    plan: {
+                        version: 1,
+                        name: 'Sunrise Set',
+                        cues: [{ id: 'c1', bar: 17, label: 'Drop', kind: 'score', source: 's("bd*4")' }],
+                    },
+                },
+            });
+            assert.equal(setlist.result.isError, false);
+            assert.equal(setlist.result.structuredContent.status, 'pending');
+
+            const arm = await mcp.request('tools/call', {
+                name: 'hosted_cue_arm',
+                arguments: {
+                    requestId: 'stdio-cue-1',
+                    setlistRequestId: 'stdio-setlist-1',
+                    cueId: 'c1',
+                    timing: { takeId: 'take-1', afterBar: 8, quantize: 'next_phrase' },
+                },
+            });
+            assert.equal(arm.result.isError, false);
+            assert.equal(arm.result.structuredContent.status, 'pending');
         } finally {
             await mcp.stop();
         }

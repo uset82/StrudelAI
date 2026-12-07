@@ -1,23 +1,32 @@
+import { hostedCueCommandSchema, type HostedCueCommand } from './hostedLanes';
+
 export type BrowserPerformAction = 'start' | 'stop';
 export type BrowserDjCommand = { type: 'dj'; action: 'play'; deck: 'A' | 'B' } |
     { type: 'dj'; action: 'perform_transition'; planRequestId: string } | { type: 'dj'; action: 'stop' };
+export type BrowserCueCommand = HostedCueCommand;
 /** Local-only lifetime check for an asynchronous hardware scheduler. */
 export type ApprovedBrowserDjCommand = BrowserDjCommand & { canSchedule?: () => boolean };
 export type DjDenial = 'not_shared' | 'user_action_required' | 'plan_not_ready' | 'deck_not_playing';
-type RelayRejection = DjDenial | 'late';
+export type CueDenial = 'setlist_not_approved' | 'draft_not_approved' | 'cue_already_fired' | 'no_active_take' | 'user_action_required' | 'late';
+type RelayRejection = DjDenial | CueDenial | 'late';
 
 export type BrowserPerformAck = Readonly<
     { requestId: string; status: 'scheduled' }
+    | { requestId: string; status: 'armed'; targetBar: number }
     | { requestId: string; status: 'rejected'; reason: RelayRejection }
 >;
 
-export type BrowserPerformActivity = { requestId: string; action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' } & (
+export type BrowserPerformActivity = { requestId: string; action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' } & (
     { status: 'executed' }
     | { status: 'rejected'; reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed' }
 );
 
 type SyncAttempt = Readonly<{ commandAck?: BrowserPerformAck }>;
-type Parsed = { requestId: string; ttlMs: number } & ({ action: BrowserPerformAction; dj?: undefined } | { action: 'dj_play' | 'dj_stop' | 'dj_transition'; dj: BrowserDjCommand });
+type Parsed = { requestId: string; ttlMs: number } & (
+    | { action: BrowserPerformAction; dj?: undefined; cue?: undefined }
+    | { action: 'dj_play' | 'dj_stop' | 'dj_transition'; dj: BrowserDjCommand; cue?: undefined }
+    | { action: 'cue_arm' | 'cue_cancel'; cue: BrowserCueCommand; dj?: undefined }
+);
 type Delivery = Parsed & { expiresAt: number; ack: BrowserPerformAck };
 
 // Fail closed if the reply is too old or there is not enough time for the ack to travel.
@@ -42,6 +51,16 @@ function readDelivery(value: unknown): Parsed | undefined {
     // A plan, preview, or inline set of FX must never piggyback on a transport command.
     const keys = Object.keys(command).length;
     if (command.type === 'transport' && keys === 2 && (command.action === 'start' || command.action === 'stop')) return { requestId, ttlMs, action: command.action };
+    if (command.type === 'cue') {
+        const parsedCue = hostedCueCommandSchema.safeParse(command);
+        if (!parsedCue.success) return;
+        return {
+            requestId,
+            ttlMs,
+            action: parsedCue.data.action === 'arm' ? 'cue_arm' : 'cue_cancel',
+            cue: parsedCue.data,
+        };
+    }
     if (command.type !== 'dj') return;
     if (keys === 2 && command.action === 'stop') return { requestId, ttlMs, action: 'dj_stop', dj: { type: 'dj', action: 'stop' } };
     if (keys === 3 && command.action === 'play' && (command.deck === 'A' || command.deck === 'B')) return {
@@ -53,11 +72,17 @@ function readDelivery(value: unknown): Parsed | undefined {
     };
 }
 
-export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, dj, onAction, now = () => performance.now() }: {
+export type BrowserCuePort = {
+    check(command: BrowserCueCommand): { ok: true; targetBar?: number } | { ok: false; reason: CueDenial };
+    execute(command: BrowserCueCommand, requestId: string, expiresAt: number): boolean;
+};
+
+export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, dj, cue, onAction, now = () => performance.now() }: {
     allowed: boolean;
     isAudioUnlocked: () => boolean;
     execute: (action: BrowserPerformAction, expiresAtMonotonic: number) => boolean;
     dj?: { check(command: BrowserDjCommand): DjDenial | undefined; execute(command: ApprovedBrowserDjCommand, requestId: string, expiresAt: number): boolean | Promise<boolean> };
+    cue?: BrowserCuePort;
     onAction?: (event: BrowserPerformActivity) => void;
     now?: () => number;
 }) {
@@ -67,9 +92,14 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
     let active: { attempt: SyncAttempt; startedAt: number } | undefined;
     const seen = new Set<string>();
 
-    function denied(delivery: Parsed): DjDenial | undefined {
+    function denied(delivery: Parsed): RelayRejection | undefined {
         try {
             if (delivery.dj) return dj ? dj.check(delivery.dj) : 'not_shared';
+            if (delivery.cue) {
+                if (!cue) return 'setlist_not_approved';
+                const checked = cue.check(delivery.cue);
+                return checked.ok ? undefined : checked.reason;
+            }
             return isAudioUnlocked() ? undefined : 'user_action_required';
         } catch { return 'user_action_required'; }
     }
@@ -93,6 +123,16 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
 
     function chooseAck(delivery: Parsed, expiresAt: number, at: number): BrowserPerformAck {
         const { requestId } = delivery;
+        if (delivery.cue) {
+            if (!cue) return Object.freeze({ requestId, status: 'rejected', reason: 'setlist_not_approved' });
+            const checked = cue.check(delivery.cue);
+            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            if (delivery.cue.action === 'arm' && checked.targetBar !== undefined) {
+                return Object.freeze({ requestId, status: 'armed', targetBar: checked.targetBar });
+            }
+            return Object.freeze({ requestId, status: 'scheduled' });
+        }
         const reason = denied(delivery);
         if (reason) return Object.freeze({ requestId, status: 'rejected', reason });
         if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
@@ -104,7 +144,9 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
         if (!allowed || closed) return Object.freeze({});
         // There should be one poll at a time. Superseding an in-flight ack cannot allow a later replay.
         if (active) clearPending('unconfirmed');
-        if (pending?.ack.status === 'scheduled') pending.ack = chooseAck(pending, pending.expiresAt, startedAt);
+        if (pending && (pending.ack.status === 'scheduled' || pending.ack.status === 'armed')) {
+            pending.ack = chooseAck(pending, pending.expiresAt, startedAt);
+        }
         const attempt = Object.freeze(pending ? { commandAck: pending.ack } : {});
         active = { attempt, startedAt };
         return attempt;
@@ -140,8 +182,11 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
                 if (reason) { reject(delivery, reason); return; }
                 let executed: boolean | Promise<boolean> = false;
                 try {
-                    executed = delivery.dj ? dj?.execute({ ...delivery.dj, canSchedule: () => !closed && now() < delivery.expiresAt }, delivery.requestId, delivery.expiresAt) ?? false
-                        : execute(delivery.action, delivery.expiresAt);
+                    executed = delivery.dj
+                        ? dj?.execute({ ...delivery.dj, canSchedule: () => !closed && now() < delivery.expiresAt }, delivery.requestId, delivery.expiresAt) ?? false
+                        : delivery.cue
+                            ? cue?.execute(delivery.cue, delivery.requestId, delivery.expiresAt) ?? false
+                            : execute(delivery.action, delivery.expiresAt);
                 } catch { /* Keep a rejected outcome. */ }
                 const report = (scheduled: boolean) => {
                     if (closed) return;

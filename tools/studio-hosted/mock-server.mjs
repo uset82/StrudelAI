@@ -39,6 +39,7 @@ import {
     RANGE_ROUTE,
     REQUEST_ID_PATTERN,
     SCOPES,
+    SETLIST_ROUTE,
     TRACK_IDS,
     isHostedDjSnapshot,
     spliceRange,
@@ -46,6 +47,7 @@ import {
     validateLaneRequest,
     validateMultiTrackRequest,
     validateRangeRequest,
+    validateSetlistRequest,
 } from './contract.mjs';
 
 export const DEMO_ORIGIN = 'http://localhost:3000';
@@ -135,6 +137,8 @@ function commandReceipt(command, now) {
     return {
         requestId: command.requestId,
         status,
+        ...(command.targetBar !== undefined ? { targetBar: command.targetBar } : {}),
+        ...(command.actualBar !== undefined ? { actualBar: command.actualBar } : {}),
         expiresAt: command.expiresAt,
         ...(command.reason ? { reason: command.reason } : {}),
     };
@@ -168,16 +172,17 @@ function validDiagnostics(diagnostics) {
 function validAck(ack) {
     if (typeof ack !== 'object' || ack === null || Array.isArray(ack)) return false;
     if (typeof ack.requestId !== 'string' || !REQUEST_ID_PATTERN.test(ack.requestId)) return false;
-    if (!['staged', 'rejected'].includes(ack.status)) return false;
+    if (!['staged', 'armed', 'applied', 'expired', 'rejected'].includes(ack.status)) return false;
     if (ack.reason !== undefined && (typeof ack.reason !== 'string' || ack.reason.length > 120)) return false;
     if (ack.diagnostics !== undefined && (ack.status !== 'rejected' || !validDiagnostics(ack.diagnostics))) return false;
-    return Object.keys(ack).every((key) => ['requestId', 'status', 'reason', 'diagnostics'].includes(key));
+    return Object.keys(ack).every((key) => ['requestId', 'status', 'targetBar', 'actualBar', 'reason', 'diagnostics'].includes(key));
 }
 
 function validCommandAckV12(ack) {
     if (typeof ack !== 'object' || ack === null || Array.isArray(ack)) return false;
     if (typeof ack.requestId !== 'string' || !REQUEST_ID_PATTERN.test(ack.requestId)) return false;
     if (ack.status === 'scheduled') return ack.reason === undefined && ack.diagnostics === undefined;
+    if (ack.status === 'armed') return ack.reason === undefined && Number.isInteger(ack.targetBar) && ack.targetBar >= 0;
     if (ack.status !== 'rejected') return false;
     return typeof ack.reason === 'string' && COMMAND_REJECT_REASONS.includes(ack.reason);
 }
@@ -186,6 +191,8 @@ function validCommandUpdate(update) {
     if (typeof update !== 'object' || update === null || Array.isArray(update)) return false;
     if (typeof update.requestId !== 'string' || !REQUEST_ID_PATTERN.test(update.requestId)) return false;
     if (update.status === 'completed') return update.reason === undefined && Object.keys(update).length === 2;
+    if (update.status === 'applied') return Number.isInteger(update.actualBar) && update.actualBar >= 0;
+    if (update.status === 'expired') return update.reason === undefined || typeof update.reason === 'string';
     if (update.status === 'cancelled') {
         return typeof update.reason === 'string'
             && COMMAND_CANCEL_REASONS.includes(update.reason)
@@ -201,7 +208,7 @@ function sameJson(left, right) {
 function validSnapshot(input) {
     if (!input || typeof input !== 'object' || !Number.isInteger(input.revision) || input.revision < 0) return false;
     if (!input.tracks || typeof input.tracks !== 'object') return false;
-    if (Object.keys(input).some((key) => !['revision', 'tracks', ...LANES].includes(key))) return false;
+    if (Object.keys(input).some((key) => !['revision', 'tracks', 'performance', 'takeStatus', 'editor', ...LANES].includes(key))) return false;
     if (!TRACK_IDS.every((id) => typeof input.tracks[id] === 'string' && input.tracks[id].length <= 32_768)) return false;
     for (const lane of LANES) {
         const shared = input[lane];
@@ -225,6 +232,7 @@ export function createMockStudioServer({
 } = {}) {
     if (origins.length === 0) throw new Error('The simulator requires at least one allowed browser origin.');
     const sessions = new Map();
+    const pairRequests = new Map();
     const sockets = new Set();
     let clockOffset = 0;
     const now = () => Date.now() + clockOffset;
@@ -455,7 +463,87 @@ export function createMockStudioServer({
             return fail(res, 401, 'invalid_pair_code', 'The pairing code is invalid, expired or already redeemed.');
         }
 
-        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/range-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
+        if (subpath === '/pair/request' && req.method === 'POST') {
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
+            const scopes = body?.scopes ?? ['read', 'draft', 'perform'];
+            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 3 || !scopes.every((s) => SCOPES.includes(s))) {
+                return fail(res, 400, 'invalid_input', 'scopes must be a subset of read, draft, perform.');
+            }
+            const requestId = typeof body?.requestId === 'string' && REQUEST_ID_PATTERN.test(body.requestId) ? body.requestId : randomUUID();
+            const claimToken = mintToken();
+            const phrase = 'amber-cedar-pulse';
+            const expiresAt = now() + pairTtlMs;
+            pairRequests.set(requestId, {
+                requestId,
+                phrase,
+                scopes: [...scopes],
+                claimHash: hashSecret(claimToken),
+                status: 'pending',
+                expiresAt,
+                sessionId: null,
+            });
+            return sendJson(res, 200, { ok: true, result: { requestId, phrase, scopes, expiresAt, status: 'pending', claimToken } });
+        }
+
+        const pairClaimMatch = subpath.match(/^\/pair\/request\/([^/]+)\/claim$/);
+        if (pairClaimMatch && req.method === 'POST') {
+            const requestId = decodeURIComponent(pairClaimMatch[1]);
+            const entry = pairRequests.get(requestId);
+            const claimToken = bearer(req);
+            if (!entry || !claimToken || entry.claimHash !== hashSecret(claimToken)) {
+                return fail(res, 401, 'unauthorized', 'Invalid pairing request claim.');
+            }
+            if (entry.status === 'denied') {
+                pairRequests.delete(requestId);
+                return sendJson(res, 200, { ok: true, result: { requestId, phrase: entry.phrase, status: 'denied' } });
+            }
+            if (entry.status === 'pending' || !entry.sessionId) {
+                return sendJson(res, 200, { ok: true, result: { requestId, phrase: entry.phrase, status: 'pending', expiresAt: entry.expiresAt } });
+            }
+            const session = liveSession(entry.sessionId);
+            pairRequests.delete(requestId);
+            if (!session) return fail(res, 401, 'unauthorized', 'Session expired.');
+            const token = mintToken();
+            session.clientTokenHash = hashSecret(token);
+            session.pairCodeHash = undefined;
+            return sendJson(res, 200, {
+                ok: true,
+                result: { requestId, phrase: entry.phrase, status: 'approved', sessionId: session.sessionId, token, scopes: [...session.scopes], expiresAt: session.expiresAt },
+            });
+        }
+
+        if (subpath === '/owner/pair-requests' && req.method === 'POST') {
+            const requests = [...pairRequests.values()]
+                .filter((e) => e.status === 'pending' && e.expiresAt > now())
+                .map((e) => ({ requestId: e.requestId, phrase: e.phrase, scopes: [...e.scopes], expiresAt: e.expiresAt }));
+            return sendJson(res, 200, { ok: true, result: { requests } });
+        }
+
+        const ownerDecideMatch = subpath.match(/^\/owner\/pair-requests\/([^/]+)\/decide$/);
+        if (ownerDecideMatch && req.method === 'POST') {
+            const requestId = decodeURIComponent(ownerDecideMatch[1]);
+            const entry = pairRequests.get(requestId);
+            if (!entry || entry.status !== 'pending' || entry.expiresAt <= now()) {
+                return fail(res, 404, 'request_not_found', 'No pending pairing request with that ID.');
+            }
+            const body = await parseBody(req, res);
+            if (body === undefined) return;
+            if (body?.decision === 'deny') {
+                entry.status = 'denied';
+                return sendJson(res, 200, { ok: true, result: { requestId, decision: 'deny' } });
+            }
+            const session = authedOwnerSession(body?.sessionId, body?.ownerToken);
+            if (!session) return fail(res, 401, 'unauthorized', 'Invalid owner session.');
+            entry.status = 'approved';
+            entry.sessionId = session.sessionId;
+            return sendJson(res, 200, {
+                ok: true,
+                result: { requestId, decision: 'approve', sessionId: session.sessionId, scopes: [...session.scopes], expiresAt: session.expiresAt },
+            });
+        }
+
+        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/take-status|\/drafts|\/setlist-drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/range-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
         if (sessionMatch) {
             const sessionId = decodeURIComponent(sessionMatch[1]);
             const target = sessionMatch[2] ?? '';
@@ -466,6 +554,64 @@ export function createMockStudioServer({
                 if (!session.scopes.includes('read')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit read operations.');
                 await honorPause(session);
                 return sendJson(res, 200, { ok: true, result: cloneJson(session.snapshot) });
+            }
+            if (target === '/take-status' && req.method === 'GET') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('read')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit read operations.');
+                await honorPause(session);
+                const status = session.snapshot.takeStatus ?? {
+                    takeId: '',
+                    state: 'idle',
+                    bar: 0,
+                    endBar: 0,
+                    bpm: 120,
+                    phrase: 1,
+                    beatInBar: 1,
+                    section: 'Idle',
+                    recording: false,
+                    elapsedSeconds: 0,
+                    nextCues: [],
+                    ledgerTail: [],
+                    levels: null,
+                };
+                return sendJson(res, 200, { ok: true, result: cloneJson(status) });
+            }
+            if (target === `/${SETLIST_ROUTE}` && req.method === 'POST') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('draft')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit draft operations.');
+                await honorPause(session);
+                const body = await parseBody(req, res);
+                if (body === undefined) return;
+                if (!validateSetlistRequest(body).ok) {
+                    return fail(res, 400, 'invalid_input', 'This setlist draft request has invalid fields.');
+                }
+                sweepRequestExpiries(session, now());
+                const existing = session.requests.get(body.requestId);
+                if (existing) {
+                    if (existing.kind !== 'setlist' || !sameJson(existing.draft.plan, body.plan)) {
+                        return fail(res, 409, 'request_conflict', 'The request ID was already used for a different request.');
+                    }
+                    return sendJson(res, 200, { ok: true, result: receipt(existing, now()) });
+                }
+                for (const request of session.requests.values()) {
+                    if (request.status === 'pending') {
+                        return fail(res, 409, 'draft_pending', 'Wait for the browser to acknowledge the pending draft.');
+                    }
+                }
+                if (session.requests.size >= maxRequestsPerSession) {
+                    return fail(res, 429, 'session_limit', `This pairing reached its ${maxRequestsPerSession}-request limit.`);
+                }
+                const record = {
+                    kind: 'setlist',
+                    draft: { requestId: body.requestId, plan: cloneJson(body.plan), expiresAt: Math.min(now() + commandTtlMs, session.expiresAt) },
+                    delivered: false,
+                    status: 'pending',
+                    createdAt: now(),
+                };
+                session.requests.set(record.draft.requestId, record);
+                return sendJson(res, 200, { ok: true, result: receipt(record, now()) });
             }
             if (target === '/drafts' && req.method === 'POST') {
                 const session = authedClientSession(sessionId, token);
@@ -779,10 +925,11 @@ export function createMockStudioServer({
             }
             if (ack) {
                 const targetRequest = session.requests.get(ack.requestId);
-                if (!targetRequest || !targetRequest.delivered || !['pending', 'expired', ack.status].includes(targetRequest.status)) {
+                const completingReview = targetRequest?.status === 'staged' && ['applied', 'armed', 'rejected'].includes(ack.status);
+                if (!targetRequest || !targetRequest.delivered || (!completingReview && !['pending', 'expired', ack.status].includes(targetRequest.status))) {
                     return fail(res, 409, 'invalid_ack', 'The browser cannot acknowledge this draft status.');
                 }
-                if (targetRequest.status === 'pending') {
+                if (targetRequest.status === 'pending' || completingReview) {
                     targetRequest.status = ack.status;
                     targetRequest.reason = ack.reason;
                     targetRequest.diagnostics = ack.diagnostics;
@@ -798,6 +945,7 @@ export function createMockStudioServer({
                     && targetCommand.expiresAt > now();
                 if (accepted) {
                     targetCommand.status = commandAck.status;
+                    if (commandAck.status === 'armed') targetCommand.targetBar = commandAck.targetBar;
                     targetCommand.reason = commandAck.reason;
                 }
                 commandAckResult = { requestId: commandAck.requestId, accepted };
@@ -806,12 +954,12 @@ export function createMockStudioServer({
                 const targetCommand = session.commands.get(commandUpdate.requestId);
                 if (
                     targetCommand
-                    && targetCommand.command.type === 'dj'
-                    && targetCommand.command.action === 'perform_transition'
                     && targetCommand.delivered
-                    && targetCommand.status === 'scheduled'
+                    && ((targetCommand.command.type === 'dj' && targetCommand.command.action === 'perform_transition' && targetCommand.status === 'scheduled')
+                        || (targetCommand.command.type === 'cue' && targetCommand.command.action === 'arm' && targetCommand.status === 'armed'))
                 ) {
                     targetCommand.status = commandUpdate.status;
+                    if (commandUpdate.status === 'applied') targetCommand.actualBar = commandUpdate.actualBar;
                     targetCommand.reason = commandUpdate.reason;
                 }
             }
@@ -829,11 +977,11 @@ export function createMockStudioServer({
                 } else if (pending.kind === 'range') {
                     stale = pending.draft.baseRevision !== snapshot.revision
                         || !spliceRange(snapshot.tracks[pending.draft.trackId], pending.draft).ok;
-                } else if (pending.kind !== 'dj') {
+                } else if (pending.kind === 'setlist' || pending.kind === 'dj') {
+                    stale = false;
+                } else {
                     const sharedRevision = laneRevision(session, pending.kind);
                     stale = sharedRevision === null || pending.draft.plan.baseRevision !== sharedRevision;
-                } else {
-                    stale = false;
                 }
                 if (stale) {
                     pending.status = 'rejected';

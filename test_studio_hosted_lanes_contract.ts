@@ -353,7 +353,7 @@ test('v1 and v1.1 wire bodies stay valid; extensions keep strict objects', () =>
     assert.ok(hostedAckSchema.safeParse({ requestId: 'bass-1', status: 'rejected', reason: 'x' }).success);
 
     for (const status of hostedCommandStatusSchema.options) assert.ok(hostedCommandStatusSchemaV12.options.includes(status), status);
-    assert.deepEqual(hostedCommandStatusSchemaV12.options.filter((status) => !hostedCommandStatusSchema.options.includes(status as never)), ['completed', 'cancelled']);
+    assert.deepEqual(hostedCommandStatusSchemaV12.options.filter((status) => !hostedCommandStatusSchema.options.includes(status as never)), ['armed', 'applied', 'completed', 'cancelled']);
     for (const reason of HOSTED_COMMAND_REJECT_REASONS) {
         assert.ok(hostedCommandAckSchemaV12.safeParse({ requestId: 'c-1', status: 'rejected', reason }).success, reason);
     }

@@ -1,7 +1,64 @@
-# studio-hosted: HTTP + MCP clients for the hosted Studio API
+# studio-hosted: Remote MCP + HTTP + Offline Stdio clients for the hosted Studio API
+
+## Quickstart: Remote MCP first (recommended — zero secrets in config)
+
+Every hosted Studio deployment serves a stateless Streamable HTTP MCP endpoint at
+`https://<site>/api/studio/v1/mcp` (for local dev with `AETHER_HOSTED_PAIRING=1`,
+`http://127.0.0.1:3171/api/studio/v1/mcp`).
+
+### Option A — Secret-free `.mcp.json`
+
+```json
+{
+  "mcpServers": {
+    "strudel-studio": {
+      "type": "http",
+      "url": "https://<site>/api/studio/v1/mcp"
+    }
+  }
+}
+```
+
+### Option B — One-line Claude Code registration (run by the user)
+
+```sh
+claude mcp add --transport http strudel-studio https://<site>/api/studio/v1/mcp
+```
+
+### Verify the connection with `studio:hosted-doctor`
+
+```sh
+npm run studio:hosted-doctor -- --base-url https://<site>
+```
+
+`studio:hosted-doctor` checks base URL normalization, `/api/studio/capabilities`,
+the `/api/studio/v1/mcp` JSON-RPC handshake (`initialize` + `tools/list` + cleanup),
+and pairing state in one command.
+
+### Pairing without pasting secrets (IDE-initiated pairing)
+
+1. The IDE calls `hosted_pair_request` (optionally requesting `["read", "draft", "perform"]` — never `control`).
+2. The open browser Studio displays: *"An IDE asks to connect: `<phrase>` · `<scopes>` [Approve] [Deny]"*.
+3. The musician verifies the 3-word phrase and clicks **Approve**. No secret ever crosses chat or the terminal.
+4. For manual fallback, `hosted_pair_redeem` still accepts the browser's 5-minute single-use code (and **New code for this session** can reissue a code without ending an active session; sessions renew smoothly up to 4 hours while the tab stays open).
+
+### Live performance latency rule (Phase 4 & 6)
+
+- **Arm timed cues at least 2 phrases (16 bars) ahead.** An IDE agent round trip is typically 5–10 seconds (≈ 3–6 bars at 128 BPM), so arming 16+ bars ahead guarantees phrase-locked transitions.
+- Timed AI changes run **only** from a setlist approved once in the browser (`hosted_setlist_propose`) or a reviewed draft (`hosted_cue_arm`), and the musician can skip or cancel any cue live.
+- Poll `hosted_take_status` (read-only) to inspect current bar, phrase, section, armed cue queue, recent ledger entries, and peak/RMS levels from `studioMeter`.
+
+### Offline / local stdio MCP fallback
+
+For editors or offline setups that need a stdio subprocess instead of Remote HTTP MCP,
+use `node tools/studio-hosted/mcp-server.mjs --base-url <origin>` (for example
+`--base-url http://127.0.0.1:3171`, without a trailing `/api/studio/v1`).
+
+---
 
 Clients for the hosted Studio session API (`/api/studio/v1`, contract v1 plus the
-v1.1 perform commands and the v1.2 lane/DJ/multi-track additions), developed against a
+v1.1 perform commands, v1.2 lane/DJ/multi-track/range additions, and Phase 4/5
+setlist, timed cue, take-status, session-renewal, and IDE-initiated pairing routes), developed against a
 **simulated server** included here so nothing waits on the real backend. The simulator
 mirrors the committed server (`codex/antigravity-hosted-pairing`,
 `src/lib/studio/hosted`). This folder is self-contained (zero runtime dependencies,
@@ -13,17 +70,23 @@ Envelope: `{ok:true,result}` / `{ok:false,error:{code,message}}`.
 
 | Channel | Route | Scope | Purpose |
 | --- | --- | --- | --- |
-| IDE | `POST /pair/redeem {code}` | — | Single-use code → `{sessionId, token, scopes, expiresAt}`; replay → `invalid_pair_code` |
-| IDE | `GET /sessions/{id}/project` | `read` | `{revision, tracks, arrangement?, ssnn?, voice?, mixer?, dj?}` — **track values are plain text**; shared lanes appear only while the browser shares them |
+| IDE | `POST /pair/request` | — | IDE-initiated pairing → `{requestId, phrase, scopes, expiresAt, status:'pending'}` (browser approves by phrase; no secret crosses chat) |
+| IDE | `POST /pair/redeem {code}` | — | Single-use 5-min code → `{sessionId, token, scopes, expiresAt}`; replay → `invalid_pair_code` |
+| IDE | `GET /sessions/{id}/project` | `read` | `{revision, tracks, editor?, performance?, takeStatus?, arrangement?, ssnn?, voice?, mixer?, dj?}` — **track values are plain text**; shared lanes appear only while the browser shares them |
+| IDE | `GET /sessions/{id}/take-status` | `read` | `{takeId, state, bar, endBar, bpm, phrase, beatInBar, section, recording, elapsedSeconds, nextCues, ledgerTail, levels}` |
 | IDE | `POST /sessions/{id}/drafts` | `draft` | `{requestId, trackId, baseRevision, source}` → receipt `pending` |
+| IDE | `POST /sessions/{id}/setlist-drafts` | `draft` | `{requestId, plan}` → full setlist (scores, ramps, mixer moves, bars) for one-click musician approval in Code view |
 | IDE | `GET /sessions/{id}/requests/{requestId}` | `draft` | Receipt (unknown → `request_not_found`) |
 | IDE | `POST /sessions/{id}/<arrange\|ssnn\|voice\|mixer\|dj>-drafts` | `draft` | v1.2 lane parity: `{requestId, plan}` → receipt `pending`; stale `plan.baseRevision` → `revision_conflict`; unshared lane → `<lane>_unavailable` |
 | IDE | `POST /sessions/{id}/multi-track-drafts` | `draft` | v1.2 batch: `{requestId, baseRevision, edits:[{trackId, source}]}` with two to five distinct tracks |
 | IDE | `POST /sessions/{id}/range-drafts` | `draft` | v1.2 character-range edit: `{requestId, trackId, baseRevision, start, end, expected, replacement}` (UTF-16 offsets `0..32768`, texts `<= 4096`) |
-| IDE | `POST /sessions/{id}/commands` | `perform` | v1.1 `{type:'transport', action:'start'\|'stop'}` or v1.2 DJ commands (see below) → receipt `pending` (short TTL) |
+| IDE | `POST /sessions/{id}/commands` | `perform` | v1.1 `transport`, v1.2 `dj`, or Phase 4 timed `cue` (`arm`/`cancel` referencing approved setlist or reviewed draft) → receipt `pending` → `armed` (`targetBar`) → `applied` (`actualBar`) |
 | IDE | `GET /sessions/{id}/commands/{requestId}` | `perform` | Command receipt (unknown → `request_not_found`) |
-| Browser | `POST /pair/start {scopes, snapshot}` | owner | Exact `Origin` required → `{sessionId, ownerToken, code, expiresAt}`; the snapshot may carry the shared lanes |
-| Browser | `POST /owner/{id}/sync {snapshot, ack?, commandAck?, commandUpdate?}` | owner | Publish snapshot/lanes, deliver one draft and one command at a time, ack drafts/commands, end a scheduled transition |
+| Browser | `POST /pair/start {scopes, snapshot}` | owner | Exact `Origin` required → `{sessionId, ownerToken, code, expiresAt, pairExpiresAt}`; the snapshot may carry shared lanes and `takeStatus` |
+| Browser | `POST /owner/{id}/sync {snapshot, ack?, commandAck?, commandUpdate?}` | owner | Publish snapshot/lanes, slide session renewal (capped at 4 h), deliver one draft and one command at a time, ack drafts/commands |
+| Browser | `POST /owner/{id}/renew` | owner | Explicitly renew session expiry (up to 4 h cap) → `{expiresAt, maxExpiresAt}` |
+| Browser | `POST /owner/{id}/reissue-code` | owner | Issue a fresh 5-min single-use code without ending the session → `{code, pairExpiresAt, expiresAt}` |
+| Browser | `POST /owner/pair-requests` / `.../decide` | owner | List and approve/deny pending IDE-initiated pairing requests (never grants `control`) |
 | Browser | `POST /owner/{id}/revoke` | owner | Kills the session; IDE calls → `unauthorized` |
 
 IDE routes reject any `Origin` header; browser routes demand the exact allowed one.
@@ -179,9 +242,12 @@ replays the receipt; it is never rejected as stale.
 
 ### Client transport rules
 
-`baseUrl` must be `https://` anywhere or plain `http://` on loopback only
-(`127.0.0.1`, `localhost`, `[::1]`); redirects are never followed; no `Origin`
-header is ever sent by the client.
+`baseUrl` (`--base-url`) takes the site **origin** only (for example
+`https://strudelai.uset182.chatgpt.site` or `http://127.0.0.1:3171`), without a
+trailing `/api/studio/v1` — the client appends `/api/studio/v1` itself (and strips a
+trailing `/api/studio/v1` with a one-time warning if supplied). `baseUrl` must be
+`https://` anywhere or plain `http://` on loopback only (`127.0.0.1`, `localhost`,
+`[::1]`); redirects are never followed; no `Origin` header is ever sent by the client.
 
 ## Files
 
@@ -280,9 +346,10 @@ Checklist to tick "IDE real" (same steps for both editors):
 1. Start a server: the simulator (`node tools/studio-hosted/mock-server.mjs --port 8431`)
    or the real one, and set the example's `--base-url` accordingly.
 2. Reload the window and enable the `strudel-studio-hosted` MCP server; confirm it
-   lists **12 tools** (`hosted_pair_redeem`, `hosted_project_read`, `hosted_bass_read`,
-   `hosted_draft_propose`, `hosted_request_status`, `hosted_transport`,
-   `hosted_command_status`, `hosted_lane_propose`, `hosted_dj_read`,
+   lists **17 tools** (`hosted_pair_redeem`, `hosted_pair_request`, `hosted_project_read`,
+   `hosted_bass_read`, `hosted_take_status`, `hosted_draft_propose`, `hosted_setlist_propose`,
+   `hosted_request_status`, `hosted_transport`, `hosted_command_status`, `hosted_cue_arm`,
+   `hosted_lane_propose`, `hosted_dj_read`, `hosted_dj_propose_set`,
    `hosted_dj_perform`, `hosted_multi_draft_propose`, `hosted_range_draft_propose`).
 3. In the browser studio, start pairing (Track drafts panel) and copy the one-use
    code; ask the agent: "empareja con el estudio usando hosted_pair_redeem con este

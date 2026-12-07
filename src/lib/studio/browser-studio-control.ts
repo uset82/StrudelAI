@@ -78,6 +78,16 @@ function trackEdits(base: Score, cmd: StudioPairedTrackProposal): Edit[] {
 
 const neutralFx = { lpf: 0, reverb: 0, delay: 0, distortion: 0, speed: .5, pitch: .5 };
 
+function wireLiveAck(receipt: LiveReceipt): StudioDirectAck {
+    return {
+        requestId: receipt.requestId,
+        status: receipt.status,
+        ...(receipt.targetBar !== undefined ? { targetBar: receipt.targetBar } : {}),
+        ...(receipt.actualBar !== undefined ? { actualBar: receipt.actualBar } : {}),
+        ...(receipt.reason !== undefined ? { reason: receipt.reason } : {}),
+    };
+}
+
 /** A fresh instance belongs to exactly one browser pairing and its initially selected Code document. */
 export function createBrowserStudioControl(port: () => BrowserControlPort) {
     const documentId = port().read().id;
@@ -101,7 +111,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
                 if (cue.receipt.status === 'armed') cue.receipt = take.receipt(id) ?? cue.receipt;
             }
         });
-        return {ack: receipt};
+        return {ack: wireLiveAck(receipt)};
     }
     function close() {
         const take = port().performance?.take;
@@ -162,7 +172,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             const runtime = port().performance;
             if (options && (!runtime || forReview)) return reject('Timed commands require direct control of a live take.');
             const prior = cues.get(requestId);
-            if (prior) return prior.key === cueKey(command) ? {ack: prior.receipt} : reject('This cue identifier already belongs to another change.');
+            if (prior) return prior.key === cueKey(command) ? {ack: wireLiveAck(prior.receipt)} : reject('This cue identifier already belongs to another change.');
             const validGrant = () => authorized() && port().read().id === documentId;
             if ('kind' in command && command.kind === 'mixer') {
                 const mixer = readMixer(score);
@@ -265,6 +275,6 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             return reject(error instanceof Error ? error.message.slice(0, 120) : 'The studio could not apply this change.');
         }
     }
-    return { snapshot, receive, close, receipt: (id: string): LiveReceipt | undefined => cues.get(id)?.receipt, isOpen: () => port().read().id === documentId };
+    return { snapshot, receive, close, receipt: (id: string): StudioDirectAck | undefined => { const r = cues.get(id)?.receipt; return r ? wireLiveAck(r) : undefined; }, isOpen: () => port().read().id === documentId };
 }
 export type BrowserStudioControl = ReturnType<typeof createBrowserStudioControl>;

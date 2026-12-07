@@ -9,29 +9,87 @@ export type LiveClock = {
 export type LiveTiming = { takeId: string; afterBar: number; quantize: 'next_bar' | 'next_phrase' };
 export type LiveChange = { track: string; kind: string; value: string | number | boolean };
 export type LiveBoundary = { bar: number; cycle: number; audioTime: number; secondsPerBar: number };
-export type LiveReceipt = { requestId: string; status: 'armed' | 'applied' | 'expired'; targetBar: number; actualBar?: number; reason?: string };
-export type LiveEntry = { requestId: string; label: string; bar: number; seconds: number; changes: LiveChange[] };
+export type LiveReceipt = {
+    requestId: string;
+    status: 'armed' | 'applied' | 'expired';
+    targetBar: number;
+    plannedBar?: number;
+    actualBar?: number;
+    leadBars?: number;
+    shiftedFromBar?: number;
+    notice?: string;
+    reason?: string;
+};
+export type LiveEntry = {
+    requestId: string;
+    label: string;
+    bar: number;
+    plannedBar?: number;
+    seconds: number;
+    changes: LiveChange[];
+};
+export type LiveCueStatus = {
+    requestId: string;
+    label: string;
+    plannedBar: number;
+    targetBar: number;
+    actualBar?: number;
+    leadBars: number;
+    status: 'armed' | 'applied' | 'expired';
+    reason?: string;
+    notice?: string;
+    changes: LiveChange[];
+};
 export type LiveTakeSnapshot = {
-    takeId: string; bar: number; section: string; recording: boolean; state: 'idle' | 'running' | 'tail' | 'ended';
-    endBar: number; elapsedSeconds: number; next: { requestId: string; label: string; targetBar: number } | null; ledger: LiveEntry[];
+    takeId: string;
+    bar: number;
+    section: string;
+    recording: boolean;
+    state: 'idle' | 'running' | 'tail' | 'ended';
+    endBar: number;
+    elapsedSeconds: number;
+    bpm?: number;
+    beatInBar?: number;
+    phrase?: number;
+    beatsToNextCue?: number | null;
+    next: { requestId: string; label: string; targetBar: number; leadBars?: number } | null;
+    cues?: LiveCueStatus[];
+    ledger: LiveEntry[];
 };
 export type LiveTakeCommand = {
-    requestId: string; timing: LiveTiming; label: string; changes: LiveChange[];
+    requestId: string;
+    timing: LiveTiming;
+    label: string;
+    changes: LiveChange[];
+    /** Explicit target bar override (e.g., pre-built setlist cues). */
+    targetBar?: number;
+    /** When true (UI panel "Next bar"), auto-shift a late bar to the next free bar instead of silently expiring (F-010). */
+    autoAdvanceLateBar?: boolean;
     prepare: (at: LiveBoundary, current: () => boolean) => void | Promise<void>;
     applied?: () => boolean;
     cancel?: () => void;
 };
-type Armed = { command: LiveTakeCommand; boundary: LiveBoundary; ready: boolean };
+type Armed = { command: LiveTakeCommand; boundary: LiveBoundary; ready: boolean; plannedBar: number };
 type TakeConfig = {
-    bars: number; bpm: number; sections: { bar: number; name: string }[]; tailSeconds: number; onTail?: () => void; onEnd?: () => void;
+    bars: number;
+    bpm: number;
+    sections: { bar: number; name: string }[];
+    tailSeconds: number;
+    onTail?: () => void;
+    onEnd?: () => void;
+    onTempoDrift?: (expectedBpm: number) => void;
 };
 type Options = { clock: () => LiveClock | null; persist?: (snap: LiveTakeSnapshot) => void; previous?: LiveTakeSnapshot };
-const empty: LiveTakeSnapshot = {takeId:'', bar:0, section:'', recording:false, state:'idle', endBar:0, elapsedSeconds:0, next:null, ledger:[]};
+const empty: LiveTakeSnapshot = {
+    takeId: '', bar: 0, section: '', recording: false, state: 'idle',
+    endBar: 0, elapsedSeconds: 0, next: null, cues: [], ledger: [],
+};
 
 export class LiveTake {
     private view: LiveTakeSnapshot;
     private listeners = new Set<() => void>();
     private receipts = new Map<string, LiveReceipt>();
+    private cueMap = new Map<string, LiveCueStatus>();
     private pending = new Map<string, Armed>();
     private timer?: ReturnType<typeof setInterval>;
     private cancelEnd?: () => void;
@@ -41,17 +99,78 @@ export class LiveTake {
     private origin = 0;
     private downbeat = 0;
     private end = 0;
+
     constructor(private options: Options) {
         const last = options.previous;
-        this.view = last?.takeId ? { ...last, recording:false, next:null, state:'ended' } : { ...empty };
-        for (const entry of this.view.ledger) this.receipts.set(entry.requestId, {
-            requestId:entry.requestId, status:'applied', targetBar:entry.bar, actualBar:entry.bar,
-        });
+        this.view = last?.takeId ? { ...last, recording: false, next: null, state: 'ended', cues: last.cues ?? [] } : { ...empty };
+        for (const entry of this.view.ledger) {
+            this.receipts.set(entry.requestId, {
+                requestId: entry.requestId,
+                status: 'applied',
+                targetBar: entry.bar,
+                plannedBar: entry.plannedBar ?? entry.bar,
+                actualBar: entry.bar,
+                leadBars: 0,
+            });
+            if (!this.cueMap.has(entry.requestId)) {
+                this.cueMap.set(entry.requestId, {
+                    requestId: entry.requestId,
+                    label: entry.label,
+                    plannedBar: entry.plannedBar ?? entry.bar,
+                    targetBar: entry.bar,
+                    actualBar: entry.bar,
+                    leadBars: 0,
+                    status: 'applied',
+                    changes: entry.changes,
+                });
+            }
+        }
+        if (this.cueMap.size && (!this.view.cues || !this.view.cues.length)) {
+            this.view = { ...this.view, cues: Array.from(this.cueMap.values()) };
+        }
     }
+
     snapshot = () => this.view;
     originCycle = () => this.origin;
     subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
     receipt = (id: string) => this.receipts.get(id);
+    cues = () => Array.from(this.cueMap.values());
+
+    /** Refuse tempo mutations during an active take instead of ending the take (F-004). */
+    requestTempoChange(nextBpm: number): { ok: boolean; reason?: string } {
+        if (!this.config) return { ok: true };
+        if (Math.abs(nextBpm - this.config.bpm) < 0.01) return { ok: true };
+        return {
+            ok: false,
+            reason: `Tempo is locked at ${this.config.bpm} BPM during an active take. Stop the take to change BPM.`,
+        };
+    }
+
+    /** Record final settled mix values on the take ledger (F-005). */
+    recordFinalMix(finalMix: Partial<Record<string, number>>) {
+        const entries = Object.entries(finalMix).filter(([, value]) => typeof value === 'number' && Number.isFinite(value));
+        if (!entries.length) return;
+        const changes: LiveChange[] = entries.map(([track, value]) => ({ track, kind: 'finalGain', value: value as number }));
+        const bar = this.view.endBar || this.view.bar || 1;
+        const seconds = this.view.elapsedSeconds;
+        const requestId = globalThis.crypto.randomUUID();
+        this.receipts.set(requestId, { requestId, status: 'applied', targetBar: bar, plannedBar: bar, actualBar: bar, leadBars: 0 });
+        this.cueMap.set(requestId, {
+            requestId,
+            label: 'Ramps settled at take end',
+            plannedBar: bar,
+            targetBar: bar,
+            actualBar: bar,
+            leadBars: 0,
+            status: 'applied',
+            changes,
+        });
+        this.publish({
+            ledger: [...this.view.ledger, { requestId, label: 'Ramps settled at take end', bar, plannedBar: bar, seconds, changes }],
+            cues: Array.from(this.cueMap.values()),
+        }, true);
+    }
+
     /** Log a manual studio action only after its audio change was accepted. */
     confirmNow(label: string, changes: LiveChange[]) {
         if (!this.config || this.tailStarted || !changes.length) return;
@@ -60,59 +179,113 @@ export class LiveTake {
         const seconds = Math.max(0, clock.audioTime - this.downbeat);
         const bar = Math.max(1, Math.min(this.config.bars, Math.floor(clock.cycle - this.origin) + 1));
         const requestId = globalThis.crypto.randomUUID();
-        this.receipts.set(requestId,{requestId,status:'applied',targetBar:bar,actualBar:bar});
-        this.publish({ledger:[...this.view.ledger,{requestId,label,changes,bar,seconds}]}, true);
+        this.receipts.set(requestId, { requestId, status: 'applied', targetBar: bar, plannedBar: bar, actualBar: bar, leadBars: 0 });
+        this.cueMap.set(requestId, {
+            requestId, label, plannedBar: bar, targetBar: bar, actualBar: bar, leadBars: 0, status: 'applied', changes,
+        });
+        this.publish({
+            ledger: [...this.view.ledger, { requestId, label, bar, plannedBar: bar, seconds, changes }],
+            cues: Array.from(this.cueMap.values()),
+        }, true);
     }
+
     cancel(requestId: string, reason: string) {
         // An audio gate may already have sounded while its JS receipt observer was asleep.
         if (this.pending.has(requestId)) this.reconcileNow();
-        return this.pending.has(requestId) ? this.expire(requestId,reason) : this.receipt(requestId);
+        return this.pending.has(requestId) ? this.expire(requestId, reason) : this.receipt(requestId);
     }
+
+    /** Cancel every currently armed cue (F-011 Clear cues). */
+    cancelAll(reason = 'Cleared by performer.') {
+        this.reconcileNow();
+        const ids = Array.from(this.pending.keys());
+        for (const id of ids) this.expire(id, reason);
+        return ids.length;
+    }
+
+    /** Cancel the earliest upcoming armed cue (Phase 6 Esc shortcut). */
+    cancelNext(reason = 'Cancelled next cue.') {
+        this.reconcileNow();
+        const first = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
+        if (!first) return undefined;
+        return this.expire(first.command.requestId, reason);
+    }
+
     private publish(patch: Partial<LiveTakeSnapshot>, save = false) {
         this.view = { ...this.view, ...patch };
         this.listeners.forEach(fn => fn());
         if (save) this.options.persist?.(this.view);
     }
+
     private publishNext() {
-        const first = Array.from(this.pending.values()).sort((a,b) => a.boundary.bar - b.boundary.bar)[0];
-        this.publish({ next:first ? {requestId:first.command.requestId, label:first.command.label, targetBar:first.boundary.bar} : null }, true);
+        const first = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
+        const currentBar = this.view.bar;
+        const next = first ? {
+            requestId: first.command.requestId,
+            label: first.command.label,
+            targetBar: first.boundary.bar,
+            leadBars: Math.max(0, first.boundary.bar - currentBar),
+        } : null;
+        this.publish({ next, cues: Array.from(this.cueMap.values()) }, true);
     }
+
     begin(config: TakeConfig) {
         if (this.config) throw Error('A take is already running.');
         const clock = this.options.clock();
         if (!clock || !(clock.secondsPerBar > 0)) throw Error('Run the Code mix before starting a take.');
         if (!Number.isInteger(config.bars) || config.bars < 1 || config.bars > 4096 ||
-            !Number.isFinite(config.tailSeconds) || config.tailSeconds < 0 || config.tailSeconds > 60)
-            throw Error('Choose 1Ã¢â‚¬â€œ4096 bars and a tail of 0Ã¢â‚¬â€œ60 seconds.');
+            !Number.isFinite(config.tailSeconds) || config.tailSeconds < 0 || config.tailSeconds > 60) {
+            throw Error('Choose 1–4096 bars and a tail of 0–60 seconds.');
+        }
         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
-        if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1)
+        if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1) {
             throw Error('The take tempo must match the playing Code transport.');
-        this.origin = Math.ceil(Math.max(clock.cycle,clock.scheduledThrough));
+        }
+        this.origin = Math.ceil(Math.max(clock.cycle, clock.scheduledThrough));
         this.tailStarted = false;
         this.downbeat = clock.audioTime + (this.origin - clock.cycle) * clock.secondsPerBar;
         this.end = this.downbeat + config.bars * clock.secondsPerBar + config.tailSeconds;
-        this.config = { ...config, sections:config.sections.slice().sort((a,b) => a.bar-b.bar) };
+        this.config = { ...config, sections: config.sections.slice().sort((a, b) => a.bar - b.bar) };
         this.receipts.clear();
-        this.publish({ ...empty, takeId:globalThis.crypto.randomUUID(), state:'running', endBar:config.bars,
-            bar:0, section:this.config.sections[0]?.name ?? '', ledger:[] }, true);
+        this.cueMap.clear();
+        this.pending.clear();
+        this.publish({
+            ...empty,
+            takeId: globalThis.crypto.randomUUID(),
+            state: 'running',
+            endBar: config.bars,
+            bpm: config.bpm,
+            bar: 0,
+            beatInBar: 1,
+            phrase: 1,
+            beatsToNextCue: null,
+            section: this.config.sections[0]?.name ?? '',
+            cues: [],
+            ledger: [],
+        }, true);
         this.timer = setInterval(this.tick, 80);
-        this.cancelTail = clock.alarm?.(this.end-config.tailSeconds, this.startTail);
+        this.cancelTail = clock.alarm?.(this.end - config.tailSeconds, this.startTail);
         this.cancelEnd = clock.alarm?.(this.end, () => {
             this.startTail();
             this.tick();
             if (!this.config) return;
-            this.publish({elapsedSeconds:this.end-this.downbeat});
+            this.publish({ elapsedSeconds: this.end - this.downbeat });
             this.stop();
         });
         return this.view;
     }
-    setRecording(recording: boolean) { if (recording !== this.view.recording) this.publish({recording},true); }
+
+    setRecording(recording: boolean) {
+        if (recording !== this.view.recording) this.publish({ recording }, true);
+    }
+
     private startTail = () => {
         if (!this.config || this.tailStarted) return;
         this.tailStarted = true;
-        this.publish({state:'tail',bar:this.config.bars});
+        this.publish({ state: 'tail', bar: this.config.bars });
         this.config.onTail?.();
     };
+
     private expire(id: string, reason: string, actualBar?: number) {
         const receipt = this.receipts.get(id)!;
         if (receipt.status !== 'armed') return receipt;
@@ -120,40 +293,101 @@ export class LiveTake {
         this.pending.delete(id);
         if (actualBar === undefined) {
             const clock = this.options.clock();
-            actualBar = clock && this.config ? Math.max(0, Math.min(this.config.bars, Math.floor(clock.cycle-this.origin)+1)) : this.view.bar;
+            actualBar = clock && this.config ? Math.max(0, Math.min(this.config.bars, Math.floor(clock.cycle - this.origin) + 1)) : this.view.bar;
         }
-        const result: LiveReceipt = { ...receipt, status:'expired', actualBar, reason };
-        this.receipts.set(id,result);
+        const result: LiveReceipt = { ...receipt, status: 'expired', actualBar, reason };
+        this.receipts.set(id, result);
+        const existingCue = this.cueMap.get(id);
+        if (existingCue) {
+            this.cueMap.set(id, { ...existingCue, status: 'expired', actualBar, reason });
+        }
         try { item?.command.cancel?.(); } finally { this.publishNext(); }
         return result;
     }
+
     arm(command: LiveTakeCommand): LiveReceipt {
         const { requestId, timing } = command;
         const old = this.receipts.get(requestId);
         if (old) return old;
-        const targetBar = timing.quantize === 'next_bar' ? timing.afterBar + 1 : Math.ceil(timing.afterBar / 8) * 8 + 1;
-        this.receipts.set(requestId, {requestId,status:'armed',targetBar});
         const clock = this.options.clock();
-        const cycle = this.origin + targetBar - 1;
-        if (!this.config || !clock || timing.takeId !== this.view.takeId || !Number.isInteger(timing.afterBar) ||
-            timing.afterBar < 0 || timing.afterBar > Math.max(0,Math.floor(clock.cycle-this.origin)+1) ||
-            targetBar > this.view.endBar || cycle <= Math.max(clock.cycle,clock.scheduledThrough)) {
-            return this.expire(requestId,'The requested musical boundary has passed or is outside this take.');
+        const currentBar = clock && this.config ? Math.max(0, Math.floor(clock.cycle - this.origin) + 1) : this.view.bar;
+        const plannedBar = command.targetBar !== undefined
+            ? command.targetBar
+            : (timing.quantize === 'next_bar' ? timing.afterBar + 1 : Math.ceil(timing.afterBar / 8) * 8 + 1);
+        let targetBar = plannedBar;
+        let shiftedFromBar: number | undefined;
+        let notice: string | undefined;
+
+        const validBase = Boolean(
+            this.config && clock && timing.takeId === this.view.takeId &&
+            Number.isInteger(timing.afterBar) && timing.afterBar >= 0 &&
+            (command.targetBar !== undefined || timing.afterBar <= currentBar)
+        );
+        const watermark = clock ? Math.max(clock.cycle, clock.scheduledThrough) : 0;
+
+        if (validBase && command.autoAdvanceLateBar && this.origin + targetBar - 1 <= watermark) {
+            const nextFreeBar = Math.max(targetBar + 1, Math.floor(watermark) - this.origin + 2);
+            if (nextFreeBar <= this.view.endBar) {
+                shiftedFromBar = targetBar;
+                targetBar = nextFreeBar;
+                notice = `Too late for bar ${shiftedFromBar}, armed for bar ${targetBar}.`;
+            }
         }
-        const boundary = {bar:targetBar, cycle, audioTime:clock.audioTime+(cycle-clock.cycle)*clock.secondsPerBar, secondsPerBar:clock.secondsPerBar};
-        const item = { command, boundary, ready:false };
-        this.pending.set(requestId,item);
+
+        const leadBars = Math.max(0, targetBar - currentBar);
+        this.receipts.set(requestId, {
+            requestId,
+            status: 'armed',
+            targetBar,
+            plannedBar,
+            leadBars,
+            ...(shiftedFromBar !== undefined ? { shiftedFromBar } : {}),
+            ...(notice ? { notice } : {}),
+        });
+        this.cueMap.set(requestId, {
+            requestId,
+            label: command.label,
+            plannedBar,
+            targetBar,
+            leadBars,
+            status: 'armed',
+            ...(notice ? { notice } : {}),
+            changes: command.changes,
+        });
+
+        const cycle = this.origin + targetBar - 1;
+        if (!validBase || !clock || targetBar < 1 || targetBar > this.view.endBar || cycle <= watermark) {
+            const reason = targetBar > this.view.endBar
+                ? `Bar ${targetBar} is beyond the end of this ${this.view.endBar}-bar take.`
+                : `Too late for bar ${targetBar}; that cycle was already scheduled.`;
+            return this.expire(requestId, reason);
+        }
+
+        const boundary = {
+            bar: targetBar,
+            cycle,
+            audioTime: clock.audioTime + (cycle - clock.cycle) * clock.secondsPerBar,
+            secondsPerBar: clock.secondsPerBar,
+        };
+        const item: Armed = { command, boundary, ready: false, plannedBar };
+        this.pending.set(requestId, item);
         this.publishNext();
         const current = () => this.pending.get(requestId) === item;
         try {
-            const prepare = command.prepare(boundary,current);
-            if (prepare) void prepare.then(() => {item.ready = true;}, error => {
-                if (current()) this.expire(requestId,String(error).slice(0,120));
-            });
-            else item.ready = true;
-        } catch (error) { return this.expire(requestId,String(error).slice(0,120)); }
+            const prepare = command.prepare(boundary, current);
+            if (prepare) {
+                void prepare.then(() => { item.ready = true; }, error => {
+                    if (current()) this.expire(requestId, String(error).slice(0, 140));
+                });
+            } else {
+                item.ready = true;
+            }
+        } catch (error) {
+            return this.expire(requestId, String(error).slice(0, 140));
+        }
         return this.receipts.get(requestId)!;
     }
+
     private reconcileNow() {
         const clock = this.options.clock();
         if (!clock || !this.config || !this.pending.size) return;
@@ -163,21 +397,53 @@ export class LiveTake {
 
     private reconcile(clock: LiveClock, bar: number) {
         let ledger = this.view.ledger;
-        for (const [id,item] of [...this.pending].sort((a,b) => a[1].boundary.audioTime-b[1].boundary.audioTime)) {
+        let changed = false;
+        for (const [id, item] of [...this.pending].sort((a, b) => a[1].boundary.audioTime - b[1].boundary.audioTime)) {
             if (clock.audioTime < item.boundary.audioTime) continue;
             let confirmed: boolean;
             try { confirmed = item.ready && (item.command.applied?.() ?? true); }
-            catch (error) { this.expire(id,String(error).slice(0,120),bar); continue; }
+            catch (error) { this.expire(id, String(error).slice(0, 140), bar); continue; }
             if (!confirmed) {
-                if (clock.audioTime >= item.boundary.audioTime + clock.secondsPerBar) this.expire(id,'The engine did not confirm the change at its boundary.',bar);
+                if (clock.audioTime >= item.boundary.audioTime + clock.secondsPerBar) {
+                    this.expire(id, 'The engine did not confirm the change at its boundary.', bar);
+                }
                 continue;
             }
             this.pending.delete(id);
-            this.receipts.set(id,{requestId:id,status:'applied',targetBar:item.boundary.bar,actualBar:item.boundary.bar});
-            ledger = [...ledger,{requestId:id,label:item.command.label,bar:item.boundary.bar,seconds:item.boundary.audioTime-this.downbeat,changes:item.command.changes}];
+            const prev = this.receipts.get(id);
+            this.receipts.set(id, {
+                ...prev,
+                requestId: id,
+                status: 'applied',
+                targetBar: item.boundary.bar,
+                plannedBar: item.plannedBar,
+                actualBar: item.boundary.bar,
+                leadBars: prev?.leadBars ?? 0,
+            });
+            const prevCue = this.cueMap.get(id);
+            this.cueMap.set(id, {
+                requestId: id,
+                label: item.command.label,
+                plannedBar: item.plannedBar,
+                targetBar: item.boundary.bar,
+                actualBar: item.boundary.bar,
+                leadBars: prevCue?.leadBars ?? 0,
+                status: 'applied',
+                notice: prevCue?.notice,
+                changes: item.command.changes,
+            });
+            ledger = [...ledger, {
+                requestId: id,
+                label: item.command.label,
+                bar: item.boundary.bar,
+                plannedBar: item.plannedBar,
+                seconds: item.boundary.audioTime - this.downbeat,
+                changes: item.command.changes,
+            }];
+            changed = true;
         }
-        if (ledger !== this.view.ledger) {
-            this.publish({ledger});
+        if (changed) {
+            this.publish({ ledger, cues: Array.from(this.cueMap.values()) });
             this.publishNext();
         }
     }
@@ -187,18 +453,45 @@ export class LiveTake {
         const session = this.config;
         if (!session) return;
         const clock = this.options.clock();
-        if (!clock || Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
+        if (!clock) {
             if (!this.tailStarted || !this.cancelEnd) this.stop();
             return;
         }
-        const elapsed = Math.max(0,clock.audioTime-this.downbeat);
-        const bar = Math.max(0,Math.min(session.bars,Math.floor(clock.cycle-this.origin)+1));
+        if (Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
+            // F-004: refuse mid-take tempo changes instead of silently ending the take.
+            session.onTempoDrift?.(session.bpm);
+            return;
+        }
+        const elapsed = Math.max(0, clock.audioTime - this.downbeat);
+        const rawBarProgress = clock.cycle - this.origin;
+        const bar = Math.max(0, Math.min(session.bars, Math.floor(rawBarProgress) + 1));
+        const beatInBar = rawBarProgress < 0 ? 1 : Math.min(4, Math.floor((rawBarProgress - Math.floor(rawBarProgress)) * 4) + 1);
+        const phrase = bar <= 0 ? 1 : Math.floor((bar - 1) / 8) + 1;
         this.reconcile(clock, bar);
-        const section = session.sections.filter(item => item.bar <= Math.max(1,bar)).at(-1)?.name ?? '';
-        this.publish({bar,section,elapsedSeconds:elapsed,state:clock.cycle >= this.origin + session.bars ? 'tail':'running'});
-        if (clock.audioTime >= this.end-session.tailSeconds) this.startTail();
+        const section = session.sections.filter(item => item.bar <= Math.max(1, bar)).at(-1)?.name ?? '';
+        const firstPending = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
+        const beatsToNextCue = firstPending
+            ? Math.max(0, Math.ceil((firstPending.boundary.cycle - clock.cycle) * 4))
+            : null;
+        this.publish({
+            bar,
+            beatInBar,
+            phrase,
+            beatsToNextCue,
+            section,
+            elapsedSeconds: elapsed,
+            state: clock.cycle >= this.origin + session.bars ? 'tail' : 'running',
+            next: firstPending ? {
+                requestId: firstPending.command.requestId,
+                label: firstPending.command.label,
+                targetBar: firstPending.boundary.bar,
+                leadBars: Math.max(0, firstPending.boundary.bar - bar),
+            } : null,
+        });
+        if (clock.audioTime >= this.end - session.tailSeconds) this.startTail();
         if (clock.audioTime >= this.end) this.stop();
     };
+
     stop() {
         if (!this.config) return;
         const { onEnd } = this.config;
@@ -209,9 +502,10 @@ export class LiveTake {
         this.cancelTail = undefined;
         this.cancelEnd?.();
         this.cancelEnd = undefined;
-        for (const id of this.pending.keys()) this.expire(id,'The take has ended.');
-        this.publish({state:'ended',recording:false,next:null}, true);
+        for (const id of Array.from(this.pending.keys())) this.expire(id, 'The take has ended.');
+        this.publish({ state: 'ended', recording: false, next: null, beatsToNextCue: null, cues: Array.from(this.cueMap.values()) }, true);
         onEnd?.();
     }
+
     dispose() { this.stop(); this.listeners.clear(); }
 }

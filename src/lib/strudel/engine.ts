@@ -8,7 +8,7 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { prepareStudioSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+import { prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
@@ -197,10 +197,41 @@ let transportAudioContext: AudioContext | null = null;
 export function isStudioTransportAudioRunning(): boolean {
     return isInitialized && transportAudioContext?.state === 'running';
 }
+export type DrumSampleStatus = 'idle' | 'samples' | 'fallback';
+
 let synthsRegistered = false;
 let drumSamplesLoaded = false;
+let drumSampleStatus: DrumSampleStatus = 'idle';
+const drumStatusListeners = new Set<() => void>();
+let lastEvaluatedCode = '';
 let tempoLockBpm: number | null = null;
 let tempoLockTimer: number | null = null;
+
+function setDrumSampleStatus(next: DrumSampleStatus) {
+    if (drumSampleStatus === next) return;
+    drumSampleStatus = next;
+    drumStatusListeners.forEach((listener) => listener());
+}
+
+export function getDrumSampleStatus(): DrumSampleStatus {
+    return drumSampleStatus;
+}
+
+export function subscribeDrumSampleStatus(listener: () => void): () => void {
+    drumStatusListeners.add(listener);
+    return () => { drumStatusListeners.delete(listener); };
+}
+
+export function getLastEvaluatedCode(): string {
+    return lastEvaluatedCode;
+}
+
+/** Verbose audio diagnostics are opt-in; a live take must not flood the console (F-015). */
+function debugAudio(...args: unknown[]) {
+    if (typeof window === 'undefined') return;
+    if (!(window as Window & { __AETHER_DEBUG_AUDIO__?: boolean }).__AETHER_DEBUG_AUDIO__) return;
+    console.log(...args);
+}
 
 function escapePattern(pattern: string) {
     return pattern.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -312,7 +343,7 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
                 }
             }
         }
-        console.log(`[engine] formatTrack ${track.name}: ${out}`);
+        debugAudio(`[engine] formatTrack ${track.name}: ${out}`);
         return forPlayback ? `(${out}).orbit(${STUDIO_ORBITS[track.id]})` : out;
     };
 
@@ -373,7 +404,11 @@ function formatTrack(track: SonicSessionState['tracks'][keyof SonicSessionState[
     return '';
 }
 
-function sanitizeCodeForEval(code: string, onTempo: (bpm: number) => void = setTempoBpm) {
+export function sanitizeCodeForEval(
+    code: string,
+    onTempo: (bpm: number) => void = setTempoBpm,
+    options?: { drumSamplesLoaded?: boolean },
+) {
     let cleaned = code;
 
     const looksLikeDrumMiniNotation = (body: string) => {
@@ -461,7 +496,8 @@ function sanitizeCodeForEval(code: string, onTempo: (bpm: number) => void = setT
     cleaned = cleaned.replace(/^[\s;,]+/, '').replace(/[\s;,]+$/, '');
 
     // Replace missing-sample calls with synth fallbacks only when sample libraries are unavailable.
-    if (!drumSamplesLoaded) {
+    const samplesReady = options?.drumSamplesLoaded ?? drumSamplesLoaded;
+    if (!samplesReady) {
         cleaned = replaceSampleCalls(cleaned);
     }
 
@@ -482,20 +518,20 @@ function wrapComplexNoteLiterals(src: string) {
     };
 
     return src.replace(/note\(\s*(['"])([^'"]+)\1\s*\)/gi, (full, quote, body) => {
-        console.log(`[wrapComplexNoteLiterals] Found: ${full}`);
+        debugAudio(`[wrapComplexNoteLiterals] Found: ${full}`);
         const trimmed = body.trim().toLowerCase();
         if (percFallback[trimmed]) {
             return percFallback[trimmed];
         }
         // Skip if it already calls m(...)
         if (/^\s*m\(/.test(body)) {
-            console.log(`[wrapComplexNoteLiterals] Skipping m(): ${full}`);
+            debugAudio(`[wrapComplexNoteLiterals] Skipping m(): ${full}`);
             return full;
         }
         // Wrap ALL note literals with m() - not just complex ones
         const escaped = body.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
         const wrapped = `note(m("${escaped}"))`;
-        console.log(`[wrapComplexNoteLiterals] Wrapped: ${wrapped}`);
+        debugAudio(`[wrapComplexNoteLiterals] Wrapped: ${wrapped}`);
         return wrapped;
     });
 }
@@ -986,7 +1022,7 @@ export function getPlaylistSchedulerCycle(): number {
     return scheduler?.started && typeof scheduler.now === 'function' ? Math.max(0, scheduler.now()) : 0;
 }
 
-async function ensureSynths() {
+async function ensureSynths(ctx?: AudioContext) {
     if (synthsRegistered) return;
     try {
         // Register all available sounds and synths
@@ -1146,6 +1182,7 @@ async function ensureSynths() {
             const proxyMap = new Proxy(currentMap, {
                 get(target, prop, receiver) {
                     if (typeof prop === 'string') {
+                        if (prop in target) return target[prop];
                         const key = prop.toLowerCase();
                         if (key in target) return target[key];
                         if (key.startsWith('aether_rock_')) return undefined;
@@ -1166,12 +1203,17 @@ async function ensureSynths() {
             soundMap.set(proxyMap);
         }
 
-        drumSamplesLoaded = false;
+        const audioCtx = ctx ?? (superdough.getAudioContext() as AudioContext | undefined);
+        const loaded = audioCtx ? await probeGitHubDrumSamples(audioCtx) : false;
+        drumSamplesLoaded = loaded;
+        setDrumSampleStatus(loaded ? 'samples' : 'fallback');
 
         synthsRegistered = true;
-        console.log('[strudel] Synths, compatibility aliases, and recorded studio instruments registered');
+        console.log(`[strudel] Synths and studio instruments registered (drums: ${loaded ? 'samples' : 'synth fallback'})`);
     } catch (err) {
         console.error('[strudel] Failed to register synth waveforms:', err);
+        drumSamplesLoaded = false;
+        setDrumSampleStatus('fallback');
         // Don't throw - continue with fallback synths
         synthsRegistered = true;
     }
@@ -1270,7 +1312,7 @@ export async function initAudio() {
             console.log('[initAudio] Audio context state after resume:', ctx.state);
         }
 
-        await ensureSynths();
+        await ensureSynths(ctx);
 
         const { scheduler, evaluate: replEvaluate, state } = webaudioRepl({
             getTime: () => ctx.currentTime,
@@ -1290,6 +1332,7 @@ export async function initAudio() {
             studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
             studioGardenPAT: (rack: Parameters<typeof markGardenRack>[0]) => markGardenRack(rack, () => gardenCapture !== null),
             studioCodeCycle: switchCodeAtCycle,
+            studioCodeCycleList: switchCodeAtCycleList,
         });
 
         // @ts-expect-error - attaching to window
@@ -1379,9 +1422,17 @@ export function readLiveTakeClock(): LiveClock | null {
     };
 }
 
-type CycleChange = { current: () => boolean; committed: () => void; boundary?: number };
-type QueuedCodeCycle = { code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
-let queuedCodeCycle: QueuedCodeCycle | null = null;
+type CycleChange = { current: () => boolean; committed: () => void; boundary?: number; requestId?: string };
+type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
+let queuedCodeCycles: QueuedCodeCycle[] = [];
+
+export function cancelQueuedCodeCycle(requestId?: string) {
+    if (!requestId) {
+        queuedCodeCycles = [];
+        return;
+    }
+    queuedCodeCycles = queuedCodeCycles.filter((item) => item.id !== requestId);
+}
 
 /**
  * Update a specific audio layer.
@@ -1410,20 +1461,32 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
 
             const previous = audioLayers.get(layerId);
             const scheduler = getScheduler();
-            if (layerId === 'code-editor') queuedCodeCycle = null;
+            if (layerId === 'code-editor' && !cycleChange) queuedCodeCycles = [];
             if (cycleChange && layerId === 'code-editor') {
-                if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) return;
-                // Keep the old source in audioLayers until the scheduler actually crosses the cycle.
-                // Other layer refreshes must include the same pending switch, never its uncommitted source.
+                if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) {
+                    throw Error('The audio scheduler is not running. Run the Code mix before arming changes.');
+                }
+                // Keep the old source in audioLayers until the scheduler actually crosses each boundary.
+                // Multiple distinct bars can be armed simultaneously without overwriting each other (F-011).
                 const boundary = cycleChange.boundary ?? Math.ceil(scheduler.lastEnd);
                 if (boundary < scheduler.lastEnd) throw Error('The requested cycle has already been scheduled.');
-                const staged: QueuedCodeCycle = { code, boundary, change: cycleChange, applied: false };
-                queuedCodeCycle = staged;
+                queuedCodeCycles = queuedCodeCycles.filter((item) => !item.applied && item.change.current());
+                if (queuedCodeCycles.some((item) => item.boundary === boundary)) {
+                    throw Error('Another editor change is already armed for that bar.');
+                }
+                const staged: QueuedCodeCycle = {
+                    id: cycleChange.requestId ?? String(boundary),
+                    code,
+                    boundary,
+                    change: cycleChange,
+                    applied: false,
+                };
+                queuedCodeCycles = [...queuedCodeCycles, staged].sort((a, b) => a.boundary - b.boundary);
                 try {
                     await evaluateLayers();
                     transportStart?.committed();
                 } catch (error) {
-                    if (queuedCodeCycle === staged) queuedCodeCycle = null;
+                    queuedCodeCycles = queuedCodeCycles.filter((item) => item !== staged);
                     throw error;
                 }
                 return;
@@ -1484,14 +1547,21 @@ async function evaluateLayers() {
     if (layerEntries.length > 0) {
         // Apply transition sweep to the target layer if active
         const processedLayers = layerEntries.map(([id, code]) => {
-            if (id === 'code-editor' && queuedCodeCycle) {
-                const stage = queuedCodeCycle;
-                if (stage.change.current()) {
+            if (id === 'code-editor' && queuedCodeCycles.length > 0) {
+                queuedCodeCycles = queuedCodeCycles.filter((stage) => !stage.applied && stage.change.current());
+                if (queuedCodeCycles.length === 1) {
+                    const stage = queuedCodeCycles[0];
                     const before = sanitizeCodeForEval(code, () => {});
                     const after = sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; });
                     return `studioCodeCycle(\n${before}\n,\n${after}\n)`;
                 }
-                queuedCodeCycle = null;
+                if (queuedCodeCycles.length > 1) {
+                    const before = sanitizeCodeForEval(code, () => {});
+                    const stages = queuedCodeCycles.map((stage) =>
+                        sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; }),
+                    );
+                    return `studioCodeCycleList([\n${[before, ...stages].join('\n,\n')}\n])`;
+                }
             }
             if (transitionSweep?.active && transitionSweep.layerId === id) {
                 const hpf = getTransitionSweepHpf();
@@ -1521,7 +1591,7 @@ async function evaluateLayers() {
  */
 export function stopAudio() {
     studioUpdateGeneration++;
-    queuedCodeCycle = null;
+    queuedCodeCycles = [];
     mainLayerIsPAT = false;
     gardenCapture?.cancel();
     pendingAudioLayers.clear();
@@ -1692,28 +1762,54 @@ function switchAtStudioBar(next: PatternQuery): PatternQuery {
 
 /** Called by the compiled Code layer. Unrelated PAT, playlist and DJ updates retain their own timing. */
 function switchCodeAtCycle(previous: PatternQuery, next: PatternQuery): PatternQuery {
-    const stage = queuedCodeCycle;
+    const stage = queuedCodeCycles[0];
     if (!stage) return previous;
+    return switchCodeAtCycleList([previous, next], [stage]);
+}
+
+function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: QueuedCodeCycle[]): PatternQuery {
+    const stages = (explicitStages ?? queuedCodeCycles).slice();
+    if (!stages.length || patterns.length < 2) return patterns[0];
     return new core.Pattern((query: PatternQueryState) => {
         const { begin, end } = query.span;
-        const { boundary } = stage;
-        if (end.valueOf() <= boundary) return previous.query(query);
-        if (!stage.applied) {
-            if (queuedCodeCycle !== stage || !stage.change.current()) return previous.query(query);
-            // Preview queries may look ahead. Only the transport clock can commit the source and BPM.
-            if (getScheduler()?.lastEnd >= boundary) {
+        const beginVal = begin.valueOf();
+        const endVal = end.valueOf();
+        const schedulerLastEnd = getScheduler()?.lastEnd ?? -Infinity;
+
+        // Build active transition points in ascending cycle order.
+        const active: Array<{ stage: QueuedCodeCycle; pattern: PatternQuery }> = [];
+        for (let i = 0; i < stages.length && i + 1 < patterns.length; i++) {
+            const stage = stages[i];
+            if (!stage.applied && (!queuedCodeCycles.includes(stage) || !stage.change.current())) continue;
+            if (!stage.applied && endVal > stage.boundary && schedulerLastEnd >= stage.boundary) {
                 stage.applied = true;
-                queuedCodeCycle = null;
+                queuedCodeCycles = queuedCodeCycles.filter((item) => item !== stage);
                 audioLayers.set('code-editor', stage.code);
                 if (stage.sourceBpm) lockTempoBpm(stage.sourceBpm);
                 stage.change.committed();
             }
+            active.push({ stage, pattern: patterns[i + 1] });
         }
-        if (begin.valueOf() >= boundary) return next.query(query);
-        return [
-            ...previous.query(query.withSpan(() => new core.TimeSpan(begin, boundary))),
-            ...next.query(query.withSpan(() => new core.TimeSpan(boundary, end))),
-        ];
+
+        // Partition [begin, end) across any boundaries falling inside this query span.
+        let cursor = beginVal;
+        let currentPattern = patterns[0];
+        const out: unknown[] = [];
+        for (const item of active) {
+            if (item.stage.boundary <= cursor) {
+                currentPattern = item.pattern;
+                continue;
+            }
+            if (item.stage.boundary >= endVal) break;
+            out.push(...currentPattern.query(query.withSpan(() => new core.TimeSpan(cursor, item.stage.boundary))));
+            cursor = item.stage.boundary;
+            currentPattern = item.pattern;
+        }
+        if (cursor < endVal) {
+            if (cursor === beginVal) return currentPattern.query(query);
+            out.push(...currentPattern.query(query.withSpan(() => new core.TimeSpan(cursor, endVal))));
+        }
+        return out;
     });
 }
 
@@ -1808,7 +1904,9 @@ async function internalEvaluate(code: string) {
     // Wrap declarations so evaluation doesn't choke on top-level const/let.
     const codeToEval = startsWithDeclaration ? `(() => { ${flatPrepared}; })()` : flatPrepared;
 
-    console.log('[AudioEngine] Evaluating Combined Stack:', codeToEval);
+    lastEvaluatedCode = codeToEval;
+    (window as Window & { __aetherLastEvaluatedCode__?: string }).__aetherLastEvaluatedCode__ = codeToEval;
+    debugAudio('[AudioEngine] Evaluating Combined Stack:', codeToEval);
 
     let result = await replEvaluate(codeToEval);
     if (!result && flatPrepared !== codeToEval) {

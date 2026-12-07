@@ -100,3 +100,31 @@ for (const addition of [meters, djRouting, homeRouting, codeRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 if (source !== next) writeFileSync(entry, next);
+
+// F-015: Cyclist emits one console.log per late query (4k+ lines per take).
+// Collapse late-query messages into at most one warning per second with a count.
+const throttledLateQuery = [
+    '{',
+    'globalThis.__aetherLateQuery ??= (() => {',
+    '  let count = 0;',
+    '  let since = 0;',
+    '  return () => {',
+    '    const now = Date.now();',
+    '    count += 1;',
+    '    if (now - since >= 1000) {',
+    '      console.warn(`[strudel] ${count} late queries skipped in the last second (timing at risk).`);',
+    '      since = now;',
+    '      count = 0;',
+    '    }',
+    '  };',
+    '})();',
+    'globalThis.__aetherLateQuery();',
+    '}',
+].join(' ');
+for (const modulePath of [require.resolve('@strudel/core/cyclist.mjs'), require.resolve('@strudel/core')]) {
+    const original = readFileSync(modulePath, 'utf8');
+    const patched = original
+        .replace('console.log(`skip query: too late`);', throttledLateQuery)
+        .replace('console.log("skip query: too late");', throttledLateQuery);
+    if (patched !== original) writeFileSync(modulePath, patched);
+}
