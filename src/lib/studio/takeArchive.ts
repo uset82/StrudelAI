@@ -7,7 +7,7 @@ export type TakeStart = {
     downbeatOffsetSeconds: number;
 };
 export type TakeLog = LiveTakeSnapshot & { version: 1; start?: TakeStart };
-type TakeFiles = { log: TakeLog; audio: Blob | null; filename: string };
+type TakeFiles<Log> = { log: Log; audio: Blob | null; filename: string };
 type TakeSummary = { room: string; takeId: string; savedAt: number; filename: string };
 
 const directory = 'takes';
@@ -43,8 +43,8 @@ function result<T>(request: IDBRequest<T>): Promise<T> {
 
 /** Store the original audio and its final receipt log in one IndexedDB transaction.
  * Only the small directory is read when the panel opens. */
-export class TakeArchive {
-    private temporary = new Map<string, TakeFiles>();
+export class TakeArchive<Log extends {takeId: string} = TakeLog> {
+    private temporary = new Map<string, TakeFiles<Log>>();
     private items: TakeSummary[] = [];
     private listeners = new Set<() => void>();
     constructor(private readonly room: string) {}
@@ -60,7 +60,7 @@ export class TakeArchive {
         this.items = Array.from(byId.values()).sort((a,b) => b.savedAt-a.savedAt || b.takeId.localeCompare(a.takeId));
         this.listeners.forEach(listener => listener());
     }
-    async restore(previous?: TakeLog) {
+    async restore(previous?: Log) {
         try {
             const db = await database();
             const store = db.transaction(directory).objectStore(directory);
@@ -70,11 +70,11 @@ export class TakeArchive {
             await this.save(previous, null, '');
         }
     }
-    async save(log: TakeLog, audio: Blob | null, filename: string) {
+    async save(log: Log, audio: Blob | null, filename: string) {
         const id = log.takeId;
         const key = [this.room,id];
         const summary: TakeSummary = { room:this.room, takeId:id, savedAt:Date.now(), filename };
-        const data: TakeFiles = { log, audio, filename };
+        const data: TakeFiles<Log> = { log, audio, filename };
         try {
             const db = await database();
             await new Promise<void>((resolve, reject) => {
@@ -102,11 +102,11 @@ export class TakeArchive {
         }
         this.update([summary]);
     }
-    async get(id: string): Promise<TakeFiles> {
+    async get(id: string): Promise<TakeFiles<Log>> {
         const cached = this.temporary.get(id);
         if (cached) return cached;
         const db = await database();
-        const value = await result<TakeFiles | undefined>(db.transaction(files).objectStore(files).get([this.room,id]));
+        const value = await result<TakeFiles<Log> | undefined>(db.transaction(files).objectStore(files).get([this.room,id]));
         if (!value) throw Error('This take is no longer in browser storage.');
         return value;
     }

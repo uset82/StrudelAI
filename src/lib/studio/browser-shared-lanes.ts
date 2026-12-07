@@ -7,13 +7,15 @@ import { toHostedDiagnostics, type StudioScoreState } from './hostedLanes';
 import type { StudioPairingAck } from './browser-pairing-types';
 import type { EditorSnapshot } from './editorBridge';
 import { readSsnnMatchBrowserSnapshot } from './ssnnMatchBridge';
+import type { StudioPanel } from './panelIdentity';
 
 export type LaneSnapshots = {
     arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot;
     voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot;
     editor?: EditorSnapshot;
+    getPanel?: () => StudioPanel;
 };
-export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean };
+export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean; sharePanel?: boolean };
 
 // Project a fresh allowlist on every start/sync. Never spread the whole project or hook props.
 type SharedProject = Pick<StudioProject, 'tracks' | 'revision'> & { scoreState?: StudioScoreState };
@@ -22,6 +24,7 @@ export function browserSharedSnapshot({ tracks, revision, scoreState }: SharedPr
     const match = consent.shareSsnn && lanes.ssnn ? readSsnnMatchBrowserSnapshot() : undefined;
     return {
         tracks, revision,
+        ...(consent.sharePanel && lanes.getPanel ? { panel: lanes.getPanel() } : {}),
         ...(scoreState ? { scoreState } : {}),
         ...(consent.shareArrangement && lanes.arrangement ? { arrangement: lanes.arrangement } : {}),
         ...(consent.shareSsnn && lanes.ssnn ? { ssnn: match ? { ...lanes.ssnn, match } : lanes.ssnn } : {}),

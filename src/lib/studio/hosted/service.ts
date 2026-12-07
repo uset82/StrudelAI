@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { LiveCommandOptions } from '../performanceProtocol';
+import { deckCommandSchema, deckStatus, syncDeckRequests, type DeckRequestReceipt } from '../plugin/deckProtocol';
 import type { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import {
@@ -106,6 +107,7 @@ export interface HostedPairingServiceOptions {
 }
 
 export interface HostedCallContext {
+    deckReceipt?: boolean;
     rateLimitKey?: string;
     /** Set only by the authenticated public adapter for an explicit track or mixer edit. */
     directControl?: boolean;
@@ -1729,6 +1731,7 @@ export class HostedPairingService {
                 ...nextLaneFingerprints,
             };
             session.snapshot = copyHostedSnapshot(snapshot);
+            if (!session.pluginDeckRequests) delete session.snapshot.decks;
             session.seenSnapshots = Object.keys(mergedSeen).length > 0 ? mergedSeen : undefined;
             session.lastBrowserSyncAt = currentNow;
 
@@ -1826,6 +1829,9 @@ export class HostedPairingService {
 
             const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
             const value: HostedSyncResult = {
+                ...(paired && session.pluginDeckRequests ? {
+                    deckCommand: syncDeckRequests(session.pluginDeckRequests, parsed.data.deckAck, currentNow),
+                } : {}),
                 paired,
                 pending: pendingItem,
                 ...(pendingItem && pending?.direct && session.scopes.includes('control') ? { direct: true as const } : {}),
@@ -2038,7 +2044,7 @@ export class HostedPairingService {
 
     /** Called by the same-origin approval page after the musician explicitly consents. */
     async approvePluginPairing(
-        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string },
+        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string; allowDecks?: boolean },
         context?: HostedCallContext,
     ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
         await this.enforceRateLimit('pair_redeem', context, this.now());
@@ -2067,6 +2073,7 @@ export class HostedPairingService {
             // The owner browser determines its paired status from this hashed sentinel.
             // Discard its random preimage so this flow never issues a legacy client token.
             const nextBrowser = { ...browser, pairCodeHash: undefined, mcpSessionHash: mcpHash,
+                ...(owner.allowDecks ? {pluginDeckRequests: {}} : {}),
                 clientTokenHash: hashSecret(randomBytes(32).toString('base64url')) };
             const nextMcp = { ...mcp, pairingSessionId: browser.sessionId };
             const deadline = Math.min(mcp.unpairedExpiresAt, browser.expiresAt, browser.pairExpiresAt,
@@ -2272,7 +2279,33 @@ export class HostedPairingService {
             throw insufficientScopeError('read');
         }
         this.emit({ event: 'project_read', at: now, sessionId: pairingSession.sessionId, projectId: pairingSession.projectId });
-        return copyHostedSnapshot(pairingSession.snapshot);
+        const snapshot = copyHostedSnapshot(pairingSession.snapshot);
+        if (!pairingSession.pluginDeckRequests) delete snapshot.decks;
+        return snapshot;
+    }
+
+    async mcpControlDecks(rawId: unknown, requestId: string, rawCommand: unknown, context?: HostedCallContext): Promise<DeckRequestReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawId, context, 'tool');
+        if (!pairingSession) throw new HostedPairingError('not_paired', 'Authorize this panel first.', 401);
+        await this.enforceRateLimit('agent_command', context, now);
+        parseInput(hostedRequestIdSchema, requestId);
+        const command = parseInput(deckCommandSchema, rawCommand);
+        return this.store.updateSession<DeckRequestReceipt>(pairingSession.sessionId, session => {
+            const at = this.now();
+            if (!session || isHostedSessionExpired(session, at, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) throw unauthorizedError();
+            const entries = session.pluginDeckRequests;
+            if (!entries || !session.scopes.includes('control')) throw new HostedPairingError('decks_not_shared', 'Authorize the DJ decks in this panel first.', 403);
+            const existing = getOwnEntry(entries, requestId);
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) throw new HostedPairingError('request_conflict', 'This ID already belongs to a different DJ command.', 409);
+                return { kind: 'noop', result: deckStatus(existing, at) };
+            }
+            if (!session.snapshot.decks) throw new HostedPairingError('decks_unavailable', 'Open the DJ view in the authorized tab.', 409);
+            if (Object.keys(entries).length >= this.maxCommandsPerSession) throw new HostedPairingError('session_limit', 'The DJ session command limit was reached.', 429);
+            const receipt: DeckRequestReceipt = { requestId, status: 'pending' };
+            session.pluginDeckRequests = { ...entries, [requestId]: { requestId, command, expiresAt: at + this.performCommandTtlMs, receipt, delivered: false } };
+            return { kind: 'commit', session, result: receipt };
+        });
     }
 
     async mcpProposeDraft(rawMcpSessionId: unknown, rawDraft: unknown, context?: HostedCallContext): Promise<HostedDraftReceipt> {
@@ -2471,6 +2504,14 @@ export class HostedPairingService {
         }
         const requestId = parsedReqId.data;
         const direct = getOwnEntry(pairingSession.requests, requestId);
+        if (context?.directControl && (!direct?.direct || context.deckReceipt)) {
+            const entry = getOwnEntry(pairingSession.pluginDeckRequests, requestId);
+            if (entry) {
+                const receipt = deckStatus(entry, now);
+                return { ...receipt, expiresAt: entry.expiresAt, applied: receipt.status === 'pending' && entry.delivered ? null : receipt.status === 'applied' };
+            }
+            if (context.deckReceipt) return { requestId, status: null, applied: null };
+        }
         if (context?.directControl && !direct?.direct) {
             // Public edit receipts never describe requests from the legacy review lanes.
             return { requestId, status: null, applied: null };

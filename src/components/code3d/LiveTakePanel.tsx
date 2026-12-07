@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from 'react';
 import type { InstrumentType } from '@/types/sonic';
-import type { LiveTake } from '@/lib/studio/liveTake';
+import type { LiveReceipt, LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive } from '@/lib/studio/takeArchive';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
@@ -27,13 +27,15 @@ function readSections(text: string, endBar: number) {
     return result;
 }
 
-export function LiveTakePanel({ take, archive, onStart, onMove, onExport, masterRecording }: {
-    take: LiveTake; onStart(config: TakeSetup): Promise<void>; onMove(move: TakeMove): void;
-    archive: TakeArchive; onExport(): void; masterRecording: boolean;
+export function LiveTakePanel({ take, archive, onStart, onMove, onExport, masterRecording, takeBpm }: {
+    take: LiveTake; onStart(config: TakeSetup): Promise<void>; onMove(move: TakeMove): LiveReceipt;
+    archive: TakeArchive; onExport(): void; masterRecording: boolean; takeBpm: number;
 }) {
     const snap = useSyncExternalStore(take.subscribe, take.snapshot, take.snapshot);
     const savedTakes = useSyncExternalStore(archive.subscribe, archive.snapshot, archive.snapshot);
     const [savedId, setSavedId] = useState('');
+    const [lastMove, setLastMove] = useState('');
+    const moveReceipt = lastMove ? take.receipt(lastMove) : undefined;
     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
     const [bars, setBars] = useState(208);
     const [tail, setTail] = useState(2);
@@ -59,10 +61,10 @@ export function LiveTakePanel({ take, archive, onStart, onMove, onExport, master
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not read the saved take.'); }
     };
     const start = async () => {
-        setError(''); setStarting(true);
+        setError(''); setLastMove(''); setStarting(true);
         try {
             if (!Number.isInteger(bars) || bars < 1 || bars > 4096 || !Number.isFinite(tail) || tail < 0 || tail > 60) {
-                throw Error('Use 1â€“4096 bars and a tail between 0 and 60 seconds.');
+                throw Error('Use 1-4096 bars and a tail between 0 and 60 seconds.');
             }
             await onStart({ bars, tailSeconds: tail, sections: readSections(sections, bars) });
         } catch (e) {
@@ -76,17 +78,18 @@ export function LiveTakePanel({ take, archive, onStart, onMove, onExport, master
         try {
             if (move.type === 'ramp' && (![move.from, move.to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
                 || !Number.isInteger(move.bars) || move.bars < 1 || move.bars > 64)) {
-                throw Error('Use gains from 0 to 1 and a ramp of 1â€“64 bars.');
+                throw Error('Use gains from 0 to 1 and a ramp of 1-64 bars.');
             }
-            onMove(move);
+            setLastMove(onMove(move).requestId);
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not arm the change.'); }
     };
     return <details className={styles.panel} data-live-take={snap.state}>
         <summary aria-label="Live take controls">
             <strong>Live take</strong>
+            <span>{takeBpm} BPM</span>
             {snap.takeId && <><span>Bar {snap.bar} / {snap.endBar}</span><span>{snap.section}</span></>}
             <span data-recording={masterRecording || undefined}>{masterRecording ? 'Recording' : snap.state === 'ended' ? 'Ended' : 'Standby'}</span>
-            {snap.next && <span>Armed Â· {snap.next.label} Â· bar {snap.next.targetBar}</span>}
+            {snap.next && <span>Armed · {snap.next.label} · bar {snap.next.targetBar}</span>}
         </summary>
         <div className={styles.controls}>
             <div className={styles.row}>
@@ -116,14 +119,14 @@ export function LiveTakePanel({ take, archive, onStart, onMove, onExport, master
             </div>}
             {selected && <div className={styles.row}>
                 <label>Saved take<select aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
-                    {savedTakes.map(item => <option value={item.takeId} key={item.takeId}>{new Date(item.savedAt).toLocaleString()} Â· {item.takeId.slice(0,8)}</option>)}
+                    {savedTakes.map(item => <option value={item.takeId} key={item.takeId}>{new Date(item.savedAt).toLocaleString()} · {item.takeId.slice(0,8)}</option>)}
                 </select></label>
                 <button type="button" className="optical-key optical-key--secondary" onClick={() => void downloadSaved(false)}>{showCurrentLog ? 'Download saved log' : 'Download take log'}</button>
                 <button type="button" className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved(true)}>Download master</button>
                 {!selected.filename && <span>The audio is unavailable for this take.</span>}
                 {archive.isTemporary(selected.takeId) && <p role="status">Browser storage is unavailable. Download this take before closing the tab.</p>}
             </div>}
-            {error && <p role="alert">{error}</p>}
+            {(error || moveReceipt?.status === 'expired') && <p role="alert">{error || moveReceipt?.reason}</p>}
         </div>
     </details>;
 }

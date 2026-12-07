@@ -177,6 +177,26 @@ export class CodePlaybackMixer {
         this.listeners.forEach(notify => notify());
     }
 
+    /** End a take with stable faders. A reservation that has not sounded is still cancelled. */
+    finishActiveRamps() {
+        const now = this.master?.context.currentTime;
+        if (now === undefined || this.master?.context.state === 'closed') return;
+        for (const [stem, ramp] of this.ramps) {
+            if (now < ramp.start) {
+                this.cancelGainRamp(stem);
+                continue;
+            }
+            const output = this.stemOutputs.get(stem);
+            if (!output) continue;
+            output.node.gain.cancelScheduledValues(now);
+            output.node.gain.setValueAtTime(ramp.to * output.baseGain, now);
+            this.ramps.delete(stem);
+            this.mix = { ...this.mix, [stem]: { ...this.mix[stem], volume: ramp.to } };
+        }
+        this.refreshFaders();
+        this.listeners.forEach(notify => notify());
+    }
+
     private refreshFaders() {
         let changed = this.settleGates();
         for (const [stem,ramp] of this.ramps) {

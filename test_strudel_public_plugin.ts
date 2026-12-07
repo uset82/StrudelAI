@@ -49,17 +49,17 @@ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user
         const init = await (await handle(request('initialize', { protocolVersion: '2025-11-25' }))).json();
         assert.equal(init.result.protocolVersion, '2025-11-25');
         const tools = (await (await handle(request('tools/list'))).json()).result.tools;
-        assert.deepEqual(tools.map((tool: {name: string}) => tool.name), ['pair_studio','read_studio','edit_tracks','mix_tracks','edit_status']);
+        assert.deepEqual(tools.map((tool: {name: string}) => tool.name), ['pair_studio','read_studio','edit_tracks','mix_tracks','edit_status','control_decks']);
         const siteReq = new Request(origin + '/mcp', request('server/discover', {}, ''));
         assert.equal((await handle(siteReq.clone(), 'sites')).status, 401);
         siteReq.headers.set('oai-authenticated-user-id', 'alice');
         assert.ok((await (await handle(siteReq, 'sites')).json()).result.supportedVersions.includes('2026-07-28'));
         let snapshot = { revision: 0, tracks: { drums: 's("bd")', bass: '', melody: '', voice: '', fx: '' } };
         const approve = (marker: string, from: string, sessionId: string, ownerToken: string,
-            withService: Parameters<typeof approveStudioRequest>[2] = (_, callback) => callback(service)) => approveStudioRequest(
+            withService: Parameters<typeof approveStudioRequest>[2] = (_, callback) => callback(service), allowDecks = false) => approveStudioRequest(
             new Request(origin + '/api/strudel-plugin/approve', { method: 'POST',
                 headers: { Origin: from, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ connectionRequest: marker, sessionId, ownerToken }) }),
+                body: JSON.stringify({ connectionRequest: marker, sessionId, ownerToken, allowDecks }) }),
             env, withService);
 
         const original = (await call('pair_studio', {})).structuredContent;
@@ -115,6 +115,32 @@ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user
         assert.ok(!Object.hasOwn(legacyRead, 'recoveryHint'));
         assert.equal((await call('read_studio', { studio }, bob)).structuredContent.code, 'not_paired');
         assert.equal((await call('mix_tracks', { studio, requestId: 'fx', baseRevision: 0, operations: [{ type: 'set_tempo', bpm: 140 }] })).isError, true);
+        const deckAction = { requestId: 'swap', command: { action: 'transition', from: 'A', bars: 8, style: 'bass_swap' } };
+        assert.equal((await call('control_decks', {studio, ...deckAction})).structuredContent.code, 'decks_not_shared');
+        const deckPair = (await call('pair_studio', {})).structuredContent;
+        const deckGrant = await service.startPairing(origin, {scopes: ['read', 'draft', 'control'], snapshot});
+        assert.equal((await approve(deckPair.connectionRequest, origin, deckGrant.sessionId, deckGrant.ownerToken, undefined, true)).status, 200);
+        const knobs = {low: 0.5, mid: 0.5, high: 0.5, filter: 0.5, echo: 0, fader: 0.85};
+        const side = {playing: true, bpm: 120, bar: 8, ...knobs};
+        const deckState = {decks: {A: side, B: side}, crossfader: 0.48, bar: 8, bpm: 120, recording: true, audioUnlocked: true, section: 'Mix', nextArmed: null};
+        const sync = (deckAck?: object) => service.syncBrowser(deckGrant.sessionId, origin, deckGrant.ownerToken, {snapshot: {...snapshot, decks: deckState}, ...(deckAck && {deckAck})});
+        await sync();
+        assert.deepEqual((await call('read_studio', {studio: deckPair.studio})).structuredContent.decks, deckState);
+        const args = {studio: deckPair.studio, ...deckAction};
+        assert.equal((await call('control_decks', args)).structuredContent.status, 'pending');
+        assert.equal((await call('control_decks', args)).structuredContent.status, 'pending');
+        const deliveredDeck = (await sync()).deckCommand;
+        assert.deepEqual(deliveredDeck?.command, deckAction.command);
+        assert.equal((await call('control_decks', {...args, command:{action:'pause',deck:'A'}})).structuredContent.code, 'request_conflict');
+        await sync({ requestId:'swap', status:'armed', targetBar:9 });
+        const readDeckReceipt = async () => (await call('edit_status',{studio:deckPair.studio, requestId:'swap',target:'decks'})).structuredContent;
+        assert.equal((await readDeckReceipt()).targetBar, 9);
+        now += 12_000;
+        await sync({ requestId:'swap', status:'applied', targetBar:9, actualBar:9 });
+        assert.equal((await readDeckReceipt()).actualBar, 9);
+        assert.equal((await call('control_decks', args)).structuredContent.status, 'applied');
+        await service.revokeSession(deckGrant.sessionId,origin,deckGrant.ownerToken);
+        assert.equal((await call('control_decks',args)).isError,true);
         const edit = { studio, requestId: 'beat', baseRevision: 0, edits: [{ trackId: 'drums', source: 's("bd hh")' }] };
         assert.equal((await call('edit_tracks', edit)).structuredContent.status, 'pending');
         const delivery = await service.syncBrowser(grant.sessionId, origin, grant.ownerToken, { snapshot });

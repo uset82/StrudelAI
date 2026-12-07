@@ -267,6 +267,23 @@ test('automatic limit spans multiple blocks and cancellation yields no result', 
     assert.equal(context.requests.length, 1, 'Register the processor only once per context.');
 });
 
+test('private review copies precisely eight bars and leaves the master recording intact', async () => {
+    const {context, begin} = fixture(8000);
+    const recorder = await begin(25);
+    const node = context.node!;
+    assert.throws(() => recorder.recentBars(120), /eight bars/);
+    assert.throws(() => recorder.recentBars(0), /tempo/);
+    for (let i = 0; i < 1150; i++) node.feed(i < 800 ? 0.2 : 0.4, -0.5);
+    const clip = readWave(await recorder.recentBars(120).arrayBuffer());
+    assert.equal(clip.frames, 16 * 8000);
+    assert.equal(clip.sample(0, 0), 6553);
+    assert.equal(clip.sample(clip.frames - 1, 0), 13107);
+    assert.equal(clip.sample(clip.frames - 1, 1), -16384);
+    const full = await recorder.stop();
+    assert.ok(full.cueSheet.frames > clip.frames);
+    assert.throws(() => recorder.recentBars(120), /Start a recording/);
+});
+
 test('denied sources and a cancelled module load never open an audio tap', async () => {
     const { context, rawSource, begin } = fixture();
     await assert.rejects(startDjMixRecording({

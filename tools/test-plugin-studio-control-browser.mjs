@@ -144,13 +144,18 @@ try {
     await input.waitFor();
     const firstRequest = await call('pair_studio', {});
     const linkTab = await context.newPage();
-    const firstLink = fixtureLink(firstRequest, 'qa-link-tab');
+    // Same URL and room can select two distinct tabs with independent running engines.
+    const firstLink = fixtureLink(firstRequest, 'qa-plugin');
     await linkTab.goto(firstLink, { waitUntil: 'domcontentloaded' });
     const linkEditor = linkTab.locator('#strudel-code-editor');
     const linkDraft = 'stack(\n // drums\n s("bd*3").gain(0.41)\n)';
     await linkEditor.fill(linkDraft);
     const linkPanel = linkTab.locator('[data-studio-pairing-panel]');
     await linkPanel.getByRole('textbox', { name: 'ChatGPT connection request' }).waitFor();
+    const approvedPanelId = await panel.locator('[data-studio-panel-id]').innerText();
+    assert.match(approvedPanelId, /^[A-F0-9]{10}$/);
+    assert.notEqual(await linkPanel.locator('[data-studio-panel-id]').innerText(), approvedPanelId);
+    await linkPanel.getByText('Awaiting approval', {exact:true}).waitFor();
     assert.ok((await linkPanel.getByRole('textbox', { name: 'ChatGPT connection request' }).inputValue()).includes(firstRequest.connectionRequest));
     assert.equal(new URL(linkTab.url()).searchParams.has('studioRequest'), false);
     const linkDeadline = linkPanel.locator('time');
@@ -162,7 +167,9 @@ try {
     const consent = panel.getByRole('checkbox', { name: consentLabel, exact: true });
     await consent.waitFor();
     assert.equal(await consent.isChecked(), false);
-    assert.equal(await panel.getByRole('checkbox').count(), 1);
+    const decksPermission = panel.locator('[data-studio-pairing-decks]');
+    assert.equal(await panel.getByRole('checkbox').count(), 2);
+    assert.equal(await decksPermission.isChecked(), false);
     await panel.getByText('Select the permission above to authorize this tab.', { exact: true }).waitFor();
     await panel.getByText(/This Code tab will share .+Workspace draft/).waitFor();
     assert.equal(await approve.isDisabled(), true);
@@ -187,6 +194,8 @@ try {
         await input.focus();
         await page.keyboard.press('Tab');
         assert.ok(await consent.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Tab');
+        assert.ok(await decksPermission.evaluate(el => el === document.activeElement));
         await page.keyboard.press('Tab');
         assert.ok(await approve.evaluate(el => el === document.activeElement));
         await page.keyboard.press('Escape');
@@ -231,7 +240,10 @@ try {
     assert.equal(starts.length, 3);
     for (const { scopes, snapshot } of starts) {
         assert.deepEqual(scopes.toSorted(), ['control', 'draft', 'read']);
-        assert.deepEqual(Object.keys(snapshot).sort(), ['mixer', 'revision', 'scoreState', 'tracks']);
+        assert.deepEqual(Object.keys(snapshot).sort(), ['mixer', 'panel', 'performance', 'revision', 'scoreState', 'tracks']);
+        assert.equal(snapshot.panel.id, approvedPanelId);
+        assert.equal(snapshot.panel.room, 'qa-plugin');
+        assert.equal(snapshot.panel.view, 'code');
         assert.equal(snapshot.scoreState, 'labelled');
         assert.deepEqual(snapshot.mixer.routedTrackIds, ['drums', 'bass']);
     }
@@ -258,6 +270,20 @@ try {
     }
     const snapshot = await project();
     const approvedSnapshot = starts.at(-1).snapshot;
+    assert.deepEqual(snapshot.panel, approvedSnapshot.panel);
+    await openTools();
+    const access = panel.getByRole('region', {name:'Panel connection'});
+    await access.getByText('Authorized', {exact:true}).waitFor();
+    await access.getByText('Confirmed at approval', {exact:true}).waitFor();
+    await linkPanel.getByText('Awaiting approval', {exact:true}).waitFor();
+    await tools.click();
+    await page.getByRole('navigation', {name:'Studio workspaces'}).getByRole('button', {name:'DJ', exact:true}).click();
+    await until(async () => (await project()).panel.view === 'dj', 'authorized panel entering DJ');
+    assert.equal((await project()).panel.id, approvedPanelId);
+    await page.getByRole('button', {name:'Panel ' + approvedPanelId, exact:true}).click();
+    await access.getByText('Authorized', {exact:true}).waitFor();
+    await until(async () => (await project()).panel.view === 'code', 'return to the same Code panel');
+    await tools.click();
     assert.equal(snapshot.revision, approvedSnapshot.revision);
     assert.deepEqual(snapshot.tracks, approvedSnapshot.tracks);
     assert.match(snapshot.tracks.drums, /a5\*8/);
@@ -286,6 +312,7 @@ try {
     await page.getByRole('button', { name: 'Living Code', exact: true }).click();
     await page.getByRole('button', { name: 'Run mix', exact: true }).click();
     await page.waitForSelector('[data-studio-main-transport="playing"]');
+    await until(async () => (await project()).panel.audioUnlocked, 'actual Code audio state');
     const both = await measure();
     assert.ok(both.drums > -58 && both.bass > -58, JSON.stringify(both));
     const mix = async (id, operations) => {

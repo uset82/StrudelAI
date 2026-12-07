@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { deckReceiptSchema, deckSnapshotSchema } from './plugin/deckProtocol';
 import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementPlan';
 import { STUDIO_TRACKS } from './commands';
 import { djSetPlanSchema } from './djSetPlan';
@@ -14,6 +15,7 @@ import {
     hostedTransportCommandSchema,
 } from './hosted/types';
 import { liveCommandSchema, liveTakeSnapshotSchema } from './performanceProtocol';
+import { studioPanelSchema } from './panelIdentity';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
@@ -169,6 +171,8 @@ const scoreStateSchema = z.enum(['blank', 'labelled', 'unmapped']);
 export type StudioScoreState = z.infer<typeof scoreStateSchema>;
 
 export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
+    decks: deckSnapshotSchema.optional(),
+    panel: studioPanelSchema.optional(),
     scoreState: scoreStateSchema.optional(),
     performance: liveTakeSnapshotSchema.optional(),
     arrangement: arrangementSnapshotSchema.optional(),
@@ -378,6 +382,7 @@ export function expectsCommandUpdate(command: HostedCommandV12) {
 }
 
 export const hostedSyncSchemaV12 = hostedSyncSchema.extend({
+    deckAck: deckReceiptSchema.optional(),
     snapshot: hostedSnapshotSchemaV12,
     ack: hostedAckSchemaV12.optional(),
     commandAck: hostedCommandAckSchemaV12.optional(),

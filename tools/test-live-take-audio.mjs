@@ -28,6 +28,7 @@ try {
     await page.addScriptTag({content:bundle.outputFiles[0].text});
     const measured = await page.evaluate(async () => {
         const ctx = new AudioContext({sampleRate:48000});
+        await ctx.resume();
         const master = window.master = ctx.createGain();
         const inputs = window.inputs = {96:ctx.createGain(),97:ctx.createGain()};
         const gates = window.gates = {96:ctx.createGain(),97:ctx.createGain()};
@@ -73,7 +74,7 @@ try {
             hatVolume.gain.setValueAtTime(0,origin+t+.065);
         }
         bass.start(origin); hats.start(origin);bass.stop(origin+takeLength);hats.stop(origin+takeLength);
-        await new Promise(done=>setTimeout(done,450));
+        while (ctx.currentTime < origin + .06) await new Promise(done=>setTimeout(done,10));
         const cmd={requestId:'bass-rise',label:'Bass',timing:{takeId:snap.takeId,afterBar:1,quantize:'next_bar'},
             changes:[{kind:'gain',track:'bass',value:.76}],prepare:at=>{mixer.scheduleGainRamp('bass',.12,.76,at.audioTime,at.audioTime+2);}};
         const ack=take.arm(cmd);

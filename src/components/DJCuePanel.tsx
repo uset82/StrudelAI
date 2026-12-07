@@ -26,6 +26,7 @@ type CueSession = {
 type PreviewRequest = { controller: AbortController; origin: 'panel' | 'chat'; onEnded?: () => void };
 
 export type DjCuePreviewHandle = {
+    playPrivateMaster: (wav: Blob) => Promise<DjPreviewPlaybackResult>;
     playPreview: (wav: Blob, onEnded?: () => void) => Promise<DjPreviewPlaybackResult>;
     stopPreview: () => void;
 };
@@ -311,6 +312,12 @@ export function DJCuePanel({
     }
 
     useImperativeHandle(playbackRef, () => ({
+        async playPrivateMaster(wav) {
+            if (!current.current?.output.active || !confirmed) {
+                return {ok: false, message: 'Choose and verify a headphone cue output first.'};
+            }
+            return playPreview(wav, 'panel');
+        },
         playPreview: (wav, onEnded) => playPreview(wav, 'chat', onEnded),
         stopPreview() {
             if (auditioning.current?.origin === 'chat') stopPreviewPlayback();

@@ -9,6 +9,7 @@ type Deck = 'A' | 'B';
 type Settings = {
     bpm: number | null; downbeatSec: number | null; speed: number; cues: readonly (number | null)[];
     loop?: Readonly<DeckLoop> | null;
+    mix?: {low: number; mid: number; high: number; filter: number; echo: number};
 };
 export type DjProjectState = {
     plan: StudioDjSetPlan | null;
@@ -20,10 +21,10 @@ type Intent = { time: number; plan: DjTransitionPlan; releasedAt?: number };
 const SIDES = ['A', 'B'] as const;
 const MAX_CHANGES = 2048;
 
-function settingsOf({ bpm, downbeatSec, speed, cues, loop }: Settings) {
+function settingsOf({ bpm, downbeatSec, speed, cues, loop, mix }: Settings) {
     // Copy only portable fields. In v1 an absent loop means no saved range;
     // a disabled loop, unlike a cleared one, still has its in/out points.
-    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4),
+    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4), ...(mix && {mix: {...mix}}),
         loop: loop ? { enabled: loop.enabled, startSec: loop.startSec, endSec: loop.endSec } : null };
 }
 
@@ -96,6 +97,10 @@ export function startDjProjectJournal(initial: DjProjectState, at: number, posit
                     intent: { version: p.intent.version, from: p.intent.from, bars: p.intent.bars },
                     offsetSeconds: offset(time), startOffsetSeconds: p.when - start, durationSeconds: p.duration,
                     startFraction: p.startFraction, endFraction: p.endFraction, leaderBar: p.leaderBar, curve: 'equal_power',
+                    ...(p.style ? { style: p.style } : {}),
+                    ...(p.style === 'bass_swap' && p.when + p.duration / 2 <= Math.min(end, releasedAt ?? Infinity)
+                        ? { bassSwapOffsetSeconds: p.when + p.duration / 2 - start, bassSwapBar: p.leaderBar + p.intent.bars / 2 }
+                        : {}),
                     ...(releasedAt !== undefined && releasedAt <= end ? { releasedAtSeconds: offset(releasedAt) } : {}),
                 })),
                 // Use deck references, not private runtime asset IDs; these timestamps

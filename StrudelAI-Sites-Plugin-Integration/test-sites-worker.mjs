@@ -67,7 +67,7 @@ try {
     const site = await check('/mcp', 200, post(list, { 'oai-authenticated-user-id': 'local-fixture' }));
     const result = await site.json();
     assert.deepEqual(result.result.tools.map(tool => tool.name).sort(),
-        ['edit_status', 'edit_tracks', 'mix_tracks', 'pair_studio', 'read_studio']);
+        ['control_decks', 'edit_status', 'edit_tracks', 'mix_tracks', 'pair_studio', 'read_studio']);
     await check('/mcp', 401, post(list));
 
     const approve = '/api/strudel-plugin/approve';
@@ -75,7 +75,7 @@ try {
     await check(approve, 403, post({}, { Origin: 'https://unrelated.example.test' }));
     const invalid = await check(approve, 400, post({}, { Origin: origin }));
     assert.equal((await invalid.json()).error.code, 'invalid_input');
-    console.log('PASS: built Sites worker serves domain and OAuth discovery, exactly five authenticated tools, and browser approval with origin and payload checks.');
+    console.log('PASS: built Sites worker serves domain and OAuth discovery, all six authenticated tools, and browser approval with origin and payload checks.');
 } finally {
     await mf.dispose();
 }

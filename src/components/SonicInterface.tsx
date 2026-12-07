@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useSonicSocket, type HomeMusicResult, type PendingArrangementProposal } from '@/hooks/useSonicSocket';
 import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
@@ -34,7 +34,7 @@ import { readCodeMixerStack, routeCodeMixerSource } from '@/lib/studio/codeMixer
 import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
 import { TakeArchive, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { LiveTakePanel, type TakeMove, type TakeSetup } from './code3d/LiveTakePanel';
-import { readLiveTakeClock } from '@/lib/strudel/engine';
+import { holdCodeTakeTempo, readLiveTakeClock } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
@@ -42,6 +42,7 @@ import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel } from './StudioPairingPanel';
+import { newStudioPanelId, type StudioPanel } from '@/lib/studio/panelIdentity';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
@@ -299,16 +300,24 @@ const STARTER_SOURCE = `stack(
     .gain(0.06)
 )`;
 
-function TempoField({ value, playlist, onCommit }: { value: number; playlist: boolean; onCommit: (value: number) => void }) {
+function TempoField({ value, playlist, take, onCommit }: {
+    value: number; playlist: boolean; take: LiveTake; onCommit: (value: number) => void;
+}) {
+    const transportLocked = () => {
+        const { state } = take.snapshot();
+        return state === 'running' || state === 'tail';
+    };
+    const locked = useSyncExternalStore(take.subscribe, transportLocked, transportLocked);
     const [entry, setEntry] = useState<string | null>(null);
     const commit = () => {
         const bpm = entry === null ? value : Number(entry);
-        if (Number.isInteger(bpm) && bpm >= 40 && bpm <= 240 && bpm !== value) onCommit(bpm);
+        if (!transportLocked() && Number.isInteger(bpm) && bpm >= 40 && bpm <= 240 && bpm !== value) onCommit(bpm);
         setEntry(null);
     };
     return <label className="wb-tempo"><small>BPM</small>
         <input type="number" min={40} max={240} aria-label={playlist ? 'Arrangement tempo in beats per minute' : 'Live session tempo in beats per minute'}
-            value={entry ?? value} onChange={e => setEntry(e.currentTarget.value)} onBlur={commit}
+            value={locked ? value : entry ?? value} disabled={locked} title={locked ? 'Tempo locked for the current take' : undefined}
+            onChange={e => setEntry(e.currentTarget.value)} onBlur={commit}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
     </label>;
 }
@@ -319,6 +328,7 @@ function stereoMeterChannels(analyser: AnalyserNode): readonly [AnalyserNode, An
 }
 
 export default function SonicInterface() {
+    const [panelId] = useState(newStudioPanelId);
     const [presentation, setPresentation] = useState(() => isStudioHome(new URL(location.href)));
     const stopOnHome = useRef<() => void>(() => {});
     const [draftRoom] = useState(() => {
@@ -1039,7 +1049,8 @@ export default function SonicInterface() {
             soundingCode.current = source;
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
-            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
+            const takeState = liveTake.snapshot().state;
+            if (takeState !== 'running' && takeState !== 'tail' && typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
             if (changed) liveTake.confirmNow('Run mix', [{track:'editor',kind:'source',value:source}]);
         };
         if (atBarBoundary) {
@@ -1660,6 +1671,24 @@ export default function SonicInterface() {
         return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
             bpm: doc?.bpm ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
     };
+    const getPanel = (): StudioPanel => ({
+        id: panelId,
+        room: draftRoom.slice(0, 160),
+        draft: (selectedDraft?.label ?? 'Workspace draft').slice(0, 160),
+        view: viewForMode(viewMode),
+        audioUnlocked: viewMode === 'djmixer' ? Boolean(djActions.current?.isAudioUnlocked()) : isTransportAudioUnlocked(),
+    });
+    const openPanelConnection = () => {
+        if (viewMode !== 'simple') setViewMode('simple', 'source');
+        requestAnimationFrame(() => {
+            const tools = toolsPopoverRef.current;
+            const connection = tools?.querySelector<HTMLDetailsElement>('[data-studio-pairing-panel]');
+            if (tools && connection) {
+                tools.open = connection.open = true;
+                connection.querySelector<HTMLElement>(':scope > summary')?.focus();
+            }
+        });
+    };
     const performancePort: BrowserPerformancePort = {
         take: liveTake,
         async scheduleSource(source, at, current) {
@@ -1689,6 +1718,12 @@ export default function SonicInterface() {
         },
         scheduleMix(operations, at, current) {
             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
+            const barsRemaining = liveTake.snapshot().endBar - at.bar + 1;
+            for (const op of operations) {
+                if (op.type === 'set_gain' && (op.durationBars ?? 0) > barsRemaining) {
+                    throw Error(`The take ends in ${barsRemaining} bar(s) from the armed boundary. Choose a shorter ramp.`);
+                }
+            }
             const ramps: InstrumentType[] = [];
             const confirmations: (() => boolean)[] = [];
             scheduledMixes.current.set(at.requestId, { operations, ramps, confirmations });
@@ -1718,6 +1753,7 @@ export default function SonicInterface() {
         },
     };
     const armPanelMove = (move: TakeMove) => {
+        liveTake.tick();
         const snapshot = liveTake.snapshot();
         const requestId = crypto.randomUUID();
         const timing = {takeId:snapshot.takeId, afterBar:snapshot.bar, quantize:move.grid};
@@ -1737,7 +1773,7 @@ export default function SonicInterface() {
             // Include the actual full revision for replay, including removed tracks and outer score edits.
             changes.push({track:'editor', kind:'source', value:initial.source});
             const current = () => currentDocument() && readPairedDocument().source === initial.source;
-            receipt = liveTake.arm({requestId, timing, label:move.label, changes,
+            receipt = liveTake.armNextAvailable({requestId, timing, label:move.label, changes,
                 prepare:(at, stillArmed) => performancePort.scheduleSource(initial.source, {...at,requestId}, () => current() && stillArmed()),
                 applied:() => current() && performancePort.commitSource(initial.source,requestId), cancel:() => performancePort.cancel?.(requestId)});
         } else {
@@ -1751,11 +1787,11 @@ export default function SonicInterface() {
                 {track:move.track,kind:'durationBars',value:move.bars},
             ] : [{track:move.track, kind:move.control, value:move.enabled}];
             const label = move.track + ' ' + (move.type === 'ramp' ? 'fader ramp' : move.control + (move.enabled ? ' on' : ' off'));
-            receipt = liveTake.arm({requestId,timing,label,changes,
+            receipt = liveTake.armNextAvailable({requestId,timing,label,changes,
                 prepare:(at, stillArmed) => performancePort.scheduleMix(operations, {...at,requestId}, () => currentDocument() && stillArmed()),
                 applied:() => performancePort.commitMix(operations,requestId), cancel:() => performancePort.cancel?.(requestId)});
         }
-        if (receipt.status === 'expired') throw Error(receipt.reason);
+        return receipt;
     };
     const pairedControlPort: BrowserControlPort = {
         performance: performancePort,
@@ -2014,14 +2050,26 @@ export default function SonicInterface() {
         const doc = readPairedDocument();
         if (masterRecorderRef.current) throw Error('Finish the current recording first.');
         if (!doc.source.trim() || doc.source.trim() === 'silence') throw Error('Enter a Code score before recording.');
+        const isSameDraft = () => {
+            const selected = readPairedDocument();
+            return selected.id === doc.id && selected.source === doc.source && selected.bpm === doc.bpm;
+        };
         if (!editorLayer.current || !readLiveTakeClock()) {
             // Prime a silent Code layer on the user's gesture. The requested score gets one musical origin.
             if (await handleRunCode('s("~")', undefined, doc.bpm) !== 'playing') throw Error('Could not unlock Code playback.');
         }
+        if (!isSameDraft()) throw Error('The Code draft changed while audio was starting. Start the take again.');
         lockTempoBpm(doc.bpm);
+        let releaseTakeTempo: (() => void) | undefined;
         const running = liveTake.begin({...setup, bpm:doc.bpm,
             onTail:() => { void updateAudioLayer('code-editor', 'silence').catch(() => {}); },
-            onEnd:() => { stopMasterRecorder(); stopEditor(); }});
+            onEnd:() => {
+                stopMasterRecorder();
+                releaseTakeTempo?.();
+                codeMixer.finishActiveRamps();
+                stopEditor();
+            }});
+        releaseTakeTempo = holdCodeTakeTempo(doc.bpm);
         try {
             const recordedAt = startMasterRecorder((slugifyFilename(projectName) || 'strudelai') + '-take-' + running.takeId.slice(0,8), running.takeId);
             liveTake.setRecording(true);
@@ -2035,7 +2083,8 @@ export default function SonicInterface() {
             writeLocal(takeStorageKey + ':start', JSON.stringify(before));
             const routing = routeCodeMixerSource(doc.source);
             let staged = false;
-            const current = () => liveTake.snapshot().takeId === running.takeId && liveTake.snapshot().state === 'running';
+            const current = () => liveTake.snapshot().takeId === running.takeId &&
+                liveTake.snapshot().state === 'running' && readPairedDocument().id === doc.id;
             await updateAudioLayer('code-editor', routing.code, {atBarBoundary:true,
                 transportStart:{canStart:current,committed:() => { staged = true; }},
                 cycleChange:{boundary:origin, current, committed:() => {
@@ -2164,10 +2213,20 @@ export default function SonicInterface() {
                 </div>}
             </div> </>}
         readouts={<> <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : 'IDLE'}</strong></div>
-            <TempoField key={songMode ? 'arrange' : 'live'} value={tempo} playlist={songMode} onCommit={next => {
-                if (songMode) updatePlaylist({ ...arrangement, bpm: next });
-                else { rememberEdit({ type: 'liveControl', restore: () => setBpm(tempo) }); setBpm(next); }
-            }}/>
+            <TempoField key={songMode ? 'arrange' : viewMode === 'simple' ? 'code' : 'live'}
+                value={!songMode && viewMode === 'simple' ? draftTempo ?? tempo : tempo}
+                take={liveTake} playlist={songMode} onCommit={next => {
+                    if (songMode) updatePlaylist({ ...arrangement, bpm: next });
+                    else {
+                        const previous = draftsRef.current;
+                        rememberEdit({type:'liveControl', restore:() => {
+                            if (viewMode === 'simple') saveDrafts(previous);
+                            setBpm(tempo);
+                        }});
+                        if (viewMode === 'simple') setEditorDraft(readPairedDocument().source, next);
+                        setBpm(next);
+                    }
+                }}/>
             <StudioKeyReadout musicalKey={activeMusicalKey}/></>}
         meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
         status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
@@ -2289,7 +2348,8 @@ export default function SonicInterface() {
                                                     writeEditorSource(sessionSource);
                                                 }}>Load session code</button>}
                                                 <MixerDraftPanel {...mixer.controls}/>
-                                                <StudioPairingPanel onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                <StudioPairingPanel getPanel={getPanel} activateCodeAudio={startSession}
+                                                    onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>
@@ -2297,7 +2357,7 @@ export default function SonicInterface() {
                                         </details>
                                     </div>
                                 </header>
-                                <LiveTakePanel take={liveTake} archive={archive} masterRecording={masterRecording} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
+                                <LiveTakePanel take={liveTake} archive={archive} masterRecording={masterRecording} takeBpm={readPairedDocument().bpm} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
                                 <div className={vibeStyles.stageArea}>
                                     <div
                                         className={vibeStyles.splitGrid}
@@ -2379,7 +2439,9 @@ export default function SonicInterface() {
                 {chatContents}
             </aside>}
         </div>
-        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span><span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
+        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span>
+            {(viewMode === 'simple' || viewMode === 'djmixer') && <button type="button" className="optical-key optical-key--secondary" title="Open panel connection in Code" onClick={openPanelConnection}>Panel {panelId}</button>}
+            <span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
         {narrow && drawer && (drawer !== 'browser' || browserVisible) && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>

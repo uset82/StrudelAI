@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { storedDeckRequestSchema, type StoredDeckRequest } from '../plugin/deckProtocol';
 import { liveCommandSchema } from '../performanceProtocol';
 import { STUDIO_TRACKS, type StudioTrack } from '../commands';
 import {
@@ -91,6 +92,7 @@ export const storedHostedMcpSessionSchema = z.strictObject({
 });
 
 export const storedHostedSessionSchema = z.strictObject({
+    pluginDeckRequests: z.record(hostedRequestIdSchema, storedDeckRequestSchema).optional(),
     schemaVersion: z.literal(1),
     version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     sessionId: hostedSessionIdSchema,
@@ -170,6 +172,8 @@ export interface StoredHostedMcpSession {
 }
 
 export interface StoredHostedSession {
+    /** Created only by the explicitly opted-in public browser approval. */
+    pluginDeckRequests?: Record<string, StoredDeckRequest>;
     schemaVersion: 1;
     /** Store-level optimistic concurrency counter, incremented on every persisted mutation. */
     version: number;

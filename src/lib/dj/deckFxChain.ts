@@ -27,6 +27,8 @@ export interface DjDeckFxChain {
   readonly preFaderTap: GainNode;
   readonly output: GainNode;
   update(params: DjDeckEqFxParams, rampSec?: number): void;
+  scheduleTransition(style: 'bass_swap' | 'filter_sweep' | 'echo_out', role: 'incoming' | 'outgoing', start: number, duration: number): void;
+  cancelTransition(): void;
   dispose(): void;
 }
 
@@ -133,6 +135,19 @@ export function createDjDeckFxChain(
   lowKillHpf.frequency.value = 10;
   lowKillHpf.Q.value = 0.707;
 
+  // These lanes are separate so live EQ and pads cannot overwrite an armed transition.
+  const transitionLow = ctx.createBiquadFilter();
+  transitionLow.type = 'lowshelf';
+  transitionLow.frequency.value = 285;
+  const transitionHighpass = ctx.createBiquadFilter();
+  transitionHighpass.type = 'highpass';
+  transitionHighpass.frequency.value = 6;
+  transitionHighpass.Q.value = 0.707;
+  const transitionLowpass = ctx.createBiquadFilter();
+  transitionLowpass.type = 'lowpass';
+  transitionLowpass.frequency.value = 22000;
+  transitionLowpass.Q.value = 0.707;
+
   const midPeak = ctx.createBiquadFilter();
   midPeak.type = 'peaking';
   midPeak.frequency.value = 1200;
@@ -184,11 +199,14 @@ export function createDjDeckFxChain(
   echoFeedback.gain.value = 0.54;
   const echoWet = ctx.createGain();
   echoWet.gain.value = 0;
+  const transitionEcho = ctx.createGain();
+  transitionEcho.gain.value = 0;
 
   echoDelay.connect(echoDamping);
   echoDamping.connect(echoFeedback);
   echoFeedback.connect(echoDelay);
   echoDamping.connect(echoWet);
+  echoDamping.connect(transitionEcho);
 
   // FX 2: Hall Reverb
   const convolver = ctx.createConvolver();
@@ -226,7 +244,10 @@ export function createDjDeckFxChain(
   midPeak.connect(midKillNotch);
   midKillNotch.connect(highShelf);
   highShelf.connect(highKillLpf);
-  highKillLpf.connect(colorFilter);
+  highKillLpf.connect(transitionLow);
+  transitionLow.connect(transitionHighpass);
+  transitionHighpass.connect(transitionLowpass);
+  transitionLowpass.connect(colorFilter);
   colorFilter.connect(rollBaseGain);
 
   // Dry + FX Sends
@@ -237,6 +258,7 @@ export function createDjDeckFxChain(
 
   dryGain.connect(output);
   echoWet.connect(output);
+  transitionEcho.connect(output);
   reverbWet.connect(output);
   flangerWet.connect(output);
 
@@ -329,11 +351,58 @@ export function createDjDeckFxChain(
 
   applyState(initial, 0);
 
+  const neutralLanes = [
+    [transitionLow.gain, 0], [transitionHighpass.frequency, 6],
+    [transitionLowpass.frequency, 22000], [transitionEcho.gain, 0],
+  ] as const;
+  const cancelTransition = () => {
+    const now = ctx.currentTime;
+    for (const [param, neutral] of neutralLanes) {
+      if (typeof param.cancelAndHoldAtTime === 'function') param.cancelAndHoldAtTime(now);
+      else param.cancelScheduledValues(now);
+      param.setTargetAtTime(neutral, now, 0.006);
+    }
+  };
+
   return {
     input,
     preFaderTap,
     output,
     update: applyState,
+    scheduleTransition(style, role, start, duration) {
+      if (!(start > ctx.currentTime) || !Number.isFinite(duration) || duration <= 0) {
+        throw new RangeError('The DJ effect needs a future boundary and a positive duration.');
+      }
+      const middle = start + duration / 2;
+      const end = start + duration;
+      const soft = Math.min(0.012, duration / 16);
+      const incoming = role === 'incoming';
+
+      if (style === 'bass_swap') {
+        const lane = transitionLow.gain;
+        const cutAt = incoming ? start : middle;
+        const releaseAt = incoming ? middle : end;
+        lane.setValueAtTime(0, cutAt);
+        lane.linearRampToValueAtTime(-42, cutAt + soft);
+        lane.setValueAtTime(-42, releaseAt);
+        lane.linearRampToValueAtTime(0, releaseAt + soft);
+      } else if (style === 'filter_sweep' && incoming) {
+        const lane = transitionLowpass.frequency;
+        lane.setValueAtTime(750, start);
+        lane.exponentialRampToValueAtTime(22000, middle);
+      } else if (style === 'filter_sweep') {
+        const lane = transitionHighpass.frequency;
+        lane.setValueAtTime(6, middle);
+        lane.exponentialRampToValueAtTime(740, end);
+        lane.exponentialRampToValueAtTime(6, end + soft);
+      } else if (style === 'echo_out' && !incoming) {
+        const lane = transitionEcho.gain;
+        lane.setValueAtTime(0, start + duration * 0.625);
+        lane.linearRampToValueAtTime(0.6, start + duration * 0.625 + soft);
+        lane.linearRampToValueAtTime(0, end);
+      }
+    },
+    cancelTransition,
     dispose() {
       if (oscillatorsStarted) {
         try {
@@ -347,6 +416,9 @@ export function createDjDeckFxChain(
         input,
         lowShelf,
         lowKillHpf,
+        transitionLow,
+        transitionHighpass,
+        transitionLowpass,
         midPeak,
         midKillNotch,
         highShelf,
@@ -359,6 +431,7 @@ export function createDjDeckFxChain(
         echoDamping,
         echoFeedback,
         echoWet,
+        transitionEcho,
         convolver,
         reverbWet,
         flangerDelay,

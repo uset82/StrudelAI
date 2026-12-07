@@ -8,6 +8,7 @@ import { pairingFeedback } from './pairingFeedback';
 const approval = z.strictObject({
     connectionRequest: z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/),
     sessionId: hostedSessionIdSchema, ownerToken: hostedBearerSchema,
+    allowDecks: z.boolean().optional(),
 });
 
 export async function approveStudioRequest(request: Request, env: NodeJS.ProcessEnv = process.env, withService = withHostedPairingService) {
@@ -24,7 +25,7 @@ export async function approveStudioRequest(request: Request, env: NodeJS.Process
         const { connectionRequest, sessionId, ownerToken } = input.data;
         const id = openConnectionRequest(connectionRequest, env);
         const response = await withService(request, async service => {
-            await service.approvePluginPairing(id, origin, { sessionId, ownerToken });
+            await service.approvePluginPairing(id, origin, { sessionId, ownerToken, allowDecks: input.data.allowDecks });
             return Response.json({ approved: true }, { headers });
         });
         return response.status >= 500 ? failure(503, 'unavailable', pairingFeedback.unavailable) : response;

@@ -22,7 +22,7 @@ MEMBERS = (
     "skills/paired-studio/SKILL.md",
     "assets/strudelai.png",
 )
-TOOLS = {"pair_studio", "read_studio", "edit_tracks", "mix_tracks", "edit_status"}
+TOOLS = {"pair_studio", "read_studio", "edit_tracks", "mix_tracks", "edit_status", "control_decks"}
 
 
 def build():
@@ -71,7 +71,7 @@ def validate(data):
         auth = server["extensions"]["com.openai"]["auth"]
         require(auth["type"] == "oauth" and auth["baseScopes"] == ["studio:control"], "Incorrect OAuth scope")
         cases = extension["review"]["test_cases"]
-        require(len(cases["positive"]) == 5 and len(cases["negative"]) == 3, "Expected five positive and three negative cases")
+        require(len(cases["positive"]) == 6 and len(cases["negative"]) == 3, "Expected six positive and three negative cases")
         expected_tools = set()
         for case in cases["positive"]:
             require(case["expected_behavior"].strip() and case["prompt"].strip(), "Incomplete positive review case")
@@ -111,7 +111,7 @@ def main():
         finally:
             draft_path.unlink(missing_ok=True)
     print(f"{ARCHIVE.name} | {len(data):,} bytes | SHA-256 {hashlib.sha256(data).hexdigest()}")
-    print(f"Verified {len(MEMBERS)} files, one OAuth MCP server, and eight review cases.")
+    print(f"Verified {len(MEMBERS)} files, one OAuth MCP server, and nine review cases.")
     if missing:
         print("Still needed for public listing: " + ", ".join(missing))
 

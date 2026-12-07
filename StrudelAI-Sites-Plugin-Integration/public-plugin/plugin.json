@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "strudelai",
-  "version": "0.1.6",
-  "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
+  "version": "0.1.7",
+  "description": "Compose Strudel patterns, mix five tracks, and perform with the DJ decks in your paired studio.",
   "homepage": "https://strudelai.uset182.chatgpt.site/",
   "repository": "https://github.com/uset82/StrudelAI",
   "keywords": ["music", "live coding", "Strudel", "beat making", "mixing"],
@@ -12,9 +12,9 @@
         "displayName": "StrudelAI",
         "developerName": "Carlos Carpio",
         "shortDescription": "Compose and mix live beats",
-        "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
+        "longDescription": "Write original patterns and adjust track gain, mute and solo. Grant optional DJ access to play the loaded decks, shape EQ, filter and echo, or schedule a crossfade. Authorize the panel containing your music and activate audio there.",
         "category": "Creativity",
-        "capabilities": ["Edit track patterns", "Adjust track gain, mute, and solo"],
+        "capabilities": ["Edit track patterns", "Adjust track gain, mute, and solo", "Control the DJ decks and crossfader"],
         "websiteURL": "https://strudelai.uset182.chatgpt.site/",
         "supportURL": "https://github.com/uset82/StrudelAI/issues",
         "defaultPrompt": [
@@ -36,6 +36,12 @@
         "commerce_description": "StrudelAI's plugin has no purchases, paid upgrades, or checkout.",
         "test_cases": {
           "positive": [
+            {
+              "description": "Open the authorized DJ decks, activate audio and load two tracks with aligned beatgrids.",
+              "prompt": "Swap the bass between the decks over eight bars.",
+              "tools_triggered": "read_studio, control_decks, edit_status",
+              "expected_behavior": "Confirm the active deck, submit one eight-bar bass_swap, then read its armed and applied receipts from the browser."
+            },
             {
               "description": "Start without a paired studio. Use a disposable Code workspace with at least one nonempty track. Open the link returned by the plugin and approve the connection in that workspace.",
               "prompt": "Connect my studio for this session. Which tracks have notes or sounds?",
@@ -85,7 +91,7 @@
       },
       "publication": {
         "countries": [],
-        "release_notes": "Arm track edits and mixer moves on a live take, read the current bar and fader levels, and recover confirmed changes after reconnecting."
+        "release_notes": "Identify the authorized panel, read its live decks and schedule a transition with separate DJ permission."
       }
     }
   }

@@ -200,6 +200,7 @@ export function isStudioTransportAudioRunning(): boolean {
 let synthsRegistered = false;
 let drumSamplesLoaded = false;
 let tempoLockBpm: number | null = null;
+let codeTakeTempo: { bpm: number } | undefined;
 let tempoLockTimer: number | null = null;
 
 function escapePattern(pattern: string) {
@@ -227,7 +228,7 @@ export function setTempoBpm(bpm: number) {
     const scheduler = getScheduler();
     if (!scheduler || typeof scheduler.setCps !== 'function') return;
 
-    const clampedBpm = clampNumber(bpm, 40, 240);
+    const clampedBpm = clampNumber(codeTakeTempo?.bpm ?? bpm, 40, 240);
     const cps = bpmToCps(clampedBpm);
 
     try {
@@ -240,8 +241,8 @@ export function setTempoBpm(bpm: number) {
 }
 
 export function lockTempoBpm(bpm: number) {
-    tempoLockBpm = bpm;
-    setTempoBpm(bpm);
+    tempoLockBpm = codeTakeTempo?.bpm ?? bpm;
+    setTempoBpm(tempoLockBpm);
 
     if (typeof window === 'undefined') return;
     if (tempoLockTimer !== null) return;
@@ -250,6 +251,16 @@ export function lockTempoBpm(bpm: number) {
         if (tempoLockBpm == null) return;
         setTempoBpm(tempoLockBpm);
     }, 1000);
+}
+
+/** Scene tempo hints cannot alter the clock of an active recording. */
+export function holdCodeTakeTempo(bpm: number) {
+    const pin = { bpm };
+    codeTakeTempo = pin;
+    lockTempoBpm(bpm);
+    return () => {
+        if (codeTakeTempo === pin) codeTakeTempo = undefined;
+    };
 }
 
 export function unlockTempoBpm() {

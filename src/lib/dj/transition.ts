@@ -23,6 +23,7 @@ export interface DjTransitionPlan {
     leaderBar: number;
     followerBarAligned: boolean;
     beatsPerBar: typeof DJ_TRANSITION_BEATS_PER_BAR;
+    style?: 'smooth_blend' | 'bass_swap' | 'filter_sweep' | 'echo_out';
 }
 
 export type DjTransitionTimeline = DjPhaseTimeline & {
@@ -68,7 +69,7 @@ export function planDjTransition(intent: DjTransitionIntent, state: TransitionSt
         return failure('not_playing', 'Play the leader and either prepare a stopped follower at cue 1 or play both decks.');
     }
     if (leader.looping || follower.looping) return failure('looping', 'Exit deck loops before scheduling a transition.');
-    if (!isTimelineValid(leader) || !isTimelineValid(follower)) return failure('grid_unknown', 'Set BPM and downbeat on both file decks first.');
+    if (!isTimelineValid(leader) || !isTimelineValid(follower)) return failure('grid_unknown', 'Set BPM and downbeat on both decks first.');
     const endFraction = intent.from === 'A' ? 1 : 0;
     if (Math.abs(endFraction - crossfadeFraction) < 1e-4) {
         return failure('already_at_destination', 'The crossfader is already on the destination deck.');
@@ -104,7 +105,7 @@ export function planDjTransition(intent: DjTransitionIntent, state: TransitionSt
     const followerBeatIndex = Math.max(0, Math.round(elapsedFollowerBeatClock / followerBeatOnClock));
     const startError = followerBeatIndex * followerBeatOnClock - elapsedFollowerBeatClock;
     if (Math.max(Math.abs(startError), Math.abs(startError + drift)) > MAX_PHASE_ERROR_SECONDS) {
-        return failure('phase_mismatch', 'Use Beat Match to align the two file grids before fading.');
+        return failure('phase_mismatch', 'Align both decks to the same beat before fading.');
     }
 
     const when = now + wait;
@@ -120,6 +121,24 @@ export function planDjTransition(intent: DjTransitionIntent, state: TransitionSt
         beatsPerBar: DJ_TRANSITION_BEATS_PER_BAR,
     };
     return { ok: true, plan };
+}
+
+/** A Strudel orbit's origin is cycle zero on Cyclist, including its playback latency. */
+export function djPatternTimeline(
+    cycle: number,
+    secondsPerCycle: number,
+    speed: number,
+    playing: boolean,
+): DjTransitionTimeline {
+    return {
+        bpm: 240 * speed / secondsPerCycle,
+        downbeatSec: 0,
+        durationSec: Number.MAX_SAFE_INTEGER,
+        positionSec: cycle * secondsPerCycle,
+        playbackRate: 1,
+        playing,
+        looping: false,
+    };
 }
 
 export function getDjTransitionFraction(plan: DjTransitionPlan, clockSeconds: number) {

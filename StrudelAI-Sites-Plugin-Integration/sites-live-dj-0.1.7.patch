@@ -1,0 +1,2582 @@
+diff --git a/src/components/DJCuePanel.tsx b/src/components/DJCuePanel.tsx
+--- a/src/components/DJCuePanel.tsx
++++ b/src/components/DJCuePanel.tsx
+@@ -26,6 +26,7 @@
+ type PreviewRequest = { controller: AbortController; origin: 'panel' | 'chat'; onEnded?: () => void };
+ 
+ export type DjCuePreviewHandle = {
++    playPrivateMaster: (wav: Blob) => Promise<DjPreviewPlaybackResult>;
+     playPreview: (wav: Blob, onEnded?: () => void) => Promise<DjPreviewPlaybackResult>;
+     stopPreview: () => void;
+ };
+@@ -311,6 +312,12 @@
+     }
+ 
+     useImperativeHandle(playbackRef, () => ({
++        async playPrivateMaster(wav) {
++            if (!current.current?.output.active || !confirmed) {
++                return {ok: false, message: 'Choose and verify a headphone cue output first.'};
++            }
++            return playPreview(wav, 'panel');
++        },
+         playPreview: (wav, onEnded) => playPreview(wav, 'chat', onEnded),
+         stopPreview() {
+             if (auditioning.current?.origin === 'chat') stopPreviewPlayback();
+diff --git a/src/components/DJMixerView.tsx b/src/components/DJMixerView.tsx
+--- a/src/components/DJMixerView.tsx
++++ b/src/components/DJMixerView.tsx
+@@ -10,7 +10,7 @@
+ import { TurntableScratchController } from '@/lib/dj/turntableScratchEngine';
+ import { createDjDeckFxChain, type DjDeckFxChain } from '@/lib/dj/deckFxChain';
+ import { openDjTabAudioStream, supportsDjTabAudioCapture, type DjTabAudioSession } from '@/lib/dj/tabAudioCapture';
+-import { djFilterSweep, renderDjPreviewWav, type DjPreListenResult, type DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
++import { renderDjPreviewWav, type DjPreListenResult, type DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
+ import { createDjSplitCueRouter } from '@/lib/dj/splitCueOutput';
+ import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
+ import demoTracks from '@/lib/dj/demo-tracks.json';
+@@ -32,8 +32,10 @@
+ import { acquireDjStrudelRouting, DJ_STRUDEL_ORBITS } from '@/lib/dj/strudelRouting';
+ import { TRACK_LIBRARY } from '@/lib/dj/patternLibrary';
+ import { createDjDeckSampler, createDjSamplerBank, DJ_SAMPLER_LABELS } from '@/lib/dj/sampler';
+-import { cancelDjTransition, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
++import { cancelDjTransition, djPatternTimeline, djTransitionGains, getDjTransitionFraction, planDjTransition, scheduleDjTransition, type DjTransitionIntent, type DjTransitionPlan } from '@/lib/dj/transition';
+ import type { DjDeckView } from '@/lib/studio/browser-dj-session';
++import { bindPairedDecks, type PairedDeckControlPort, type PairedDjReceipt, type PairedDjSnapshot } from '@/lib/dj/pairedDecks';
++import type { DjMixerEqFx } from '@/lib/studio/djSmartMixPlan';
+ import type { StudioDjSetPlan } from '@/lib/studio/djSetPlan';
+ import { DEFAULT_DJ_SET, type DjLocalActions } from '@/lib/studio/djChat';
+ import turntableStyles from './DJTurntable.module.css';
+@@ -49,9 +51,10 @@
+ type StrudelEngineModule = typeof import('@/lib/strudel/engine');
+ 
+ let strudelEnginePromise: Promise<StrudelEngineModule> | null = null;
++let strudelEngine: StrudelEngineModule | null = null;
+ 
+ function loadStrudelEngine() {
+-    strudelEnginePromise ??= import('@/lib/strudel/engine');
++    strudelEnginePromise ??= import('@/lib/strudel/engine').then(engine => (strudelEngine = engine));
+     return strudelEnginePromise;
+ }
+ 
+@@ -134,13 +137,18 @@
+     return src.replace(/\.gain\([^)]+\)\s*$/g, '').trim();
+ }
+ 
++function patternSpeed(deckBpm: number, clockBpm: number) {
++    const speed = clamp(clockBpm > 0 ? deckBpm / clockBpm : 1, 0.25, 4);
++    return Math.abs(speed - 1) > 0.01 ? Number(speed.toFixed(3)) : 1;
++}
++
+ function buildDeckExpr(base: string, opts: {
+     gain: number;
+     speed: number;
+ }) {
+     let expr = stripGain(base);
+ 
+-    if (Math.abs(opts.speed - 1) > 0.01) {
++    if (opts.speed !== 1) {
+         // Use .fast() to change pattern tempo (DJ pitch/tempo). This keeps the global scheduler BPM locked.
+         expr = `(${expr}).fast(${opts.speed.toFixed(3)})`;
+     }
+@@ -220,6 +228,7 @@
+     const [crossfader, setCrossfader] = useState(0);
+     const crossfaderRef = useRef(0);
+     const transitionRef = useRef<DjTransitionPlan | null>(null);
++    const pairedTransition = useRef<{ id: string; plan: DjTransitionPlan; cancelledAt?: number } | null>(null);
+     const [transition, setTransition] = useState<DjTransitionPlan | null>(null);
+     const [transitionStatus, setTransitionStatus] = useState('');
+     const [approvedSetPlan, setApprovedSetPlan] = useState<StudioDjSetPlan | null>(null);
+@@ -298,8 +307,6 @@
+     const [jogBendB, setJogBendB] = useState(0);
+ 
+     const [transitionStyle, setTransitionStyle] = useState<DjSmartTransitionStyle>('smooth_blend');
+-    const smartFadeRafRef = useRef<number | null>(null);
+-    const styleTimerIdsRef = useRef<number[]>([]);
+ 
+     const [tabSupported, setTabSupported] = useState(false);
+     const tabSessionARef = useRef<DjTabAudioSession | null>(null);
+@@ -347,6 +354,10 @@
+     const pendingEvalRef = useRef<number | null>(null);
+     const desiredCodeRef = useRef<string>('');
+     const appliedCodeRef = useRef<string>('');
++    const committedPatterns = useRef({ A: false, B: false });
++    const transportPending = useRef(new Map<string, {
++        deck: DeckId; playing: boolean; receipt: PairedDjReceipt;
++    }>());
+     const applySeqRef = useRef(0);
+     const audioInitPromiseRef = useRef<Promise<void> | null>(null);
+     const importAudioRef = useRef<HTMLInputElement | null>(null);
+@@ -363,38 +374,21 @@
+         setCrossfader(position);
+     }, []);
+ 
+-    const clearStyleTimers = useCallback(() => {
+-        for (const id of styleTimerIdsRef.current) {
+-            window.clearTimeout(id);
+-        }
+-        styleTimerIdsRef.current = [];
+-        if (smartFadeRafRef.current !== null) {
+-            cancelAnimationFrame(smartFadeRafRef.current);
+-            smartFadeRafRef.current = null;
+-        }
+-    }, []);
+-
+     const cancelTransition = useCallback((reason = 'Transition cancelled. The mixer holds the current crossfader position.', end: 'manual_override' | 'stopped' | 'revoked' = 'manual_override') => {
+         chatPreview.current = null;
+-        const hadSmartRaf = smartFadeRafRef.current !== null;
+-        clearStyleTimers();
+         const plan = transitionRef.current;
+-        if (!plan) {
+-            if (hadSmartRaf) {
+-                setTransitionStatus(reason);
+-                onDjNotice?.(reason);
+-                onTransitionEnd?.(end);
+-            }
+-            return;
+-        }
++        if (!plan) return;
+         transitionRef.current = null;
+         const audio = djAudioRef.current;
+         if (audio) {
++            if (pairedTransition.current?.plan === plan) pairedTransition.current.cancelledAt = audio.ctx.currentTime;
+             if (armedFollower.current && audio.ctx.currentTime < plan.when) {
+                 const a = armedFollower.current === 'A';
+                 (a ? audio.deckA : audio.deckB).deck.pause();
+                 (a ? setDeckAPlaying : setDeckBPlaying)(false);
+             }
++            audio.deckA.fxChain.cancelTransition();
++            audio.deckB.fxChain.cancelTransition();
+             const position = cancelDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain, audio.ctx.currentTime);
+             setFaderPosition(position * 2 - 1);
+         }
+@@ -403,7 +397,7 @@
+         setTransitionStatus(reason);
+         onDjNotice?.(reason);
+         onTransitionEnd?.(end);
+-    }, [clearStyleTimers, onDjNotice, onTransitionEnd, setFaderPosition]);
++    }, [onDjNotice, onTransitionEnd, setFaderPosition]);
+ 
+     const moveCrossfader = useCallback((position: number) => {
+         cancelTransition('Transition cancelled by the manual crossfader.');
+@@ -418,7 +412,6 @@
+         mixerMounted.current = true;
+         return () => {
+             mixerMounted.current = false;
+-            clearStyleTimers();
+             tabSessionARef.current?.stop();
+             tabSessionBRef.current?.stop();
+             tabSessionARef.current = null;
+@@ -449,7 +442,7 @@
+             audio.master.disconnect();
+             djAudioRef.current = null;
+         };
+-    }, [clearStyleTimers, djLayerId]);
++    }, [djLayerId]);
+ 
+     const beginAudioInit = useCallback(() => {
+         if (audioInitPromiseRef.current) return audioInitPromiseRef.current;
+@@ -615,10 +608,6 @@
+     }, [active, cancelPendingDemo]);
+ 
+     useEffect(() => {
+-        if (!active) cancelTransition('Transition cancelled when you left the DJ workspace.');
+-    }, [active, cancelTransition]);
+-
+-    useEffect(() => {
+         if (!beatMatchStatus) return;
+         const t = window.setTimeout(() => setBeatMatchStatus(null), 4600);
+         return () => window.clearTimeout(t);
+@@ -660,25 +649,33 @@
+     const bpmA = deckABaseBpm * deckASpeed * (1 + jogBendA) * pitchRateA;
+     const bpmB = deckBBaseBpm * deckBSpeed * (1 + jogBendB) * pitchRateB;
+ 
+-    const prepareTransition = useCallback((intent: DjTransitionIntent) => {
++    const prepareTransition = useCallback((intent: DjTransitionIntent, allowHidden = false) => {
+         const audio = djAudioRef.current;
+         const fail = (note: string) => ({ ready: false as const, note, stamp: '' });
+-        if (!active || !audio || audio.ctx.state !== 'running') return fail('Start both file decks to review the transition.');
+-        if (deckAItem.kind !== 'uploaded' || deckBItem.kind !== 'uploaded') return fail('Load a file on each deck. Automatic fades use two measured file timelines.');
++        if ((!active && !allowHidden) || !audio || audio.ctx.state !== 'running') return fail('Unlock DJ audio and start the leader before reviewing the fade.');
++        if (tabLabelA || tabLabelB) return fail('Tab streams have no beatgrid. Use the manual crossfader for this source.');
+         const playerA = audio.deckA.deck;
+         const playerB = audio.deckB.deck;
+         const followerId: DeckId = intent.from === 'A' ? 'B' : 'A';
+         const preparedCue = cuedFollower === followerId ? (followerId === 'A' ? hotcuesA[0] : hotcuesB[0]) : null;
+-        const preparedStart = preparedCue !== null && !(followerId === 'A' ? playerA : playerB).isPlaying();
++        const followerItem = followerId === 'A' ? deckAItem : deckBItem;
++        const preparedStart = followerItem.kind === 'uploaded' && preparedCue !== null && !(followerId === 'A' ? playerA : playerB).isPlaying();
+         if (playerA.hasScheduledSeek() || playerB.hasScheduledSeek()) return fail('Wait for Beat Match to finish, then preview again.');
+-        const now = audio.ctx.currentTime;
+-        const timeline = (item: UploadedLibraryItem, deck: AudioDeck) => ({
+-            bpm: item.bpm ?? NaN, downbeatSec: item.downbeatSec ?? NaN,
+-            positionSec: deck.getCurrentTimeSec(now), durationSec: deck.getDurationSec(),
+-            playbackRate: deck.getEffectivePlaybackRate(), playing: deck.isPlaying(), looping: deck.isLooping(),
+-        });
+-        const A = timeline(deckAItem, playerA);
+-        const B = timeline(deckBItem, playerB);
++        const clock = strudelEngine?.readLiveTakeClock();
++        const now = clock?.audioTime ?? audio.ctx.currentTime;
++        const timeline = (item: LibraryItem, deck: AudioDeck, patternBpm: number, playing: boolean) => {
++            if (item.kind === 'synthetic') {
++                return clock ? djPatternTimeline(clock.cycle, clock.secondsPerBar, patternSpeed(patternBpm, bpm), playing) : null;
++            }
++            return {
++                bpm: item.bpm ?? NaN, downbeatSec: item.downbeatSec ?? NaN,
++                positionSec: deck.getCurrentTimeSec(now), durationSec: deck.getDurationSec(),
++                playbackRate: deck.getEffectivePlaybackRate(), playing: deck.isPlaying(), looping: deck.isLooping(),
++            };
++        };
++        const A = timeline(deckAItem, playerA, bpmA, deckAPlaying);
++        const B = timeline(deckBItem, playerB, bpmB, deckBPlaying);
++        if (!A || !B) return fail('Start the Strudel pattern decks so the audio clock can establish their grid.');
+         const result = planDjTransition(intent, {
+             now, crossfadeFraction: (crossfaderRef.current + 1) / 2,
+             leader: intent.from === 'A' ? A : B, follower: intent.from === 'A' ? B : A,
+@@ -690,63 +687,31 @@
+             A.playbackRate, B.playbackRate, plan.startFraction, preparedStart ? preparedCue : null]);
+         const note = `Ready: about ${plan.duration.toFixed(1)} s, starting at ${preparedStart ? `the next eight-bar phrase; deck ${followerId} enters at cue 1` : 'the leader’s next safe bar'} after confirmation.${plan.followerBarAligned ? '' : ' The follower’s beats match, but its bar starts do not line up.'}`;
+         return { ready: true as const, note, stamp, plan, audio, followerId, preparedCue: preparedStart ? preparedCue : null };
+-    }, [active, cuedFollower, deckAItem, deckBItem, hotcuesA, hotcuesB]);
+-
+-    const applyTransitionCurveStyle = useCallback((fromDeck: DeckId, startDelaySec: number, durationSec: number, style: DjSmartTransitionStyle) => {
+-        clearStyleTimers();
+-        if (style === 'smooth_blend') return;
+-        const fromIsA = fromDeck === 'A';
+-        const setInKillLow = fromIsA ? setKillLowB : setKillLowA;
+-        const setOutKillLow = fromIsA ? setKillLowA : setKillLowB;
+-        const setInFilter = fromIsA ? setDeckBFilter : setDeckAFilter;
+-        const setOutFilter = fromIsA ? setDeckAFilter : setDeckBFilter;
+-        const setOutEcho = fromIsA ? setEchoA : setEchoB;
+-        const setOutReverb = fromIsA ? setReverbA : setReverbB;
+-
+-        const startMs = Math.max(0, startDelaySec * 1000);
+-        const midMs = startMs + durationSec * 500;
+-        const endMs = startMs + durationSec * 1000;
+-
+-        if (style === 'bass_swap') {
+-            styleTimerIdsRef.current.push(
+-                window.setTimeout(() => { setInKillLow(true); }, startMs),
+-                window.setTimeout(() => { setInKillLow(false); setOutKillLow(true); }, midMs),
+-                window.setTimeout(() => { setOutKillLow(false); }, endMs + 150),
+-            );
+-        } else if (style === 'filter_sweep') {
+-            const sweepSteps = 48;
+-            for (let i = 0; i <= sweepSteps; i++) {
+-                const progress = i / sweepSteps;
+-                const filter = djFilterSweep(progress);
+-                styleTimerIdsRef.current.push(window.setTimeout(() => {
+-                    setInFilter(filter.incoming);
+-                    setOutFilter(filter.outgoing);
+-                }, startMs + durationSec * 1000 * progress));
+-            }
+-            styleTimerIdsRef.current.push(window.setTimeout(() => setOutFilter(0.5), endMs + 150));
+-        } else if (style === 'echo_out') {
+-            const echoAtMs = startMs + durationSec * 620;
+-            styleTimerIdsRef.current.push(
+-                window.setTimeout(() => { setOutEcho(0.72); setOutReverb(0.5); }, echoAtMs),
+-                window.setTimeout(() => { setOutEcho(0); setOutReverb(0); }, endMs + 600),
+-            );
+-        }
+-    }, [clearStyleTimers]);
+-
+-    const confirmTransition = useCallback((intent: DjTransitionIntent, stamp: string, styleOverride?: DjSmartTransitionStyle) => {
++    }, [active, bpm, bpmA, bpmB, cuedFollower, deckAItem, deckAPlaying, deckBItem, deckBPlaying, hotcuesA, hotcuesB, tabLabelA, tabLabelB]);
++
++    const confirmTransition = useCallback((intent: DjTransitionIntent, stamp: string, styleOverride?: DjSmartTransitionStyle, allowHidden = false) => {
+         if (transitionRef.current) return false;
+-        const prepared = prepareTransition(intent);
++        const prepared = prepareTransition(intent, allowHidden);
+         if (!prepared.ready || prepared.stamp !== stamp) {
+             setTransitionStatus(prepared.ready ? 'The decks or fader changed. Preview again before confirming.' : prepared.note);
+             return false;
+         }
+-        const { plan, audio, preparedCue, followerId } = prepared;
+-        const follower = followerId === 'A' ? audio.deckA.deck : audio.deckB.deck;
+-        if (preparedCue !== null && !follower.playAt(plan.when, preparedCue)) return false;
++        const { audio, preparedCue, followerId } = prepared;
++        const follower = followerId === 'A' ? audio.deckA : audio.deckB;
++        const leader = intent.from === 'A' ? audio.deckA : audio.deckB;
++        const style = styleOverride ?? transitionStyle;
++        const plan = { ...prepared.plan, style };
++        if (preparedCue !== null && !follower.deck.playAt(plan.when, preparedCue)) return false;
+         try {
++            if (style !== 'smooth_blend') {
++                leader.fxChain.scheduleTransition(style, 'outgoing', plan.when, plan.duration);
++                follower.fxChain.scheduleTransition(style, 'incoming', plan.when, plan.duration);
++            }
+             scheduleDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain);
+         } catch {
+-            if (preparedCue !== null) follower.pause();
++            leader.fxChain.cancelTransition();
++            follower.fxChain.cancelTransition();
++            if (preparedCue !== null) follower.deck.pause();
+             setTransitionStatus('The audio engine could not schedule this fade. You can still use the crossfader.');
+             return false;
+         }
+@@ -755,12 +720,11 @@
+             armedFollower.current = followerId;
+             (followerId === 'A' ? setDeckAPlaying : setDeckBPlaying)(true);
+         }
+-        const chosenStyle = styleOverride ?? transitionStyle;
+-        applyTransitionCurveStyle(intent.from, Math.max(0, plan.when - audio.ctx.currentTime), plan.duration, chosenStyle);
+         setTransition(plan);
+-        setTransitionStatus(`Transition scheduled at Deck ${intent.from} bar ${plan.leaderBar} · ${intent.bars} bars.`);
++        const handoff = style === 'bass_swap' ? ` · bass swap at bar ${plan.leaderBar + intent.bars / 2}` : '';
++        setTransitionStatus(`Transition scheduled at Deck ${intent.from} bar ${plan.leaderBar} · ${intent.bars} bars${handoff}.`);
+         return true;
+-    }, [applyTransitionCurveStyle, prepareTransition, transitionStyle]);
++    }, [prepareTransition, transitionStyle]);
+ 
+     useEffect(() => {
+         const audio = djAudioRef.current;
+@@ -893,17 +857,13 @@
+ 
+             const deckAHasPattern = !tabLabelA && deckAPlaying && deckAItem.kind === 'synthetic';
+             if (deckAHasPattern) {
+-                const baseA = bpm > 0 ? deckABaseBpm / bpm : 1;
+-                const speedA = clamp(baseA * deckASpeed * (1 + jogBendA), 0.25, 4);
+-                const expression = buildDeckExpr(deckAItem.pattern, { gain: 0.72, speed: speedA });
++                const expression = buildDeckExpr(deckAItem.pattern, { gain: 0.72, speed: patternSpeed(bpmA, bpm) });
+                 parts.push(`(${expression}).orbit(${DJ_STRUDEL_ORBITS.A})`);
+             }
+ 
+             const deckBHasPattern = !tabLabelB && deckBPlaying && deckBItem.kind === 'synthetic';
+             if (deckBHasPattern) {
+-                const baseB = bpm > 0 ? deckBBaseBpm / bpm : 1;
+-                const speedB = clamp(baseB * deckBSpeed * (1 + jogBendB), 0.25, 4);
+-                const expression = buildDeckExpr(deckBItem.pattern, { gain: 0.72, speed: speedB });
++                const expression = buildDeckExpr(deckBItem.pattern, { gain: 0.72, speed: patternSpeed(bpmB, bpm) });
+                 parts.push(`(${expression}).orbit(${DJ_STRUDEL_ORBITS.B})`);
+             }
+ 
+@@ -934,8 +894,25 @@
+                     if (ownsClock && latest !== 'silence') setTempoBpm(bpm);
+                     appliedCodeRef.current = latest;
+                     await updateAudioLayer(djLayerId, latest);
++                    if (seq !== applySeqRef.current || !mixerMounted.current) return;
++                    committedPatterns.current = { A: deckAHasPattern, B: deckBHasPattern };
++                    const clock = strudelEngine?.readLiveTakeClock();
++                    for (const [id, pending] of transportPending.current) {
++                        const heard = committedPatterns.current[pending.deck] === pending.playing;
++                        pending.receipt.status = heard ? 'applied' : 'expired';
++                        if (heard && clock) {
++                            const speed = patternSpeed(pending.deck === 'A' ? bpmA : bpmB, bpm);
++                            pending.receipt.actualBar = Math.max(1, Math.floor(clock.cycle * speed) + 1);
++                        }
++                        transportPending.current.delete(id);
++                    }
+                 } catch {
+                     if (mixerMounted.current && seq === applySeqRef.current) {
++                        for (const pending of transportPending.current.values()) {
++                            pending.receipt.status = 'rejected';
++                            pending.receipt.reason = 'The Strudel deck could not apply this transport change.';
++                        }
++                        transportPending.current.clear();
+                         appliedCodeRef.current = '';
+                         setMediaStatus({ message: 'Could not route the Strudel deck to the DJ master. File decks are still available.', error: true });
+                     }
+@@ -965,8 +942,8 @@
+         tabLabelB,
+         deckAItem,
+         deckBItem,
+-        deckABaseBpm,
+-        deckBBaseBpm,
++        bpmA,
++        bpmB,
+         masterPitch,
+         ensureDjAudio,
+     ]);
+@@ -2076,6 +2053,188 @@
+         transitionStyle,
+     ]);
+ 
++    const setMixerEqFx = (action: DjMixerEqFx, allowHidden = false) => {
++        if (!active && !allowHidden) return { ok: false, message: 'Open the DJ workspace first.' };
++        const isA = action.deck !== 'B';
++        const applied: string[] = [];
++        if (action.low !== undefined) { (isA ? setDeckAEqLow : setDeckBEqLow)(clamp(action.low, 0, 1)); applied.push(`low ${Math.round(action.low * 100)}%`); }
++        if (action.mid !== undefined) { (isA ? setDeckAEqMid : setDeckBEqMid)(clamp(action.mid, 0, 1)); applied.push(`mid ${Math.round(action.mid * 100)}%`); }
++        if (action.high !== undefined) { (isA ? setDeckAEqHigh : setDeckBEqHigh)(clamp(action.high, 0, 1)); applied.push(`high ${Math.round(action.high * 100)}%`); }
++        if (action.killLow !== undefined) { (isA ? setKillLowA : setKillLowB)(action.killLow); applied.push(action.killLow ? 'low killed' : 'low restored'); }
++        if (action.killMid !== undefined) { (isA ? setKillMidA : setKillMidB)(action.killMid); applied.push(action.killMid ? 'mid killed' : 'mid restored'); }
++        if (action.killHigh !== undefined) { (isA ? setKillHighA : setKillHighB)(action.killHigh); applied.push(action.killHigh ? 'high killed' : 'high restored'); }
++        if (action.filter !== undefined) { (isA ? setDeckAFilter : setDeckBFilter)(clamp(action.filter, 0, 1)); applied.push(`filter ${Math.round(action.filter * 100)}%`); }
++        if (action.fader !== undefined) {
++            cancelTransition(`Transition cancelled by Deck ${isA ? 'A' : 'B'} fader.`);
++            (isA ? setDeckAFader : setDeckBFader)(clamp(action.fader, 0, 1));
++            applied.push(`fader ${Math.round(action.fader * 100)}%`);
++        }
++        if (action.crossfader !== undefined) {
++            moveCrossfader(action.crossfader);
++            applied.push(`crossfader ${action.crossfader.toFixed(2)}`);
++        }
++        if (action.echo !== undefined) { (isA ? setEchoA : setEchoB)(clamp(action.echo, 0, 1)); applied.push(`echo ${Math.round(action.echo * 100)}%`); }
++        if (action.reverb !== undefined) { (isA ? setReverbA : setReverbB)(clamp(action.reverb, 0, 1)); applied.push(`reverb ${Math.round(action.reverb * 100)}%`); }
++        if (action.flanger !== undefined) { (isA ? setFlangerA : setFlangerB)(clamp(action.flanger, 0, 1)); applied.push(`flanger ${Math.round(action.flanger * 100)}%`); }
++        if (action.roll !== undefined) { (isA ? setRollA : setRollB)(action.roll); applied.push(`roll ${action.roll ? 'on' : 'off'}`); }
++        return {
++            ok: true,
++            message: `Deck ${isA ? 'A' : 'B'} updated: ${applied.join(', ') || 'unchanged'}.`,
++        };
++    };
++
++    const readDeckSnapshot = (): PairedDjSnapshot => {
++        const audio = djAudioRef.current;
++        const plan = transitionRef.current;
++        const now = audio?.ctx.currentTime ?? 0;
++        const clock = strudelEngine?.readLiveTakeClock();
++        const readDeck = (deck: DeckId) => {
++            const a = deck === 'A';
++            const item = a ? deckAItem : deckBItem;
++            const player = a ? audio?.deckA.deck : audio?.deckB.deck;
++            const stream = a ? tabSessionARef.current : tabSessionBRef.current;
++            const effectiveTempo = a ? bpmA : bpmB;
++            const pendingStart = plan && armedFollower.current === deck && now < plan.when;
++            const playing = !!audio && !pendingStart && (stream ? (a ? deckAPlaying : deckBPlaying) :
++                item.kind === 'synthetic' ? committedPatterns.current[deck] : !!player?.isPlaying());
++            let beatTempo: number | null = null;
++            let bar: number | null = null;
++            if (!stream && item.kind === 'synthetic') {
++                const speed = patternSpeed(effectiveTempo, bpm);
++                beatTempo = clock ? 240 * speed / clock.secondsPerBar : effectiveTempo;
++                if (clock && playing && clock.cycle >= 0) bar = Math.floor(clock.cycle * speed) + 1;
++            } else if (!stream && item.kind === 'uploaded' && item.bpm !== null) {
++                beatTempo = item.bpm * (player?.getEffectivePlaybackRate() ?? 1);
++                if (playing && player && item.downbeatSec !== null) {
++                    const elapsed = player.getCurrentTimeSec(now) - item.downbeatSec;
++                    if (elapsed >= 0) bar = Math.floor(elapsed * item.bpm / 240) + 1;
++                }
++            }
++            return { playing, bpm: beatTempo, bar,
++                low: a ? deckAEqLow : deckBEqLow, mid: a ? deckAEqMid : deckBEqMid, high: a ? deckAEqHigh : deckBEqHigh,
++                filter: a ? deckAFilter : deckBFilter, echo: a ? echoA : echoB, fader: a ? deckAFader : deckBFader };
++        };
++        const A = readDeck('A'), B = readDeck('B');
++        const cross = plan ? getDjTransitionFraction(plan, now) : (crossfaderRef.current + 1) / 2;
++        const playingDeck = plan && now < plan.end ? plan.intent.from :
++            A.playing && (!B.playing || cross < 0.5) ? 'A' : B.playing ? 'B' : null;
++        const lead = playingDeck === 'A' ? A : playingDeck === 'B' ? B : null;
++        const section = plan && now >= plan.when && now < plan.end ? 'Transition ' + plan.intent.from + ' to ' + (plan.intent.from === 'A' ? 'B' : 'A') :
++            A.playing && B.playing && cross > 0 && cross < 1 ? 'Mix' : playingDeck ? 'Deck ' + playingDeck : 'Idle';
++        return { decks: { A, B }, crossfader: cross, recording: recordingLock.current, section,
++            bpm: lead?.bpm ?? null, bar: lead?.bar ?? null, audioUnlocked: localUnlock.current && audio?.ctx.state === 'running',
++            nextArmed: plan && now < plan.when ? { requestId: pairedTransition.current?.plan === plan ? pairedTransition.current.id : null, targetBar: plan.leaderBar } : null };
++    };
++
++    const pairedDeckPort = useRef<PairedDeckControlPort | null>(null);
++    useLayoutEffect(() => {
++        pairedDeckPort.current = {
++            snapshot: readDeckSnapshot,
++            execute(requestId, command) {
++                const audio = djAudioRef.current;
++                const staticReceipt = (receipt: PairedDjReceipt) => ({ read: () => ({ ...receipt }) });
++                const reject = (reason: string) => staticReceipt({ requestId, status: 'rejected', reason });
++                if (!localUnlock.current || audio?.ctx.state !== 'running') return reject('Unlock DJ audio in this tab.');
++                if (mediaRequest.current) return reject('Wait for the DJ source change to finish.');
++                const snapshot = readDeckSnapshot();
++                const currentBar = ('deck' in command ? snapshot.decks[command.deck].bar : null) ?? snapshot.bar;
++                const applied = () => staticReceipt({ requestId, status: 'applied', ...(currentBar === null ? {} : { actualBar: currentBar }) });
++                switch (command.action) {
++                    case 'transition': {
++                        const intent = { version: 1 as const, from: command.from, bars: command.bars };
++                        const preview = prepareTransition(intent, true);
++                        if (!preview.ready) return reject(preview.note);
++                        if (!confirmTransition(intent, preview.stamp, command.style, true)) return reject('The decks changed before the transition could be scheduled.');
++                        const plan = transitionRef.current!;
++                        const entry = { id: requestId, plan, cancelledAt: undefined as number | undefined };
++                        pairedTransition.current = entry;
++                        return { read: (): PairedDjReceipt => {
++                            if (entry.cancelledAt !== undefined && entry.cancelledAt < plan.when)
++                                return { requestId, status: 'expired', targetBar: plan.leaderBar, reason: 'Transition cancelled before its downbeat.' };
++                            return audio.ctx.currentTime < plan.when ? { requestId, status: 'armed', targetBar: plan.leaderBar } :
++                                { requestId, status: 'applied', targetBar: plan.leaderBar, actualBar: plan.leaderBar };
++                        }, cancel() {
++                            if (transitionRef.current === plan) cancelTransition('IDE transition cancelled: pairing revoked.', 'revoked');
++                        } };
++                    }
++                    case 'mix': {
++                        const { deck, low, mid, high, filter, echo, fader } = command;
++                        const reply = setMixerEqFx({ type: 'dj_mixer_eq_fx', deck, low, mid, high, filter, echo, fader }, true);
++                        if (!reply.ok) return reject(reply.message);
++                        const channel = deck === 'A' ? audio.deckA : audio.deckB;
++                        const knobs = Object.fromEntries(Object.entries({ low, mid, high, filter, echo }).filter(([, value]) => value !== undefined));
++                        if (Object.keys(knobs).length) channel.fxChain.update(knobs);
++                        if (fader !== undefined) channel.postMix.gain.setTargetAtTime(fader * (deck === 'A' ? deckAVolume : deckBVolume), audio.ctx.currentTime, 0.01);
++                        return applied();
++                    }
++                    case 'crossfader': {
++                        moveCrossfader(command.value * 2 - 1);
++                        const gains = djTransitionGains(command.value);
++                        audio.deckA.crossMix.gain.setTargetAtTime(gains.a, audio.ctx.currentTime, 0.01);
++                        audio.deckB.crossMix.gain.setTargetAtTime(gains.b, audio.ctx.currentTime, 0.01);
++                        return applied();
++                    }
++                    case 'play':
++                    case 'pause': {
++                        const a = command.deck === 'A';
++                        const playing = command.action === 'play';
++                        const player = a ? audio.deckA.deck : audio.deckB.deck;
++                        const setter = a ? setDeckAPlaying : setDeckBPlaying;
++                        if (a ? tabLabelA : tabLabelB) return reject('Use the source tab to start or stop a live stream.');
++                        if ((a ? deckAItem : deckBItem).kind === 'uploaded') {
++                            if (!player.isLoaded()) return reject('Wait for the recording to finish loading.');
++                            if (playing !== player.isPlaying()) {
++                                cancelPhaseJump();
++                                if (playing) player.play(); else player.pause();
++                            }
++                            setter(playing);
++                            return player.isPlaying() === playing ? applied() : reject('The deck did not change transport.');
++                        }
++                        const desired = a ? deckAPlaying : deckBPlaying;
++                        if (committedPatterns.current[command.deck] === playing && desired === playing) return applied();
++                        for (const [id, previous] of transportPending.current) {
++                            if (previous.deck !== command.deck || previous.playing === playing) continue;
++                            previous.receipt.status = 'expired';
++                            transportPending.current.delete(id);
++                        }
++                        const receipt: PairedDjReceipt = { requestId, status: 'armed' };
++                        transportPending.current.set(requestId, { deck: command.deck, playing, receipt });
++                        cancelPhaseJump();
++                        setter(playing);
++                        return { ...staticReceipt(receipt), cancel() {
++                            if (transportPending.current.delete(requestId)) {
++                                receipt.status = 'expired';
++                                setter(committedPatterns.current[command.deck]);
++                            }
++                        } };
++                    }
++                }
++            },
++        };
++    });
++    useLayoutEffect(() => bindPairedDecks({
++        snapshot: () => pairedDeckPort.current!.snapshot(),
++        execute: (id, command) => pairedDeckPort.current!.execute(id, command),
++    }), []);
++    const [transportLabel, setTransportLabel] = useState('Idle');
++    useEffect(() => {
++        if (!active) return;
++        const update = () => {
++            const state = pairedDeckPort.current?.snapshot();
++            if (!state) return;
++            const labels = [state.section];
++            if (state.bpm !== null) labels.push(state.bpm.toFixed(1) + ' BPM');
++            if (state.bar !== null) labels.push('Bar ' + state.bar);
++            if (state.recording) labels.push('Recording');
++            if (state.nextArmed) labels.push('Armed for bar ' + state.nextArmed.targetBar);
++            setTransportLabel(labels.join(' · '));
++        };
++        update();
++        if (!deckAPlaying && !deckBPlaying && !transition) return;
++        const ticker = window.setInterval(update, 200);
++        return () => window.clearInterval(ticker);
++    }, [active, deckAPlaying, deckBPlaying, recordingActive, transition]);
++
+     React.useImperativeHandle(actionsRef, (): DjLocalActions => ({
+         view() {
+             const visibleDeck = (item: LibraryItem, playing: boolean): DjDeckView => {
+@@ -2088,7 +2247,7 @@
+             return { crossfader: (crossfaderRef.current + 1) / 2, decks: {
+                 A: visibleDeck(deckAItem, !!audio?.deckA.deck.isPlaying() || (deckAPlaying && deckAItem.kind === 'synthetic')),
+                 B: visibleDeck(deckBItem, !!audio?.deckB.deck.isPlaying() || (deckBPlaying && deckBItem.kind === 'synthetic')),
+-            }, automation: !plan || !audio ? (smartFadeRafRef.current !== null ? 'running' : 'idle') : audio.ctx.currentTime < plan.when ? 'scheduled' : 'running' };
++            }, automation: !plan || !audio ? 'idle' : audio.ctx.currentTime < plan.when ? 'scheduled' : 'running' };
+         },
+         ready(plan) {
+             if (!approvedSetPlan || plan.decks.A !== approvedSetPlan.decks.A || plan.decks.B !== approvedSetPlan.decks.B ||
+@@ -2119,35 +2278,7 @@
+             };
+         },
+         stopPreview() { cuePlayback.current?.stopPreview(); },
+-        setMixerEqFx(action) {
+-            if (!active) return { ok: false, message: 'Open the DJ workspace first.' };
+-            const isA = action.deck !== 'B';
+-            const applied: string[] = [];
+-            if (action.low !== undefined) { (isA ? setDeckAEqLow : setDeckBEqLow)(clamp(action.low, 0, 1)); applied.push(`low ${Math.round(action.low * 100)}%`); }
+-            if (action.mid !== undefined) { (isA ? setDeckAEqMid : setDeckBEqMid)(clamp(action.mid, 0, 1)); applied.push(`mid ${Math.round(action.mid * 100)}%`); }
+-            if (action.high !== undefined) { (isA ? setDeckAEqHigh : setDeckBEqHigh)(clamp(action.high, 0, 1)); applied.push(`high ${Math.round(action.high * 100)}%`); }
+-            if (action.killLow !== undefined) { (isA ? setKillLowA : setKillLowB)(action.killLow); applied.push(action.killLow ? 'low killed' : 'low restored'); }
+-            if (action.killMid !== undefined) { (isA ? setKillMidA : setKillMidB)(action.killMid); applied.push(action.killMid ? 'mid killed' : 'mid restored'); }
+-            if (action.killHigh !== undefined) { (isA ? setKillHighA : setKillHighB)(action.killHigh); applied.push(action.killHigh ? 'high killed' : 'high restored'); }
+-            if (action.filter !== undefined) { (isA ? setDeckAFilter : setDeckBFilter)(clamp(action.filter, 0, 1)); applied.push(`filter ${Math.round(action.filter * 100)}%`); }
+-            if (action.fader !== undefined) {
+-                cancelTransition(`Transition cancelled by Deck ${isA ? 'A' : 'B'} fader.`);
+-                (isA ? setDeckAFader : setDeckBFader)(clamp(action.fader, 0, 1));
+-                applied.push(`fader ${Math.round(action.fader * 100)}%`);
+-            }
+-            if (action.crossfader !== undefined) {
+-                moveCrossfader(action.crossfader);
+-                applied.push(`crossfader ${action.crossfader.toFixed(2)}`);
+-            }
+-            if (action.echo !== undefined) { (isA ? setEchoA : setEchoB)(clamp(action.echo, 0, 1)); applied.push(`echo ${Math.round(action.echo * 100)}%`); }
+-            if (action.reverb !== undefined) { (isA ? setReverbA : setReverbB)(clamp(action.reverb, 0, 1)); applied.push(`reverb ${Math.round(action.reverb * 100)}%`); }
+-            if (action.flanger !== undefined) { (isA ? setFlangerA : setFlangerB)(clamp(action.flanger, 0, 1)); applied.push(`flanger ${Math.round(action.flanger * 100)}%`); }
+-            if (action.roll !== undefined) { (isA ? setRollA : setRollB)(action.roll); applied.push(`roll ${action.roll ? 'on' : 'off'}`); }
+-            return {
+-                ok: true,
+-                message: `Deck ${isA ? 'A' : 'B'} updated: ${applied.join(', ') || 'unchanged'}.`,
+-            };
+-        },
++        setMixerEqFx,
+         controlTurntable(action) {
+             if (!active) return { ok: false, message: 'Open the DJ workspace first.' };
+             const isA = action.deck === 'A';
+@@ -2217,64 +2348,14 @@
+             setTransitionStyle(style);
+             const intent: DjTransitionIntent = { version: 1, from: action.from, bars: action.bars };
+ 
+-            // 1. Prefer sample-accurate audio-clock beatgrid transition when both file grids are ready
+             const checked = prepareTransition(intent);
+-            if (checked.ready && confirmTransition(intent, checked.stamp, style)) {
+-                return {
+-                    ok: true,
+-                    message: `Scheduled ${action.bars}-bar ${style.replace('_', ' ')} from Deck ${action.from} to Deck ${action.from === 'A' ? 'B' : 'A'}.`,
+-                };
++            if (!checked.ready) return { ok: false, message: checked.note };
++            if (!confirmTransition(intent, checked.stamp, style)) {
++                return { ok: false, message: 'The transition could not be armed. Check playback and preview the next boundary again.' };
+             }
+-
+-            // 2. Live smart crossfade for Strudel patterns, Browser Tabs, or tracks without manual downbeat grids
+-            const fromIsA = action.from === 'A';
+-            const destDeck: DeckId = fromIsA ? 'B' : 'A';
+-            void beginAudioInit();
+-            if (fromIsA && !deckAPlaying) {
+-                if (deckAIsUploaded) playDeck('A', true);
+-                else setDeckAPlaying(true);
+-            }
+-            if (!fromIsA && !deckBPlaying) {
+-                if (deckBIsUploaded) playDeck('B', true);
+-                else setDeckBPlaying(true);
+-            }
+-            if (destDeck === 'A' && !deckAPlaying) {
+-                if (deckAIsUploaded) playDeck('A', true);
+-                else setDeckAPlaying(true);
+-            }
+-            if (destDeck === 'B' && !deckBPlaying) {
+-                if (deckBIsUploaded) playDeck('B', true);
+-                else setDeckBPlaying(true);
+-            }
+-
+-            const refBpm = clamp(fromIsA ? bpmA : bpmB, 60, 200);
+-            const durationSec = clamp(action.bars * 4 * (60 / refBpm), 2, 64);
+-            const startPos = crossfaderRef.current;
+-            const endPos = fromIsA ? 1 : -1;
+-            const startedMs = performance.now();
+-
+-            clearStyleTimers();
+-            applyTransitionCurveStyle(action.from, 0, durationSec, style);
+-            setTransitionStatus(`Transition running · ${action.bars} bars (${style.replace('_', ' ')}).`);
+-
+-            const stepFade = () => {
+-                const elapsedSec = (performance.now() - startedMs) / 1000;
+-                const t = clamp(elapsedSec / durationSec, 0, 1);
+-                const pos = startPos + (endPos - startPos) * t;
+-                setFaderPosition(pos);
+-                if (t >= 1) {
+-                    smartFadeRafRef.current = null;
+-                    setTransitionStatus(`Transition complete. Deck ${destDeck} is on the master.`);
+-                    onTransitionEnd?.('completed');
+-                    return;
+-                }
+-                smartFadeRafRef.current = requestAnimationFrame(stepFade);
+-            };
+-            smartFadeRafRef.current = requestAnimationFrame(stepFade);
+-
+             return {
+                 ok: true,
+-                message: `Running ${action.bars}-bar ${style.replace('_', ' ')} transition (${action.from} → ${destDeck}).`,
++                message: `Scheduled ${action.bars}-bar ${style.replace('_', ' ')} from Deck ${action.from} to Deck ${action.from === 'A' ? 'B' : 'A'}.`,
+             };
+         },
+         run(action) {
+@@ -2343,7 +2424,7 @@
+                         <p>Deck A: {deckAName} · Deck B: {deckBName}</p>
+                     </div>
+                     <div className="dj-performance-readouts">
+-                        <span><Gauge aria-hidden="true" />{Math.round(bpm)} BPM</span>
++                        <span aria-label="DJ live transport"><Gauge aria-hidden="true" />{transportLabel}</span>
+                         <span><ListMusic aria-hidden="true" />{browseCount} tracks</span>
+                     </div>
+                 </header>
+@@ -2596,8 +2677,10 @@
+                         />
+                         <DJRecordingPanel
+                             projectState={{ plan: approvedSetPlan, transition, decks: {
+-                                A: { bpm: deckAItem.bpm, downbeatSec: deckAItem.kind === 'uploaded' ? deckAItem.downbeatSec : null, speed: deckASpeed * pitchRateA, cues: hotcuesA, loop: loops.A },
+-                                B: { bpm: deckBItem.bpm, downbeatSec: deckBItem.kind === 'uploaded' ? deckBItem.downbeatSec : null, speed: deckBSpeed * pitchRateB, cues: hotcuesB, loop: loops.B },
++                                A: { bpm: deckAItem.bpm, downbeatSec: deckAItem.kind === 'uploaded' ? deckAItem.downbeatSec : null, speed: deckASpeed * pitchRateA, cues: hotcuesA, loop: loops.A,
++                                    mix: {low: deckAEqLow, mid: deckAEqMid, high: deckAEqHigh, filter: deckAFilter, echo: echoA} },
++                                B: { bpm: deckBItem.bpm, downbeatSec: deckBItem.kind === 'uploaded' ? deckBItem.downbeatSec : null, speed: deckBSpeed * pitchRateB, cues: hotcuesB, loop: loops.B,
++                                    mix: {low: deckBEqLow, mid: deckBEqMid, high: deckBEqHigh, filter: deckBFilter, echo: echoB} },
+                             } }}
+                             getPositions={time => ({ A: djAudioRef.current?.deckA.deck.getCurrentTimeSec(time) ?? 0, B: djAudioRef.current?.deckB.deck.getCurrentTimeSec(time) ?? 0 })}
+                             deckA={{ id: deckAItem.id, title: deckAItem.name, origin: deckAItem.kind === 'uploaded' ? deckAItem.origin : { kind: 'studio-pattern' }, deck: 'A' }}
+@@ -2607,6 +2690,8 @@
+                             crossfader={crossfader}
+                             mediaBusy={mediaBusy}
+                             getSource={getRecordingSource}
++                            listenPrivately={async wav => (await cuePlayback.current?.playPrivateMaster(wav)) ??
++                                {ok: false, message: 'Open headphone cue in the DJ workspace.'}}
+                             lockDeckSources={lockDeckSources}
+                         />
+                     </MixerPanel>
+diff --git a/src/components/DJRecordingPanel.tsx b/src/components/DJRecordingPanel.tsx
+--- a/src/components/DJRecordingPanel.tsx
++++ b/src/components/DJRecordingPanel.tsx
+@@ -1,11 +1,15 @@
+ 'use client';
+ 
+-import { useEffect, useRef, useState } from 'react';
+-import { getDjRecordingBlocker, startDjMixRecording, type DjMixExport, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
++import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
++import { DJ_MIX_MAX_SECONDS, getDjRecordingBlocker, startDjMixRecording, type DjMixCueSheet, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
+ import { startDjProjectJournal, type DjProjectExport, type DjProjectState } from '@/lib/dj/projectExport';
+-
+-const MAX_RECORDING_SECONDS = 120;
+-const controls = 'rounded-md border border-white/15 px-3 py-1.5 text-xs text-slate-100 hover:border-cyan-300/60 disabled:opacity-40';
++import { TakeArchive } from '@/lib/studio/takeArchive';
++
++const controls = 'optical-key optical-key--secondary';
++const noTakes: ReturnType<TakeArchive['snapshot']> = [];
++const emptyTakes = () => noTakes;
++const noSubscription = () => () => {};
++type DjTakeLog = { takeId: string; cueSheet: DjMixCueSheet; project: DjProjectExport };
+ type DeckId = 'A' | 'B';
+ type MixState = { playingA: boolean; playingB: boolean; crossfader: number };
+ 
+@@ -14,6 +18,7 @@
+     deckB: DjRecordingAsset | null;
+     mediaBusy: boolean;
+     getSource: () => Promise<AudioNode>;
++    listenPrivately: (wav: Blob) => Promise<{ok: boolean; message: string}>;
+     lockDeckSources: (locked: boolean) => void;
+     projectState: DjProjectState;
+     getPositions: (audioTime: number) => Record<DeckId, number>;
+@@ -28,11 +33,15 @@
+     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+ }
+ 
+-export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
++export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, listenPrivately, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
+     const [authorizedSources, setAuthorizedSources] = useState<string | null>(null);
+     const [status, setStatus] = useState<'idle' | 'arming' | 'recording' | 'stopping'>('idle');
+     const [notice, setNotice] = useState('');
+-    const [completed, setCompleted] = useState<(DjMixExport & { project: DjProjectExport }) | null>(null);
++    const [durationSeconds, setDurationSeconds] = useState(120);
++    const [archive, setArchive] = useState<TakeArchive<DjTakeLog> | null>(null);
++    const [selectedId, setSelectedId] = useState('');
++    const savedTakes = useSyncExternalStore(archive?.subscribe ?? noSubscription, archive?.snapshot ?? emptyTakes, emptyTakes);
++    const selected = savedTakes.find(take => take.takeId === selectedId) ?? savedTakes[0];
+     const currentProject = useRef(projectState);
+     const capture = useRef<{ journal: ReturnType<typeof startDjProjectJournal>; clock: BaseAudioContext } | null>(null);
+     const pending = useRef<AbortController | null>(null);
+@@ -43,6 +52,15 @@
+     const allowsLocalExport = authorizedSources === assetIdentities;
+     const active = status !== 'idle';
+     const blocker = getDjRecordingBlocker(assets, allowsLocalExport);
++    const validDuration = Number.isFinite(durationSeconds) && durationSeconds >= .25 && durationSeconds <= DJ_MIX_MAX_SECONDS;
++
++    useEffect(() => {
++        const query = new URLSearchParams(location.search);
++        const room = (query.get('room') || query.get('roomId') || 'default').trim() || 'default';
++        const takeArchive = new TakeArchive<DjTakeLog>('dj:' + room);
++        setArchive(takeArchive);
++        void takeArchive.restore();
++    }, []);
+ 
+     useEffect(() => {
+         currentProject.current = projectState;
+@@ -78,19 +96,18 @@
+     }, [crossfader, deckA, deckB, playingA, playingB, status]);
+ 
+     const start = async () => {
+-        if (pending.current || mediaBusy || blocker) return;
++        if (pending.current || mediaBusy || blocker || !archive || !validDuration) return;
+         const request = new AbortController();
+         pending.current = request;
+         lockDeckSources(true);
+         setStatus('arming');
+-        setCompleted(null);
+         setNotice('Preparing the DJ master capture…');
+         try {
+             const source = await getSource();
+             if (request.signal.aborted) return;
+             const handle = await startDjMixRecording({
+                 source, assets, confirmLocalRecordExport: allowsLocalExport,
+-                maxSeconds: MAX_RECORDING_SECONDS, signal: request.signal,
++                maxSeconds: durationSeconds, signal: request.signal,
+             });
+             if (request.signal.aborted) { handle.cancel(); return; }
+             const journal = startDjProjectJournal(currentProject.current, source.context.currentTime, getPositions(handle.audioStartTime));
+@@ -102,8 +119,13 @@
+             setNotice(`Recording the DJ master, including crossfader, EQ and level changes (up to ${Math.floor(handle.maxDurationSeconds)} seconds).`);
+             const result = await handle.finished;
+             if (pending.current !== request) return;
+-            setCompleted({ ...result, project: journal.finish(result.cueSheet, handle.audioStartTime) });
+-            setNotice('Mix ready. Download the WAV, cue sheet and editable project separately. Local recordings must be relinked.');
++            const takeId = crypto.randomUUID();
++            const project = journal.finish(result.cueSheet, handle.audioStartTime);
++            await archive.save({takeId, cueSheet:result.cueSheet, project},
++                new Blob([result.wav], {type:'audio/wav'}), 'strudel-dj-mix.wav');
++            if (pending.current !== request) return;
++            setSelectedId(takeId);
++            setNotice('Mix ready. Download the WAV, cue sheet and editable project. Relink local audio files when reopening the project.');
+         } catch (error) {
+             if (pending.current === request && !request.signal.aborted) {
+                 setNotice(error instanceof Error ? error.message : 'The mix could not be recorded.');
+@@ -127,6 +149,19 @@
+         void handle.stop().catch(() => { /* the finished promise reports the error */ });
+     };
+ 
++    async function reviewMaster(saveClip: boolean) {
++        if (!recorder.current) return;
++        const lead = playingB && (!playingA || crossfader > 0) ? 'B' : 'A';
++        const {bpm, speed} = projectState.decks[lead];
++        try {
++            const clip = recorder.current.recentBars((bpm ?? 0) * speed);
++            if (saveClip) download(clip, 'strudel-dj-last-eight-bars.wav');
++            else setNotice((await listenPrivately(clip)).message);
++        } catch (error) {
++            setNotice(error instanceof Error ? error.message : 'The recent master could not be read.');
++        }
++    }
++
+     const cancel = () => {
+         capture.current = null;
+         const request = pending.current;
+@@ -139,11 +174,34 @@
+         setNotice('Recording cancelled. Nothing was saved.');
+     };
+ 
++    async function downloadTake(format: 'wav' | 'cue' | 'project') {
++        if (!archive || !selected) return;
++        try {
++            const {audio, filename, log} = await archive.get(selected.takeId);
++            if (format === 'wav') {
++                if (!audio) throw Error('The audio for this mix is unavailable.');
++                return download(audio, filename);
++            }
++            const data = format === 'cue' ? log.cueSheet : log.project;
++            const name = format === 'cue' ? 'strudel-dj-cue-sheet.json' : 'strudel-dj-project.json';
++            download(new Blob([JSON.stringify(data, null, 2)], {type:'application/json'}), name);
++        } catch (error) {
++            setNotice(error instanceof Error ? error.message : 'The saved mix could not be downloaded.');
++        }
++    }
++
+     return (
+         <section aria-label="DJ mix recorder" className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-white/10 bg-[#10161d] p-3">
+             <div className="min-w-[220px] flex-1 space-y-1 text-xs text-slate-400">
+                 <h3 className="font-semibold text-slate-100">Record DJ mix</h3>
+-                <p>Capture up to two minutes from the file decks, built-in DJ patterns and pads. Headphone cue and other Studio views are excluded.</p>
++                <p>Record the DJ master with both decks, EQ, effects and pads. Headphone cue uses a separate output.</p>
++                <label className="flex flex-wrap items-center gap-2">
++                    Recording duration (seconds)
++                    <input aria-label="Recording duration (seconds)" type="number" min={.25} max={DJ_MIX_MAX_SECONDS} step="any"
++                        className="w-24 rounded border border-white/15 bg-black/20 px-2 py-1 tabular-nums"
++                        value={Number.isFinite(durationSeconds) ? durationSeconds : ''} disabled={active}
++                        onChange={event => setDurationSeconds(event.currentTarget.valueAsNumber)}/>
++                </label>
+                 {assets.some(({ origin }) => origin.kind === 'local') && (
+                     <label className="flex items-start gap-2 text-slate-300">
+                         <input type="checkbox" checked={allowsLocalExport} disabled={active} className="mt-0.5 accent-cyan-300"
+@@ -152,16 +210,29 @@
+                     </label>
+                 )}
+                 <p role="status" className="text-slate-300">{active || !blocker ? notice : blocker}</p>
++                {!active && !validDuration && <p role="alert">Enter a duration between 0.25 and {DJ_MIX_MAX_SECONDS} seconds.</p>}
++                {selected && archive?.isTemporary(selected.takeId) && <p role="status">Browser storage is unavailable. Download this mix before closing the tab.</p>}
+             </div>
+             <div className="flex flex-wrap gap-2">
+-                {!active && <button type="button" className={controls} disabled={Boolean(blocker) || mediaBusy} onClick={() => void start()}>Start recording</button>}
++                {!active && <button type="button" className="optical-key optical-key--commit" disabled={!archive || Boolean(blocker) || mediaBusy || !validDuration} onClick={() => void start()}>Start recording</button>}
+                 {status === 'recording' && <button type="button" className={controls} onClick={stop}>Stop recording</button>}
++                {status === 'recording' && <>
++                    <button type="button" className={controls} onClick={() => void reviewMaster(false)}>Hear last 8 bars in headphones</button>
++                    <button type="button" className={controls} onClick={() => void reviewMaster(true)}>Download last 8 bars</button>
++                </>}
+                 {active && <button type="button" className={controls} onClick={cancel}>Cancel recording</button>}
+-                {completed && !active && (
++                {selected && !active && (
+                     <>
+-                        <button type="button" className={controls} onClick={() => download(new Blob([completed.wav], { type: 'audio/wav' }), 'strudel-dj-mix.wav')}>Download WAV</button>
+-                        <button type="button" className={controls} onClick={() => download(new Blob([JSON.stringify(completed.cueSheet, null, 2)], { type: 'application/json' }), 'strudel-dj-cue-sheet.json')}>Download cue sheet</button>
+-                        <button type="button" className={controls} onClick={() => download(new Blob([JSON.stringify(completed.project, null, 2)], { type: 'application/json' }), 'strudel-dj-project.json')}>Download project JSON</button>
++                        <label className="flex items-center gap-2 text-xs">
++                            Saved DJ take
++                            <select value={selected.takeId} onChange={event => setSelectedId(event.currentTarget.value)}
++                                className="max-w-48 rounded border border-white/15 bg-black/20 px-2 py-1 tabular-nums">
++                                {savedTakes.map(take => <option key={take.takeId} value={take.takeId}>{new Date(take.savedAt).toLocaleString()} · {take.takeId.slice(0,8)}</option>)}
++                            </select>
++                        </label>
++                        <button type="button" className={controls} onClick={() => void downloadTake('wav')}>Download WAV</button>
++                        <button type="button" className={controls} onClick={() => void downloadTake('cue')}>Download cue sheet</button>
++                        <button type="button" className={controls} onClick={() => void downloadTake('project')}>Download project JSON</button>
+                     </>
+                 )}
+             </div>
+diff --git a/src/components/SonicInterface.tsx b/src/components/SonicInterface.tsx
+--- a/src/components/SonicInterface.tsx
++++ b/src/components/SonicInterface.tsx
+@@ -1,6 +1,6 @@
+ 'use client';
+ 
+-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
++import React, { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
+ import dynamic from 'next/dynamic';
+ import { useSonicSocket, type HomeMusicResult, type PendingArrangementProposal } from '@/hooks/useSonicSocket';
+ import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
+@@ -34,7 +34,7 @@
+ import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
+ import { TakeArchive, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
+ import { LiveTakePanel, type TakeMove, type TakeSetup } from './code3d/LiveTakePanel';
+-import { readLiveTakeClock } from '@/lib/strudel/engine';
++import { holdCodeTakeTempo, readLiveTakeClock } from '@/lib/strudel/engine';
+ import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
+ import { CodeRefinementCard } from './code3d/CodeRefinementCard';
+ import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
+@@ -42,6 +42,7 @@
+ import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
+ import { StudioDraftPanel } from './StudioDraftPanel';
+ import { StudioPairingPanel } from './StudioPairingPanel';
++import { newStudioPanelId, type StudioPanel } from '@/lib/studio/panelIdentity';
+ import { MixerDraftPanel } from './MixerDraftPanel';
+ import { DJMixerView } from './DJMixerView';
+ import type { DJSetProposal } from './DJSetDraftPanel';
+@@ -299,16 +300,24 @@
+     .gain(0.06)
+ )`;
+ 
+-function TempoField({ value, playlist, onCommit }: { value: number; playlist: boolean; onCommit: (value: number) => void }) {
++function TempoField({ value, playlist, take, onCommit }: {
++    value: number; playlist: boolean; take: LiveTake; onCommit: (value: number) => void;
++}) {
++    const transportLocked = () => {
++        const { state } = take.snapshot();
++        return state === 'running' || state === 'tail';
++    };
++    const locked = useSyncExternalStore(take.subscribe, transportLocked, transportLocked);
+     const [entry, setEntry] = useState<string | null>(null);
+     const commit = () => {
+         const bpm = entry === null ? value : Number(entry);
+-        if (Number.isInteger(bpm) && bpm >= 40 && bpm <= 240 && bpm !== value) onCommit(bpm);
++        if (!transportLocked() && Number.isInteger(bpm) && bpm >= 40 && bpm <= 240 && bpm !== value) onCommit(bpm);
+         setEntry(null);
+     };
+     return <label className="wb-tempo"><small>BPM</small>
+         <input type="number" min={40} max={240} aria-label={playlist ? 'Arrangement tempo in beats per minute' : 'Live session tempo in beats per minute'}
+-            value={entry ?? value} onChange={e => setEntry(e.currentTarget.value)} onBlur={commit}
++            value={locked ? value : entry ?? value} disabled={locked} title={locked ? 'Tempo locked for the current take' : undefined}
++            onChange={e => setEntry(e.currentTarget.value)} onBlur={commit}
+             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
+     </label>;
+ }
+@@ -319,6 +328,7 @@
+ }
+ 
+ export default function SonicInterface() {
++    const [panelId] = useState(newStudioPanelId);
+     const [presentation, setPresentation] = useState(() => isStudioHome(new URL(location.href)));
+     const stopOnHome = useRef<() => void>(() => {});
+     const [draftRoom] = useState(() => {
+@@ -1055,7 +1065,8 @@
+             soundingCode.current = source;
+             codeMixer.activate(routing.stems);
+             setPlayingCodeStems(routing.stems);
+-            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
++            const takeState = liveTake.snapshot().state;
++            if (takeState !== 'running' && takeState !== 'tail' && typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
+             if (changed) liveTake.confirmNow('Run mix', [{track:'editor',kind:'source',value:source}]);
+         };
+         if (atBarBoundary) {
+@@ -1684,6 +1695,24 @@
+         return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
+             bpm: doc?.bpm ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
+     };
++    const getPanel = (): StudioPanel => ({
++        id: panelId,
++        room: draftRoom.slice(0, 160),
++        draft: (selectedDraft?.label ?? 'Workspace draft').slice(0, 160),
++        view: viewForMode(viewMode),
++        audioUnlocked: viewMode === 'djmixer' ? Boolean(djActions.current?.isAudioUnlocked()) : isTransportAudioUnlocked(),
++    });
++    const openPanelConnection = () => {
++        if (viewMode !== 'simple') setViewMode('simple', 'source');
++        requestAnimationFrame(() => {
++            const tools = toolsPopoverRef.current;
++            const connection = tools?.querySelector<HTMLDetailsElement>('[data-studio-pairing-panel]');
++            if (tools && connection) {
++                tools.open = connection.open = true;
++                connection.querySelector<HTMLElement>(':scope > summary')?.focus();
++            }
++        });
++    };
+     const performancePort: BrowserPerformancePort = {
+         take: liveTake,
+         async scheduleSource(source, at, current) {
+@@ -1713,6 +1742,12 @@
+         },
+         scheduleMix(operations, at, current) {
+             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
++            const barsRemaining = liveTake.snapshot().endBar - at.bar + 1;
++            for (const op of operations) {
++                if (op.type === 'set_gain' && (op.durationBars ?? 0) > barsRemaining) {
++                    throw Error(`The take ends in ${barsRemaining} bar(s) from the armed boundary. Choose a shorter ramp.`);
++                }
++            }
+             const ramps: InstrumentType[] = [];
+             const confirmations: (() => boolean)[] = [];
+             scheduledMixes.current.set(at.requestId, { operations, ramps, confirmations });
+@@ -1742,6 +1777,7 @@
+         },
+     };
+     const armPanelMove = (move: TakeMove) => {
++        liveTake.tick();
+         const snapshot = liveTake.snapshot();
+         const requestId = crypto.randomUUID();
+         const timing = {takeId:snapshot.takeId, afterBar:snapshot.bar, quantize:move.grid};
+@@ -1761,7 +1797,7 @@
+             // Include the actual full revision for replay, including removed tracks and outer score edits.
+             changes.push({track:'editor', kind:'source', value:initial.source});
+             const current = () => currentDocument() && readPairedDocument().source === initial.source;
+-            receipt = liveTake.arm({requestId, timing, label:move.label, changes,
++            receipt = liveTake.armNextAvailable({requestId, timing, label:move.label, changes,
+                 prepare:(at, stillArmed) => performancePort.scheduleSource(initial.source, {...at,requestId}, () => current() && stillArmed()),
+                 applied:() => current() && performancePort.commitSource(initial.source,requestId), cancel:() => performancePort.cancel?.(requestId)});
+         } else {
+@@ -1775,11 +1811,11 @@
+                 {track:move.track,kind:'durationBars',value:move.bars},
+             ] : [{track:move.track, kind:move.control, value:move.enabled}];
+             const label = move.track + ' ' + (move.type === 'ramp' ? 'fader ramp' : move.control + (move.enabled ? ' on' : ' off'));
+-            receipt = liveTake.arm({requestId,timing,label,changes,
++            receipt = liveTake.armNextAvailable({requestId,timing,label,changes,
+                 prepare:(at, stillArmed) => performancePort.scheduleMix(operations, {...at,requestId}, () => currentDocument() && stillArmed()),
+                 applied:() => performancePort.commitMix(operations,requestId), cancel:() => performancePort.cancel?.(requestId)});
+         }
+-        if (receipt.status === 'expired') throw Error(receipt.reason);
++        return receipt;
+     };
+     const pairedControlPort: BrowserControlPort = {
+         performance: performancePort,
+@@ -2038,14 +2074,26 @@
+         const doc = readPairedDocument();
+         if (masterRecorderRef.current) throw Error('Finish the current recording first.');
+         if (!doc.source.trim() || doc.source.trim() === 'silence') throw Error('Enter a Code score before recording.');
++        const isSameDraft = () => {
++            const selected = readPairedDocument();
++            return selected.id === doc.id && selected.source === doc.source && selected.bpm === doc.bpm;
++        };
+         if (!editorLayer.current || !readLiveTakeClock()) {
+             // Prime a silent Code layer on the user's gesture. The requested score gets one musical origin.
+             if (await handleRunCode('s("~")', undefined, doc.bpm) !== 'playing') throw Error('Could not unlock Code playback.');
+         }
++        if (!isSameDraft()) throw Error('The Code draft changed while audio was starting. Start the take again.');
+         lockTempoBpm(doc.bpm);
++        let releaseTakeTempo: (() => void) | undefined;
+         const running = liveTake.begin({...setup, bpm:doc.bpm,
+             onTail:() => { void updateAudioLayer('code-editor', 'silence').catch(() => {}); },
+-            onEnd:() => { stopMasterRecorder(); stopEditor(); }});
++            onEnd:() => {
++                stopMasterRecorder();
++                releaseTakeTempo?.();
++                codeMixer.finishActiveRamps();
++                stopEditor();
++            }});
++        releaseTakeTempo = holdCodeTakeTempo(doc.bpm);
+         try {
+             const recordedAt = startMasterRecorder((slugifyFilename(projectName) || 'strudelai') + '-take-' + running.takeId.slice(0,8), running.takeId);
+             liveTake.setRecording(true);
+@@ -2059,7 +2107,8 @@
+             writeLocal(takeStorageKey + ':start', JSON.stringify(before));
+             const routing = routeCodeMixerSource(doc.source);
+             let staged = false;
+-            const current = () => liveTake.snapshot().takeId === running.takeId && liveTake.snapshot().state === 'running';
++            const current = () => liveTake.snapshot().takeId === running.takeId &&
++                liveTake.snapshot().state === 'running' && readPairedDocument().id === doc.id;
+             await updateAudioLayer('code-editor', routing.code, {atBarBoundary:true,
+                 transportStart:{canStart:current,committed:() => { staged = true; }},
+                 cycleChange:{boundary:origin, current, committed:() => {
+@@ -2188,10 +2237,20 @@
+                 </div>}
+             </div> </>}
+         readouts={<> <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : 'IDLE'}</strong></div>
+-            <TempoField key={songMode ? 'arrange' : 'live'} value={tempo} playlist={songMode} onCommit={next => {
+-                if (songMode) updatePlaylist({ ...arrangement, bpm: next });
+-                else { rememberEdit({ type: 'liveControl', restore: () => setBpm(tempo) }); setBpm(next); }
+-            }}/>
++            <TempoField key={songMode ? 'arrange' : viewMode === 'simple' ? 'code' : 'live'}
++                value={!songMode && viewMode === 'simple' ? draftTempo ?? tempo : tempo}
++                take={liveTake} playlist={songMode} onCommit={next => {
++                    if (songMode) updatePlaylist({ ...arrangement, bpm: next });
++                    else {
++                        const previous = draftsRef.current;
++                        rememberEdit({type:'liveControl', restore:() => {
++                            if (viewMode === 'simple') saveDrafts(previous);
++                            setBpm(tempo);
++                        }});
++                        if (viewMode === 'simple') setEditorDraft(readPairedDocument().source, next);
++                        setBpm(next);
++                    }
++                }}/>
+             <StudioKeyReadout musicalKey={activeMusicalKey}/></>}
+         meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
+         status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
+@@ -2311,7 +2370,8 @@
+                                                     writeEditorSource(sessionSource);
+                                                 }}>Load session code</button>}
+                                                 <MixerDraftPanel {...mixer.controls}/>
+-                                                <StudioPairingPanel onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
++                                                <StudioPairingPanel getPanel={getPanel} activateCodeAudio={startSession}
++                                                    onReviewPending={setReviewPending} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
+                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
+                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>
+@@ -2319,7 +2379,7 @@
+                                         </details>
+                                     </div>
+                                 </header>
+-                                <LiveTakePanel take={liveTake} archive={archive} masterRecording={masterRecording} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
++                                <LiveTakePanel take={liveTake} archive={archive} masterRecording={masterRecording} takeBpm={readPairedDocument().bpm} onStart={startRecordedTake} onMove={armPanelMove} onExport={exportRecordedTake}/>
+                                 <div className={vibeStyles.stageArea}>
+                                     <div
+                                         className={vibeStyles.splitGrid}
+@@ -2401,7 +2461,9 @@
+                 {chatContents}
+             </aside>}
+         </div>
+-        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span><span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
++        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span>
++            {(viewMode === 'simple' || viewMode === 'djmixer') && <button type="button" className="optical-key optical-key--secondary" title="Open panel connection in Code" onClick={openPanelConnection}>Panel {panelId}</button>}
++            <span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
+         {narrow && drawer && (drawer !== 'browser' || browserVisible) && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
+             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
+                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
+diff --git a/src/components/StudioPairingPanel.tsx b/src/components/StudioPairingPanel.tsx
+--- a/src/components/StudioPairingPanel.tsx
++++ b/src/components/StudioPairingPanel.tsx
+@@ -1,6 +1,8 @@
+ 'use client';
+ 
+ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
++import { createPluginDeckRelay } from '@/lib/studio/plugin/browserDeckRelay';
++import type { DeckDelivery } from '@/lib/studio/plugin/deckProtocol';
+ import { useGardenComparison } from './GardenComparisonContext';
+ import styles from './code3d/VibeCoderWorkspace.module.css';
+ import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
+@@ -23,13 +25,14 @@
+ import { browserEditorCommandSchema, type StudioEditorCommandAck, type StudioPairedArrangementDraft, type StudioPairedMixerEdit, type StudioPairedMultiTrackDraft, type StudioPairedSsnnPreset, type StudioPairedTrackProposal, type StudioPairedVoicePreset, type StudioPairingAck, type StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
+ import { editorError, type EditorCommand, type EditorCommandResult } from '@/lib/studio/editorBridge';
+ import type { CodeEditorBridge } from '@/hooks/useCodeEditorBridge';
++import type { StudioPanel } from '@/lib/studio/panelIdentity';
+ 
+ const development = process.env.NODE_ENV === 'development';
+ const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
+ const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
+ type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
+-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
+-type SyncReply = { pending: unknown; paired: boolean; direct?: boolean };
++type OwnerSession = OwnerCredentials & { decks?: ReturnType<typeof createPluginDeckRelay>; relay: BrowserPairingRelay; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean; sharePanel: boolean };
++type SyncReply = { deckCommand?: DeckDelivery; pending: unknown; paired: boolean; direct?: boolean };
+ type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
+ type RemoteActivity = BrowserPerformActivity & { at: number };
+ type EditorActivity = { requestId: string; action: EditorCommand['action']; result: EditorCommandResult; undone?: boolean };
+@@ -145,7 +148,9 @@
+     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
+ }
+ 
+-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents: djEventsRef, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
++export function StudioPairingPanel({ getPanel, activateCodeAudio, directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents: djEventsRef, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
++    getPanel: () => StudioPanel;
++    activateCodeAudio: () => Promise<boolean>;
+     directPort: BrowserControlPort;
+     project: StudioProject;
+     projectName: string;
+@@ -173,6 +178,7 @@
+     const [canControl, setCanControl] = useState(false);
+     const [connectionRequest, setConnectionRequest] = useState<string | null>(null);
+     const [requestExpiresAt, setRequestExpiresAt] = useState<number | null>(null);
++    const [deckGrant, setDeckGrant] = useState<{document: string; request: string} | null>(null);
+     const [consentedDocument, setConsentedDocument] = useState<string | null>(null);
+     const consentHintId = useId();
+     const panelRef = useRef<HTMLDetailsElement>(null);
+@@ -199,11 +205,12 @@
+     const currentSession = useRef<OwnerSession | null>(null);
+     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
+     const startup = useRef<AbortController | null>(null);
+-    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
++    const currentProps = useRef({ getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
+     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
+     const sameOriginHosted = relayConfig.origin === '';
+     const publicForm = connectionRequest !== null;
+     const request = connectionRequest ? readConnectionRequest(connectionRequest) : null;
++    const deckOptIn = Boolean(request && deckGrant?.request === request.reference && deckGrant.document === directPort.read().id);
+     const publicConsent = consentedDocument !== null && consentedDocument === directPort.read().id;
+ 
+     useEffect(() => {
+@@ -247,13 +254,14 @@
+         return () => controller.abort();
+     }, []);
+ 
+-    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
+-        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
++    useLayoutEffect(() => { currentProps.current = { getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
++        [getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
+ 
+     useEffect(() => {
+         const end = () => {
+             startup.current?.abort();
+             const active = currentSession.current;
++            active?.decks?.close();
+             active?.direct?.close();
+             currentSession.current = null;
+             performSession.current?.close();
+@@ -296,6 +304,7 @@
+             try {
+                 const now = Date.now();
+                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
++                    session.decks?.close();
+                     session.direct?.close();
+                     void relay(session.relay, ownerPath(session, 'revoke'), {}, { token: session.ownerToken, keepalive: true }).catch(() => {});
+                     setReview(null);
+@@ -309,6 +318,8 @@
+                 if (now >= session.pairExpiresAt && !wasPaired) {
+                     setNotice('If this code has not been redeemed, disconnect and create a fresh one.');
+                 }
++                const decks = session.decks?.snapshot();
++                const deckAck = session.decks?.ack();
+                 const djSnapshot = session.dj.snapshot();
+                 const commandUpdate = session.dj.update();
+                 const djAck = session.dj.receipt();
+@@ -328,15 +339,21 @@
+                 const directSnapshot = session.direct?.snapshot();
+                 attempt = perform.beginSync();
+                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
+-                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
++                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}), ...(decks ? { decks } : {}) },
+                     ...(wireAck ? { ack: wireAck } : {}),
+                     ...(commandUpdate ? { commandUpdate } : {}),
++                    ...(deckAck ? { deckAck } : {}),
+                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
+                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
+                 if (!isCurrent()) return;
++                if (deckAck) session.decks?.sent(deckAck);
++                if (result.paired && result.deckCommand && navigator.onLine && Date.now() < session.expiresAt) {
++                    session.decks?.receive(result.deckCommand);
++                }
+                 if (commandUpdate) session.dj.sent(commandUpdate);
+                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
+                 if (wasPaired && !result.paired) {
++                    session.decks?.close();
+                     session.dj.close();
+                     setReview(null);
+                 }
+@@ -451,7 +468,7 @@
+                 if (!isCurrent()) return;
+                 if (attempt) perform.failSync(attempt);
+                 if (error instanceof PairingRefused && (error.status === 401 || error.status === 403)) {
+-                    session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
++                    session.decks?.close(); session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
+                     setReview(null); setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
+                 }
+                 setPaired(false);
+@@ -494,6 +511,7 @@
+             const djSnapshot = dj.snapshot();
+             const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
+             const shared = {
++                sharePanel: Boolean(publicRequest),
+                 shareArrangement: !publicRequest && shareArrangement, shareSsnn: !publicRequest && shareSsnn,
+                 shareVoice: !publicRequest && shareVoice, shareMixer: shareMixer || Boolean(direct), shareEditor: sharingEditor,
+             };
+@@ -508,6 +526,7 @@
+             }
+             const active: OwnerSession = {
+                 ...result, ...shared, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'),
++                ...(publicRequest && deckOptIn ? { decks: createPluginDeckRelay() } : {}),
+                 directResults: new Map(), shareDj: sharingDj, shareGarden:sharingGarden, dj,
+             };
+             if (publicRequest) {
+@@ -515,7 +534,7 @@
+                     const res = await fetch('/api/strudel-plugin/approve', {
+                         method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+                         headers: { 'Content-Type': 'application/json' },
+-                        body: JSON.stringify({ connectionRequest: publicRequest, sessionId: active.sessionId, ownerToken: active.ownerToken }),
++                        body: JSON.stringify({ connectionRequest: publicRequest, sessionId: active.sessionId, ownerToken: active.ownerToken, ...(active.decks ? { allowDecks: true } : {}) }),
+                         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+                     });
+                     const result = await res.json() as { approved?: boolean; error?: { code?: string } } | null;
+@@ -542,6 +561,7 @@
+             reviewedAcks.current.clear();
+             setReview(null);
+             setCanControl(false);
++            setDeckGrant(null);
+             setShareDj(false);
+             setCanPerform(false);
+             setShareEditor(false);
+@@ -573,6 +593,7 @@
+     const disconnect = async () => {
+         const active = currentSession.current;
+         if (!active) return;
++        active.decks?.close();
+         active.direct?.close();
+         active.dj.close();
+         setReview(null);
+@@ -601,6 +622,7 @@
+     };
+ 
+     const allowedEditorEdits = session?.allowEdit ?? (shareEditor && canEditEditor);
++    const panel = getPanel();
+     const undoEditorActivity = async (entry: EditorActivity) => {
+         if (!entry.result.ok || !('source' in entry.result) || entry.result.status !== 'applied') return;
+         const result = await editorBridge.undoFromPanel(entry.result);
+@@ -618,6 +640,23 @@
+     return (
+         <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
+             <summary className={styles.pairingDisclosure}>{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
++            {(sameOriginHosted || publicForm) && <section aria-label="Panel connection" className="my-2 grid gap-1">
++                <p>Panel <strong data-studio-panel-id>{panel.id}</strong> · {panel.room} / {panel.draft} · {panel.view.toUpperCase()}</p>
++                <dl>
++                    <div className="flex gap-2"><dt>Plugin account</dt><dd>{session?.sharePanel ? 'Confirmed at approval' : request ? 'Awaiting confirmation in this tab' : 'Sign in through the plugin'}</dd></div>
++                    <div className="flex gap-2"><dt>Panel access</dt><dd>{session?.sharePanel ? (paired ? 'Authorized' : 'Reconnecting') : 'Awaiting approval'}</dd></div>
++                    <div className="flex gap-2"><dt>Studio audio</dt><dd>{panel.audioUnlocked ? 'Active' : 'Needs activation'}</dd></div>
++                </dl>
++                {!session && !request && <a className="underline underline-offset-4" href="codex://new?prompt=Use%20StrudelAI%20to%20pair%20my%20existing%20studio.%20Give%20me%20the%20link%20to%20paste%20in%20my%20current%20panel.">Request a pairing link in Codex</a>}
++                {!panel.audioUnlocked && <button type="button" className="optical-key optical-key--secondary justify-self-start" onClick={async () => {
++                    if (!await activateCodeAudio()) setNotice('Audio could not start. Check your output device and activate audio again.');
++                }}>Activate Code audio</button>}
++            </section>}
++            {!session && !publicForm && (
++                <a href="/install/index.html" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">
++                    Get the StrudelAI plugin
++                </a>
++            )}
+             {publicForm
+                 ? <p className="my-2 max-w-lg">This Code tab will share <strong>{projectName} / {draftLabel}</strong>. ChatGPT can read the five track patterns and adjust their mixer controls for this session.</p>
+                 : <p className="my-2 max-w-lg text-slate-400">Share this tab’s five track sources and revision with {sameOriginHosted ? 'an IDE client you choose through this Studio’s server' : 'a local client you choose'}. {(session?.direct || canControl) ? 'ChatGPT can directly change labelled Code patterns and mixer gain, mute and solo for this session.' : allowedEditorEdits ? 'Editor changes require your approval in chat. Track drafts still await review in Studio.' : 'The client cannot apply drafts.'} The client has no access to files or your microphone. {relayConfig.prefix ? 'Playback control requires separate permission and audio already unlocked in this tab.' : 'Editor playback requires a separate permission and audio already unlocked in this tab.'}</p>}
+@@ -627,6 +666,7 @@
+                         <input aria-label="ChatGPT connection request" className={styles.pairingInput} value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
+                             onChange={event => {
+                                 const value = event.currentTarget.value;
++                                setDeckGrant(null);
+                                 setConnectionRequest(value || null);
+                                 setRequestExpiresAt(readConnectionRequest(value)?.expiresAt ?? null);
+                                 setConsentedDocument(null);
+@@ -639,6 +679,10 @@
+                             checked={publicConsent} disabled={busy || !sameOriginHosted || !request}
+                             onChange={event => setConsentedDocument(event.currentTarget.checked ? directPort.read().id : null)} />
+                             Allow ChatGPT to edit track patterns and share mixer settings for gain, mute and solo</label>
++                        <label className={editorPermission}><input className={editorCheckbox} data-studio-pairing-decks type="checkbox"
++                            checked={deckOptIn} disabled={busy || !sameOriginHosted || !request}
++                            onChange={event => setDeckGrant(event.currentTarget.checked && request ? { document: directPort.read().id, request: request.reference } : null)} />
++                            Allow ChatGPT to control the DJ decks, EQ, filter, echo and crossfader</label>
+                         {consentHint && <p id={consentHintId} role="status" className="my-2">{consentHint}</p>}
+                         <button type="button" className="optical-key optical-key--commit" disabled={Boolean(consentHint)}
+                             aria-describedby={consentHint ? consentHintId : undefined}
+diff --git a/src/components/code3d/LiveTakePanel.tsx b/src/components/code3d/LiveTakePanel.tsx
+--- a/src/components/code3d/LiveTakePanel.tsx
++++ b/src/components/code3d/LiveTakePanel.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { useState, useSyncExternalStore } from 'react';
+ import type { InstrumentType } from '@/types/sonic';
+-import type { LiveTake } from '@/lib/studio/liveTake';
++import type { LiveReceipt, LiveTake } from '@/lib/studio/liveTake';
+ import type { TakeArchive } from '@/lib/studio/takeArchive';
+ import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
+ import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
+@@ -27,13 +27,15 @@
+     return result;
+ }
+ 
+-export function LiveTakePanel({ take, archive, onStart, onMove, onExport, masterRecording }: {
+-    take: LiveTake; onStart(config: TakeSetup): Promise<void>; onMove(move: TakeMove): void;
+-    archive: TakeArchive; onExport(): void; masterRecording: boolean;
++export function LiveTakePanel({ take, archive, onStart, onMove, onExport, masterRecording, takeBpm }: {
++    take: LiveTake; onStart(config: TakeSetup): Promise<void>; onMove(move: TakeMove): LiveReceipt;
++    archive: TakeArchive; onExport(): void; masterRecording: boolean; takeBpm: number;
+ }) {
+     const snap = useSyncExternalStore(take.subscribe, take.snapshot, take.snapshot);
+     const savedTakes = useSyncExternalStore(archive.subscribe, archive.snapshot, archive.snapshot);
+     const [savedId, setSavedId] = useState('');
++    const [lastMove, setLastMove] = useState('');
++    const moveReceipt = lastMove ? take.receipt(lastMove) : undefined;
+     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
+     const [bars, setBars] = useState(208);
+     const [tail, setTail] = useState(2);
+@@ -59,10 +61,10 @@
+         } catch (e) { setError(e instanceof Error ? e.message : 'Could not read the saved take.'); }
+     };
+     const start = async () => {
+-        setError(''); setStarting(true);
++        setError(''); setLastMove(''); setStarting(true);
+         try {
+             if (!Number.isInteger(bars) || bars < 1 || bars > 4096 || !Number.isFinite(tail) || tail < 0 || tail > 60) {
+-                throw Error('Use 1â€“4096 bars and a tail between 0 and 60 seconds.');
++                throw Error('Use 1-4096 bars and a tail between 0 and 60 seconds.');
+             }
+             await onStart({ bars, tailSeconds: tail, sections: readSections(sections, bars) });
+         } catch (e) {
+@@ -76,17 +78,18 @@
+         try {
+             if (move.type === 'ramp' && (![move.from, move.to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
+                 || !Number.isInteger(move.bars) || move.bars < 1 || move.bars > 64)) {
+-                throw Error('Use gains from 0 to 1 and a ramp of 1â€“64 bars.');
++                throw Error('Use gains from 0 to 1 and a ramp of 1-64 bars.');
+             }
+-            onMove(move);
++            setLastMove(onMove(move).requestId);
+         } catch (e) { setError(e instanceof Error ? e.message : 'Could not arm the change.'); }
+     };
+     return <details className={styles.panel} data-live-take={snap.state}>
+         <summary aria-label="Live take controls">
+             <strong>Live take</strong>
++            <span>{takeBpm} BPM</span>
+             {snap.takeId && <><span>Bar {snap.bar} / {snap.endBar}</span><span>{snap.section}</span></>}
+             <span data-recording={masterRecording || undefined}>{masterRecording ? 'Recording' : snap.state === 'ended' ? 'Ended' : 'Standby'}</span>
+-            {snap.next && <span>Armed Â· {snap.next.label} Â· bar {snap.next.targetBar}</span>}
++            {snap.next && <span>Armed · {snap.next.label} · bar {snap.next.targetBar}</span>}
+         </summary>
+         <div className={styles.controls}>
+             <div className={styles.row}>
+@@ -116,14 +119,14 @@
+             </div>}
+             {selected && <div className={styles.row}>
+                 <label>Saved take<select aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
+-                    {savedTakes.map(item => <option value={item.takeId} key={item.takeId}>{new Date(item.savedAt).toLocaleString()} Â· {item.takeId.slice(0,8)}</option>)}
++                    {savedTakes.map(item => <option value={item.takeId} key={item.takeId}>{new Date(item.savedAt).toLocaleString()} · {item.takeId.slice(0,8)}</option>)}
+                 </select></label>
+                 <button type="button" className="optical-key optical-key--secondary" onClick={() => void downloadSaved(false)}>{showCurrentLog ? 'Download saved log' : 'Download take log'}</button>
+                 <button type="button" className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved(true)}>Download master</button>
+                 {!selected.filename && <span>The audio is unavailable for this take.</span>}
+                 {archive.isTemporary(selected.takeId) && <p role="status">Browser storage is unavailable. Download this take before closing the tab.</p>}
+             </div>}
+-            {error && <p role="alert">{error}</p>}
++            {(error || moveReceipt?.status === 'expired') && <p role="alert">{error || moveReceipt?.reason}</p>}
+         </div>
+     </details>;
+ }
+diff --git a/src/lib/audio/codePlaybackMixer.ts b/src/lib/audio/codePlaybackMixer.ts
+--- a/src/lib/audio/codePlaybackMixer.ts
++++ b/src/lib/audio/codePlaybackMixer.ts
+@@ -177,6 +177,26 @@
+         this.listeners.forEach(notify => notify());
+     }
+ 
++    /** End a take with stable faders. A reservation that has not sounded is still cancelled. */
++    finishActiveRamps() {
++        const now = this.master?.context.currentTime;
++        if (now === undefined || this.master?.context.state === 'closed') return;
++        for (const [stem, ramp] of this.ramps) {
++            if (now < ramp.start) {
++                this.cancelGainRamp(stem);
++                continue;
++            }
++            const output = this.stemOutputs.get(stem);
++            if (!output) continue;
++            output.node.gain.cancelScheduledValues(now);
++            output.node.gain.setValueAtTime(ramp.to * output.baseGain, now);
++            this.ramps.delete(stem);
++            this.mix = { ...this.mix, [stem]: { ...this.mix[stem], volume: ramp.to } };
++        }
++        this.refreshFaders();
++        this.listeners.forEach(notify => notify());
++    }
++
+     private refreshFaders() {
+         let changed = this.settleGates();
+         for (const [stem,ramp] of this.ramps) {
+diff --git a/src/lib/dj/deckFxChain.ts b/src/lib/dj/deckFxChain.ts
+--- a/src/lib/dj/deckFxChain.ts
++++ b/src/lib/dj/deckFxChain.ts
+@@ -27,6 +27,8 @@
+   readonly preFaderTap: GainNode;
+   readonly output: GainNode;
+   update(params: DjDeckEqFxParams, rampSec?: number): void;
++  scheduleTransition(style: 'bass_swap' | 'filter_sweep' | 'echo_out', role: 'incoming' | 'outgoing', start: number, duration: number): void;
++  cancelTransition(): void;
+   dispose(): void;
+ }
+ 
+@@ -133,6 +135,19 @@
+   lowKillHpf.frequency.value = 10;
+   lowKillHpf.Q.value = 0.707;
+ 
++  // These lanes are separate so live EQ and pads cannot overwrite an armed transition.
++  const transitionLow = ctx.createBiquadFilter();
++  transitionLow.type = 'lowshelf';
++  transitionLow.frequency.value = 285;
++  const transitionHighpass = ctx.createBiquadFilter();
++  transitionHighpass.type = 'highpass';
++  transitionHighpass.frequency.value = 6;
++  transitionHighpass.Q.value = 0.707;
++  const transitionLowpass = ctx.createBiquadFilter();
++  transitionLowpass.type = 'lowpass';
++  transitionLowpass.frequency.value = 22000;
++  transitionLowpass.Q.value = 0.707;
++
+   const midPeak = ctx.createBiquadFilter();
+   midPeak.type = 'peaking';
+   midPeak.frequency.value = 1200;
+@@ -184,11 +199,14 @@
+   echoFeedback.gain.value = 0.54;
+   const echoWet = ctx.createGain();
+   echoWet.gain.value = 0;
++  const transitionEcho = ctx.createGain();
++  transitionEcho.gain.value = 0;
+ 
+   echoDelay.connect(echoDamping);
+   echoDamping.connect(echoFeedback);
+   echoFeedback.connect(echoDelay);
+   echoDamping.connect(echoWet);
++  echoDamping.connect(transitionEcho);
+ 
+   // FX 2: Hall Reverb
+   const convolver = ctx.createConvolver();
+@@ -226,7 +244,10 @@
+   midPeak.connect(midKillNotch);
+   midKillNotch.connect(highShelf);
+   highShelf.connect(highKillLpf);
+-  highKillLpf.connect(colorFilter);
++  highKillLpf.connect(transitionLow);
++  transitionLow.connect(transitionHighpass);
++  transitionHighpass.connect(transitionLowpass);
++  transitionLowpass.connect(colorFilter);
+   colorFilter.connect(rollBaseGain);
+ 
+   // Dry + FX Sends
+@@ -237,6 +258,7 @@
+ 
+   dryGain.connect(output);
+   echoWet.connect(output);
++  transitionEcho.connect(output);
+   reverbWet.connect(output);
+   flangerWet.connect(output);
+ 
+@@ -329,11 +351,58 @@
+ 
+   applyState(initial, 0);
+ 
++  const neutralLanes = [
++    [transitionLow.gain, 0], [transitionHighpass.frequency, 6],
++    [transitionLowpass.frequency, 22000], [transitionEcho.gain, 0],
++  ] as const;
++  const cancelTransition = () => {
++    const now = ctx.currentTime;
++    for (const [param, neutral] of neutralLanes) {
++      if (typeof param.cancelAndHoldAtTime === 'function') param.cancelAndHoldAtTime(now);
++      else param.cancelScheduledValues(now);
++      param.setTargetAtTime(neutral, now, 0.006);
++    }
++  };
++
+   return {
+     input,
+     preFaderTap,
+     output,
+     update: applyState,
++    scheduleTransition(style, role, start, duration) {
++      if (!(start > ctx.currentTime) || !Number.isFinite(duration) || duration <= 0) {
++        throw new RangeError('The DJ effect needs a future boundary and a positive duration.');
++      }
++      const middle = start + duration / 2;
++      const end = start + duration;
++      const soft = Math.min(0.012, duration / 16);
++      const incoming = role === 'incoming';
++
++      if (style === 'bass_swap') {
++        const lane = transitionLow.gain;
++        const cutAt = incoming ? start : middle;
++        const releaseAt = incoming ? middle : end;
++        lane.setValueAtTime(0, cutAt);
++        lane.linearRampToValueAtTime(-42, cutAt + soft);
++        lane.setValueAtTime(-42, releaseAt);
++        lane.linearRampToValueAtTime(0, releaseAt + soft);
++      } else if (style === 'filter_sweep' && incoming) {
++        const lane = transitionLowpass.frequency;
++        lane.setValueAtTime(750, start);
++        lane.exponentialRampToValueAtTime(22000, middle);
++      } else if (style === 'filter_sweep') {
++        const lane = transitionHighpass.frequency;
++        lane.setValueAtTime(6, middle);
++        lane.exponentialRampToValueAtTime(740, end);
++        lane.exponentialRampToValueAtTime(6, end + soft);
++      } else if (style === 'echo_out' && !incoming) {
++        const lane = transitionEcho.gain;
++        lane.setValueAtTime(0, start + duration * 0.625);
++        lane.linearRampToValueAtTime(0.6, start + duration * 0.625 + soft);
++        lane.linearRampToValueAtTime(0, end);
++      }
++    },
++    cancelTransition,
+     dispose() {
+       if (oscillatorsStarted) {
+         try {
+@@ -347,6 +416,9 @@
+         input,
+         lowShelf,
+         lowKillHpf,
++        transitionLow,
++        transitionHighpass,
++        transitionLowpass,
+         midPeak,
+         midKillNotch,
+         highShelf,
+@@ -359,6 +431,7 @@
+         echoDamping,
+         echoFeedback,
+         echoWet,
++        transitionEcho,
+         convolver,
+         reverbWet,
+         flangerDelay,
+diff --git a/src/lib/dj/mixRecording.ts b/src/lib/dj/mixRecording.ts
+--- a/src/lib/dj/mixRecording.ts
++++ b/src/lib/dj/mixRecording.ts
+@@ -3,8 +3,8 @@
+ import type { DjFileOrigin } from './media';
+ import { TRACK_LIBRARY } from './patternLibrary';
+ 
+-export const DJ_MIX_MAX_SECONDS = 120;
+-export const DJ_MIX_MAX_PCM_BYTES = 24 * 1024 * 1024;
++export const DJ_MIX_MAX_SECONDS = 480;
++export const DJ_MIX_MAX_PCM_BYTES = 96 * 1024 * 1024;
+ const FRAME_BYTES = 4; // interleaved stereo 16-bit little-endian PCM
+ const MAX_MARKS = 2048;
+ const cueTypes = ['play', 'pause', 'crossfade', 'cue', 'loop', 'sync'] as const;
+@@ -50,6 +50,7 @@
+     readonly audioStartTime: number;
+     readonly maxDurationSeconds: number;
+     readonly finished: Promise<DjMixExport>;
++    recentBars: (bpm: number) => Blob;
+     mark: (event: DjMixCueEvent) => void;
+     stop: () => Promise<DjMixExport>;
+     cancel: () => void;
+@@ -306,6 +307,21 @@
+         get audioStartTime() { return (firstFrame ?? requestedFrame) / sampleRate; },
+         maxDurationSeconds: limitFrames / sampleRate,
+         finished,
++        recentBars(bpm) {
++            if (state !== 'recording') throw Error('Start a recording to review its master.');
++            if (!Number.isFinite(bpm) || bpm < 40 || bpm > 300) throw Error('Set the beatgrid tempo on the leading deck first.');
++            const count = Math.round(8 * 4 * 60 * sampleRate / bpm);
++            if (frames < count) throw Error('Wait until eight bars have been recorded.');
++            const tail: ArrayBuffer[] = [];
++            let remaining = count * FRAME_BYTES;
++            for (let i = chunks.length - 1; remaining > 0; i--) {
++                const part = chunks[i];
++                const length = Math.min(part.byteLength, remaining);
++                tail.push(length === part.byteLength ? part : part.slice(-length));
++                remaining -= length;
++            }
++            return new Blob([djMixPcmToWav(tail.reverse(), count, sampleRate)], {type: 'audio/wav'});
++        },
+         mark(event) {
+             if (state !== 'recording' || marks.length >= MAX_MARKS || !cueTypes.includes(event.type)) return;
+             if (event.deck !== undefined && event.deck !== 'A' && event.deck !== 'B') return;
+diff --git a/src/lib/dj/pairedDecks.ts b/src/lib/dj/pairedDecks.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/dj/pairedDecks.ts
+@@ -0,0 +1,76 @@
++/** One controller per mounted browser tab. Access is granted by the pairing adapter. */
++export type PairedDeck = 'A' | 'B';
++export type DeckKnobs = Record<'low' | 'mid' | 'high' | 'filter' | 'echo' | 'fader', number>;
++export type PairedDjCommand =
++    | { action: 'play' | 'pause'; deck: PairedDeck }
++    | ({ action: 'mix'; deck: PairedDeck } & Partial<DeckKnobs>)
++    | { action: 'crossfader'; value: number }
++    | { action: 'transition'; from: PairedDeck; bars: 4 | 8 | 16; style: 'smooth_blend' | 'bass_swap' | 'filter_sweep' | 'echo_out' };
++export type PairedDjReceipt = {
++    requestId: string;
++    status: 'armed' | 'applied' | 'expired' | 'rejected';
++    actualBar?: number;
++    targetBar?: number;
++    reason?: string;
++};
++export type PairedDeckState = DeckKnobs & { playing: boolean; bpm: number | null; bar: number | null };
++export type PairedDjSnapshot = {
++    decks: Record<PairedDeck, PairedDeckState>;
++    crossfader: number;
++    bpm: number | null;
++    bar: number | null;
++    section: string;
++    audioUnlocked: boolean;
++    recording: boolean;
++    nextArmed: { requestId: string | null; targetBar: number } | null;
++};
++
++export type PairedDjObservation = { read: () => PairedDjReceipt; cancel?: () => void };
++export type PairedDeckControlPort = {
++    snapshot: () => PairedDjSnapshot;
++    execute: (requestId: string, command: PairedDjCommand) => PairedDjObservation;
++};
++
++export function createPairedDeckRegistry() {
++    let port: PairedDeckControlPort | null = null;
++    const observations = new Map<string, PairedDjObservation>();
++    function revoke() {
++        for (const entry of observations.values()) entry.cancel?.();
++        observations.clear();
++    }
++    return {
++        bind(value: PairedDeckControlPort) {
++            if (port !== value) revoke();
++            port = value;
++            return () => {
++                if (port === value) {
++                    revoke();
++                    port = null;
++                }
++            };
++        },
++        snapshot: () => port?.snapshot() ?? null,
++        apply(requestId: string, command: PairedDjCommand): PairedDjReceipt {
++            const known = observations.get(requestId);
++            if (known) return known.read();
++            if (!port) return { requestId, status: 'rejected', reason: 'DJ workspace is unavailable.' };
++            let observation: PairedDjObservation;
++            try {
++                observation = port.execute(requestId, command);
++            } catch {
++                observation = { read: () => ({ requestId, status: 'rejected', reason: 'The audio engine could not complete this action.' }) };
++            }
++            observations.set(requestId, observation);
++            return observation.read();
++        },
++        receipt: (requestId: string) => observations.get(requestId)?.read(),
++        revoke,
++    };
++}
++
++const tabDecks = createPairedDeckRegistry();
++export const bindPairedDecks = tabDecks.bind;
++export const readPairedDecks = tabDecks.snapshot;
++export const applyPairedDeckCommand = tabDecks.apply;
++export const pairedDeckReceipt = tabDecks.receipt;
++export const revokePairedDecks = tabDecks.revoke;
+diff --git a/src/lib/dj/projectExport.ts b/src/lib/dj/projectExport.ts
+--- a/src/lib/dj/projectExport.ts
++++ b/src/lib/dj/projectExport.ts
+@@ -9,6 +9,7 @@
+ type Settings = {
+     bpm: number | null; downbeatSec: number | null; speed: number; cues: readonly (number | null)[];
+     loop?: Readonly<DeckLoop> | null;
++    mix?: {low: number; mid: number; high: number; filter: number; echo: number};
+ };
+ export type DjProjectState = {
+     plan: StudioDjSetPlan | null;
+@@ -20,10 +21,10 @@
+ const SIDES = ['A', 'B'] as const;
+ const MAX_CHANGES = 2048;
+ 
+-function settingsOf({ bpm, downbeatSec, speed, cues, loop }: Settings) {
++function settingsOf({ bpm, downbeatSec, speed, cues, loop, mix }: Settings) {
+     // Copy only portable fields. In v1 an absent loop means no saved range;
+     // a disabled loop, unlike a cleared one, still has its in/out points.
+-    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4),
++    return { bpm, downbeatSec, speed, cues: cues.slice(0, 4), ...(mix && {mix: {...mix}}),
+         loop: loop ? { enabled: loop.enabled, startSec: loop.startSec, endSec: loop.endSec } : null };
+ }
+ 
+@@ -96,6 +97,10 @@
+                     intent: { version: p.intent.version, from: p.intent.from, bars: p.intent.bars },
+                     offsetSeconds: offset(time), startOffsetSeconds: p.when - start, durationSeconds: p.duration,
+                     startFraction: p.startFraction, endFraction: p.endFraction, leaderBar: p.leaderBar, curve: 'equal_power',
++                    ...(p.style ? { style: p.style } : {}),
++                    ...(p.style === 'bass_swap' && p.when + p.duration / 2 <= Math.min(end, releasedAt ?? Infinity)
++                        ? { bassSwapOffsetSeconds: p.when + p.duration / 2 - start, bassSwapBar: p.leaderBar + p.intent.bars / 2 }
++                        : {}),
+                     ...(releasedAt !== undefined && releasedAt <= end ? { releasedAtSeconds: offset(releasedAt) } : {}),
+                 })),
+                 // Use deck references, not private runtime asset IDs; these timestamps
+diff --git a/src/lib/dj/transition.ts b/src/lib/dj/transition.ts
+--- a/src/lib/dj/transition.ts
++++ b/src/lib/dj/transition.ts
+@@ -23,6 +23,7 @@
+     leaderBar: number;
+     followerBarAligned: boolean;
+     beatsPerBar: typeof DJ_TRANSITION_BEATS_PER_BAR;
++    style?: 'smooth_blend' | 'bass_swap' | 'filter_sweep' | 'echo_out';
+ }
+ 
+ export type DjTransitionTimeline = DjPhaseTimeline & {
+@@ -68,7 +69,7 @@
+         return failure('not_playing', 'Play the leader and either prepare a stopped follower at cue 1 or play both decks.');
+     }
+     if (leader.looping || follower.looping) return failure('looping', 'Exit deck loops before scheduling a transition.');
+-    if (!isTimelineValid(leader) || !isTimelineValid(follower)) return failure('grid_unknown', 'Set BPM and downbeat on both file decks first.');
++    if (!isTimelineValid(leader) || !isTimelineValid(follower)) return failure('grid_unknown', 'Set BPM and downbeat on both decks first.');
+     const endFraction = intent.from === 'A' ? 1 : 0;
+     if (Math.abs(endFraction - crossfadeFraction) < 1e-4) {
+         return failure('already_at_destination', 'The crossfader is already on the destination deck.');
+@@ -104,7 +105,7 @@
+     const followerBeatIndex = Math.max(0, Math.round(elapsedFollowerBeatClock / followerBeatOnClock));
+     const startError = followerBeatIndex * followerBeatOnClock - elapsedFollowerBeatClock;
+     if (Math.max(Math.abs(startError), Math.abs(startError + drift)) > MAX_PHASE_ERROR_SECONDS) {
+-        return failure('phase_mismatch', 'Use Beat Match to align the two file grids before fading.');
++        return failure('phase_mismatch', 'Align both decks to the same beat before fading.');
+     }
+ 
+     const when = now + wait;
+@@ -120,6 +121,24 @@
+         beatsPerBar: DJ_TRANSITION_BEATS_PER_BAR,
+     };
+     return { ok: true, plan };
++}
++
++/** A Strudel orbit's origin is cycle zero on Cyclist, including its playback latency. */
++export function djPatternTimeline(
++    cycle: number,
++    secondsPerCycle: number,
++    speed: number,
++    playing: boolean,
++): DjTransitionTimeline {
++    return {
++        bpm: 240 * speed / secondsPerCycle,
++        downbeatSec: 0,
++        durationSec: Number.MAX_SAFE_INTEGER,
++        positionSec: cycle * secondsPerCycle,
++        playbackRate: 1,
++        playing,
++        looping: false,
++    };
+ }
+ 
+ export function getDjTransitionFraction(plan: DjTransitionPlan, clockSeconds: number) {
+diff --git a/src/lib/strudel/engine.ts b/src/lib/strudel/engine.ts
+--- a/src/lib/strudel/engine.ts
++++ b/src/lib/strudel/engine.ts
+@@ -200,6 +200,7 @@
+ let synthsRegistered = false;
+ let drumSamplesLoaded = false;
+ let tempoLockBpm: number | null = null;
++let codeTakeTempo: { bpm: number } | undefined;
+ let tempoLockTimer: number | null = null;
+ 
+ function escapePattern(pattern: string) {
+@@ -227,7 +228,7 @@
+     const scheduler = getScheduler();
+     if (!scheduler || typeof scheduler.setCps !== 'function') return;
+ 
+-    const clampedBpm = clampNumber(bpm, 40, 240);
++    const clampedBpm = clampNumber(codeTakeTempo?.bpm ?? bpm, 40, 240);
+     const cps = bpmToCps(clampedBpm, beatsPerCycle);
+ 
+     try {
+@@ -240,8 +241,8 @@
+ }
+ 
+ export function lockTempoBpm(bpm: number) {
+-    tempoLockBpm = bpm;
+-    setTempoBpm(bpm);
++    tempoLockBpm = codeTakeTempo?.bpm ?? bpm;
++    setTempoBpm(tempoLockBpm);
+ 
+     if (typeof window === 'undefined') return;
+     if (tempoLockTimer !== null) return;
+@@ -250,6 +251,16 @@
+         if (tempoLockBpm == null) return;
+         setTempoBpm(tempoLockBpm);
+     }, 1000);
++}
++
++/** Scene tempo hints cannot alter the clock of an active recording. */
++export function holdCodeTakeTempo(bpm: number) {
++    const pin = { bpm };
++    codeTakeTempo = pin;
++    lockTempoBpm(bpm);
++    return () => {
++        if (codeTakeTempo === pin) codeTakeTempo = undefined;
++    };
+ }
+ 
+ export function unlockTempoBpm() {
+diff --git a/src/lib/studio/browser-shared-lanes.ts b/src/lib/studio/browser-shared-lanes.ts
+--- a/src/lib/studio/browser-shared-lanes.ts
++++ b/src/lib/studio/browser-shared-lanes.ts
+@@ -7,13 +7,15 @@
+ import type { StudioPairingAck } from './browser-pairing-types';
+ import type { EditorSnapshot } from './editorBridge';
+ import { readSsnnMatchBrowserSnapshot } from './ssnnMatchBridge';
++import type { StudioPanel } from './panelIdentity';
+ 
+ export type LaneSnapshots = {
+     arrangement?: StudioArrangementSnapshot; ssnn?: StudioSsnnSnapshot;
+     voice?: StudioVoiceSnapshot; mixer?: StudioMixerSnapshot;
+     editor?: EditorSnapshot;
++    getPanel?: () => StudioPanel;
+ };
+-export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean };
++export type LaneConsent = { shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; shareEditor?: boolean; sharePanel?: boolean };
+ 
+ // Project a fresh allowlist on every start/sync. Never spread the whole project or hook props.
+ type SharedProject = Pick<StudioProject, 'tracks' | 'revision'> & { scoreState?: StudioScoreState };
+@@ -22,6 +24,7 @@
+     const match = consent.shareSsnn && lanes.ssnn ? readSsnnMatchBrowserSnapshot() : undefined;
+     return {
+         tracks, revision,
++        ...(consent.sharePanel && lanes.getPanel ? { panel: lanes.getPanel() } : {}),
+         ...(scoreState ? { scoreState } : {}),
+         ...(consent.shareArrangement && lanes.arrangement ? { arrangement: lanes.arrangement } : {}),
+         ...(consent.shareSsnn && lanes.ssnn ? { ssnn: match ? { ...lanes.ssnn, match } : lanes.ssnn } : {}),
+diff --git a/src/lib/studio/hosted/service.ts b/src/lib/studio/hosted/service.ts
+--- a/src/lib/studio/hosted/service.ts
++++ b/src/lib/studio/hosted/service.ts
+@@ -1,5 +1,6 @@
+ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+ import type { LiveCommandOptions } from '../performanceProtocol';
++import { deckCommandSchema, deckStatus, syncDeckRequests, type DeckRequestReceipt } from '../plugin/deckProtocol';
+ import type { z } from 'zod';
+ import { STUDIO_TRACKS } from '../commands';
+ import {
+@@ -106,6 +107,7 @@
+ }
+ 
+ export interface HostedCallContext {
++    deckReceipt?: boolean;
+     rateLimitKey?: string;
+     /** Set only by the authenticated public adapter for an explicit track or mixer edit. */
+     directControl?: boolean;
+@@ -1729,6 +1731,7 @@
+                 ...nextLaneFingerprints,
+             };
+             session.snapshot = copyHostedSnapshot(snapshot);
++            if (!session.pluginDeckRequests) delete session.snapshot.decks;
+             session.seenSnapshots = Object.keys(mergedSeen).length > 0 ? mergedSeen : undefined;
+             session.lastBrowserSyncAt = currentNow;
+ 
+@@ -1826,6 +1829,9 @@
+ 
+             const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
+             const value: HostedSyncResult = {
++                ...(paired && session.pluginDeckRequests ? {
++                    deckCommand: syncDeckRequests(session.pluginDeckRequests, parsed.data.deckAck, currentNow),
++                } : {}),
+                 paired,
+                 pending: pendingItem,
+                 ...(pendingItem && pending?.direct && session.scopes.includes('control') ? { direct: true as const } : {}),
+@@ -2038,7 +2044,7 @@
+ 
+     /** Called by the same-origin approval page after the musician explicitly consents. */
+     async approvePluginPairing(
+-        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string },
++        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string; allowDecks?: boolean },
+         context?: HostedCallContext,
+     ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
+         await this.enforceRateLimit('pair_redeem', context, this.now());
+@@ -2067,6 +2073,7 @@
+             // The owner browser determines its paired status from this hashed sentinel.
+             // Discard its random preimage so this flow never issues a legacy client token.
+             const nextBrowser = { ...browser, pairCodeHash: undefined, mcpSessionHash: mcpHash,
++                ...(owner.allowDecks ? {pluginDeckRequests: {}} : {}),
+                 clientTokenHash: hashSecret(randomBytes(32).toString('base64url')) };
+             const nextMcp = { ...mcp, pairingSessionId: browser.sessionId };
+             const deadline = Math.min(mcp.unpairedExpiresAt, browser.expiresAt, browser.pairExpiresAt,
+@@ -2272,7 +2279,33 @@
+             throw insufficientScopeError('read');
+         }
+         this.emit({ event: 'project_read', at: now, sessionId: pairingSession.sessionId, projectId: pairingSession.projectId });
+-        return copyHostedSnapshot(pairingSession.snapshot);
++        const snapshot = copyHostedSnapshot(pairingSession.snapshot);
++        if (!pairingSession.pluginDeckRequests) delete snapshot.decks;
++        return snapshot;
++    }
++
++    async mcpControlDecks(rawId: unknown, requestId: string, rawCommand: unknown, context?: HostedCallContext): Promise<DeckRequestReceipt> {
++        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawId, context, 'tool');
++        if (!pairingSession) throw new HostedPairingError('not_paired', 'Authorize this panel first.', 401);
++        await this.enforceRateLimit('agent_command', context, now);
++        parseInput(hostedRequestIdSchema, requestId);
++        const command = parseInput(deckCommandSchema, rawCommand);
++        return this.store.updateSession<DeckRequestReceipt>(pairingSession.sessionId, session => {
++            const at = this.now();
++            if (!session || isHostedSessionExpired(session, at, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) throw unauthorizedError();
++            const entries = session.pluginDeckRequests;
++            if (!entries || !session.scopes.includes('control')) throw new HostedPairingError('decks_not_shared', 'Authorize the DJ decks in this panel first.', 403);
++            const existing = getOwnEntry(entries, requestId);
++            if (existing) {
++                if (JSON.stringify(existing.command) !== JSON.stringify(command)) throw new HostedPairingError('request_conflict', 'This ID already belongs to a different DJ command.', 409);
++                return { kind: 'noop', result: deckStatus(existing, at) };
++            }
++            if (!session.snapshot.decks) throw new HostedPairingError('decks_unavailable', 'Open the DJ view in the authorized tab.', 409);
++            if (Object.keys(entries).length >= this.maxCommandsPerSession) throw new HostedPairingError('session_limit', 'The DJ session command limit was reached.', 429);
++            const receipt: DeckRequestReceipt = { requestId, status: 'pending' };
++            session.pluginDeckRequests = { ...entries, [requestId]: { requestId, command, expiresAt: at + this.performCommandTtlMs, receipt, delivered: false } };
++            return { kind: 'commit', session, result: receipt };
++        });
+     }
+ 
+     async mcpProposeDraft(rawMcpSessionId: unknown, rawDraft: unknown, context?: HostedCallContext): Promise<HostedDraftReceipt> {
+@@ -2471,6 +2504,14 @@
+         }
+         const requestId = parsedReqId.data;
+         const direct = getOwnEntry(pairingSession.requests, requestId);
++        if (context?.directControl && (!direct?.direct || context.deckReceipt)) {
++            const entry = getOwnEntry(pairingSession.pluginDeckRequests, requestId);
++            if (entry) {
++                const receipt = deckStatus(entry, now);
++                return { ...receipt, expiresAt: entry.expiresAt, applied: receipt.status === 'pending' && entry.delivered ? null : receipt.status === 'applied' };
++            }
++            if (context.deckReceipt) return { requestId, status: null, applied: null };
++        }
+         if (context?.directControl && !direct?.direct) {
+             // Public edit receipts never describe requests from the legacy review lanes.
+             return { requestId, status: null, applied: null };
+diff --git a/src/lib/studio/hosted/store.ts b/src/lib/studio/hosted/store.ts
+--- a/src/lib/studio/hosted/store.ts
++++ b/src/lib/studio/hosted/store.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import { storedDeckRequestSchema, type StoredDeckRequest } from '../plugin/deckProtocol';
+ import { liveCommandSchema } from '../performanceProtocol';
+ import { STUDIO_TRACKS, type StudioTrack } from '../commands';
+ import {
+@@ -91,6 +92,7 @@
+ });
+ 
+ export const storedHostedSessionSchema = z.strictObject({
++    pluginDeckRequests: z.record(hostedRequestIdSchema, storedDeckRequestSchema).optional(),
+     schemaVersion: z.literal(1),
+     version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+     sessionId: hostedSessionIdSchema,
+@@ -170,6 +172,8 @@
+ }
+ 
+ export interface StoredHostedSession {
++    /** Created only by the explicitly opted-in public browser approval. */
++    pluginDeckRequests?: Record<string, StoredDeckRequest>;
+     schemaVersion: 1;
+     /** Store-level optimistic concurrency counter, incremented on every persisted mutation. */
+     version: number;
+diff --git a/src/lib/studio/hosted/types.ts b/src/lib/studio/hosted/types.ts
+--- a/src/lib/studio/hosted/types.ts
++++ b/src/lib/studio/hosted/types.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import type { DeckDelivery } from '../plugin/deckProtocol';
+ import { STUDIO_TRACKS } from '../commands';
+ import type { StudioDirectAck, StudioPairingDraft } from '../browser-pairing-types';
+ import type {
+@@ -168,6 +169,7 @@
+ }
+ 
+ export interface HostedSyncResult {
++    deckCommand?: DeckDelivery;
+     paired: boolean;
+     pending: HostedPairingPendingItem | null;
+     /** Explicit control request for this browser session. Ordinary draft deliveries omit this. */
+@@ -291,7 +293,9 @@
+ 
+ export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
+     return {
++        ...(snapshot.decks ? { decks: structuredClone(snapshot.decks) } : {}),
+         revision: snapshot.revision,
++        ...(snapshot.panel ? { panel: { ...snapshot.panel } } : {}),
+         ...(snapshot.performance ? { performance: structuredClone(snapshot.performance) } : {}),
+         ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
+         tracks: {
+diff --git a/src/lib/studio/hostedLanes.ts b/src/lib/studio/hostedLanes.ts
+--- a/src/lib/studio/hostedLanes.ts
++++ b/src/lib/studio/hostedLanes.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod';
++import { deckReceiptSchema, deckSnapshotSchema } from './plugin/deckProtocol';
+ import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementPlan';
+ import { STUDIO_TRACKS } from './commands';
+ import { djSetPlanSchema } from './djSetPlan';
+@@ -14,6 +15,7 @@
+     hostedTransportCommandSchema,
+ } from './hosted/types';
+ import { liveCommandSchema, liveTakeSnapshotSchema } from './performanceProtocol';
++import { studioPanelSchema } from './panelIdentity';
+ import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
+ import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
+ import type { StudioDraftDiagnostic } from './strudelDraft';
+@@ -169,6 +171,8 @@
+ export type StudioScoreState = z.infer<typeof scoreStateSchema>;
+ 
+ export const hostedSnapshotSchemaV12 = hostedSnapshotSchema.extend({
++    decks: deckSnapshotSchema.optional(),
++    panel: studioPanelSchema.optional(),
+     scoreState: scoreStateSchema.optional(),
+     performance: liveTakeSnapshotSchema.optional(),
+     arrangement: arrangementSnapshotSchema.optional(),
+@@ -378,6 +382,7 @@
+ }
+ 
+ export const hostedSyncSchemaV12 = hostedSyncSchema.extend({
++    deckAck: deckReceiptSchema.optional(),
+     snapshot: hostedSnapshotSchemaV12,
+     ack: hostedAckSchemaV12.optional(),
+     commandAck: hostedCommandAckSchemaV12.optional(),
+diff --git a/src/lib/studio/liveTake.ts b/src/lib/studio/liveTake.ts
+--- a/src/lib/studio/liveTake.ts
++++ b/src/lib/studio/liveTake.ts
+@@ -83,7 +83,7 @@
+         if (!clock || !(clock.secondsPerBar > 0)) throw Error('Run the Code mix before starting a take.');
+         if (!Number.isInteger(config.bars) || config.bars < 1 || config.bars > 4096 ||
+             !Number.isFinite(config.tailSeconds) || config.tailSeconds < 0 || config.tailSeconds > 60)
+-            throw Error('Choose 1Ã¢â‚¬â€œ4096 bars and a tail of 0Ã¢â‚¬â€œ60 seconds.');
++            throw Error('Choose 1-4096 bars and a tail of 0-60 seconds.');
+         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
+         if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1)
+             throw Error('The take tempo must match the playing Code transport.');
+@@ -128,12 +128,24 @@
+         return result;
+     }
+     arm(command: LiveTakeCommand): LiveReceipt {
++        return this.reserve(command, false);
++    }
++
++    /** Local controls mean the next playable boundary. Dated controller commands retain their deadline. */
++    armNextAvailable(command: LiveTakeCommand): LiveReceipt {
++        return this.reserve(command, true);
++    }
++
++    private reserve(command: LiveTakeCommand, allowFollowingBoundary: boolean): LiveReceipt {
+         const { requestId, timing } = command;
+         const old = this.receipts.get(requestId);
+         if (old) return old;
+-        const targetBar = timing.quantize === 'next_bar' ? timing.afterBar + 1 : Math.ceil(timing.afterBar / 8) * 8 + 1;
++        const clock = this.options.clock();
++        const afterBar = allowFollowingBoundary && clock
++            ? Math.max(timing.afterBar, Math.floor(Math.max(clock.cycle, clock.scheduledThrough) - this.origin) + 1)
++            : timing.afterBar;
++        const targetBar = timing.quantize === 'next_bar' ? afterBar + 1 : Math.ceil(afterBar / 8) * 8 + 1;
+         this.receipts.set(requestId, {requestId,status:'armed',targetBar});
+-        const clock = this.options.clock();
+         const cycle = this.origin + targetBar - 1;
+         if (!this.config || !clock || timing.takeId !== this.view.takeId || !Number.isInteger(timing.afterBar) ||
+             timing.afterBar < 0 || timing.afterBar > Math.max(0,Math.floor(clock.cycle-this.origin)+1) ||
+diff --git a/src/lib/studio/panelIdentity.ts b/src/lib/studio/panelIdentity.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/studio/panelIdentity.ts
+@@ -0,0 +1,16 @@
++import { z } from 'zod';
++import { studioViewSchema } from './viewLink';
++
++export const studioPanelSchema = z.strictObject({
++    id: z.string().regex(/^[A-F0-9]{10}$/),
++    room: z.string().max(160),
++    draft: z.string().max(160),
++    view: studioViewSchema,
++    audioUnlocked: z.boolean(),
++});
++export type StudioPanel = z.infer<typeof studioPanelSchema>;
++
++/** A display label only. A new tab (including a duplicated tab) starts a fresh pairing. */
++export function newStudioPanelId() {
++    return Array.from(crypto.getRandomValues(new Uint8Array(5)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
++}
+diff --git a/src/lib/studio/plugin/approve.ts b/src/lib/studio/plugin/approve.ts
+--- a/src/lib/studio/plugin/approve.ts
++++ b/src/lib/studio/plugin/approve.ts
+@@ -8,6 +8,7 @@
+ const approval = z.strictObject({
+     connectionRequest: z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/),
+     sessionId: hostedSessionIdSchema, ownerToken: hostedBearerSchema,
++    allowDecks: z.boolean().optional(),
+ });
+ 
+ export async function approveStudioRequest(request: Request, env: NodeJS.ProcessEnv = process.env, withService = withHostedPairingService) {
+@@ -24,7 +25,7 @@
+         const { connectionRequest, sessionId, ownerToken } = input.data;
+         const id = openConnectionRequest(connectionRequest, env);
+         const response = await withService(request, async service => {
+-            await service.approvePluginPairing(id, origin, { sessionId, ownerToken });
++            await service.approvePluginPairing(id, origin, { sessionId, ownerToken, allowDecks: input.data.allowDecks });
+             return Response.json({ approved: true }, { headers });
+         });
+         return response.status >= 500 ? failure(503, 'unavailable', pairingFeedback.unavailable) : response;
+diff --git a/src/lib/studio/plugin/browserDeckRelay.ts b/src/lib/studio/plugin/browserDeckRelay.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/studio/plugin/browserDeckRelay.ts
+@@ -0,0 +1,46 @@
++import { applyPairedDeckCommand, pairedDeckReceipt, readPairedDecks, revokePairedDecks } from '../../dj/pairedDecks';
++import { deckCommandSchema, type DeckDelivery, type DeckReceipt } from './deckProtocol';
++
++/** A reconnect keeps the armed audio moves and unsent receipts of this browser grant. */
++export function createPluginDeckRelay() {
++    let open = true;
++    const received = new Map<string, DeckReceipt>();
++    const outgoing = new Map<string, DeckReceipt>();
++    const armed = new Set<string>();
++    function remember(receipt: DeckReceipt) {
++        received.set(receipt.requestId, receipt);
++        outgoing.set(receipt.requestId, receipt);
++        if (receipt.status === 'armed') armed.add(receipt.requestId);
++        else armed.delete(receipt.requestId);
++    }
++    return {
++        snapshot() { return open ? readPairedDecks() ?? undefined : undefined; },
++        receive({requestId, command, expiresAt}: DeckDelivery) {
++            if (!open) return;
++            const known = received.get(requestId);
++            if (known) { outgoing.set(requestId, known); return; }
++            const parsed = deckCommandSchema.safeParse(command);
++            if (!parsed.success) { remember({ requestId, status: 'rejected', reason: 'Unknown DJ control.' }); return; }
++            if (Date.now() >= expiresAt) { remember({ requestId, status: 'expired' }); return; }
++            remember(applyPairedDeckCommand(requestId, parsed.data));
++        },
++        ack() {
++            for (const id of armed) {
++                const current = pairedDeckReceipt(id);
++                if (current && current.status !== 'armed') remember(current);
++            }
++            return outgoing.values().next().value;
++        },
++        sent(receipt: DeckReceipt) {
++            if (outgoing.get(receipt.requestId) === receipt) outgoing.delete(receipt.requestId);
++        },
++        close() {
++            if (!open) return;
++            open = false;
++            revokePairedDecks();
++            received.clear();
++            outgoing.clear();
++            armed.clear();
++        },
++    };
++}
+diff --git a/src/lib/studio/plugin/deckProtocol.ts b/src/lib/studio/plugin/deckProtocol.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/studio/plugin/deckProtocol.ts
+@@ -0,0 +1,58 @@
++import { z } from 'zod';
++
++const unit = z.number().min(0).max(1);
++const deck = z.enum(['A', 'B']);
++const bar = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
++const id = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
++const controls = { low: unit, mid: unit, high: unit, filter: unit, echo: unit, fader: unit };
++const deckState = z.strictObject({
++    playing: z.boolean(), bpm: z.number().positive().nullable(), bar: bar.nullable(), ...controls,
++});
++export const deckSnapshotSchema = z.strictObject({
++    decks: z.strictObject({ A: deckState, B: deckState }), crossfader: unit,
++    bpm: z.number().positive().nullable(), bar: bar.nullable(), audioUnlocked: z.boolean(),
++    recording: z.boolean(), section: z.string().max(64),
++    nextArmed: z.strictObject({ requestId: id.nullable(), targetBar: bar }).nullable(),
++});
++export const deckCommandSchema = z.discriminatedUnion('action', [
++    z.strictObject({ action: z.literal('play'), deck }),
++    z.strictObject({ action: z.literal('pause'), deck }),
++    z.strictObject({ action: z.literal('crossfader'), value: unit }),
++    z.strictObject({ action: z.literal('mix'), deck,
++        low: unit.optional(), mid: unit.optional(), high: unit.optional(), filter: unit.optional(),
++        echo: unit.optional(), fader: unit.optional() }).refine(
++        value => Object.keys(controls).some(key => Object.hasOwn(value, key)), 'Select a deck control.'),
++    z.strictObject({ action: z.literal('transition'), from: deck, bars: z.union([z.literal(4), z.literal(8), z.literal(16)]),
++        style: z.enum(['smooth_blend', 'bass_swap', 'filter_sweep', 'echo_out']) }),
++]);
++export const deckReceiptSchema = z.strictObject({
++    requestId: id, status: z.enum(['armed', 'applied', 'expired', 'rejected']),
++    targetBar: bar.optional(), actualBar: bar.optional(), reason: z.string().max(250).optional(),
++});
++export type DeckReceipt = z.infer<typeof deckReceiptSchema>;
++export type DeckCommand = z.infer<typeof deckCommandSchema>;
++export type DeckDelivery = { requestId: string; command: DeckCommand; expiresAt: number };
++export type DeckRequestReceipt = Omit<DeckReceipt, 'status'> & { status: DeckReceipt['status'] | 'pending' };
++export type StoredDeckRequest = DeckDelivery & { delivered: boolean; receipt: DeckRequestReceipt };
++export const storedDeckRequestSchema = z.strictObject({
++    requestId: id, command: deckCommandSchema, expiresAt: z.number().int().nonnegative(), delivered: z.boolean(),
++    receipt: deckReceiptSchema.extend({ status: z.enum(['pending', 'armed', 'applied', 'expired', 'rejected']) }),
++});
++
++export function deckStatus(entry: StoredDeckRequest, now: number): DeckRequestReceipt {
++    return entry.receipt.status === 'pending' && now >= entry.expiresAt
++        ? { requestId: entry.requestId, status: 'expired' } : entry.receipt;
++}
++
++/** A confirmed audio-clock move can finish after the delivery deadline. */
++export function syncDeckRequests(entries: Record<string, StoredDeckRequest>, ack: DeckReceipt | undefined, now: number): DeckDelivery | undefined {
++    if (ack && Object.hasOwn(entries, ack.requestId)) {
++        const entry = entries[ack.requestId];
++        if (entry.delivered && (entry.receipt.status === 'pending' || entry.receipt.status === 'armed')) entry.receipt = ack;
++    }
++    const next = Object.values(entries).find(entry => deckStatus(entry, now).status === 'pending');
++    if (next) {
++        next.delivered = true;
++        return { requestId: next.requestId, command: next.command, expiresAt: next.expiresAt };
++    }
++}
+diff --git a/src/lib/studio/plugin/tools.ts b/src/lib/studio/plugin/tools.ts
+--- a/src/lib/studio/plugin/tools.ts
++++ b/src/lib/studio/plugin/tools.ts
+@@ -5,6 +5,7 @@
+ import { HostedPairingError, hostedRequestIdSchema, hostedRevisionSchema } from '../hosted/types';
+ import type { HostedCallContext, HostedPairingService } from '../hosted/service';
+ import { CONTROL_SCOPE, pluginOrigin } from './auth';
++import { deckCommandSchema } from './deckProtocol';
+ 
+ const studio = z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/).describe('Opaque studio reference returned by pair_studio for this session.');
+ const trackId = z.enum(STUDIO_TRACKS);
+@@ -20,7 +21,8 @@
+     read_studio: z.strictObject({ studio }),
+     edit_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, timing: liveTimingSchema.optional(), edits: z.array(change).min(1).max(5) }),
+     mix_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, timing: liveTimingSchema.optional(), operations: z.array(mixOp).min(1).max(12) }),
+-    edit_status: z.strictObject({ studio, requestId: hostedRequestIdSchema }),
++    edit_status: z.strictObject({ studio, requestId: hostedRequestIdSchema, target: z.literal('decks').optional() }),
++    control_decks: z.strictObject({ studio, requestId: hostedRequestIdSchema, command: deckCommandSchema }),
+ };
+ type Tool = keyof typeof schemas;
+ const descriptions: Record<Tool, [string, string]> = {
+@@ -29,6 +31,7 @@
+     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Optionally arm the edit for the next bar or eight-bar phrase using takeId and afterBar from read_studio.performance. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
+     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Use timing from read_studio.performance to arm a move. For a gain fade supply from, gain (destination) and durationBars together. Reuse requestId when retrying. Read edit_status for the browser result.'],
+     edit_status: ['Check an edit', 'Read the status of a change requested through this plugin. Pending awaits delivery. Armed has a targetBar. Applied reports the actualBar of the change; expired means the musical boundary passed.'],
++    control_decks: ['Control the authorized DJ decks', 'After the musician grants DJ control, read the decks in read_studio. Play or pause a loaded deck, set EQ/filter/echo/fader or the crossfader (0=A, 1=B), or arm one timed transition. Reuse the same requestId for a retry. Read edit_status with target decks for the browser receipt.'],
+ };
+ export const pluginTools = (Object.keys(schemas) as Tool[]).map(name => {
+     const readOnly = name === 'read_studio' || name === 'edit_status';
+@@ -36,7 +39,7 @@
+     void $schema;
+     return {
+         name, title: descriptions[name][0], description: descriptions[name][1], inputSchema,
+-        annotations: { readOnlyHint: readOnly, destructiveHint: name === 'edit_tracks' || name === 'mix_tracks', openWorldHint: false },
++        annotations: { readOnlyHint: readOnly, destructiveHint: name === 'edit_tracks' || name === 'mix_tracks' || name === 'control_decks', openWorldHint: false },
+         securitySchemes: [{ type: 'oauth2', scopes: [CONTROL_SCOPE] }],
+     };
+ });
+@@ -92,6 +95,8 @@
+         const { scoreState } = snapshot;
+         return {
+             revision: snapshot.revision, tracks: snapshot.tracks,
++            ...(snapshot.panel ? { panel: snapshot.panel } : {}),
++            ...(snapshot.decks ? { decks: snapshot.decks } : {}),
+             ...(snapshot.performance ? { performance: snapshot.performance } : {}),
+             ...(scoreState ? { scoreState, editableTrackIds: scoreState === 'unmapped' ? [] : STUDIO_TRACKS } : {}),
+             ...(scoreState === 'unmapped' ? {
+@@ -103,11 +108,15 @@
+     }
+     if (name === 'edit_status') {
+         const input = schemas.edit_status.parse(raw);
+-        const receipt = await service.mcpGetRequestStatus(open(input.studio, key, principal), input.requestId, { ...context, directControl: true });
++        const receipt = await service.mcpGetRequestStatus(open(input.studio, key, principal), input.requestId, { ...context, directControl: true, deckReceipt: input.target === 'decks' });
+         const { requestId, status, applied, expiresAt, reason, diagnostics, targetBar, actualBar } = receipt;
+         return { requestId, status, applied, expiresAt, reason, diagnostics, targetBar, actualBar };
+     }
+     const direct: HostedCallContext = { ...context, directControl: true };
++    if (name === 'control_decks') {
++        const input = schemas.control_decks.parse(raw);
++        return service.mcpControlDecks(open(input.studio, key, principal), input.requestId, input.command, context);
++    }
+     if (name === 'edit_tracks') {
+         const { studio: ref, requestId, baseRevision, edits, timing } = schemas.edit_tracks.parse(raw);
+         if (timing) direct.performance = { timing };
+diff --git a/src/lib/studio/takeArchive.ts b/src/lib/studio/takeArchive.ts
+--- a/src/lib/studio/takeArchive.ts
++++ b/src/lib/studio/takeArchive.ts
+@@ -7,7 +7,7 @@
+     downbeatOffsetSeconds: number;
+ };
+ export type TakeLog = LiveTakeSnapshot & { version: 1; start?: TakeStart };
+-type TakeFiles = { log: TakeLog; audio: Blob | null; filename: string };
++type TakeFiles<Log> = { log: Log; audio: Blob | null; filename: string };
+ type TakeSummary = { room: string; takeId: string; savedAt: number; filename: string };
+ 
+ const directory = 'takes';
+@@ -43,8 +43,8 @@
+ 
+ /** Store the original audio and its final receipt log in one IndexedDB transaction.
+  * Only the small directory is read when the panel opens. */
+-export class TakeArchive {
+-    private temporary = new Map<string, TakeFiles>();
++export class TakeArchive<Log extends {takeId: string} = TakeLog> {
++    private temporary = new Map<string, TakeFiles<Log>>();
+     private items: TakeSummary[] = [];
+     private listeners = new Set<() => void>();
+     constructor(private readonly room: string) {}
+@@ -60,7 +60,7 @@
+         this.items = Array.from(byId.values()).sort((a,b) => b.savedAt-a.savedAt || b.takeId.localeCompare(a.takeId));
+         this.listeners.forEach(listener => listener());
+     }
+-    async restore(previous?: TakeLog) {
++    async restore(previous?: Log) {
+         try {
+             const db = await database();
+             const store = db.transaction(directory).objectStore(directory);
+@@ -70,11 +70,11 @@
+             await this.save(previous, null, '');
+         }
+     }
+-    async save(log: TakeLog, audio: Blob | null, filename: string) {
++    async save(log: Log, audio: Blob | null, filename: string) {
+         const id = log.takeId;
+         const key = [this.room,id];
+         const summary: TakeSummary = { room:this.room, takeId:id, savedAt:Date.now(), filename };
+-        const data: TakeFiles = { log, audio, filename };
++        const data: TakeFiles<Log> = { log, audio, filename };
+         try {
+             const db = await database();
+             await new Promise<void>((resolve, reject) => {
+@@ -102,11 +102,11 @@
+         }
+         this.update([summary]);
+     }
+-    async get(id: string): Promise<TakeFiles> {
++    async get(id: string): Promise<TakeFiles<Log>> {
+         const cached = this.temporary.get(id);
+         if (cached) return cached;
+         const db = await database();
+-        const value = await result<TakeFiles | undefined>(db.transaction(files).objectStore(files).get([this.room,id]));
++        const value = await result<TakeFiles<Log> | undefined>(db.transaction(files).objectStore(files).get([this.room,id]));
+         if (!value) throw Error('This take is no longer in browser storage.');
+         return value;
+     }
+diff --git a/test_strudel_public_plugin.ts b/test_strudel_public_plugin.ts
+--- a/test_strudel_public_plugin.ts
++++ b/test_strudel_public_plugin.ts
+@@ -14,7 +14,8 @@
+ 
+ test('public OAuth discovery, tool scopes, browser acknowledgements and per-user pairing', async () => {
+     const dir = await mkdtemp(join(tmpdir(), 'strudel-plugin-'));
+-    const service = new HostedPairingService({ store: new FileHostedPairingStore({ filePath: join(dir, 'store.json') }) });
++    let now = Date.now();
++    const service = new HostedPairingService({ now: () => now, store: new FileHostedPairingStore({ filePath: join(dir, 'store.json') }) });
+     const issuer = 'https://id.example.test', origin = 'https://studio.example.test', audience = origin + MCP_PATH;
+     const env = { ...process.env, STRUDEL_PLUGIN_ORIGIN: origin, STRUDEL_PLUGIN_OAUTH_ISSUER: issuer, AETHER_HOSTED_PAIRING_ORIGINS: origin,
+         STRUDEL_PLUGIN_SESSION_KEY: randomBytes(32).toString('hex'), STRUDEL_PLUGIN_SITES_GATEWAY: '1' };
+@@ -48,32 +49,98 @@
+         const init = await (await handle(request('initialize', { protocolVersion: '2025-11-25' }))).json();
+         assert.equal(init.result.protocolVersion, '2025-11-25');
+         const tools = (await (await handle(request('tools/list'))).json()).result.tools;
+-        assert.deepEqual(tools.map((tool: {name: string}) => tool.name), ['pair_studio','read_studio','edit_tracks','mix_tracks','edit_status']);
++        assert.deepEqual(tools.map((tool: {name: string}) => tool.name), ['pair_studio','read_studio','edit_tracks','mix_tracks','edit_status','control_decks']);
+         const siteReq = new Request(origin + '/mcp', request('server/discover', {}, ''));
+         assert.equal((await handle(siteReq.clone(), 'sites')).status, 401);
+         siteReq.headers.set('oai-authenticated-user-id', 'alice');
+         assert.ok((await (await handle(siteReq, 'sites')).json()).result.supportedVersions.includes('2026-07-28'));
+         let snapshot = { revision: 0, tracks: { drums: 's("bd")', bass: '', melody: '', voice: '', fx: '' } };
++        const approve = (marker: string, from: string, sessionId: string, ownerToken: string,
++            withService: Parameters<typeof approveStudioRequest>[2] = (_, callback) => callback(service), allowDecks = false) => approveStudioRequest(
++            new Request(origin + '/api/strudel-plugin/approve', { method: 'POST',
++                headers: { Origin: from, 'Content-Type': 'application/json' },
++                body: JSON.stringify({ connectionRequest: marker, sessionId, ownerToken, allowDecks }) }),
++            env, withService);
++
++        const original = (await call('pair_studio', {})).structuredContent;
++        now = original.expiresAt - 1;
++        const pending = await call('read_studio', { studio: original.studio });
++        assert.equal(pending.isError, true);
++        assert.equal(pending.structuredContent.code, 'not_paired');
++        assert.match(pending.structuredContent.message, /Authorize this studio session/);
++        const firstGrant = await service.startPairing(origin, { scopes: ['read', 'draft', 'control'], snapshot });
++        now = original.expiresAt;
++        const expired = await approve(original.connectionRequest, origin, firstGrant.sessionId, firstGrant.ownerToken);
++        assert.equal(expired.ok, false);
++        const { error } = await expired.json();
++        assert.equal(error.code, 'request_unusable');
++        assert.match(error.message, /fresh pairing link/i);
++        assert.match(error.message, /current sign-in/i);
++        const expiredRead = await call('read_studio', { studio: original.studio });
++        assert.equal(expiredRead.structuredContent.code, 'mcp_session_not_found');
++        assert.match(expiredRead.structuredContent.message, /fresh pairing link/i);
++        await service.revokeSession(firstGrant.sessionId, origin, firstGrant.ownerToken);
++
++        // The same signed-in musician obtains a replacement and authorizes it just before its deadline.
++        const paired = await call('pair_studio', {});
++        assert.equal(paired.isError, false);
++        const { studio, connectionRequest, studioUrl, expiresAt } = paired.structuredContent;
++        const link = new URL(studioUrl);
++        assert.equal(link.searchParams.get('studioRequest'), connectionRequest);
++        assert.equal(link.searchParams.get('studioRequestExpiresAt'), String(expiresAt));
++        now = expiresAt - 1;
+         const grant = await service.startPairing(origin, { scopes: ['read', 'draft', 'control'], snapshot });
+         assert.equal((await call('pair_studio', { code: grant.code })).isError, true);
+-        const paired = await call('pair_studio', {});
+-        assert.equal(paired.isError, false);
+-        const { studio, connectionRequest, studioUrl } = paired.structuredContent;
+-        assert.equal(new URL(studioUrl).searchParams.get('studioRequest'), connectionRequest);
+-        assert.equal((await call('read_studio', { studio })).isError, true);
+-        const approve = (marker: string, from: string, token: string) => approveStudioRequest(
+-            new Request(origin + '/api/strudel-plugin/approve', { method: 'POST',
+-                headers: { Origin: from, 'Content-Type': 'application/json' },
+-                body: JSON.stringify({ connectionRequest: marker, sessionId: grant.sessionId, ownerToken: token }) }),
+-            env, (_, callback) => callback(service));
+-        assert.equal((await approve(connectionRequest, 'https://wrong.example', grant.ownerToken)).status, 403);
+-        assert.notEqual((await approve(connectionRequest, origin, 'x'.repeat(43))).status, 200);
+-        assert.notEqual((await approve(studio, origin, grant.ownerToken)).status, 200);
+-        assert.equal((await approve(connectionRequest, origin, grant.ownerToken)).status, 200);
++        const unavailable = () => Promise.resolve(Response.json({ error: 'storage unavailable' }, { status: 503 }));
++        const toolOutage = await handlePluginRequest(request('tools/call', { name: 'read_studio', arguments: { studio } }),
++            'directory', { env, verifyKey: async () => keys.publicKey, service: unavailable });
++        assert.equal(toolOutage.status, 503);
++        assert.match((await toolOutage.json()).error.message, /retry shortly/i);
++        const approvalOutage = await approve(connectionRequest, origin, grant.sessionId, grant.ownerToken, unavailable);
++        assert.equal(approvalOutage.status, 503);
++        const retryable = (await approvalOutage.json()).error;
++        assert.equal(retryable.code, 'unavailable');
++        assert.match(retryable.message, /retry shortly/i);
++        assert.equal((await approve(connectionRequest, 'https://wrong.example', grant.sessionId, grant.ownerToken)).status, 403);
++        assert.notEqual((await approve(connectionRequest, origin, grant.sessionId, 'x'.repeat(43))).status, 200);
++        assert.notEqual((await approve(studio, origin, grant.sessionId, grant.ownerToken)).status, 200);
++        assert.equal((await approve(connectionRequest, origin, grant.sessionId, grant.ownerToken)).status, 200);
++        now = expiresAt + 1;
++        assert.equal((await call('read_studio', { studio: original.studio })).structuredContent.code, 'mcp_session_not_found');
+         assert.equal((await call('read_studio', { studio: connectionRequest })).isError, true);
+-        assert.equal((await call('read_studio', { studio })).structuredContent.tracks.drums, 's("bd")');
++        const legacyRead = (await call('read_studio', { studio })).structuredContent;
++        assert.equal(legacyRead.tracks.drums, 's("bd")');
++        assert.ok(!Object.hasOwn(legacyRead, 'scoreState'));
++        assert.ok(!Object.hasOwn(legacyRead, 'editableTrackIds'));
++        assert.ok(!Object.hasOwn(legacyRead, 'recoveryHint'));
+         assert.equal((await call('read_studio', { studio }, bob)).structuredContent.code, 'not_paired');
+         assert.equal((await call('mix_tracks', { studio, requestId: 'fx', baseRevision: 0, operations: [{ type: 'set_tempo', bpm: 140 }] })).isError, true);
++        const deckAction = { requestId: 'swap', command: { action: 'transition', from: 'A', bars: 8, style: 'bass_swap' } };
++        assert.equal((await call('control_decks', {studio, ...deckAction})).structuredContent.code, 'decks_not_shared');
++        const deckPair = (await call('pair_studio', {})).structuredContent;
++        const deckGrant = await service.startPairing(origin, {scopes: ['read', 'draft', 'control'], snapshot});
++        assert.equal((await approve(deckPair.connectionRequest, origin, deckGrant.sessionId, deckGrant.ownerToken, undefined, true)).status, 200);
++        const knobs = {low: 0.5, mid: 0.5, high: 0.5, filter: 0.5, echo: 0, fader: 0.85};
++        const side = {playing: true, bpm: 120, bar: 8, ...knobs};
++        const deckState = {decks: {A: side, B: side}, crossfader: 0.48, bar: 8, bpm: 120, recording: true, audioUnlocked: true, section: 'Mix', nextArmed: null};
++        const sync = (deckAck?: object) => service.syncBrowser(deckGrant.sessionId, origin, deckGrant.ownerToken, {snapshot: {...snapshot, decks: deckState}, ...(deckAck && {deckAck})});
++        await sync();
++        assert.deepEqual((await call('read_studio', {studio: deckPair.studio})).structuredContent.decks, deckState);
++        const args = {studio: deckPair.studio, ...deckAction};
++        assert.equal((await call('control_decks', args)).structuredContent.status, 'pending');
++        assert.equal((await call('control_decks', args)).structuredContent.status, 'pending');
++        const deliveredDeck = (await sync()).deckCommand;
++        assert.deepEqual(deliveredDeck?.command, deckAction.command);
++        assert.equal((await call('control_decks', {...args, command:{action:'pause',deck:'A'}})).structuredContent.code, 'request_conflict');
++        await sync({ requestId:'swap', status:'armed', targetBar:9 });
++        const readDeckReceipt = async () => (await call('edit_status',{studio:deckPair.studio, requestId:'swap',target:'decks'})).structuredContent;
++        assert.equal((await readDeckReceipt()).targetBar, 9);
++        now += 12_000;
++        await sync({ requestId:'swap', status:'applied', targetBar:9, actualBar:9 });
++        assert.equal((await readDeckReceipt()).actualBar, 9);
++        assert.equal((await call('control_decks', args)).structuredContent.status, 'applied');
++        await service.revokeSession(deckGrant.sessionId,origin,deckGrant.ownerToken);
++        assert.equal((await call('control_decks',args)).isError,true);
+         const edit = { studio, requestId: 'beat', baseRevision: 0, edits: [{ trackId: 'drums', source: 's("bd hh")' }] };
+         assert.equal((await call('edit_tracks', edit)).structuredContent.status, 'pending');
+         const delivery = await service.syncBrowser(grant.sessionId, origin, grant.ownerToken, { snapshot });
+diff --git a/test_studio_live_take.ts b/test_studio_live_take.ts
+--- a/test_studio_live_take.ts
++++ b/test_studio_live_take.ts
+@@ -60,6 +60,21 @@
+     } finally {f.take.dispose();}
+ });
+ 
++test('local controls use the next playable bar when audio lookahead has consumed the requested bar', () => {
++    const f=fixture();
++    try {
++        f.advance(23.99);
++        assert.equal(f.take.arm(f.cue('remote-late',1)).status,'expired');
++        const local = f.cue('local-next',1);
++        const receipt = f.take.armNextAvailable(local);
++        assert.equal(receipt.status,'armed');
++        assert.equal(receipt.targetBar,3);
++        f.advance(26.1);
++        assert.equal(f.take.receipt(local.requestId)?.actualBar,3);
++        assert.deepEqual(f.take.snapshot().ledger.map(e => e.bar),[3]);
++    } finally { f.take.dispose(); }
++});
++
+ test('rejected preparation and uncommitted edits never get an applied receipt', async () => {
+     const f=fixture();
+     try {

@@ -1,7 +1,7 @@
 {
   "name": "strudelai",
-  "version": "0.1.6",
-  "description": "Compose Strudel patterns and adjust the mix in your paired StrudelAI Code workspace.",
+  "version": "0.1.7",
+  "description": "Compose Strudel patterns, mix five tracks, and perform with the DJ decks in your paired studio.",
   "author": {
     "name": "Carlos Carpio"
   },
@@ -20,11 +20,12 @@
     "displayName": "StrudelAI",
     "developerName": "Carlos Carpio",
     "shortDescription": "Compose and mix live beats",
-    "longDescription": "Write a beat, change one track, or adjust gain, mute, and solo in your StrudelAI Code workspace. Open the studio link and approve the connection for one session. Changes go to that workspace, where you can edit the code, undo a change, and hear the result. Press Run mix to start a stopped loop.",
+    "longDescription": "Write original patterns and adjust track gain, mute and solo. Grant optional DJ access to play the loaded decks, shape EQ, filter and echo, or schedule a crossfade. Authorize the panel containing your music and activate audio there.",
     "category": "Creativity",
     "capabilities": [
       "Edit track patterns",
-      "Adjust track gain, mute, and solo"
+      "Adjust track gain, mute, and solo",
+      "Control the DJ decks and crossfader"
     ],
     "websiteURL": "https://strudelai.uset182.chatgpt.site/",
     "supportURL": "https://github.com/uset82/StrudelAI/issues",

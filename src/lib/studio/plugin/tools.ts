@@ -5,6 +5,7 @@ import { STUDIO_TRACKS } from '../commands';
 import { HostedPairingError, hostedRequestIdSchema, hostedRevisionSchema } from '../hosted/types';
 import type { HostedCallContext, HostedPairingService } from '../hosted/service';
 import { CONTROL_SCOPE, pluginOrigin } from './auth';
+import { deckCommandSchema } from './deckProtocol';
 
 const studio = z.string().min(40).max(240).regex(/^[A-Za-z0-9_-]+$/).describe('Opaque studio reference returned by pair_studio for this session.');
 const trackId = z.enum(STUDIO_TRACKS);
@@ -20,7 +21,8 @@ const schemas = {
     read_studio: z.strictObject({ studio }),
     edit_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, timing: liveTimingSchema.optional(), edits: z.array(change).min(1).max(5) }),
     mix_tracks: z.strictObject({ studio, requestId: hostedRequestIdSchema, baseRevision: hostedRevisionSchema, timing: liveTimingSchema.optional(), operations: z.array(mixOp).min(1).max(12) }),
-    edit_status: z.strictObject({ studio, requestId: hostedRequestIdSchema }),
+    edit_status: z.strictObject({ studio, requestId: hostedRequestIdSchema, target: z.literal('decks').optional() }),
+    control_decks: z.strictObject({ studio, requestId: hostedRequestIdSchema, command: deckCommandSchema }),
 };
 type Tool = keyof typeof schemas;
 const descriptions: Record<Tool, [string, string]> = {
@@ -29,6 +31,7 @@ const descriptions: Record<Tool, [string, string]> = {
     edit_tracks: ['Edit track patterns', 'Apply requested Strudel track replacements to the paired editor at its current revision. Optionally arm the edit for the next bar or eight-bar phrase using takeId and afterBar from read_studio.performance. Use a unique requestId per edit and reuse it for retries. Read edit_status for the browser result.'],
     mix_tracks: ['Adjust the track mixer', 'Apply requested gain, mute or solo settings at the current mixer revision. Use timing from read_studio.performance to arm a move. For a gain fade supply from, gain (destination) and durationBars together. Reuse requestId when retrying. Read edit_status for the browser result.'],
     edit_status: ['Check an edit', 'Read the status of a change requested through this plugin. Pending awaits delivery. Armed has a targetBar. Applied reports the actualBar of the change; expired means the musical boundary passed.'],
+    control_decks: ['Control the authorized DJ decks', 'After the musician grants DJ control, read the decks in read_studio. Play or pause a loaded deck, set EQ/filter/echo/fader or the crossfader (0=A, 1=B), or arm one timed transition. Reuse the same requestId for a retry. Read edit_status with target decks for the browser receipt.'],
 };
 export const pluginTools = (Object.keys(schemas) as Tool[]).map(name => {
     const readOnly = name === 'read_studio' || name === 'edit_status';
@@ -36,7 +39,7 @@ export const pluginTools = (Object.keys(schemas) as Tool[]).map(name => {
     void $schema;
     return {
         name, title: descriptions[name][0], description: descriptions[name][1], inputSchema,
-        annotations: { readOnlyHint: readOnly, destructiveHint: name === 'edit_tracks' || name === 'mix_tracks', openWorldHint: false },
+        annotations: { readOnlyHint: readOnly, destructiveHint: name === 'edit_tracks' || name === 'mix_tracks' || name === 'control_decks', openWorldHint: false },
         securitySchemes: [{ type: 'oauth2', scopes: [CONTROL_SCOPE] }],
     };
 });
@@ -92,6 +95,8 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
         const { scoreState } = snapshot;
         return {
             revision: snapshot.revision, tracks: snapshot.tracks,
+            ...(snapshot.panel ? { panel: snapshot.panel } : {}),
+            ...(snapshot.decks ? { decks: snapshot.decks } : {}),
             ...(snapshot.performance ? { performance: snapshot.performance } : {}),
             ...(scoreState ? { scoreState, editableTrackIds: scoreState === 'unmapped' ? [] : STUDIO_TRACKS } : {}),
             ...(scoreState === 'unmapped' ? {
@@ -103,11 +108,15 @@ export async function callPluginTool(service: HostedPairingService, env: NodeJS.
     }
     if (name === 'edit_status') {
         const input = schemas.edit_status.parse(raw);
-        const receipt = await service.mcpGetRequestStatus(open(input.studio, key, principal), input.requestId, { ...context, directControl: true });
+        const receipt = await service.mcpGetRequestStatus(open(input.studio, key, principal), input.requestId, { ...context, directControl: true, deckReceipt: input.target === 'decks' });
         const { requestId, status, applied, expiresAt, reason, diagnostics, targetBar, actualBar } = receipt;
         return { requestId, status, applied, expiresAt, reason, diagnostics, targetBar, actualBar };
     }
     const direct: HostedCallContext = { ...context, directControl: true };
+    if (name === 'control_decks') {
+        const input = schemas.control_decks.parse(raw);
+        return service.mcpControlDecks(open(input.studio, key, principal), input.requestId, input.command, context);
+    }
     if (name === 'edit_tracks') {
         const { studio: ref, requestId, baseRevision, edits, timing } = schemas.edit_tracks.parse(raw);
         if (timing) direct.performance = { timing };

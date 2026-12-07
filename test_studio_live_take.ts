@@ -60,6 +60,21 @@ test('a late or wrong-take command expires without modifying sound or the confir
     } finally {f.take.dispose();}
 });
 
+test('local controls use the next playable bar when audio lookahead has consumed the requested bar', () => {
+    const f=fixture();
+    try {
+        f.advance(23.99);
+        assert.equal(f.take.arm(f.cue('remote-late',1)).status,'expired');
+        const local = f.cue('local-next',1);
+        const receipt = f.take.armNextAvailable(local);
+        assert.equal(receipt.status,'armed');
+        assert.equal(receipt.targetBar,3);
+        f.advance(26.1);
+        assert.equal(f.take.receipt(local.requestId)?.actualBar,3);
+        assert.deepEqual(f.take.snapshot().ledger.map(e => e.bar),[3]);
+    } finally { f.take.dispose(); }
+});
+
 test('rejected preparation and uncommitted edits never get an applied receipt', async () => {
     const f=fixture();
     try {

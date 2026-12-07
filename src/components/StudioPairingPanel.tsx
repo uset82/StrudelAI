@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPluginDeckRelay } from '@/lib/studio/plugin/browserDeckRelay';
+import type { DeckDelivery } from '@/lib/studio/plugin/deckProtocol';
 import { useGardenComparison } from './GardenComparisonContext';
 import styles from './code3d/VibeCoderWorkspace.module.css';
 import { gardenVariationRequestSchema } from '@/lib/studio/gardenComparison';
@@ -23,13 +25,14 @@ import { hostedPendingMultiTrackDraftSchema } from '@/lib/studio/hostedLanes';
 import { browserEditorCommandSchema, type StudioEditorCommandAck, type StudioPairedArrangementDraft, type StudioPairedMixerEdit, type StudioPairedMultiTrackDraft, type StudioPairedSsnnPreset, type StudioPairedTrackProposal, type StudioPairedVoicePreset, type StudioPairingAck, type StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
 import { editorError, type EditorCommand, type EditorCommandResult } from '@/lib/studio/editorBridge';
 import type { CodeEditorBridge } from '@/hooks/useCodeEditorBridge';
+import type { StudioPanel } from '@/lib/studio/panelIdentity';
 
 const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
 const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
-type SyncReply = { pending: unknown; paired: boolean; direct?: boolean };
+type OwnerSession = OwnerCredentials & { decks?: ReturnType<typeof createPluginDeckRelay>; relay: BrowserPairingRelay; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean; sharePanel: boolean };
+type SyncReply = { deckCommand?: DeckDelivery; pending: unknown; paired: boolean; direct?: boolean };
 type RequestOptions = { token?: string; signal?: AbortSignal; keepalive?: boolean };
 type RemoteActivity = BrowserPerformActivity & { at: number };
 type EditorActivity = { requestId: string; action: EditorCommand['action']; result: EditorCommandResult; undone?: boolean };
@@ -145,7 +148,9 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
+export function StudioPairingPanel({ getPanel, activateCodeAudio, directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending }: {
+    getPanel: () => StudioPanel;
+    activateCodeAudio: () => Promise<boolean>;
     directPort: BrowserControlPort;
     project: StudioProject;
     projectName: string;
@@ -173,6 +178,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const [canControl, setCanControl] = useState(false);
     const [connectionRequest, setConnectionRequest] = useState<string | null>(null);
     const [requestExpiresAt, setRequestExpiresAt] = useState<number | null>(null);
+    const [deckGrant, setDeckGrant] = useState<{document: string; request: string} | null>(null);
     const [consentedDocument, setConsentedDocument] = useState<string | null>(null);
     const consentHintId = useId();
     const panelRef = useRef<HTMLDetailsElement>(null);
@@ -199,11 +205,12 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const currentSession = useRef<OwnerSession | null>(null);
     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
-    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
+    const currentProps = useRef({ getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge });
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
     const publicForm = connectionRequest !== null;
     const request = connectionRequest ? readConnectionRequest(connectionRequest) : null;
+    const deckOptIn = Boolean(request && deckGrant?.request === request.reference && deckGrant.document === directPort.read().id);
     const publicConsent = consentedDocument !== null && consentedDocument === directPort.read().id;
 
     useEffect(() => {
@@ -244,13 +251,14 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         return () => controller.abort();
     }, []);
 
-    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
-        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
+    useLayoutEffect(() => { currentProps.current = { getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge }; },
+        [getPanel, directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge]);
 
     useEffect(() => {
         const end = () => {
             startup.current?.abort();
             const active = currentSession.current;
+            active?.decks?.close();
             active?.direct?.close();
             currentSession.current = null;
             performSession.current?.close();
@@ -293,6 +301,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
+                    session.decks?.close();
                     session.direct?.close();
                     void relay(session.relay, ownerPath(session, 'revoke'), {}, { token: session.ownerToken, keepalive: true }).catch(() => {});
                     setReview(null);
@@ -306,6 +315,8 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (now >= session.pairExpiresAt && !wasPaired) {
                     setNotice('If this code has not been redeemed, disconnect and create a fresh one.');
                 }
+                const decks = session.decks?.snapshot();
+                const deckAck = session.decks?.ack();
                 const djSnapshot = session.dj.snapshot();
                 const commandUpdate = session.dj.update();
                 const djAck = session.dj.receipt();
@@ -325,15 +336,21 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const directSnapshot = session.direct?.snapshot();
                 attempt = perform.beginSync();
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
-                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
+                    snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(directSnapshot?.performance ? {performance: directSnapshot.performance} : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}), ...(decks ? { decks } : {}) },
                     ...(wireAck ? { ack: wireAck } : {}),
                     ...(commandUpdate ? { commandUpdate } : {}),
+                    ...(deckAck ? { deckAck } : {}),
                     ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
                 if (!isCurrent()) return;
+                if (deckAck) session.decks?.sent(deckAck);
+                if (result.paired && result.deckCommand && navigator.onLine && Date.now() < session.expiresAt) {
+                    session.decks?.receive(result.deckCommand);
+                }
                 if (commandUpdate) session.dj.sent(commandUpdate);
                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
                 if (wasPaired && !result.paired) {
+                    session.decks?.close();
                     session.dj.close();
                     setReview(null);
                 }
@@ -448,7 +465,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (!isCurrent()) return;
                 if (attempt) perform.failSync(attempt);
                 if (error instanceof PairingRefused && (error.status === 401 || error.status === 403)) {
-                    session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
+                    session.decks?.close(); session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
                     setReview(null); setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
                 }
                 setPaired(false);
@@ -491,6 +508,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             const djSnapshot = dj.snapshot();
             const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
             const shared = {
+                sharePanel: Boolean(publicRequest),
                 shareArrangement: !publicRequest && shareArrangement, shareSsnn: !publicRequest && shareSsnn,
                 shareVoice: !publicRequest && shareVoice, shareMixer: shareMixer || Boolean(direct), shareEditor: sharingEditor,
             };
@@ -505,6 +523,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             }
             const active: OwnerSession = {
                 ...result, ...shared, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'),
+                ...(publicRequest && deckOptIn ? { decks: createPluginDeckRelay() } : {}),
                 directResults: new Map(), shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
             if (publicRequest) {
@@ -512,7 +531,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     const res = await fetch('/api/strudel-plugin/approve', {
                         method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ connectionRequest: publicRequest, sessionId: active.sessionId, ownerToken: active.ownerToken }),
+                        body: JSON.stringify({ connectionRequest: publicRequest, sessionId: active.sessionId, ownerToken: active.ownerToken, ...(active.decks ? { allowDecks: true } : {}) }),
                         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
                     });
                     const result = await res.json();
@@ -539,6 +558,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             reviewedAcks.current.clear();
             setReview(null);
             setCanControl(false);
+            setDeckGrant(null);
             setShareDj(false);
             setCanPerform(false);
             setShareEditor(false);
@@ -570,6 +590,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const disconnect = async () => {
         const active = currentSession.current;
         if (!active) return;
+        active.decks?.close();
         active.direct?.close();
         active.dj.close();
         setReview(null);
@@ -598,6 +619,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     };
 
     const allowedEditorEdits = session?.allowEdit ?? (shareEditor && canEditEditor);
+    const panel = getPanel();
     const undoEditorActivity = async (entry: EditorActivity) => {
         if (!entry.result.ok || !('source' in entry.result) || entry.result.status !== 'applied') return;
         const result = await editorBridge.undoFromPanel(entry.result);
@@ -615,6 +637,18 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     return (
         <details ref={panelRef} data-studio-pairing-panel className="shrink-0 border-b border-white/10 px-3 py-2 text-xs text-slate-300">
             <summary className={styles.pairingDisclosure}>{publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}</summary>
+            {(sameOriginHosted || publicForm) && <section aria-label="Panel connection" className="my-2 grid gap-1">
+                <p>Panel <strong data-studio-panel-id>{panel.id}</strong> · {panel.room} / {panel.draft} · {panel.view.toUpperCase()}</p>
+                <dl>
+                    <div className="flex gap-2"><dt>Plugin account</dt><dd>{session?.sharePanel ? 'Confirmed at approval' : request ? 'Awaiting confirmation in this tab' : 'Sign in through the plugin'}</dd></div>
+                    <div className="flex gap-2"><dt>Panel access</dt><dd>{session?.sharePanel ? (paired ? 'Authorized' : 'Reconnecting') : 'Awaiting approval'}</dd></div>
+                    <div className="flex gap-2"><dt>Studio audio</dt><dd>{panel.audioUnlocked ? 'Active' : 'Needs activation'}</dd></div>
+                </dl>
+                {!session && !request && <a className="underline underline-offset-4" href="codex://new?prompt=Use%20StrudelAI%20to%20pair%20my%20existing%20studio.%20Give%20me%20the%20link%20to%20paste%20in%20my%20current%20panel.">Request a pairing link in Codex</a>}
+                {!panel.audioUnlocked && <button type="button" className="optical-key optical-key--secondary justify-self-start" onClick={async () => {
+                    if (!await activateCodeAudio()) setNotice('Audio could not start. Check your output device and activate audio again.');
+                }}>Activate Code audio</button>}
+            </section>}
             {!session && !publicForm && (
                 <a href="/install/index.html" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">
                     Get the StrudelAI plugin
@@ -629,6 +663,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                         <input aria-label="ChatGPT connection request" className={styles.pairingInput} value={connectionRequest ?? ''} maxLength={1024} autoComplete="off" spellCheck={false}
                             onChange={event => {
                                 const value = event.currentTarget.value;
+                                setDeckGrant(null);
                                 setConnectionRequest(value || null);
                                 setRequestExpiresAt(readConnectionRequest(value)?.expiresAt ?? null);
                                 setConsentedDocument(null);
@@ -641,6 +676,10 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                             checked={publicConsent} disabled={busy || !sameOriginHosted || !request}
                             onChange={event => setConsentedDocument(event.currentTarget.checked ? directPort.read().id : null)} />
                             Allow ChatGPT to edit track patterns and share mixer settings for gain, mute and solo</label>
+                        <label className={editorPermission}><input className={editorCheckbox} data-studio-pairing-decks type="checkbox"
+                            checked={deckOptIn} disabled={busy || !sameOriginHosted || !request}
+                            onChange={event => setDeckGrant(event.currentTarget.checked && request ? { document: directPort.read().id, request: request.reference } : null)} />
+                            Allow ChatGPT to control the DJ decks, EQ, filter, echo and crossfader</label>
                         {consentHint && <p id={consentHintId} role="status" className="my-2">{consentHint}</p>}
                         <button type="button" className="optical-key optical-key--commit" disabled={Boolean(consentHint)}
                             aria-describedby={consentHint ? consentHintId : undefined}

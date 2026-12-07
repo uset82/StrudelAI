@@ -19,6 +19,12 @@ The desktop callback registered in Auth0 is `http://127.0.0.1:32471/callback/AG-
 
 The desktop files under `public-plugin/codex/` share the studio skill, icon, endpoint and client ID with the portable directory package. After editing the shared files, run `python sync_marketplace.py`. Use `python sync_marketplace.py --check` to verify the desktop package. `package_plugin.py` builds the separate OpenAI directory ZIP.
 
+## Publish the 0.1.7 live DJ controls
+
+Apply `sites-live-dj-0.1.7.patch` in the existing Sites checkout. Check it with `git apply --check --ignore-space-change --ignore-whitespace` before applying. If the Site has advanced, reconcile its current changes with the patch. The patch was built and smoke-tested against the local Vinext integration baseline. It includes panel identity, the optional DJ permission, deck controls and the recorder. Keep the Site configuration and the existing OAuth endpoints.
+
+After the Worker smoke test, authorize one of two open tabs in the same room, enable DJ audio and confirm an eight-bar bass swap via `control_decks`. Check the saved WAV and project after reloading. Publish the matching Git marketplace revision after verifying the live Site.
+
 ## Deploy the 0.1.6 live-take changes to Sites
 
 Start from the current source of the existing StrudelAI Site. Integrate the live-take application and tests from the marketplace release. If the checkout already includes the handoff commit `b11cadb`, bring in the subsequent release changes and preserve the Site's existing Worker routes, configuration and arrangement routing.
@@ -117,7 +123,7 @@ Verify these exact routes after the owner publishes the deployment.
 | `GET /.well-known/openai-apps-challenge` | The portal's current plain-text domain challenge. |
 | `GET /.well-known/oauth-protected-resource/api/strudel-plugin/mcp` | Metadata identifying the public MCP URL, the configured issuer, and `studio:control`. |
 | `POST /api/strudel-plugin/mcp` without a bearer token | HTTP 401 with a bearer challenge pointing to the metadata URL. |
-| Connect with the official MCP client | An authorized user can list exactly five tools. A studio reference redeemed by another user is rejected. |
+| Connect with the official MCP client | An authorized user can list six tools, including control_decks. A studio reference redeemed by another user is rejected. |
 
 The separate Site-native `POST /mcp` route uses the Sites dispatch identity. Set `STRUDEL_PLUGIN_SITES_GATEWAY=1` only behind the verified Sites gateway that authenticates the user and strips caller-supplied identity headers. The directory route always uses OAuth.
 
@@ -129,7 +135,7 @@ The worker rehearsal used Vinext 1.0.0-beta.5 and Wrangler 4.92.0. The five-stag
 node test-sites-worker.mjs "/path/to/built-sites-project"
 ```
 
-The test loads the actual built worker with the project's Miniflare dependency. It checks the exact domain proof, public OAuth resource and scope, the five Site tools for a fixture gateway identity, and rejection of unsigned access and invalid browser approvals. All requests stay local. Direct dispatch preserves the HTTPS request origin that the Site gateway checks.
+The test loads the actual built worker with the project's Miniflare dependency. It checks the exact domain proof, public OAuth resource and scope, the six Site tools for a fixture gateway identity, and rejection of unsigned access and invalid browser approvals. All requests stay local. Direct dispatch preserves the HTTPS request origin that the Site gateway checks.
 
 Verify the public browser consent flow on the deployed worker. An authenticated call to `pair_studio` with empty arguments returns a link and a pending studio reference. Follow **Pair the intended Code tab** above and confirm that its same-origin `POST /api/strudel-plugin/approve` succeeds. The plugin can read or change that session only after browser approval.
 
@@ -137,7 +143,7 @@ For a local integration test, run `node test-public-http.mjs` in this folder wit
 
 ## Reviewer walkthrough
 
-The package defines five positive and three negative cases. Use a dedicated demo account, a disposable project, and an authenticated ChatGPT connection to the exact release. The intended outcome for each case is in `public-plugin/plugin.json`. The following walkthrough is ready to run once the development connection exists. A recording and results from the live host are pending.
+The package defines six positive and three negative cases. Use a dedicated demo account, a disposable project, and an authenticated ChatGPT connection to the exact release. The intended outcome for each case is in `public-plugin/plugin.json`. The following walkthrough is ready to run once the development connection exists. A recording and results from the live host are pending.
 
 1. Ask the plugin to connect to your studio. Follow **Pair the intended Code tab** above. Confirm the project and draft before selecting **Authorize this studio session**. Confirm the plugin cannot read tracks before approval and can name the active tracks afterward. Keep login steps and tokens outside the recording.
 2. With the mix stopped, ask for new boom-bap drums and a bass riff. Show the updated patterns in the editor, confirm the other tracks are intact, and start the result with **Run mix**.

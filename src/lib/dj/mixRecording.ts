@@ -3,8 +3,8 @@ import { getDjDownload, type DjDownloadEntry } from './downloadCatalog';
 import type { DjFileOrigin } from './media';
 import { TRACK_LIBRARY } from './patternLibrary';
 
-export const DJ_MIX_MAX_SECONDS = 120;
-export const DJ_MIX_MAX_PCM_BYTES = 24 * 1024 * 1024;
+export const DJ_MIX_MAX_SECONDS = 480;
+export const DJ_MIX_MAX_PCM_BYTES = 96 * 1024 * 1024;
 const FRAME_BYTES = 4; // interleaved stereo 16-bit little-endian PCM
 const MAX_MARKS = 2048;
 const cueTypes = ['play', 'pause', 'crossfade', 'cue', 'loop', 'sync'] as const;
@@ -50,6 +50,7 @@ export type DjMixRecorder = {
     readonly audioStartTime: number;
     readonly maxDurationSeconds: number;
     readonly finished: Promise<DjMixExport>;
+    recentBars: (bpm: number) => Blob;
     mark: (event: DjMixCueEvent) => void;
     stop: () => Promise<DjMixExport>;
     cancel: () => void;
@@ -306,6 +307,21 @@ export async function startDjMixRecording({
         get audioStartTime() { return (firstFrame ?? requestedFrame) / sampleRate; },
         maxDurationSeconds: limitFrames / sampleRate,
         finished,
+        recentBars(bpm) {
+            if (state !== 'recording') throw Error('Start a recording to review its master.');
+            if (!Number.isFinite(bpm) || bpm < 40 || bpm > 300) throw Error('Set the beatgrid tempo on the leading deck first.');
+            const count = Math.round(8 * 4 * 60 * sampleRate / bpm);
+            if (frames < count) throw Error('Wait until eight bars have been recorded.');
+            const tail: ArrayBuffer[] = [];
+            let remaining = count * FRAME_BYTES;
+            for (let i = chunks.length - 1; remaining > 0; i--) {
+                const part = chunks[i];
+                const length = Math.min(part.byteLength, remaining);
+                tail.push(length === part.byteLength ? part : part.slice(-length));
+                remaining -= length;
+            }
+            return new Blob([djMixPcmToWav(tail.reverse(), count, sampleRate)], {type: 'audio/wav'});
+        },
         mark(event) {
             if (state !== 'recording' || marks.length >= MAX_MARKS || !cueTypes.includes(event.type)) return;
             if (event.deck !== undefined && event.deck !== 'A' && event.deck !== 'B') return;

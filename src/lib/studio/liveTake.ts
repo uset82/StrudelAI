@@ -83,7 +83,7 @@ export class LiveTake {
         if (!clock || !(clock.secondsPerBar > 0)) throw Error('Run the Code mix before starting a take.');
         if (!Number.isInteger(config.bars) || config.bars < 1 || config.bars > 4096 ||
             !Number.isFinite(config.tailSeconds) || config.tailSeconds < 0 || config.tailSeconds > 60)
-            throw Error('Choose 1Ã¢â‚¬â€œ4096 bars and a tail of 0Ã¢â‚¬â€œ60 seconds.');
+            throw Error('Choose 1-4096 bars and a tail of 0-60 seconds.');
         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
         if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1)
             throw Error('The take tempo must match the playing Code transport.');
@@ -128,12 +128,24 @@ export class LiveTake {
         return result;
     }
     arm(command: LiveTakeCommand): LiveReceipt {
+        return this.reserve(command, false);
+    }
+
+    /** Local controls mean the next playable boundary. Dated controller commands retain their deadline. */
+    armNextAvailable(command: LiveTakeCommand): LiveReceipt {
+        return this.reserve(command, true);
+    }
+
+    private reserve(command: LiveTakeCommand, allowFollowingBoundary: boolean): LiveReceipt {
         const { requestId, timing } = command;
         const old = this.receipts.get(requestId);
         if (old) return old;
-        const targetBar = timing.quantize === 'next_bar' ? timing.afterBar + 1 : Math.ceil(timing.afterBar / 8) * 8 + 1;
-        this.receipts.set(requestId, {requestId,status:'armed',targetBar});
         const clock = this.options.clock();
+        const afterBar = allowFollowingBoundary && clock
+            ? Math.max(timing.afterBar, Math.floor(Math.max(clock.cycle, clock.scheduledThrough) - this.origin) + 1)
+            : timing.afterBar;
+        const targetBar = timing.quantize === 'next_bar' ? afterBar + 1 : Math.ceil(afterBar / 8) * 8 + 1;
+        this.receipts.set(requestId, {requestId,status:'armed',targetBar});
         const cycle = this.origin + targetBar - 1;
         if (!this.config || !clock || timing.takeId !== this.view.takeId || !Number.isInteger(timing.afterBar) ||
             timing.afterBar < 0 || timing.afterBar > Math.max(0,Math.floor(clock.cycle-this.origin)+1) ||

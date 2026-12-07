@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { DeckDelivery } from '../plugin/deckProtocol';
 import { STUDIO_TRACKS } from '../commands';
 import type { StudioDirectAck, StudioPairingDraft } from '../browser-pairing-types';
 import type {
@@ -168,6 +169,7 @@ export interface HostedCommandAckResult {
 }
 
 export interface HostedSyncResult {
+    deckCommand?: DeckDelivery;
     paired: boolean;
     pending: HostedPairingPendingItem | null;
     /** Explicit control request for this browser session. Ordinary draft deliveries omit this. */
@@ -291,7 +293,9 @@ export class HostedPairingError extends Error {
 
 export function copyHostedSnapshot(snapshot: HostedPairingSnapshot): HostedPairingSnapshot {
     return {
+        ...(snapshot.decks ? { decks: structuredClone(snapshot.decks) } : {}),
         revision: snapshot.revision,
+        ...(snapshot.panel ? { panel: { ...snapshot.panel } } : {}),
         ...(snapshot.performance ? { performance: structuredClone(snapshot.performance) } : {}),
         ...(snapshot.scoreState ? { scoreState: snapshot.scoreState } : {}),
         tracks: {

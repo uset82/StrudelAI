@@ -114,7 +114,7 @@ try {
     const bob = await connect('fixture-bob');
     const tools = (await alice.listTools()).tools;
     assert.deepEqual(tools.map(tool => tool.name).sort(),
-        ['edit_status', 'edit_tracks', 'mix_tracks', 'pair_studio', 'read_studio']);
+        ['control_decks', 'edit_status', 'edit_tracks', 'mix_tracks', 'pair_studio', 'read_studio']);
     const fx = { lpf: 0, reverb: 0, delay: 0, distortion: 0, speed: 0.5, pitch: 0.5 };
     const tracks = { drums: 's("bd")', bass: 'note("c2")', melody: '', voice: '', fx: '' };
     const mixer = { revision: 0, bpm: 95, tracks: Object.fromEntries(Object.keys(tracks)
@@ -172,7 +172,7 @@ try {
     assert.deepEqual(final.tracks, tracks);
     await owner('owner/' + grant.sessionId + '/revoke', {}, grant.ownerToken);
     assert.equal((await call(alice, 'read_studio', { studio })).isError, true);
-    console.log('PASS: Next routes, domain challenge, OAuth metadata and token verification, SDK negotiation, five tools, browser-only approval, pending access, track and mixer acknowledgements, user isolation and revocation.');
+    console.log('PASS: Next routes, domain challenge, OAuth metadata and token verification, SDK negotiation, six tools, browser-only approval, pending access, track and mixer acknowledgements, user isolation and revocation.');
 } finally {
     await Promise.allSettled(clients.map(client => client.close()));
     if (next && next.exitCode === null && next.signalCode === null) {
