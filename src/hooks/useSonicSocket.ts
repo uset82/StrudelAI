@@ -21,7 +21,16 @@ import {
 } from '@/lib/studio/arrangeChatPlan';
 import { applyAgentArrangementPatch, createDefaultArrangement } from '@/lib/arrangement/sessionSync';
 import { SSNNState } from '@/types/ssnn';
-import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning } from '../lib/strudel/engine';
+import { updateStrudel, initAudio, buildStrudelCode, evalStrudelCode, refreshAnalyser, addMusicGenSample, playMusicGenSample, formatStrudelDisplayCode, isStudioTransportAudioRunning, subscribeEngineAudioReady } from '../lib/strudel/engine';
+import { syncUnlockAudioContextWithPromise } from '@/lib/audio/mobileAudioUnlock';
+import {
+    AUDIO_RESUME_TIMEOUT_MS,
+    detectHostAudioContext,
+    readUserActivationState,
+    recordAudioStartupDiagnostic,
+    resumeAudioContextBounded,
+    updateAudioStartupDiagnostic,
+} from '@/lib/audio/audioStartupDiagnostics';
 import { buildStudioGardenPatch } from '@/lib/studio/gardenPlan';
 import { createGardenComparisonPort } from '@/lib/studio/gardenComparisonPort';
 import { applyGardenCandidate, applyGardenOriginalControls } from '@/lib/studio/gardenApply';
@@ -316,17 +325,39 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         currentCodeRef.current = currentCode;
     }, [currentCode]);
 
+    // Keep isAudioReady synchronized with the real Web Audio engine across all views
+    // (including when DJ mode initializes Strudel first or the browser suspends Web Audio).
+    useEffect(() => {
+        return subscribeEngineAudioReady((ready) => {
+            setIsAudioReady(ready);
+            if (ready) {
+                import('@/lib/strudel/engine').then(async ({ getAnalyser }) => {
+                    const node = await getAnalyser();
+                    setAnalyser((prev) => prev ?? node);
+                }).catch(() => {});
+            } else {
+                setPlaybackStatus((prev) => (prev === 'playing' ? 'locked' : prev));
+            }
+        });
+    }, []);
+
     // Helper: ensure audio is ready
     // Removed 'state' from dependency by using stateRef
     const ensureAudioReady = useCallback(async () => {
-        if (isAudioReady) return;
+        if (isAudioReady && isStudioTransportAudioRunning()) return;
         if (audioInitPromiseRef.current) return audioInitPromiseRef.current;
         audioInitRef.current = true;
+        // Kick off synchronous gesture-locked AudioContext unlock before any await.
+        syncUnlockAudioContextWithPromise();
 
         const initPromise = (async () => {
             try {
                 await withTimeout(initAudio(), AUDIO_INIT_TIMEOUT_MS, 'Audio initialization');
-                setIsAudioReady(true);
+                const running = isStudioTransportAudioRunning();
+                setIsAudioReady(running);
+                if (!running) {
+                    throw new Error('Audio context did not reach running state.');
+                }
                 // The useEffect will handle updateStrudel when isAudioReady changes
                 import('@/lib/strudel/engine').then(async ({ getAnalyser }) => {
                     const node = await getAnalyser();
@@ -334,6 +365,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 });
             } catch (e) {
                 audioInitRef.current = false;
+                setIsAudioReady(false);
                 throw e;
             } finally {
                 audioInitPromiseRef.current = null;
@@ -1489,20 +1521,77 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     }, [ensureAudioReady, isAudioReady, createBaseState, normalizeLocalPattern, applyAgentTrackUpdate, applyAgentStatePatch, discardVariation, requestVariation, openStudioDraft, runStudioCommand, postMusicRequest, receiveSsnn, sendCoding, codingEditorRef]);
 
     const startSession = useCallback(async () => {
+        const hostContext = detectHostAudioContext();
+        const activation = readUserActivationState();
+        const attempt = syncUnlockAudioContextWithPromise();
+        const diag = recordAudioStartupDiagnostic({
+            source: 'code',
+            action: 'start_session',
+            hostContext,
+            userActivationActive: activation.isActive,
+            userActivationEver: activation.hasBeenActive,
+            contextStateBefore: attempt.stateBefore,
+            contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+            resumeTimedOut: false,
+            sourceStarted: false,
+            outputPeakDbfs: null,
+            signalStatus: 'pending',
+            blockedByHost: false,
+            error: attempt.error,
+        });
         try {
-            if (isAudioReady) {
-                const { getAudioContext } = await import('@strudel/webaudio');
-                const context: AudioContext = getAudioContext();
-                if (context.state !== 'running' && context.state !== 'closed') await context.resume();
+            if (isAudioReady && attempt.ctx) {
+                const resumed = await resumeAudioContextBounded(attempt.ctx, {
+                    timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                    existingResume: attempt.resumePromise,
+                });
+                if (resumed.state !== 'running') {
+                    const msg = resumed.error ?? `Audio context stayed "${resumed.state}".`;
+                    updateAudioStartupDiagnostic(diag.attemptId, {
+                        contextStateAfter: resumed.state,
+                        resumeTimedOut: resumed.timedOut,
+                        signalStatus: 'context_locked',
+                        blockedByHost: hostContext === 'embedded',
+                        error: msg,
+                    });
+                    setIsAudioReady(false);
+                    setPlaybackStatus('error');
+                    setPlaybackError(msg);
+                    return false;
+                }
             } else {
                 await ensureAudioReady();
             }
             lastAppliedRef.current = '';
-            setPlaybackRetry((attempt) => attempt + 1);
-            return isStudioTransportAudioRunning();
+            setPlaybackRetry((attemptCount) => attemptCount + 1);
+            const running = isStudioTransportAudioRunning();
+            const ctxStateAfter = attempt.ctx?.state ?? (running ? 'running' : 'suspended');
+            updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: ctxStateAfter,
+                sourceStarted: running,
+                signalStatus: running ? 'pending' : 'context_locked',
+                blockedByHost: !running && hostContext === 'embedded',
+                error: running ? null : `Audio engine did not enter running state (${ctxStateAfter}).`,
+            });
+            if (!running) {
+                setIsAudioReady(false);
+                setPlaybackStatus('error');
+                setPlaybackError('Audio did not unlock in this host.');
+            }
+            return running;
         } catch (error) {
+            const msg = error instanceof Error ? error.message : 'Audio could not be started.';
+            const ctxStateAfter = attempt.ctx?.state ?? 'unavailable';
+            updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: ctxStateAfter,
+                resumeTimedOut: /timed out/i.test(msg),
+                signalStatus: 'context_locked',
+                blockedByHost: hostContext === 'embedded',
+                error: msg,
+            });
+            setIsAudioReady(false);
             setPlaybackStatus('error');
-            setPlaybackError(error instanceof Error ? error.message : 'Audio could not be started.');
+            setPlaybackError(msg);
             return false;
         }
     }, [ensureAudioReady, isAudioReady]);

@@ -1,4 +1,5 @@
-import { initAudio as initStrudelAudio, webaudioOutput, webaudioRepl } from '@strudel/webaudio';
+import { getAudioContext, initAudio as initStrudelAudio, webaudioOutput, webaudioRepl } from '@strudel/webaudio';
+import { AUDIO_RESUME_TIMEOUT_MS, resumeAudioContextBounded } from '@/lib/audio/audioStartupDiagnostics';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
 import { createScheduledHapFeed, type ScheduledHapEvent } from './scheduledHaps';
@@ -76,18 +77,17 @@ let sampleAudioContext: AudioContext | null = null;
 export async function getSampleAudioContext(): Promise<AudioContext> {
     if (sampleAudioContext && sampleAudioContext.state !== 'closed') {
         if (sampleAudioContext.state === 'suspended') {
-            await sampleAudioContext.resume();
+            await resumeAudioContextBounded(sampleAudioContext, { timeoutMs: AUDIO_RESUME_TIMEOUT_MS });
         }
         return sampleAudioContext;
     }
 
-    // Try to use Strudel's audio context
+    // Use statically imported Strudel audio context synchronously (no dynamic import delay).
     try {
-        const { getAudioContext } = await import('@strudel/webaudio');
         const ctx = getAudioContext();
         if (ctx) {
             sampleAudioContext = ctx;
-            return ctx;  // Return ctx directly since we just verified it's not null
+            return ctx;
         }
         throw new Error('Strudel AudioContext not available');
     } catch {
@@ -206,6 +206,38 @@ export function clearMusicGenCache(): void {
 
 let isInitialized = false;
 let transportAudioContext: AudioContext | null = null;
+let transportStateListenerCtx: AudioContext | null = null;
+const engineAudioReadyListeners = new Set<(ready: boolean) => void>();
+
+function notifyEngineAudioReady() {
+    const ready = isStudioTransportAudioRunning();
+    for (const listener of engineAudioReadyListeners) {
+        try {
+            listener(ready);
+        } catch {
+            /* ignore listener error */
+        }
+    }
+}
+
+function attachTransportContextListener(ctx: AudioContext) {
+    if (transportStateListenerCtx === ctx) return;
+    transportStateListenerCtx = ctx;
+    try {
+        ctx.addEventListener('statechange', notifyEngineAudioReady);
+    } catch {
+        /* older WebKit fallback */
+    }
+}
+
+/** Subscribe to real Web Audio running status across Code, Arrange, Garden, and DJ. */
+export function subscribeEngineAudioReady(listener: (ready: boolean) => void): () => void {
+    engineAudioReadyListeners.add(listener);
+    listener(isStudioTransportAudioRunning());
+    return () => {
+        engineAudioReadyListeners.delete(listener);
+    };
+}
 
 /** Check the main engine's existing context without creating or resuming one. */
 export function isStudioTransportAudioRunning(): boolean {
@@ -1235,8 +1267,39 @@ async function ensureSynths(ctx?: AudioContext) {
 
 export async function initAudio() {
     if (typeof window === 'undefined') return;
+    // Obtain and resume the shared AudioContext SYNCHRONOUSLY before any await so
+    // transient user activation is preserved in strict embedded side panes and iframes.
+    const ctx = getAudioContext();
+    attachTransportContextListener(ctx);
+    let initialResume: Promise<void> | null = null;
+    if (ctx.state !== 'running' && ctx.state !== 'closed') {
+        const resumePromise = ctx.resume();
+        initialResume = resumePromise;
+        void resumePromise.catch(() => {});
+        try {
+            const unlockBuf = ctx.createBuffer(1, 1, Math.max(8000, ctx.sampleRate || 44100));
+            const unlockSrc = ctx.createBufferSource();
+            unlockSrc.buffer = unlockBuf;
+            unlockSrc.connect(ctx.destination);
+            unlockSrc.start(0);
+        } catch {
+            /* non-fatal unlock hint */
+        }
+    }
+
     if (isInitialized) {
-        console.log('[initAudio] Already initialized');
+        transportAudioContext = ctx;
+        if (ctx.state !== 'running') {
+            const resumed = await resumeAudioContextBounded(ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: initialResume,
+            });
+            notifyEngineAudioReady();
+            if (resumed.state !== 'running') {
+                throw new Error(resumed.error ?? `Audio context stayed "${resumed.state}".`);
+            }
+        }
+        notifyEngineAudioReady();
         return;
     }
 
@@ -1284,24 +1347,6 @@ export async function initAudio() {
 
         console.log('[initAudio] Libraries loaded');
 
-        const { getAudioContext } = await import('@strudel/webaudio');
-        const ctx = getAudioContext();
-
-        // Request AudioContext resume and schedule a 1-frame silent unlock buffer BEFORE
-        // async worklet/module awaits so iOS Safari and WKWebView retain the user gesture.
-        if (ctx.state !== 'running' && ctx.state !== 'closed') {
-            void ctx.resume().catch(() => {});
-            try {
-                const unlockBuf = ctx.createBuffer(1, 1, Math.max(8000, ctx.sampleRate || 44100));
-                const unlockSrc = ctx.createBufferSource();
-                unlockSrc.buffer = unlockBuf;
-                unlockSrc.connect(ctx.destination);
-                unlockSrc.start(0);
-            } catch {
-                /* non-fatal unlock hint */
-            }
-        }
-
         // Proactively load the bundled superdough worklets. Some bundlers (Turbopack) can skip the default loader,
         // which later causes AudioWorkletNode() to throw InvalidStateError. Explicitly adding the module here keeps it safe.
         if (ctx.audioWorklet?.addModule && supradoughWorkletUrl) {
@@ -1319,11 +1364,17 @@ export async function initAudio() {
 
         console.log('[initAudio] Audio context state:', ctx.state);
 
-        // Ensure audio context is running (required for user interaction)
+        // Ensure audio context is running with a bounded wait so audio-blocked hosts never hang.
         if (ctx.state !== 'running') {
             console.log('[initAudio] Resuming audio context...');
-            await ctx.resume();
-            console.log('[initAudio] Audio context state after resume:', ctx.state);
+            const resumed = await resumeAudioContextBounded(ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: initialResume,
+            });
+            console.log('[initAudio] Audio context state after resume:', resumed.state);
+            if (resumed.state !== 'running') {
+                throw new Error(resumed.error ?? `Audio context stayed "${resumed.state}".`);
+            }
         }
 
         await ensureSynths(ctx);
@@ -1379,12 +1430,14 @@ export async function initAudio() {
 
         transportAudioContext = ctx;
         isInitialized = true;
+        notifyEngineAudioReady();
         console.log('[initAudio] ✅ SUCCESS - Strudel fully initialized');
 
     } catch (e) {
         console.error('[initAudio] ❌ FAILED at initialization:', e);
         transportAudioContext = null;
         isInitialized = false;
+        notifyEngineAudioReady();
         throw e;
     }
 }

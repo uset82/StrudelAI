@@ -18,9 +18,27 @@ import { getDjDownload } from '@/lib/dj/downloadCatalog';
 import { DJ_FILE_ACCEPT, DJ_FILE_DECODE_SAMPLE_RATE, djPcmBytes, djWaveformPeaks, hasDjAudioFileSignature, validateDjDecodedAudio, validateDjLocalFile, type DjFileOrigin } from '@/lib/dj/media';
 import { attachDjPcmMeter } from '@/lib/dj/pcm-meter';
 import { SILENCE_FLOOR_DBFS } from '@/lib/audio/pcmMeasurement';
+import { syncUnlockAudioContextWithPromise } from '@/lib/audio/mobileAudioUnlock';
+import {
+    AUDIO_RESUME_TIMEOUT_MS,
+    classifyPlaybackSignal,
+    detectHostAudioContext,
+    readUserActivationState,
+    recordAudioStartupDiagnostic,
+    resumeAudioContextBounded,
+    updateAudioStartupDiagnostic,
+    type AudioStartupDiagnostic,
+} from '@/lib/audio/audioStartupDiagnostics';
+import type { DjMixCueEvent } from '@/lib/dj/mixRecording';
+import {
+    getTransitionInvalidationReason,
+    type DjCancelledTransitionRecovery,
+    type DjTransitionEditAction,
+    type DjTransitionMixSnapshot,
+} from '@/lib/dj/transitionRecovery';
 import { DJPlatterWheel } from './DJPlatterWheel';
 import { useDJFaderDrag, useDJKnobDrag } from './useDJControlDrag';
-import { DJRecordingPanel } from './DJRecordingPanel';
+import { DJRecordingPanel, type DjRecordingEventSink } from './DJRecordingPanel';
 import { DJBeatSuggestion } from './DJBeatSuggestion';
 import { DJCuePanel, type DjCuePreviewHandle } from './DJCuePanel';
 import { DJDownloadCatalog } from './DJDownloadCatalog';
@@ -75,7 +93,7 @@ type UploadedLibraryItem = {
     name: string;
     bpm: number | null;
     downbeatSec: number | null;
-    gridSource?: 'artist-tempo' | 'user-grid';
+    gridSource?: 'verified-demo' | 'artist-tempo' | 'user-grid';
     bpmSource?: 'declared' | 'measured' | 'user';
     audioBuffer: AudioBuffer;
     waveform: number[];
@@ -83,6 +101,7 @@ type UploadedLibraryItem = {
 };
 type LibraryItem = SyntheticLibraryItem | UploadedLibraryItem;
 type DeckSource = { kind: 'synthetic'; index: number } | { kind: 'uploaded'; id: string };
+type QueuedDeckLoad = { source: DeckSource; label: string };
 type BrowseGridInfo = DjBeatgrid & Pick<UploadedLibraryItem, 'id' | 'gridSource' | 'audioBuffer'>;
 
 const SYNTH_LIBRARY: SyntheticLibraryItem[] = TRACK_LIBRARY.map((t, idx) => ({
@@ -206,9 +225,16 @@ async function decodeDemo(demo: typeof demoTracks[number], request: AbortSignal,
     request.throwIfAborted();
     const problem = validateDjDecodedAudio(audioBuffer, libraryBytes);
     if (problem) throw new Error(problem);
-    return { kind: 'uploaded', id: demo.id, name: demo.title, bpm: demo.bpm, bpmSource: 'declared', downbeatSec: null,
-        gridSource: 'artist-tempo', audioBuffer, waveform: djWaveformPeaks(audioBuffer),
-        origin: { kind: 'cc0-demo', artist: demo.artist, sourcePage: demo.sourcePage, license: 'CC0-1.0' } };
+    const meta = demo as typeof demoTracks[number] & { downbeatSec?: number; gridVerified?: boolean };
+    const downbeatSec = typeof meta.downbeatSec === 'number' && Number.isFinite(meta.downbeatSec) && meta.downbeatSec >= 0 && meta.downbeatSec < audioBuffer.duration
+        ? meta.downbeatSec
+        : null;
+    const gridSource: UploadedLibraryItem['gridSource'] = meta.gridVerified && downbeatSec !== null ? 'verified-demo' : 'artist-tempo';
+    return {
+        kind: 'uploaded', id: demo.id, name: demo.title, bpm: demo.bpm, bpmSource: 'declared', downbeatSec,
+        gridSource, audioBuffer, waveform: djWaveformPeaks(audioBuffer),
+        origin: { kind: 'cc0-demo', artist: demo.artist, sourcePage: demo.sourcePage, license: 'CC0-1.0' },
+    };
 }
 
 export function DJMixerView({ bpm = 120, active = true, ownsClock = false, transitionProposal, djSetProposal, onDismissDjSet, actionsRef, onDjNotice, onTransitionEnd }: DJMixerViewProps) {
@@ -224,7 +250,19 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [transitionStatus, setTransitionStatus] = useState('');
     const [approvedSetPlan, setApprovedSetPlan] = useState<StudioDjSetPlan | null>(null);
     const [cuedFollower, setCuedFollower] = useState<DeckId | null>(null);
-    const armedFollower = useRef<DeckId | null>(null);
+    const armedFollower = useRef<{ deck: DeckId; assetId: string; scheduledAt: number; cueSec: number; startedLogged: boolean } | null>(null);
+    const recorderSinkRef = useRef<DjRecordingEventSink | null>(null);
+    const markCueEvent = useCallback((event: DjMixCueEvent, atAudioTime?: number) => {
+        recorderSinkRef.current?.mark(event, atAudioTime);
+    }, []);
+    const activeTransitionStyleRef = useRef<DjSmartTransitionStyle>('smooth_blend');
+    const activeTransitionFromRef = useRef<DeckId>('A');
+    const transitionSnapshotRef = useRef<DjTransitionMixSnapshot | null>(null);
+    const [cancelledRecovery, setCancelledRecovery] = useState<DjCancelledTransitionRecovery | null>(null);
+    const [djAudioDiagnostic, setDjAudioDiagnostic] = useState<AudioStartupDiagnostic | null>(null);
+    const queuedLoadsRef = useRef<Record<DeckId, QueuedDeckLoad | null>>({ A: null, B: null });
+    const [queuedLoads, setQueuedLoads] = useState<Record<DeckId, QueuedDeckLoad | null>>({ A: null, B: null });
+    const pendingAssignQueuedRef = useRef<((deck: DeckId, source: DeckSource) => void) | null>(null);
     const chatPreview = useRef<{ intent: DjTransitionIntent; stamp: string } | null>(null);
     const [loadedSetPhrase, setLoadedSetPhrase] = useState<{ id: string; intent: DjTransitionIntent; previousChatId: string | undefined } | null>(null);
 
@@ -259,6 +297,21 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         if (locked) cancelPendingDemo('Set load cancelled because recording started. Your decks are unchanged.');
         recordingLock.current = locked;
         setRecordingActive(locked);
+        if (!locked) {
+            const pending = queuedLoadsRef.current;
+            const appliedDecks: string[] = [];
+            for (const deck of ['A', 'B'] as const) {
+                const entry = pending[deck];
+                if (!entry) continue;
+                queuedLoadsRef.current = { ...queuedLoadsRef.current, [deck]: null };
+                pendingAssignQueuedRef.current?.(deck, entry.source);
+                appliedDecks.push(`Deck ${deck} (${entry.label})`);
+            }
+            if (appliedDecks.length > 0) {
+                setQueuedLoads({ A: null, B: null });
+                setMediaStatus({ message: `Recording finished. Loaded queued source: ${appliedDecks.join(', ')}.` });
+            }
+        }
     }, [cancelPendingDemo]);
 
     const [deckASource, setDeckASource] = useState<DeckSource>({ kind: 'synthetic', index: 0 });
@@ -357,6 +410,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const loadedUploadARef = useRef<string | null>(null);
     const loadedUploadBRef = useRef<string | null>(null);
     const mixerMounted = useRef(true);
+    const localUnlock = useRef(false);
 
     const setFaderPosition = useCallback((position: number) => {
         crossfaderRef.current = position;
@@ -374,13 +428,55 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
     }, []);
 
+    const captureMixSnapshot = useCallback((): DjTransitionMixSnapshot => ({
+        crossfader: crossfaderRef.current,
+        deckAFader,
+        deckBFader,
+        deckAEqLow,
+        deckAEqMid,
+        deckAEqHigh,
+        deckBEqLow,
+        deckBEqMid,
+        deckBEqHigh,
+        killLowA,
+        killMidA,
+        killHighA,
+        killLowB,
+        killMidB,
+        killHighB,
+        deckAFilter,
+        deckBFilter,
+        echoA,
+        reverbA,
+        echoB,
+        reverbB,
+    }), [
+        deckAFader, deckBFader,
+        deckAEqLow, deckAEqMid, deckAEqHigh,
+        deckBEqLow, deckBEqMid, deckBEqHigh,
+        killLowA, killMidA, killHighA,
+        killLowB, killMidB, killHighB,
+        deckAFilter, deckBFilter,
+        echoA, reverbA, echoB, reverbB,
+    ]);
+
     const cancelTransition = useCallback((reason = 'Transition cancelled. The mixer holds the current crossfader position.', end: 'manual_override' | 'stopped' | 'revoked' = 'manual_override') => {
         chatPreview.current = null;
         const hadSmartRaf = smartFadeRafRef.current !== null;
         clearStyleTimers();
         const plan = transitionRef.current;
+        const activeStyle = activeTransitionStyleRef.current;
+        const activeFrom = activeTransitionFromRef.current;
+        const snapshot = transitionSnapshotRef.current;
         if (!plan) {
             if (hadSmartRaf) {
+                transitionSnapshotRef.current = null;
+                markCueEvent({ type: 'transition_cancelled', deck: activeFrom, style: activeStyle, reason });
+                if (snapshot && end === 'manual_override') {
+                    setCancelledRecovery({ reason, style: activeStyle, from: activeFrom, snapshot, cancelledAtMs: Date.now() });
+                } else {
+                    setCancelledRecovery(null);
+                }
                 setTransitionStatus(reason);
                 onDjNotice?.(reason);
                 onTransitionEnd?.(end);
@@ -388,10 +484,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             return;
         }
         transitionRef.current = null;
+        transitionSnapshotRef.current = null;
         const audio = djAudioRef.current;
         if (audio) {
             if (armedFollower.current && audio.ctx.currentTime < plan.when) {
-                const a = armedFollower.current === 'A';
+                const a = armedFollower.current.deck === 'A';
                 (a ? audio.deckA : audio.deckB).deck.pause();
                 (a ? setDeckAPlaying : setDeckBPlaying)(false);
             }
@@ -400,15 +497,65 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
         setTransition(null);
         armedFollower.current = null;
+        markCueEvent({ type: 'transition_cancelled', deck: plan.intent.from, style: activeStyle, bars: plan.intent.bars, reason });
+        if (snapshot && end === 'manual_override') {
+            setCancelledRecovery({ reason, style: activeStyle, from: plan.intent.from, snapshot, cancelledAtMs: Date.now() });
+        } else {
+            setCancelledRecovery(null);
+        }
         setTransitionStatus(reason);
         onDjNotice?.(reason);
         onTransitionEnd?.(end);
-    }, [clearStyleTimers, onDjNotice, onTransitionEnd, setFaderPosition]);
+    }, [clearStyleTimers, markCueEvent, onDjNotice, onTransitionEnd, setFaderPosition]);
+
+    const holdCancelledMix = useCallback(() => {
+        if (!cancelledRecovery) return;
+        markCueEvent({ type: 'transition_recovery', deck: cancelledRecovery.from, style: cancelledRecovery.style, recovery: 'hold' });
+        setCancelledRecovery(null);
+        setTransitionStatus('Holding current mix settings after transition cancellation.');
+    }, [cancelledRecovery, markCueEvent]);
+
+    const restorePreTransitionMix = useCallback(() => {
+        if (!cancelledRecovery) return;
+        const { snapshot, from, style } = cancelledRecovery;
+        setFaderPosition(snapshot.crossfader);
+        setDeckAFader(snapshot.deckAFader);
+        setDeckBFader(snapshot.deckBFader);
+        setDeckAEqLow(snapshot.deckAEqLow);
+        setDeckAEqMid(snapshot.deckAEqMid);
+        setDeckAEqHigh(snapshot.deckAEqHigh);
+        setDeckBEqLow(snapshot.deckBEqLow);
+        setDeckBEqMid(snapshot.deckBEqMid);
+        setDeckBEqHigh(snapshot.deckBEqHigh);
+        setKillLowA(snapshot.killLowA);
+        setKillMidA(snapshot.killMidA);
+        setKillHighA(snapshot.killHighA);
+        setKillLowB(snapshot.killLowB);
+        setKillMidB(snapshot.killMidB);
+        setKillHighB(snapshot.killHighB);
+        setDeckAFilter(snapshot.deckAFilter);
+        setDeckBFilter(snapshot.deckBFilter);
+        setEchoA(snapshot.echoA);
+        setReverbA(snapshot.reverbA);
+        setEchoB(snapshot.echoB);
+        setReverbB(snapshot.reverbB);
+        markCueEvent({ type: 'transition_recovery', deck: from, style, recovery: 'restore' });
+        setCancelledRecovery(null);
+        setTransitionStatus('Restored pre-transition mix settings (crossfader, EQ, kills, filters, and FX).');
+    }, [cancelledRecovery, markCueEvent, setFaderPosition]);
+
+    const maybeInvalidateTransition = useCallback((action: DjTransitionEditAction): boolean => {
+        if (!transitionRef.current && smartFadeRafRef.current === null) return false;
+        const reason = getTransitionInvalidationReason(action, activeTransitionStyleRef.current, activeTransitionFromRef.current);
+        if (!reason) return false;
+        cancelTransition(reason, 'manual_override');
+        return true;
+    }, [cancelTransition]);
 
     const moveCrossfader = useCallback((position: number) => {
-        cancelTransition('Transition cancelled by the manual crossfader.');
+        maybeInvalidateTransition({ kind: 'crossfader' });
         setFaderPosition(clamp(position, -1, 1));
-    }, [cancelTransition, setFaderPosition]);
+    }, [maybeInvalidateTransition, setFaderPosition]);
 
     useEffect(() => {
         setTabSupported(supportsDjTabAudioCapture());
@@ -451,6 +598,89 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         };
     }, [clearStyleTimers, djLayerId]);
 
+    const deckItemsRef = useRef<{ A: LibraryItem; B: LibraryItem }>({
+        A: SYNTH_LIBRARY[0],
+        B: SYNTH_LIBRARY[Math.min(1, SYNTH_LIBRARY.length - 1)],
+    });
+    const mixerGainStateRef = useRef({
+        masterVolume: 1,
+        deckAFader: 1,
+        deckBFader: 1,
+        deckAVolume: 0.8,
+        deckBVolume: 0.8,
+    });
+    mixerGainStateRef.current = { masterVolume, deckAFader, deckBFader, deckAVolume, deckBVolume };
+
+    const isDeckMutedByMixer = useCallback((deck: DeckId) => {
+        const g = mixerGainStateRef.current;
+        const gains = djTransitionGains((crossfaderRef.current + 1) / 2);
+        const crossGain = deck === 'A' ? gains.a : gains.b;
+        const fader = deck === 'A' ? g.deckAFader : g.deckBFader;
+        const trim = deck === 'A' ? g.deckAVolume : g.deckBVolume;
+        return g.masterVolume <= 0.005 || fader <= 0.005 || trim <= 0.005 || crossGain <= 0.005;
+    }, []);
+
+    const scheduleMasterSignalVerification = useCallback((
+        deck: DeckId,
+        assetId: string,
+        attemptId: number | null,
+        audio: DjAudio,
+    ) => {
+        const hostContext = detectHostAudioContext();
+        window.setTimeout(() => {
+            if (!mixerMounted.current) return;
+            const channel = deck === 'A' ? audio.deckA : audio.deckB;
+            const sounding = channel.deck.isActivelySounding() || deckItemsRef.current[deck].kind === 'synthetic';
+            if (!sounding) return;
+            const masterPeak = audio.masterMeter.read();
+            const deckPeak = channel.meter.read();
+            const peakDbfs = Math.max(masterPeak, deckPeak);
+            const muted = isDeckMutedByMixer(deck);
+            const signalStatus = classifyPlaybackSignal({
+                contextState: audio.ctx.state,
+                sourceStarted: true,
+                outputPeakDbfs: masterPeak,
+                mixerMuted: muted,
+                hostContext,
+            });
+            if (attemptId !== null) {
+                const updated = updateAudioStartupDiagnostic(attemptId, {
+                    contextStateAfter: audio.ctx.state,
+                    sourceStarted: true,
+                    outputPeakDbfs: masterPeak,
+                    signalStatus,
+                    blockedByHost: signalStatus === 'silent_host_blocked' || (hostContext === 'embedded' && audio.ctx.state !== 'running'),
+                    ...(signalStatus === 'silent_host_blocked'
+                        ? { error: 'Embedded host produced zero PCM output after starting an unmuted source.' }
+                        : {}),
+                });
+                if (updated) setDjAudioDiagnostic(updated);
+            }
+            if (signalStatus === 'signal_confirmed') {
+                markCueEvent({ type: 'master_signal', deck, assetId, peakDbfs: masterPeak, outcome: 'ok' });
+            } else if (signalStatus === 'muted_by_mixer') {
+                markCueEvent({
+                    type: 'muted_signal',
+                    deck,
+                    assetId,
+                    peakDbfs: peakDbfs,
+                    outcome: 'muted',
+                    reason: 'Deck source is running, but mixer fader, trim, master, or crossfader muted the master output.',
+                });
+            } else if (signalStatus === 'silent_host_blocked') {
+                markCueEvent({
+                    type: 'muted_signal',
+                    deck,
+                    assetId,
+                    peakDbfs: masterPeak,
+                    outcome: 'failed',
+                    reason: 'Embedded host produced silent master output despite an active, unmuted source.',
+                });
+                setTransitionStatus('This embedded pane kept DJ audio silent after starting playback. Use Open in browser.');
+            }
+        }, 220);
+    }, [isDeckMutedByMixer, markCueEvent]);
+
     const beginAudioInit = useCallback(() => {
         if (audioInitPromiseRef.current) return audioInitPromiseRef.current;
 
@@ -466,66 +696,81 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         return promise;
     }, []);
 
-    const ensureDjAudio = useCallback(async () => {
-        await beginAudioInit();
+    const buildDjMixerGraphSync = useCallback((ctx: AudioContext): DjAudio => {
+        if (djAudioRef.current && djAudioRef.current.ctx === ctx) return djAudioRef.current;
+        const master = ctx.createGain();
+        // Leave 3 dB for overlapping signals at the center of the equal-power fade.
+        // This is headroom, not a limiter; large EQ boosts can still clip.
+        master.gain.value = DJ_HEADROOM_GAIN;
+        const splitCue = createDjSplitCueRouter(ctx, master);
+
+        const loadPadSound = createDjSamplerBank(ctx);
+        DJ_SAMPLER_LABELS.forEach((_, index) => { void loadPadSound(index).catch(() => {}); });
+
+        const createChannel = (deckId: DeckId, onTrackEnded: () => void): DjChannel => {
+            const input = ctx.createGain();
+            const fxChain = createDjDeckFxChain(ctx);
+
+            const postMix = ctx.createGain();
+            postMix.gain.value = 0;
+            const crossMix = ctx.createGain();
+            crossMix.gain.value = Math.SQRT1_2;
+
+            input.connect(fxChain.input);
+            fxChain.output.connect(postMix);
+            postMix.connect(crossMix);
+            crossMix.connect(master);
+
+            const deck = new AudioDeck(ctx, input, onTrackEnded);
+            deck.attachScratchController(new TurntableScratchController(ctx, input));
+            const sampler = createDjDeckSampler(input, loadPadSound, (index, on) => {
+                if (!mixerMounted.current) return;
+                const setPads = deckId === 'A' ? setSamplerPadsA : setSamplerPadsB;
+                setPads(current => current.map((value, pad) => pad === index ? on : value));
+            });
+            return { input, fxChain, postMix, crossMix, deck, sampler, meter: attachDjPcmMeter(crossMix) };
+        };
+
+        const engine: DjAudio = {
+            ctx,
+            master,
+            splitCue,
+            masterMeter: attachDjPcmMeter(master),
+            deckA: createChannel('A', () => {
+                cancelTransition('Transition stopped because Deck A reached the end.', 'stopped');
+                setDeckAPlaying(false);
+            }),
+            deckB: createChannel('B', () => {
+                cancelTransition('Transition stopped because Deck B reached the end.', 'stopped');
+                setDeckBPlaying(false);
+            }),
+        };
+
+        djAudioRef.current = engine;
+        setDjAudioVersion((v) => v + 1);
+        return engine;
+    }, [cancelTransition]);
+
+    const ensureDjAudio = useCallback(async (providedCtx?: AudioContext | null) => {
         if (djAudioRef.current) return djAudioRef.current;
+        if (providedCtx && providedCtx.state !== 'closed') {
+            if (!mixerMounted.current) throw new Error('Mixer closed');
+            return buildDjMixerGraphSync(providedCtx);
+        }
         if (djAudioInitPromiseRef.current) return djAudioInitPromiseRef.current;
 
         const promise = (async () => {
-            const { getSampleAudioContext } = await loadStrudelEngine();
-            const ctx = await getSampleAudioContext();
+            // Fast path: obtain shared Web Audio context synchronously without blocking on
+            // dynamic Strudel chunk loading or network drum-sample probes.
+            const direct = syncUnlockAudioContextWithPromise();
+            let ctx = direct.ctx;
+            if (!ctx) {
+                await beginAudioInit();
+                const { getSampleAudioContext } = await loadStrudelEngine();
+                ctx = await getSampleAudioContext();
+            }
             if (!mixerMounted.current) throw new Error('Mixer closed');
-            const master = ctx.createGain();
-            // Leave 3 dB for overlapping signals at the center of the equal-power fade.
-            // This is headroom, not a limiter; large EQ boosts can still clip.
-            master.gain.value = DJ_HEADROOM_GAIN;
-            const splitCue = createDjSplitCueRouter(ctx, master);
-
-            const loadPadSound = createDjSamplerBank(ctx);
-            DJ_SAMPLER_LABELS.forEach((_, index) => { void loadPadSound(index).catch(() => {}); });
-
-            const createChannel = (deckId: DeckId, onTrackEnded: () => void): DjChannel => {
-                const input = ctx.createGain();
-                const fxChain = createDjDeckFxChain(ctx);
-
-                const postMix = ctx.createGain();
-                postMix.gain.value = 0;
-                const crossMix = ctx.createGain();
-                crossMix.gain.value = Math.SQRT1_2;
-
-                input.connect(fxChain.input);
-                fxChain.output.connect(postMix);
-                postMix.connect(crossMix);
-                crossMix.connect(master);
-
-                const deck = new AudioDeck(ctx, input, onTrackEnded);
-                deck.attachScratchController(new TurntableScratchController(ctx, input));
-                const sampler = createDjDeckSampler(input, loadPadSound, (index, on) => {
-                    if (!mixerMounted.current) return;
-                    const setPads = deckId === 'A' ? setSamplerPadsA : setSamplerPadsB;
-                    setPads(current => current.map((value, pad) => pad === index ? on : value));
-                });
-                return { input, fxChain, postMix, crossMix, deck, sampler, meter: attachDjPcmMeter(crossMix) };
-            };
-
-            const engine: DjAudio = {
-                ctx,
-                master,
-                splitCue,
-                masterMeter: attachDjPcmMeter(master),
-                deckA: createChannel('A', () => {
-                    cancelTransition('Transition stopped because Deck A reached the end.');
-                    setDeckAPlaying(false);
-                }),
-                deckB: createChannel('B', () => {
-                    cancelTransition('Transition stopped because Deck B reached the end.');
-                    setDeckBPlaying(false);
-                }),
-            };
-
-            djAudioRef.current = engine;
-            setDjAudioVersion((v) => v + 1);
-            return engine;
+            return buildDjMixerGraphSync(ctx);
         })();
 
         djAudioInitPromiseRef.current = promise;
@@ -534,11 +779,19 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         } finally {
             djAudioInitPromiseRef.current = null;
         }
-    }, [beginAudioInit, cancelTransition]);
+    }, [beginAudioInit, buildDjMixerGraphSync]);
 
     const getRecordingSource = useCallback(async () => {
         if (mediaRequest.current) throw new Error('Wait for the audio source change to finish.');
-        return (await ensureDjAudio()).master;
+        const attempt = syncUnlockAudioContextWithPromise();
+        const resumed = await resumeAudioContextBounded(attempt.ctx, {
+            timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+            existingResume: attempt.resumePromise,
+        });
+        if (!attempt.ctx || resumed.state !== 'running') {
+            throw new Error(resumed.error ?? 'Start the DJ audio engine in a browser that supports audio recording.');
+        }
+        return (await ensureDjAudio(attempt.ctx)).master;
     }, [ensureDjAudio]);
 
     const getCueGraph = useCallback(() => ensureDjAudio().then(({ ctx, deckA, deckB, splitCue }) => ({
@@ -546,32 +799,150 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         openSplitCue: splitCue.open,
     })), [ensureDjAudio]);
 
-    const cancelPhaseJump = useCallback(() => {
-        cancelTransition('Transition cancelled after a deck timing or source change.');
+    const cancelScheduledSeekOnly = useCallback(() => {
         const audio = djAudioRef.current;
         const cancelledA = audio?.deckA.deck.cancelScheduledSeek();
         const cancelledB = audio?.deckB.deck.cancelScheduledSeek();
         if (cancelledA || cancelledB) setBeatMatchStatus('Pending phase alignment cancelled.');
-    }, [cancelTransition]);
+    }, []);
+
+    const cancelPhaseJump = useCallback((reason = 'Transition cancelled after a deck timing or source change.') => {
+        cancelTransition(reason);
+        cancelScheduledSeekOnly();
+    }, [cancelScheduledSeekOnly, cancelTransition]);
 
     const toggleReference = useCallback((deck: DeckId) => {
-        cancelPhaseJump();
+        // Switching headphone/Beat-Match reference never invalidates a running transition.
+        maybeInvalidateTransition({ kind: 'cue_reference', deck });
         setCueDeck(current => current === deck ? null : deck);
-    }, [cancelPhaseJump]);
+    }, [maybeInvalidateTransition]);
 
-    const toggleDeckAPlay = useCallback(() => {
+    const toggleDeckPlay = useCallback((deck: DeckId) => {
+        const isA = deck === 'A';
+        const currentlyPlaying = isA ? deckAPlaying : deckBPlaying;
+        const setPlaying = isA ? setDeckAPlaying : setDeckBPlaying;
+        const item = deckItemsRef.current[deck];
         cancelPendingDemo('Set load cancelled after a transport change. Your deck selections are unchanged.');
-        cancelPhaseJump();
-        void beginAudioInit();
-        setDeckAPlaying(!deckAPlaying);
-    }, [beginAudioInit, cancelPendingDemo, cancelPhaseJump, deckAPlaying]);
 
-    const toggleDeckBPlay = useCallback(() => {
-        cancelPendingDemo('Set load cancelled after a transport change. Your deck selections are unchanged.');
-        cancelPhaseJump();
-        void beginAudioInit();
-        setDeckBPlaying(!deckBPlaying);
-    }, [beginAudioInit, cancelPendingDemo, cancelPhaseJump, deckBPlaying]);
+        if (currentlyPlaying) {
+            maybeInvalidateTransition({ kind: 'stop_deck', deck });
+            cancelScheduledSeekOnly();
+            const audio = djAudioRef.current;
+            (isA ? audio?.deckA : audio?.deckB)?.deck.pause();
+            setPlaying(false);
+            return;
+        }
+
+        // Starting playback: unlock audio synchronously in the click gesture and NEVER show as playing if unlock fails.
+        markCueEvent({ type: 'play_requested', deck, assetId: item.id });
+        const hostContext = detectHostAudioContext();
+        const activation = readUserActivationState();
+        const attempt = syncUnlockAudioContextWithPromise();
+        const diag = recordAudioStartupDiagnostic({
+            source: 'dj',
+            action: `play_deck_${deck}`,
+            hostContext,
+            userActivationActive: activation.isActive,
+            userActivationEver: activation.hasBeenActive,
+            contextStateBefore: attempt.stateBefore,
+            contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+            resumeTimedOut: false,
+            sourceStarted: false,
+            outputPeakDbfs: null,
+            signalStatus: 'pending',
+            blockedByHost: false,
+            error: attempt.error,
+        });
+
+        const startSyntheticOrFile = async () => {
+            const resumed = await resumeAudioContextBounded(attempt.ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: attempt.resumePromise,
+            });
+            if (!mixerMounted.current) return;
+            if (!attempt.ctx || resumed.state !== 'running') {
+                localUnlock.current = false;
+                const reason = resumed.error ?? `Audio context stayed "${resumed.state}".`;
+                const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                    contextStateAfter: resumed.state,
+                    resumeTimedOut: resumed.timedOut,
+                    sourceStarted: false,
+                    signalStatus: 'context_locked',
+                    blockedByHost: hostContext === 'embedded',
+                    error: reason,
+                });
+                if (updated) setDjAudioDiagnostic(updated);
+                markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason });
+                setTransitionStatus(
+                    hostContext === 'embedded'
+                        ? `Deck ${deck} could not start: embedded pane blocked audio unlock. Use Open in browser.`
+                        : `Deck ${deck} could not start: ${reason}`,
+                );
+                return;
+            }
+            const audio = await ensureDjAudio(attempt.ctx);
+            if (!mixerMounted.current) return;
+            localUnlock.current = true;
+            if (item.kind === 'synthetic') {
+                void beginAudioInit().catch(() => {});
+            } else {
+                const channel = isA ? audio.deckA : audio.deckB;
+                const loaded = isA ? loadedUploadARef : loadedUploadBRef;
+                if (loaded.current !== item.id || !channel.deck.isLoaded()) {
+                    channel.deck.load(item.audioBuffer);
+                    const prevLoop = loopsRef.current[deck];
+                    if (prevLoop) channel.deck.setLoop(prevLoop);
+                    loaded.current = item.id;
+                }
+                channel.deck.play();
+                if (!channel.deck.isPlaying()) {
+                    const reason = `Deck ${deck} audio source failed to start.`;
+                    const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                        contextStateAfter: audio.ctx.state,
+                        sourceStarted: false,
+                        signalStatus: 'context_locked',
+                        blockedByHost: hostContext === 'embedded',
+                        error: reason,
+                    });
+                    if (updated) setDjAudioDiagnostic(updated);
+                    markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason });
+                    return;
+                }
+            }
+            const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: audio.ctx.state,
+                sourceStarted: true,
+                signalStatus: 'pending',
+                blockedByHost: false,
+                error: null,
+            });
+            if (updated) setDjAudioDiagnostic(updated);
+            setPlaying(true);
+            markCueEvent({
+                type: 'source_started',
+                deck,
+                assetId: item.id,
+                trackOffsetSeconds: item.kind === 'uploaded' ? (isA ? audio.deckA : audio.deckB).deck.getCurrentTimeSec() : 0,
+                outcome: 'ok',
+            });
+            scheduleMasterSignalVerification(deck, item.id, diag.attemptId, audio);
+        };
+
+        void startSyntheticOrFile();
+    }, [
+        beginAudioInit,
+        cancelPendingDemo,
+        cancelScheduledSeekOnly,
+        deckAPlaying,
+        deckBPlaying,
+        ensureDjAudio,
+        markCueEvent,
+        maybeInvalidateTransition,
+        scheduleMasterSignalVerification,
+    ]);
+
+    const toggleDeckAPlay = useCallback(() => toggleDeckPlay('A'), [toggleDeckPlay]);
+    const toggleDeckBPlay = useCallback(() => toggleDeckPlay('B'), [toggleDeckPlay]);
 
     useEffect(() => {
         if (!transition) return;
@@ -580,7 +951,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         let raf = 0;
         let running = false;
         const stateChanged = () => {
-            if (audio.ctx.state !== 'running') cancelTransition('Transition cancelled because browser audio stopped.');
+            if (audio.ctx.state !== 'running') cancelTransition('Transition cancelled because browser audio stopped.', 'stopped');
         };
         const tick = () => {
             if (transitionRef.current !== transition) return;
@@ -588,16 +959,45 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             const time = audio.ctx.currentTime;
             if (time >= transition.end) {
                 transitionRef.current = null;
+                transitionSnapshotRef.current = null;
                 armedFollower.current = null;
                 setFaderPosition(transition.endFraction * 2 - 1);
                 setTransition(null);
+                markCueEvent({
+                    type: 'transition_completed',
+                    deck: transition.intent.from,
+                    style: activeTransitionStyleRef.current,
+                    bars: transition.intent.bars,
+                    outcome: 'ok',
+                }, transition.end);
                 setTransitionStatus(`Transition complete. Deck ${transition.intent.from === 'A' ? 'B' : 'A'} is on the master.`);
                 onTransitionEnd?.('completed');
                 return;
             }
             if (time >= transition.when && !running) {
                 running = true;
-                setTransitionStatus(`Transition running · ${transition.intent.bars} bars.`);
+                markCueEvent({
+                    type: 'transition_started',
+                    deck: transition.intent.from,
+                    style: activeTransitionStyleRef.current,
+                    bars: transition.intent.bars,
+                    outcome: 'ok',
+                }, transition.when);
+                const armed = armedFollower.current;
+                if (armed && !armed.startedLogged) {
+                    armed.startedLogged = true;
+                    (armed.deck === 'A' ? setDeckAPlaying : setDeckBPlaying)(true);
+                    markCueEvent({
+                        type: 'source_started',
+                        deck: armed.deck,
+                        assetId: armed.assetId,
+                        trackOffsetSeconds: armed.cueSec,
+                        delayMs: Math.round((time - armed.scheduledAt) * 1000),
+                        outcome: 'ok',
+                    }, armed.scheduledAt);
+                    scheduleMasterSignalVerification(armed.deck, armed.assetId, null, audio);
+                }
+                setTransitionStatus(`Transition running · ${transition.intent.bars} bars (${activeTransitionStyleRef.current.replace('_', ' ')}).`);
             }
             // React observes the clock for the UI and cue sheet. DSP is already scheduled.
             setFaderPosition(getDjTransitionFraction(transition, time) * 2 - 1);
@@ -606,7 +1006,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         audio.ctx.addEventListener('statechange', stateChanged);
         raf = requestAnimationFrame(tick);
         return () => { cancelAnimationFrame(raf); audio.ctx.removeEventListener('statechange', stateChanged); };
-    }, [transition, cancelTransition, onTransitionEnd, setFaderPosition]);
+    }, [transition, cancelTransition, markCueEvent, onTransitionEnd, scheduleMasterSignalVerification, setFaderPosition]);
 
     useLayoutEffect(() => {
         if (!active) {
@@ -646,6 +1046,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
         return uploadedTracks.find(t => t.id === deckBSource.id) ?? SYNTH_LIBRARY[Math.min(1, SYNTH_LIBRARY.length - 1)];
     }, [deckBSource, uploadedTracks]);
+    deckItemsRef.current = { A: deckAItem, B: deckBItem };
 
     const tempoKnown = deckAItem.bpm !== null && deckBItem.bpm !== null;
     const deckABaseBpm = deckAItem.bpm ?? bpm;
@@ -742,6 +1143,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
         const { plan, audio, preparedCue, followerId } = prepared;
         const follower = followerId === 'A' ? audio.deckA.deck : audio.deckB.deck;
+        const followerItem = followerId === 'A' ? deckAItem : deckBItem;
         if (preparedCue !== null && !follower.playAt(plan.when, preparedCue)) return false;
         try {
             scheduleDjTransition(plan, audio.deckA.crossMix.gain, audio.deckB.crossMix.gain);
@@ -750,17 +1152,47 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             setTransitionStatus('The audio engine could not schedule this fade. You can still use the crossfader.');
             return false;
         }
-        transitionRef.current = plan;
-        if (preparedCue !== null) {
-            armedFollower.current = followerId;
-            (followerId === 'A' ? setDeckAPlaying : setDeckBPlaying)(true);
-        }
         const chosenStyle = styleOverride ?? transitionStyle;
+        transitionRef.current = plan;
+        activeTransitionStyleRef.current = chosenStyle;
+        activeTransitionFromRef.current = intent.from;
+        transitionSnapshotRef.current = captureMixSnapshot();
+        setCancelledRecovery(null);
+        const recOrigin = recorderSinkRef.current?.getAudioStartTime() ?? audio.ctx.currentTime;
+        const scheduledOffset = Math.max(0, plan.when - recOrigin);
+        if (preparedCue !== null) {
+            // Do NOT flip deck playing to true early: keep follower armed until audio.ctx.currentTime >= plan.when
+            // so the exported cue sheet records play_scheduled now and source_started/play only when sound actually starts.
+            armedFollower.current = {
+                deck: followerId,
+                assetId: followerItem.id,
+                scheduledAt: plan.when,
+                cueSec: preparedCue,
+                startedLogged: false,
+            };
+            markCueEvent({
+                type: 'play_scheduled',
+                deck: followerId,
+                assetId: followerItem.id,
+                trackOffsetSeconds: preparedCue,
+                scheduledOffsetSeconds: Math.round(scheduledOffset * 1000) / 1000,
+                delayMs: Math.round(Math.max(0, (plan.when - audio.ctx.currentTime) * 1000)),
+                outcome: 'delayed',
+            });
+        }
+        markCueEvent({
+            type: 'transition_scheduled',
+            deck: intent.from,
+            style: chosenStyle,
+            bars: intent.bars,
+            scheduledOffsetSeconds: Math.round(scheduledOffset * 1000) / 1000,
+            outcome: 'delayed',
+        });
         applyTransitionCurveStyle(intent.from, Math.max(0, plan.when - audio.ctx.currentTime), plan.duration, chosenStyle);
         setTransition(plan);
-        setTransitionStatus(`Transition scheduled at Deck ${intent.from} bar ${plan.leaderBar} · ${intent.bars} bars.`);
+        setTransitionStatus(`Transition scheduled at Deck ${intent.from} bar ${plan.leaderBar} · ${intent.bars} bars (${chosenStyle.replace('_', ' ')}).`);
         return true;
-    }, [applyTransitionCurveStyle, prepareTransition, transitionStyle]);
+    }, [applyTransitionCurveStyle, captureMixSnapshot, deckAItem, deckBItem, markCueEvent, prepareTransition, transitionStyle]);
 
     useEffect(() => {
         const audio = djAudioRef.current;
@@ -820,8 +1252,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 if (loopsRef.current.A) engine.deckA.deck.setLoop(loopsRef.current.A);
                 loadedUploadARef.current = deckAItem.id;
             }
-            if (deckAPlaying) engine.deckA.deck.play();
-            else engine.deckA.deck.pause();
+            if (deckAPlaying) {
+                if (engine.ctx.state === 'running') engine.deckA.deck.play();
+                else setDeckAPlaying(false);
+            } else if (!engine.deckA.deck.isArmedFutureStart()) {
+                engine.deckA.deck.pause();
+            }
         };
         if (audio) sync(audio);
         else void ensureDjAudio().then(sync).catch(() => { if (!cancelled) setDeckAPlaying(false); });
@@ -846,8 +1282,12 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 if (loopsRef.current.B) engine.deckB.deck.setLoop(loopsRef.current.B);
                 loadedUploadBRef.current = deckBItem.id;
             }
-            if (deckBPlaying) engine.deckB.deck.play();
-            else engine.deckB.deck.pause();
+            if (deckBPlaying) {
+                if (engine.ctx.state === 'running') engine.deckB.deck.play();
+                else setDeckBPlaying(false);
+            } else if (!engine.deckB.deck.isArmedFutureStart()) {
+                engine.deckB.deck.pause();
+            }
         };
         if (audio) sync(audio);
         else void ensureDjAudio().then(sync).catch(() => { if (!cancelled) setDeckBPlaying(false); });
@@ -1206,8 +1646,13 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         const generation = samplerGeneration.current[deck];
         const prepareRecording = async () => {
             if (item.kind !== 'uploaded') return null;
-            const engine = await ensureDjAudio();
-            if (engine.ctx.state !== 'running') await engine.ctx.resume();
+            const attempt = syncUnlockAudioContextWithPromise();
+            const resumed = await resumeAudioContextBounded(attempt.ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: attempt.resumePromise,
+            });
+            if (!attempt.ctx || resumed.state !== 'running') return null;
+            const engine = await ensureDjAudio(attempt.ctx);
             if (samplerGeneration.current[deck] !== generation || !mixerMounted.current) return null;
             const audioDeck = (deck === 'A' ? engine.deckA : engine.deckB).deck;
             const loaded = deck === 'A' ? loadedUploadARef : loadedUploadBRef;
@@ -1221,8 +1666,17 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         };
 
         if (mode === 'sampler') {
-            void ensureDjAudio().then(async (engine) => {
-                if (engine.ctx.state !== 'running') await engine.ctx.resume();
+            maybeInvalidateTransition({ kind: 'sampler_pad', deck });
+            const attempt = syncUnlockAudioContextWithPromise();
+            markCueEvent({ type: 'pad', deck, padMode: 'sampler', padIndex, label: DJ_SAMPLER_LABELS[padIndex] });
+            void resumeAudioContextBounded(attempt.ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: attempt.resumePromise,
+            }).then(async (resumed) => {
+                if (!attempt.ctx || resumed.state !== 'running') {
+                    throw new Error(resumed.error ?? 'Audio locked');
+                }
+                const engine = await ensureDjAudio(attempt.ctx);
                 if (samplerGeneration.current[deck] !== generation || !mixerMounted.current) return;
                 await (deck === 'A' ? engine.deckA : engine.deckB).sampler.trigger(padIndex);
             }).catch(() => {
@@ -1232,23 +1686,32 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             return;
         }
 
-        cancelPhaseJump();
-
         if (mode === 'hotcue') {
             if (!isUploaded) {
                 if (deck === 'A' ? tabLabelA : tabLabelB) return;
+                maybeInvalidateTransition({ kind: 'replace_source', deck });
+                cancelScheduledSeekOnly();
+                markCueEvent({ type: 'pad', deck, padMode: 'hotcue', padIndex, label: 'pattern_select' });
+                const attempt = syncUnlockAudioContextWithPromise();
                 if (deck === 'A') {
                     setDeckASource({ kind: 'synthetic', index: clamp(padIndex, 0, Math.max(0, SYNTH_LIBRARY.length - 1)) });
-                    setDeckAPlaying(true);
+                    if (attempt.ctx?.state === 'running') setDeckAPlaying(true);
                 } else {
                     setDeckBSource({ kind: 'synthetic', index: clamp(padIndex, 0, Math.max(0, SYNTH_LIBRARY.length - 1)) });
-                    setDeckBPlaying(true);
+                    if (attempt.ctx?.state === 'running') setDeckBPlaying(true);
                 }
                 return;
             }
 
             const cue = deck === 'A' ? hotcuesA[padIndex] : hotcuesB[padIndex];
             const pitchPlay = isShift && cue != null;
+            if (cue == null) {
+                // Setting an unused hot cue NEVER cancels an active transition.
+                maybeInvalidateTransition({ kind: 'set_hotcue', deck, slot: padIndex });
+            } else {
+                maybeInvalidateTransition({ kind: 'recall_hotcue', deck, slot: padIndex });
+                cancelScheduledSeekOnly();
+            }
             if (pitchPlay) {
                 const centsByPad = [0, 300, 700, 1200] as const;
                 const cents = centsByPad[clamp(padIndex, 0, centsByPad.length - 1)];
@@ -1266,20 +1729,23 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                     } else {
                         setHotcuesB((prev) => prev.map((v, i) => (i === padIndex ? now : v)));
                     }
+                    markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'hotcue', padIndex, label: 'set', trackOffsetSeconds: now });
                     return;
                 }
 
                 if (pitchPlay) {
                     audioDeck.seek(cue);
                     audioDeck.play();
-                    setPlaying(true);
+                    if (audioDeck.isPlaying()) setPlaying(true);
+                    markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'hotcue', padIndex, label: 'pitch_play', trackOffsetSeconds: cue });
                     return;
                 }
 
                 if (!isShift) {
                     audioDeck.seek(cue);
                     audioDeck.play();
-                    setPlaying(true);
+                    if (audioDeck.isPlaying()) setPlaying(true);
+                    markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'hotcue', padIndex, label: 'recall', trackOffsetSeconds: cue });
                 }
             }).catch(() => setBeatMatchStatus('Could not access the deck audio for this cue.'));
 
@@ -1288,9 +1754,14 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
         if (mode === 'loop') {
             if (!isUploaded || !grid) return;
+            maybeInvalidateTransition({ kind: 'loop_pad', deck });
+            cancelScheduledSeekOnly();
             const activeLoop = heldLoops.current[deck];
             releasePadLoop(deck);
-            if (activeLoop?.index === padIndex) return;
+            if (activeLoop?.index === padIndex) {
+                markCueEvent({ type: 'loop', deck, assetId: item.id, value: 0, padMode: 'loop', padIndex, label: 'release' });
+                return;
+            }
 
             const beats = PAD_LOOP_BEATS[padIndex];
             const held = { index: padIndex, previous: loopsRef.current[deck] };
@@ -1318,7 +1789,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 rememberLoop(deck, loop);
                 if (t < start || t >= end) audioDeck.seek(start);
                 (deck === 'A' ? setLoopPadA : setLoopPadB)(padIndex);
-                setPlaying(true);
+                if (audioDeck.isPlaying()) setPlaying(true);
+                markCueEvent({ type: 'loop', deck, assetId: item.id, value: beats, padMode: 'loop', padIndex, label: `${beats}_beat`, trackOffsetSeconds: start });
             }).catch(() => {
                 if (heldLoops.current[deck] === held) releasePadLoop(deck, padIndex);
             });
@@ -1327,11 +1799,19 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
         if (mode === 'fx') {
             if (!isUploaded || !isShift) {
+                const assigns = deck === 'A' ? padFxAssignA : padFxAssignB;
+                const fxName = assigns[padIndex] ?? 'reverb';
+                const currentOn = (deck === 'A' ? fxPadsA : fxPadsB)[padIndex] ?? false;
+                // Toggling an FX pad NEVER cancels a running transition.
+                maybeInvalidateTransition({ kind: 'fx_pad_toggle', deck, fx: fxName });
                 if (deck === 'A') setFxPadsA(toggle);
                 else setFxPadsB(toggle);
+                markCueEvent({ type: 'pad', deck, padMode: 'fx', padIndex, label: fxName, value: currentOn ? 0 : 1 });
                 return;
             }
             if (!grid) return;
+            maybeInvalidateTransition({ kind: 'slicer_seek', deck });
+            cancelScheduledSeekOnly();
 
             void prepareRecording().then((audioDeck) => {
                 if (!audioDeck) return;
@@ -1345,19 +1825,26 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
                 audioDeck.seek(target);
                 audioDeck.play();
-                setPlaying(true);
+                if (audioDeck.isPlaying()) setPlaying(true);
+                markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'slicer', padIndex, label: 'slice', trackOffsetSeconds: target });
             }).catch(() => setBeatMatchStatus('Could not access the deck audio for this slice.'));
         }
     }, [
         cancelPendingDemo,
-        cancelPhaseJump,
+        cancelScheduledSeekOnly,
         deckAIsUploaded,
         deckAItem,
         deckBIsUploaded,
         deckBItem,
         ensureDjAudio,
+        fxPadsA,
+        fxPadsB,
         hotcuesA,
         hotcuesB,
+        markCueEvent,
+        maybeInvalidateTransition,
+        padFxAssignA,
+        padFxAssignB,
         rememberLoop,
         padModeA,
         padModeB,
@@ -1479,8 +1966,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             durationSec: followDeck.getDurationSec(), playbackRate: followDeck.getEffectivePlaybackRate(),
         });
         const scheduled = phase && followDeck.scheduleSeek(phase.when, phase.followerOffsetSec);
+        markCueEvent({ type: 'sync', deck: followerId, value: Number(leadBpm.toFixed(2)), label: scheduled ? 'phase_aligned' : 'tempo_matched' });
         return report(scheduled ? `${tempoMatched} Phase alignment scheduled at the next safe beat.` : `${tempoMatched} No safe upcoming beat pair to align.`);
-    }, [bpmA, bpmB, cancelPhaseJump, deckAItem, deckBItem, pitchRateA, pitchRateB]);
+    }, [bpmA, bpmB, cancelPhaseJump, deckAItem, deckBItem, markCueEvent, pitchRateA, pitchRateB]);
 
     const deckAHotcueIndex = deckASource.kind === 'synthetic' ? deckASource.index : -1;
     const deckBHotcueIndex = deckBSource.kind === 'synthetic' ? deckBSource.index : -1;
@@ -1698,7 +2186,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             downbeatSec: parsed.downbeatSec ?? t.downbeatSec,
             gridSource: 'user-grid',
         } : t));
-        setMediaStatus({ message: `Grid updated for ${item.name}. This grid is user-supplied, not measured.` });
+        setMediaStatus({ message: `Grid updated for ${item.name}. Marked unverified (manual grid).` });
         return true;
     }, [cancelPhaseJump]);
     const updateBrowseGrid = useCallback((data: unknown, source?: 'measured' | 'user') => updateItemGrid(browseItem, data, source), [browseItem, updateItemGrid]);
@@ -1714,50 +2202,242 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         }
     }, [browseItem.kind, updateBrowseGrid]);
 
+    pendingAssignQueuedRef.current = assignDeckSource;
+
+    const currentBrowseDeckSource = useCallback((): DeckSource => (
+        browseItem.kind === 'synthetic'
+            ? { kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) }
+            : { kind: 'uploaded', id: browseItem.id }
+    ), [browseIndex, browseItem]);
+
     const loadBrowseToDeckA = useCallback(() => {
-        if (browseItem.kind === 'synthetic') {
-            assignDeckSource('A', { kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
-        } else {
-            assignDeckSource('A', { kind: 'uploaded', id: browseItem.id });
-        }
-    }, [assignDeckSource, browseIndex, browseItem]);
+        assignDeckSource('A', currentBrowseDeckSource());
+    }, [assignDeckSource, currentBrowseDeckSource]);
 
     const loadBrowseToDeckB = useCallback(() => {
-        if (browseItem.kind === 'synthetic') {
-            assignDeckSource('B', { kind: 'synthetic', index: clampIndex(browseIndex, SYNTH_LIBRARY.length) });
-        } else {
-            assignDeckSource('B', { kind: 'uploaded', id: browseItem.id });
-        }
-    }, [assignDeckSource, browseIndex, browseItem]);
+        assignDeckSource('B', currentBrowseDeckSource());
+    }, [assignDeckSource, currentBrowseDeckSource]);
 
-    const localUnlock = useRef(false);
+    const queueBrowseLoad = useCallback((deck: DeckId) => {
+        const entry: QueuedDeckLoad = { source: currentBrowseDeckSource(), label: browseItem.name };
+        queuedLoadsRef.current = { ...queuedLoadsRef.current, [deck]: entry };
+        setQueuedLoads({ ...queuedLoadsRef.current });
+        setMediaStatus({
+            message: `Queued "${browseItem.name}" for Deck ${deck}. It will load automatically once recording finishes.`,
+        });
+    }, [browseItem.name, currentBrowseDeckSource]);
+
+    const clearQueuedLoad = useCallback((deck: DeckId) => {
+        queuedLoadsRef.current = { ...queuedLoadsRef.current, [deck]: null };
+        setQueuedLoads({ ...queuedLoadsRef.current });
+        setMediaStatus({ message: `Cleared queued load for Deck ${deck}.` });
+    }, []);
+
     const isAudioUnlocked = () => active && localUnlock.current && djAudioRef.current?.ctx.state === 'running';
     const unlockDjAudio = async () => {
+        const hostContext = detectHostAudioContext();
+        const activation = readUserActivationState();
+        const attempt = syncUnlockAudioContextWithPromise();
+        const diag = recordAudioStartupDiagnostic({
+            source: 'dj',
+            action: 'enable_dj_audio',
+            hostContext,
+            userActivationActive: activation.isActive,
+            userActivationEver: activation.hasBeenActive,
+            contextStateBefore: attempt.stateBefore,
+            contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+            resumeTimedOut: false,
+            sourceStarted: false,
+            outputPeakDbfs: null,
+            signalStatus: 'pending',
+            blockedByHost: false,
+            error: attempt.error,
+        });
         try {
-            const audio = await ensureDjAudio();
-            if (audio.ctx.state === 'suspended') await audio.ctx.resume();
+            const resumed = await resumeAudioContextBounded(attempt.ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: attempt.resumePromise,
+            });
+            if (!attempt.ctx || resumed.state !== 'running') {
+                localUnlock.current = false;
+                const reason = resumed.error ?? `AudioContext stayed "${resumed.state}".`;
+                const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                    contextStateAfter: resumed.state,
+                    resumeTimedOut: resumed.timedOut,
+                    signalStatus: 'context_locked',
+                    blockedByHost: hostContext === 'embedded',
+                    error: reason,
+                });
+                if (updated) setDjAudioDiagnostic(updated);
+                setTransitionStatus(
+                    hostContext === 'embedded'
+                        ? 'DJ audio unlock was blocked in this embedded pane. Use Open in browser.'
+                        : `DJ audio is still locked (${reason}).`,
+                );
+                return false;
+            }
+            const audio = await ensureDjAudio(attempt.ctx);
             localUnlock.current = audio.ctx.state === 'running';
+            const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: audio.ctx.state,
+                signalStatus: localUnlock.current ? 'pending' : 'context_locked',
+                blockedByHost: !localUnlock.current && hostContext === 'embedded',
+                error: localUnlock.current ? null : 'DJ audio is still locked.',
+            });
+            if (updated) setDjAudioDiagnostic(updated);
             setTransitionStatus(localUnlock.current ? 'DJ audio unlocked locally. Neither deck was started.' : 'DJ audio is still locked.');
-        } catch {
+            return localUnlock.current;
+        } catch (err) {
             localUnlock.current = false;
-            setTransitionStatus('Could not unlock DJ audio. Check your browser’s audio settings and try again.');
+            const reason = err instanceof Error ? err.message : 'Could not unlock DJ audio.';
+            const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+                signalStatus: 'context_locked',
+                blockedByHost: hostContext === 'embedded',
+                error: reason,
+            });
+            if (updated) setDjAudioDiagnostic(updated);
+            setTransitionStatus(
+                hostContext === 'embedded'
+                    ? 'DJ audio unlock failed in this embedded pane. Use Open in browser.'
+                    : 'Could not unlock DJ audio. Check your browser’s audio settings and try again.',
+            );
+            return false;
         }
     };
     const playDeck = (deck: DeckId, allowUnlock: boolean) => {
         const a = deck === 'A';
         if (!active || mediaRequest.current || (!allowUnlock && !isAudioUnlocked())) return false;
-        if ((a ? deckAItem : deckBItem).kind !== 'uploaded') return false;
+        const item = a ? deckAItem : deckBItem;
+        if (item.kind !== 'uploaded') return false;
         if (a ? deckAPlaying : deckBPlaying) return true;
-        if (allowUnlock) {
-            localUnlock.current = true;
-            void beginAudioInit().catch(() => { localUnlock.current = false; });
-        } else {
-            const player = a ? djAudioRef.current?.deckA.deck : djAudioRef.current?.deckB.deck;
-            if (!player?.isLoaded()) return false;
+        markCueEvent({ type: 'play_requested', deck, assetId: item.id });
+
+        if (!allowUnlock) {
+            const audio = djAudioRef.current;
+            const player = a ? audio?.deckA.deck : audio?.deckB.deck;
+            if (!audio || audio.ctx.state !== 'running' || !player?.isLoaded()) {
+                markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason: 'Audio engine is locked or deck buffer is not loaded.' });
+                return false;
+            }
             player.play();
-            if (!player.isPlaying()) return false;
+            if (!player.isPlaying()) {
+                markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason: 'AudioBufferSourceNode did not start.' });
+                return false;
+            }
+            (a ? setDeckAPlaying : setDeckBPlaying)(true);
+            markCueEvent({ type: 'source_started', deck, assetId: item.id, trackOffsetSeconds: player.getCurrentTimeSec(), outcome: 'ok' });
+            scheduleMasterSignalVerification(deck, item.id, null, audio);
+            return true;
         }
-        (a ? setDeckAPlaying : setDeckBPlaying)(true);
+
+        // Local user click: unlock synchronously inside the click gesture and NEVER show as playing until confirmed.
+        const hostContext = detectHostAudioContext();
+        const activation = readUserActivationState();
+        const attempt = syncUnlockAudioContextWithPromise();
+        const diag = recordAudioStartupDiagnostic({
+            source: 'dj',
+            action: `play_deck_${deck}`,
+            hostContext,
+            userActivationActive: activation.isActive,
+            userActivationEver: activation.hasBeenActive,
+            contextStateBefore: attempt.stateBefore,
+            contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+            resumeTimedOut: false,
+            sourceStarted: false,
+            outputPeakDbfs: null,
+            signalStatus: 'pending',
+            blockedByHost: false,
+            error: attempt.error,
+        });
+
+        const startLoadedDeck = (audio: DjAudio) => {
+            const channel = a ? audio.deckA : audio.deckB;
+            const loaded = a ? loadedUploadARef : loadedUploadBRef;
+            if (loaded.current !== item.id || !channel.deck.isLoaded()) {
+                channel.deck.load(item.audioBuffer);
+                const prevLoop = loopsRef.current[deck];
+                if (prevLoop) channel.deck.setLoop(prevLoop);
+                loaded.current = item.id;
+            }
+            channel.deck.play();
+            if (!channel.deck.isPlaying()) {
+                const reason = `Deck ${deck} audio source failed to start.`;
+                const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                    contextStateAfter: audio.ctx.state,
+                    sourceStarted: false,
+                    signalStatus: 'context_locked',
+                    blockedByHost: hostContext === 'embedded',
+                    error: reason,
+                });
+                if (updated) setDjAudioDiagnostic(updated);
+                markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason });
+                return false;
+            }
+            localUnlock.current = true;
+            const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: audio.ctx.state,
+                sourceStarted: true,
+                signalStatus: 'pending',
+                blockedByHost: false,
+                error: null,
+            });
+            if (updated) setDjAudioDiagnostic(updated);
+            (a ? setDeckAPlaying : setDeckBPlaying)(true);
+            markCueEvent({ type: 'source_started', deck, assetId: item.id, trackOffsetSeconds: channel.deck.getCurrentTimeSec(), outcome: 'ok' });
+            scheduleMasterSignalVerification(deck, item.id, diag.attemptId, audio);
+            return true;
+        };
+
+        // Fast synchronous path when context is already running inside the gesture.
+        if (attempt.ctx && attempt.ctx.state === 'running') {
+            const audio = buildDjMixerGraphSync(attempt.ctx);
+            return startLoadedDeck(audio);
+        }
+
+        // Async bounded unlock path: DO NOT mark deck as playing until ctx.state === 'running' and source starts.
+        void resumeAudioContextBounded(attempt.ctx, {
+            timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+            existingResume: attempt.resumePromise,
+        }).then(async (resumed) => {
+            if (!mixerMounted.current) return;
+            if (!attempt.ctx || resumed.state !== 'running') {
+                localUnlock.current = false;
+                const reason = resumed.error ?? `AudioContext stayed "${resumed.state}".`;
+                const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                    contextStateAfter: resumed.state,
+                    resumeTimedOut: resumed.timedOut,
+                    sourceStarted: false,
+                    signalStatus: 'context_locked',
+                    blockedByHost: hostContext === 'embedded',
+                    error: reason,
+                });
+                if (updated) setDjAudioDiagnostic(updated);
+                markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason });
+                setTransitionStatus(
+                    hostContext === 'embedded'
+                        ? `Deck ${deck} did not start: embedded pane blocked audio unlock. Use Open in browser.`
+                        : `Deck ${deck} did not start: ${reason}`,
+                );
+                return;
+            }
+            const audio = await ensureDjAudio(attempt.ctx);
+            if (!mixerMounted.current) return;
+            startLoadedDeck(audio);
+        }).catch((err) => {
+            if (!mixerMounted.current) return;
+            localUnlock.current = false;
+            const reason = err instanceof Error ? err.message : 'Unable to start DJ audio.';
+            const updated = updateAudioStartupDiagnostic(diag.attemptId, {
+                contextStateAfter: attempt.ctx?.state ?? 'unavailable',
+                sourceStarted: false,
+                signalStatus: 'context_locked',
+                blockedByHost: hostContext === 'embedded',
+                error: reason,
+            });
+            if (updated) setDjAudioDiagnostic(updated);
+            markCueEvent({ type: 'play_failed', deck, assetId: item.id, outcome: 'failed', reason });
+        });
         return true;
     };
     const prepareCue = (deck: DeckId) => {
@@ -1778,9 +2458,16 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         player?.seek(cue);
         setCuedFollower(deck);
         setFaderPosition(a ? 1 : -1);
+        markCueEvent({ type: 'cue', deck, assetId: item.id, trackOffsetSeconds: cue, label: 'prepare_cue_1' });
         return `Deck ${deck} prepared at cue 1 (${cue.toFixed(3)} s), matched to ${(a ? bpmB : bpmA).toFixed(1)} BPM. Only the leader is on the master.`;
     };
-    const gridSummary = [deckAItem, deckBItem].map((item, i) => `${i ? 'B' : 'A'}: ${item.bpm ?? 'unknown'} BPM, downbeat ${item.kind === 'uploaded' && item.downbeatSec !== null ? item.downbeatSec + ' s' : 'not set'}`).join('; ');
+    const gridSummary = [deckAItem, deckBItem].map((item, i) => {
+        const label = i ? 'B' : 'A';
+        if (item.kind !== 'uploaded') return `${label}: ${item.bpm} BPM (pattern)`;
+        if (item.downbeatSec === null) return `${label}: ${item.bpm ?? 'unknown'} BPM, downbeat not set`;
+        const tag = item.gridSource === 'verified-demo' ? 'verified' : 'unverified manual';
+        return `${label}: ${item.bpm ?? 'unknown'} BPM, downbeat ${item.downbeatSec} s (${tag})`;
+    }).join('; ');
     const editState = (): DjDeckEditState => {
         const read = (item: LibraryItem, cues: (number | null)[]) => ({
             assetKey: item.kind === 'uploaded' ? item.id : null, durationSec: item.kind === 'uploaded' ? item.audioBuffer.duration : 0,
@@ -2086,8 +2773,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             };
             const plan = transitionRef.current, audio = djAudioRef.current;
             return { crossfader: (crossfaderRef.current + 1) / 2, decks: {
-                A: visibleDeck(deckAItem, !!audio?.deckA.deck.isPlaying() || (deckAPlaying && deckAItem.kind === 'synthetic')),
-                B: visibleDeck(deckBItem, !!audio?.deckB.deck.isPlaying() || (deckBPlaying && deckBItem.kind === 'synthetic')),
+                A: visibleDeck(deckAItem, !!audio?.deckA.deck.isActivelySounding() || (deckAPlaying && deckAItem.kind === 'synthetic')),
+                B: visibleDeck(deckBItem, !!audio?.deckB.deck.isActivelySounding() || (deckBPlaying && deckBItem.kind === 'synthetic')),
             }, automation: !plan || !audio ? (smartFadeRafRef.current !== null ? 'running' : 'idle') : audio.ctx.currentTime < plan.when ? 'scheduled' : 'running' };
         },
         ready(plan) {
@@ -2123,15 +2810,49 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             if (!active) return { ok: false, message: 'Open the DJ workspace first.' };
             const isA = action.deck !== 'B';
             const applied: string[] = [];
-            if (action.low !== undefined) { (isA ? setDeckAEqLow : setDeckBEqLow)(clamp(action.low, 0, 1)); applied.push(`low ${Math.round(action.low * 100)}%`); }
-            if (action.mid !== undefined) { (isA ? setDeckAEqMid : setDeckBEqMid)(clamp(action.mid, 0, 1)); applied.push(`mid ${Math.round(action.mid * 100)}%`); }
-            if (action.high !== undefined) { (isA ? setDeckAEqHigh : setDeckBEqHigh)(clamp(action.high, 0, 1)); applied.push(`high ${Math.round(action.high * 100)}%`); }
-            if (action.killLow !== undefined) { (isA ? setKillLowA : setKillLowB)(action.killLow); applied.push(action.killLow ? 'low killed' : 'low restored'); }
-            if (action.killMid !== undefined) { (isA ? setKillMidA : setKillMidB)(action.killMid); applied.push(action.killMid ? 'mid killed' : 'mid restored'); }
-            if (action.killHigh !== undefined) { (isA ? setKillHighA : setKillHighB)(action.killHigh); applied.push(action.killHigh ? 'high killed' : 'high restored'); }
-            if (action.filter !== undefined) { (isA ? setDeckAFilter : setDeckBFilter)(clamp(action.filter, 0, 1)); applied.push(`filter ${Math.round(action.filter * 100)}%`); }
+            if (action.low !== undefined) {
+                const v = clamp(action.low, 0, 1);
+                (isA ? setDeckAEqLow : setDeckBEqLow)(v);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'low', value: v });
+                applied.push(`low ${Math.round(v * 100)}%`);
+            }
+            if (action.mid !== undefined) {
+                const v = clamp(action.mid, 0, 1);
+                (isA ? setDeckAEqMid : setDeckBEqMid)(v);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'mid', value: v });
+                applied.push(`mid ${Math.round(v * 100)}%`);
+            }
+            if (action.high !== undefined) {
+                const v = clamp(action.high, 0, 1);
+                (isA ? setDeckAEqHigh : setDeckBEqHigh)(v);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'high', value: v });
+                applied.push(`high ${Math.round(v * 100)}%`);
+            }
+            if (action.killLow !== undefined) {
+                maybeInvalidateTransition({ kind: 'kill_low', deck: isA ? 'A' : 'B' });
+                (isA ? setKillLowA : setKillLowB)(action.killLow);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'kill_low', value: action.killLow ? 1 : 0 });
+                applied.push(action.killLow ? 'low killed' : 'low restored');
+            }
+            if (action.killMid !== undefined) {
+                (isA ? setKillMidA : setKillMidB)(action.killMid);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'kill_mid', value: action.killMid ? 1 : 0 });
+                applied.push(action.killMid ? 'mid killed' : 'mid restored');
+            }
+            if (action.killHigh !== undefined) {
+                (isA ? setKillHighA : setKillHighB)(action.killHigh);
+                markCueEvent({ type: 'eq', deck: isA ? 'A' : 'B', control: 'kill_high', value: action.killHigh ? 1 : 0 });
+                applied.push(action.killHigh ? 'high killed' : 'high restored');
+            }
+            if (action.filter !== undefined) {
+                const v = clamp(action.filter, 0, 1);
+                maybeInvalidateTransition({ kind: 'filter', deck: isA ? 'A' : 'B' });
+                (isA ? setDeckAFilter : setDeckBFilter)(v);
+                markCueEvent({ type: 'fx', deck: isA ? 'A' : 'B', control: 'filter', value: v });
+                applied.push(`filter ${Math.round(v * 100)}%`);
+            }
             if (action.fader !== undefined) {
-                cancelTransition(`Transition cancelled by Deck ${isA ? 'A' : 'B'} fader.`);
+                maybeInvalidateTransition({ kind: 'channel_fader', deck: isA ? 'A' : 'B' });
                 (isA ? setDeckAFader : setDeckBFader)(clamp(action.fader, 0, 1));
                 applied.push(`fader ${Math.round(action.fader * 100)}%`);
             }
@@ -2139,10 +2860,31 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 moveCrossfader(action.crossfader);
                 applied.push(`crossfader ${action.crossfader.toFixed(2)}`);
             }
-            if (action.echo !== undefined) { (isA ? setEchoA : setEchoB)(clamp(action.echo, 0, 1)); applied.push(`echo ${Math.round(action.echo * 100)}%`); }
-            if (action.reverb !== undefined) { (isA ? setReverbA : setReverbB)(clamp(action.reverb, 0, 1)); applied.push(`reverb ${Math.round(action.reverb * 100)}%`); }
-            if (action.flanger !== undefined) { (isA ? setFlangerA : setFlangerB)(clamp(action.flanger, 0, 1)); applied.push(`flanger ${Math.round(action.flanger * 100)}%`); }
-            if (action.roll !== undefined) { (isA ? setRollA : setRollB)(action.roll); applied.push(`roll ${action.roll ? 'on' : 'off'}`); }
+            if (action.echo !== undefined) {
+                const v = clamp(action.echo, 0, 1);
+                maybeInvalidateTransition({ kind: 'fx_send', deck: isA ? 'A' : 'B', fx: 'echo' });
+                (isA ? setEchoA : setEchoB)(v);
+                markCueEvent({ type: 'fx', deck: isA ? 'A' : 'B', control: 'echo', value: v });
+                applied.push(`echo ${Math.round(v * 100)}%`);
+            }
+            if (action.reverb !== undefined) {
+                const v = clamp(action.reverb, 0, 1);
+                maybeInvalidateTransition({ kind: 'fx_send', deck: isA ? 'A' : 'B', fx: 'reverb' });
+                (isA ? setReverbA : setReverbB)(v);
+                markCueEvent({ type: 'fx', deck: isA ? 'A' : 'B', control: 'reverb', value: v });
+                applied.push(`reverb ${Math.round(v * 100)}%`);
+            }
+            if (action.flanger !== undefined) {
+                const v = clamp(action.flanger, 0, 1);
+                (isA ? setFlangerA : setFlangerB)(v);
+                markCueEvent({ type: 'fx', deck: isA ? 'A' : 'B', control: 'flanger', value: v });
+                applied.push(`flanger ${Math.round(v * 100)}%`);
+            }
+            if (action.roll !== undefined) {
+                (isA ? setRollA : setRollB)(action.roll);
+                markCueEvent({ type: 'fx', deck: isA ? 'A' : 'B', control: 'roll', value: action.roll ? 1 : 0 });
+                applied.push(`roll ${action.roll ? 'on' : 'off'}`);
+            }
             return {
                 ok: true,
                 message: `Deck ${isA ? 'A' : 'B'} updated: ${applied.join(', ') || 'unchanged'}.`,
@@ -2254,6 +2996,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             const startedMs = performance.now();
 
             clearStyleTimers();
+            activeTransitionStyleRef.current = style;
+            activeTransitionFromRef.current = action.from;
+            transitionSnapshotRef.current = captureMixSnapshot();
+            setCancelledRecovery(null);
+            markCueEvent({ type: 'transition_started', deck: action.from, style, bars: action.bars, outcome: 'ok' });
             applyTransitionCurveStyle(action.from, 0, durationSec, style);
             setTransitionStatus(`Transition running · ${action.bars} bars (${style.replace('_', ' ')}).`);
 
@@ -2264,6 +3011,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 setFaderPosition(pos);
                 if (t >= 1) {
                     smartFadeRafRef.current = null;
+                    transitionSnapshotRef.current = null;
+                    markCueEvent({ type: 'transition_completed', deck: action.from, style, bars: action.bars, outcome: 'ok' });
                     setTransitionStatus(`Transition complete. Deck ${destDeck} is on the master.`);
                     onTransitionEnd?.('completed');
                     return;
@@ -2445,17 +3194,28 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             trim={deckAVolume}
                             onTrim={setDeckAVolume}
                             fader={deckAFader}
-                            onFader={value => { cancelTransition('Transition cancelled by the manual Deck A fader.'); setDeckAFader(value); }}
+                            onFader={value => { maybeInvalidateTransition({ kind: 'channel_fader', deck: 'A' }); setDeckAFader(value); }}
                             eq={{ low: deckAEqLow, mid: deckAEqMid, high: deckAEqHigh }}
-                            onEq={{ low: setDeckAEqLow, mid: setDeckAEqMid, high: setDeckAEqHigh }}
+                            onEq={{
+                                low: v => { setDeckAEqLow(v); markCueEvent({ type: 'eq', deck: 'A', control: 'low', value: Number(v.toFixed(3)) }); },
+                                mid: v => { setDeckAEqMid(v); markCueEvent({ type: 'eq', deck: 'A', control: 'mid', value: Number(v.toFixed(3)) }); },
+                                high: v => { setDeckAEqHigh(v); markCueEvent({ type: 'eq', deck: 'A', control: 'high', value: Number(v.toFixed(3)) }); },
+                            }}
                             kills={{ low: killLowA, mid: killMidA, high: killHighA }}
                             onToggleKill={{
-                                low: () => setKillLowA(v => !v),
-                                mid: () => setKillMidA(v => !v),
-                                high: () => setKillHighA(v => !v),
+                                low: () => {
+                                    maybeInvalidateTransition({ kind: 'kill_low', deck: 'A' });
+                                    setKillLowA(v => { markCueEvent({ type: 'eq', deck: 'A', control: 'kill_low', value: v ? 0 : 1 }); return !v; });
+                                },
+                                mid: () => setKillMidA(v => { markCueEvent({ type: 'eq', deck: 'A', control: 'kill_mid', value: v ? 0 : 1 }); return !v; }),
+                                high: () => setKillHighA(v => { markCueEvent({ type: 'eq', deck: 'A', control: 'kill_high', value: v ? 0 : 1 }); return !v; }),
                             }}
                             filter={deckAFilter}
-                            onFilter={setDeckAFilter}
+                            onFilter={v => {
+                                maybeInvalidateTransition({ kind: 'filter', deck: 'A' });
+                                setDeckAFilter(v);
+                                markCueEvent({ type: 'fx', deck: 'A', control: 'filter', value: Number(v.toFixed(3)) });
+                            }}
                         />
                         <ChannelStrip
                             label="B"
@@ -2468,17 +3228,28 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             trim={deckBVolume}
                             onTrim={setDeckBVolume}
                             fader={deckBFader}
-                            onFader={value => { cancelTransition('Transition cancelled by the manual Deck B fader.'); setDeckBFader(value); }}
+                            onFader={value => { maybeInvalidateTransition({ kind: 'channel_fader', deck: 'B' }); setDeckBFader(value); }}
                             eq={{ low: deckBEqLow, mid: deckBEqMid, high: deckBEqHigh }}
-                            onEq={{ low: setDeckBEqLow, mid: setDeckBEqMid, high: setDeckBEqHigh }}
+                            onEq={{
+                                low: v => { setDeckBEqLow(v); markCueEvent({ type: 'eq', deck: 'B', control: 'low', value: Number(v.toFixed(3)) }); },
+                                mid: v => { setDeckBEqMid(v); markCueEvent({ type: 'eq', deck: 'B', control: 'mid', value: Number(v.toFixed(3)) }); },
+                                high: v => { setDeckBEqHigh(v); markCueEvent({ type: 'eq', deck: 'B', control: 'high', value: Number(v.toFixed(3)) }); },
+                            }}
                             kills={{ low: killLowB, mid: killMidB, high: killHighB }}
                             onToggleKill={{
-                                low: () => setKillLowB(v => !v),
-                                mid: () => setKillMidB(v => !v),
-                                high: () => setKillHighB(v => !v),
+                                low: () => {
+                                    maybeInvalidateTransition({ kind: 'kill_low', deck: 'B' });
+                                    setKillLowB(v => { markCueEvent({ type: 'eq', deck: 'B', control: 'kill_low', value: v ? 0 : 1 }); return !v; });
+                                },
+                                mid: () => setKillMidB(v => { markCueEvent({ type: 'eq', deck: 'B', control: 'kill_mid', value: v ? 0 : 1 }); return !v; }),
+                                high: () => setKillHighB(v => { markCueEvent({ type: 'eq', deck: 'B', control: 'kill_high', value: v ? 0 : 1 }); return !v; }),
                             }}
                             filter={deckBFilter}
-                            onFilter={setDeckBFilter}
+                            onFilter={v => {
+                                maybeInvalidateTransition({ kind: 'filter', deck: 'B' });
+                                setDeckBFilter(v);
+                                markCueEvent({ type: 'fx', deck: 'B', control: 'filter', value: Number(v.toFixed(3)) });
+                            }}
                         />
                         </div>}
                         postCrossfader={
@@ -2498,10 +3269,22 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                                 <div className="grid grid-cols-2 gap-2">
                                     <div className={turntableStyles.fxToggleRow} role="group" aria-label="Channel A FX sends">
                                         {([
-                                            ['echo', 'A·EC', echoA > 0.05, () => setEchoA(v => (v > 0.05 ? 0 : 0.62)), 'Deck A Dub Echo'],
-                                            ['reverb', 'A·RV', reverbA > 0.05, () => setReverbA(v => (v > 0.05 ? 0 : 0.65)), 'Deck A Hall Reverb'],
-                                            ['flanger', 'A·FL', flangerA > 0.05, () => setFlangerA(v => (v > 0.05 ? 0 : 0.62)), 'Deck A Jet Flanger'],
-                                            ['roll', 'A·RL', rollA, () => setRollA(v => !v), 'Deck A Beat Roll'],
+                                            ['echo', 'A·EC', echoA > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'A', fx: 'echo' });
+                                                setEchoA(v => { const next = v > 0.05 ? 0 : 0.62; markCueEvent({ type: 'fx', deck: 'A', control: 'echo', value: next }); return next; });
+                                            }, 'Deck A Dub Echo'],
+                                            ['reverb', 'A·RV', reverbA > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'A', fx: 'reverb' });
+                                                setReverbA(v => { const next = v > 0.05 ? 0 : 0.65; markCueEvent({ type: 'fx', deck: 'A', control: 'reverb', value: next }); return next; });
+                                            }, 'Deck A Hall Reverb'],
+                                            ['flanger', 'A·FL', flangerA > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'A', fx: 'flanger' });
+                                                setFlangerA(v => { const next = v > 0.05 ? 0 : 0.62; markCueEvent({ type: 'fx', deck: 'A', control: 'flanger', value: next }); return next; });
+                                            }, 'Deck A Jet Flanger'],
+                                            ['roll', 'A·RL', rollA, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'A', fx: 'roll' });
+                                                setRollA(v => { const next = !v; markCueEvent({ type: 'fx', deck: 'A', control: 'roll', value: next ? 1 : 0 }); return next; });
+                                            }, 'Deck A Beat Roll'],
                                         ] as const).map(([key, tag, isOn, toggle, fxName]) => (
                                             <button
                                                 key={key}
@@ -2518,10 +3301,22 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                                     </div>
                                     <div className={turntableStyles.fxToggleRow} role="group" aria-label="Channel B FX sends">
                                         {([
-                                            ['echo', 'B·EC', echoB > 0.05, () => setEchoB(v => (v > 0.05 ? 0 : 0.62)), 'Deck B Dub Echo'],
-                                            ['reverb', 'B·RV', reverbB > 0.05, () => setReverbB(v => (v > 0.05 ? 0 : 0.65)), 'Deck B Hall Reverb'],
-                                            ['flanger', 'B·FL', flangerB > 0.05, () => setFlangerB(v => (v > 0.05 ? 0 : 0.62)), 'Deck B Jet Flanger'],
-                                            ['roll', 'B·RL', rollB, () => setRollB(v => !v), 'Deck B Beat Roll'],
+                                            ['echo', 'B·EC', echoB > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'B', fx: 'echo' });
+                                                setEchoB(v => { const next = v > 0.05 ? 0 : 0.62; markCueEvent({ type: 'fx', deck: 'B', control: 'echo', value: next }); return next; });
+                                            }, 'Deck B Dub Echo'],
+                                            ['reverb', 'B·RV', reverbB > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'B', fx: 'reverb' });
+                                                setReverbB(v => { const next = v > 0.05 ? 0 : 0.65; markCueEvent({ type: 'fx', deck: 'B', control: 'reverb', value: next }); return next; });
+                                            }, 'Deck B Hall Reverb'],
+                                            ['flanger', 'B·FL', flangerB > 0.05, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'B', fx: 'flanger' });
+                                                setFlangerB(v => { const next = v > 0.05 ? 0 : 0.62; markCueEvent({ type: 'fx', deck: 'B', control: 'flanger', value: next }); return next; });
+                                            }, 'Deck B Jet Flanger'],
+                                            ['roll', 'B·RL', rollB, () => {
+                                                maybeInvalidateTransition({ kind: 'fx_send', deck: 'B', fx: 'roll' });
+                                                setRollB(v => { const next = !v; markCueEvent({ type: 'fx', deck: 'B', control: 'roll', value: next ? 1 : 0 }); return next; });
+                                            }, 'Deck B Beat Roll'],
                                         ] as const).map(([key, tag, isOn, toggle, fxName]) => (
                                             <button
                                                 key={key}
@@ -2570,6 +3365,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         onBrowseIndex={setBrowseIndex}
                         onLoadA={loadBrowseToDeckA}
                         onLoadB={loadBrowseToDeckB}
+                        recordingActive={recordingActive}
+                        queuedLoads={queuedLoads}
+                        onQueueLoadA={() => queueBrowseLoad('A')}
+                        onQueueLoadB={() => queueBrowseLoad('B')}
+                        onClearQueuedLoad={clearQueuedLoad}
                         onRemoveLocal={canRemoveLocal && !mediaBusy ? removeLocalTrack : undefined}
                         onImportBeatgrid={openImportBeatgrid}
                         canImportBeatgrid={browseItem.kind === 'uploaded'}
@@ -2597,6 +3397,10 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             cancel={() => cancelTransition()}
                             stop={stopDjDecks}
                             canStop={deckAPlaying || deckBPlaying || transition !== null || samplerPadsA.some(Boolean) || samplerPadsB.some(Boolean)}
+                            audioDiagnostic={djAudioDiagnostic}
+                            cancelledRecovery={cancelledRecovery}
+                            onHoldCancelledMix={holdCancelledMix}
+                            onRestorePreTransitionMix={restorePreTransitionMix}
                         />
                         <DJRecordingPanel
                             projectState={{ plan: approvedSetPlan, transition, decks: {
@@ -2612,6 +3416,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             mediaBusy={mediaBusy}
                             getSource={getRecordingSource}
                             lockDeckSources={lockDeckSources}
+                            onRecorderSink={sink => { recorderSinkRef.current = sink; }}
                         />
                     </MixerPanel>
 
@@ -3213,6 +4018,11 @@ function MixerPanel({
     onBrowseIndex,
     onLoadA,
     onLoadB,
+    recordingActive,
+    queuedLoads,
+    onQueueLoadA,
+    onQueueLoadB,
+    onClearQueuedLoad,
     onRemoveLocal,
     onImportBeatgrid,
     canImportBeatgrid,
@@ -3244,6 +4054,11 @@ function MixerPanel({
     onBrowseIndex: (idx: number) => void;
     onLoadA: () => void;
     onLoadB: () => void;
+    recordingActive: boolean;
+    queuedLoads: Record<DeckId, QueuedDeckLoad | null>;
+    onQueueLoadA: () => void;
+    onQueueLoadB: () => void;
+    onClearQueuedLoad: (deck: DeckId) => void;
     onRemoveLocal?: () => void;
     onImportBeatgrid: () => void;
     canImportBeatgrid: boolean;
@@ -3359,20 +4174,76 @@ function MixerPanel({
 
                 <div className="mt-3 grid grid-cols-2 gap-2">
                     <button
+                        type="button"
                         onClick={onLoadA}
-                        className="min-h-10 rounded-md border border-cyan-300/25 bg-cyan-300/10 text-xs font-semibold uppercase text-cyan-100 transition-colors hover:border-cyan-200/50"
+                        disabled={recordingActive}
+                        title={recordingActive ? 'Deck sources are locked while recording. Use Queue A (after rec) below.' : 'Load selected track to Deck A'}
+                        className="min-h-10 rounded-md border border-cyan-300/25 bg-cyan-300/10 text-xs font-semibold uppercase text-cyan-100 transition-colors hover:border-cyan-200/50 disabled:cursor-not-allowed disabled:opacity-40"
                         aria-label="Load deck A"
                     >
-                        Load A
+                        {recordingActive ? 'Load A (locked)' : 'Load A'}
                     </button>
                     <button
+                        type="button"
                         onClick={onLoadB}
-                        className="min-h-10 rounded-md border border-fuchsia-300/25 bg-fuchsia-300/10 text-xs font-semibold uppercase text-fuchsia-100 transition-colors hover:border-fuchsia-200/50"
+                        disabled={recordingActive}
+                        title={recordingActive ? 'Deck sources are locked while recording. Use Queue B (after rec) below.' : 'Load selected track to Deck B'}
+                        className="min-h-10 rounded-md border border-fuchsia-300/25 bg-fuchsia-300/10 text-xs font-semibold uppercase text-fuchsia-100 transition-colors hover:border-fuchsia-200/50 disabled:cursor-not-allowed disabled:opacity-40"
                         aria-label="Load deck B"
                     >
-                        Load B
+                        {recordingActive ? 'Load B (locked)' : 'Load B'}
                     </button>
                 </div>
+                {recordingActive ? (
+                    <div
+                        role="status"
+                        data-dj-recording-load-notice="true"
+                        className="mt-2 space-y-2 rounded-md border border-amber-300/30 bg-amber-300/8 p-2 text-[11px] text-amber-100"
+                    >
+                        <p>
+                            Deck sources are locked while recording so the master take and credits stay consistent. Queue a track to load automatically after recording finishes:
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                data-dj-queue-load-a="true"
+                                onClick={onQueueLoadA}
+                                className="min-h-8 rounded border border-amber-300/40 bg-amber-300/12 px-2 py-1 text-[11px] font-semibold text-amber-50 hover:border-amber-200"
+                            >
+                                Queue A (after rec)
+                            </button>
+                            <button
+                                type="button"
+                                data-dj-queue-load-b="true"
+                                onClick={onQueueLoadB}
+                                className="min-h-8 rounded border border-amber-300/40 bg-amber-300/12 px-2 py-1 text-[11px] font-semibold text-amber-50 hover:border-amber-200"
+                            >
+                                Queue B (after rec)
+                            </button>
+                        </div>
+                        {(queuedLoads.A || queuedLoads.B) && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[10px]">
+                                {(['A', 'B'] as const).map(deck => queuedLoads[deck] ? (
+                                    <span
+                                        key={deck}
+                                        data-dj-queued-deck={deck}
+                                        className="inline-flex items-center gap-1.5 rounded border border-emerald-300/40 bg-emerald-400/15 px-2 py-0.5 text-emerald-100"
+                                    >
+                                        Queued {deck}: {queuedLoads[deck]!.label}
+                                        <button
+                                            type="button"
+                                            aria-label={`Cancel queued Deck ${deck} load`}
+                                            onClick={() => onClearQueuedLoad(deck)}
+                                            className="ml-0.5 text-emerald-200 hover:text-white"
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ) : null)}
+                            </div>
+                        )}
+                    </div>
+                ) : null}
                 {browseGrid ? <DjBeatgridEditor grid={browseGrid} onSave={onEditGrid} /> : null}
             </div>
             <div className="dj-mix-utilities">{children}</div>
@@ -3381,11 +4252,16 @@ function MixerPanel({
 }
 
 function DjBeatgridEditor({ grid, onSave }: { grid: BrowseGridInfo; onSave: (values: DjBeatgrid, source?: 'measured' | 'user') => void }) {
-    const status = grid.gridSource === 'artist-tempo' ? 'Artist tempo, downbeat not set'
-        : grid.bpm !== null && grid.downbeatSec !== null ? 'User-supplied grid'
-        : grid.bpm !== null || grid.downbeatSec !== null ? 'Incomplete user grid' : 'No beatgrid';
+    const verified = grid.gridSource === 'verified-demo' && grid.bpm !== null && grid.downbeatSec !== null;
+    const status = verified ? 'Verified benchmark grid'
+        : grid.gridSource === 'artist-tempo' ? 'Artist tempo, downbeat not set'
+        : grid.bpm !== null && grid.downbeatSec !== null ? 'Unverified (manual grid)'
+        : grid.bpm !== null || grid.downbeatSec !== null ? 'Incomplete unverified grid' : 'No beatgrid';
     return (
-        <details className="mt-3 rounded-md border border-white/10 px-2.5 py-2 text-xs text-slate-300">
+        <details
+            className="mt-3 rounded-md border border-white/10 px-2.5 py-2 text-xs text-slate-300"
+            data-grid-verified={verified ? 'true' : 'false'}
+        >
             <summary className="cursor-pointer"><span className="font-semibold">Edit grid</span> · {status}</summary>
             <form
                 key={`${grid.id}:${grid.bpm}:${grid.downbeatSec}`}

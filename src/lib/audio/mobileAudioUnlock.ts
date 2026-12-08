@@ -67,27 +67,53 @@ export function isLikelyIosDevice(): boolean {
     return isIosUa || isIpadOs;
 }
 
+export interface SyncAudioUnlockAttempt {
+    ctx: AudioContext | null;
+    stateBefore: AudioContextState | 'unavailable';
+    resumePromise: Promise<void> | null;
+    error: string | null;
+}
+
 /**
- * Synchronously unlocks the shared Strudel AudioContext inside the active
- * user-gesture stack (pointerdown / touchstart / click).
+ * Synchronously obtains the shared Strudel AudioContext and initiates
+ * `ctx.resume()` + a 1-frame silent buffer inside the active user-gesture stack
+ * BEFORE any `await`, returning the in-flight resume promise so callers can
+ * bound and diagnose unlock completion without losing transient user activation.
  *
  * ZERO COLD AUDIO INVARIANT: Never call this on mount or effect; invoke only
  * inside explicit user interactions.
  */
-export function syncUnlockAudioContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+export function syncUnlockAudioContextWithPromise(): SyncAudioUnlockAttempt {
+    if (typeof window === 'undefined') {
+        return { ctx: null, stateBefore: 'unavailable', resumePromise: null, error: 'Window is unavailable.' };
+    }
     try {
         const ctx = getAudioContext() as AudioContext | undefined;
         if (!ctx || ctx.state === 'closed') {
             notifyState('unavailable');
-            return null;
+            return {
+                ctx: null,
+                stateBefore: ctx?.state ?? 'unavailable',
+                resumePromise: null,
+                error: ctx?.state === 'closed' ? 'AudioContext is closed.' : 'Web Audio API is unavailable.',
+            };
         }
+        const stateBefore = ctx.state;
         attachStateListener(ctx);
+        let resumePromise: Promise<void> | null = null;
         if (ctx.state !== 'running') {
-            void ctx.resume().then(() => notifyState(ctx.state)).catch(() => notifyState(ctx.state));
+            resumePromise = ctx.resume().then(
+                () => { notifyState(ctx.state); },
+                (err) => {
+                    notifyState(ctx.state);
+                    throw err;
+                },
+            );
+            // Attach a no-op rejection observer so fire-and-forget callers do not emit unhandledrejection.
+            void resumePromise.catch(() => {});
         }
         // Schedule a 1-frame silent buffer inside the exact gesture stack so
-        // iOS Safari & WhatsApp WKWebView permanently lift the WebAudio gate.
+        // iOS Safari, WKWebView, and strict embedded panes lift the WebAudio gate.
         try {
             const silentBuffer = ctx.createBuffer(1, 1, Math.max(8000, ctx.sampleRate || 44100));
             const source = ctx.createBufferSource();
@@ -98,11 +124,27 @@ export function syncUnlockAudioContext(): AudioContext | null {
         } catch {
             /* ignore benign unlock buffer errors */
         }
-        return ctx;
-    } catch {
+        return { ctx, stateBefore, resumePromise, error: null };
+    } catch (err) {
         notifyState('unavailable');
-        return null;
+        return {
+            ctx: null,
+            stateBefore: 'unavailable',
+            resumePromise: null,
+            error: err instanceof Error ? err.message : 'Unable to create Web Audio context.',
+        };
     }
+}
+
+/**
+ * Synchronously unlocks the shared Strudel AudioContext inside the active
+ * user-gesture stack (pointerdown / touchstart / click).
+ *
+ * ZERO COLD AUDIO INVARIANT: Never call this on mount or effect; invoke only
+ * inside explicit user interactions.
+ */
+export function syncUnlockAudioContext(): AudioContext | null {
+    return syncUnlockAudioContextWithPromise().ctx;
 }
 
 function createNoiseBuffer(ctx: AudioContext, durationSec: number): AudioBuffer {

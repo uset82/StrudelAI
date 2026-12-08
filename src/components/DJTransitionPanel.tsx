@@ -1,8 +1,14 @@
 'use client';
 
 import { useState } from 'react';
+import {
+    formatAudioStartupSummary,
+    shouldOfferOpenInBrowser,
+    type AudioStartupDiagnostic,
+} from '@/lib/audio/audioStartupDiagnostics';
 import type { DjTransitionIntent, DjTransitionPlan } from '@/lib/dj/transition';
 import type { DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
+import type { DjCancelledTransitionRecovery } from '@/lib/dj/transitionRecovery';
 
 type Preview = { note: string; stamp: string; ready: boolean };
 type Props = {
@@ -21,6 +27,10 @@ type Props = {
     cancel: () => void;
     stop: () => void;
     canStop: boolean;
+    audioDiagnostic?: AudioStartupDiagnostic | null;
+    cancelledRecovery?: DjCancelledTransitionRecovery | null;
+    onHoldCancelledMix?: () => void;
+    onRestorePreTransitionMix?: () => void;
 };
 
 const button =
@@ -42,6 +52,10 @@ export function DJTransitionPanel({
     cancel,
     stop,
     canStop,
+    audioDiagnostic = null,
+    cancelledRecovery = null,
+    onHoldCancelledMix,
+    onRestorePreTransitionMix,
 }: Props) {
     const [intent, setIntent] = useState<DjTransitionIntent>(proposal ?? { version: 1, from: 'A', bars: 8 });
     const [review, setReview] = useState<Preview | null>(null);
@@ -49,6 +63,16 @@ export function DJTransitionPanel({
     const [problem, setProblem] = useState('');
     const [notice, setNotice] = useState('');
     const destination = intent.from === 'A' ? 'B' : 'A';
+    const offerOpenInBrowser = shouldOfferOpenInBrowser(audioDiagnostic);
+    const showDiagnosticBanner = Boolean(
+        audioDiagnostic && (
+            offerOpenInBrowser ||
+            audioDiagnostic.contextStateAfter !== 'running' ||
+            audioDiagnostic.signalStatus === 'silent_host_blocked' ||
+            audioDiagnostic.signalStatus === 'muted_by_mixer' ||
+            Boolean(audioDiagnostic.error)
+        ),
+    );
 
     const update = (next: DjTransitionIntent) => {
         setIntent(next);
@@ -169,6 +193,73 @@ export function DJTransitionPanel({
                     <p role="status" className="text-slate-200 tabular-nums">
                         {notice}
                     </p>
+                )}
+
+                {showDiagnosticBanner && audioDiagnostic && (
+                    <div
+                        role="alert"
+                        data-dj-audio-diagnostics={`${audioDiagnostic.hostContext}:${audioDiagnostic.contextStateAfter}:${audioDiagnostic.signalStatus}`}
+                        className="mt-1 space-y-1.5 rounded border border-amber-400/40 bg-amber-400/10 p-2 text-[11px] text-amber-100"
+                    >
+                        <p className="font-medium">{formatAudioStartupSummary(audioDiagnostic)}</p>
+                        <p className="font-mono text-[10px] text-amber-200/85 tabular-nums">
+                            host={audioDiagnostic.hostContext} · ctx={audioDiagnostic.contextStateBefore}→{audioDiagnostic.contextStateAfter} · source={audioDiagnostic.sourceStarted ? 'started' : 'stopped'} · signal={audioDiagnostic.signalStatus}
+                            {audioDiagnostic.outputPeakDbfs !== null ? ` (${audioDiagnostic.outputPeakDbfs.toFixed(1)} dBFS)` : ''}
+                            {audioDiagnostic.userActivationActive !== null ? ` · gesture=${audioDiagnostic.userActivationActive}` : ''}
+                            {audioDiagnostic.resumeTimedOut ? ' · resume_timeout=true' : ''}
+                        </p>
+                        {offerOpenInBrowser && (
+                            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                <a
+                                    href={typeof window !== 'undefined' ? window.location.href : '#'}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-dj-open-in-browser="true"
+                                    className="inline-flex min-h-7 items-center rounded border border-amber-300/70 bg-amber-300/20 px-2.5 py-1 text-xs font-semibold text-amber-50 hover:border-amber-200"
+                                >
+                                    Open in browser
+                                </a>
+                                <span className="text-[10px] text-amber-200/80">
+                                    Embedded side pane blocked audio output. Open in a full browser tab for live playback.
+                                </span>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {cancelledRecovery && !running && (
+                    <div
+                        role="status"
+                        data-dj-transition-recovery="true"
+                        className="mt-1 space-y-1.5 rounded border border-amber-300/35 bg-amber-300/8 p-2 text-[11px] text-slate-200"
+                    >
+                        <p className="font-medium text-amber-100">{cancelledRecovery.reason}</p>
+                        <p className="text-[11px] text-slate-300">
+                            Choose whether to keep the current mixer settings or restore the pre-transition mix ({cancelledRecovery.style.replace('_', ' ')}).
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {onHoldCancelledMix && (
+                                <button
+                                    type="button"
+                                    data-dj-recovery-hold="true"
+                                    className={button}
+                                    onClick={onHoldCancelledMix}
+                                >
+                                    Hold current mix
+                                </button>
+                            )}
+                            {onRestorePreTransitionMix && (
+                                <button
+                                    type="button"
+                                    data-dj-recovery-restore="true"
+                                    className="min-h-8 rounded border border-amber-300/55 bg-amber-400/15 px-2.5 py-1 text-xs font-semibold text-amber-100 transition-colors hover:border-amber-200"
+                                    onClick={onRestorePreTransitionMix}
+                                >
+                                    Restore pre-transition mix
+                                </button>
+                            )}
+                        </div>
+                    </div>
                 )}
 
                 <details className="pt-0.5">

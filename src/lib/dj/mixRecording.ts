@@ -7,11 +7,34 @@ export const DJ_MIX_MAX_SECONDS = 120;
 export const DJ_MIX_MAX_PCM_BYTES = 24 * 1024 * 1024;
 const FRAME_BYTES = 4; // interleaved stereo 16-bit little-endian PCM
 const MAX_MARKS = 2048;
-const cueTypes = ['play', 'pause', 'crossfade', 'cue', 'loop', 'sync'] as const;
+export const DJ_MIX_CUE_TYPES = [
+    'play',
+    'pause',
+    'crossfade',
+    'cue',
+    'loop',
+    'sync',
+    'play_requested',
+    'play_scheduled',
+    'source_started',
+    'master_signal',
+    'muted_signal',
+    'play_failed',
+    'transition_scheduled',
+    'transition_started',
+    'transition_completed',
+    'transition_cancelled',
+    'transition_recovery',
+    'pad',
+    'eq',
+    'fx',
+] as const;
+const cueTypes = DJ_MIX_CUE_TYPES;
 const cc0Url = 'https://creativecommons.org/publicdomain/zero/1.0/';
 const unknownCatalogCredit = 'The selected catalog credit is unavailable. Reimport the file with a current catalog credit or without a catalog credit.';
 
 type Deck = 'A' | 'B';
+export type DjMixCueOutcome = 'ok' | 'delayed' | 'muted' | 'failed';
 export type DjRecordingAsset = { id: string; title: string; origin: DjFileOrigin | { kind: 'studio-pattern' }; deck?: Deck };
 export type DjMixCueEvent = {
     type: typeof cueTypes[number];
@@ -19,6 +42,22 @@ export type DjMixCueEvent = {
     assetId?: string;
     value?: number;
     trackOffsetSeconds?: number;
+    scheduledOffsetSeconds?: number;
+    delayMs?: number;
+    peakDbfs?: number;
+    outcome?: DjMixCueOutcome;
+    style?: string;
+    bars?: number;
+    control?: string;
+    padMode?: string;
+    padIndex?: number;
+    label?: string;
+    reason?: string;
+    recovery?: 'hold' | 'restore';
+};
+export type DjMixCueMark = DjMixCueEvent & {
+    eventId?: string;
+    offsetSeconds: number;
 };
 type RecordingAssetCredit = {
     id: string;
@@ -40,7 +79,7 @@ export type DjMixCueSheet = {
     durationSeconds: number;
     stopReason: 'user' | 'limit';
     assets: RecordingAssetCredit[];
-    marks: (DjMixCueEvent & { offsetSeconds: number })[];
+    marks: DjMixCueMark[];
 };
 export type DjMixExport = { wav: ArrayBuffer; cueSheet: DjMixCueSheet };
 type DjMixState = 'recording' | 'stopping' | 'done' | 'cancelled' | 'failed';
@@ -50,7 +89,7 @@ export type DjMixRecorder = {
     readonly audioStartTime: number;
     readonly maxDurationSeconds: number;
     readonly finished: Promise<DjMixExport>;
-    mark: (event: DjMixCueEvent) => void;
+    mark: (event: DjMixCueEvent, atAudioTime?: number) => void;
     stop: () => Promise<DjMixExport>;
     cancel: () => void;
 };
@@ -215,7 +254,7 @@ export async function startDjMixRecording({
     });
 
     const chunks: ArrayBuffer[] = [];
-    const marks: (DjMixCueEvent & { frame: number })[] = [];
+    const marks: (DjMixCueEvent & { frame: number; scheduledAudioTime?: number })[] = [];
     let frames = 0;
     let firstFrame: number | undefined;
     let state: DjMixState = 'recording';
@@ -261,8 +300,11 @@ export async function startDjMixRecording({
             const cueSheet: DjMixCueSheet = {
                 version: 1, sampleRate, frames, durationSeconds: frames / sampleRate,
                 stopReason: message.reason, assets: assetCredits,
-                marks: marks.filter(({ frame }) => frame <= start + frames).map(({ frame, ...event }) => ({
-                    ...event, offsetSeconds: Math.max(0, frame - start) / sampleRate,
+                marks: marks.filter(({ frame }) => frame <= start + frames).map(({ frame, scheduledAudioTime, ...event }, index) => ({
+                    eventId: `ev-${String(index + 1).padStart(4, '0')}`,
+                    ...event,
+                    ...(scheduledAudioTime !== undefined ? { scheduledOffsetSeconds: Math.max(0, (Math.round(scheduledAudioTime * sampleRate) - start) / sampleRate) } : {}),
+                    offsetSeconds: Math.max(0, frame - start) / sampleRate,
                 })),
             };
             state = 'done';
@@ -306,17 +348,53 @@ export async function startDjMixRecording({
         get audioStartTime() { return (firstFrame ?? requestedFrame) / sampleRate; },
         maxDurationSeconds: limitFrames / sampleRate,
         finished,
-        mark(event) {
+        mark(event, atAudioTime) {
             if (state !== 'recording' || marks.length >= MAX_MARKS || !cueTypes.includes(event.type)) return;
             if (event.deck !== undefined && event.deck !== 'A' && event.deck !== 'B') return;
             if (event.assetId !== undefined && !assetCredits.some(({ id }) => id === event.assetId)) return;
-            const frame = Math.round(context.currentTime * sampleRate);
-            const cue: DjMixCueEvent & { frame: number } = { type: event.type, frame };
+            const audioTime = typeof atAudioTime === 'number' && Number.isFinite(atAudioTime) && atAudioTime >= 0
+                ? atAudioTime
+                : context.currentTime;
+            const frame = Math.round(audioTime * sampleRate);
+            const cue: DjMixCueEvent & { frame: number; scheduledAudioTime?: number } = { type: event.type, frame };
+            const cleanText = (val: unknown, maxLen: number) =>
+                typeof val === 'string' && val.trim() ? val.trim().slice(0, maxLen) : undefined;
             if (event.deck !== undefined) cue.deck = event.deck;
             if (event.assetId !== undefined) cue.assetId = event.assetId;
             if (event.value !== undefined && Number.isFinite(event.value)) cue.value = event.value;
             if (event.trackOffsetSeconds !== undefined && Number.isFinite(event.trackOffsetSeconds) && event.trackOffsetSeconds >= 0) {
                 cue.trackOffsetSeconds = event.trackOffsetSeconds;
+            }
+            if (event.scheduledOffsetSeconds !== undefined && Number.isFinite(event.scheduledOffsetSeconds) && event.scheduledOffsetSeconds >= 0) {
+                cue.scheduledOffsetSeconds = event.scheduledOffsetSeconds;
+            }
+            if (event.delayMs !== undefined && Number.isFinite(event.delayMs)) {
+                cue.delayMs = Math.round(event.delayMs);
+            }
+            if (event.peakDbfs !== undefined && Number.isFinite(event.peakDbfs)) {
+                cue.peakDbfs = Math.round(event.peakDbfs * 10) / 10;
+            }
+            if (event.outcome === 'ok' || event.outcome === 'delayed' || event.outcome === 'muted' || event.outcome === 'failed') {
+                cue.outcome = event.outcome;
+            }
+            const style = cleanText(event.style, 40);
+            if (style) cue.style = style;
+            if (event.bars !== undefined && Number.isInteger(event.bars) && event.bars > 0 && event.bars <= 64) {
+                cue.bars = event.bars;
+            }
+            const control = cleanText(event.control, 40);
+            if (control) cue.control = control;
+            const padMode = cleanText(event.padMode, 24);
+            if (padMode) cue.padMode = padMode;
+            if (event.padIndex !== undefined && Number.isInteger(event.padIndex) && event.padIndex >= 0 && event.padIndex <= 15) {
+                cue.padIndex = event.padIndex;
+            }
+            const label = cleanText(event.label, 64);
+            if (label) cue.label = label;
+            const reason = cleanText(event.reason, 180);
+            if (reason) cue.reason = reason;
+            if (event.recovery === 'hold' || event.recovery === 'restore') {
+                cue.recovery = event.recovery;
             }
             const previous = marks.at(-1);
             // Keep an exact endpoint even when the prior ramp sample is close.

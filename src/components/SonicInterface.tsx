@@ -103,6 +103,7 @@ import './workstation.css';
 import './studioBotanicalShell.css';
 import { evalStrudelCode, buildArrangementCode, buildStrudelCode, formatStrudelDisplayCode, getPlaylistSchedulerCycle, isStudioTransportAudioRunning, lockTempoBpm, setTempoBpm, updateAudioLayer } from '@/lib/strudel/engine';
 import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
+import { shouldOfferOpenInBrowser, subscribeAudioStartupDiagnostics, type AudioStartupDiagnostic } from '@/lib/audio/audioStartupDiagnostics';
 import { ARRANGEMENT_LANE_CHOICES, ArrangementView, createDefaultArrangement } from './ArrangementView';
 import { ArrangeChatCard } from './ArrangeChatCard';
 import { ArrangementDraftPanel } from './ArrangementDraftPanel';
@@ -1270,8 +1271,21 @@ export default function SonicInterface() {
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
     }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
+    const [latestCodeAudioDiag, setLatestCodeAudioDiag] = useState<AudioStartupDiagnostic | null>(null);
+    useEffect(() => {
+        return subscribeAudioStartupDiagnostics((history) => {
+            for (let i = history.length - 1; i >= 0; i--) {
+                if (history[i].source === 'code') {
+                    setLatestCodeAudioDiag(history[i]);
+                    return;
+                }
+            }
+            setLatestCodeAudioDiag(null);
+        });
+    }, []);
     const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm?: number, atBarBoundary = false): Promise<'playing' | 'idle' | 'superseded'> => {
         if (authorized && !authorized()) return 'superseded';
+        if (!authorized) unlockStrudelAudioInGesture();
         const effectiveBpm = auditionBpm ?? (songMode ? arrangement.bpm : (draftTempo ?? state?.bpm ?? 120));
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
@@ -1488,9 +1502,10 @@ export default function SonicInterface() {
 
 
     const isPlaylist = viewMode === 'arrangement';
-    const livePlaying = playbackStatus === 'playing';
+    const livePlaying = isAudioReady && playbackStatus === 'playing';
     const patternArmed = Boolean(state?.isPlaying);
-    const playing = songMode ? arrangement.isPlaying : editorPlayback === 'playing' || livePlaying;
+    const playing = isAudioReady && (songMode ? arrangement.isPlaying : editorPlayback === 'playing' || livePlaying);
+    const showCodeOpenInBrowser = shouldOfferOpenInBrowser(latestCodeAudioDiag);
     const tempo = songMode ? arrangement.bpm : state?.bpm || 120;
     const hasSession = hasSessionPatterns(state);
     const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
@@ -1546,6 +1561,7 @@ export default function SonicInterface() {
     };
     const beginPlay = async () => {
         if (editorPlayback !== 'idle') { stopEditor(); return; }
+        unlockStrudelAudioInGesture();
         if (!songMode) {
             setLocalTransport(patternArmed || playbackStatus === 'loading' ? 'stop' : 'start');
             return;
@@ -3408,8 +3424,10 @@ export default function SonicInterface() {
         <link rel="icon" href={GROOVE_ICON}/>
         <StudioTopBar transportAttributes={{
             'data-transport-mode': transportMode,
-            'data-studio-main-transport': editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing',
-            'data-studio-transport-armed': String(state?.isPlaying === true || editorPlayback !== 'idle'),
+            'data-studio-main-transport': !isAudioReady && (editorPlayback === 'playing' || playbackStatus === 'playing')
+                ? 'locked'
+                : editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing',
+            'data-studio-transport-armed': String(isAudioReady && (state?.isPlaying === true || editorPlayback !== 'idle')),
             'data-g3d-region': 'topbar',
         }}
         brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong>{!ssnnWorkspace && <button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button>}</div>}
@@ -3420,17 +3438,29 @@ export default function SonicInterface() {
         transport={<> <div className="wb-hint" data-studio-hint><FlHintBar mode={transportMode} onModeChange={changeTransportMode}
                 hintText={hint.text || (songMode ? 'Playlist transport' : 'Channel pattern transport')} shortcutHint={hint.shortcut}/></div>
             <div className="wb-transport-controls" aria-label={songMode ? 'Arrangement transport' : 'Live session transport'}>
-                <button className="wb-play" data-hint={songMode ? "Play / Pause arrangement" : "Play / Pause pattern"} data-shortcut="Space" data-running={playing} title={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} aria-label={(playing || (!songMode && patternArmed)) ? 'Pause' : 'Play'} disabled={starting}
-                    onClick={() => void beginPlay()}>{(playing || (!songMode && patternArmed)) ? <PauseIcon/> : <Play fill="currentColor"/>}</button>
+                <button className="wb-play" data-hint={songMode ? "Play / Pause arrangement" : "Play / Pause pattern"} data-shortcut="Space" data-running={playing} title={(playing || (!songMode && patternArmed && isAudioReady)) ? 'Pause' : 'Play'} aria-label={(playing || (!songMode && patternArmed && isAudioReady)) ? 'Pause' : 'Play'} disabled={starting}
+                    onClick={() => void beginPlay()}>{(playing || (!songMode && patternArmed && isAudioReady)) ? <PauseIcon/> : <Play fill="currentColor"/>}</button>
                 <button data-hint={songMode ? "Stop arrangement" : "Stop pattern"} title="Stop" aria-label="Stop" onClick={stop}><Square fill="currentColor"/></button>
                 <button type="button" className="wb-record" data-hint={masterRecording ? "Stop and save live recording" : "Record live master output"} title={masterRecording ? "Stop recording" : "Record live audio"} aria-label={masterRecording ? "Stop recording" : "Record"} aria-pressed={masterRecording} onClick={() => void toggleMasterRecord()}><Circle size={12} fill="currentColor"/></button>
                 <button type="button" data-hint="Undo last edit" data-shortcut="Ctrl+Z" title="Undo" aria-label="Undo" onClick={() => { undoLastStudioAction(); }}><Undo2 size={15}/></button>
-                {(unlockError || playbackStatus === 'error') && <div className="wb-transport-retry" role="alert">
-                    <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
-                    <span className="sr-only">{unlockError || playbackError}</span>
+                {(unlockError || playbackStatus === 'error' || showCodeOpenInBrowser) && <div className="wb-transport-retry" role="alert" data-studio-audio-diagnostic={latestCodeAudioDiag ? `${latestCodeAudioDiag.hostContext}:${latestCodeAudioDiag.contextStateAfter}:${latestCodeAudioDiag.signalStatus}` : undefined}>
+                    {showCodeOpenInBrowser ? (
+                        <a
+                            href={typeof window !== 'undefined' ? window.location.href : '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-studio-open-in-browser="true"
+                            className="inline-flex items-center rounded border border-amber-300/60 bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-100 hover:border-amber-200"
+                            title={unlockError || playbackError || latestCodeAudioDiag?.error || 'This embedded pane blocked Web Audio. Open StrudelAI in a full browser tab.'}
+                        >
+                            Open in browser
+                        </a>
+                    ) : null}
+                    <button type="button" title={unlockError || playbackError || latestCodeAudioDiag?.error || undefined} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
+                    <span className="sr-only">{unlockError || playbackError || latestCodeAudioDiag?.error}</span>
                 </div>}
             </div> </>}
-        readouts={<> <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : 'IDLE'}</strong></div>
+        readouts={<> <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : (!isAudioReady && (playbackStatus === 'error' || playbackStatus === 'locked')) ? 'LOCKED' : 'IDLE'}</strong></div>
             <TempoField key={songMode ? 'arrange' : 'live'} value={songMode ? tempo : (draftTempo ?? tempo)} playlist={songMode}
                 locked={!songMode && liveTakeActive}
                 flushRef={songMode ? undefined : tempoFlushRef}

@@ -132,6 +132,26 @@ export class AudioDeck {
         return Boolean(this.source || this.pendingSeek || (this.scratchController?.isScratching() && this.resumeAfterScratch));
     }
 
+    /** True when playAt() armed a future start on the Web Audio clock that has not yet begun sounding. */
+    isArmedFutureStart(now = this.ctx.currentTime) {
+        this.promoteScheduledSeek(now);
+        return Boolean(this.source && this.startTimeSec > now + 1e-4);
+    }
+
+    /** True only when the audio buffer source is actually sounding at `now` (never while merely armed for later). */
+    isActivelySounding(now = this.ctx.currentTime) {
+        this.promoteScheduledSeek(now);
+        return Boolean(
+            (this.source && this.startTimeSec <= now + 1e-4) ||
+            (this.scratchController?.isScratching() && this.resumeAfterScratch),
+        );
+    }
+
+    /** Returns the scheduled AudioContext start time when armed via playAt(), otherwise null. */
+    getScheduledStartTime(now = this.ctx.currentTime): number | null {
+        return this.isArmedFutureStart(now) ? this.startTimeSec : null;
+    }
+
     isScratching() {
         return Boolean(this.scratchController?.isScratching());
     }

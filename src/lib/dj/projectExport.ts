@@ -100,8 +100,29 @@ export function startDjProjectJournal(initial: DjProjectState, at: number, posit
                 })),
                 // Use deck references, not private runtime asset IDs; these timestamps
                 // share the recorder's frame origin and retain manual overrides.
-                marks: sheet.marks.map(({ type, deck, value, trackOffsetSeconds, offsetSeconds }) =>
-                    ({ type, deck, value, trackOffsetSeconds, offsetSeconds })),
+                marks: sheet.marks.map(({
+                    eventId, type, deck, value, trackOffsetSeconds, offsetSeconds,
+                    scheduledOffsetSeconds, delayMs, peakDbfs, outcome, style, bars,
+                    control, padMode, padIndex, recovery, reason,
+                }) => ({
+                    ...(eventId ? { eventId } : {}),
+                    type,
+                    deck,
+                    value,
+                    trackOffsetSeconds,
+                    offsetSeconds,
+                    ...(scheduledOffsetSeconds !== undefined ? { scheduledOffsetSeconds } : {}),
+                    ...(delayMs !== undefined ? { delayMs } : {}),
+                    ...(peakDbfs !== undefined ? { peakDbfs } : {}),
+                    ...(outcome !== undefined ? { outcome } : {}),
+                    ...(style !== undefined ? { style } : {}),
+                    ...(bars !== undefined ? { bars } : {}),
+                    ...(control !== undefined ? { control } : {}),
+                    ...(padMode !== undefined ? { padMode } : {}),
+                    ...(padIndex !== undefined ? { padIndex } : {}),
+                    ...(recovery !== undefined ? { recovery } : {}),
+                    ...(reason !== undefined ? { reason } : {}),
+                })),
             };
         },
     };

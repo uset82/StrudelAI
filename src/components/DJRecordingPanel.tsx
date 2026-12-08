@@ -1,13 +1,19 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { getDjRecordingBlocker, startDjMixRecording, type DjMixExport, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
+import { syncUnlockAudioContextWithPromise } from '@/lib/audio/mobileAudioUnlock';
+import { getDjRecordingBlocker, startDjMixRecording, type DjMixCueEvent, type DjMixExport, type DjMixRecorder, type DjRecordingAsset } from '@/lib/dj/mixRecording';
 import { startDjProjectJournal, type DjProjectExport, type DjProjectState } from '@/lib/dj/projectExport';
 
 const MAX_RECORDING_SECONDS = 120;
 const controls = 'rounded-md border border-white/15 px-3 py-1.5 text-xs text-slate-100 hover:border-cyan-300/60 disabled:opacity-40';
 type DeckId = 'A' | 'B';
 type MixState = { playingA: boolean; playingB: boolean; crossfader: number };
+
+export type DjRecordingEventSink = {
+    mark: (event: DjMixCueEvent, atAudioTime?: number) => void;
+    getAudioStartTime: () => number;
+};
 
 interface Props extends MixState {
     deckA: DjRecordingAsset | null;
@@ -17,6 +23,7 @@ interface Props extends MixState {
     lockDeckSources: (locked: boolean) => void;
     projectState: DjProjectState;
     getPositions: (audioTime: number) => Record<DeckId, number>;
+    onRecorderSink?: (sink: DjRecordingEventSink | null) => void;
 }
 
 function download(blob: Blob, name: string) {
@@ -28,7 +35,7 @@ function download(blob: Blob, name: string) {
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions }: Props) {
+export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckSources, playingA, playingB, crossfader, projectState, getPositions, onRecorderSink }: Props) {
     const [authorizedSources, setAuthorizedSources] = useState<string | null>(null);
     const [status, setStatus] = useState<'idle' | 'arming' | 'recording' | 'stopping'>('idle');
     const [notice, setNotice] = useState('');
@@ -56,7 +63,8 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
         request?.abort();
         recorder.current?.cancel();
         recorder.current = null;
-    }, []);
+        onRecorderSink?.(null);
+    }, [onRecorderSink]);
 
     useEffect(() => {
         const handle = recorder.current;
@@ -79,6 +87,8 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
 
     const start = async () => {
         if (pending.current || mediaBusy || blocker) return;
+        // Unlock Web Audio synchronously inside the click gesture before any await.
+        syncUnlockAudioContextWithPromise();
         const request = new AbortController();
         pending.current = request;
         lockDeckSources(true);
@@ -97,6 +107,10 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
             capture.current = { journal, clock: source.context };
             setAuthorizedSources(null);
             recorder.current = handle;
+            onRecorderSink?.({
+                mark: (event, atAudioTime) => handle.mark(event, atAudioTime),
+                getAudioStartTime: () => handle.audioStartTime,
+            });
             previous.current = { fadeTime: -Infinity };
             setStatus('recording');
             setNotice(`Recording the DJ master, including crossfader, EQ and level changes (up to ${Math.floor(handle.maxDurationSeconds)} seconds).`);
@@ -113,6 +127,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
                 capture.current = null;
                 pending.current = null;
                 recorder.current = null;
+                onRecorderSink?.(null);
                 lockDeckSources(false);
                 setStatus('idle');
             }
@@ -134,6 +149,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
         request?.abort();
         recorder.current?.cancel();
         recorder.current = null;
+        onRecorderSink?.(null);
         lockDeckSources(false);
         setStatus('idle');
         setNotice('Recording cancelled. Nothing was saved.');
