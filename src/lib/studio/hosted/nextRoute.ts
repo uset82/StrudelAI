@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
+import { D1HostedPairingStore, D1HostedRateLimiter, type D1DatabaseLike } from './d1Store';
 import { FileHostedPairingStore } from './fileStore';
 import {
     createHostedPairingHttpHandler,
@@ -31,6 +32,13 @@ export const HOSTED_PAIRING_TRUST_PROXY_ENV = 'AETHER_HOSTED_PAIRING_TRUST_PROXY
  * value before invoking serverless functions, unlike `X-Forwarded-For` which clients can spoof.
  */
 export const NETLIFY_CLIENT_IP_HEADER = 'x-nf-client-connection-ip' as const;
+/**
+ * Platform-injected Cloudflare client IP header. Trusted ONLY when executing inside
+ * the Cloudflare Workers runtime (`navigator.userAgent === 'Cloudflare-Workers'`),
+ * where Cloudflare's edge strips any client-supplied value before invoking the Worker.
+ */
+export const CLOUDFLARE_CLIENT_IP_HEADER = 'cf-connecting-ip' as const;
+export const CLOUDFLARE_D1_BINDING_NAME = 'HOSTED_PAIRING_DB' as const;
 export const MIN_HOSTED_RATE_KEY_SECRET_LENGTH = 16;
 export { HOSTED_PAIRING_DATABASE_URL_ENV, NETLIFY_DATABASE_URL_ENV, resolveHostedPairingDatabaseUrl };
 
@@ -69,12 +77,41 @@ function errorJsonResponse(status: number, code: string, message: string, headOn
     });
 }
 
+export function isCloudflareWorkersRuntime(): boolean {
+    return typeof globalThis.navigator !== 'undefined' && globalThis.navigator.userAgent === 'Cloudflare-Workers';
+}
+
+async function resolveCloudflareRequestEnv(): Promise<{
+    d1: D1DatabaseLike | null;
+    envVars: Record<string, string | undefined>;
+}> {
+    if (!isCloudflareWorkersRuntime()) return { d1: null, envVars: {} };
+    try {
+        const mod = await import('@opennextjs/cloudflare');
+        const ctx = await mod.getCloudflareContext({ async: true });
+        const rawEnv = (ctx?.env ?? {}) as Record<string, unknown>;
+        const candidate = rawEnv[CLOUDFLARE_D1_BINDING_NAME] as Partial<D1DatabaseLike> | undefined;
+        const d1 =
+            candidate && typeof candidate.prepare === 'function' && typeof candidate.batch === 'function'
+                ? (candidate as D1DatabaseLike)
+                : null;
+        const envVars: Record<string, string | undefined> = {};
+        for (const [k, v] of Object.entries(rawEnv)) {
+            if (typeof v === 'string') envVars[k] = v;
+        }
+        return { d1, envVars };
+    } catch {
+        return { d1: null, envVars: {} };
+    }
+}
+
 /**
  * Conservatively detect production or serverless function environments where local
  * filesystem storage (including temp files) is NOT durable across invocations.
  */
 export function isProductionOrServerlessEnv(env: NodeJS.ProcessEnv): boolean {
     if (env.NODE_ENV === 'production') return true;
+    if (isCloudflareWorkersRuntime()) return true;
     return Boolean(
         env.NETLIFY ||
             env.AWS_LAMBDA_FUNCTION_NAME ||
@@ -151,14 +188,19 @@ function normalizeIpLiteral(raw: string): string | null {
 }
 
 /**
- * Extract the verified client IP exclusively from Netlify's platform-controlled
- * `x-nf-client-connection-ip` header. Never trusts client-spoofable headers such as
- * `X-Forwarded-For`, `X-Real-IP`, or `Client-IP`.
+ * Extract the verified client IP from Netlify's `x-nf-client-connection-ip` header or,
+ * exclusively inside Cloudflare Workers (`navigator.userAgent === 'Cloudflare-Workers'`),
+ * Cloudflare's edge-injected `cf-connecting-ip` header. Never trusts client-spoofable
+ * headers such as `X-Forwarded-For`, `X-Real-IP`, or `Client-IP`.
  */
 export function extractTrustedHostedClientIp(request: Request): string | null {
-    const raw = request.headers.get(NETLIFY_CLIENT_IP_HEADER);
-    if (!raw) return null;
-    return normalizeIpLiteral(raw);
+    const netlifyRaw = request.headers.get(NETLIFY_CLIENT_IP_HEADER);
+    if (netlifyRaw) return normalizeIpLiteral(netlifyRaw);
+    if (isCloudflareWorkersRuntime()) {
+        const cfRaw = request.headers.get(CLOUDFLARE_CLIENT_IP_HEADER);
+        if (cfRaw) return normalizeIpLiteral(cfRaw);
+    }
+    return null;
 }
 
 /**
@@ -206,7 +248,11 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
     let devEphemeralRateKeySecret: string | null = null;
 
     const handleRequest = async (request: Request, dispatchToService?: HostedServiceHandler): Promise<Response> => {
-        const env = getEnv();
+        const cf = options.getEnv ? { d1: null, envVars: {} } : await resolveCloudflareRequestEnv();
+        const baseEnv = getEnv();
+        const env: NodeJS.ProcessEnv = cf.envVars && Object.keys(cf.envVars).length > 0
+            ? { ...cf.envVars, ...baseEnv }
+            : baseEnv;
         const isHead = request.method.toUpperCase() === 'HEAD';
 
         // 1. Feature flag gate (off by default): return 404 without creating any store.
@@ -216,9 +262,10 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
 
         const productionOrServerless = isProductionOrServerlessEnv(env);
         const databaseUrl = resolveHostedPairingDatabaseUrl(env);
+        const d1Db = !options.createDurableStore && !databaseUrl ? cf.d1 : null;
 
-        // 2. Fail closed immediately in production/serverless if neither a durable store factory nor a DB URL is configured.
-        if (productionOrServerless && !options.createDurableStore && !databaseUrl) {
+        // 2. Fail closed immediately in production/serverless if no durable store, DB URL, or Cloudflare D1 binding is configured.
+        if (productionOrServerless && !options.createDurableStore && !databaseUrl && !d1Db) {
             return errorJsonResponse(
                 503,
                 'storage_unavailable',
@@ -257,8 +304,9 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
         }
 
         const useNeonPostgres = !options.createDurableStore && Boolean(databaseUrl);
+        const useCloudflareD1 = !options.createDurableStore && !useNeonPostgres && Boolean(d1Db);
         const configuredDevStorePath =
-            !productionOrServerless && !options.createDurableStore && !databaseUrl
+            !productionOrServerless && !options.createDurableStore && !databaseUrl && !d1Db
                 ? resolve(
                       env[HOSTED_PAIRING_DEV_STORE_PATH_ENV]?.trim() ||
                           options.defaultDevStorePath ||
@@ -267,7 +315,35 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
                 : '';
 
         const trustProxyProto =
-            Boolean(options.createDurableStore) || useNeonPostgres || env[HOSTED_PAIRING_TRUST_PROXY_ENV] === '1';
+            Boolean(options.createDurableStore) ||
+            useNeonPostgres ||
+            useCloudflareD1 ||
+            isCloudflareWorkersRuntime() ||
+            env[HOSTED_PAIRING_TRUST_PROXY_ENV] === '1';
+
+        // Cloudflare D1 bindings are request-scoped I/O objects in Workers and must never
+        // be cached in module-global state across requests.
+        if (useCloudflareD1 && d1Db) {
+            const store = new D1HostedPairingStore({ db: d1Db });
+            const rateLimiter = options.createRateLimiter
+                ? await options.createRateLimiter(env)
+                : new D1HostedRateLimiter({ db: d1Db });
+            const service = new HostedPairingService({
+                store,
+                now: options.now,
+                rateLimiter,
+                onEvent: options.onEvent,
+            });
+            const fallbackTag = productionOrServerless ? 'missing-ip' : 'local-dev';
+            const requestHandler = createHostedPairingHttpHandler(service, {
+                allowedOrigins,
+                prefix: STUDIO_HOSTED_API_PREFIX,
+                trustProxyProto,
+                getClientKey: (incoming) =>
+                    deriveHostedRateLimitClientKey(incoming, effectiveRateKeySecret, { fallbackTag }),
+            });
+            return dispatchToService ? dispatchToService(service) : requestHandler.handleRequest(request);
+        }
 
         const cacheKey = JSON.stringify({
             allowedOrigins,

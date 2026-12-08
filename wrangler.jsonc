@@ -7,6 +7,28 @@
   "build": {
     "command": "npm run build:cloudflare"
   },
+  "routes": [
+    {
+      "pattern": "strudelai.party",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.strudelai.party",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "AETHER_HOSTED_PAIRING": "1",
+    "AETHER_HOSTED_PAIRING_ORIGINS": "https://strudelai.party,https://www.strudelai.party",
+    "NEXT_PUBLIC_APP_URL": "https://strudelai.party"
+  },
+  "d1_databases": [
+    {
+      "binding": "HOSTED_PAIRING_DB",
+      "database_name": "strudelai-hosted-pairing",
+      "database_id": "70d6b751-bbe0-463f-8fb6-73854bb801e8"
+    }
+  ],
   "assets": {
     "binding": "ASSETS",
     "directory": ".open-next/assets"
@@ -21,7 +43,10 @@
     }
   ],
   "observability": {
-    "enabled": true
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
   },
   "previews": {
     "images": {

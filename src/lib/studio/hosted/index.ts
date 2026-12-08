@@ -140,6 +140,8 @@ export {
 } from './server';
 
 export {
+    CLOUDFLARE_CLIENT_IP_HEADER,
+    CLOUDFLARE_D1_BINDING_NAME,
     createHostedPairingNextRoute,
     deriveHostedRateLimitClientKey,
     extractTrustedHostedClientIp,
@@ -150,6 +152,7 @@ export {
     HOSTED_PAIRING_ORIGINS_ENV,
     HOSTED_PAIRING_RATE_KEY_SECRET_ENV,
     HOSTED_PAIRING_TRUST_PROXY_ENV,
+    isCloudflareWorkersRuntime,
     isProductionOrServerlessEnv,
     MIN_HOSTED_RATE_KEY_SECRET_LENGTH,
     NETLIFY_CLIENT_IP_HEADER,
@@ -159,6 +162,19 @@ export {
     resolveHostedPairingDatabaseUrl,
     type HostedPairingNextRouteOptions,
 } from './nextRoute';
+
+export {
+    buildHostedPairingD1Ddl,
+    D1HostedPairingStore,
+    D1HostedRateLimiter,
+    HOSTED_PAIRING_D1_SCHEMA_SQL,
+    migrateHostedPairingD1,
+    type D1DatabaseLike,
+    type D1HostedPairingStoreOptions,
+    type D1HostedRateLimiterOptions,
+    type D1PreparedStatementLike,
+    type HostedPairingD1SchemaOptions,
+} from './d1Store';
 
 export {
     HOSTED_STORE_CONFORMANCE_CASES,
