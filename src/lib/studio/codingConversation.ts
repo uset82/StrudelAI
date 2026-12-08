@@ -99,7 +99,7 @@ export class CodingConversation {
             return;
         }
         if (reply.type === 'chat') {
-            log(reply.author === 'openrouter' ? 'OpenRouter · ' + reply.message : reply.message);
+            log(reply.message);
             if (reply.retry) this.failed(reply.message, retry, reply.builtInAvailable);
             else this.lastRequestError = undefined;
             this.remember(prompt, reply.message);
@@ -122,7 +122,7 @@ export class CodingConversation {
         if (this.state.review?.previewing) this.draft?.editor.stop();
         const draft: Draft = { editor, base, bpm: reply.bpm, retry, projectTracks,
             tracks: reply.type === 'update_tracks' ? reply.tracks : undefined };
-        const author = reply.author === 'builtin' ? 'Built-in generator · ' : 'OpenRouter · ';
+        const author = reply.author === 'builtin' ? 'Built-in generator · ' : '';
         if (base.applyInWorkspace) {
             try {
                 draft.applied = await editor.apply(base, source, draft.bpm, draft.tracks, signal);

@@ -28,7 +28,9 @@ export function CodingReviewCard({ review, failure, busy, onPreview, onApply, on
         </div>}
         {review && <div>
             <strong>{review.workspace && applied ? 'Code updated in workspace'
-                : `${review.author === 'openrouter' ? 'OpenRouter' : 'Built-in generator'} · ${applied ? 'Applied code' : 'Code draft'}`}</strong>
+                : review.author === 'builtin'
+                    ? `Built-in generator · ${applied ? 'Applied code' : 'Code draft'}`
+                    : applied ? 'Applied code' : 'Code draft'}</strong>
             {!review.workspace && <details open={!applied} key={review.source}>
                 <summary>Code</summary><pre tabIndex={0}>{review.source}</pre>
             </details>}

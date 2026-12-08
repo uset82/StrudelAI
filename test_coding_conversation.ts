@@ -143,3 +143,37 @@ test('standalone transport stays local while composition requests reach the codi
     assert.equal(chatTransport('play salsa at 96 BPM with no kick'), undefined);
     assert.equal(chatTransport('write a pattern and stop it after four bars'), undefined);
 });
+
+test('chat and track replies omit the OpenRouter prefix while preserving built-in labels', async () => {
+    const s = session();
+    const logged: string[] = [];
+    await s.conversation.receive(
+        'dimelo perro',
+        { type: 'chat', author: 'openrouter', message: '¡Dímelo, perro! ¿Qué armamos?' },
+        await s.editor.snapshot(),
+        s.editor,
+        s.retry,
+        msg => logged.push(msg),
+    );
+    await s.conversation.receive(
+        'write a bass line',
+        arrangement,
+        await s.editor.snapshot(),
+        s.editor,
+        s.retry,
+        msg => logged.push(msg),
+    );
+    await s.conversation.receive(
+        'play a built-in beat',
+        { ...arrangement, author: 'builtin' },
+        await s.editor.snapshot(),
+        s.editor,
+        s.retry,
+        msg => logged.push(msg),
+    );
+    assert.deepEqual(logged, [
+        '¡Dímelo, perro! ¿Qué armamos?',
+        'A short bass phrase.',
+        'Built-in generator · A short bass phrase.',
+    ]);
+});
