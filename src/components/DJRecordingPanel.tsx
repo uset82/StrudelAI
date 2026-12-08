@@ -41,6 +41,8 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
     const [notice, setNotice] = useState('');
     const [completed, setCompleted] = useState<(DjMixExport & { project: DjProjectExport }) | null>(null);
     const currentProject = useRef(projectState);
+    const onRecorderSinkRef = useRef(onRecorderSink);
+    onRecorderSinkRef.current = onRecorderSink;
     const capture = useRef<{ journal: ReturnType<typeof startDjProjectJournal>; clock: BaseAudioContext } | null>(null);
     const pending = useRef<AbortController | null>(null);
     const recorder = useRef<DjMixRecorder | null>(null);
@@ -63,8 +65,8 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
         request?.abort();
         recorder.current?.cancel();
         recorder.current = null;
-        onRecorderSink?.(null);
-    }, [onRecorderSink]);
+        onRecorderSinkRef.current?.(null);
+    }, []);
 
     useEffect(() => {
         const handle = recorder.current;
@@ -107,7 +109,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
             capture.current = { journal, clock: source.context };
             setAuthorizedSources(null);
             recorder.current = handle;
-            onRecorderSink?.({
+            onRecorderSinkRef.current?.({
                 mark: (event, atAudioTime) => handle.mark(event, atAudioTime),
                 getAudioStartTime: () => handle.audioStartTime,
             });
@@ -127,7 +129,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
                 capture.current = null;
                 pending.current = null;
                 recorder.current = null;
-                onRecorderSink?.(null);
+                onRecorderSinkRef.current?.(null);
                 lockDeckSources(false);
                 setStatus('idle');
             }
@@ -149,7 +151,7 @@ export function DJRecordingPanel({ deckA, deckB, mediaBusy, getSource, lockDeckS
         request?.abort();
         recorder.current?.cancel();
         recorder.current = null;
-        onRecorderSink?.(null);
+        onRecorderSinkRef.current?.(null);
         lockDeckSources(false);
         setStatus('idle');
         setNotice('Recording cancelled. Nothing was saved.');

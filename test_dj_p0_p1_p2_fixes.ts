@@ -404,4 +404,6 @@ test('P2.4: DJMixerView disables Load A/B during recording, explains why before 
     assert.match(mixerSrc, /Queue A \(after rec\)/);
     assert.match(mixerSrc, /Queue B \(after rec\)/);
     assert.match(mixerSrc, /pendingAssignQueuedRef\.current\?\.\(deck, entry\.source\)/);
+    const recPanelSrc = readFileSync(new URL('./src/components/DJRecordingPanel.tsx', import.meta.url), 'utf8');
+    assert.match(recPanelSrc, /onRecorderSinkRef\.current\?\.\(null\);\s*\}, \[\]\);/, 'Recording unmount cleanup must never depend on callback props.');
 });

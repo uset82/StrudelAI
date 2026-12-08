@@ -1347,6 +1347,19 @@ export async function initAudio() {
 
         console.log('[initAudio] Libraries loaded');
 
+        // Verify the gesture-initiated AudioContext.resume() completes within our bounded timeout
+        // BEFORE calling initStrudelAudio() so blocked embedded panes fail fast (~2.5s) instead of hanging.
+        if (ctx.state !== 'running') {
+            console.log('[initAudio] Resuming audio context (bounded)...');
+            const resumedEarly = await resumeAudioContextBounded(ctx, {
+                timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
+                existingResume: initialResume,
+            });
+            if (resumedEarly.state !== 'running') {
+                throw new Error(resumedEarly.error ?? `Audio context stayed "${resumedEarly.state}".`);
+            }
+        }
+
         // Proactively load the bundled superdough worklets. Some bundlers (Turbopack) can skip the default loader,
         // which later causes AudioWorkletNode() to throw InvalidStateError. Explicitly adding the module here keeps it safe.
         if (ctx.audioWorklet?.addModule && supradoughWorkletUrl) {
@@ -1364,12 +1377,11 @@ export async function initAudio() {
 
         console.log('[initAudio] Audio context state:', ctx.state);
 
-        // Ensure audio context is running with a bounded wait so audio-blocked hosts never hang.
+        // Re-check audio context state after worklet setup in case the host suspended it mid-init.
         if (ctx.state !== 'running') {
-            console.log('[initAudio] Resuming audio context...');
+            console.log('[initAudio] Re-resuming audio context...');
             const resumed = await resumeAudioContextBounded(ctx, {
                 timeoutMs: AUDIO_RESUME_TIMEOUT_MS,
-                existingResume: initialResume,
             });
             console.log('[initAudio] Audio context state after resume:', resumed.state);
             if (resumed.state !== 'running') {

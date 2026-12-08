@@ -252,6 +252,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [cuedFollower, setCuedFollower] = useState<DeckId | null>(null);
     const armedFollower = useRef<{ deck: DeckId; assetId: string; scheduledAt: number; cueSec: number; startedLogged: boolean } | null>(null);
     const recorderSinkRef = useRef<DjRecordingEventSink | null>(null);
+    const handleRecorderSink = useCallback((sink: DjRecordingEventSink | null) => {
+        recorderSinkRef.current = sink;
+    }, []);
     const markCueEvent = useCallback((event: DjMixCueEvent, atAudioTime?: number) => {
         recorderSinkRef.current?.mark(event, atAudioTime);
     }, []);
@@ -627,58 +630,72 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         audio: DjAudio,
     ) => {
         const hostContext = detectHostAudioContext();
-        window.setTimeout(() => {
-            if (!mixerMounted.current) return;
-            const channel = deck === 'A' ? audio.deckA : audio.deckB;
-            const sounding = channel.deck.isActivelySounding() || deckItemsRef.current[deck].kind === 'synthetic';
-            if (!sounding) return;
-            const masterPeak = audio.masterMeter.read();
-            const deckPeak = channel.meter.read();
-            const peakDbfs = Math.max(masterPeak, deckPeak);
-            const muted = isDeckMutedByMixer(deck);
-            const signalStatus = classifyPlaybackSignal({
-                contextState: audio.ctx.state,
-                sourceStarted: true,
-                outputPeakDbfs: masterPeak,
-                mixerMuted: muted,
-                hostContext,
-            });
-            if (attemptId !== null) {
-                const updated = updateAudioStartupDiagnostic(attemptId, {
-                    contextStateAfter: audio.ctx.state,
+        const probeDelaysMs = [250, 700, 1300];
+        let settled = false;
+
+        probeDelaysMs.forEach((delayMs, idx) => {
+            const isFinalProbe = idx === probeDelaysMs.length - 1;
+            window.setTimeout(() => {
+                if (settled || !mixerMounted.current) return;
+                const channel = deck === 'A' ? audio.deckA : audio.deckB;
+                const sounding = channel.deck.isActivelySounding() || deckItemsRef.current[deck].kind === 'synthetic';
+                if (!sounding) {
+                    settled = true;
+                    return;
+                }
+                const masterPeak = audio.masterMeter.read();
+                const deckPeak = channel.meter.read();
+                const peakDbfs = Math.max(masterPeak, deckPeak);
+                const muted = isDeckMutedByMixer(deck);
+                const signalStatus = classifyPlaybackSignal({
+                    contextState: audio.ctx.state,
                     sourceStarted: true,
                     outputPeakDbfs: masterPeak,
-                    signalStatus,
-                    blockedByHost: signalStatus === 'silent_host_blocked' || (hostContext === 'embedded' && audio.ctx.state !== 'running'),
-                    ...(signalStatus === 'silent_host_blocked'
-                        ? { error: 'Embedded host produced zero PCM output after starting an unmuted source.' }
-                        : {}),
+                    mixerMuted: muted,
+                    hostContext,
                 });
-                if (updated) setDjAudioDiagnostic(updated);
-            }
-            if (signalStatus === 'signal_confirmed') {
-                markCueEvent({ type: 'master_signal', deck, assetId, peakDbfs: masterPeak, outcome: 'ok' });
-            } else if (signalStatus === 'muted_by_mixer') {
-                markCueEvent({
-                    type: 'muted_signal',
-                    deck,
-                    assetId,
-                    peakDbfs: peakDbfs,
-                    outcome: 'muted',
-                    reason: 'Deck source is running, but mixer fader, trim, master, or crossfader muted the master output.',
-                });
-            } else if (signalStatus === 'silent_host_blocked') {
-                markCueEvent({
-                    type: 'muted_signal',
-                    deck,
-                    assetId,
-                    peakDbfs: masterPeak,
-                    outcome: 'failed',
-                    reason: 'Embedded host produced silent master output despite an active, unmuted source.',
-                });
-                setTransitionStatus('This embedded pane kept DJ audio silent after starting playback. Use Open in browser.');
-            }
-        }, 220);
+
+                // Wait for later probes if the track is still in brief intro silence (e.g., 0.5 s).
+                if (signalStatus !== 'signal_confirmed' && !isFinalProbe) return;
+                settled = true;
+
+                if (attemptId !== null) {
+                    const updated = updateAudioStartupDiagnostic(attemptId, {
+                        contextStateAfter: audio.ctx.state,
+                        sourceStarted: true,
+                        outputPeakDbfs: masterPeak,
+                        signalStatus,
+                        blockedByHost: signalStatus === 'silent_host_blocked' || (hostContext === 'embedded' && audio.ctx.state !== 'running'),
+                        ...(signalStatus === 'silent_host_blocked'
+                            ? { error: 'Embedded host produced zero PCM output after starting an unmuted source.' }
+                            : { error: null }),
+                    });
+                    if (updated) setDjAudioDiagnostic(updated);
+                }
+                if (signalStatus === 'signal_confirmed') {
+                    markCueEvent({ type: 'master_signal', deck, assetId, peakDbfs: masterPeak, outcome: 'ok' });
+                } else if (signalStatus === 'muted_by_mixer') {
+                    markCueEvent({
+                        type: 'muted_signal',
+                        deck,
+                        assetId,
+                        peakDbfs,
+                        outcome: 'muted',
+                        reason: 'Deck source is running, but mixer fader, trim, master, or crossfader muted the master output.',
+                    });
+                } else if (signalStatus === 'silent_host_blocked') {
+                    markCueEvent({
+                        type: 'muted_signal',
+                        deck,
+                        assetId,
+                        peakDbfs: masterPeak,
+                        outcome: 'failed',
+                        reason: 'Embedded host produced silent master output despite an active, unmuted source.',
+                    });
+                    setTransitionStatus('This embedded pane kept DJ audio silent after starting playback. Use Open in browser.');
+                }
+            }, delayMs);
+        });
     }, [isDeckMutedByMixer, markCueEvent]);
 
     const beginAudioInit = useCallback(() => {
@@ -3416,7 +3433,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                             mediaBusy={mediaBusy}
                             getSource={getRecordingSource}
                             lockDeckSources={lockDeckSources}
-                            onRecorderSink={sink => { recorderSinkRef.current = sink; }}
+                            onRecorderSink={handleRecorderSink}
                         />
                     </MixerPanel>
 
