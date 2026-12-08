@@ -136,6 +136,277 @@ export interface HostedMcpToolDefinition {
     annotations: { readOnlyHint: boolean; openWorldHint: boolean };
 }
 
+const MCP_REQUEST_ID_SCHEMA = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' };
+
+const MCP_MIXER_OP_SCHEMA = {
+    description: 'Timed mixer operation: set_gain, set_mute, or set_solo.',
+    oneOf: [
+        {
+            type: 'object',
+            properties: {
+                type: { type: 'string', const: 'set_gain' },
+                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                gain: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            required: ['type', 'trackId', 'gain'],
+            additionalProperties: false,
+        },
+        {
+            type: 'object',
+            properties: {
+                type: { type: 'string', const: 'set_mute' },
+                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                muted: { type: 'boolean' },
+            },
+            required: ['type', 'trackId', 'muted'],
+            additionalProperties: false,
+        },
+        {
+            type: 'object',
+            properties: {
+                type: { type: 'string', const: 'set_solo' },
+                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                solo: { type: 'boolean' },
+            },
+            required: ['type', 'trackId', 'solo'],
+            additionalProperties: false,
+        },
+    ],
+};
+
+const MCP_LIVE_RAMP_SCHEMA = {
+    type: 'object',
+    description: 'Linear stem gain ramp starting from `from` over `durationBars`.',
+    properties: {
+        trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+        from: { type: 'number', minimum: 0, maximum: 1 },
+        durationBars: { type: 'integer', minimum: 1, maximum: 256 },
+    },
+    required: ['trackId', 'from', 'durationBars'],
+    additionalProperties: false,
+};
+
+const MCP_DJ_SET_PLAN_SCHEMA = {
+    type: 'object',
+    description: 'Version 1 DJ set plan (distinct bundled demo tracks on decks A/B and a 4-, 8-, or 16-bar transition).',
+    properties: {
+        version: { type: 'integer', const: 1 },
+        decks: {
+            oneOf: [
+                {
+                    type: 'object',
+                    properties: {
+                        A: { type: 'string', const: 'dj-demo-extended' },
+                        B: { type: 'string', const: 'dj-demo-drama' },
+                    },
+                    required: ['A', 'B'],
+                    additionalProperties: false,
+                },
+                {
+                    type: 'object',
+                    properties: {
+                        A: { type: 'string', const: 'dj-demo-drama' },
+                        B: { type: 'string', const: 'dj-demo-extended' },
+                    },
+                    required: ['A', 'B'],
+                    additionalProperties: false,
+                },
+            ],
+        },
+        transition: {
+            type: 'object',
+            properties: {
+                from: { type: 'string', enum: ['A', 'B'] },
+                bars: { type: 'integer', enum: [4, 8, 16] },
+            },
+            required: ['from', 'bars'],
+            additionalProperties: false,
+        },
+    },
+    required: ['version', 'decks', 'transition'],
+    additionalProperties: false,
+};
+
+const MCP_LANE_PLAN_SCHEMA = {
+    description: 'Structured plan matching the hosted v1.2 schema for the selected lane (arrangement, ssnn, voice, mixer, or dj).',
+    oneOf: [
+        {
+            type: 'object',
+            description: 'Arrangement lane plan (version 1).',
+            properties: {
+                version: { type: 'integer', const: 1 },
+                baseRevision: { type: 'integer', minimum: 0 },
+                command: {
+                    type: 'object',
+                    properties: { type: { type: 'string' } },
+                    required: ['type'],
+                    additionalProperties: true,
+                },
+            },
+            required: ['version', 'baseRevision', 'command'],
+            additionalProperties: false,
+        },
+        {
+            type: 'object',
+            description: 'SSNN factory preset (version 1) or gene/match operation plan (version 2).',
+            properties: {
+                version: { type: 'integer', enum: [1, 2] },
+                baseRevision: { type: 'integer', minimum: 0 },
+                presetId: { type: 'integer', enum: [1, 2, 3] },
+                overrides: { type: 'object', additionalProperties: true },
+                operation: {
+                    type: 'object',
+                    properties: { kind: { type: 'string', enum: ['set-genes', 'edit-genes', 'use-candidate', 'match-start', 'match-cancel'] } },
+                    required: ['kind'],
+                    additionalProperties: true,
+                },
+            },
+            required: ['version', 'baseRevision'],
+            additionalProperties: false,
+        },
+        {
+            type: 'object',
+            description: 'Voice preset plan (version 1).',
+            properties: {
+                version: { type: 'integer', const: 1 },
+                baseRevision: { type: 'integer', minimum: 0 },
+                presetId: { type: 'string', minLength: 1 },
+                ambience: {
+                    type: 'object',
+                    properties: {
+                        type: { type: 'string' },
+                        volume: { type: 'number', minimum: 0, maximum: 0.4 },
+                    },
+                    required: ['type', 'volume'],
+                    additionalProperties: false,
+                },
+                overrides: { type: 'object', additionalProperties: true },
+            },
+            required: ['version', 'baseRevision', 'presetId'],
+            additionalProperties: false,
+        },
+        {
+            type: 'object',
+            description: 'Mixer plan (version 1): 1 to 12 tempo, scale, gain, mute, solo, or FX operations.',
+            properties: {
+                version: { type: 'integer', const: 1 },
+                baseRevision: { type: 'integer', minimum: 0 },
+                operations: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 12,
+                    items: {
+                        oneOf: [
+                            {
+                                type: 'object',
+                                properties: { type: { type: 'string', const: 'set_tempo' }, bpm: { type: 'integer', minimum: 40, maximum: 240 } },
+                                required: ['type', 'bpm'],
+                                additionalProperties: false,
+                            },
+                            {
+                                type: 'object',
+                                properties: { type: { type: 'string', const: 'set_scale' }, scale: { type: 'string', maxLength: 32 } },
+                                required: ['type', 'scale'],
+                                additionalProperties: false,
+                            },
+                            ...MCP_MIXER_OP_SCHEMA.oneOf,
+                            {
+                                type: 'object',
+                                properties: {
+                                    type: { type: 'string', const: 'set_fx' },
+                                    trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                                    effect: { type: 'string', enum: ['lpf', 'reverb', 'delay', 'distortion', 'speed', 'pitch'] },
+                                    value: { type: 'number', minimum: 0, maximum: 1 },
+                                },
+                                required: ['type', 'trackId', 'effect', 'value'],
+                                additionalProperties: false,
+                            },
+                        ],
+                    },
+                },
+            },
+            required: ['version', 'baseRevision', 'operations'],
+            additionalProperties: false,
+        },
+        MCP_DJ_SET_PLAN_SCHEMA,
+    ],
+};
+
+const MCP_SETLIST_PLAN_SCHEMA = {
+    type: 'object',
+    description: 'Version 1 live setlist plan containing 1 to 32 bar-timed cues.',
+    properties: {
+        version: { type: 'integer', const: 1 },
+        name: { type: 'string', minLength: 1, maxLength: 120 },
+        bpm: { type: 'integer', minimum: 40, maximum: 240 },
+        endBar: { type: 'integer', minimum: 1, maximum: 4096 },
+        startMix: {
+            type: 'object',
+            properties: {
+                drums: { type: 'number', minimum: 0, maximum: 1 },
+                bass: { type: 'number', minimum: 0, maximum: 1 },
+                melody: { type: 'number', minimum: 0, maximum: 1 },
+                voice: { type: 'number', minimum: 0, maximum: 1 },
+                fx: { type: 'number', minimum: 0, maximum: 1 },
+            },
+            additionalProperties: false,
+        },
+        replacesRequestId: MCP_REQUEST_ID_SCHEMA,
+        cues: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 32,
+            items: {
+                type: 'object',
+                properties: {
+                    id: MCP_REQUEST_ID_SCHEMA,
+                    bar: { type: 'integer', minimum: 1, maximum: 4096 },
+                    label: { type: 'string', minLength: 1, maxLength: 160 },
+                    kind: { type: 'string', enum: ['score', 'ramp', 'mixer', 'gate', 'slot'] },
+                    source: { type: 'string', minLength: 1, maxLength: 32768 },
+                    edits: {
+                        type: 'array',
+                        minItems: 1,
+                        maxItems: 5,
+                        items: {
+                            type: 'object',
+                            properties: {
+                                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                                source: { type: 'string', minLength: 1, maxLength: 4096 },
+                            },
+                            required: ['trackId', 'source'],
+                            additionalProperties: false,
+                        },
+                    },
+                    trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                    from: { type: 'number', minimum: 0, maximum: 1 },
+                    to: { type: 'number', minimum: 0, maximum: 1 },
+                    durationBars: { type: 'integer', minimum: 1, maximum: 256 },
+                    operations: { type: 'array', minItems: 1, maxItems: 5, items: MCP_MIXER_OP_SCHEMA },
+                    ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
+                    gate: { type: 'string', enum: ['stop'] },
+                    fillBy: { type: 'integer', minimum: 1, maximum: 4096 },
+                    constraints: {
+                        type: 'object',
+                        properties: {
+                            key: { type: 'string', minLength: 1, maxLength: 16 },
+                            scale: { type: 'string', minLength: 1, maxLength: 40 },
+                            maxGain: { type: 'number', minimum: 0.05, maximum: 1 },
+                            sounds: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 60 } },
+                            maxEventsPerBar: { type: 'integer', minimum: 1, maximum: 64 },
+                        },
+                        additionalProperties: false,
+                    },
+                },
+                required: ['id', 'bar', 'label', 'kind'],
+                additionalProperties: false,
+            },
+        },
+    },
+    required: ['version', 'name', 'cues'],
+    additionalProperties: false,
+};
+
 export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freeze([
     {
         name: 'hosted_pair_redeem',
@@ -254,7 +525,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
             type: 'object',
             properties: {
                 lane: { type: 'string', enum: [...HOSTED_LANES] },
-                plan: { type: 'object', description: 'Structured plan matching the v1.2 schema for the selected lane.' },
+                plan: MCP_LANE_PLAN_SCHEMA,
                 requestId: {
                     type: 'string',
                     pattern: '^[A-Za-z0-9_-]{1,80}$',
@@ -284,7 +555,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         inputSchema: {
             type: 'object',
             properties: {
-                plan: { type: 'object', description: 'DJ set plan matching djSetPlanSchema.' },
+                plan: MCP_DJ_SET_PLAN_SCHEMA,
                 requestId: {
                     type: 'string',
                     pattern: '^[A-Za-z0-9_-]{1,80}$',
@@ -435,6 +706,11 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                     description: 'Requested Performer mode window in minutes (5-60, default 15) when "control" is requested.',
                 },
                 clientLabel: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional IDE client label shown in the approval sheet.' },
+                room: {
+                    type: 'string',
+                    pattern: '^[A-Za-z0-9_-]{1,80}$',
+                    description: 'Optional studio room ID (?room=<id>) so only the matching browser tab surfaces this pairing request.',
+                },
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional request ID to create or poll status.' },
                 waitMs: {
                     type: 'integer',
@@ -464,7 +740,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         inputSchema: {
             type: 'object',
             properties: {
-                plan: { type: 'object', description: 'Version 1 setlist plan ({ version: 1, name, bpm?, endBar?, replacesRequestId?, cues: [...] }).' },
+                plan: MCP_SETLIST_PLAN_SCHEMA,
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional idempotency key.' },
             },
             required: ['plan'],
@@ -496,22 +772,13 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                     type: 'array',
                     minItems: 1,
                     maxItems: 5,
-                    items: {
-                        type: 'object',
-                        properties: {
-                            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                            from: { type: 'number', minimum: 0, maximum: 1 },
-                            durationBars: { type: 'integer', minimum: 1, maximum: 256 },
-                        },
-                        required: ['trackId', 'from', 'durationBars'],
-                        additionalProperties: false,
-                    },
+                    items: MCP_LIVE_RAMP_SCHEMA,
                 },
                 operations: {
                     type: 'array',
                     minItems: 1,
                     maxItems: 5,
-                    items: { type: 'object', description: 'Mixer operation: set_gain, set_mute, or set_solo.' },
+                    items: MCP_MIXER_OP_SCHEMA,
                 },
                 setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
                 cueId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
@@ -592,8 +859,8 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                         additionalProperties: false,
                     },
                 },
-                operations: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object' } },
-                ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+                operations: { type: 'array', minItems: 1, maxItems: 8, items: MCP_MIXER_OP_SCHEMA },
+                ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
                 bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'Tempo update (allowed only between takes).' },
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
             },

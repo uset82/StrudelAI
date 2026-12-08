@@ -20,7 +20,7 @@
 .panel summary span { font-variant-numeric: tabular-nums; color: var(--g3d-sage); }
 .panel summary [data-recording] { color: var(--g3d-sprout); font-weight: 600; }
 .tempoBadge { color: var(--g3d-brass) !important; font-weight: 600; }
-.controls { max-height: min(26vh, 210px); overflow: auto; padding: 0 .85rem .6rem; display: grid; gap: .4rem; }
+.controls { max-height: min(42vh, 360px); overflow: auto; padding: .35rem .85rem .7rem; scroll-padding-top: .5rem; display: grid; gap: .45rem; }
 .row { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .25rem; }
 .row label { display: grid; gap: .18rem; color: var(--g3d-sage); }
 .checkLabel {
@@ -172,6 +172,40 @@
 .timingBadge[data-risk="true"] {
     color: var(--g3d-rust, #e07a5f);
     font-weight: 600;
+}
+.syncBanner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding: .4rem .6rem;
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--g3d-brass) 60%, transparent);
+    background: color-mix(in srgb, var(--g3d-brass) 12%, var(--g3d-subsoil));
+    color: var(--g3d-bone);
+}
+.checkReport {
+    display: grid;
+    gap: .3rem;
+    padding: .45rem .6rem;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--g3d-sprout) 55%, var(--g3d-lichen));
+    background: var(--g3d-subsoil);
+    font-variant-numeric: tabular-nums;
+}
+.checkReport[data-live-check-report="warn"] {
+    border-color: color-mix(in srgb, var(--g3d-brass) 65%, var(--g3d-lichen));
+}
+.checkReport[data-live-check-report="fail"] {
+    border-color: color-mix(in srgb, var(--g3d-rust, #e07a5f) 70%, var(--g3d-lichen));
+}
+.checkMetrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem .85rem;
+    color: var(--g3d-bone);
+    font-size: .75rem;
 }
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }

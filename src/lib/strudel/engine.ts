@@ -8,7 +8,7 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+import { prepareStudioSamples, prewarmCuratedDrumSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
@@ -17,7 +17,20 @@ import type { LiveClock } from '@/lib/studio/liveTake';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
-export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
+export { prepareStudioSamples, prewarmCuratedDrumSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
+
+/**
+ * Superdough expects `.pan()` in [0, 1] (`0 = left`, `0.5 = center`, `1 = right`)
+ * and maps `pan * 2 - 1` onto `StereoPannerNode.pan.value` ([-1, 1]).
+ * Legacy bipolar values in [-1, 0) are normalized via `(pan + 1) / 2` and values
+ * above 1 are clamped so `StereoPannerNode` never emits out-of-range warnings (DJB-011).
+ */
+export function normalizePanForSuperdough(pan: number): number {
+    if (!Number.isFinite(pan)) return 0.5;
+    if (pan < 0) return Math.max(0, Math.min(1, (pan + 1) / 2));
+    if (pan > 1) return 1;
+    return pan;
+}
 
 const scheduledHapFeed = createScheduledHapFeed();
 let replState: { evalError?: unknown } | undefined;
@@ -1324,11 +1337,18 @@ export async function initAudio() {
             setInterval: (fn: () => void, ms?: number) => workerTicker.setInterval(fn, Math.min(Math.max(25, Math.round(ms ?? 25)), 25)),
             clearInterval: (id: number) => workerTicker.clearInterval(id),
             defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
-                if (scheduledHapFeed.active) scheduledHapFeed.publish(hap.value, time, duration);
-                if (gardenCapture && isGardenRackOutput(hap, gardenCapture.orbit)) {
-                    gardenCapture.onEvent(hap);
+                const rawVal = hap?.value as Record<string, unknown> | undefined;
+                const rawPan = rawVal && typeof rawVal.pan === 'number' && Number.isFinite(rawVal.pan) ? rawVal.pan : undefined;
+                const safeHap = rawPan !== undefined && (rawPan < 0 || rawPan > 1)
+                    ? Object.assign(Object.create(Object.getPrototypeOf(hap)), hap, {
+                          value: { ...rawVal, pan: normalizePanForSuperdough(rawPan) },
+                      })
+                    : hap;
+                if (scheduledHapFeed.active) scheduledHapFeed.publish(safeHap.value, time, duration);
+                if (gardenCapture && isGardenRackOutput(safeHap, gardenCapture.orbit)) {
+                    gardenCapture.onEvent(safeHap);
                 }
-                return webaudioOutput(hap, deadline, duration, cps, time);
+                return webaudioOutput(safeHap, deadline, duration, cps, time);
             },
         });
         replState = state;

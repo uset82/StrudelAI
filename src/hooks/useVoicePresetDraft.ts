@@ -73,6 +73,21 @@ export function useVoicePresetDraft() {
         setNotice(`${result.preset.label} applied for the next processed preview or export. No audio started.`);
     }, [replace, update]);
 
+    const selectPreset = useCallback((presetId: VoiceStyle) => {
+        const before = latest.current;
+        const result = buildStudioVoicePreset({ version: 1, baseRevision: before.revision, presetId });
+        if (!result.ok) {
+            setNotice(result.message);
+            return;
+        }
+        if (update(result.preset.id, result.preset.effects, before.ambience)) {
+            undoSlot.current = before;
+            setUndo(before);
+        }
+        replace(null);
+        setNotice(`${result.preset.label} selected.`);
+    }, [replace, update]);
+
     const undoLast = useCallback(() => {
         const previous = undoSlot.current;
         if (!previous) return;
@@ -82,6 +97,6 @@ export function useVoicePresetDraft() {
     const discard = useCallback(() => { replace(null); setNotice('Voice draft discarded.'); }, [replace]);
     const snapshot = useMemo(() => getVoiceSnapshot(document.presetId, document.effects, document.revision), [document]);
 
-    return { presetId: document.presetId, effects: document.effects, ambience: document.ambience, snapshot, stagePaired, changeEffect, stage,
+    return { presetId: document.presetId, effects: document.effects, ambience: document.ambience, snapshot, stagePaired, changeEffect, selectPreset, stage,
         controls: { presetId: document.presetId, revision: document.revision, draft, notice, canUndo: !!undo, stage, apply, discard, undoLast } };
 }

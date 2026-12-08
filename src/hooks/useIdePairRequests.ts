@@ -31,9 +31,22 @@ export interface IdePairRequestsState {
     hostedPairing: HostedPairingStatus | null;
     relayConfig: BrowserPairingRelay;
     requests: HostedPendingPairRequestView[];
+    activeRoom: string | null;
     nowMs: number;
     refresh: () => void;
     removeLocal: (requestId: string) => void;
+}
+
+const VALID_ROOM_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+function readActiveStudioRoom(): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+        const raw = new URLSearchParams(window.location.search).get('room')?.trim() ?? '';
+        return VALID_ROOM_PATTERN.test(raw) ? raw : null;
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -47,8 +60,17 @@ export interface IdePairRequestsState {
 export function useIdePairRequests(enabled = true): IdePairRequestsState {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [requests, setRequests] = useState<HostedPendingPairRequestView[]>([]);
+    const [activeRoom, setActiveRoom] = useState<string | null>(() => readActiveStudioRoom());
     const [nowMs, setNowMs] = useState(() => Date.now());
     const triggerPollRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const syncRoom = () => setActiveRoom(readActiveStudioRoom());
+        syncRoom();
+        window.addEventListener('popstate', syncRoom);
+        return () => window.removeEventListener('popstate', syncRoom);
+    }, []);
 
     useEffect(() => {
         if (!enabled) return;
@@ -123,28 +145,32 @@ export function useIdePairRequests(enabled = true): IdePairRequestsState {
                 return live.length === prev.length ? prev : live;
             });
             if (navigator.onLine === false) {
-                schedule(2500);
+                schedule(4000);
                 return;
             }
             if (document.visibilityState === 'hidden' && !peekStudioWorkerTicker()?.isWorkerBacked()) {
-                schedule(3000);
+                schedule(8000);
                 return;
             }
             inFlight = true;
+            let liveCount = 0;
             try {
+                const room = readActiveStudioRoom();
                 const res = await postPairRelay<{ requests: HostedPendingPairRequestView[] }>(
                     stableRelay,
                     '/v1/owner/pair-requests',
-                    {},
+                    room ? { room } : {},
                     AbortSignal.timeout(3000),
                 );
                 if (!cancelled && Array.isArray(res?.requests)) {
                     const freshNow = Date.now();
                     const live = res.requests.filter((item) => item.expiresAt > freshNow);
+                    liveCount = live.length;
                     if (live.length > 0) setNowMs(freshNow);
                     setRequests((prev) => (sameRequests(prev, live) ? prev : live));
                 }
-                delayMs = 1500;
+                // Fast polling while a pairing request is active; gentle exponential backoff while idle (up to 8 s).
+                delayMs = liveCount > 0 ? 1500 : Math.min(8000, Math.max(2500, Math.round(delayMs * 1.6)));
             } catch {
                 delayMs = Math.min(10_000, Math.round(delayMs * 1.7));
             } finally {
@@ -203,6 +229,7 @@ export function useIdePairRequests(enabled = true): IdePairRequestsState {
         hostedPairing,
         relayConfig,
         requests,
+        activeRoom,
         nowMs,
         refresh,
         removeLocal,

@@ -200,3 +200,59 @@ export async function prepareStudioSamples(code: string): Promise<void> {
         }
     }));
 }
+
+let curatedBankUrlMap: Map<string, readonly string[]> | null = null;
+
+function getCuratedBankUrlMap(): Map<string, readonly string[]> {
+    if (!curatedBankUrlMap) {
+        curatedBankUrlMap = new Map();
+        for (const { token, urls } of getAllCuratedDrumSampleBanks()) {
+            curatedBankUrlMap.set(token.toLowerCase(), urls);
+        }
+    }
+    return curatedBankUrlMap;
+}
+
+/**
+ * Extract sound tokens from `s("...")` / `.s("...")` expressions in Strudel code
+ * and asynchronously pre-fetch their curated WAV buffers so scheduled score cues
+ * trigger with zero cold-fetch delay on beat 1 (DJB-010).
+ */
+export function extractReferencedSampleTokens(code: string): string[] {
+    if (!code) return [];
+    const tokens = new Set<string>();
+    const soundCallPattern = /(?:^|[^a-zA-Z0-9_])s\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = soundCallPattern.exec(code)) !== null) {
+        const raw = match[1];
+        const parts = raw.split(/[\s,\[\]<>()*/!~]+/);
+        for (const part of parts) {
+            const cleaned = part.split(':')[0]?.trim().toLowerCase();
+            if (cleaned && /^[a-z0-9_-]{2,48}$/.test(cleaned)) {
+                tokens.add(cleaned);
+            }
+        }
+    }
+    return [...tokens];
+}
+
+export async function prewarmCuratedDrumSamples(code: string): Promise<void> {
+    if (typeof window === 'undefined' || !code) return;
+    const ctx = getAudioContext() as AudioContext | undefined;
+    if (!ctx) return;
+    const bankMap = getCuratedBankUrlMap();
+    const tokens = extractReferencedSampleTokens(code);
+    if (!tokens.length) return;
+    const tasks: Promise<unknown>[] = [];
+    for (const token of tokens) {
+        const urls = bankMap.get(token);
+        if (!urls?.length) continue;
+        // Pre-warm the primary variants (up to 2) in the background without blocking playback.
+        for (const url of urls.slice(0, 2)) {
+            tasks.push(prewarmFile(url, token, ctx, DRUM_PROBE_TIMEOUT_MS).catch(() => undefined));
+        }
+    }
+    if (tasks.length) {
+        await Promise.allSettled(tasks);
+    }
+}

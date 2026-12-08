@@ -176,4 +176,17 @@ test('chat and track replies omit the OpenRouter prefix while preserving built-i
         'A short bass phrase.',
         'Built-in generator · A short bass phrase.',
     ]);
+
+    // DJB-016: Retryable chat failure is surfaced only via state.failure (Retry card), not duplicated into the chat log.
+    const beforeCount = logged.length;
+    await s.conversation.receive(
+        'haz algo',
+        { type: 'chat', author: 'studio', message: 'No pude validar el patrón generado.', retry: true, builtInAvailable: true },
+        await s.editor.snapshot(),
+        s.editor,
+        s.retry,
+        msg => logged.push(msg),
+    );
+    assert.equal(logged.length, beforeCount);
+    assert.equal(s.conversation.snapshot().failure?.message, 'No pude validar el patrón generado.');
 });

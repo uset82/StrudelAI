@@ -4,18 +4,47 @@ const LOCAL_RELAY = 'http://127.0.0.1:43761';
 const CAPABILITIES_PATH = '/api/studio/capabilities';
 const STUDIO_API_PREFIX = '/api/studio';
 
+const CAPABILITIES_CACHE_TTL_MS = 60_000;
+let cachedCapabilities: { value: HostedPairingStatus; expiresAt: number } | null = null;
+let inFlightCapabilities: Promise<HostedPairingStatus> | null = null;
+
 /** Only a successful same-origin discovery response can select the hosted service. */
 export async function discoverHostedPairing(signal: AbortSignal, request: typeof fetch = fetch): Promise<HostedPairingStatus> {
+    const useSharedCache = request === fetch && typeof window !== 'undefined';
+    if (useSharedCache && cachedCapabilities && Date.now() < cachedCapabilities.expiresAt) {
+        return cachedCapabilities.value;
+    }
+    const runFetch = async (fetchSignal?: AbortSignal): Promise<HostedPairingStatus> => {
+        try {
+            fetchSignal?.throwIfAborted();
+            const response = await request(CAPABILITIES_PATH, {
+                mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: fetchSignal,
+            });
+            if (!response.ok || response.redirected) return 'disabled';
+            const payload: unknown = await response.json();
+            fetchSignal?.throwIfAborted();
+            return typeof payload === 'object' && payload !== null && 'hostedPairing' in payload && payload.hostedPairing === 'enabled'
+                ? 'enabled' : 'disabled';
+        } catch {
+            return 'disabled';
+        }
+    };
+    if (!useSharedCache) {
+        return runFetch(signal);
+    }
+    if (!inFlightCapabilities) {
+        inFlightCapabilities = runFetch(AbortSignal.timeout(3500))
+            .then((status) => {
+                cachedCapabilities = { value: status, expiresAt: Date.now() + CAPABILITIES_CACHE_TTL_MS };
+                return status;
+            })
+            .finally(() => {
+                inFlightCapabilities = null;
+            });
+    }
     try {
         signal.throwIfAborted();
-        const response = await request(CAPABILITIES_PATH, {
-            mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
-        });
-        if (!response.ok || response.redirected) return 'disabled';
-        const payload: unknown = await response.json();
-        signal.throwIfAborted();
-        return typeof payload === 'object' && payload !== null && 'hostedPairing' in payload && payload.hostedPairing === 'enabled'
-            ? 'enabled' : 'disabled';
+        return await inFlightCapabilities;
     } catch {
         return 'disabled';
     }

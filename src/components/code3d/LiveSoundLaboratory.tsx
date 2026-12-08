@@ -51,9 +51,10 @@ const LAB_CHANNELS: LabChannelDef[] = [
 ];
 
 function gainToDbLabel(gain: number): string {
-    if (gain <= 0.001) return '-∞ dB';
+    if (gain <= 0.001) return '-∞dB';
     const db = 20 * Math.log10(gain);
-    return `${db >= 0 ? '+' : ''}${db.toFixed(1)} dB`;
+    const formatted = `${db >= 0 ? '+' : ''}${db.toFixed(1)}`;
+    return Math.abs(db) >= 10 ? `${formatted}dB` : `${formatted} dB`;
 }
 
 export function LiveSoundLaboratory({
@@ -196,6 +197,8 @@ export function LiveSoundLaboratory({
                                     <div className={styles.faderRow}>
                                         <input
                                             type="range"
+                                            id={`lab-fader-${ch.id}`}
+                                            name={`lab-fader-${ch.id}`}
                                             className={styles.fader}
                                             min={0}
                                             max={1}

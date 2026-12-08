@@ -384,7 +384,9 @@ export function StudioChatDock({ mode, messages, bpm, scale, djActions, draft, o
                 {subtitle && <span className={styles.subtitle}>{subtitle}</span>}
             </div>
             {typeof connected === 'boolean' && <span className={styles.presence} data-connected={connected || undefined}
-                role="status" aria-label={connected ? 'Connected to the studio' : 'Disconnected from the studio'}/>
+                role="status"
+                title={connected ? 'Live studio session connected' : 'Cloud studio ready (HTTP)'}
+                aria-label={connected ? 'Connected to the studio' : 'Cloud studio ready (HTTP)'}/>
             }
             <button type="button" className={styles.iconButton} onClick={onClose} aria-label="Close assistant"><X/></button>
             {menuTools && <details className={styles.menu}>

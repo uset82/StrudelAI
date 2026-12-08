@@ -160,6 +160,7 @@ const idePairRequestInputSchema = z.strictObject({
         .optional(),
     performerMinutes: z.number().int().min(5).max(60).optional(),
     clientLabel: z.string().min(1).max(80).optional(),
+    room: hostedRequestIdSchema.optional(),
     requestId: hostedRequestIdSchema.optional(),
     waitMs: z.number().int().min(0).max(25_000).optional(),
 });
@@ -5310,21 +5311,20 @@ export class HostedPairingService {
                 { name: 'hosted_pair_request', scopes: [] },
                 { name: 'hosted_pair_redeem', scopes: [] },
                 { name: 'hosted_project_read', scopes: ['read'] },
+                { name: 'hosted_bass_read', scopes: ['read'] },
+                { name: 'hosted_dj_read', scopes: ['read'] },
                 { name: 'hosted_take_status', scopes: ['read'] },
                 { name: 'hosted_take_wait', scopes: ['read'] },
                 { name: 'hosted_request_status', scopes: ['read', 'draft'] },
                 { name: 'hosted_command_status', scopes: ['perform'] },
-                { name: 'hosted_track_propose_draft', scopes: ['draft'] },
-                { name: 'hosted_track_propose_multi_draft', scopes: ['draft'] },
-                { name: 'hosted_track_propose_range_draft', scopes: ['draft'] },
-                { name: 'hosted_arrange_propose_plan', scopes: ['draft'] },
-                { name: 'hosted_ssnn_propose_preset', scopes: ['draft'] },
-                { name: 'hosted_voice_propose_preset', scopes: ['draft'] },
-                { name: 'hosted_mixer_propose_plan', scopes: ['draft'] },
+                { name: 'hosted_draft_propose', scopes: ['draft'] },
+                { name: 'hosted_multi_draft_propose', scopes: ['draft'] },
+                { name: 'hosted_range_draft_propose', scopes: ['draft'] },
+                { name: 'hosted_lane_propose', scopes: ['draft'] },
                 { name: 'hosted_dj_propose_set', scopes: ['draft'] },
                 { name: 'hosted_setlist_propose', scopes: ['draft'] },
                 { name: 'hosted_transport', scopes: ['perform'] },
-                { name: 'hosted_dj_command', scopes: ['perform'] },
+                { name: 'hosted_dj_perform', scopes: ['perform'] },
                 { name: 'hosted_cue_arm', scopes: ['perform'] },
                 { name: 'hosted_slot_fill', scopes: ['perform'] },
                 { name: 'hosted_perform', scopes: ['control'] },
@@ -5511,7 +5511,7 @@ export class HostedPairingService {
         if (!parsed.success) {
             throw new HostedPairingError(
                 'invalid_input',
-                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, requestId, and waitMs (<= 25000).',
+                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, room, requestId, and waitMs (<= 25000).',
                 400,
             );
         }
@@ -5637,6 +5637,7 @@ export class HostedPairingService {
                         requestedScopes,
                         ...(performerMinutes !== undefined ? { performerMinutes } : {}),
                         ...(parsed.data.clientLabel ? { clientLabel: parsed.data.clientLabel } : {}),
+                        ...(parsed.data.room ? { room: parsed.data.room } : {}),
                         mode: 'mcp',
                         status: 'pending',
                         expiresAt: pairExpiresAt,
@@ -5652,6 +5653,7 @@ export class HostedPairingService {
             phrase,
             scopes: requestedScopes,
             ...(performerMinutes !== undefined ? { performerMinutes } : {}),
+            ...(parsed.data.room ? { room: parsed.data.room } : {}),
             expiresAt: pairExpiresAt,
             status: 'pending',
             pollAfterMs: 2500,
@@ -5669,7 +5671,7 @@ export class HostedPairingService {
         if (!parsed.success) {
             throw new HostedPairingError(
                 'invalid_input',
-                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, and requestId.',
+                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, room, and requestId.',
                 400,
             );
         }
@@ -5695,6 +5697,7 @@ export class HostedPairingService {
                 requestedScopes,
                 ...(performerMinutes !== undefined ? { performerMinutes } : {}),
                 ...(parsed.data.clientLabel ? { clientLabel: parsed.data.clientLabel } : {}),
+                ...(parsed.data.room ? { room: parsed.data.room } : {}),
                 mode: 'http',
                 status: 'pending',
                 expiresAt: pairExpiresAt,
@@ -5712,6 +5715,7 @@ export class HostedPairingService {
             phrase,
             scopes: requestedScopes,
             ...(performerMinutes !== undefined ? { performerMinutes } : {}),
+            ...(parsed.data.room ? { room: parsed.data.room } : {}),
             expiresAt: pairExpiresAt,
             status: 'pending',
             pollAfterMs: 2500,
@@ -5818,11 +5822,20 @@ export class HostedPairingService {
     async listPendingPairRequests(
         ownerOrigin: string,
         context?: HostedCallContext,
+        options?: { room?: string },
     ): Promise<{ requests: HostedPendingPairRequestView[] }> {
         const now = this.now();
         await this.enforceRateLimit('owner_sync', context, now);
         if (!ownerOrigin || ownerOrigin.length > 256) {
             throw invalidOriginError();
+        }
+        let requestedRoom: string | undefined;
+        if (options?.room !== undefined) {
+            const parsedRoom = hostedRequestIdSchema.safeParse(options.room);
+            if (!parsedRoom.success) {
+                throw new HostedPairingError('invalid_input', 'Room ID must match ^[A-Za-z0-9_-]{1,80}$.', 400);
+            }
+            requestedRoom = parsedRoom.data;
         }
         if (!this.store.listPendingMcpPairRequests) {
             return { requests: [] };
@@ -5830,8 +5843,11 @@ export class HostedPairingService {
         const entries = await this.store.listPendingMcpPairRequests(now);
         const requests: HostedPendingPairRequestView[] = entries
             .filter((e) => {
-                const exp = e.idePairRequest?.expiresAt ?? e.unpairedExpiresAt;
-                return Boolean(e.idePairRequest && e.idePairRequest.status === 'pending' && exp > now);
+                const req = e.idePairRequest;
+                const exp = req?.expiresAt ?? e.unpairedExpiresAt;
+                if (!req || req.status !== 'pending' || exp <= now) return false;
+                if (req.room && req.room !== requestedRoom) return false;
+                return true;
             })
             .map((e) => {
                 const req = e.idePairRequest!;
@@ -5840,6 +5856,7 @@ export class HostedPairingService {
                     phrase: req.phrase,
                     scopes: [...req.requestedScopes],
                     ...(req.clientLabel ? { clientLabel: req.clientLabel } : {}),
+                    ...(req.room ? { room: req.room } : {}),
                     ...(req.performerMinutes !== undefined ? { performerMinutes: req.performerMinutes } : {}),
                     ...(req.requestedScopes.includes('control') ? { requestedControl: true } : {}),
                     expiresAt: req.expiresAt ?? e.unpairedExpiresAt,

@@ -34,11 +34,17 @@
 }
 .nav > :global(.wb-tabs) {
     flex: 1;
+    min-width: 0;
     height: 56px;
     gap: 1px;
     padding: 0;
     background: transparent;
     border: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.nav > :global(.wb-tabs)::-webkit-scrollbar {
+    display: none;
 }
 .nav > :global(.wb-tabs) button {
     height: 56px;
@@ -96,8 +102,9 @@
 }
 
 @media (max-width: 1299px) {
-    .bar { gap: 6px; padding-inline: 8px; }
-    .nav > :global(.wb-tabs) button { padding-inline: 6px; font-size: 11px; }
+    .bar { gap: 5px; padding-inline: 6px; }
+    .nav > :global(.wb-tabs) button { padding-inline: 5px; gap: 4px; font-size: 11px; flex-shrink: 0; }
+    .meters { min-width: 96px; }
     .status { display: none; }
     .readouts { gap: 4px; }
 }

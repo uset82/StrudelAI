@@ -397,7 +397,7 @@ export function StrudelCodeView({
                             <button
                                 type="button"
                                 data-code-stop="true"
-                                className={`optical-key optical-key--secondary ${styles.stopMix}`}
+                                className="optical-key optical-key--secondary"
                                 onClick={() => {
                                     if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
                                     onStop();
@@ -420,7 +420,7 @@ export function StrudelCodeView({
 
                     <div className={styles.toolbarSecondary}>
                         <label className={styles.liveToggle} title="Auto-run while typing">
-                            <input type="checkbox" aria-label="Live typing" checked={liveCoding} onChange={(event) => {
+                            <input id="code-live-typing" name="code-live-typing" type="checkbox" aria-label="Live typing" checked={liveCoding} onChange={(event) => {
                                 if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
                                 setLiveCoding(event.target.checked);
                             }} />

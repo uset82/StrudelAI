@@ -37,6 +37,21 @@ test('Spanish check-ins and questions about a failed turn stay in chat with a st
         assert.match(reply.message, /validar/);
         assert.doesNotMatch(reply.message, /drums|batería|[0-9]+ BPM/i);
     }
+
+    // DJB-015: Spanish commentary prompts ("haz un comentario...") must accept chat replies without forcing code-gen.
+    let commentCalls = 0;
+    const commentReply = await answerCodingRequest(
+        input('haz un comentario corto en español sobre este drop', context),
+        async () => {
+            commentCalls++;
+            return JSON.stringify({ type: 'chat', message: 'Ese drop entra con buen pulso y deja espacio para el bajo.' });
+        },
+    );
+    assert.equal(commentCalls, 1);
+    assert.equal(commentReply.type, 'chat');
+    if (commentReply.type === 'chat') {
+        assert.match(commentReply.message, /drop/i);
+    }
 });
 
 test('plain beat requests produce playable tracks without waiting for a provider', async () => {

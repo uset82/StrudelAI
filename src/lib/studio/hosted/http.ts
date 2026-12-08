@@ -558,8 +558,18 @@ export function createHostedPairingHttpHandler(
                 await request.body?.cancel().catch(() => {});
                 result = await service.revokeControl(route.sessionId, corsOrigin!, token, callContext);
             } else if (route.action === 'owner_pair_requests') {
-                await request.body?.cancel().catch(() => {});
-                result = await service.listPendingPairRequests(corsOrigin!, callContext);
+                let room: string | undefined;
+                const ct = request.headers.get('content-type')?.toLowerCase() ?? '';
+                if (ct.includes('application/json') && request.body) {
+                    const body = await readJsonBody(request, ownerBodyLimitBytes).catch(() => null);
+                    if (body && typeof body === 'object' && typeof (body as { room?: unknown }).room === 'string') {
+                        const trimmed = (body as { room: string }).room.trim();
+                        if (trimmed) room = trimmed;
+                    }
+                } else {
+                    await request.body?.cancel().catch(() => {});
+                }
+                result = await service.listPendingPairRequests(corsOrigin!, callContext, room ? { room } : undefined);
             } else if (route.action === 'owner_pair_request_decide') {
                 const body = await readJsonBody(request, ownerBodyLimitBytes);
                 result = await service.decidePairRequest(route.requestId, corsOrigin!, body, callContext);

@@ -37,27 +37,35 @@ function IdePairApprovalCard({
             : 15,
     );
     const [error, setError] = useState('');
+    const [pendingAction, setPendingAction] = useState<'approve' | 'deny' | null>(null);
+    const isBusy = busy || pendingAction !== null;
     const clientLabel = req.clientLabel || 'Paired IDE';
     const remainingMs = Math.max(0, req.expiresAt - nowMs);
     const baseScopes = req.scopes.filter((scope) => scope !== 'control');
     const ideAskedForControl = req.scopes.includes('control');
 
     const handleApprove = async () => {
+        if (isBusy) return;
         setError('');
+        setPendingAction('approve');
         const clampedMinutes = Math.max(5, Math.min(60, Math.round(Number.isFinite(performerMinutes) ? performerMinutes : 15)));
         try {
             await onApprove(req, { grantControl, performerMinutes: clampedMinutes });
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not approve pairing request.');
+            setPendingAction(null);
         }
     };
 
     const handleDeny = async () => {
+        if (isBusy) return;
         setError('');
+        setPendingAction('deny');
         try {
             await onDeny(req);
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not deny pairing request.');
+            setPendingAction(null);
         }
     };
 
@@ -85,15 +93,18 @@ function IdePairApprovalCard({
 
             <p className={styles.scopes}>
                 Review-gated scopes: <strong>{baseScopes.length ? baseScopes.join(', ') : 'read'}</strong>
+                {req.room ? <> · Room: <code>{req.room}</code></> : null}
                 {ideAskedForControl ? ' · requested Performer mode (opt-in below)' : ''}
             </p>
 
             <div className={styles.performerBox}>
                 <label className={styles.performerToggle}>
                     <input
+                        id={`pair-performer-toggle-${req.requestId}`}
+                        name={`pair-performer-toggle-${req.requestId}`}
                         type="checkbox"
                         checked={grantControl}
-                        disabled={busy}
+                        disabled={isBusy}
                         data-ide-pair-performer-toggle={req.requestId}
                         onChange={(event) => setGrantControl(event.target.checked)}
                     />
@@ -101,12 +112,14 @@ function IdePairApprovalCard({
                         Performer mode: let <strong>{clientLabel}</strong> play live for
                     </span>
                     <input
+                        id={`pair-performer-minutes-${req.requestId}`}
+                        name={`pair-performer-minutes-${req.requestId}`}
                         type="number"
                         min={5}
                         max={60}
                         step={1}
                         value={performerMinutes}
-                        disabled={busy}
+                        disabled={isBusy}
                         aria-label="Performer mode duration in minutes"
                         className={styles.minutesInput}
                         data-ide-pair-performer-minutes={req.requestId}
@@ -132,20 +145,20 @@ function IdePairApprovalCard({
                 <button
                     type="button"
                     className="optical-key optical-key--secondary"
-                    disabled={busy}
+                    disabled={isBusy}
                     data-ide-pair-deny={req.requestId}
                     onClick={() => void handleDeny()}
                 >
-                    Deny
+                    {pendingAction === 'deny' ? 'Denying…' : 'Deny'}
                 </button>
                 <button
                     type="button"
                     className="optical-key optical-key--commit"
-                    disabled={busy || remainingMs <= 0}
+                    disabled={isBusy || remainingMs <= 0}
                     data-ide-pair-approve={req.requestId}
                     onClick={() => void handleApprove()}
                 >
-                    {grantControl ? 'Approve Performer' : 'Approve'}
+                    {pendingAction === 'approve' ? 'Approving…' : (grantControl ? 'Approve Performer' : 'Approve')}
                 </button>
             </div>
         </article>

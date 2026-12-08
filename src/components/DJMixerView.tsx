@@ -2343,7 +2343,11 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         <p>Deck A: {deckAName} · Deck B: {deckBName}</p>
                     </div>
                     <div className="dj-performance-readouts">
-                        <span><Gauge aria-hidden="true" />{Math.round(bpm)} BPM</span>
+                        <span data-dj-header-bpm><Gauge aria-hidden="true" />{Math.round(
+                            deckAPlaying && !deckBPlaying ? bpmA
+                                : deckBPlaying && !deckAPlaying ? bpmB
+                                : (deckAItem.bpm !== null ? bpmA : deckBItem.bpm !== null ? bpmB : bpm),
+                        )} BPM</span>
                         <span><ListMusic aria-hidden="true" />{browseCount} tracks</span>
                     </div>
                 </header>
@@ -3570,7 +3574,7 @@ function Knob({
 }) {
     const drag = useDJKnobDrag(value, onChange);
     const angle = -135 + value * 270;
-    const keyboardStep = 0.02;
+    const keyboardStep = 0.05;
 
     return (
         <div className="flex flex-col items-center gap-1 select-none">
@@ -3586,7 +3590,7 @@ function Knob({
                 onDoubleClick={() => onChange(resetValue)}
                 {...drag}
                 onKeyDown={(e) => {
-                    const step = e.shiftKey ? keyboardStep * 4 : keyboardStep;
+                    const step = e.shiftKey ? 0.01 : keyboardStep;
                     if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
                         e.preventDefault();
                         onChange(clamp(value + step, 0, 1));

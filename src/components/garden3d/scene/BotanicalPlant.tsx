@@ -65,7 +65,8 @@ export const BotanicalPlant = memo(function BotanicalPlant({ seedKey, radii, lea
 
     const leafMaterial = useMemo(() => {
         const material = new MeshStandardMaterial({
-            map: specimen?.bladeColor ?? leafTexture, normalMap: specimen?.bladeNormal,
+            map: specimen?.bladeColor ?? leafTexture,
+            ...(specimen?.bladeNormal ? { normalMap: specimen.bladeNormal } : {}),
             side: DoubleSide, roughness: 0.31, metalness: 0.02, envMapIntensity: 1.3,
             // Self-illumination stands in for leaf translucency against the glowing chamber (grow-subsoil: no plastic leaves).
             emissive: new Color('#1f2b07'), emissiveIntensity: 0.38,

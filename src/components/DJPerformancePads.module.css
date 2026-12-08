@@ -141,12 +141,16 @@
 }
 
 .keyNumber:has(+ .voiceName) {
-    font: 650 16px/1.1 var(--g3d-mono);
+    font: 650 12px/1 var(--g3d-mono);
     font-variant-numeric: tabular-nums;
 }
 
 .voiceName {
-    font-size: 0.625rem;
+    font-size: 0.59rem;
+    line-height: 1.05;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
     color: var(--ok-label);
-    font-weight: 580;
+    font-weight: 650;
 }

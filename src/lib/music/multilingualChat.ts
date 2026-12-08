@@ -33,10 +33,13 @@ export interface MultilingualChatResult {
 // Anchor check-ins so “hola, hazme un ritmo” can still reach the music generator.
 const spanishCheckIn = /^(?:[¡¿]?hola[!,\s]+)?[¿¡]?\s*c[oó]mo\s+(?:vas|est[aá]s|te\s+va)[\s`'’!?.]*$/i;
 
+const spanishNonMusicObject = /^(?:(?:un|una)\s+)?(?:breve\s+|cort[oa]\s+|r[aá]pid[oa]\s+|pequeñ[oa]\s+)?(?:comentario|resumen|opini[oó]n|cr[ií]tica|consejo|sugerencia|idea|explicaci[oó]n|an[aá]lisis|descripci[oó]n|reseña|pregunta|respuesta|chiste|broma|saludo|comment|feedback|opinion|review)\b/i;
+
 /** Interpret the command verb separately from the requested genre and constraints. */
 export function spanishMusicCommand(prompt: string) {
     const match = /^[¿¡]?\s*(?:por favor[,\s]+)?(?:(?:puedes|podr[ií]as)\s+)?(toca|tócame|tocar(?:me)?|pon(?:me)?|poner(?:me)?|reproduce|reproducir|escribe|escribir|genera|generar|crea|crear|comp[oó]n|componer|haz(?:me)?|lanza|suelta|tira|manda|m[eé]tele|ponle)\s+(.+?)[!?.]*$/i.exec(prompt.trim());
     if (!match) return undefined;
+    if (spanishNonMusicObject.test(match[2].trim())) return undefined;
     return {
         play: /^(?:t[oó]c|pon|reproduc|lanza|suelta|tira|manda|m[eé]tele)/i.test(match[1]) && !/\b(?:sin\s+reproducir|no\s+(?:la\s+|lo\s+)?(?:toques|reproduzcas))\b/i.test(prompt),
         description: match[2].replace(/[,\s]+por favor$/i, '').replace(/^(?:(?:un|una)\s+(?:(?:tema|pista|canci[oó]n)\s+de\s+)?|algo\s+de\s+)/i, '').trim(),

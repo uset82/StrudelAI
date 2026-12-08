@@ -45,22 +45,27 @@ async function startRemoteBridge(origin, port) {
     // Kept strictly in process memory — never persisted to disk.
     let mcpSessionId = null;
 
-    const init = await rpcPost(mcpEndpoint, {
-        jsonrpc: '2.0',
-        id: rpcId++,
-        method: 'initialize',
-        params: {
-            protocolVersion: '2025-03-26',
-            capabilities: {},
-            clientInfo: { name: 'strudel-studio-live-cli', version: '0.3.0' },
-        },
-    }, null);
-    if (!init.ok || !init.sessionId) {
-        throw new Error(`MCP initialize failed at ${mcpEndpoint} (HTTP ${init.status}).`);
-    }
-    mcpSessionId = init.sessionId;
+    const initializeSession = async () => {
+        const init = await rpcPost(mcpEndpoint, {
+            jsonrpc: '2.0',
+            id: rpcId++,
+            method: 'initialize',
+            params: {
+                protocolVersion: '2025-03-26',
+                capabilities: {},
+                clientInfo: { name: 'strudel-studio-live-cli', version: '0.3.0' },
+            },
+        }, null);
+        if (!init.ok || !init.sessionId) {
+            throw new Error(`MCP initialize failed at ${mcpEndpoint} (HTTP ${init.status}).`);
+        }
+        mcpSessionId = init.sessionId;
+        return mcpSessionId;
+    };
 
-    const callTool = async (name, args = {}) => {
+    await initializeSession();
+
+    const callTool = async (name, args = {}, allowReinit = true) => {
         const res = await rpcPost(mcpEndpoint, {
             jsonrpc: '2.0',
             id: rpcId++,
@@ -68,6 +73,23 @@ async function startRemoteBridge(origin, port) {
             params: { name, arguments: args },
         }, mcpSessionId);
         if (res.sessionId) mcpSessionId = res.sessionId;
+        const missingSession = res.status === 404 || res.json?.error?.code === 'mcp_session_not_found';
+        if (missingSession && allowReinit) {
+            try {
+                await initializeSession();
+            } catch (err) {
+                return {
+                    ok: false,
+                    status: res.status,
+                    error: {
+                        code: 'mcp_session_reinit_failed',
+                        message: err?.message ?? 'Failed to reinitialize expired MCP session.',
+                    },
+                };
+            }
+            const retried = await callTool(name, args, false);
+            return { ...retried, sessionReinitialized: true };
+        }
         if (!res.ok || !res.json?.result) {
             return { ok: false, status: res.status, error: res.json?.error ?? { code: 'http_error', message: res.text.slice(0, 200) } };
         }
@@ -126,6 +148,16 @@ async function bridgeCall(port, tool, args = {}) {
     return await res.json();
 }
 
+async function readJsonOption(values, fileFlag = 'args-file', inlineFlag = 'args') {
+    if (values[fileFlag]) return JSON.parse(await readFile(values[fileFlag], 'utf8'));
+    if (values[inlineFlag]) return JSON.parse(values[inlineFlag]);
+    return undefined;
+}
+
+function isHttpUrl(value) {
+    return typeof value === 'string' && /^https?:\/\//i.test(value.trim());
+}
+
 async function main() {
     const { values, positionals } = parseArgs({
         options: {
@@ -134,14 +166,24 @@ async function main() {
             tool: { type: 'string' },
             args: { type: 'string' },
             'args-file': { type: 'string' },
+            plan: { type: 'string' },
+            'plan-file': { type: 'string' },
             bar: { type: 'string' },
+            bars: { type: 'string' },
+            bpm: { type: 'string' },
+            'tail-seconds': { type: 'string' },
+            'check-take': { type: 'boolean' },
+            action: { type: 'string' },
             'cue-id': { type: 'string' },
+            'setlist-request-id': { type: 'string' },
+            'slot-id': { type: 'string' },
             'timeout-ms': { type: 'string' },
             'wait-ms': { type: 'string' },
             'request-id': { type: 'string' },
             scopes: { type: 'string' },
             'performer-minutes': { type: 'string' },
             label: { type: 'string' },
+            room: { type: 'string' },
             track: { type: 'string' },
             source: { type: 'string' },
             'source-file': { type: 'string' },
@@ -152,7 +194,8 @@ async function main() {
 
     const cmd = positionals[0] || 'help';
     const port = Number(values.port || process.env.STUDIO_LIVE_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
-    const origin = normalizeOrigin(values['base-url'] || process.env.STUDIO_HOSTED_BASE_URL || 'http://127.0.0.1:3172');
+    const positionalUrl = (cmd === 'doctor' || cmd === 'serve-remote') && isHttpUrl(positionals[1]) ? positionals[1] : undefined;
+    const origin = normalizeOrigin(values['base-url'] || positionalUrl || process.env.STUDIO_HOSTED_BASE_URL || 'http://127.0.0.1:3172');
 
     if (cmd === 'doctor') {
         const report = await runHostedDoctor({ baseUrl: origin });
@@ -174,12 +217,7 @@ async function main() {
     if (cmd === 'call') {
         const tool = values.tool || positionals[1];
         if (!tool) throw new Error('Usage: live-cli call --tool <name> [--args <json> | --args-file <path>]');
-        let args = {};
-        if (values['args-file']) {
-            args = JSON.parse(await readFile(values['args-file'], 'utf8'));
-        } else if (values.args) {
-            args = JSON.parse(values.args);
-        }
+        const args = (await readJsonOption(values)) ?? {};
         const out = await bridgeCall(port, tool, args);
         process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
         process.exit(out.ok ? 0 : 1);
@@ -190,6 +228,7 @@ async function main() {
         if (values.scopes) args.scopes = values.scopes.split(',').map((s) => s.trim()).filter(Boolean);
         if (values['performer-minutes']) args.performerMinutes = Number(values['performer-minutes']);
         if (values.label) args.clientLabel = values.label;
+        if (values.room) args.room = values.room;
         if (values['request-id']) args.requestId = values['request-id'];
         if (values['wait-ms'] || cmd === 'pair-wait') args.waitMs = Number(values['wait-ms'] || 25_000);
         const out = await bridgeCall(port, 'hosted_pair_request', args);
@@ -229,23 +268,102 @@ async function main() {
             trackId,
             baseRevision: proj.result.revision,
             source: source.trim(),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
         });
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'setlist-propose') {
+        const rawPlan = await readJsonOption(values, 'plan-file', 'plan');
+        const rawArgs = await readJsonOption(values, 'args-file', 'args');
+        let args;
+        if (rawPlan !== undefined) {
+            args = { plan: rawPlan };
+        } else if (rawArgs !== undefined) {
+            args = rawArgs && typeof rawArgs === 'object' && 'plan' in rawArgs ? { ...rawArgs } : { plan: rawArgs };
+        } else {
+            throw new Error('setlist-propose requires --plan <json>, --plan-file <path>, --args <json>, or --args-file <path>');
+        }
+        if (values['request-id']) args.requestId = values['request-id'];
+        const out = await bridgeCall(port, 'hosted_setlist_propose', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'slot-fill') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const source = values['source-file'] ? await readFile(values['source-file'], 'utf8') : values.source;
+        const args = {
+            ...rawArgs,
+            ...(values['setlist-request-id'] ? { setlistRequestId: values['setlist-request-id'] } : {}),
+            ...(values['slot-id'] ? { slotId: values['slot-id'] } : {}),
+            ...(source !== undefined ? { source: source.trim() } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+        };
+        if (!args.setlistRequestId || !args.slotId || !args.source) {
+            throw new Error('slot-fill requires --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>)');
+        }
+        const out = await bridgeCall(port, 'hosted_slot_fill', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'perform') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const source = values['source-file'] ? await readFile(values['source-file'], 'utf8') : values.source;
+        const args = {
+            ...rawArgs,
+            ...(values.label ? { label: values.label } : {}),
+            ...(values.bar ? { targetBar: Number(values.bar) } : {}),
+            ...(source !== undefined ? { source: source.trim() } : {}),
+            ...(values.bpm ? { bpm: Number(values.bpm) } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+        };
+        if (Object.keys(args).length === 0) {
+            throw new Error('perform requires --args/--args-file or at least one of --source/--source-file/--bpm');
+        }
+        const out = await bridgeCall(port, 'hosted_perform', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'take-control') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const action = values.action || (positionals[1] === 'start' || positionals[1] === 'stop' ? positionals[1] : rawArgs.action);
+        if (action !== 'start' && action !== 'stop') {
+            throw new Error('take-control requires --action start|stop (or positional start|stop)');
+        }
+        const args = {
+            ...rawArgs,
+            action,
+            ...(values.bars ? { bars: Number(values.bars) } : {}),
+            ...(values['tail-seconds'] ? { tailSeconds: Number(values['tail-seconds']) } : {}),
+            ...(values.bpm ? { bpm: Number(values.bpm) } : {}),
+            ...(values['check-take'] !== undefined ? { checkTake: Boolean(values['check-take']) } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+        };
+        const out = await bridgeCall(port, 'hosted_take_control', args);
         process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
         process.exit(out.ok ? 0 : 1);
     }
 
     if (cmd === 'help') {
         process.stdout.write(
-            'StrudelAI Live DJ CLI (`npm run studio:live -- <command>`)\n' +
+            'StrudelAI Live DJ CLI (`npm run studio:live -- <command>` or `node tools/studio-hosted/live-cli.mjs <command>`)\n' +
             'Commands:\n' +
-            '  doctor [--base-url <url>]\n' +
-            '  serve-remote [--base-url <url>] [--port 3859]\n' +
+            '  doctor [url] [--base-url <url>]\n' +
+            '  serve-remote [url] [--base-url <url>] [--port 3859]\n' +
             '  call --tool <name> [--args <json> | --args-file <path>]\n' +
-            '  pair-request [--scopes read,draft,perform[,control]] [--performer-minutes 15] [--label <ide>] [--wait-ms 25000]\n' +
-            '  pair-wait --request-id <id> [--wait-ms 25000]\n' +
+            '  pair-request [--scopes read,draft,perform[,control]] [--performer-minutes 15] [--label <ide>] [--room <id>] [--wait-ms 25000]\n' +
+            '  pair-wait --request-id <id> [--room <id>] [--wait-ms 25000]\n' +
             '  take-status\n' +
             '  wait-bar [--bar <n>] [--cue-id <id>] [--timeout-ms 25000]\n' +
-            '  copilot-propose --track melody (--source <code> | --source-file <path>)\n' +
+            '  copilot-propose --track melody (--source <code> | --source-file <path>) [--request-id <id>]\n' +
+            '  setlist-propose (--plan <json> | --plan-file <path> | --args <json> | --args-file <path>) [--request-id <id>]\n' +
+            '  slot-fill --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>) [--request-id <id>]\n' +
+            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--source <code>] [--bpm <n>])\n' +
+            '  take-control <start|stop> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
             '  shutdown [--port 3859]\n',
         );
         return;

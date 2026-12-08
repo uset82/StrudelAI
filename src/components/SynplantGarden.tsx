@@ -1883,10 +1883,12 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 </select>
                             ) : (
                                 <select
+                                    id="garden-plant-oscillator"
+                                    name="garden-plant-oscillator"
                                     className="garden-sound-select"
                                     aria-label="Plant sound"
                                     title="Change the oscillator timbre loaded in the plant"
-                                    value={activeSlotSeed.synth}
+                                    value={selectedGenome.synth}
                                     onChange={event => handleChangePlantSound(event.currentTarget.value)}
                                 >
                                     <option value="sawtooth">Sawtooth</option>
@@ -1933,6 +1935,18 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                         <div role="status" aria-live="polite" title={actionStatus} className="garden-action-status min-w-0 flex-1 truncate rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 max-md:w-full max-md:flex-none">
                             {page === 'patches' ? 'Local patch planning · no model or sample upload required' : actionStatus}
                         </div>
+                        {page === 'grow' && (
+                            <button
+                                type="button"
+                                data-garden-grow-quick="true"
+                                className="optical-key optical-key--commit optical-key--tab shrink-0"
+                                title="Grow three sound variations from the current plant seed"
+                                onClick={() => handleGrowThreeVariations()}
+                            >
+                                <Sparkles size={13} aria-hidden="true" />
+                                <span>Grow 3</span>
+                            </button>
+                        )}
                     </div>
 
                     {page !== 'grow' && page !== 'patches' && trackButtons}

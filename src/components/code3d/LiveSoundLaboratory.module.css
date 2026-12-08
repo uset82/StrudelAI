@@ -234,9 +234,16 @@ span.stripHead {
 }
 
 .dbReadout {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--g3d-sage, #b9c8ba);
-    font: 500 8.5px/1.1 var(--g3d-mono, var(--font-geist-mono), Consolas, monospace);
+    font: 500 8px/1.1 var(--g3d-mono, var(--font-geist-mono), Consolas, monospace);
     font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
     white-space: nowrap;
 }
 

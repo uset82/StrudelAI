@@ -42,10 +42,10 @@ import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeDraftReviewCard';
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
 import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
-import { TakeArchive, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
+import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
 import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, prepareStudioSamples, prewarmCuratedDrumSamples, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
@@ -214,8 +214,13 @@ function writeLocal(key: string, value: string | null) {
     catch { /* Drafts are still held in memory when browser storage is unavailable. */ }
 }
 
-function takeLog(snapshot: LiveTakeSnapshot, start: TakeStart | null): TakeLog {
-    return {version:1, ...snapshot, ...(start?.takeId === snapshot.takeId ? {start} : {})};
+function takeLog(snapshot: LiveTakeSnapshot, start: TakeStart | null, checkReport?: TakeCheckReport | null): TakeLog {
+    return {
+        version: 1,
+        ...snapshot,
+        ...(start?.takeId === snapshot.takeId ? { start } : {}),
+        ...(checkReport ? { checkReport } : {}),
+    };
 }
 
 function savedTakeStart(key: string): TakeStart | null {
@@ -401,7 +406,7 @@ function TempoField({
     const parsedEntry = trimmedEntry === '' ? NaN : Number(trimmedEntry);
     const uncommitted = entry !== null && (!Number.isInteger(parsedEntry) || parsedEntry < 40 || parsedEntry > 240 || parsedEntry !== value);
     return <label className="wb-tempo" data-tempo-uncommitted={uncommitted ? 'true' : undefined}><small>BPM</small>
-        <input type="number" min={40} max={240} aria-label={playlist ? 'Arrangement tempo in beats per minute' : 'Live session tempo in beats per minute'}
+        <input id={playlist ? 'studio-arrange-bpm' : 'studio-live-bpm'} name={playlist ? 'studio-arrange-bpm' : 'studio-live-bpm'} type="number" min={40} max={240} aria-label={playlist ? 'Arrangement tempo in beats per minute' : 'Live session tempo in beats per minute'}
             value={entry ?? value}
             onChange={e => handleChange(e.currentTarget.value)}
             onBlur={() => { void validateAndCommit(entryRef.current); }}
@@ -538,6 +543,19 @@ export default function SonicInterface() {
         setAutoDownloadMastersState(enabled);
         writeLocal('aether:autoDownloadMasters', enabled ? '1' : '0');
     }, []);
+    const [resetMixerAfterTake, setResetMixerAfterTakeState] = useState<boolean>(() => readLocal('aether:resetMixerAfterTake') !== '0');
+    const resetMixerAfterTakeRef = useRef(resetMixerAfterTake);
+    resetMixerAfterTakeRef.current = resetMixerAfterTake;
+    const setResetMixerAfterTake = useCallback((enabled: boolean) => {
+        setResetMixerAfterTakeState(enabled);
+        resetMixerAfterTakeRef.current = enabled;
+        writeLocal('aether:resetMixerAfterTake', enabled ? '1' : '0');
+    }, []);
+    const editorDirtyDuringTakeRef = useRef(false);
+    const [editorDivergedFromLive, setEditorDivergedFromLive] = useState(false);
+    const takePeakDbfsRef = useRef<number | null>(null);
+    const takeCheckReportRef = useRef<TakeCheckReport | null>(null);
+    const [lastCheckReport, setLastCheckReport] = useState<TakeCheckReport | null>(null);
     const [tempoUncommittedReason, setTempoUncommittedReason] = useState('');
     const [tempoLockedMessage, setTempoLockedMessage] = useState('');
     const tempoFlushRef = useRef<(() => TempoFlushResult) | null>(null);
@@ -560,7 +578,18 @@ export default function SonicInterface() {
         tracks: null,
     });
     useEffect(() => {
-        if (!liveTakeActive) setTempoLockedMessage('');
+        if (!liveTakeActive) {
+            setTempoLockedMessage('');
+            return;
+        }
+        const timer = window.setInterval(() => {
+            const levels = readStudioMixerLevels(getStudioMasterAnalyser());
+            const peak = levels?.master?.peakDbfs;
+            if (typeof peak === 'number' && Number.isFinite(peak)) {
+                takePeakDbfsRef.current = takePeakDbfsRef.current === null ? peak : Math.max(takePeakDbfsRef.current, peak);
+            }
+        }, 250);
+        return () => window.clearInterval(timer);
     }, [liveTakeActive]);
     useEffect(() => {
         return liveTake.subscribe(() => {
@@ -983,6 +1012,10 @@ export default function SonicInterface() {
         const followLink = () => {
             if (isStudioHome(new URL(location.href))) {
                 stopOnHome.current();
+                if (window.location.hash === '#studio=home') {
+                    const normalized = studioHomeUrl(new URL(location.href));
+                    if (location.href !== normalized.href) history.replaceState(null, '', normalized.href);
+                }
                 setPresentation(true);
                 setSsnnInspectorOpen(false);
                 setDrawer(null);
@@ -1237,8 +1270,9 @@ export default function SonicInterface() {
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
     }, [state?.isPlaying, arrangement.isPlaying, stopEditor]);
-    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm = draftTempo, atBarBoundary = false): Promise<'playing' | 'idle' | 'superseded'> => {
+    const handleRunCode = useCallback(async (source: string, authorized?: () => boolean, auditionBpm?: number, atBarBoundary = false): Promise<'playing' | 'idle' | 'superseded'> => {
         if (authorized && !authorized()) return 'superseded';
+        const effectiveBpm = auditionBpm ?? (songMode ? arrangement.bpm : (draftTempo ?? state?.bpm ?? 120));
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
         const routing = routeCodeMixerSource(source);
@@ -1246,9 +1280,17 @@ export default function SonicInterface() {
         const activateMix = () => {
             const changed = soundingCode.current !== source;
             soundingCode.current = source;
+            editorDirtyDuringTakeRef.current = false;
+            setEditorDivergedFromLive(false);
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
-            if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
+            if (typeof effectiveBpm === 'number' && effectiveBpm >= 40 && effectiveBpm <= 240) {
+                lockTempoBpm(effectiveBpm);
+                if (liveTake.snapshot().state !== 'running') {
+                    setBpm(effectiveBpm);
+                    setEditorDraftBpm(effectiveBpm);
+                }
+            }
             if (changed) liveTake.confirmNow('Run mix', [{track:'editor',kind:'source',value:source}]);
         };
         if (atBarBoundary) {
@@ -1294,7 +1336,7 @@ export default function SonicInterface() {
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
         }
-    }, [codeMixer, liveTake, discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [arrangement.bpm, codeMixer, liveTake, discardVariation, draftTempo, setBpm, setEditorDraftBpm, setLocalTransport, songMode, startSession, state?.bpm, stopEditor, updatePlaylist]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -2190,6 +2232,8 @@ export default function SonicInterface() {
                 }
             }
             const routing = routeCodeMixerSource(source);
+            void prepareStudioSamples(source).catch(() => {});
+            void prewarmCuratedDrumSamples(source).catch(() => {});
             const job: { source: string; cycle: number; committed: boolean; committedAt?: number } = { source, cycle: at.cycle, committed: false };
             scheduledSources.current.set(at.requestId, job);
             await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
@@ -2216,7 +2260,17 @@ export default function SonicInterface() {
         commitSource(source, requestId) {
             const job = scheduledSources.current.get(requestId);
             if (!job?.committed || job.source !== source) return false;
-            if (readPairedDocument().source !== source) writeEditorSource(source);
+            if (readPairedDocument().source !== source) {
+                if (editorDirtyDuringTakeRef.current) {
+                    // DJB-009: Preserve unsaved performer edits in the editor while the queued cue plays live.
+                    setEditorDivergedFromLive(true);
+                } else {
+                    writeEditorSource(source);
+                    setEditorDivergedFromLive(false);
+                }
+            } else {
+                setEditorDivergedFromLive(false);
+            }
             scheduledSources.current.delete(requestId);
             return { applied: true, committedAt: job.committedAt };
         },
@@ -2262,6 +2316,9 @@ export default function SonicInterface() {
         const notices: string[] = [];
         if (move.type === 'edit') {
             const snapshotSource = move.source ?? initial.source;
+            if (move.source === undefined) {
+                editorDirtyDuringTakeRef.current = false;
+            }
             const before = soundingCode.current;
             if (move.source === undefined && before === snapshotSource) throw Error('Change a pattern in the editor before arming it.');
             const prev = readCodeMixerStack(before);
@@ -3025,7 +3082,7 @@ export default function SonicInterface() {
                 }
                 if (takeId && liveTake.snapshot().takeId === takeId) {
                     liveTake.stop();
-                    void archive.save(takeLog(liveTake.snapshot(), takeStart.current), blob, filename);
+                    void archive.save(takeLog(liveTake.snapshot(), takeStart.current, takeCheckReportRef.current), blob, filename);
                 }
             };
             recorder.onerror = () => {
@@ -3102,6 +3159,12 @@ export default function SonicInterface() {
         };
         lastTakeModifiedFadersRef.current = false;
 
+        takePeakDbfsRef.current = null;
+        takeCheckReportRef.current = null;
+        setLastCheckReport(null);
+        editorDirtyDuringTakeRef.current = false;
+        setEditorDivergedFromLive(false);
+
         lockTempoBpm(takeBpm);
         const running = liveTake.begin({
             ...setup,
@@ -3121,12 +3184,56 @@ export default function SonicInterface() {
                     writeLocal(takeStorageKey + ':start', JSON.stringify(takeStart.current));
                     liveTake.recordFinalMix(finalMix);
                 }
+                // DJB-013: Build and persist structured post-take Check take report.
+                const endedSnap = liveTake.snapshot();
+                const allCues = endedSnap.cues ?? [];
+                const cuesApplied = allCues.filter(c => c.status === 'applied').length;
+                const cuesExpired = allCues.filter(c => c.status === 'expired').length;
+                const maxLateMs = allCues.reduce((max, c) => Math.max(max, typeof c.lateMs === 'number' ? c.lateMs : 0), 0);
+                const timing = readStudioTimingHealth();
+                const peakDbfs = takePeakDbfsRef.current;
+                const clipped = peakDbfs !== null && peakDbfs > -0.05;
+                const verdict: TakeCheckReport['verdict'] =
+                    cuesExpired > 0 || clipped ? 'fail'
+                        : (maxLateMs > 25 || timing.lateQueriesLastSec > 0 ? 'warn' : 'pass');
+                const report: TakeCheckReport = {
+                    verdict,
+                    cuesApplied,
+                    cuesExpired,
+                    cuesTotal: allCues.length,
+                    maxLateMs,
+                    lateQueriesLastSec: timing.lateQueriesLastSec,
+                    peakDbfs,
+                    clipped,
+                    drumSampleStatus: getDrumSampleStatus(),
+                    checkedAt: Date.now(),
+                };
+                takeCheckReportRef.current = report;
+                setLastCheckReport(report);
+                editorDirtyDuringTakeRef.current = false;
+                setEditorDivergedFromLive(false);
+
                 stopMasterRecorder();
                 // F-020: keep the scheduler warm between takes by silencing code-editor with s("~") instead of tearing down audio.
                 editorRequest.current++;
                 editorLayer.current = false;
                 setEditorPlayback('idle');
                 codeMixer.release();
+                // DJB-012: Restore pre-take mixer faders on take end when enabled so next take starts clean.
+                if (resetMixerAfterTakeRef.current && takeStartMixSnapshotRef.current) {
+                    const snapMix = takeStartMixSnapshotRef.current;
+                    const restorePatch: Partial<Record<InstrumentType, Partial<CodeMixerStrip>>> = {};
+                    for (const stem of CODE_STEMS) {
+                        const target = snapMix[stem];
+                        if (typeof target === 'number' && Number.isFinite(target)) {
+                            restorePatch[stem] = { volume: target };
+                        }
+                    }
+                    if (Object.keys(restorePatch).length > 0) {
+                        codeMixer.updateStrips(restorePatch);
+                        lastTakeModifiedFadersRef.current = false;
+                    }
+                }
                 void updateAudioLayer('code-editor', 's("~")').catch(() => {});
             },
         });
@@ -3158,6 +3265,13 @@ export default function SonicInterface() {
             takeStart.current = before;
             writeLocal(takeStorageKey + ':start', JSON.stringify(before));
             const routing = routeCodeMixerSource(doc.source);
+            // DJB-010: Pre-warm curated drum & studio samples for bar 1 and every queued setlist score cue.
+            const allCueSources = [
+                doc.source,
+                ...(setup.setlistCues ?? []).flatMap(c => c.kind === 'score' ? [c.source] : []),
+            ].join('\n');
+            void prepareStudioSamples(allCueSources).catch(() => {});
+            void prewarmCuratedDrumSamples(allCueSources).catch(() => {});
             let staged = false;
             const current = () => liveTake.snapshot().takeId === running.takeId && liveTake.snapshot().state === 'running';
             await updateAudioLayer('code-editor', routing.code, {
@@ -3201,7 +3315,7 @@ export default function SonicInterface() {
     };
     const exportRecordedTake = () => {
         const snap = liveTake.snapshot();
-        const log = takeLog(snap, takeStart.current);
+        const log = takeLog(snap, takeStart.current, takeCheckReportRef.current);
         triggerFileDownload(JSON.stringify(log, null, 2), 'take-' + snap.takeId.slice(0,8) + '-ledger.json', 'application/json');
     };
     const openHome = () => {
@@ -3299,7 +3413,7 @@ export default function SonicInterface() {
             'data-g3d-region': 'topbar',
         }}
         brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong>{!ssnnWorkspace && <button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button>}</div>}
-        nav={ssnnWorkspace ? <SsnnLabMenus groups={labMenus}/> : <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
+        nav={ssnnWorkspace ? <div className="flex items-center gap-1.5"><SsnnLabMenus groups={labMenus}/><button type="button" className="optical-key optical-key--tab" aria-label="Switch to Code workspace" onClick={() => setViewMode('simple')}><Code size={13} aria-hidden="true"/><span>Code</span></button><button type="button" className="optical-key optical-key--tab" aria-label="Switch to Arrange workspace" onClick={() => setViewMode('arrangement')}><Layers size={13} aria-hidden="true"/><span>Arrange</span></button></div> : <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
             const { Icon, label } = VIEW_MODE_META[mode];
             return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
         })}</nav>}
@@ -3326,7 +3440,14 @@ export default function SonicInterface() {
                     setTempoLockedMessage(check.reason || 'Tempo is locked during a live take.');
                 }}
                 onCommit={next => {
-                    if (songMode) { updatePlaylist({ ...arrangement, bpm: next }); return; }
+                    if (songMode) {
+                        updatePlaylist({ ...arrangement, bpm: next });
+                        if (!liveTakeActive) {
+                            setBpm(next);
+                            setEditorDraftBpm(next);
+                        }
+                        return;
+                    }
                     const check = liveTake.requestTempoChange(next);
                     if (!check.ok) {
                         setTempoLockedMessage(check.reason || 'Tempo is locked during a live take.');
@@ -3399,7 +3520,11 @@ export default function SonicInterface() {
                                 onStop={stop}
                                 draftTabs={codeDraftTabs}
                                 onSelectDraftTab={id => { if (drafts.active !== id) switchDraft(id); }}
-                                onCodeChange={text => { setEditorDraft(text); setCurrentCode(text); }}
+                                onCodeChange={text => {
+                                    if (liveTake.snapshot().state === 'running') editorDirtyDuringTakeRef.current = true;
+                                    setEditorDraft(text);
+                                    setCurrentCode(text);
+                                }}
                                 onRun={editorBridge.runFromEditor}/>;
                             return <div className={vibeStyles.shell} data-vibecoder-workspace="true">
                                 <header className={vibeStyles.header}>
@@ -3474,6 +3599,7 @@ export default function SonicInterface() {
                                                     takeStatus={readTakeStatus} stagePairedSetlist={stagePairedSetlist} cuePort={cuePort}
                                                     slotFillPort={slotFillPort} performerPort={performerPort} takeControlPort={takeControlPort}
                                                     pairApprovalRef={pairApprovalRef} onPerformerStateChange={setPerformerStatus} onIdePairDecided={idePair.removeLocal}
+                                                    activeRoom={idePair.activeRoom ?? draftRoom}
                                                     onSyncRttMs={ms => setAgentRttMs(prev => {
                                                         const smoothed = prev === 0 ? ms : Math.round(prev * 0.7 + ms * 0.3);
                                                         const bucketed = Math.round(smoothed / 50) * 50;
@@ -3546,6 +3672,15 @@ export default function SonicInterface() {
                                     onSetlistChange={setLiveSetlist}
                                     autoDownloadMasters={autoDownloadMasters}
                                     onAutoDownloadMastersChange={setAutoDownloadMasters}
+                                    resetMixerAfterTake={resetMixerAfterTake}
+                                    onResetMixerAfterTakeChange={setResetMixerAfterTake}
+                                    editorDivergedFromLive={editorDivergedFromLive}
+                                    onSyncEditorToLive={() => {
+                                        if (soundingCode.current) writeEditorSource(soundingCode.current);
+                                        editorDirtyDuringTakeRef.current = false;
+                                        setEditorDivergedFromLive(false);
+                                    }}
+                                    lastCheckReport={lastCheckReport}
                                     masterRecording={masterRecording}
                                     onStart={startRecordedTake}
                                     onMove={armPanelMove}
@@ -3655,7 +3790,7 @@ export default function SonicInterface() {
                         inspectorOpen={ssnnInspectorOpen} onInspectorOpenChange={setSsnnInspectorOpen}
                         presetActionsRef={ssnnInstrumentActions} onOpenPreset={labFiles.openPreset} onSavePresetFile={labFiles.savePreset}/></div>}
                     <div hidden={viewMode !== 'voice'} className="wb-pane wb-instrument"><VoiceSynthesizer active={viewMode === 'voice'} presetId={voice.presetId} effects={voice.effects}
-                        preparedAmbience={voice.ambience} onChoosePreset={presetId => voice.stage({ presetId }, true)} onChangeEffect={voice.changeEffect}
+                        preparedAmbience={voice.ambience} onChoosePreset={voice.selectPreset} onChangeEffect={voice.changeEffect}
                         textSuggestion={voiceTextSuggestion} presetDrafts={<VoicePresetDraftPanel {...voice.controls}/>}/></div>
                 </div>
                 {!mobile && !landscapePhone && viewMode !== 'simple' && (!isPlaylist || !songMode) && mixerVisible && <div className="wb-live-dock">{songMode ? <ArrangementConsoleMixer arrangement={arrangement} onUpdate={updatePlaylist} active={playing && isAudioReady}/> : liveMixer}</div>}

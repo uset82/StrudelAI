@@ -479,18 +479,42 @@ export function ArrangementView({
     }, [arrangement, currentBar, isAudioReady, isPlaying, onRequestPlay, onUpdate]);
 
     const addClip = (lane: Lane, startBar: number) => {
+        const isOccupied = (bar: number) =>
+            lane.clips.some(clip => bar >= clip.startBar && bar < clip.startBar + clip.lengthBars);
+        let targetBar = startBar;
+        let shifted = false;
+        if (isOccupied(targetBar)) {
+            let candidate = -1;
+            for (let b = startBar + 1; b < totalBars; b += 1) {
+                if (!isOccupied(b)) { candidate = b; break; }
+            }
+            if (candidate < 0) {
+                for (let b = 0; b < startBar; b += 1) {
+                    if (!isOccupied(b)) { candidate = b; break; }
+                }
+            }
+            if (candidate < 0) {
+                setFeedback(`No free bars remain on ${lane.name}. Remove or resize a clip first.`);
+                return;
+            }
+            targetBar = candidate;
+            shifted = true;
+        }
         const id = newId();
-        const next = lane.clips.filter(clip => clip.startBar > startBar).reduce((end, clip) => Math.min(end, clip.startBar), totalBars);
+        const next = lane.clips.filter(clip => clip.startBar > targetBar).reduce((end, clip) => Math.min(end, clip.startBar), totalBars);
         if (edit({
             type: 'add_clip',
             laneId: lane.id,
             clipId: id,
             name: `${lane.name} ${lane.clips.length + 1}`,
-            startBar,
-            lengthBars: Math.max(1, Math.min(4, next - startBar)),
+            startBar: targetBar,
+            lengthBars: Math.max(1, Math.min(4, next - targetBar)),
         })) {
             setLaneId(lane.id);
             setSelectedId(id);
+            if (shifted) {
+                setFeedback(`Bar ${startBar + 1} was occupied on ${lane.name}; added clip at bar ${targetBar + 1}.`);
+            }
         }
     };
 

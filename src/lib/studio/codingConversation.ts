@@ -99,9 +99,13 @@ export class CodingConversation {
             return;
         }
         if (reply.type === 'chat') {
-            log(reply.message);
-            if (reply.retry) this.failed(reply.message, retry, reply.builtInAvailable);
-            else this.lastRequestError = undefined;
+            if (reply.retry) {
+                // DJB-016: Render retryable failure once inside the actionable Retry card instead of duplicating it in the log.
+                this.failed(reply.message, retry, reply.builtInAvailable);
+            } else {
+                log(reply.message);
+                this.lastRequestError = undefined;
+            }
             this.remember(prompt, reply.message);
             return;
         }

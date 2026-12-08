@@ -153,6 +153,7 @@ export interface HostedPairRequestResult {
     pollAfterMs?: number;
     performerMinutes?: number;
     controlExpiresAt?: number | null;
+    room?: string;
     /** Returned ONLY on HTTP/stdio POST /pair/request so the client holds it in memory for claiming; never returned by MCP tools. */
     claimToken?: string;
     sessionId?: string;
@@ -164,6 +165,7 @@ export interface HostedPendingPairRequestView {
     phrase: string;
     scopes: HostedIdePairScope[];
     clientLabel?: string;
+    room?: string;
     performerMinutes?: number;
     requestedControl?: boolean;
     expiresAt: number;

@@ -90,6 +90,7 @@ export const storedIdePairRequestSchema = z.strictObject({
     requestedScopes: z.array(z.enum(['read', 'draft', 'perform', 'control'])).min(1).max(4),
     performerMinutes: z.number().int().min(5).max(60).optional(),
     clientLabel: z.string().min(1).max(80).optional(),
+    room: hostedRequestIdSchema.optional(),
     mode: z.enum(['mcp', 'http']),
     status: z.enum(['pending', 'approved', 'denied', 'expired']),
     expiresAt: timestampSchema.optional(),
@@ -177,6 +178,7 @@ export interface StoredIdePairRequest {
     requestedScopes: ('read' | 'draft' | 'perform' | 'control')[];
     performerMinutes?: number;
     clientLabel?: string;
+    room?: string;
     mode: 'mcp' | 'http';
     status: 'pending' | 'approved' | 'denied' | 'expired';
     expiresAt?: number;

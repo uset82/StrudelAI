@@ -14,7 +14,7 @@ export const studioViewFragment = (view: StudioView) => '#studio=' + view;
 export const viewFromFragment = (fragment: string) => STUDIO_VIEWS.find(view => studioViewFragment(view) === fragment);
 
 export function isStudioHome(url: URL) {
-    return url.pathname === '/' && (url.hash === '#home' ||
+    return url.pathname === '/' && (url.hash === '#home' || url.hash === '#studio=home' ||
         (!url.hash && !url.searchParams.has('room') && !url.searchParams.has('roomId')));
 }
 

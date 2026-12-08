@@ -2074,4 +2074,99 @@ test('Live DJ v2 Remote MCP: F-023 expired pair survives MCP session, F-026 appl
     }
 });
 
+test('DJB-003 / DJB-004 / DJB-005: hosted_help tool parity, explicit MCP JSON schemas, and room-scoped pair requests', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'strudel-mcp-djb-'));
+    const store = new FileHostedPairingStore({ filePath: join(dir, 'hosted-store.json') });
+    const now = Date.UTC(2026, 6, 1, 15, 0, 0);
+    const route = createHostedPairingNextRoute({
+        getEnv: () => ({
+            NODE_ENV: 'production',
+            NETLIFY: 'true',
+            [HOSTED_PAIRING_ENABLED_ENV]: '1',
+            [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+            [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_SECRET,
+        }),
+        createDurableStore: () => store,
+        createRateLimiter: () => new FixedWindowRateLimiter(),
+        now: () => now,
+    });
+
+    const transport = new StreamableHTTPClientTransport(
+        new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+        {
+            fetch: async (input, init) => {
+                const url = typeof input === 'string' ? input : input.toString();
+                const headers = new Headers(init?.headers);
+                headers.set(NETLIFY_CLIENT_IP_HEADER, '203.0.113.99');
+                return await route.handleRequest(new Request(url, { ...init, headers }));
+            },
+        },
+    );
+    const client = new Client({ name: 'djb-phase1-check', version: '1.0.0' });
+    await client.connect(transport);
+    try {
+        // DJB-003: hosted_help tools must match tools/list 1-to-1.
+        const listed = (await client.listTools()).tools;
+        const listedNames = listed.map((t) => t.name).sort();
+        const helpOut = await client.callTool({ name: 'hosted_help', arguments: {} });
+        assert.equal(helpOut.isError, false);
+        const helpTools = (helpOut.structuredContent as { tools: Array<{ name: string }> }).tools.map((t) => t.name).sort();
+        assert.deepEqual(helpTools, listedNames, 'hosted_help tool catalog must match tools/list exactly');
+
+        // DJB-004: Complex object inputs must publish explicit schemas, not bare { type: "object" }.
+        const byName = new Map(listed.map((t) => [t.name, t.inputSchema as { properties?: Record<string, Record<string, unknown>> }]));
+        const hasStructuredSchema = (node: Record<string, unknown> | undefined) =>
+            Boolean(node && (node.properties || node.oneOf));
+        assert.ok(hasStructuredSchema(byName.get('hosted_lane_propose')?.properties?.plan), 'hosted_lane_propose.plan');
+        assert.ok(hasStructuredSchema(byName.get('hosted_dj_propose_set')?.properties?.plan), 'hosted_dj_propose_set.plan');
+        assert.ok(hasStructuredSchema(byName.get('hosted_setlist_propose')?.properties?.plan), 'hosted_setlist_propose.plan');
+        assert.ok(
+            hasStructuredSchema((byName.get('hosted_cue_arm')?.properties?.operations as { items?: Record<string, unknown> } | undefined)?.items),
+            'hosted_cue_arm.operations[]',
+        );
+        assert.ok(
+            hasStructuredSchema((byName.get('hosted_perform')?.properties?.operations as { items?: Record<string, unknown> } | undefined)?.items),
+            'hosted_perform.operations[]',
+        );
+        assert.ok(
+            hasStructuredSchema((byName.get('hosted_perform')?.properties?.ramps as { items?: Record<string, unknown> } | undefined)?.items),
+            'hosted_perform.ramps[]',
+        );
+
+        // DJB-005: Room-scoped pair requests are only visible to owners polling the matching room.
+        const scopedReq = await client.callTool({
+            name: 'hosted_pair_request',
+            arguments: { clientLabel: 'Antigravity', room: 'dj-room-alpha', requestId: 'room-scoped-1' },
+        });
+        assert.equal(scopedReq.isError, false);
+        assert.equal((scopedReq.structuredContent as { room?: string }).room, 'dj-room-alpha');
+
+        const pollOwner = async (body?: Record<string, unknown>) => {
+            const res = await route.handleRequest(
+                new Request(`https://strudelai.netlify.app${PREFIX}/owner/pair-requests`, {
+                    method: 'POST',
+                    headers: {
+                        Origin: PROD_ORIGIN,
+                        'Content-Type': 'application/json',
+                        [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.99',
+                    },
+                    body: JSON.stringify(body ?? {}),
+                }),
+            );
+            assert.equal(res.status, 200);
+            return ((await res.json()) as { ok: true; result: { requests: Array<{ requestId: string; room?: string }> } }).result.requests;
+        };
+
+        assert.equal((await pollOwner({})).length, 0, 'un-roomed browser must not see room-scoped request');
+        assert.equal((await pollOwner({ room: 'dj-room-beta' })).length, 0, 'other room must not see dj-room-alpha request');
+        const matched = await pollOwner({ room: 'dj-room-alpha' });
+        assert.equal(matched.length, 1);
+        assert.equal(matched[0].requestId, 'room-scoped-1');
+        assert.equal(matched[0].room, 'dj-room-alpha');
+    } finally {
+        await client.close();
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
 

@@ -231,7 +231,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync' | 'renew'
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, pairApprovalRef, onPerformerStateChange, onIdePairDecided, onSyncRttMs }: {
+export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, pairApprovalRef, onPerformerStateChange, onIdePairDecided, onSyncRttMs, activeRoom }: {
     directPort: BrowserControlPort;
     project: StudioProject;
     projectName: string;
@@ -268,6 +268,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     onPerformerStateChange?: (status: PerformerModeStatus | null) => void;
     onIdePairDecided?: (requestId: string) => void;
     onSyncRttMs?: (rttMs: number) => void;
+    activeRoom?: string | null;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
     const [canControl, setCanControl] = useState(false);
@@ -1139,6 +1140,11 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     ? liveSummaryText
                     : publicForm ? 'Connect ChatGPT to this Code tab' : sameOriginHosted ? 'Connect an IDE to Studio' : 'Connect an IDE locally'}
             </summary>
+            {activeRoom && (
+                <p className="my-1.5 text-[11px] text-slate-400" data-pairing-room={activeRoom}>
+                    Active studio room: <code className="rounded bg-black/40 px-1.5 py-0.5 text-[var(--g3d-bone)]">{activeRoom}</code>
+                </p>
+            )}
             {!session && !publicForm && (
                 <a href="/install/index.html" target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-4">
                     Get the StrudelAI plugin

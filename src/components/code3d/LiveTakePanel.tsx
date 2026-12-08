@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import type { InstrumentType } from '@/types/sonic';
 import type { LiveChange, LiveTake } from '@/lib/studio/liveTake';
-import type { TakeArchive } from '@/lib/studio/takeArchive';
+import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
@@ -87,6 +87,11 @@ export function LiveTakePanel({
     onSetlistChange,
     autoDownloadMasters,
     onAutoDownloadMastersChange,
+    resetMixerAfterTake = true,
+    onResetMixerAfterTakeChange,
+    editorDivergedFromLive = false,
+    onSyncEditorToLive,
+    lastCheckReport,
     agentLatencyBars = 0,
     timingHealth,
     pendingCopilot,
@@ -108,6 +113,11 @@ export function LiveTakePanel({
     onSetlistChange: (next: LiveSetlist) => void;
     autoDownloadMasters: boolean;
     onAutoDownloadMastersChange: (enabled: boolean) => void;
+    resetMixerAfterTake?: boolean;
+    onResetMixerAfterTakeChange?: (enabled: boolean) => void;
+    editorDivergedFromLive?: boolean;
+    onSyncEditorToLive?: () => void;
+    lastCheckReport?: TakeCheckReport | null;
     agentLatencyBars?: number;
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
@@ -126,7 +136,7 @@ export function LiveTakePanel({
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [savedId, setSavedId] = useState('');
     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
-    const [grid, setGrid] = useState<TakeGrid>('next_bar');
+    const [gridMode, setGridMode] = useState<TakeGrid | 'at_bar'>('next_bar');
     const [cueBar, setCueBar] = useState(9);
     const [track, setTrack] = useState<InstrumentType>('bass');
     const [moveKind, setMoveKind] = useState('ramp');
@@ -218,6 +228,17 @@ export function LiveTakePanel({
         take.stop();
     };
 
+    const resolveLiveMoveTarget = (): { grid: TakeGrid; targetBar?: number } => {
+        if (gridMode === 'at_bar') {
+            const minBar = Math.max(1, snap.bar + 1);
+            if (!Number.isInteger(cueBar) || cueBar < minBar || cueBar > bars) {
+                throw Error(`Choose an exact cue bar between ${minBar} and ${bars}.`);
+            }
+            return { grid: 'next_bar', targetBar: cueBar };
+        }
+        return { grid: gridMode };
+    };
+
     const arm = (move: TakeMove) => {
         setError('');
         setNotice('');
@@ -228,6 +249,8 @@ export function LiveTakePanel({
             }
             const outcome = onMove(move);
             if (outcome?.notice) setNotice(outcome.notice);
+            else if (outcome?.targetBar) setNotice(`Armed for bar ${outcome.targetBar}.`);
+            if (move.type === 'edit') setLabel('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not arm the change.'); }
     };
 
@@ -251,6 +274,7 @@ export function LiveTakePanel({
             origin: 'user',
         };
         updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+        setLabel('');
         setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
     };
 
@@ -270,7 +294,7 @@ export function LiveTakePanel({
             const cue: SetlistCue = {
                 id: globalThis.crypto.randomUUID(),
                 bar: cueBar,
-                label: label.trim() || `${track} fader ramp`,
+                label: label.trim() || `${track} ${from}→${to} (${rampBars}b)`,
                 kind: 'ramp',
                 track,
                 from,
@@ -279,6 +303,7 @@ export function LiveTakePanel({
                 origin: 'user',
             };
             updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+            setLabel('');
             setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
             return;
         }
@@ -295,6 +320,7 @@ export function LiveTakePanel({
             origin: 'user',
         };
         updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+        setLabel('');
         setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
     };
 
@@ -379,6 +405,8 @@ export function LiveTakePanel({
                     <label>
                         Length (bars)
                         <input
+                            id="live-take-length"
+                            name="live-take-length"
                             type="number"
                             min={1}
                             max={4096}
@@ -391,6 +419,8 @@ export function LiveTakePanel({
                     <label>
                         Echo tail (s)
                         <input
+                            id="live-take-tail"
+                            name="live-take-tail"
                             type="number"
                             min={0}
                             max={60}
@@ -404,6 +434,8 @@ export function LiveTakePanel({
                     <label>
                         Section map
                         <textarea
+                            id="live-take-sections"
+                            name="live-take-sections"
                             rows={2}
                             data-live-sections
                             aria-invalid={sectionsError ? true : undefined}
@@ -416,6 +448,8 @@ export function LiveTakePanel({
                     </label>
                     <label className={styles.checkLabel}>
                         <input
+                            id="live-take-check"
+                            name="live-take-check"
                             type="checkbox"
                             data-live-check-take
                             checked={Boolean(setlist.checkTake)}
@@ -426,6 +460,8 @@ export function LiveTakePanel({
                     </label>
                     <label className={styles.checkLabel}>
                         <input
+                            id="live-take-auto-download"
+                            name="live-take-auto-download"
                             type="checkbox"
                             data-live-auto-download
                             checked={autoDownloadMasters}
@@ -433,6 +469,19 @@ export function LiveTakePanel({
                         />
                         <span>Auto-download masters</span>
                     </label>
+                    {onResetMixerAfterTakeChange && (
+                        <label className={styles.checkLabel}>
+                            <input
+                                id="live-take-reset-mixer"
+                                name="live-take-reset-mixer"
+                                type="checkbox"
+                                data-live-reset-mixer
+                                checked={resetMixerAfterTake}
+                                onChange={e => onResetMixerAfterTakeChange(e.target.checked)}
+                            />
+                            <span>Reset mixer after take</span>
+                        </label>
+                    )}
                     <button
                         type="button"
                         data-live-start
@@ -488,17 +537,49 @@ export function LiveTakePanel({
 
                 <div className={styles.row} data-live-cue-controls>
                     {snap.state === 'running' ? (
-                        <label>
-                            Change on
-                            <select data-live-grid value={grid} onChange={e => setGrid(e.target.value as TakeGrid)}>
-                                <option value="next_bar">Next bar</option>
-                                <option value="next_phrase">Next 8-bar phrase</option>
-                            </select>
-                        </label>
+                        <>
+                            <label>
+                                Change on
+                                <select
+                                    id="live-take-grid"
+                                    name="live-take-grid"
+                                    data-live-grid
+                                    value={gridMode}
+                                    onChange={e => {
+                                        const nextMode = e.target.value as TakeGrid | 'at_bar';
+                                        setGridMode(nextMode);
+                                        if (nextMode === 'at_bar' && cueBar <= snap.bar) {
+                                            setCueBar(Math.min(bars, Math.max(1, snap.bar + 1)));
+                                        }
+                                    }}
+                                >
+                                    <option value="next_bar">Next bar</option>
+                                    <option value="next_phrase">Next 8-bar phrase</option>
+                                    <option value="at_bar">At bar</option>
+                                </select>
+                            </label>
+                            {gridMode === 'at_bar' && (
+                                <label>
+                                    Cue bar
+                                    <input
+                                        id="live-take-cue-bar"
+                                        name="live-take-cue-bar"
+                                        type="number"
+                                        min={Math.max(1, snap.bar + 1)}
+                                        max={bars}
+                                        data-live-cue-bar
+                                        value={cueBar}
+                                        onChange={e => setCueBar(e.target.valueAsNumber)}
+                                    />
+                                </label>
+                            )}
+                        </>
                     ) : (
                         <label>
                             Cue bar
                             <input
+                                id="live-take-cue-bar"
+                                name="live-take-cue-bar"
                                 type="number"
                                 min={1}
                                 max={bars}
@@ -512,6 +593,8 @@ export function LiveTakePanel({
                     <label>
                         Edit label
                         <input
+                            id="live-take-label"
+                            name="live-take-label"
                             type="text"
                             maxLength={80}
                             data-live-label
@@ -525,7 +608,14 @@ export function LiveTakePanel({
                             type="button"
                             data-live-arm-edit
                             className="optical-key optical-key--secondary"
-                            onClick={() => arm({ type: 'edit', grid, label: label.trim() || 'Editor change' })}
+                            onClick={() => {
+                                try {
+                                    const target = resolveLiveMoveTarget();
+                                    arm({ type: 'edit', ...target, label: label.trim() || 'Editor change' });
+                                } catch (e) {
+                                    setError(e instanceof Error ? e.message : 'Invalid cue bar.');
+                                }
+                            }}
                         >
                             Arm editor change
                         </button>
@@ -542,13 +632,13 @@ export function LiveTakePanel({
                     )}
                     <label>
                         Fader
-                        <select data-live-track value={track} onChange={e => setTrack(e.target.value as InstrumentType)}>
+                        <select id="live-take-track" name="live-take-track" data-live-track value={track} onChange={e => setTrack(e.target.value as InstrumentType)}>
                             {CODE_STEMS.map(id => <option key={id} value={id}>{id}</option>)}
                         </select>
                     </label>
                     <label>
                         Mix change
-                        <select data-live-move-kind value={moveKind} onChange={e => setMoveKind(e.target.value)}>
+                        <select id="live-take-move-kind" name="live-take-move-kind" data-live-move-kind value={moveKind} onChange={e => setMoveKind(e.target.value)}>
                             <option value="ramp">Fader ramp</option>
                             <option value="mute">Mute</option>
                             <option value="unmute">Unmute</option>
@@ -560,22 +650,29 @@ export function LiveTakePanel({
                         <>
                             <label>
                                 From
-                                <input type="number" min={0} max={1} step=".01" data-live-from value={from} onChange={e => setFrom(e.target.valueAsNumber)} />
+                                <input id="live-take-from" name="live-take-from" type="number" min={0} max={1} step=".01" data-live-from value={from} onChange={e => setFrom(e.target.valueAsNumber)} />
                             </label>
                             <label>
                                 To
-                                <input type="number" min={0} max={1} step=".01" data-live-to value={to} onChange={e => setTo(e.target.valueAsNumber)} />
+                                <input id="live-take-to" name="live-take-to" type="number" min={0} max={1} step=".01" data-live-to value={to} onChange={e => setTo(e.target.valueAsNumber)} />
                             </label>
                             <label>
                                 Ramp bars
-                                <input type="number" min={1} max={64} data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                                <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={1} max={64} data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
                             </label>
                             {snap.state === 'running' ? (
                                 <button
                                     type="button"
                                     data-live-arm-mix
                                     className="optical-key optical-key--secondary"
-                                    onClick={() => arm({ type: 'ramp', grid, track, from, to, bars: rampBars })}
+                                    onClick={() => {
+                                        try {
+                                            const target = resolveLiveMoveTarget();
+                                            arm({ type: 'ramp', ...target, track, from, to, bars: rampBars });
+                                        } catch (e) {
+                                            setError(e instanceof Error ? e.message : 'Invalid cue bar.');
+                                        }
+                                    }}
                                 >
                                     Arm fader ramp
                                 </button>
@@ -596,13 +693,20 @@ export function LiveTakePanel({
                             type="button"
                             data-live-arm-mix
                             className="optical-key optical-key--secondary"
-                            onClick={() => arm({
-                                type: 'gate',
-                                grid,
-                                track,
-                                control: moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo',
-                                enabled: moveKind === 'mute' || moveKind === 'solo',
-                            })}
+                            onClick={() => {
+                                try {
+                                    const target = resolveLiveMoveTarget();
+                                    arm({
+                                        type: 'gate',
+                                        ...target,
+                                        track,
+                                        control: moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo',
+                                        enabled: moveKind === 'mute' || moveKind === 'solo',
+                                    });
+                                } catch (e) {
+                                    setError(e instanceof Error ? e.message : 'Invalid cue bar.');
+                                }
+                            }}
                         >
                             Arm {moveKind === 'unsolo' ? 'clear solo' : moveKind}
                         </button>
@@ -618,6 +722,38 @@ export function LiveTakePanel({
                         </button>
                     )}
                 </div>
+
+                {editorDivergedFromLive && onSyncEditorToLive && (
+                    <div className={styles.syncBanner} role="status" data-live-editor-diverged="true">
+                        <span>A queued score cue is now playing; your unsaved editor draft was preserved.</span>
+                        <button
+                            type="button"
+                            data-live-sync-editor
+                            className="optical-key optical-key--secondary"
+                            onClick={onSyncEditorToLive}
+                        >
+                            Sync editor to live score
+                        </button>
+                    </div>
+                )}
+
+                {snap.state === 'ended' && lastCheckReport && (
+                    <div className={styles.checkReport} data-live-check-report={lastCheckReport.verdict} role="region" aria-label="Take check summary">
+                        <div className={styles.cueHeader}>
+                            <h4>Check take verdict</h4>
+                            <span className={styles.cueStatus} data-verdict={lastCheckReport.verdict}>
+                                {lastCheckReport.verdict.toUpperCase()}
+                            </span>
+                        </div>
+                        <div className={styles.checkMetrics}>
+                            <span>Cues: {lastCheckReport.cuesApplied}/{lastCheckReport.cuesTotal} landed{lastCheckReport.cuesExpired > 0 ? ` · ${lastCheckReport.cuesExpired} expired` : ''}</span>
+                            <span>Max late: {lastCheckReport.maxLateMs} ms</span>
+                            <span>Peak: {lastCheckReport.peakDbfs !== null ? `${lastCheckReport.peakDbfs.toFixed(2)} dBFS` : '–'}{lastCheckReport.clipped ? ' (clipped)' : ' (0 clips)'}</span>
+                            <span>Late queries: {lastCheckReport.lateQueriesLastSec}</span>
+                            <span>Drums: {lastCheckReport.drumSampleStatus}</span>
+                        </div>
+                    </div>
+                )}
 
                 {!active && setlist.cues.length > 0 && (
                     <div className={styles.cueBlock} data-live-setlist>
@@ -751,7 +887,7 @@ export function LiveTakePanel({
                     <div className={styles.row} data-live-archive>
                         <label>
                             Saved take
-                            <select aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
+                            <select id="live-take-saved" name="live-take-saved" aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
                                 {savedTakes.map(item => (
                                     <option value={item.takeId} key={item.takeId}>
                                         {new Date(item.savedAt).toLocaleString()} · {item.takeId.slice(0, 8)}
