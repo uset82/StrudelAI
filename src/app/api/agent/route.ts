@@ -1043,6 +1043,7 @@ User Request: ${prompt}`
                     ],
                     temperature: 0.25,
                     max_tokens: 1500,
+                    ...({ reasoning: { enabled: false } } as Record<string, unknown>),
                 });
                 break;
             } catch (err: unknown) {

@@ -49,6 +49,7 @@ export async function POST(req: Request) {
             try {
                 const response = await openai.chat.completions.create({
                     model, max_tokens: 64, temperature: 0.1,
+                    ...({ reasoning: { enabled: false } } as Record<string, unknown>),
                     messages: [
                         { role: 'system', content: 'Complete Strudel code at the cursor. Return only the short insertion between before and after. Preserve surrounding code. Do not repeat the prefix or suffix, explain, or use Markdown.' },
                         { role: 'user', content: JSON.stringify({ before, after }) },

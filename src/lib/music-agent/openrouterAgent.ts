@@ -331,6 +331,7 @@ export async function refineWithOpenRouterAgent(params: {
                 tools,
                 temperature: 0.35,
                 maxOutputTokens: 2000,
+                reasoning: { enabled: false },
                 stopWhen: [stepCountIs(3), maxCost(0.04)],
                 allowFinalResponse: 'Return the final validated JSON response now.',
             }, { signal, retries: { strategy: 'none' } });

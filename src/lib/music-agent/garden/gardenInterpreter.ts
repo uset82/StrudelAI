@@ -102,6 +102,7 @@ function createDefaultProvider(): GardenProvider {
             input,
             temperature: 0.2,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
+            reasoning: { enabled: false },
             allowFinalResponse: true,
         }, { signal, retries: { strategy: 'none' } });
         const text = await result.getText();

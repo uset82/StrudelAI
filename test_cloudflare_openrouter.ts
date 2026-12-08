@@ -13,7 +13,7 @@ test('Cloudflare strictly enforces nvidia/nemotron-3.5-super-vl:free -> openrout
         OPENROUTER_FALLBACK_MODELS: 'anthropic/claude-sonnet-4.5,openrouter/auto',
     };
     const originalSettings = Object.keys(settings).map(name => [name, process.env[name]] as const);
-    const requests: { url: string; model: unknown }[] = [];
+    const requests: { url: string; model: unknown; reasoningEnabled: unknown }[] = [];
     let behavior: 'all_429' | 'fallback_ok' | 'all_402' = 'all_429';
 
     try {
@@ -24,7 +24,7 @@ test('Cloudflare strictly enforces nvidia/nemotron-3.5-super-vl:free -> openrout
         globalThis.fetch = async (input, init) => {
             const request = new Request(input, init);
             const body = await request.json();
-            requests.push({ url: request.url, model: body.model });
+            requests.push({ url: request.url, model: body.model, reasoningEnabled: body.reasoning?.enabled });
             if (behavior === 'all_402') {
                 return Response.json({ error: { code: 402, message: 'Payment required' } }, { status: 402 });
             }
@@ -177,15 +177,15 @@ test('Cloudflare strictly enforces nvidia/nemotron-3.5-super-vl:free -> openrout
         assert.equal(requests.length - before402, 1, 'HTTP 402 must not rotate models');
 
         assert.deepEqual(requests, [
-            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE },
-            { url: 'https://openrouter.ai/api/v1/chat/completions', model: ROUTER_FREE },
-            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE },
-            { url: 'https://openrouter.ai/api/v1/chat/completions', model: ROUTER_FREE },
-            { url: 'https://openrouter.ai/api/v1/responses', model: PRIMARY_FREE },
-            { url: 'https://openrouter.ai/api/v1/responses', model: ROUTER_FREE },
-            { url: 'https://openrouter.ai/api/v1/responses', model: PRIMARY_FREE },
-            { url: 'https://openrouter.ai/api/v1/responses', model: ROUTER_FREE },
-            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE },
+            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/chat/completions', model: ROUTER_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/chat/completions', model: ROUTER_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/responses', model: PRIMARY_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/responses', model: ROUTER_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/responses', model: PRIMARY_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/responses', model: ROUTER_FREE, reasoningEnabled: false },
+            { url: 'https://openrouter.ai/api/v1/chat/completions', model: PRIMARY_FREE, reasoningEnabled: false },
         ]);
     } finally {
         globalThis.fetch = originalFetch;

@@ -43,23 +43,43 @@ const resultSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('edit'), thought: explanation, before: z.string().max(32768), after: z.string().max(32768), bpm: bpm.optional() }),
 ]);
 
+const PRIMARY_CANDIDATE_STALL_MS = 14_000;
+
 const completeOnOpenRouter: Complete = async (messages, signal) => {
     const candidates = getOpenRouterModelCandidates();
     let lastError: unknown;
     for (let index = 0; index < candidates.length; index++) {
         const model = assertCloudflareFreeModel(candidates[index]);
         const nextModel = candidates[index + 1];
+        const candidateController = nextModel ? new AbortController() : null;
+        const onOuterAbort = () => candidateController?.abort(signal.reason);
+        let stallTimer: ReturnType<typeof setTimeout> | undefined;
+        let stalled = false;
+        if (candidateController) {
+            if (signal.aborted) candidateController.abort(signal.reason);
+            else signal.addEventListener('abort', onOuterAbort, { once: true });
+            stallTimer = setTimeout(() => {
+                stalled = true;
+                candidateController.abort(new Error(`Free model "${model}" stalled; falling back.`));
+            }, PRIMARY_CANDIDATE_STALL_MS);
+        }
         try {
             const completion = await getOpenAIClient().chat.completions.create({
                 model, messages, temperature: 0.35, max_tokens: 3500,
-            }, { signal, maxRetries: 0 });
+                ...({ reasoning: { enabled: false } } as Record<string, unknown>),
+            }, { signal: candidateController?.signal ?? signal, maxRetries: 0 });
             const content = completion.choices[0]?.message?.content || '';
             if (content.trim() || !nextModel) return content;
         } catch (error) {
             lastError = error;
-            if (signal.aborted || !shouldTryNextFreeModel(model, nextModel, providerStatusCode(error))) {
+            if (signal.aborted) throw error;
+            if (stalled && nextModel) continue;
+            if (!shouldTryNextFreeModel(model, nextModel, providerStatusCode(error))) {
                 throw error;
             }
+        } finally {
+            if (stallTimer !== undefined) clearTimeout(stallTimer);
+            if (candidateController) signal.removeEventListener('abort', onOuterAbort);
         }
     }
     if (lastError !== undefined) throw lastError;
