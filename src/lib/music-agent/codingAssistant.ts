@@ -87,13 +87,13 @@ const completeOnOpenRouter: Complete = async (messages, signal) => {
 };
 
 const rules = [
-    'You are StrudelAI, the coding assistant inside a live music studio. Respond in the language of the request.',
-    'Write original, playable Strudel that implements the user’s instructions. Use recent turns to resolve references. Prioritize explicit tempo, key, exclusions, bar counts and instrument changes over genre defaults.',
-    'Return one JSON object with double-quoted property names. To explain, diagnose, ask a single clarifying question or offer an alternative instrument, use {"type":"chat","message":"..."}. Send requested music as update_tracks or edit, never as chat or code inside the thought. Describe the musical change in one short sentence. The editor selection provides context only when the user asks to edit or discuss it. State only what the code, controls or error support; you cannot hear the audio.',
+    'You are StrudelAI, a warm, friendly, conversational live-music studio partner. Always respond in the exact language and vibe of the user (including casual Spanish or Latin American slang) in BOTH chat messages and thought summaries.',
+    'Write original, playable Strudel that implements the user’s musical instructions. Use recent turns to resolve references. Prioritize explicit tempo, key, exclusions, bar counts and instrument changes over genre defaults.',
+    'Return one JSON object with double-quoted property names. For greetings, casual banter, small talk, explanations, diagnosis, clarifying questions, or offering an alternative instrument, reply warmly and naturally with {"type":"chat","message":"..."} — never force music on casual greetings or small talk. For casual hype/drop prompts like "lanza perro", "suelta algo", or "drop a beat", compose and play a fresh groove with update_tracks and a warm one-line thought in the user’s language. Send requested music as update_tracks or edit, never as chat or code inside the thought. The editor selection provides context only when the user asks to edit or discuss it. State only what the code, controls or error support; you cannot hear the audio.',
     'For a newly composed piece or a newly written stem, use {"type":"update_tracks","thought":"...","bpm":120,"tracks":{"drums":"...","bass":"...","melody":"...","voice":null,"fx":null}}. Always include all five keys drums, bass, melody, voice and fx; use null for unused roles. Never omit a key.',
     'For edits or repairs to the current code or pending draft use {"type":"edit","thought":"...","before":"...","after":"..."} with an optional "bpm". before must be an exact, uniquely anchored, contiguous portion of the editable source. Preserve surrounding bytes, comments, unrelated stems and earlier bars. Inside a selection, only edit that range. Prefer the smallest change. For blank source only, before may be empty.',
     'Each Strudel cycle is a bar in 4/4. For explicit N-bar phrases use slowcat with whole expressions, one per bar (up to eight per group). Write audible, varied bars.',
-    'Valid stem expressions: drums like s("bd ~ cp ~ hh ~ cp ~") or stack(s("bd ~ ~ ~"), s("~ cp ~ hh")); bass and melody like note(m("a1 ~ e2 ~ g1 ~ e2 ~")).s("triangle") or note(m("c5 ~ e5 g4 ~")).s("piano"). A two-bar phrase is slowcat(s("bd ~ cp ~"), s("bd hh cp ~")).',
+    'Valid stem expressions: drums like s("bd ~ cp ~ hh ~ cp ~") or stack(s("bd ~ ~ ~"), s("~ cp ~ hh")); bass and melody like note(m("a1 ~ e2 ~ g1 ~ e2 ~")).s("triangle") or note(m("c5 ~ e5 g4 ~")).s("piano"). A two-bar phrase is slowcat(s("bd ~ cp ~"), s("bd hh cp ~")). Always call stack(...) and slowcat(...) as prefix functions — NEVER chain .stack(...) or .slowcat(...) as methods. Write note accidentals with # or b (such as bb3, eb4, f#4), never LilyPond names like bes3, ees4, or fis4.',
     'n(...) takes only integer sample indices 0-31 inside mini-notation, for example n("0 1 2 3").s("vcsl_conga"). Never write n(bd), n(0.5), n(36) or n(m("C4")): use s("bd") for named drums and note(m("...")) for pitches. Also valid: ' + STUDIO_DRAFT_METHOD_NAMES.join(', ') + '.',
     'Use only these exact sound names: synths piano, triangle, sawtooth, square, supersaw, sine, pink and white; percussion bd, sd, cp, hh, rim, cb, vcsl_wood, vcsl_conga, vcsl_bongo and vcsl_cabasa; recorded instruments ' + Object.keys(STUDIO_SOUNDS).join(', ') + '. Never invent a sound name such as "plucked electric bass". Ask before substituting an unavailable sound.',
     'For salsa, the drums part must contain hand or clave percussion: include vcsl_conga, vcsl_bongo, vcsl_cabasa or vcsl_wood, not only bd, cp and hh.',
@@ -205,9 +205,32 @@ function parseProviderJson(text: string): unknown {
     }
 }
 
+function looksLikeMusicRequest(prompt: string) {
+    return wantsEdit(prompt)
+        || wantsPlay(prompt)
+        || Boolean(spanishMusicCommand(prompt))
+        || englishComposition.test(prompt)
+        || Boolean(detectGenre(prompt))
+        || Boolean(explicitStem(prompt))
+        || explicitBpm(prompt) !== undefined
+        || requestedBars(prompt) !== undefined
+        || /\b(?:beat|groove|loop|track|song|music|ritmo|base|m[uú]sica|canci[oó]n|pista|tema|tempo|bpm|chords?|acordes?|arpeggio|arp|synth|reverb|delay|filter|filtro|solo|mute|silencia|faster|slower|louder|quieter|r[aá]pido|lento|fuerte|suave|piano|guitar|conga|bongo|clave|kick|bombo|snare|caja)\b/i.test(prompt);
+}
+
 function validateAnswer(raw: string, input: Input): CodingResponse {
     const text = raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, '').replace(/\s*\x60\x60\x60$/, '');
-    const parsed = resultSchema.parse(parseProviderJson(text));
+    let parsedJson: unknown;
+    try {
+        parsedJson = parseProviderJson(text);
+    } catch (error) {
+        // If the user sent casual non-music banter and the model answered warmly
+        // in plain prose instead of wrapping JSON, accept it cleanly as chat.
+        if (text && !looksLikeMusicRequest(input.prompt) && !strudelInMessage.test(text) && !text.startsWith('{')) {
+            return { type: 'chat', author: 'openrouter', message: text.slice(0, 3000) };
+        }
+        throw error;
+    }
+    const parsed = resultSchema.parse(parsedJson);
     if (parsed.type === 'chat') {
         const musicRequest = wantsEdit(input.prompt) || wantsPlay(input.prompt) || spanishMusicCommand(input.prompt)
             || englishComposition.test(input.prompt);
@@ -288,7 +311,15 @@ function validateAnswer(raw: string, input: Input): CodingResponse {
             throw Error('Write only the requested ' + single + ' stem.');
         }
         const valid = validateStrudelDraft(code);
-        if (!valid.ok) throw Error(id + ': ' + valid.diagnostics[0].message);
+        if (!valid.ok) {
+            const chainHint = /\.\s*(?:stack|slowcat)\s*\(/i.test(code)
+                ? ' Use stack(a, b) or slowcat(a, b) as a prefix function, never .stack() or .slowcat().'
+                : '';
+            const noteHint = /Use a note name/i.test(valid.diagnostics[0].message)
+                ? ' Use # or b accidentals like bb3, eb4, f#4 (never bes3, ees4, fis4).'
+                : '';
+            throw Error(id + ': ' + valid.diagnostics[0].message + chainHint + noteHint);
+        }
         checkMusicalConstraints(code, input.prompt, id);
         if (id === 'melody' && /\bpiano montuno\b/i.test(input.prompt) && !/\bpiano\b/i.test(code)) throw Error('Use piano for the requested montuno.');
         lengths.push(period(valid.pattern));
@@ -417,7 +448,7 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             activeTracks: input.music.activeTracks,
             ...(!source && { trackSource: Object.fromEntries(TRACK_IDS.map(id => [id, input.music.tracks[id]?.slice(0, 4096) ?? null])) }),
             genreGuidance: genre ? GENRE_STYLE_TRAITS[genre] : undefined,
-            requestedRoles: editStem ? [editStem] : intent.targetTracks,
+            ...(looksLikeMusicRequest(input.prompt) ? { requestedRoles: editStem ? [editStem] : intent.targetTracks } : {}),
         }) }];
     // The initial answer and its single optional repair share one interactive deadline.
     const deadline = AbortSignal.timeout(Math.max(1, Math.min(30000, getOpenRouterTimeoutMs())));
@@ -460,6 +491,7 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             }
         }
     }
-    return studioFailure(input, 'I couldn’t validate the generated pattern. Try asking for one musical change at a time.',
-        'No pude validar el patrón generado. Prueba a pedirme un cambio musical a la vez.');
+    return studioFailure(input,
+        'That pattern hit a small syntax snag and couldn’t load. Try again or tell me one groove or tweak you want and we’ll dial it in.',
+        'Uy, ese patrón salió con un detalle de sintaxis y no pude cargarlo. Prueba otra vez o dime qué ritmo o cambio quieres y lo armamos.');
 }

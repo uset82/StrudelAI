@@ -337,3 +337,38 @@ test('Spanish commands distinguish playing, writing and custom arrangements', as
         assert.equal(drums.tracks.melody, 'silence');
     }
 });
+
+test('casual Spanish slang greetings reply warmly in Spanish and plain banter never fails validation', async () => {
+    const noProvider = async () => assert.fail('casual Spanish greetings should reply immediately without failing validation');
+    for (const prompt of ['hola perri', 'hola perro', 'qué onda bro', 'buenas causa']) {
+        const reply = await answerCodingRequest(input(prompt), noProvider);
+        assert.equal(reply.type, 'chat', prompt);
+        if (reply.type === 'chat') {
+            assert.match(reply.message, /StrudelAI/);
+            assert.equal(reply.retry, undefined);
+        }
+    }
+
+    // Casual non-music banter that reaches OpenRouter accepts warm plain prose cleanly.
+    const banter = await answerCodingRequest(
+        input('qué tal el día de hoy'),
+        async () => '¡Todo súper bien por aquí! ¿Qué estilo armamos hoy?',
+    );
+    assert.equal(banter.type, 'chat');
+    if (banter.type === 'chat') {
+        assert.equal(banter.author, 'openrouter');
+        assert.match(banter.message, /Todo súper bien/);
+    }
+
+    // Casual Spanish drop commands detect Spanish and set play disposition.
+    const drop = await answerCodingRequest(input('lanza perro'), async () => JSON.stringify({
+        type: 'update_tracks',
+        thought: '¡Sale un ritmo sabroso!',
+        bpm: 120,
+        tracks: { ...empty, drums: 's("bd ~ cp ~ hh ~ cp ~")' },
+    }));
+    assert.equal(drop.type, 'update_tracks');
+    if (drop.type === 'update_tracks') {
+        assert.equal(drop.disposition, 'play');
+    }
+});

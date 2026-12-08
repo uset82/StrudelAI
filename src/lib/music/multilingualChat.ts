@@ -35,10 +35,10 @@ const spanishCheckIn = /^(?:[¡¿]?hola[!,\s]+)?[¿¡]?\s*c[oó]mo\s+(?:vas|est[
 
 /** Interpret the command verb separately from the requested genre and constraints. */
 export function spanishMusicCommand(prompt: string) {
-    const match = /^[¿¡]?\s*(?:por favor[,\s]+)?(?:(?:puedes|podr[ií]as)\s+)?(toca|tócame|tocar(?:me)?|pon(?:me)?|poner(?:me)?|reproduce|reproducir|escribe|escribir|genera|generar|crea|crear|comp[oó]n|componer|haz(?:me)?)\s+(.+?)[!?.]*$/i.exec(prompt.trim());
+    const match = /^[¿¡]?\s*(?:por favor[,\s]+)?(?:(?:puedes|podr[ií]as)\s+)?(toca|tócame|tocar(?:me)?|pon(?:me)?|poner(?:me)?|reproduce|reproducir|escribe|escribir|genera|generar|crea|crear|comp[oó]n|componer|haz(?:me)?|lanza|suelta|tira|manda|m[eé]tele|ponle)\s+(.+?)[!?.]*$/i.exec(prompt.trim());
     if (!match) return undefined;
     return {
-        play: /^(?:t[oó]c|pon|reproduc)/i.test(match[1]) && !/\b(?:sin\s+reproducir|no\s+(?:la\s+|lo\s+)?(?:toques|reproduzcas))\b/i.test(prompt),
+        play: /^(?:t[oó]c|pon|reproduc|lanza|suelta|tira|manda|m[eé]tele)/i.test(match[1]) && !/\b(?:sin\s+reproducir|no\s+(?:la\s+|lo\s+)?(?:toques|reproduzcas))\b/i.test(prompt),
         description: match[2].replace(/[,\s]+por favor$/i, '').replace(/^(?:(?:un|una)\s+(?:(?:tema|pista|canci[oó]n)\s+de\s+)?|algo\s+de\s+)/i, '').trim(),
     };
 }
@@ -64,7 +64,7 @@ export function detectLanguage(text: string): SupportedLanguage {
 
     // 3. Spanish signals
     if (
-        /(?:^|\s|[¿¡?!.,])(hola|buenas|buen\s+d[ií]a|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hablas?|espa[ñn]ol|castellano|qu[eé]\s+tal|c[oó]mo\s+est[aá]s|qui[eé]n\s+eres|qu[eé]\s+puedes|c[oó]mo\s+funciona|ayuda|gracias|muchas\s+gracias|por\s+favor|amigo|m[uú]sica|canci[oó]n|puedes\s+hablar|idiomas?|entiendes|claro|vale|perfecto|genial|expl[ií]came|cu[eé]ntame|qu[eé]\s+es)(?:$|\s|[¿¡?!.,])/iu.test(lower) ||
+        /(?:^|\s|[¿¡?!.,])(hola|holi|buenas|buen\s+d[ií]a|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hablas?|espa[ñn]ol|castellano|qu[eé]\s+tal|qu[eé]\s+onda|qu[eé]\s+pasa|qu[eé]\s+hubo|c[oó]mo\s+est[aá]s|c[oó]mo\s+andas|qui[eé]n\s+eres|qu[eé]\s+puedes|c[oó]mo\s+funciona|ayuda|gracias|muchas\s+gracias|por\s+favor|amigo|amiga|perro|perri|perrito|causa|mano|hermano|pana|compa|compadre|wey|g[uü]ey|chamo|parce|parcero|lanza|suelta|tira|dale|m[eé]tele|ponle|vamos|wena|m[uú]sica|canci[oó]n|ritmo|bater[ií]a|cumbia|peruana|per[uú]|puedes\s+hablar|idiomas?|entiendes|claro|vale|perfecto|genial|expl[ií]came|cu[eé]ntame|qu[eé]\s+es)(?:$|\s|[¿¡?!.,])/iu.test(lower) ||
         /[ñ]/i.test(lower)
     ) {
         return 'es';
@@ -140,10 +140,10 @@ const FEATURE_CODE_REGEXES = [
 
 // Conversational patterns categorized
 const GREETING_REGEXES = [
-    // Spanish
-    /^(hola|buenas|buen\s*d[ií]a|buenos\s*d[ií]as|buenas\s*tardes|buenas\s*noches|qu[eé]\s*tal|c[oó]mo\s*est[aá]s|c[oó]mo\s*te\s*va|saludos)(\s+(amigo|aether|bot|asistente|todos))?[!?. ,]*$/i,
+    // Spanish (including casual/LatAm greetings and slang vocatives)
+    /^(hola|holi|ey|buenas|buen\s*d[ií]a|buenos\s*d[ií]as|buenas\s*tardes|buenas\s*noches|qu[eé]\s*tal|qu[eé]\s*onda|qu[eé]\s*pasa|qu[eé]\s*hubo|qu[eé]\s*hay|wena|c[oó]mo\s*est[aá]s|c[oó]mo\s*te\s*va|c[oó]mo\s*andas|todo\s*bien|saludos)(\s+(amigo|amiga|perro|perri|perrito|bro|brah|mano|hermano|causa|pana|compa|compadre|wey|g[uü]ey|t[ií]o|crack|maestro|jefe|loco|che|boludo|chamo|parce|parcero|papi|mami|aether|strudel|strudelai|bot|asistente|todos))?[!?. ,]*$/i,
     // English
-    /^(hi|hello|hey|yo|sup|hiya|howdy|greetings)(\s+(there|buddy|friend|aether|bot|assistant|everyone|all|man|dude))?[!?. ,]*$/i,
+    /^(hi|hello|hey|yo|sup|hiya|howdy|greetings)(\s+(there|buddy|friend|bro|dawg|homie|mate|pal|fam|aether|strudel|strudelai|bot|assistant|everyone|all|man|dude))?[!?. ,]*$/i,
     /^(hi|hello|hey|yo|sup|hiya)?\s*(good\s+(morning|afternoon|evening|day|night))[!?. ,]*$/i,
     /^(hi|hello|hey|yo|sup|hiya)?\s*(what'?s\s+up|how'?s\s+it\s+going|how\s+are\s+you|how\s+are\s+ya|how\s+do\s+you\s+do|how's\s+everything|how\s+are\s+you\s+doing)[!?. ,]*$/i,
     // French
@@ -238,7 +238,7 @@ const AFFIRMATION_REGEXES = [
 // Multilingual canned responses
 const CHAT_RESPONSES: Record<SupportedLanguage, Record<ChatCategory, string>> = {
     es: {
-        greeting: '¡Hola! Soy StrudelAI. ¿Con qué ritmo te gustaría empezar?',
+        greeting: '¡Qué pasa! Todo bien por aquí — soy StrudelAI, tu compi de estudio. ¿Qué ritmo o estilo armamos hoy?',
         language_check: '¡Sí, hablo español perfectamente! También hablo inglés y otros idiomas. Puedo ayudarte a crear ritmos, sintetizar bajos, melodías, armonías y efectos en Strudel. ¿Qué estilo te gustaría crear?',
         identity: 'Soy StrudelAI, el asistente musical de este estudio. Puedo crear pistas con código Strudel o ayudarte a editar el patrón que tienes abierto.',
         capabilities: 'Puedo ayudarte a componer música en vivo en Strudel: generar patrones de batería (TR-909, TR-808, LinnDrum), bajos, melodías, armonías, efectos de sonido y mezclas completas separadas por canales. Dime un género (Rock, Techno, House, Lo-Fi, Reggaeton, etc.) o un cambio y lo programo para ti.',
@@ -292,7 +292,7 @@ El entorno de live coding de Strudel donde la música se genera mediante código
         general_chat: '¡Claro! Cuéntame qué tipo de música, arreglo o síntesis tienes en mente.',
     },
     en: {
-        greeting: 'Hi! I’m StrudelAI. What kind of groove would you like to start with?',
+        greeting: 'Hey! I’m StrudelAI, your studio jam partner. What kind of groove should we cook up today?',
         language_check: 'Yes! I speak English, Spanish, and multiple other languages. I can help you compose beats, synthesize basslines, leads, chords, and live audio in Strudel. What style would you like to build?',
         identity: 'I’m StrudelAI, the music assistant in this studio. I can write playable Strudel tracks or help you edit the pattern you have open.',
         capabilities: 'I can compose live Strudel music for you: drum patterns (TR-909, TR-808, etc.), basslines, leads, chord progressions, and audio effects split across 5 studio channels. Just tell me any genre, artist vibe, or tweak you want!',
