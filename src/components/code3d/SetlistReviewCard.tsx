@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import type { HostedPendingSetlistDraft, HostedSetlistCue } from '@/lib/studio/hostedLanes';
 import styles from './CodeDraftReviewCard.module.css';
 
@@ -27,6 +28,16 @@ function describeCue(cue: HostedSetlistCue): string {
         const ramps = (cue.ramps ?? []).map((r) => `${r.trackId} ramp from ${r.from.toFixed(2)} (${r.durationBars}b)`);
         return [...ops, ...ramps].join(' · ');
     }
+    if (cue.kind === 'slot') {
+        const details: string[] = [`Co-pilot slot on ${cue.trackId ?? 'stem'}`];
+        if (cue.fillBy) details.push(`fill by bar ${cue.fillBy}`);
+        if (cue.constraints?.key) details.push(`key ${cue.constraints.key}`);
+        else if (cue.constraints?.scale) details.push(`scale ${cue.constraints.scale}`);
+        if (cue.constraints?.maxGain !== undefined) details.push(`max gain ${cue.constraints.maxGain}`);
+        if (cue.constraints?.maxEventsPerBar !== undefined) details.push(`max ${cue.constraints.maxEventsPerBar} events/bar`);
+        if (cue.constraints?.sounds?.length) details.push(`sounds: ${cue.constraints.sounds.join(', ')}`);
+        return details.join(' · ');
+    }
     return `Gate: ${cue.gate ?? 'stop'}`;
 }
 
@@ -47,9 +58,23 @@ export function SetlistReviewCard({
     onApprove: () => void;
     onDiscard: () => void;
 }) {
+    const cardRef = useRef<HTMLElement>(null);
+    useEffect(() => {
+        const el = cardRef.current;
+        if (!el) return;
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        el.focus({ preventScroll: true });
+    }, [draft.requestId]);
+
     const { plan } = draft;
+    const startMixSummary = plan.startMix
+        ? Object.entries(plan.startMix).map(([k, v]) => `${k}=${v.toFixed(2)}`).join(' · ')
+        : '';
+
     return (
         <section
+            ref={cardRef}
+            tabIndex={-1}
             className={styles.card}
             aria-label="Review proposed live setlist"
             data-setlist-review={draft.requestId}
@@ -62,6 +87,7 @@ export function SetlistReviewCard({
                         {plan.cues.length} {plan.cues.length === 1 ? 'cue' : 'cues'}
                         {plan.bpm ? ` · ${plan.bpm} BPM` : ''}
                         {plan.endBar ? ` · ${plan.endBar} bars` : ''}
+                        {startMixSummary ? ` · start mix ${startMixSummary}` : ''}
                         {takeRunning ? ` · live bar ${currentBar}` : ' · saved for next take'}
                     </span>
                 </div>
@@ -96,7 +122,9 @@ export function SetlistReviewCard({
                                 <pre className={styles.pre}>
                                     {cue.kind === 'score'
                                         ? (currentSource.slice(0, 260) + (currentSource.length > 260 ? '…' : ''))
-                                        : '(scheduled on audio clock)'}
+                                        : cue.kind === 'slot'
+                                            ? '(co-pilot slot; fills automatically once validated)'
+                                            : '(scheduled on audio clock)'}
                                 </pre>
                             </div>
                             <div className={styles.pane}>

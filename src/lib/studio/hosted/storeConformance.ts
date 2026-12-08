@@ -256,7 +256,10 @@ export async function runHostedStoreConformance(
             snapshot: snap4,
             ack: { requestId: 'bass-01', status: 'staged' },
         });
-        assert.deepEqual(syncAck, { paired: true, pending: null });
+        assert.equal(syncAck.paired, true);
+        assert.equal(syncAck.pending, null);
+        assert.equal(typeof syncAck.expiresAt, 'number');
+        assert.ok(syncAck.expiresAt > now);
 
         // Restart #3: revision 4 persisted; retrying original bass-01 still deduplicates to `staged`.
         const store4 = await harness.openStore();

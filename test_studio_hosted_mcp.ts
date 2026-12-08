@@ -110,7 +110,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 17 expected tools (v1/v1.1 + v1.2 + Phase 4/5 live DJ tools).
+            // tools/list returns the 22 expected tools (v1/v1.1 + v1.2 + Live DJ v1 + v2 tools).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -132,6 +132,11 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_take_status',
                     'hosted_setlist_propose',
                     'hosted_cue_arm',
+                    'hosted_take_wait',
+                    'hosted_slot_fill',
+                    'hosted_perform',
+                    'hosted_take_control',
+                    'hosted_help',
                 ],
             );
 
@@ -438,8 +443,11 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 17);
-                now += 5 * 60_000; // reaches 5-min pairTtlMs expiry while still unpaired!
+                assert.equal((await unpaired.client.listTools()).tools.length, 22);
+                // F-023: Unpaired MCP session outlives a 5-min pair request and expires at 15 min.
+                now += 5 * 60_000;
+                assert.equal((await unpaired.client.listTools()).tools.length, 22);
+                now += 10 * 60_000; // reaches 15-min unpairedMcpTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
                     (err) => err instanceof StreamableHTTPError && err.code === 404,
@@ -1507,13 +1515,13 @@ test('Phase 4 & 5 Remote MCP: hosted_pair_request (no control, zero secrets), ho
             const client = new Client({ name: `phase45-${backend.name}`, version: '1.0.0' });
             await client.connect(transport);
             try {
-                // F-017: AI can NEVER request control scope.
-                const deniedControl = await client.callTool({
+                // Live DJ v2: control scope is opt-in (rejected if performerMinutes is out of bounds; otherwise requires explicit musician opt-in).
+                const badPerformerReq = await client.callTool({
                     name: 'hosted_pair_request',
-                    arguments: { scopes: ['read', 'draft', 'control'] },
+                    arguments: { scopes: ['read', 'draft', 'control'], performerMinutes: 120 },
                 });
-                assert.equal(deniedControl.isError, true, backend.name);
-                assert.equal(((deniedControl.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
+                assert.equal(badPerformerReq.isError, true, backend.name);
+                assert.equal(((badPerformerReq.structuredContent as { error: { code: string } }).error).code, 'invalid_input');
 
                 // Valid IDE-initiated pairing request returns phrase + requestId, zero secrets.
                 const reqOut = await client.callTool({
@@ -1741,4 +1749,329 @@ test('Phase 4 & 5 Remote MCP: hosted_pair_request (no control, zero secrets), ho
         }
     }
 });
+
+test('Live DJ v2 Remote MCP: F-023 expired pair survives MCP session, F-026 applied:true receipts, hosted_take_wait, hosted_slot_fill, hosted_help, resources & prompts (File & PGlite)', async () => {
+    const backends = [
+        {
+            name: 'FileStore',
+            setup: async () => {
+                const dir = await mkdtemp(join(tmpdir(), 'strudel-hosted-mcp-v2-'));
+                const filePath = join(dir, 'store.json');
+                const limiter = new FixedWindowRateLimiter({ windowMs: 60_000 });
+                return {
+                    openStore: () => new FileHostedPairingStore({ filePath }),
+                    openRateLimiter: () => limiter,
+                    cleanup: () => rm(dir, { recursive: true, force: true }),
+                };
+            },
+        },
+        {
+            name: 'PGlite',
+            setup: async () => {
+                const pg = new PGlite();
+                await migrateHostedPairingPostgres(pg);
+                return {
+                    openStore: () => new PostgresHostedPairingStore({ sql: pg }),
+                    openRateLimiter: () => new PostgresHostedRateLimiter({ sql: pg, windowMs: 60_000, autoPrune: false }),
+                    cleanup: () => pg.close(),
+                };
+            },
+        },
+    ];
+    for (const backend of backends) {
+        let now = 8_000_000;
+        const harness = await backend.setup();
+        try {
+            const makeRoute = () =>
+                createHostedPairingNextRoute({
+                    getEnv: () => ({
+                        NODE_ENV: 'production',
+                        [HOSTED_PAIRING_ENABLED_ENV]: '1',
+                        [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+                        [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_SECRET,
+                    }),
+                    createDurableStore: () => harness.openStore(),
+                    createRateLimiter: () => harness.openRateLimiter(),
+                    now: () => now,
+                });
+
+            const transport = new StreamableHTTPClientTransport(
+                new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+                {
+                    fetch: async (input, init) => {
+                        const url = typeof input === 'string' ? input : input.toString();
+                        const headers = new Headers(init?.headers);
+                        headers.set(NETLIFY_CLIENT_IP_HEADER, '203.0.113.155');
+                        return makeRoute().handleRequest(new Request(url, { ...init, headers }));
+                    },
+                },
+            );
+            const client = new Client({ name: `v2-mcp-${backend.name}`, version: '1.0.0' });
+            await client.connect(transport);
+            try {
+                // Phase 6: MCP resources & prompts + hosted_help work even before pairing.
+                const resources = await client.listResources();
+                assert.deepEqual(
+                    resources.resources.map((r) => r.uri),
+                    ['studio://playbook', 'studio://hooks', 'studio://bench'],
+                    backend.name,
+                );
+                const playbook = await client.readResource({ uri: 'studio://playbook' });
+                assert.ok(playbook.contents.length === 1 && 'text' in playbook.contents[0] && playbook.contents[0].text.includes('hosted_take_wait'));
+
+                const prompts = await client.listPrompts();
+                assert.deepEqual(
+                    prompts.prompts.map((p) => p.name),
+                    ['perform_setlist', 'copilot_answer'],
+                    backend.name,
+                );
+                const setlistPrompt = await client.getPrompt({ name: 'perform_setlist', arguments: { title: 'Sunrise' } });
+                assert.ok(setlistPrompt.messages.length >= 1);
+
+                const helpRes = await client.callTool({ name: 'hosted_help', arguments: {} });
+                assert.equal(helpRes.isError, false, backend.name);
+                const helpBody = helpRes.structuredContent as {
+                    serverVersion: string;
+                    rateCaps: { masterCeilingDbfs: number; performerScoreChangesPerBar: number };
+                };
+                assert.equal(helpBody.serverVersion, '0.3.0');
+                assert.equal(helpBody.rateCaps.masterCeilingDbfs, -1);
+                assert.equal(helpBody.rateCaps.performerScoreChangesPerBar, 1);
+
+                // F-023: Pair request expires at 5 min, returning status:"expired", while the 15-min MCP session stays alive!
+                const firstReq = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { scopes: ['read', 'draft', 'perform'], clientLabel: 'V2 IDE' },
+                });
+                assert.equal(firstReq.isError, false, backend.name);
+                const firstReqBody = firstReq.structuredContent as { requestId: string; status: string; pollAfterMs?: number };
+                assert.equal(firstReqBody.status, 'pending');
+                assert.equal(typeof firstReqBody.pollAfterMs, 'number');
+
+                now += 5 * 60_000 + 1_000; // 5m01s: pair request expired, MCP session still valid (15m TTL).
+                const expiredPoll = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { requestId: firstReqBody.requestId },
+                });
+                assert.equal(expiredPoll.isError, false, backend.name);
+                assert.equal((expiredPoll.structuredContent as { status: string }).status, 'expired');
+
+                // Issue a fresh pair request on the SAME MCP session and approve it!
+                const secondReq = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { scopes: ['read', 'draft', 'perform'], clientLabel: 'V2 IDE' },
+                });
+                assert.equal(secondReq.isError, false, backend.name);
+                const secondReqId = (secondReq.structuredContent as { requestId: string }).requestId;
+
+                const startRes = await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/pair/start`, {
+                        method: 'POST',
+                        headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.155' },
+                        body: JSON.stringify({ projectId: 'v2-mcp-proj', scopes: ['read', 'draft', 'perform'], snapshot: SNAPSHOT_REV3 }),
+                    }),
+                );
+                const owner = ((await startRes.json()) as { ok: true; result: { sessionId: string; ownerToken: string } }).result;
+                const ownerHeaders = { Origin: PROD_ORIGIN, Authorization: `Bearer ${owner.ownerToken}`, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.155' };
+
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/pair-requests/${secondReqId}/decide`, {
+                        method: 'POST',
+                        headers: { Origin: PROD_ORIGIN, 'Content-Type': 'application/json', [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.155' },
+                        body: JSON.stringify({ decision: 'approve', sessionId: owner.sessionId, ownerToken: owner.ownerToken }),
+                    }),
+                );
+                const pairedPoll = await client.callTool({
+                    name: 'hosted_pair_request',
+                    arguments: { requestId: secondReqId },
+                });
+                assert.equal((pairedPoll.structuredContent as { status: string }).status, 'approved');
+
+                // F-026: Single-track draft acked as `applied` reports `applied: true` immediately!
+                const prop1 = await client.callTool({
+                    name: 'hosted_draft_propose',
+                    arguments: {
+                        requestId: 'f026-single',
+                        trackId: 'bass',
+                        baseRevision: 3,
+                        source: 'note("e2 g2 a2 b2").s("triangle")',
+                    },
+                });
+                assert.equal(prop1.isError, false);
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: SNAPSHOT_REV3 }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: SNAPSHOT_REV3,
+                            ack: { requestId: 'f026-single', status: 'staged' },
+                        }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: SNAPSHOT_REV3,
+                            ack: { requestId: 'f026-single', status: 'armed', targetBar: 9 },
+                        }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: SNAPSHOT_REV3,
+                            ack: { requestId: 'f026-single', status: 'applied', actualBar: 9 },
+                        }),
+                    }),
+                );
+                const f026Status = await client.callTool({
+                    name: 'hosted_request_status',
+                    arguments: { requestId: 'f026-single' },
+                });
+                assert.equal(f026Status.isError, false, backend.name);
+                assert.equal((f026Status.structuredContent as { status: string }).status, 'applied');
+                assert.equal((f026Status.structuredContent as { applied: boolean }).applied, true, `${backend.name}: F-026 applied must be true`);
+
+                // Phase 4: hosted_take_wait returns immediately when condition already met, and hosted_slot_fill tracks lateMs!
+                const snapBar12 = {
+                    ...SNAPSHOT_REV3,
+                    takeStatus: {
+                        takeId: 'take-v2-1',
+                        state: 'running',
+                        bar: 12,
+                        endBar: 64,
+                        bpm: 128,
+                        phrase: 2,
+                        beatInBar: 1,
+                        section: 'Intro',
+                        recording: false,
+                        elapsedSeconds: 20.6,
+                        nextCues: [],
+                        ledgerTail: [],
+                        levels: { peakDbfs: -5.4, rmsDbfs: -11.8 },
+                    },
+                };
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapBar12 }),
+                    }),
+                );
+                const waited = await client.callTool({
+                    name: 'hosted_take_wait',
+                    arguments: { untilBar: 12, timeoutMs: 2000 },
+                });
+                assert.equal(waited.isError, false, backend.name);
+                assert.equal((waited.structuredContent as { satisfied: boolean; bar: number }).satisfied, true);
+                assert.equal((waited.structuredContent as { bar: number }).bar, 12);
+
+                const setlistProp = await client.callTool({
+                    name: 'hosted_setlist_propose',
+                    arguments: {
+                        requestId: 'setlist-v2-1',
+                        plan: {
+                            version: 1,
+                            name: 'V2 Slot Set',
+                            endBar: 32,
+                            cues: [
+                                {
+                                    id: 'slot-melody-17',
+                                    bar: 17,
+                                    label: 'Melody answer',
+                                    kind: 'slot',
+                                    trackId: 'melody',
+                                    fillBy: 15,
+                                    constraints: { key: 'E minor', maxGain: 0.8 },
+                                },
+                            ],
+                        },
+                    },
+                });
+                assert.equal(setlistProp.isError, false, backend.name);
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapBar12 }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapBar12, ack: { requestId: 'setlist-v2-1', status: 'staged' } }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapBar12, ack: { requestId: 'setlist-v2-1', status: 'applied' } }),
+                    }),
+                );
+
+                const slotFill = await client.callTool({
+                    name: 'hosted_slot_fill',
+                    arguments: {
+                        requestId: 'slot-fill-1',
+                        setlistRequestId: 'setlist-v2-1',
+                        slotId: 'slot-melody-17',
+                        source: 'note("e4 g4 b4 d5").s("sine").gain(0.45)',
+                    },
+                });
+                assert.equal(slotFill.isError, false, backend.name);
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({ snapshot: snapBar12 }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: snapBar12,
+                            commandAck: { requestId: 'slot-fill-1', status: 'armed', targetBar: 17 },
+                        }),
+                    }),
+                );
+                await makeRoute().handleRequest(
+                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                        method: 'POST',
+                        headers: ownerHeaders,
+                        body: JSON.stringify({
+                            snapshot: snapBar12,
+                            commandUpdate: { requestId: 'slot-fill-1', status: 'applied', actualBar: 17, lateMs: 14 },
+                        }),
+                    }),
+                );
+                const slotStatus = await client.callTool({
+                    name: 'hosted_command_status',
+                    arguments: { requestId: 'slot-fill-1' },
+                });
+                assert.equal((slotStatus.structuredContent as { status: string }).status, 'applied');
+                assert.equal((slotStatus.structuredContent as { lateMs?: number }).lateMs, 14);
+            } finally {
+                await client.close();
+            }
+        } finally {
+            await harness.cleanup();
+        }
+    }
+});
+
 

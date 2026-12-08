@@ -30,9 +30,12 @@ import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
 import { CodePlaybackMixer, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
-import { extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
+import { CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
 import { spliceHostedRange, toHostedDiagnostics, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedSetlistPlan, type HostedTakeStatus } from '@/lib/studio/hostedLanes';
-import type { BrowserCuePort } from '@/lib/studio/browser-perform';
+import type { BrowserCuePort, BrowserPerformerPort, BrowserSlotFillPort, BrowserTakeControlPort } from '@/lib/studio/browser-perform';
+import { validatePerformerCode, validateSlotFillSource } from '@/lib/studio/liveSlotValidator';
+import { IdePairApprovalSheet } from './IdePairApprovalSheet';
+import { useIdePairRequests } from '@/hooks/useIdePairRequests';
 import { sharedLiveTake } from '@/lib/studio/performanceProtocol';
 import type { StudioDirectAck, StudioPairedTrackProposal, StudioPairingAck } from '@/lib/studio/browser-pairing-types';
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
@@ -40,16 +43,16 @@ import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeD
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
 import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
 import { TakeArchive, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
-import { LiveTakePanel, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
+import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
 import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, getDrumSampleStatus, readLiveTakeClock, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
-import { StudioPairingPanel } from './StudioPairingPanel';
+import { StudioPairingPanel, type IdePairApprovalHandle, type PerformerModeStatus } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
@@ -475,7 +478,12 @@ export default function SonicInterface() {
             const saved = JSON.parse(readLocal(takeStorageKey) || 'null') as LiveTakeSnapshot | null;
             if (saved?.takeId && Array.isArray(saved.ledger)) previous = saved;
         } catch { /* A malformed local log cannot interrupt audio. */ }
-        return new LiveTake({clock:readLiveTakeClock, previous, persist:snap => writeLocal(takeStorageKey, JSON.stringify(snap))});
+        return new LiveTake({
+            clock: readLiveTakeClock,
+            ticker: () => peekStudioWorkerTicker(),
+            previous,
+            persist: snap => writeLocal(takeStorageKey, JSON.stringify(snap)),
+        });
     }, [takeStorageKey]);
     const archive = useMemo(() => new TakeArchive(draftRoom), [draftRoom]);
     const takeStart = useRef<TakeStart | null>(null);
@@ -490,12 +498,30 @@ export default function SonicInterface() {
         scope.getLiveTakeOrigin = liveTake.originCycle;
         return () => { if (scope.getLiveTakeOrigin === liveTake.originCycle) delete scope.getLiveTakeOrigin; };
     }, [liveTake]);
-    const scheduledSources = useRef(new Map<string, { source: string; cycle: number; committed: boolean }>());
+    const scheduledSources = useRef(new Map<string, { source: string; cycle: number; committed: boolean; committedAt?: number }>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; ramps: InstrumentType[]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
-    const liveTakeSnap = useSyncExternalStore(liveTake.subscribe, liveTake.snapshot, liveTake.snapshot);
-    const liveTakeActive = liveTakeSnap.state === 'running' || liveTakeSnap.state === 'tail';
+    const liveTakeKey = useSyncExternalStore(
+        liveTake.subscribe,
+        () => {
+            const snap = liveTake.snapshot();
+            return `${snap.state}:${snap.bar}`;
+        },
+        () => 'idle:0',
+    );
+    const [liveTakeState, liveTakeBarStr] = liveTakeKey.split(':');
+    const liveTakeBar = Number(liveTakeBarStr) || 0;
+    const liveTakeActive = liveTakeState === 'running' || liveTakeState === 'tail';
     const drumSampleStatus = useSyncExternalStore(subscribeDrumSampleStatus, getDrumSampleStatus, getDrumSampleStatus);
+    const idePair = useIdePairRequests(!presentation);
+    const pairApprovalRef = useRef<IdePairApprovalHandle | null>(null);
+    const [idePairBusyId, setIdePairBusyId] = useState<string | null>(null);
+    const [performerStatus, setPerformerStatus] = useState<PerformerModeStatus | null>(null);
+    const performerUndoRef = useRef<(() => void) | null>(null);
+    const takeStartMixSnapshotRef = useRef<Partial<Record<InstrumentType, number>> | null>(null);
+    const lastTakeModifiedFadersRef = useRef(false);
+    const approvedSetlistIdRef = useRef<string | null>(null);
+    const armPendingCodeDraftRef = useRef<(() => void) | null>(null);
     const [tabHidden, setTabHidden] = useState(() => typeof document !== 'undefined' && document.visibilityState === 'hidden');
     useEffect(() => {
         const update = () => setTabHidden(document.visibilityState === 'hidden');
@@ -559,6 +585,7 @@ export default function SonicInterface() {
                         requestId: cmdRequestId,
                         status: 'applied',
                         actualBar: receipt.actualBar ?? receipt.targetBar ?? 0,
+                        ...(typeof receipt.lateMs === 'number' ? { lateMs: receipt.lateMs } : {}),
                     });
                 } else {
                     commandUpdateQueueRef.current.push({
@@ -1583,13 +1610,32 @@ export default function SonicInterface() {
                 return;
             }
             if (target?.closest('[role="dialog"]')) return;
+            // Phase 5: Esc immediately revokes Performer mode (`control` scope) anywhere in Studio while keeping playback running.
+            if (event.code === 'Escape' && performerStatus?.active) {
+                event.preventDefault();
+                void performerStatus.revokeControl();
+                return;
+            }
             if (event.code === 'Escape' && viewMode === 'simple' && liveTakeActive && !toolsPopoverRef.current?.open) {
                 if (liveTake.cancelNext('Cancelled next cue via Esc.')) {
                     event.preventDefault();
                     return;
                 }
             }
-            if (viewMode === 'simple' && liveTakeSnap.state === 'running' && /^[1-8]$/.test(event.key)) {
+            // Phase 4: Press `A` during a live take to arm a staged co-pilot draft at the next 8-bar phrase.
+            if (
+                key === 'a' &&
+                !event.ctrlKey && !event.metaKey && !event.altKey &&
+                viewMode === 'simple' &&
+                liveTakeState === 'running' &&
+                pendingCodeDraft &&
+                armPendingCodeDraftRef.current
+            ) {
+                event.preventDefault();
+                armPendingCodeDraftRef.current();
+                return;
+            }
+            if (viewMode === 'simple' && liveTakeState === 'running' && /^[1-8]$/.test(event.key)) {
                 const idx = Number(event.key) - 1;
                 const scoreCues = liveSetlist.cues.filter(c => c.kind === 'score');
                 const targetCue = scoreCues[idx];
@@ -1997,25 +2043,50 @@ export default function SonicInterface() {
         return { requestId: draft.requestId, status: 'staged' };
     }, [pendingSetlistDraft, liveTake]);
 
-    // Phase 4: Build read-only take status snapshot (bar, phrase, section, next cues, ledger tail, peak/RMS levels).
+    // Phase 4 & Live DJ v2: Build rich read-only take status snapshot (F-025 universal levels, timing health, sections, mix, pendingDraft, setlist, performer).
     const readTakeStatus = useCallback((): HostedTakeStatus => {
         const snap = liveTake.snapshot();
-        const meterLevels = readStudioMixerLevels(analyser);
+        const masterAnalyser = analyser ?? getStudioMasterAnalyser();
+        const meterLevels = readStudioMixerLevels(masterAnalyser);
+        const codeStemLevels = codeMixer.readStemLevels();
+        const mergedTracks: Record<string, { peakDbfs: number; rmsDbfs: number }> = {};
+        if (meterLevels?.tracks) {
+            for (const [k, v] of Object.entries(meterLevels.tracks)) {
+                if (v) mergedTracks[k] = { peakDbfs: v.peakDbfs, rmsDbfs: v.rmsDbfs };
+            }
+        }
+        for (const [k, v] of Object.entries(codeStemLevels)) {
+            if (v) mergedTracks[k] = { peakDbfs: v.peakDbfs, rmsDbfs: v.rmsDbfs };
+        }
         const levels: HostedTakeStatus['levels'] = meterLevels
             ? {
                   peakDbfs: meterLevels.master.peakDbfs,
                   rmsDbfs: meterLevels.master.rmsDbfs,
-                  ...(meterLevels.tracks
-                      ? {
-                            tracks: Object.fromEntries(
-                                Object.entries(meterLevels.tracks)
-                                    .filter(([, v]) => v !== undefined)
-                                    .map(([k, v]) => [k, { peakDbfs: v!.peakDbfs, rmsDbfs: v!.rmsDbfs }]),
-                            ),
-                        }
-                      : {}),
+                  ...(Object.keys(mergedTracks).length ? { tracks: mergedTracks } : {}),
               }
             : null;
+        const timingHealth = readStudioTimingHealth();
+        let parsedSections: { bar: number; name: string }[] = [];
+        let startBlockedReason: string | null = null;
+        if (tempoUncommittedReason) {
+            startBlockedReason = tempoUncommittedReason;
+        } else {
+            try {
+                parsedSections = readSectionsText(liveSetlist.sectionsText, liveSetlist.bars);
+            } catch (err) {
+                startBlockedReason = err instanceof Error ? err.message : 'Invalid section map.';
+            }
+        }
+        if (!startBlockedReason) {
+            const docSource = readPairedDocument().source.trim();
+            if (!docSource || docSource === 'silence') {
+                startBlockedReason = 'Enter a Code score before recording.';
+            }
+        }
+        const mixSnap = codeMixer.snapshot();
+        const nextPhraseBar = Math.ceil(Math.max(1, snap.bar) / 8) * 8 + 1;
+        const approvedId = approvedSetlistIdRef.current;
+        const approvedPlan = approvedId ? approvedSetlistsRef.current.get(approvedId) : undefined;
         return {
             takeId: snap.takeId,
             state: snap.state,
@@ -2027,6 +2098,51 @@ export default function SonicInterface() {
             section: snap.section,
             recording: snap.recording,
             elapsedSeconds: snap.elapsedSeconds,
+            pageVisible: timingHealth.pageVisible,
+            workerClockActive: timingHealth.workerClockActive,
+            lateQueriesLastSec: timingHealth.lateQueriesLastSec,
+            timingRisk: timingHealth.timingRisk,
+            startBlockedReason,
+            sections: parsedSections,
+            mix: {
+                master: mixSnap.master.volume,
+                stems: {
+                    drums: mixSnap.drums.volume,
+                    bass: mixSnap.bass.volume,
+                    melody: mixSnap.melody.volume,
+                    voice: mixSnap.voice.volume,
+                    fx: mixSnap.fx.volume,
+                },
+                muted: CODE_STEMS.filter((s) => mixSnap[s].muted),
+                soloed: CODE_STEMS.filter((s) => mixSnap[s].solo),
+            },
+            pendingDraft: pendingCodeDraft
+                ? {
+                      requestId: pendingCodeDraft.requestId,
+                      status: 'staged',
+                      armableBars: [nextPhraseBar, nextPhraseBar + 8],
+                  }
+                : null,
+            setlist: approvedId && approvedPlan
+                ? {
+                      requestId: approvedId,
+                      cues: approvedPlan.cues.slice(0, 32).map((cue) => {
+                          const liveCue = (snap.cues ?? []).find((c) => c.label === cue.label && c.plannedBar === cue.bar);
+                          return {
+                              id: cue.id,
+                              bar: cue.bar,
+                              status: liveCue?.status ?? (snap.bar >= cue.bar ? 'passed' : 'queued'),
+                          };
+                      }),
+                  }
+                : null,
+            performer: performerStatus
+                ? {
+                      active: performerStatus.active,
+                      clientLabel: performerStatus.clientLabel,
+                      controlExpiresAt: performerStatus.controlExpiresAt,
+                  }
+                : { active: false, controlExpiresAt: null },
             nextCues: (snap.cues ?? [])
                 .filter(c => c.status === 'armed')
                 .map(c => ({
@@ -2040,12 +2156,13 @@ export default function SonicInterface() {
                 label: entry.label,
                 ...(entry.plannedBar !== undefined ? { plannedBar: entry.plannedBar } : {}),
                 bar: entry.bar,
+                ...(typeof entry.lateMs === 'number' ? { lateMs: entry.lateMs } : {}),
                 seconds: entry.seconds,
                 status: 'applied' as const,
             })),
             levels,
         };
-    }, [liveTake, analyser]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {
@@ -2073,7 +2190,7 @@ export default function SonicInterface() {
                 }
             }
             const routing = routeCodeMixerSource(source);
-            const job = { source, cycle: at.cycle, committed: false };
+            const job: { source: string; cycle: number; committed: boolean; committedAt?: number } = { source, cycle: at.cycle, committed: false };
             scheduledSources.current.set(at.requestId, job);
             await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
                 atBarBoundary: true, cycleChange: {
@@ -2082,9 +2199,16 @@ export default function SonicInterface() {
                     current: () => current() && scheduledSources.current.get(at.requestId) === job,
                     committed: () => {
                         job.committed = true;
+                        job.committedAt = readLiveTakeClock()?.audioTime;
                         soundingCode.current = source;
-                        codeMixer.activate(routing.stems);
-                        setPlayingCodeStems(routing.stems);
+                        queueMicrotask(() => {
+                            codeMixer.activate(routing.stems);
+                            setPlayingCodeStems((prev) =>
+                                prev.length === routing.stems.length && prev.every((s, i) => s === routing.stems[i])
+                                    ? prev
+                                    : routing.stems,
+                            );
+                        });
                     },
                 },
             });
@@ -2094,7 +2218,7 @@ export default function SonicInterface() {
             if (!job?.committed || job.source !== source) return false;
             if (readPairedDocument().source !== source) writeEditorSource(source);
             scheduledSources.current.delete(requestId);
-            return true;
+            return { applied: true, committedAt: job.committedAt };
         },
         scheduleMix(operations, at, current) {
             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
@@ -2347,17 +2471,252 @@ export default function SonicInterface() {
         },
     };
 
+    // Live DJ v2 Phase 4: Pre-approved co-pilot slot fill (`perform` scope, validated against Strudel + scale + constraints).
+    const slotFillPort: BrowserSlotFillPort = {
+        check(cmd) {
+            const snap = liveTake.snapshot();
+            if (snap.state !== 'running') return { ok: false, reason: 'no_active_take' };
+            if (!editorLayer.current || !isTransportAudioUnlocked()) return { ok: false, reason: 'user_action_required' };
+            const approved = approvedSetlistsRef.current.get(cmd.setlistRequestId);
+            if (!approved) return { ok: false, reason: 'setlist_not_approved' };
+            const slot = approved.cues.find((c) => c.id === cmd.slotId && c.kind === 'slot');
+            if (!slot || !slot.trackId) return { ok: false, reason: 'slot_not_found' };
+            const deadline = slot.fillBy ?? Math.max(1, slot.bar - 1);
+            if (snap.bar > deadline || slot.bar <= snap.bar) return { ok: false, reason: 'slot_deadline_passed' };
+            const check = validateSlotFillSource(cmd.source, slot.constraints);
+            if (!check.ok) return { ok: false, reason: check.code };
+            return { ok: true, targetBar: slot.bar };
+        },
+        execute(cmd, requestId) {
+            const checked = slotFillPort.check(cmd);
+            if (!checked.ok) return false;
+            const approved = approvedSetlistsRef.current.get(cmd.setlistRequestId);
+            const slot = approved?.cues.find((c) => c.id === cmd.slotId && c.kind === 'slot');
+            if (!slot || !slot.trackId) return false;
+            const snap = liveTake.snapshot();
+            const initial = readPairedDocument();
+            const baseSource = soundingCode.current || initial.source;
+            const spliced = replaceCodeMixerSection(baseSource, slot.trackId, cmd.source);
+            if (!spliced.ok) return false;
+            const currentDocument = () => readPairedDocument().id === initial.id;
+            const receipt = liveTake.arm({
+                requestId,
+                timing: { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar' },
+                targetBar: slot.bar,
+                label: `Slot · ${slot.label}`,
+                changes: [
+                    { track: slot.trackId, kind: 'pattern', value: spliced.normalizedBody },
+                    { track: 'editor', kind: 'source', value: spliced.source },
+                ],
+                prepare: (at, stillArmed) => performancePort.scheduleSource(spliced.source, { ...at, requestId }, () => currentDocument() && stillArmed()),
+                applied: () => performancePort.commitSource(spliced.source, requestId),
+                cancel: () => performancePort.cancel?.(requestId),
+            });
+            if (receipt.status !== 'armed') return false;
+            armedCommandCueRef.current.add(requestId);
+            setLiveSetlist({
+                ...liveSetlist,
+                cues: liveSetlist.cues.map((c) =>
+                    c.kind === 'slot' && c.id === slot.id ? { ...c, filledSource: spliced.normalizedBody } : c,
+                ),
+            });
+            return true;
+        },
+    };
+
+    // Live DJ v2 Phase 5: Opt-in Performer mode (`control` scope) with Strudel validator, brickwall limiter, Undo, and ledger.
+    const performerPort: BrowserPerformerPort = {
+        check(cmd) {
+            if (!performerStatus?.active) return { ok: false, reason: 'control_expired' };
+            if (performerStatus.controlExpiresAt && performerStatus.controlExpiresAt <= Date.now()) {
+                return { ok: false, reason: 'control_expired' };
+            }
+            if (!isTransportAudioUnlocked()) return { ok: false, reason: 'user_action_required' };
+            if (cmd.source) {
+                const v = validatePerformerCode(cmd.source);
+                if (!v.ok) return { ok: false, reason: 'invalid_draft' };
+            }
+            if (cmd.edits?.length) {
+                for (const edit of cmd.edits) {
+                    const v = validatePerformerCode(edit.source);
+                    if (!v.ok) return { ok: false, reason: 'invalid_draft' };
+                }
+            }
+            const snap = liveTake.snapshot();
+            if (cmd.bpm !== undefined && snap.state === 'running') {
+                return { ok: false, reason: 'invalid_draft' };
+            }
+            if (snap.state === 'running' && (cmd.targetBar !== undefined || cmd.timing)) {
+                const targetBar = cmd.targetBar
+                    ?? (cmd.timing?.quantize === 'next_bar'
+                        ? Math.max(snap.bar, cmd.timing.afterBar) + 1
+                        : Math.ceil(Math.max(snap.bar, cmd.timing?.afterBar ?? snap.bar) / 8) * 8 + 1);
+                if (targetBar <= snap.bar) return { ok: false, reason: 'late' };
+                return { ok: true, targetBar };
+            }
+            return { ok: true };
+        },
+        async execute(cmd, requestId) {
+            const checked = performerPort.check(cmd);
+            if (!checked.ok) return false;
+            const snap = liveTake.snapshot();
+            const initial = readPairedDocument();
+            const previousSource = initial.source;
+            const previousMix = structuredClone(codeMixer.snapshot());
+            performerUndoRef.current = () => {
+                writeEditorSource(previousSource);
+                codeMixer.updateStrips(previousMix);
+                if (editorLayer.current) {
+                    void handleRunCode(previousSource, undefined, readPairedDocument().bpm, true).catch(() => {});
+                }
+            };
+
+            let resolvedSource: string | undefined = cmd.source;
+            if (!resolvedSource && cmd.edits?.length) {
+                const spliced = replaceCodeMixerSections(soundingCode.current || previousSource, cmd.edits.map((e) => ({ trackId: e.trackId, body: e.source })));
+                if (!spliced.ok) return false;
+                resolvedSource = spliced.source;
+            }
+            const ops: LiveMixOperation[] = [];
+            for (const op of cmd.operations ?? []) ops.push(op);
+            for (const r of cmd.ramps ?? []) {
+                const existingGain = ops.find((o) => o.type === 'set_gain' && o.trackId === r.trackId);
+                if (existingGain && existingGain.type === 'set_gain') {
+                    existingGain.from = r.from;
+                    existingGain.durationBars = r.durationBars;
+                } else {
+                    ops.push({ type: 'set_gain', trackId: r.trackId, gain: Math.min(1, codeMixer.targetStrip(r.trackId).volume), from: r.from, durationBars: r.durationBars });
+                }
+            }
+
+            if (cmd.bpm !== undefined && snap.state !== 'running') {
+                writeEditorSource(resolvedSource ?? previousSource, cmd.bpm);
+                setTempoBpm(cmd.bpm);
+            }
+
+            if (snap.state === 'running' && checked.targetBar !== undefined) {
+                const currentDocument = () => readPairedDocument().id === initial.id;
+                const changes: { track: string; kind: string; value: string | number | boolean }[] = [];
+                if (resolvedSource) changes.push({ track: 'editor', kind: 'source', value: resolvedSource });
+                for (const op of ops) {
+                    if (op.type === 'set_gain') changes.push({ track: op.trackId, kind: 'gainTo', value: op.gain });
+                    else if (op.type === 'set_mute') changes.push({ track: op.trackId, kind: 'mute', value: op.muted });
+                    else changes.push({ track: op.trackId, kind: 'solo', value: op.solo });
+                }
+                const receipt = liveTake.arm({
+                    requestId,
+                    timing: cmd.timing ?? { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar' },
+                    targetBar: checked.targetBar,
+                    label: cmd.label ?? 'AI Performer move',
+                    changes,
+                    prepare: async (at, stillArmed) => {
+                        if (ops.length > 0) {
+                            const rem = snap.endBar > 0 ? Math.max(1, snap.endBar - at.bar + 1) : 256;
+                            const trimmed = ops.map((op) =>
+                                op.type === 'set_gain' && op.durationBars && op.durationBars > rem
+                                    ? { ...op, durationBars: rem }
+                                    : op,
+                            );
+                            performancePort.scheduleMix(trimmed, { ...at, requestId }, () => currentDocument() && stillArmed());
+                        }
+                        if (resolvedSource) {
+                            await performancePort.scheduleSource(resolvedSource, { ...at, requestId }, () => currentDocument() && stillArmed());
+                        }
+                    },
+                    applied: () => {
+                        const mixOk = ops.length > 0 ? performancePort.commitMix(ops, requestId) : true;
+                        const srcRes = resolvedSource ? performancePort.commitSource(resolvedSource, requestId) : true;
+                        if (typeof srcRes === 'boolean') return mixOk && srcRes;
+                        return { ...srcRes, applied: mixOk && srcRes.applied };
+                    },
+                    cancel: () => performancePort.cancel?.(requestId),
+                });
+                if (receipt.status !== 'armed') return false;
+                armedCommandCueRef.current.add(requestId);
+                return true;
+            }
+
+            // Immediate Performer execution (between takes or untimed immediate move).
+            if (resolvedSource) {
+                writeEditorSource(resolvedSource, cmd.bpm);
+                if (editorLayer.current) {
+                    await handleRunCode(resolvedSource, undefined, cmd.bpm ?? readPairedDocument().bpm, true);
+                }
+                liveTake.confirmNow(cmd.label ?? 'AI Performer edit', [{ track: 'editor', kind: 'source', value: resolvedSource }]);
+            }
+            if (ops.length > 0) {
+                const stripPatch: Partial<Record<InstrumentType, Partial<CodeMixerStrip>>> = {};
+                const controls: { track: string; kind: string; value: number | boolean }[] = [];
+                for (const op of ops) {
+                    if (op.type === 'set_gain') {
+                        const clamped = Math.max(0, Math.min(1, op.gain));
+                        stripPatch[op.trackId] = { ...stripPatch[op.trackId], volume: clamped };
+                        controls.push({ track: op.trackId, kind: 'gain', value: clamped });
+                    } else if (op.type === 'set_mute') {
+                        stripPatch[op.trackId] = { ...stripPatch[op.trackId], muted: op.muted };
+                        controls.push({ track: op.trackId, kind: 'mute', value: op.muted });
+                    } else {
+                        stripPatch[op.trackId] = { ...stripPatch[op.trackId], solo: op.solo };
+                        controls.push({ track: op.trackId, kind: 'solo', value: op.solo });
+                    }
+                }
+                codeMixer.updateStrips(stripPatch);
+                liveTake.confirmNow(cmd.label ?? 'AI Performer mix', controls);
+            }
+            return true;
+        },
+    };
+
+    const takeControlPort: BrowserTakeControlPort = {
+        check(cmd) {
+            if (!performerStatus?.active) return { ok: false, reason: 'control_expired' };
+            if (performerStatus.controlExpiresAt && performerStatus.controlExpiresAt <= Date.now()) {
+                return { ok: false, reason: 'control_expired' };
+            }
+            if (cmd.action === 'stop') return { ok: true };
+            if (!isTransportAudioUnlocked()) return { ok: false, reason: 'user_action_required' };
+            return { ok: true };
+        },
+        async execute(cmd) {
+            const checked = takeControlPort.check(cmd);
+            if (!checked.ok) return false;
+            if (cmd.action === 'stop') {
+                liveTake.stop();
+                return true;
+            }
+            const bars = cmd.bars ?? liveSetlist.bars;
+            const tailSeconds = cmd.tailSeconds ?? liveSetlist.tailSeconds;
+            const sections = cmd.sections ?? readSectionsText(liveSetlist.sectionsText, bars);
+            if (cmd.bpm) {
+                writeEditorSource(readPairedDocument().source, cmd.bpm);
+                setTempoBpm(cmd.bpm);
+            }
+            try {
+                await startRecordedTake({
+                    bars,
+                    tailSeconds,
+                    sections,
+                    checkTake: cmd.checkTake ?? Boolean(liveSetlist.checkTake),
+                    setlistCues: liveSetlist.cues,
+                });
+                return true;
+            } catch {
+                return false;
+            }
+        },
+    };
+
     const approvePendingSetlist = () => {
         const draft = pendingSetlistDraft;
         if (!draft) return;
         setSetlistDraftError('');
-        const baseSource = readPairedDocument().source;
+        let runningSource = readPairedDocument().source;
         const converted: SetlistCue[] = [];
         for (const cue of draft.plan.cues) {
             if (cue.kind === 'score') {
                 let nextSource = cue.source;
                 if (!nextSource && cue.edits?.length) {
-                    const spliced = replaceCodeMixerSections(baseSource, cue.edits.map(e => ({ trackId: e.trackId, body: e.source })));
+                    const spliced = replaceCodeMixerSections(runningSource, cue.edits.map(e => ({ trackId: e.trackId, body: e.source })));
                     if (!spliced.ok) {
                         setSetlistDraftError(`Cue "${cue.label}" failed validation: ${spliced.reason}`);
                         return;
@@ -2365,6 +2724,7 @@ export default function SonicInterface() {
                     nextSource = spliced.source;
                 }
                 if (nextSource) {
+                    runningSource = nextSource;
                     converted.push({ id: cue.id, bar: cue.bar, label: cue.label, kind: 'score', source: nextSource });
                 }
             } else if (cue.kind === 'ramp') {
@@ -2390,18 +2750,41 @@ export default function SonicInterface() {
                         converted.push({ id: `${cue.id}-${op.trackId}-gain`, bar: cue.bar, label: cue.label, kind: 'ramp', track: op.trackId, from: codeMixer.targetStrip(op.trackId).volume, to: op.gain, bars: 1 });
                     }
                 }
+            } else if (cue.kind === 'slot') {
+                if (cue.trackId) {
+                    converted.push({
+                        id: cue.id,
+                        bar: cue.bar,
+                        label: cue.label,
+                        kind: 'slot',
+                        trackId: cue.trackId,
+                        ...(cue.fillBy !== undefined ? { fillBy: cue.fillBy } : {}),
+                        ...(cue.constraints ? { constraints: cue.constraints } : {}),
+                        origin: 'ai',
+                    });
+                }
             }
         }
         approvedSetlistsRef.current.set(draft.requestId, draft.plan);
+        approvedSetlistIdRef.current = draft.requestId;
         setLiveSetlist({
             ...liveSetlist,
             bars: draft.plan.endBar ?? liveSetlist.bars,
+            ...(draft.plan.startMix ? { startMix: draft.plan.startMix } : {}),
             cues: converted.sort((a, b) => a.bar - b.bar),
         });
         const snap = liveTake.snapshot();
         if (snap.state === 'running') {
+            if (draft.plan.replacesRequestId) {
+                for (const existing of snap.cues ?? []) {
+                    if (existing.status === 'armed' && existing.targetBar > snap.bar) {
+                        liveTake.cancel(existing.requestId, 'Replaced by updated setlist.');
+                    }
+                }
+            }
             for (const cue of converted) {
                 if (cue.bar <= snap.bar) continue;
+                if (cue.kind === 'slot') continue;
                 try {
                     if (cue.kind === 'score') {
                         armPanelMove({ type: 'edit', grid: 'next_bar', label: cue.label, targetBar: cue.bar, source: cue.source });
@@ -2684,6 +3067,41 @@ export default function SonicInterface() {
             // Prime a silent Code layer on the user's gesture. The requested score gets one musical origin.
             if (await handleRunCode('s("~")', undefined, takeBpm) !== 'playing') throw Error('Could not unlock Code playback.');
         }
+        // F-033: Apply explicit setlist startMix, or restore faders modified by ramps in a previous take.
+        const mixResetControls: { track: string; kind: string; value: number }[] = [];
+        if (liveSetlist.startMix && Object.keys(liveSetlist.startMix).length > 0) {
+            const patch: Partial<Record<InstrumentType, Partial<CodeMixerStrip>>> = {};
+            for (const stem of CODE_STEMS) {
+                const target = liveSetlist.startMix[stem];
+                if (typeof target === 'number' && Number.isFinite(target)) {
+                    const clamped = Math.max(0, Math.min(1, target));
+                    patch[stem] = { volume: clamped };
+                    mixResetControls.push({ track: stem, kind: 'gain', value: clamped });
+                }
+            }
+            if (Object.keys(patch).length > 0) codeMixer.updateStrips(patch);
+        } else if (lastTakeModifiedFadersRef.current && takeStartMixSnapshotRef.current) {
+            const prior = takeStartMixSnapshotRef.current;
+            const patch: Partial<Record<InstrumentType, Partial<CodeMixerStrip>>> = {};
+            for (const stem of CODE_STEMS) {
+                const target = prior[stem];
+                if (typeof target === 'number' && Number.isFinite(target) && Math.abs(codeMixer.snapshot()[stem].volume - target) > 0.001) {
+                    patch[stem] = { volume: target };
+                    mixResetControls.push({ track: stem, kind: 'gain', value: target });
+                }
+            }
+            if (Object.keys(patch).length > 0) codeMixer.updateStrips(patch);
+        }
+        const currentMixAtStart = codeMixer.snapshot();
+        takeStartMixSnapshotRef.current = {
+            drums: currentMixAtStart.drums.volume,
+            bass: currentMixAtStart.bass.volume,
+            melody: currentMixAtStart.melody.volume,
+            voice: currentMixAtStart.voice.volume,
+            fx: currentMixAtStart.fx.volume,
+        };
+        lastTakeModifiedFadersRef.current = false;
+
         lockTempoBpm(takeBpm);
         const running = liveTake.begin({
             ...setup,
@@ -2695,6 +3113,9 @@ export default function SonicInterface() {
             onTail: () => { void updateAudioLayer('code-editor', 's("~")').catch(() => {}); },
             onEnd: () => {
                 const finalMix = codeMixer.finishAllGainRamps();
+                if (Object.keys(finalMix).length) {
+                    lastTakeModifiedFadersRef.current = true;
+                }
                 if (Object.keys(finalMix).length && takeStart.current?.takeId === running.takeId) {
                     takeStart.current = { ...takeStart.current, finalMix };
                     writeLocal(takeStorageKey + ':start', JSON.stringify(takeStart.current));
@@ -2709,6 +3130,9 @@ export default function SonicInterface() {
                 void updateAudioLayer('code-editor', 's("~")').catch(() => {});
             },
         });
+        if (mixResetControls.length > 0) {
+            liveTake.confirmNow(liveSetlist.startMix ? 'Applied start mix' : 'Restored take-start mix', mixResetControls);
+        }
         try {
             const shouldAutoDownload = autoDownloadMasters && !isCheckTake(setup.sections, setup.checkTake);
             const recordedAt = startMasterRecorder(
@@ -2759,6 +3183,7 @@ export default function SonicInterface() {
             if (setup.setlistCues?.length) {
                 for (const cue of setup.setlistCues) {
                     if (cue.bar <= 1 && cue.kind === 'score') continue;
+                    if (cue.kind === 'slot') continue;
                     try {
                         if (cue.kind === 'score') {
                             armPanelMove({ type: 'edit', grid: 'next_bar', label: cue.label, targetBar: cue.bar, source: cue.source });
@@ -3041,22 +3466,79 @@ export default function SonicInterface() {
                                                 }}>Load session code</button>}
                                                 <MixerDraftPanel {...mixer.controls}/>
                                                 <StudioPairingPanel onReviewPending={setReviewPending} directPort={pairedControlPort} project={hostedProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
-                                                    stageDraft={stagePairedCodeDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
+                                                    stageDraft={stagePairedCodeDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser ?? getStudioMasterAnalyser())}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedCodeTransport} editorBridge={editorBridge}
                                                     draftAckQueueRef={pairingAckQueueRef} commandUpdateQueueRef={commandUpdateQueueRef} onStatusSummary={setPairingStatusSummary}
                                                     livePerformance={() => { const snap = liveTake.snapshot(); return snap.takeId ? sharedLiveTake(snap) : undefined; }}
                                                     takeStatus={readTakeStatus} stagePairedSetlist={stagePairedSetlist} cuePort={cuePort}
-                                                    onSyncRttMs={ms => setAgentRttMs(prev => prev === 0 ? ms : Math.round(prev * 0.7 + ms * 0.3))}/>
+                                                    slotFillPort={slotFillPort} performerPort={performerPort} takeControlPort={takeControlPort}
+                                                    pairApprovalRef={pairApprovalRef} onPerformerStateChange={setPerformerStatus} onIdePairDecided={idePair.removeLocal}
+                                                    onSyncRttMs={ms => setAgentRttMs(prev => {
+                                                        const smoothed = prev === 0 ? ms : Math.round(prev * 0.7 + ms * 0.3);
+                                                        const bucketed = Math.round(smoothed / 50) * 50;
+                                                        return bucketed === prev ? prev : bucketed;
+                                                    })}/>
                                             </div>
                                         </details>
                                     </div>
                                 </header>
+                                {(() => {
+                                    const nextPhraseBarForDraft = Math.ceil(Math.max(1, liveTakeBar) / 8) * 8 + 1;
+                                    const armPendingCodeDraftAtNextPhrase = () => {
+                                        if (!pendingCodeDraft) return;
+                                        setCodeDraftError('');
+                                        const draft = pendingCodeDraft;
+                                        try {
+                                            const snapshot = liveTake.snapshot();
+                                            const cueId = crypto.randomUUID();
+                                            const initial = readPairedDocument();
+                                            const currentDocument = () => readPairedDocument().id === initial.id;
+                                            const receipt = liveTake.arm({
+                                                requestId: cueId,
+                                                timing: { takeId: snapshot.takeId, afterBar: snapshot.bar, quantize: 'next_phrase' },
+                                                label: `Co-pilot · ${draft.label}`,
+                                                changes: [
+                                                    ...draft.sections.map(s => ({ track: s.trackId, kind: 'pattern', value: s.after })),
+                                                    { track: 'editor', kind: 'source', value: draft.nextSource },
+                                                ],
+                                                prepare: (at, stillArmed) => performancePort.scheduleSource(draft.nextSource, { ...at, requestId: cueId }, () => currentDocument() && stillArmed()),
+                                                applied: () => performancePort.commitSource(draft.nextSource, cueId),
+                                                cancel: () => performancePort.cancel?.(cueId),
+                                            });
+                                            if (receipt.status === 'expired') throw Error(receipt.reason || 'Could not arm draft for next phrase.');
+                                            armedDraftCueRef.current.set(cueId, draft.requestId);
+                                            reviewedDraftsRef.current.set(draft.requestId, { source: draft.nextSource, label: draft.label });
+                                            pairingAckQueueRef.current.push({
+                                                requestId: draft.requestId,
+                                                status: 'armed',
+                                                targetBar: receipt.targetBar,
+                                            });
+                                            setPendingCodeDraft(null);
+                                        } catch (err) {
+                                            setCodeDraftError(err instanceof Error ? err.message : 'Could not arm draft at next phrase.');
+                                        }
+                                    };
+                                    armPendingCodeDraftRef.current = pendingCodeDraft && liveTakeState === 'running' ? armPendingCodeDraftAtNextPhrase : null;
+                                    const liveTimingHealth = readStudioTimingHealth();
+                                    return <>
                                 <LiveTakePanel
                                     take={liveTake}
                                     archive={archive}
                                     takeBpm={readPairedDocument().bpm}
                                     agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (240 / Math.max(40, readPairedDocument().bpm)))) : 0}
+                                    timingHealth={liveTimingHealth}
+                                    pendingCopilot={pendingCodeDraft && liveTakeState === 'running' ? {
+                                        label: pendingCodeDraft.label,
+                                        nextPhraseBar: nextPhraseBarForDraft,
+                                        onArmNextPhrase: armPendingCodeDraftAtNextPhrase,
+                                    } : null}
+                                    performer={performerStatus?.active ? {
+                                        active: performerStatus.active,
+                                        clientLabel: performerStatus.clientLabel,
+                                        controlExpiresAt: performerStatus.controlExpiresAt,
+                                        onStopAi: () => { void performerStatus.revokeControl(); },
+                                    } : null}
                                     tempoUncommittedReason={tempoUncommittedReason}
                                     tempoLockedMessage={tempoLockedMessage}
                                     currentEditorSource={editorDraft ?? formatStrudelDisplayCode(editorSource)}
@@ -3074,7 +3556,8 @@ export default function SonicInterface() {
                                 {pendingCodeDraft && (
                                     <CodeDraftReviewCard
                                         review={pendingCodeDraft}
-                                        takeRunning={liveTakeSnap.state === 'running'}
+                                        takeRunning={liveTakeState === 'running'}
+                                        nextPhraseBar={nextPhraseBarForDraft}
                                         error={codeDraftError}
                                         onApplyNow={() => {
                                             setCodeDraftError('');
@@ -3089,39 +3572,7 @@ export default function SonicInterface() {
                                             reviewedDraftsRef.current.set(draft.requestId, { source: draft.nextSource, label: draft.label });
                                             setPendingCodeDraft(null);
                                         }}
-                                        onArmNextPhrase={() => {
-                                            setCodeDraftError('');
-                                            const draft = pendingCodeDraft;
-                                            try {
-                                                const snapshot = liveTake.snapshot();
-                                                const cueId = crypto.randomUUID();
-                                                const initial = readPairedDocument();
-                                                const currentDocument = () => readPairedDocument().id === initial.id;
-                                                const receipt = liveTake.arm({
-                                                    requestId: cueId,
-                                                    timing: { takeId: snapshot.takeId, afterBar: snapshot.bar, quantize: 'next_phrase' },
-                                                    label: `Co-pilot · ${draft.label}`,
-                                                    changes: [
-                                                        ...draft.sections.map(s => ({ track: s.trackId, kind: 'pattern', value: s.after })),
-                                                        { track: 'editor', kind: 'source', value: draft.nextSource },
-                                                    ],
-                                                    prepare: (at, stillArmed) => performancePort.scheduleSource(draft.nextSource, { ...at, requestId: cueId }, () => currentDocument() && stillArmed()),
-                                                    applied: () => performancePort.commitSource(draft.nextSource, cueId),
-                                                    cancel: () => performancePort.cancel?.(cueId),
-                                                });
-                                                if (receipt.status === 'expired') throw Error(receipt.reason || 'Could not arm draft for next phrase.');
-                                                armedDraftCueRef.current.set(cueId, draft.requestId);
-                                                reviewedDraftsRef.current.set(draft.requestId, { source: draft.nextSource, label: draft.label });
-                                                pairingAckQueueRef.current.push({
-                                                    requestId: draft.requestId,
-                                                    status: 'armed',
-                                                    targetBar: receipt.targetBar,
-                                                });
-                                                setPendingCodeDraft(null);
-                                            } catch (err) {
-                                                setCodeDraftError(err instanceof Error ? err.message : 'Could not arm draft at next phrase.');
-                                            }
-                                        }}
+                                        onArmNextPhrase={armPendingCodeDraftAtNextPhrase}
                                         onDiscard={() => {
                                             const draft = pendingCodeDraft;
                                             pairingAckQueueRef.current.push({
@@ -3134,12 +3585,14 @@ export default function SonicInterface() {
                                         }}
                                     />
                                 )}
+                                </>;
+                                })()}
                                 {pendingSetlistDraft && (
                                     <SetlistReviewCard
                                         draft={pendingSetlistDraft}
                                         currentSource={readPairedDocument().source}
-                                        takeRunning={liveTakeSnap.state === 'running'}
-                                        currentBar={liveTakeSnap.bar}
+                                        takeRunning={liveTakeState === 'running'}
+                                        currentBar={liveTakeBar}
                                         error={setlistDraftError}
                                         onApprove={approvePendingSetlist}
                                         onDiscard={() => {
@@ -3255,5 +3708,28 @@ export default function SonicInterface() {
             <label>Current track source<textarea rows={5} readOnly value={gardenSoundReview.originalSource}/></label>
             <label>Reference patch<textarea rows={4} defaultValue={gardenSoundReview.referenceSource}/></label>
         </dialog>}
+        <IdePairApprovalSheet
+            requests={idePair.requests}
+            nowMs={idePair.nowMs}
+            busyRequestId={idePairBusyId}
+            onApprove={async (req, decision) => {
+                if (!pairApprovalRef.current) throw new Error('Pairing panel is still initializing.');
+                setIdePairBusyId(req.requestId);
+                try {
+                    await pairApprovalRef.current.approve(req, decision);
+                } finally {
+                    setIdePairBusyId(null);
+                }
+            }}
+            onDeny={async (req) => {
+                if (!pairApprovalRef.current) throw new Error('Pairing panel is still initializing.');
+                setIdePairBusyId(req.requestId);
+                try {
+                    await pairApprovalRef.current.deny(req);
+                } finally {
+                    setIdePairBusyId(null);
+                }
+            }}
+        />
     </div></GardenComparisonContext.Provider>;
 }

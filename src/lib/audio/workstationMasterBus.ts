@@ -1,4 +1,4 @@
-import { getStudioMasterOutput, getStudioStemOutput, peekStudioMasterOutput, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
+import { createBrickwallShaperCurve, getStudioMasterOutput, getStudioStemOutput, MASTER_LIMITER_CEILING_LINEAR, peekStudioMasterOutput, registerStudioPostMasterNode, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import * as superdough from 'superdough';
 import {
     knobToDelaySend,
@@ -70,13 +70,17 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
     const trimGain = context.createGain();
     trimGain.gain.value = knobToLevelGain(initialKnobs?.level ?? 0.78);
 
-    // Master brickwall-leaning soft limiter guaranteeing peaks remain < -1.0 dBFS
+    // Master brickwall limiter + waveshaper ceiling guaranteeing peaks remain <= -1.0 dBFS even on gain(5)
     const limiter = context.createDynamicsCompressor();
-    limiter.threshold.value = -1.8;
-    limiter.knee.value = 3.0;
-    limiter.ratio.value = 16.0;
-    limiter.attack.value = 0.002;
-    limiter.release.value = 0.075;
+    limiter.threshold.value = -2.2;
+    limiter.knee.value = 1.5;
+    limiter.ratio.value = 20.0;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.06;
+
+    const brickwall = context.createWaveShaper();
+    brickwall.curve = createBrickwallShaperCurve(MASTER_LIMITER_CEILING_LINEAR);
+    brickwall.oversample = 'none';
 
     const analyser = createPostAnalyser(context);
     const splitter = context.createChannelSplitter(2);
@@ -92,6 +96,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
         recordDestination = null;
     }
 
+    registerStudioPostMasterNode(source, brickwall);
     try {
         // Disconnect only the direct path to speakers; keep studioMeter's analyser taps intact.
         source.disconnect(context.destination);
@@ -102,13 +107,14 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
     source.connect(filter);
     filter.connect(trimGain);
     trimGain.connect(limiter);
-    limiter.connect(context.destination);
-    limiter.connect(analyser);
-    limiter.connect(splitter);
+    limiter.connect(brickwall);
+    brickwall.connect(context.destination);
+    brickwall.connect(analyser);
+    brickwall.connect(splitter);
     splitter.connect(leftAnalyser, 0);
     splitter.connect(rightAnalyser, 1);
     if (recordDestination) {
-        limiter.connect(recordDestination);
+        brickwall.connect(recordDestination);
     }
 
     const bus: WorkstationMasterBusNodes = {

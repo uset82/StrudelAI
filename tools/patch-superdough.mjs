@@ -101,9 +101,10 @@ for (const addition of [meters, djRouting, homeRouting, codeRouting]) {
 }
 if (source !== next) writeFileSync(entry, next);
 
-// F-015: Cyclist emits one console.log per late query (4k+ lines per take).
-// Collapse late-query messages into at most one warning per second with a count.
-const throttledLateQuery = [
+// F-015 & Live DJ v2 Phase 1: Cyclist emits one console.log per late query (4k+ lines per take).
+// Collapse late-query messages into at most one warning per second with a count AND expose
+// rolling timestamps (__aetherLateQueryLog) so readStudioTimingHealth reports lateQueriesLastSec.
+const legacyThrottledLateQuery = [
     '{',
     'globalThis.__aetherLateQuery ??= (() => {',
     '  let count = 0;',
@@ -121,10 +122,96 @@ const throttledLateQuery = [
     'globalThis.__aetherLateQuery();',
     '}',
 ].join(' ');
+const previousThrottledLateQuery = [
+    '{',
+    'globalThis.__aetherLateQuery ??= (() => {',
+    '  let count = 0;',
+    '  let since = 0;',
+    '  const log = (globalThis.__aetherLateQueryLog = globalThis.__aetherLateQueryLog || []);',
+    '  globalThis.__aetherLateQueryTotal = globalThis.__aetherLateQueryTotal || 0;',
+    '  return () => {',
+    '    const now = Date.now();',
+    '    count += 1;',
+    '    globalThis.__aetherLateQueryTotal += 1;',
+    '    log.push(now);',
+    '    const cutoff = now - 2500;',
+    '    while (log.length > 0 && log[0] < cutoff) log.shift();',
+    '    if (now - since >= 1000) {',
+    '      console.warn(`[strudel] ${count} late queries skipped in the last second (timing at risk).`);',
+    '      since = now;',
+    '      count = 0;',
+    '    }',
+    '  };',
+    '})();',
+    'globalThis.__aetherLateQuery();',
+    '}',
+].join(' ');
+const throttledLateQuery = [
+    '{',
+    'globalThis.__aetherLateQuery ??= (() => {',
+    '  let count = 0;',
+    '  let since = 0;',
+    '  const log = (globalThis.__aetherLateQueryLog = globalThis.__aetherLateQueryLog || []);',
+    '  globalThis.__aetherLateQueryTotal = globalThis.__aetherLateQueryTotal || 0;',
+    '  globalThis.__aetherLateQueryWarnings = globalThis.__aetherLateQueryWarnings || 0;',
+    '  return () => {',
+    '    const now = Date.now();',
+    '    count += 1;',
+    '    globalThis.__aetherLateQueryTotal += 1;',
+    '    log.push(now);',
+    '    const cutoff = now - 2500;',
+    '    while (log.length > 0 && log[0] < cutoff) log.shift();',
+    '    if (now - since >= 1000) {',
+    '      globalThis.__aetherLateQueryWarnings += 1;',
+    '      console.warn(`[strudel] ${count} late queries skipped in the last second (timing at risk).`);',
+    '      since = now;',
+    '      count = 0;',
+    '    }',
+    '  };',
+    '})();',
+    'globalThis.__aetherLateQuery();',
+    '}',
+].join(' ');
+const defaultZyklusWindow = [
+    '      interval, // duration of each cycle',
+    '      0.1,',
+    '      0.1,',
+    '      setInterval,',
+    '      clearInterval,',
+].join('\n');
+const bufferedZyklusWindow = [
+    '      interval, // duration of each cycle',
+    '      0.1,',
+    '      0.25, // Aether Sonic: 350ms Web Audio pre-schedule buffer (zero added latency)',
+    '      setInterval,',
+    '      clearInterval,',
+].join('\n');
+const defaultZyklusWindowDist = [
+    '      // duration of each cycle',
+    '      0.1,',
+    '      0.1,',
+    '      u,',
+    '      a',
+].join('\n');
+const bufferedZyklusWindowDist = [
+    '      // duration of each cycle',
+    '      0.1,',
+    '      0.25, // Aether Sonic: 350ms Web Audio pre-schedule buffer (zero added latency)',
+    '      u,',
+    '      a',
+].join('\n');
+const defaultZyklusWindowCrlf = defaultZyklusWindow.replace(/\n/g, '\r\n');
+const defaultZyklusWindowDistCrlf = defaultZyklusWindowDist.replace(/\n/g, '\r\n');
 for (const modulePath of [require.resolve('@strudel/core/cyclist.mjs'), require.resolve('@strudel/core')]) {
     const original = readFileSync(modulePath, 'utf8');
     const patched = original
+        .replace(legacyThrottledLateQuery, throttledLateQuery)
+        .replace(previousThrottledLateQuery, throttledLateQuery)
         .replace('console.log(`skip query: too late`);', throttledLateQuery)
-        .replace('console.log("skip query: too late");', throttledLateQuery);
+        .replace('console.log("skip query: too late");', throttledLateQuery)
+        .replace(defaultZyklusWindow, bufferedZyklusWindow)
+        .replace(defaultZyklusWindowCrlf, bufferedZyklusWindow)
+        .replace(defaultZyklusWindowDist, bufferedZyklusWindowDist)
+        .replace(defaultZyklusWindowDistCrlf, bufferedZyklusWindowDist);
     if (patched !== original) writeFileSync(modulePath, patched);
 }

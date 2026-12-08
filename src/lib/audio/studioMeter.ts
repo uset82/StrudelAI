@@ -18,7 +18,81 @@ type StudioOutputAdapter = {
 
 const outputAdapter: StudioOutputAdapter = superdough;
 const stereoTaps = new WeakMap<AnalyserNode, readonly [AnalyserNode, AnalyserNode]>();
-const outputTaps = new WeakMap<GainNode, AnalyserNode>();
+const outputTaps = new WeakMap<AudioNode, AnalyserNode>();
+const limitedOutputs = new WeakMap<GainNode, { compressor: DynamicsCompressorNode; clipper: WaveShaperNode; output: GainNode }>();
+const postBusOutputs = new WeakMap<GainNode, AudioNode>();
+
+/** Hard ceiling strictly below -1.0 dBFS (-1.08 dBFS ≈ 0.8831 linear) so even hot gain(5) signals never exceed -1 dBFS. */
+export const MASTER_LIMITER_CEILING_LINEAR = Math.pow(10, -1.08 / 20);
+
+export function createBrickwallShaperCurve(ceiling = MASTER_LIMITER_CEILING_LINEAR, samples = 4096): Float32Array<ArrayBuffer> {
+    const curve = new Float32Array(new ArrayBuffer(samples * Float32Array.BYTES_PER_ELEMENT));
+    const kneeStart = ceiling * 0.88;
+    const kneeSpan = Math.max(1e-4, ceiling - kneeStart);
+    for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / (samples - 1) - 1;
+        const abs = Math.abs(x);
+        let y: number;
+        if (abs <= kneeStart) {
+            y = abs;
+        } else {
+            // Smooth asymptotic saturation strictly bounded by `ceiling`.
+            const excess = (abs - kneeStart) / kneeSpan;
+            y = kneeStart + kneeSpan * Math.tanh(excess);
+        }
+        curve[i] = Math.sign(x) * Math.min(ceiling, y);
+    }
+    return curve;
+}
+
+/**
+ * Lazily insert a brickwall -1 dBFS master limiter between Superdough's master GainNode
+ * and AudioContext.destination. Never creates an AudioContext on cold load.
+ */
+export function ensureStudioMasterLimiter(source: GainNode | null = peekStudioMasterOutput()): GainNode | null {
+    if (!source || source.context.state === 'closed') return null;
+    const existing = limitedOutputs.get(source);
+    if (existing) return existing.output;
+
+    const ctx = source.context;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -2.2;
+    compressor.knee.value = 1.5;
+    compressor.ratio.value = 20;
+    compressor.attack.value = 0.001;
+    compressor.release.value = 0.06;
+
+    const clipper = ctx.createWaveShaper();
+    clipper.curve = createBrickwallShaperCurve(MASTER_LIMITER_CEILING_LINEAR);
+    clipper.oversample = 'none';
+
+    const output = ctx.createGain();
+    output.gain.value = 1;
+
+    try {
+        source.disconnect(ctx.destination);
+    } catch {
+        // Already disconnected or running under a custom bus.
+    }
+    source.connect(compressor);
+    compressor.connect(clipper);
+    clipper.connect(output);
+    output.connect(ctx.destination);
+
+    limitedOutputs.set(source, { compressor, clipper, output });
+    return output;
+}
+
+/** Register an alternate post-limiter bus output (e.g. WorkstationMasterBus) for unified metering and recording. */
+export function registerStudioPostMasterNode(source: GainNode, postNode: AudioNode): void {
+    const existing = limitedOutputs.get(source);
+    if (existing) {
+        try { source.disconnect(existing.compressor); } catch { /* ignore */ }
+        try { existing.output.disconnect(); } catch { /* ignore */ }
+        limitedOutputs.delete(source);
+    }
+    postBusOutputs.set(source, postNode);
+}
 
 export function getStudioMasterOutput() {
     if (typeof window === 'undefined') return null;
@@ -52,7 +126,7 @@ function createAnalyser(context: BaseAudioContext) {
     return analyser;
 }
 
-export function getOutputAnalyser(source: GainNode) {
+export function getOutputAnalyser(source: AudioNode) {
     const existing = outputTaps.get(source);
     if (existing) return existing;
     const ctx = source.context;
@@ -71,7 +145,11 @@ export function getOutputAnalyser(source: GainNode) {
 
 export function getStudioMasterAnalyser() {
     const source = peekStudioMasterOutput();
-    return source && source.context.state !== 'closed' ? getOutputAnalyser(source) : null;
+    if (!source || source.context.state === 'closed') return null;
+    const postBus = postBusOutputs.get(source);
+    if (postBus) return getOutputAnalyser(postBus);
+    const limited = ensureStudioMasterLimiter(source);
+    return getOutputAnalyser(limited ?? source);
 }
 
 export function getMeterChannels(analyser: AnalyserNode): readonly AnalyserNode[] {

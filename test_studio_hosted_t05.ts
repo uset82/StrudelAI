@@ -196,7 +196,10 @@ test('T05-1: IDE disconnects mid-POST /drafts (both post-commit drop and mid-bod
                 headers: ownerHeaders,
                 body: { snapshot: SNAPSHOT_REV3, ack: { requestId: 'bass-01', status: 'staged' } },
             });
-            assert.deepEqual(sync2.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.ok(sync2.payload.ok);
+            assert.equal(sync2.payload.result.paired, true);
+            assert.equal(sync2.payload.result.pending, null);
+            assert.equal(typeof sync2.payload.result.expiresAt, 'number');
 
             const status = await fetchJson<HostedDraftReceipt>(
                 baseUrl,
@@ -373,7 +376,11 @@ test('T05-3: browser disconnected until draft expires never receives it on recon
                 { headers: ownerHeaders, body: { snapshot: SNAPSHOT_REV3 } },
             );
             assert.equal(reconnectSync.status, 200);
-            assert.deepEqual(reconnectSync.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.equal(reconnectSync.status, 200);
+            assert.ok(reconnectSync.payload.ok);
+            assert.equal(reconnectSync.payload.result.paired, true);
+            assert.equal(reconnectSync.payload.result.pending, null);
+            assert.equal(typeof reconnectSync.payload.result.expiresAt, 'number');
 
             // IDE reads request status -> "expired".
             const statusAfterReconnect = await fetchJson<HostedDraftReceipt>(

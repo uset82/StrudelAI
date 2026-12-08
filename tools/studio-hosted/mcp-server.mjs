@@ -27,7 +27,7 @@ import {
     TRACK_IDS,
 } from './contract.mjs';
 
-const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.2.0' };
+const SERVER_INFO = { name: 'strudel-studio-hosted', version: '0.3.0' };
 const INSTRUCTIONS =
     'Pair first with hosted_pair_redeem using the one-use code shown by the browser studio; the token stays in this process. ' +
     'Then read the hosted project or propose single-track drafts for review. Proposing only stages a draft; the server has no applied status. ' +
@@ -154,9 +154,11 @@ const INPUT_SCHEMAS = {
     hosted_pair_request: {
         type: 'object',
         properties: {
-            scopes: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', enum: ['read', 'draft', 'perform'] } },
+            scopes: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string', enum: ['read', 'draft', 'perform', 'control'] } },
+            performerMinutes: { type: 'integer', minimum: 5, maximum: 60 },
             clientLabel: { type: 'string', minLength: 1, maxLength: 80 },
             requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            waitMs: { type: 'integer', minimum: 0, maximum: 25000 },
         },
         additionalProperties: false,
     },
@@ -194,6 +196,56 @@ const INPUT_SCHEMAS = {
         },
         additionalProperties: false,
     },
+    hosted_take_wait: {
+        type: 'object',
+        properties: {
+            untilBar: { type: 'integer', minimum: 1, maximum: 4096 },
+            untilCueId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            timeoutMs: { type: 'integer', minimum: 0, maximum: 25000 },
+        },
+        additionalProperties: false,
+    },
+    hosted_slot_fill: {
+        type: 'object',
+        properties: {
+            setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            slotId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            source: { type: 'string', minLength: 1, maxLength: MAX_SOURCE_CHARS },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
+        required: ['setlistRequestId', 'slotId', 'source'],
+        additionalProperties: false,
+    },
+    hosted_perform: {
+        type: 'object',
+        properties: {
+            label: { type: 'string', minLength: 1, maxLength: 160 },
+            timing: { type: 'object' },
+            targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+            source: { type: 'string', minLength: 1, maxLength: 32768 },
+            edits: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+            operations: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object' } },
+            ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+            bpm: { type: 'integer', minimum: 40, maximum: 240 },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
+        additionalProperties: false,
+    },
+    hosted_take_control: {
+        type: 'object',
+        properties: {
+            action: { type: 'string', enum: ['start', 'stop'] },
+            bars: { type: 'integer', minimum: 1, maximum: 4096 },
+            tailSeconds: { type: 'number', minimum: 0, maximum: 60 },
+            bpm: { type: 'integer', minimum: 40, maximum: 240 },
+            checkTake: { type: 'boolean' },
+            sections: { type: 'array', maxItems: 32, items: { type: 'object' } },
+            requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+    },
+    hosted_help: { type: 'object', properties: {}, additionalProperties: false },
 };
 
 const TOOLS = [
@@ -319,6 +371,36 @@ const TOOLS = [
             'Arm at least 2 phrases (16 bars) ahead; acks transition armed (targetBar) -> applied (actualBar).',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_take_wait',
+        title: 'Long-poll live take status until a bar or cue settles',
+        description: 'Wait up to timeoutMs (<= 25000) until take.bar >= untilBar, untilCueId settles, or the take ends. Read scope.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_slot_fill',
+        title: 'Fill a pre-approved co-pilot setlist slot',
+        description: 'Fill a pre-approved co-pilot slot cue from an approved setlist (perform scope). Validated and armed automatically for the slot bar.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_perform',
+        title: 'Perform a live edit or mixer move in opt-in Performer mode',
+        description: 'Requires active opt-in Performer mode (control scope). Schedules bar- or phrase-locked edits, mixer ops, or ramps under guardrails.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_take_control',
+        title: 'Start or stop a live take in opt-in Performer mode',
+        description: 'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock.',
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_help',
+        title: 'Inspect hosted studio MCP version, tools, scopes, limits, and pairing state',
+        description: 'Returns server version, tools with scopes, rate caps, pollAfterMs defaults, and current pairing state.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
 ];
 
 function toolPayload(error) {
@@ -417,6 +499,25 @@ async function main() {
             label: args?.label,
             requestId: args?.requestId ?? randomUUID(),
         }),
+        hosted_take_wait: (args) => client.waitTakeStatus(args ?? {}),
+        hosted_slot_fill: (args) => client.fillSlot({
+            setlistRequestId: args?.setlistRequestId,
+            slotId: args?.slotId,
+            source: args?.source,
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_perform: (args) => client.perform({
+            ...(args ?? {}),
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_take_control: (args) => client.takeControl({
+            ...(args ?? {}),
+            requestId: args?.requestId ?? randomUUID(),
+        }),
+        hosted_help: () => ({
+            ...client.help(),
+            tools: TOOLS.map((t) => ({ name: t.name, title: t.title })),
+        }),
     };
 
     const write = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -441,12 +542,47 @@ async function main() {
             case 'initialize':
                 return reply(message.id, {
                     protocolVersion: message.params?.protocolVersion ?? '2024-11-05',
-                    capabilities: { tools: {} },
+                    capabilities: { tools: {}, resources: {}, prompts: {} },
                     serverInfo: SERVER_INFO,
                     instructions: INSTRUCTIONS,
                 });
             case 'ping':
                 return reply(message.id, {});
+            case 'resources/list':
+                return reply(message.id, {
+                    resources: [
+                        { uri: 'studio://playbook', name: 'Live DJ Playbook', mimeType: 'text/markdown' },
+                        { uri: 'studio://hooks', name: 'Studio DOM Hooks', mimeType: 'text/markdown' },
+                        { uri: 'studio://bench', name: 'Live DJ Bench Spec', mimeType: 'text/markdown' },
+                    ],
+                });
+            case 'resources/read': {
+                const uri = message.params?.uri;
+                const map = {
+                    'studio://playbook': '# StrudelAI Live DJ Playbook\nArm >= 2 phrases ahead, use hosted_take_wait, keep window visible, approvals are human.',
+                    'studio://hooks': '# Studio DOM Hooks\ndata-live-*, data-setlist-*, data-code-draft-*, data-code-*, data-ide-pair-*, data-performer-*.',
+                    'studio://bench': '# Live DJ Bench\nTasks: sunrise-64, drop-swap-32, copilot-duel-48, recovery-32, hidden-tab-32, performer-64.',
+                };
+                if (!map[uri]) return replyError(message.id, -32602, `Unknown resource: ${uri}`);
+                return reply(message.id, { contents: [{ uri, mimeType: 'text/markdown', text: map[uri] }] });
+            }
+            case 'prompts/list':
+                return reply(message.id, {
+                    prompts: [
+                        { name: 'perform_setlist', description: 'Perform a bar-locked live setlist.' },
+                        { name: 'copilot_answer', description: 'Write a key-accurate co-pilot answer.' },
+                    ],
+                });
+            case 'prompts/get': {
+                const name = message.params?.name;
+                if (name !== 'perform_setlist' && name !== 'copilot_answer') {
+                    return replyError(message.id, -32602, `Unknown prompt: ${name}`);
+                }
+                return reply(message.id, {
+                    description: name,
+                    messages: [{ role: 'user', content: { type: 'text', text: `Run ${name} using hosted_help and studio://playbook.` } }],
+                });
+            }
             case 'tools/list':
                 return reply(message.id, { tools: TOOLS.map(({ name, title, description, annotations }) => ({ name, title, description, inputSchema: INPUT_SCHEMAS[name], annotations })) });
             case 'tools/call': {

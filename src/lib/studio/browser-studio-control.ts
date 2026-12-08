@@ -1,4 +1,4 @@
-import type { LiveTake, LiveBoundary, LiveReceipt } from './liveTake';
+import type { LiveAppliedCheck, LiveTake, LiveBoundary, LiveReceipt } from './liveTake';
 import { CODE_STEMS, readCodeMixerStack } from './codeMixerRouting';
 import { sharedLiveTake } from './performanceProtocol';
 import { checkAssistantEdit } from './editorBridge';
@@ -21,7 +21,7 @@ export type BrowserPerformancePort = {
     take: LiveTake;
     scheduleSource(source: string, at: CueBoundary, current: () => boolean): void | Promise<void>;
     scheduleMix(operations: LiveMixOperation[], at: CueBoundary, current: () => boolean): void | Promise<void>;
-    commitSource(source: string, requestId: string): boolean;
+    commitSource(source: string, requestId: string): LiveAppliedCheck;
     commitMix(operations: LiveMixOperation[], requestId: string): boolean;
     cancel?(requestId: string): void;
 };

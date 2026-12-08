@@ -13,9 +13,14 @@ const REQUIRED_TOOLS = [
     'hosted_pair_request',
     'hosted_project_read',
     'hosted_take_status',
+    'hosted_take_wait',
     'hosted_draft_propose',
     'hosted_setlist_propose',
     'hosted_cue_arm',
+    'hosted_slot_fill',
+    'hosted_perform',
+    'hosted_take_control',
+    'hosted_help',
     'hosted_dj_propose_set',
 ];
 
@@ -126,12 +131,26 @@ export async function runHostedDoctor({
                 ? listJson.result.tools.map((t) => t.name)
                 : [];
             const missing = REQUIRED_TOOLS.filter((name) => !names.includes(name));
+            const resList = await fetchImpl(`${origin}${API_PREFIX}/mcp`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'mcp-session-id': mcpSessionId,
+                },
+                body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/list', params: {} }),
+                cache: 'no-store',
+                redirect: 'error',
+                signal: AbortSignal.timeout(timeoutMs),
+            });
+            const resJson = await resList.json().catch(() => null);
+            const uris = Array.isArray(resJson?.result?.resources) ? resJson.result.resources.map((r) => r.uri) : [];
+            const hasPlaybook = uris.includes('studio://playbook');
             checks.push({
                 id: 'mcp_handshake',
-                ok: listRes.ok && missing.length === 0,
-                detail: missing.length === 0
-                    ? `MCP ready · ${names.length} tools (${initJson.result.serverInfo.name} ${initJson.result.serverInfo.version})`
-                    : `MCP missing expected tools: ${missing.join(', ')}`,
+                ok: listRes.ok && missing.length === 0 && hasPlaybook,
+                detail: missing.length === 0 && hasPlaybook
+                    ? `MCP ready · ${names.length} tools · ${uris.length} resources (${initJson.result.serverInfo.name} ${initJson.result.serverInfo.version})`
+                    : `MCP missing expected tools/resources: ${missing.join(', ') || 'studio://playbook'}`,
             });
         }
     } catch (error) {
@@ -158,10 +177,13 @@ export async function runHostedDoctor({
             const client = new StudioHostedHttpClient({ baseUrl: origin, session, token, timeoutMs, fetch: fetchImpl });
             const project = await client.getProject();
             const takeStatus = await client.getTakeStatus();
+            const vis = takeStatus.pageVisible === undefined ? 'unknown' : takeStatus.pageVisible ? 'visible' : 'hidden';
+            const clockMode = takeStatus.workerClockActive ? 'worker' : 'main-thread';
+            const risk = takeStatus.timingRisk ? ' · timingRisk=true' : '';
             checks.push({
                 id: 'pairing_state',
                 ok: true,
-                detail: `Paired (rev ${project.revision}, take=${takeStatus.state}, bar=${takeStatus.bar})`,
+                detail: `Paired (rev ${project.revision}, take=${takeStatus.state}, bar=${takeStatus.bar}, page=${vis}, clock=${clockMode}${risk})`,
             });
         } catch (error) {
             checks.push({

@@ -5,6 +5,7 @@ import test from 'node:test';
 import { LiveTake, type LiveTakeCommand, type LiveTakeSnapshot } from './src/lib/studio/liveTake';
 import { isCheckTake, parseStoredLiveSetlist, sortSetlistCues } from './src/lib/studio/liveSetlist';
 import { extractCodeMixerTracks, replaceCodeMixerSection } from './src/lib/studio/codeMixerRouting';
+import { validatePerformerCode, validateSlotFillSource } from './src/lib/studio/liveSlotValidator';
 
 function fixture() {
     let t = 20.1;
@@ -75,7 +76,8 @@ test('rejected preparation and uncommitted edits never get an applied receipt', 
         assert.equal(f.take.receipt('invalid')?.status,'expired');
         const uncommitted=f.cue('not-evaluated',1);uncommitted.applied=()=>false;
         f.take.arm(uncommitted);
-        f.advance(26.1);
+        // F-028: expiry window is 2 full bars past boundary (boundary = 24, +2 bars = 28).
+        f.advance(28.1);
         assert.equal(f.take.receipt('not-evaluated')?.status,'expired');
         assert.deepEqual(f.take.snapshot().ledger,[]);
     } finally {f.take.dispose();}
@@ -213,4 +215,95 @@ test('F-007a/b: extractCodeMixerTracks and replaceCodeMixerSection splice valida
 
     const bad = replaceCodeMixerSection(score, 'melody', 'fetch("https://evil.example")');
     assert.equal(bad.ok, false);
+});
+
+test('F-028: late commit records actualBar and lateMs honestly, while explicit engine error expires immediately', () => {
+    const f = fixture();
+    try {
+        f.advance(22.2);
+        const commitState: { committedAt?: number } = {};
+        const lateCue = f.cue('late-ok', 1); // boundary = bar 2, audioTime = 24.0
+        lateCue.applied = () => (commitState.committedAt !== undefined ? { applied: true, committedAt: commitState.committedAt } : false);
+        assert.equal(f.take.arm(lateCue).status, 'armed');
+
+        // Still not committed at 24.2 (within 2-bar window -> stays armed).
+        f.advance(24.2);
+        assert.equal(f.take.receipt('late-ok')?.status, 'armed');
+
+        // Engine commits 350 ms late at 24.35 -> applied with lateMs = 350!
+        commitState.committedAt = 24.35;
+        f.advance(24.4);
+        const receipt = f.take.receipt('late-ok');
+        assert.equal(receipt?.status, 'applied');
+        assert.equal(receipt?.actualBar, 2);
+        assert.equal(receipt?.lateMs, 350);
+        assert.equal(f.take.snapshot().ledger[0]?.lateMs, 350);
+
+        // Explicit engine error expires immediately instead of waiting 2 bars.
+        const errCue = f.cue('err-now', 2); // bar 3, audioTime = 26.0
+        errCue.applied = () => ({ applied: false, error: 'Syntax error on evaluation' });
+        assert.equal(f.take.arm(errCue).status, 'armed');
+        f.advance(26.05);
+        const errReceipt = f.take.receipt('err-now');
+        assert.equal(errReceipt?.status, 'expired');
+        assert.match(errReceipt?.reason ?? '', /Syntax error on evaluation/);
+    } finally { f.take.dispose(); }
+});
+
+test('F-027: LiveTake drives its scheduler poll through an injected Worker ticker when available', () => {
+    let tickFn: (() => void) | null = null;
+    let cleared = 0;
+    let t = 20.1;
+    const take = new LiveTake({
+        clock: () => ({ audioTime: t, cycle: t / 2, secondsPerBar: 2, scheduledThrough: (t + 0.2) / 2 }),
+        ticker: () => ({
+            setInterval(cb) { tickFn = cb; return 42; },
+            clearInterval(id) { if (id === 42) { tickFn = null; cleared++; } },
+            isWorkerBacked: () => true,
+            dispose() { tickFn = null; },
+        }),
+    });
+    try {
+        take.begin({ bars: 8, bpm: 120, sections: [{ bar: 1, name: 'Intro' }], tailSeconds: 1 });
+        const fn = tickFn as (() => void) | null;
+        assert.ok(fn !== null, 'expected LiveTake to subscribe to injected worker ticker');
+        t = 24.1;
+        fn();
+        assert.equal(take.snapshot().bar, 2);
+    } finally {
+        take.dispose();
+        assert.ok(cleared >= 1);
+    }
+});
+
+test('Live DJ v2: validateSlotFillSource & validatePerformerCode enforce Strudel syntax, key, maxGain, sounds, and maxEventsPerBar', () => {
+    assert.deepEqual(
+        validateSlotFillSource('note("e4 g4 b4 d5").s("sine").gain(0.5)', {
+            key: 'E minor',
+            maxGain: 0.8,
+            sounds: ['sine', 'triangle'],
+            maxEventsPerBar: 8,
+        }),
+        { ok: true },
+    );
+
+    const badKey = validateSlotFillSource('note("f4 g#4 c5").s("sine").gain(0.5)', { key: 'E minor' });
+    assert.equal(badKey.ok, false);
+    if (!badKey.ok) assert.equal(badKey.code, 'constraint_violation');
+
+    const badGain = validateSlotFillSource('note("e4 g4").s("sine").gain(1.4)', { maxGain: 0.8 });
+    assert.equal(badGain.ok, false);
+    if (!badGain.ok) assert.equal(badGain.code, 'constraint_violation');
+
+    const badSound = validateSlotFillSource('note("e4 g4").s("sawtooth")', { sounds: ['sine', 'triangle'] });
+    assert.equal(badSound.ok, false);
+    if (!badSound.ok) assert.equal(badSound.code, 'constraint_violation');
+
+    const tooMany = validateSlotFillSource('note("e4 g4 b4 d5 e5").s("sine")', { maxEventsPerBar: 4 });
+    assert.equal(tooMany.ok, false);
+    if (!tooMany.ok) assert.equal(tooMany.code, 'constraint_violation');
+
+    const badSyntax = validatePerformerCode('s("bd*4").bank("RolandTR909")');
+    assert.equal(badSyntax.ok, false);
+    if (!badSyntax.ok) assert.equal(badSyntax.code, 'invalid_draft');
 });

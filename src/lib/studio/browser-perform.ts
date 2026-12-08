@@ -1,14 +1,28 @@
-import { hostedCueCommandSchema, type HostedCueCommand } from './hostedLanes';
+import {
+    hostedCueCommandSchema,
+    hostedPerformCommandSchema,
+    hostedSlotFillCommandSchema,
+    hostedTakeControlCommandSchema,
+    type HostedCueCommand,
+    type HostedPerformCommand,
+    type HostedSlotFillCommand,
+    type HostedTakeControlCommand,
+} from './hostedLanes';
 
 export type BrowserPerformAction = 'start' | 'stop';
 export type BrowserDjCommand = { type: 'dj'; action: 'play'; deck: 'A' | 'B' } |
     { type: 'dj'; action: 'perform_transition'; planRequestId: string } | { type: 'dj'; action: 'stop' };
 export type BrowserCueCommand = HostedCueCommand;
+export type BrowserSlotFillCommand = HostedSlotFillCommand;
+export type BrowserPerformerCommand = HostedPerformCommand;
+export type BrowserTakeControlCommand = HostedTakeControlCommand;
 /** Local-only lifetime check for an asynchronous hardware scheduler. */
 export type ApprovedBrowserDjCommand = BrowserDjCommand & { canSchedule?: () => boolean };
 export type DjDenial = 'not_shared' | 'user_action_required' | 'plan_not_ready' | 'deck_not_playing';
 export type CueDenial = 'setlist_not_approved' | 'draft_not_approved' | 'cue_already_fired' | 'no_active_take' | 'user_action_required' | 'late';
-type RelayRejection = DjDenial | CueDenial | 'late';
+export type SlotFillDenial = 'setlist_not_approved' | 'slot_not_found' | 'slot_deadline_passed' | 'constraint_violation' | 'invalid_draft' | 'no_active_take' | 'user_action_required' | 'late';
+export type PerformerDenial = 'control_expired' | 'rate_cap_exceeded' | 'invalid_draft' | 'no_active_take' | 'user_action_required' | 'late';
+type RelayRejection = DjDenial | CueDenial | SlotFillDenial | PerformerDenial | 'late';
 
 export type BrowserPerformAck = Readonly<
     { requestId: string; status: 'scheduled' }
@@ -16,16 +30,22 @@ export type BrowserPerformAck = Readonly<
     | { requestId: string; status: 'rejected'; reason: RelayRejection }
 >;
 
-export type BrowserPerformActivity = { requestId: string; action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' } & (
+export type BrowserPerformActivity = {
+    requestId: string;
+    action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' | 'slot_fill' | 'perform' | 'take_start' | 'take_stop';
+} & (
     { status: 'executed' }
     | { status: 'rejected'; reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed' }
 );
 
 type SyncAttempt = Readonly<{ commandAck?: BrowserPerformAck }>;
 type Parsed = { requestId: string; ttlMs: number } & (
-    | { action: BrowserPerformAction; dj?: undefined; cue?: undefined }
-    | { action: 'dj_play' | 'dj_stop' | 'dj_transition'; dj: BrowserDjCommand; cue?: undefined }
-    | { action: 'cue_arm' | 'cue_cancel'; cue: BrowserCueCommand; dj?: undefined }
+    | { action: BrowserPerformAction; dj?: undefined; cue?: undefined; slotFill?: undefined; performer?: undefined; takeControl?: undefined }
+    | { action: 'dj_play' | 'dj_stop' | 'dj_transition'; dj: BrowserDjCommand; cue?: undefined; slotFill?: undefined; performer?: undefined; takeControl?: undefined }
+    | { action: 'cue_arm' | 'cue_cancel'; cue: BrowserCueCommand; dj?: undefined; slotFill?: undefined; performer?: undefined; takeControl?: undefined }
+    | { action: 'slot_fill'; slotFill: BrowserSlotFillCommand; dj?: undefined; cue?: undefined; performer?: undefined; takeControl?: undefined }
+    | { action: 'perform'; performer: BrowserPerformerCommand; dj?: undefined; cue?: undefined; slotFill?: undefined; takeControl?: undefined }
+    | { action: 'take_start' | 'take_stop'; takeControl: BrowserTakeControlCommand; dj?: undefined; cue?: undefined; slotFill?: undefined; performer?: undefined }
 );
 type Delivery = Parsed & { expiresAt: number; ack: BrowserPerformAck };
 
@@ -61,6 +81,26 @@ function readDelivery(value: unknown): Parsed | undefined {
             cue: parsedCue.data,
         };
     }
+    if (command.type === 'slot_fill') {
+        const parsedSlot = hostedSlotFillCommandSchema.safeParse(command);
+        if (!parsedSlot.success) return;
+        return { requestId, ttlMs, action: 'slot_fill', slotFill: parsedSlot.data };
+    }
+    if (command.type === 'perform') {
+        const parsedPerf = hostedPerformCommandSchema.safeParse(command);
+        if (!parsedPerf.success) return;
+        return { requestId, ttlMs, action: 'perform', performer: parsedPerf.data };
+    }
+    if (command.type === 'take_control') {
+        const parsedTake = hostedTakeControlCommandSchema.safeParse(command);
+        if (!parsedTake.success) return;
+        return {
+            requestId,
+            ttlMs,
+            action: parsedTake.data.action === 'start' ? 'take_start' : 'take_stop',
+            takeControl: parsedTake.data,
+        };
+    }
     if (command.type !== 'dj') return;
     if (keys === 2 && command.action === 'stop') return { requestId, ttlMs, action: 'dj_stop', dj: { type: 'dj', action: 'stop' } };
     if (keys === 3 && command.action === 'play' && (command.deck === 'A' || command.deck === 'B')) return {
@@ -77,12 +117,30 @@ export type BrowserCuePort = {
     execute(command: BrowserCueCommand, requestId: string, expiresAt: number): boolean;
 };
 
-export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, dj, cue, onAction, now = () => performance.now() }: {
+export type BrowserSlotFillPort = {
+    check(command: BrowserSlotFillCommand): { ok: true; targetBar: number } | { ok: false; reason: SlotFillDenial };
+    execute(command: BrowserSlotFillCommand, requestId: string, expiresAt: number): boolean;
+};
+
+export type BrowserPerformerPort = {
+    check(command: BrowserPerformerCommand): { ok: true; targetBar?: number } | { ok: false; reason: PerformerDenial };
+    execute(command: BrowserPerformerCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
+};
+
+export type BrowserTakeControlPort = {
+    check(command: BrowserTakeControlCommand): { ok: true } | { ok: false; reason: PerformerDenial };
+    execute(command: BrowserTakeControlCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
+};
+
+export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute, dj, cue, slotFill, performer, takeControl, onAction, now = () => performance.now() }: {
     allowed: boolean;
     isAudioUnlocked: () => boolean;
     execute: (action: BrowserPerformAction, expiresAtMonotonic: number) => boolean;
     dj?: { check(command: BrowserDjCommand): DjDenial | undefined; execute(command: ApprovedBrowserDjCommand, requestId: string, expiresAt: number): boolean | Promise<boolean> };
     cue?: BrowserCuePort;
+    slotFill?: BrowserSlotFillPort;
+    performer?: BrowserPerformerPort;
+    takeControl?: BrowserTakeControlPort;
     onAction?: (event: BrowserPerformActivity) => void;
     now?: () => number;
 }) {
@@ -98,6 +156,21 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
             if (delivery.cue) {
                 if (!cue) return 'setlist_not_approved';
                 const checked = cue.check(delivery.cue);
+                return checked.ok ? undefined : checked.reason;
+            }
+            if (delivery.slotFill) {
+                if (!slotFill) return 'setlist_not_approved';
+                const checked = slotFill.check(delivery.slotFill);
+                return checked.ok ? undefined : checked.reason;
+            }
+            if (delivery.performer) {
+                if (!performer) return 'control_expired';
+                const checked = performer.check(delivery.performer);
+                return checked.ok ? undefined : checked.reason;
+            }
+            if (delivery.takeControl) {
+                if (!takeControl) return 'control_expired';
+                const checked = takeControl.check(delivery.takeControl);
                 return checked.ok ? undefined : checked.reason;
             }
             return isAudioUnlocked() ? undefined : 'user_action_required';
@@ -131,6 +204,30 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
             if (delivery.cue.action === 'arm' && checked.targetBar !== undefined) {
                 return Object.freeze({ requestId, status: 'armed', targetBar: checked.targetBar });
             }
+            return Object.freeze({ requestId, status: 'scheduled' });
+        }
+        if (delivery.slotFill) {
+            if (!slotFill) return Object.freeze({ requestId, status: 'rejected', reason: 'setlist_not_approved' });
+            const checked = slotFill.check(delivery.slotFill);
+            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            return Object.freeze({ requestId, status: 'armed', targetBar: checked.targetBar });
+        }
+        if (delivery.performer) {
+            if (!performer) return Object.freeze({ requestId, status: 'rejected', reason: 'control_expired' });
+            const checked = performer.check(delivery.performer);
+            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
+            if (checked.targetBar !== undefined) {
+                return Object.freeze({ requestId, status: 'armed', targetBar: checked.targetBar });
+            }
+            return Object.freeze({ requestId, status: 'scheduled' });
+        }
+        if (delivery.takeControl) {
+            if (!takeControl) return Object.freeze({ requestId, status: 'rejected', reason: 'control_expired' });
+            const checked = takeControl.check(delivery.takeControl);
+            if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
+            if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
             return Object.freeze({ requestId, status: 'scheduled' });
         }
         const reason = denied(delivery);
@@ -186,7 +283,13 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
                         ? dj?.execute({ ...delivery.dj, canSchedule: () => !closed && now() < delivery.expiresAt }, delivery.requestId, delivery.expiresAt) ?? false
                         : delivery.cue
                             ? cue?.execute(delivery.cue, delivery.requestId, delivery.expiresAt) ?? false
-                            : execute(delivery.action, delivery.expiresAt);
+                            : delivery.slotFill
+                                ? slotFill?.execute(delivery.slotFill, delivery.requestId, delivery.expiresAt) ?? false
+                                : delivery.performer
+                                    ? performer?.execute(delivery.performer, delivery.requestId, delivery.expiresAt) ?? false
+                                    : delivery.takeControl
+                                        ? takeControl?.execute(delivery.takeControl, delivery.requestId, delivery.expiresAt) ?? false
+                                        : execute(delivery.action, delivery.expiresAt);
                 } catch { /* Keep a rejected outcome. */ }
                 const report = (scheduled: boolean) => {
                     if (closed) return;

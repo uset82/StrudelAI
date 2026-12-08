@@ -1,0 +1,80 @@
+[
+  {
+    "taskId": "hidden-tab-32",
+    "mode": "hidden-tab",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 100,
+    "cues": "3/3",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T07:51:29.580Z"
+  },
+  {
+    "taskId": "performer-64",
+    "mode": "performer",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 100,
+    "cues": "3/3",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T07:55:49.122Z"
+  },
+  {
+    "taskId": "recovery-32",
+    "mode": "recovery",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 100,
+    "cues": "3/2",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T07:53:10.385Z"
+  },
+  {
+    "taskId": "sunrise-64",
+    "mode": "setlist",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 100,
+    "cues": "11/10",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T07:49:23.311Z"
+  },
+  {
+    "taskId": "copilot-duel-48",
+    "mode": "copilot",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 97,
+    "cues": "3/3",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T08:02:13.856Z"
+  },
+  {
+    "taskId": "drop-swap-32",
+    "mode": "setlist",
+    "model": "scripted-reference",
+    "ide": "mcp-reference",
+    "target": "http://127.0.0.1:3172",
+    "passed": true,
+    "totalScore": 97,
+    "cues": "3/3",
+    "peakDbfs": -1.11,
+    "lateQueries": 0,
+    "finishedAt": "2026-12-08T07:57:26.265Z"
+  }
+]

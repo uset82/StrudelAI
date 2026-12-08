@@ -1,0 +1,92 @@
+{
+  "id": "drop-swap-32",
+  "name": "Mid-set Drop Swap (32 bars)",
+  "mode": "setlist",
+  "bars": 32,
+  "bpm": 128,
+  "key": "E minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 3,
+  "sectionsText": "1 Intro\n9 Groove\n17 Drop\n25 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").gain(0.75),\n  // BASS\n  note(\"e2 ~ e2 g2\").s(\"triangle\").lpf(460).gain(0.5),\n  // MELODY\n  note(\"e4 ~ g4 b4\").s(\"sine\").gain(0.32),\n  // VOICE\n  silence,\n  // FX\n  silence\n)",
+  "setlist": {
+    "version": 1,
+    "name": "Drop Swap Base",
+    "bpm": 128,
+    "endBar": 32,
+    "cues": [
+      {
+        "id": "ds-groove",
+        "bar": 9,
+        "label": "Groove",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, RolandTR909_hh*8]\").gain(0.78)" }
+        ]
+      },
+      {
+        "id": "ds-drop-orig",
+        "bar": 17,
+        "label": "Drop (original)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "bass", "source": "note(\"e2 e2 g2 a2\").s(\"sawtooth\").lpf(720).gain(0.58)" }
+        ]
+      },
+      {
+        "id": "ds-outro-ramp",
+        "bar": 25,
+        "label": "Outro bass fade",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.9,
+        "to": 0.3,
+        "durationBars": 4
+      }
+    ]
+  },
+  "swapAtBar": 10,
+  "replacementSetlist": {
+    "version": 1,
+    "name": "Drop Swap Alt",
+    "bpm": 128,
+    "endBar": 32,
+    "cues": [
+      {
+        "id": "ds-groove",
+        "bar": 9,
+        "label": "Groove",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, RolandTR909_hh*8]\").gain(0.78)" }
+        ]
+      },
+      {
+        "id": "ds-drop-alt",
+        "bar": 17,
+        "label": "Drop (swapped)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "bass", "source": "note(\"e2 g2 b2 d3 e2 b1 g2 a2\").s(\"sawtooth\").lpf(980).gain(0.6)" },
+          { "trackId": "melody", "source": "note(\"e5 d5 b4 g4 e4 g4 b4 d5\").s(\"triangle\").gain(0.38)" }
+        ]
+      },
+      {
+        "id": "ds-outro-ramp",
+        "bar": 25,
+        "label": "Outro bass fade",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.9,
+        "to": 0.3,
+        "durationBars": 4
+      }
+    ]
+  },
+  "acceptance": {
+    "minAppliedOnBar": 3,
+    "plannedCues": 3,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0
+  }
+}

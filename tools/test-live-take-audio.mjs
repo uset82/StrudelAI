@@ -13,7 +13,7 @@ const bundle = await build({
         b.onResolve({filter:/^(superdough|\.\/studioMeter)$/},args=>({path:args.path,namespace:'audio-fixture'}));
         b.onLoad({filter:/.*/,namespace:'audio-fixture'},({path})=>({contents:path==='superdough'
             ? 'export const ensureCodeStemOutput = id => window.inputs[id]; export const ensureCodeStemGate = id => window.gates[id]; export const getCodeMixerInput = () => null'
-            : 'export const getStudioMasterOutput = () => window.master; export const getMeterChannels = () => null; export const getOutputAnalyser = () => null; export const readStudioOrbitLevel = () => null'}));
+            : 'export const getStudioMasterOutput = () => window.master; export const ensureStudioMasterLimiter = master => master; export const getMeterChannels = () => null; export const getOutputAnalyser = () => null; export const readStudioOrbitLevel = () => null'}));
     }}],
 });
 const browser = await chromium.launch({

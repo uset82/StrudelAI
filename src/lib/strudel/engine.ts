@@ -15,8 +15,9 @@ import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import type { LiveClock } from '@/lib/studio/liveTake';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
+import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
-export { prepareStudioSamples };
+export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
 
 const scheduledHapFeed = createScheduledHapFeed();
 let replState: { evalError?: unknown } | undefined;
@@ -1314,9 +1315,14 @@ export async function initAudio() {
 
         await ensureSynths(ctx);
 
+        // F-027: Back Cyclist's zyklus clock with a lazy dedicated Web Worker (25-40ms tick)
+        // created only after the user gesture so hidden tabs never drop score cues.
+        const workerTicker = ensureStudioWorkerTicker();
         const { scheduler, evaluate: replEvaluate, state } = webaudioRepl({
             getTime: () => ctx.currentTime,
             editPattern: switchAtStudioBar,
+            setInterval: (fn: () => void, ms?: number) => workerTicker.setInterval(fn, Math.min(Math.max(25, Math.round(ms ?? 25)), 25)),
+            clearInterval: (id: number) => workerTicker.clearInterval(id),
             defaultOutput: (hap: ScheduledGardenHap, deadline: number, duration: number, cps: number, time: number) => {
                 if (scheduledHapFeed.active) scheduledHapFeed.publish(hap.value, time, duration);
                 if (gardenCapture && isGardenRackOutput(hap, gardenCapture.orbit)) {
@@ -1394,6 +1400,8 @@ export async function captureGardenPhrase(trackId: InstrumentType, bpm: number, 
 }
 
 const pendingAudioLayers = new Map<string, symbol>();
+const layerResetGenerations = new Map<string, number>();
+let globalStopGeneration = 0;
 let activeDraftSlots: ReadonlyMap<number, PatternQuery> = new Map();
 let layerUpdateQueue: Promise<unknown> = Promise.resolve();
 let studioUpdateGeneration = 0;
@@ -1403,9 +1411,19 @@ export function readLiveTakeClock(): LiveClock | null {
     const context: AudioContext = superdough.getAudioContext();
     if (!context || context.state !== 'running') return null;
     const audioTime = context.currentTime;
+    // When setCps() just ran (num_ticks_since_cps_change === 0), Cyclist will anchor its
+    // next tick at (lastEnd, clock.getPhase()). Using that anchor avoids tempo-change phase drift.
+    const nextPhase = typeof scheduler.clock?.getPhase === 'function' ? scheduler.clock.getPhase() : 0;
+    const pendingCpsAnchor =
+        scheduler.num_ticks_since_cps_change === 0 &&
+        Number.isFinite(scheduler.lastEnd) &&
+        Number.isFinite(nextPhase) &&
+        nextPhase > 0;
+    const anchorCycles = pendingCpsAnchor ? scheduler.lastEnd : scheduler.num_cycles_at_cps_change;
+    const anchorSeconds = pendingCpsAnchor ? nextPhase : scheduler.seconds_at_cps_change;
     // Invert Cyclist's onTrigger timestamp, including the latency it adds to every hap.
-    const cycle = scheduler.num_cycles_at_cps_change +
-        (audioTime - scheduler.seconds_at_cps_change - scheduler.latency) * scheduler.cps;
+    const cycle = anchorCycles +
+        (audioTime - anchorSeconds - scheduler.latency) * scheduler.cps;
     return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / scheduler.cps,
         alarm: (when, fn) => {
             const source = context.createBufferSource();
@@ -1425,6 +1443,7 @@ export function readLiveTakeClock(): LiveClock | null {
 type CycleChange = { current: () => boolean; committed: () => void; boundary?: number; requestId?: string };
 type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
 let queuedCodeCycles: QueuedCodeCycle[] = [];
+let pendingCodeCycleUpdates = 0;
 
 export function cancelQueuedCodeCycle(requestId?: string) {
     if (!requestId) {
@@ -1446,8 +1465,18 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
     if (typeof window === 'undefined') return;
     if (transportStart && !transportStart.canStart()) return;
 
-    const pending = Symbol(layerId);
-    pendingAudioLayers.set(layerId, pending);
+    // Full-layer updates supersede earlier pending full-layer updates via pendingAudioLayers.
+    // Additive cycleChange cues (F-011 / F-027) must NEVER cancel each other when multiple
+    // setlist score cues are armed back-to-back; they only yield to a layer reset or cue cancel.
+    const pending = cycleChange ? null : Symbol(layerId);
+    const expectedResetGen = cycleChange
+        ? (layerResetGenerations.get(layerId) ?? 0)
+        : (layerResetGenerations.get(layerId) ?? 0) + 1;
+    const expectedStopGen = globalStopGeneration;
+    if (pending) {
+        pendingAudioLayers.set(layerId, pending);
+        layerResetGenerations.set(layerId, expectedResetGen);
+    }
     try {
         if (!isInitialized) {
             if (transportStart) return; // A remote start must never initialize the audio graph.
@@ -1455,8 +1484,19 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
         }
         await prepareStudioSamples(code);
 
+        const isCodeCycleChange = Boolean(cycleChange && layerId === 'code-editor');
+        if (isCodeCycleChange) pendingCodeCycleUpdates += 1;
         const update = layerUpdateQueue.then(async () => {
-            if (pendingAudioLayers.get(layerId) !== pending) return;
+            if (isCodeCycleChange) pendingCodeCycleUpdates = Math.max(0, pendingCodeCycleUpdates - 1);
+            if (pending) {
+                if (pendingAudioLayers.get(layerId) !== pending) return;
+            } else if (
+                globalStopGeneration !== expectedStopGen ||
+                (layerResetGenerations.get(layerId) ?? 0) !== expectedResetGen ||
+                !cycleChange?.current()
+            ) {
+                return;
+            }
             if (transportStart && !transportStart.canStart()) return;
 
             const previous = audioLayers.get(layerId);
@@ -1483,7 +1523,10 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 };
                 queuedCodeCycles = [...queuedCodeCycles, staged].sort((a, b) => a.boundary - b.boundary);
                 try {
-                    await evaluateLayers();
+                    // Batch back-to-back setlist cue armings into a single replEvaluate once the queue drains.
+                    if (pendingCodeCycleUpdates === 0) {
+                        await evaluateLayers();
+                    }
                     transportStart?.committed();
                 } catch (error) {
                     queuedCodeCycles = queuedCodeCycles.filter((item) => item !== staged);
@@ -1522,7 +1565,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
         layerUpdateQueue = update.catch(() => {});
         await update;
     } finally {
-        if (pendingAudioLayers.get(layerId) === pending) pendingAudioLayers.delete(layerId);
+        if (pending && pendingAudioLayers.get(layerId) === pending) pendingAudioLayers.delete(layerId);
     }
 }
 
@@ -1591,6 +1634,7 @@ async function evaluateLayers() {
  */
 export function stopAudio() {
     studioUpdateGeneration++;
+    globalStopGeneration++;
     queuedCodeCycles = [];
     mainLayerIsPAT = false;
     gardenCapture?.cancel();

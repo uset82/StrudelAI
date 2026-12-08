@@ -11,7 +11,7 @@ import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnn
 import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/voicePlan';
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
 import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
-import { createBrowserPerformSession, type BrowserCuePort, type BrowserPerformActivity } from '@/lib/studio/browser-perform';
+import { createBrowserPerformSession, type BrowserCuePort, type BrowserPerformActivity, type BrowserPerformerPort, type BrowserSlotFillPort, type BrowserTakeControlPort } from '@/lib/studio/browser-perform';
 import { createBrowserStudioControl, type BrowserStudioControl, type BrowserControlPort, type ControlReview } from '@/lib/studio/browser-studio-control';
 import type { StudioDirectAck } from '@/lib/studio/browser-pairing-types';
 import { browserSharedSnapshot, browserWireAck } from '@/lib/studio/browser-shared-lanes';
@@ -20,17 +20,31 @@ import { isHostedBrowserRangeDraft } from '@/lib/studio/browser-range-draft';
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import type { HostedPairingStatus } from '@/lib/studio/discovery';
 import { hostedPendingMultiTrackDraftSchema, hostedPendingSetlistDraftSchema, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedTakeStatus } from '@/lib/studio/hostedLanes';
-import type { HostedPendingPairRequestView, HostedReissueCodeResult, HostedRenewResult } from '@/lib/studio/hosted/types';
+import type { HostedPendingPairRequestView, HostedReissueCodeResult, HostedRenewResult, HostedRevokeControlResult } from '@/lib/studio/hosted/types';
+import { peekStudioWorkerTicker } from '@/lib/strudel/workerTicker';
 import { browserEditorCommandSchema, type StudioEditorCommandAck, type StudioPairedArrangementDraft, type StudioPairedMixerEdit, type StudioPairedMultiTrackDraft, type StudioPairedSsnnPreset, type StudioPairedTrackProposal, type StudioPairedVoicePreset, type StudioPairingAck, type StudioPairingDraft } from '@/lib/studio/browser-pairing-types';
 import { editorError, type EditorCommand, type EditorCommandResult } from '@/lib/studio/editorBridge';
 import type { CodeEditorBridge } from '@/hooks/useCodeEditorBridge';
 
 const development = process.env.NODE_ENV === 'development';
 const qaPairingOrigin = process.env.NEXT_PUBLIC_AETHER_QA_HOSTED_PAIRING_ORIGIN;
-const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-300/60 disabled:opacity-40';
+const button = 'rounded border border-white/15 px-2 py-1 text-[11px] text-[var(--g3d-bone)] hover:border-[var(--g3d-brass)] disabled:opacity-40';
 type OwnerCredentials = { sessionId: string; code: string; ownerToken: string; expiresAt: number; pairExpiresAt: number };
-type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; scopes: readonly string[]; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
-type SyncReply = { pending: unknown; paired: boolean; direct?: boolean; expiresAt?: number };
+type OwnerSession = OwnerCredentials & { relay: BrowserPairingRelay; scopes: string[]; controlExpiresAt?: number | null; clientLabel?: string; direct?: BrowserStudioControl; directResults: Map<string, StudioDirectAck>; allowDraft: boolean; allowEdit: boolean; allowPerform: boolean; allowControl: boolean; shareEditor: boolean; shareArrangement: boolean; shareSsnn: boolean; shareVoice: boolean; shareMixer: boolean; dj: ReturnType<typeof createDjBrowserSession>; shareDj: boolean; shareGarden: boolean };
+type SyncReply = { pending: unknown; paired: boolean; direct?: boolean; expiresAt?: number; controlExpiresAt?: number | null; scopes?: string[] };
+
+export interface PerformerModeStatus {
+    active: boolean;
+    clientLabel: string;
+    controlExpiresAt: number | null;
+    revokeControl: () => Promise<void>;
+}
+
+export interface IdePairApprovalHandle {
+    approve: (req: HostedPendingPairRequestView, decision: { grantControl: boolean; performerMinutes: number }) => Promise<void>;
+    deny: (req: HostedPendingPairRequestView) => Promise<void>;
+    revokeControl: () => Promise<void>;
+}
 
 const PAIRING_PREFS_KEY = 'aether:pairing-prefs:v1';
 type PairingPrefs = {
@@ -106,6 +120,12 @@ const activityReasons: Record<Extract<BrowserPerformActivity, { status: 'rejecte
     draft_not_approved: 'Review the draft in the Code view first',
     cue_already_fired: 'That cue bar has already passed',
     no_active_take: 'Start a live take before arming timed cues',
+    slot_not_found: 'That co-pilot slot is not in an approved setlist',
+    slot_deadline_passed: 'The fill deadline for that co-pilot slot already passed',
+    constraint_violation: 'The slot pattern violated the approved constraints',
+    control_expired: 'Performer mode has expired or was stopped',
+    rate_cap_exceeded: 'Performer mode per-bar rate cap was exceeded',
+    invalid_draft: 'The proposed Strudel pattern failed validation',
     late: 'The command expired',
     unconfirmed: 'The server did not confirm the command',
     disconnected: 'The pairing disconnected',
@@ -207,11 +227,11 @@ async function relay<T>(config: BrowserPairingRelay, path: string, body: object,
     return payload.result;
 }
 
-function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync' | 'renew' | 'reissue-code') {
+function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync' | 'renew' | 'reissue-code' | 'revoke-control') {
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, onSyncRttMs }: {
+export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, pairApprovalRef, onPerformerStateChange, onIdePairDecided, onSyncRttMs }: {
     directPort: BrowserControlPort;
     project: StudioProject;
     projectName: string;
@@ -241,6 +261,12 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     takeStatus?: () => HostedTakeStatus | undefined;
     stagePairedSetlist?: (draft: HostedPendingSetlistDraft) => StudioPairingAck;
     cuePort?: BrowserCuePort;
+    slotFillPort?: BrowserSlotFillPort;
+    performerPort?: BrowserPerformerPort;
+    takeControlPort?: BrowserTakeControlPort;
+    pairApprovalRef?: React.MutableRefObject<IdePairApprovalHandle | null>;
+    onPerformerStateChange?: (status: PerformerModeStatus | null) => void;
+    onIdePairDecided?: (requestId: string) => void;
     onSyncRttMs?: (rttMs: number) => void;
 }) {
     const [hostedPairing, setHostedPairing] = useState<HostedPairingStatus | null>(null);
@@ -281,10 +307,12 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const [remoteActivity, setRemoteActivity] = useState<RemoteActivity[]>([]);
     const [editorActivity, setEditorActivity] = useState<EditorActivity[]>([]);
     const currentSession = useRef<OwnerSession | null>(null);
+    const lastExpiresRenderAt = useRef(0);
     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
     const lastAutoRenewAt = useRef(0);
-    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, onSyncRttMs });
+    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs });
+    const rootApprovalManaged = Boolean(pairApprovalRef);
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
     const publicForm = connectionRequest !== null;
@@ -345,15 +373,15 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         return () => controller.abort();
     }, []);
 
-    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, onSyncRttMs }; },
-        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, onSyncRttMs]);
+    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs }; },
+        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs]);
 
-    // F-017: Poll pending IDE-initiated pairing requests on the hosted relay so the musician sees the approval banner.
+    // F-017: Poll pending IDE-initiated pairing requests only when NOT lifted to root IdePairApprovalSheet (F-030).
     const relayOriginKey = relayConfig.origin;
     const relayPrefixKey = relayConfig.prefix;
     const relayHostedFixtureKey = relayConfig.hostedFixture;
     useEffect(() => {
-        if (!relayPrefixKey || hostedPairing !== 'enabled') {
+        if (rootApprovalManaged || !relayPrefixKey || hostedPairing !== 'enabled') {
             setPendingPairRequests([]);
             return;
         }
@@ -404,7 +432,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             window.clearTimeout(timer);
             window.removeEventListener('online', onOnline);
         };
-    }, [relayOriginKey, relayPrefixKey, relayHostedFixtureKey, hostedPairing]);
+    }, [rootApprovalManaged, relayOriginKey, relayPrefixKey, relayHostedFixtureKey, hostedPairing]);
 
     useEffect(() => {
         const end = () => {
@@ -424,6 +452,33 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         if (!session) return;
         const controller = new AbortController();
         let timer: number | undefined;
+        let timerUsingWorker = false;
+        const clearPollTimer = () => {
+            if (timer === undefined) return;
+            const ticker = peekStudioWorkerTicker();
+            if (timerUsingWorker && ticker) ticker.clearInterval(timer);
+            else window.clearTimeout(timer);
+            timer = undefined;
+            timerUsingWorker = false;
+        };
+        const schedulePoll = (ms: number, preferWorker: boolean) => {
+            if (!isCurrent()) return;
+            clearPollTimer();
+            const ticker = preferWorker ? peekStudioWorkerTicker() : null;
+            if (ticker?.isWorkerBacked()) {
+                timerUsingWorker = true;
+                timer = ticker.setInterval(() => {
+                    clearPollTimer();
+                    void poll();
+                }, ms);
+            } else {
+                timerUsingWorker = false;
+                timer = window.setTimeout(() => {
+                    timer = undefined;
+                    void poll();
+                }, ms);
+            }
+        };
         let ack: StudioDirectAck | StudioEditorCommandAck | undefined;
         const directResults = session.directResults;
         let lastAck: StudioPairingAck | undefined;
@@ -433,7 +488,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         let lastSentDjAck: StudioPairingAck | undefined;
         const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
         const perform = createBrowserPerformSession({
-            allowed: Boolean(session.relay.prefix) && session.allowPerform,
+            allowed: Boolean(session.relay.prefix) && (session.allowPerform || session.allowControl),
             dj: { check: session.dj.check, execute: (command, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
                 && performance.now() < deadline && session.dj.execute(command, id) },
             cue: {
@@ -442,6 +497,41 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     : { ok: false, reason: 'setlist_not_approved' },
                 execute: (cmd, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
                     && performance.now() < deadline && Boolean(currentProps.current.cuePort?.execute(cmd, id, deadline)),
+            },
+            slotFill: {
+                check: (cmd) => currentProps.current.slotFillPort
+                    ? currentProps.current.slotFillPort.check(cmd)
+                    : { ok: false, reason: 'setlist_not_approved' },
+                execute: (cmd, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
+                    && performance.now() < deadline && Boolean(currentProps.current.slotFillPort?.execute(cmd, id, deadline)),
+            },
+            performer: {
+                check: (cmd) => {
+                    const controlValid = session.allowControl && (!session.controlExpiresAt || session.controlExpiresAt > Date.now());
+                    if (!controlValid) return { ok: false, reason: 'control_expired' };
+                    return currentProps.current.performerPort
+                        ? currentProps.current.performerPort.check(cmd)
+                        : { ok: false, reason: 'control_expired' };
+                },
+                execute: (cmd, id, deadline) => {
+                    const controlValid = session.allowControl && (!session.controlExpiresAt || session.controlExpiresAt > Date.now());
+                    if (!controlValid || !isCurrent() || !navigator.onLine || Date.now() >= session.expiresAt || performance.now() >= deadline) return false;
+                    return currentProps.current.performerPort?.execute(cmd, id, deadline) ?? false;
+                },
+            },
+            takeControl: {
+                check: (cmd) => {
+                    const controlValid = session.allowControl && (!session.controlExpiresAt || session.controlExpiresAt > Date.now());
+                    if (!controlValid) return { ok: false, reason: 'control_expired' };
+                    return currentProps.current.takeControlPort
+                        ? currentProps.current.takeControlPort.check(cmd)
+                        : { ok: false, reason: 'control_expired' };
+                },
+                execute: (cmd, id, deadline) => {
+                    const controlValid = session.allowControl && (!session.controlExpiresAt || session.controlExpiresAt > Date.now());
+                    if (!controlValid || !isCurrent() || !navigator.onLine || Date.now() >= session.expiresAt || performance.now() >= deadline) return false;
+                    return currentProps.current.takeControlPort?.execute(cmd, id, deadline) ?? false;
+                },
             },
             isAudioUnlocked: () => currentProps.current.isTransportAudioUnlocked(),
             execute: (action, expiresAt) => currentProps.current.performPairedTransport(action,
@@ -510,6 +600,29 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 currentProps.current.onSyncRttMs?.(Math.max(1, performance.now() - syncStartedMs));
                 if (typeof result.expiresAt === 'number' && Number.isFinite(result.expiresAt) && result.expiresAt > session.expiresAt) {
                     session.expiresAt = result.expiresAt;
+                    const nowTs = Date.now();
+                    if (nowTs - lastExpiresRenderAt.current >= 5000) {
+                        lastExpiresRenderAt.current = nowTs;
+                        setNowMs(nowTs);
+                    }
+                }
+                if (Array.isArray(result.scopes)) {
+                    session.scopes = [...result.scopes];
+                    session.allowControl = result.scopes.includes('control');
+                }
+                if (result.controlExpiresAt !== undefined) {
+                    const prevControl = session.controlExpiresAt ?? null;
+                    session.controlExpiresAt = result.controlExpiresAt;
+                    const activeControl = Boolean(session.allowControl && result.controlExpiresAt && result.controlExpiresAt > Date.now());
+                    if (!activeControl && prevControl) {
+                        session.allowControl = false;
+                        currentProps.current.onPerformerStateChange?.(null);
+                    }
+                } else if (session.controlExpiresAt && session.controlExpiresAt <= Date.now()) {
+                    session.controlExpiresAt = null;
+                    session.allowControl = false;
+                    session.scopes = session.scopes.filter((s) => s !== 'control');
+                    currentProps.current.onPerformerStateChange?.(null);
                 }
                 // F-016: auto-renew in the background when < 5 min remain on a hosted session (capped at 4h server-side).
                 if (session.relay.prefix && session.expiresAt - now < 5 * 60_000 && now - lastAutoRenewAt.current > 30_000) {
@@ -536,7 +649,8 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (navigator.onLine) perform.acceptSync(attempt, result);
                 else perform.failSync(attempt);
                 attempt = undefined;
-                retryDelay = perform.hasPendingAck() ? 100 : 750;
+                const takeRunningNow = tsSnapshot?.state === 'running';
+                retryDelay = perform.hasPendingAck() ? 100 : takeRunningNow ? 380 : 750;
                 if (reviewed) {
                     reviewedAcks.current.delete(reviewed.requestId);
                     directResults.set(reviewed.requestId, reviewed);
@@ -663,6 +777,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (attempt) perform.failSync(attempt);
                 if (error instanceof PairingRefused && (error.status === 401 || error.status === 403)) {
                     session.direct?.close(); session.dj.close(); perform.close(); currentSession.current = null; setSession(null); setPaired(false);
+                    currentProps.current.onPerformerStateChange?.(null);
                     setReview(null); setNotice('Pairing is no longer authorized. Remote automation was cancelled.'); return;
                 }
                 setPaired(false);
@@ -670,7 +785,8 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 setNotice(error instanceof TypeError ? `${service} is unreachable. Waiting to reconnect.` : `${service} did not accept this session. Disconnect and try again.`);
                 retryDelay = Math.min(6000, Math.max(1500, retryDelay * 2));
             }
-            if (isCurrent()) timer = window.setTimeout(() => void poll(), retryDelay);
+            const takeRunningAfter = currentProps.current.takeStatus?.()?.state === 'running';
+            if (isCurrent()) schedulePoll(retryDelay, Boolean(takeRunningAfter));
         };
         void poll();
         return () => {
@@ -679,7 +795,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             session.dj.close();
             if (djEvents.current === session.dj) djEvents.current = null;
             if (performSession.current === perform) performSession.current = null;
-            window.clearTimeout(timer);
+            clearPollTimer();
         };
     }, [session, djEvents, garden, onGardenExchange]);
 
@@ -721,7 +837,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 throw new Error('Invalid Studio pairing response.');
             }
             const active: OwnerSession = {
-                ...result, ...shared, scopes, relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'),
+                ...result, ...shared, scopes: [...scopes], relay: relayConfig, direct, allowDraft: scopes.includes('draft'), allowEdit: scopes.includes('edit'), allowPerform: scopes.includes('perform'), allowControl: scopes.includes('control'),
                 directResults: new Map(), shareDj: sharingDj, shareGarden:sharingGarden, dj,
             };
             if (publicRequest) {
@@ -792,6 +908,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         performSession.current?.close();
         setSession(null);
         setPaired(false);
+        currentProps.current.onPerformerStateChange?.(null);
         setBusy(true);
         try {
             // Once revoked there can be no authorized sync. Report cancellation first, but
@@ -853,7 +970,38 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         }
     };
 
-    const decideIdePairRequest = async (req: HostedPendingPairRequestView, decision: 'approve' | 'deny') => {
+    const revokePerformerControl = async () => {
+        const active = currentSession.current;
+        if (!active) {
+            currentProps.current.onPerformerStateChange?.(null);
+            return;
+        }
+        // Immediately strip Performer mode locally so UI & gates respond with zero lag while playback keeps running.
+        active.allowControl = false;
+        active.controlExpiresAt = null;
+        active.scopes = active.scopes.filter((scope) => scope !== 'control');
+        currentProps.current.onPerformerStateChange?.(null);
+        setNowMs(Date.now());
+        if (!active.relay.prefix) return;
+        try {
+            const res = await relay<HostedRevokeControlResult>(active.relay, ownerPath(active, 'revoke-control'), {}, {
+                token: active.ownerToken,
+                signal: AbortSignal.timeout(4000),
+            });
+            if (Array.isArray(res?.scopes)) {
+                active.scopes = [...res.scopes];
+            }
+            setNotice('Performer mode stopped. Music keeps playing; AI is back to review-gated access.');
+        } catch {
+            setNotice('Performer mode stopped locally. Music keeps playing.');
+        }
+    };
+
+    const decideIdePairRequest = async (
+        req: HostedPendingPairRequestView,
+        decision: 'approve' | 'deny',
+        options?: { grantControl?: boolean; performerMinutes?: number },
+    ) => {
         if (!relayConfig.prefix) return;
         setBusy(true);
         try {
@@ -862,13 +1010,19 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     signal: AbortSignal.timeout(4000),
                 });
                 setPendingPairRequests((prev) => prev.filter((item) => item.requestId !== req.requestId));
+                currentProps.current.onIdePairDecided?.(req.requestId);
                 setNotice(`Denied IDE connection request "${req.phrase}".`);
                 return;
             }
+            const grantControl = Boolean(options?.grantControl);
+            const performerMinutes = grantControl
+                ? Math.max(5, Math.min(60, Math.round(options?.performerMinutes ?? req.performerMinutes ?? 15)))
+                : undefined;
             let active = currentSession.current;
             if (!active) {
-                // Start a fresh non-control session matching the requested scopes.
-                const scopes = [...req.scopes];
+                const baseScopes = req.scopes.filter((s): s is 'read' | 'draft' | 'perform' => s !== 'control');
+                if (!baseScopes.includes('read')) baseScopes.unshift('read');
+                if (grantControl && !baseScopes.includes('perform')) baseScopes.push('perform');
                 const sharingEditor = shareEditor;
                 const editor = sharingEditor ? await currentProps.current.editorBridge.snapshot() : undefined;
                 const perfSnapshot = currentProps.current.livePerformance?.();
@@ -879,7 +1033,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const dj = createDjBrowserSession(Boolean(relayConfig.prefix) && shareDj, () => djPort.current, reviewDj);
                 const djSnapshot = dj.snapshot();
                 const started = await relay<OwnerCredentials>(relayConfig, '/v1/pair/start', {
-                    scopes,
+                    scopes: baseScopes,
                     snapshot: {
                         ...browserSharedSnapshot(currentProps.current.project, shared, { ...currentProps.current, editor, mixer: currentProps.current.mixer }, currentProps.current.meter),
                         ...(perfSnapshot ? { performance: perfSnapshot } : {}),
@@ -888,29 +1042,74 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     },
                 }, { signal: AbortSignal.timeout(4000) });
                 active = {
-                    ...started, ...shared, scopes, relay: relayConfig,
-                    allowDraft: scopes.includes('draft'), allowEdit: false, allowPerform: scopes.includes('perform'),
+                    ...started, ...shared,
+                    scopes: grantControl ? [...baseScopes, 'control'] : [...baseScopes],
+                    controlExpiresAt: grantControl && performerMinutes ? Date.now() + performerMinutes * 60_000 : null,
+                    clientLabel: req.clientLabel || 'Paired IDE',
+                    relay: relayConfig,
+                    allowDraft: baseScopes.includes('draft'), allowEdit: false, allowPerform: baseScopes.includes('perform') || grantControl, allowControl: grantControl,
                     directResults: new Map(), shareDj: Boolean(relayConfig.prefix) && shareDj, shareGarden: false, dj,
                 };
                 currentSession.current = active;
                 djEvents.current = dj;
                 setSession(active);
+            } else {
+                active.clientLabel = req.clientLabel || active.clientLabel || 'Paired IDE';
+                if (grantControl) {
+                    active.allowControl = true;
+                    active.allowPerform = true;
+                    if (!active.scopes.includes('control')) active.scopes = [...active.scopes, 'control'];
+                    active.controlExpiresAt = Date.now() + (performerMinutes ?? 15) * 60_000;
+                }
             }
-            await relay(relayConfig, `/v1/owner/pair-requests/${encodeURIComponent(req.requestId)}/decide`, {
-                decision: 'approve',
-                sessionId: active.sessionId,
-                ownerToken: active.ownerToken,
-            }, { signal: AbortSignal.timeout(4000) });
+            const decided = await relay<{ decision: string; controlExpiresAt?: number | null }>(
+                relayConfig,
+                `/v1/owner/pair-requests/${encodeURIComponent(req.requestId)}/decide`,
+                {
+                    decision: 'approve',
+                    sessionId: active.sessionId,
+                    ownerToken: active.ownerToken,
+                    ...(grantControl ? { grantControl: true, performerMinutes } : {}),
+                },
+                { signal: AbortSignal.timeout(4000) },
+            );
             active.code = '';
+            if (grantControl) {
+                const exp = typeof decided?.controlExpiresAt === 'number'
+                    ? decided.controlExpiresAt
+                    : active.controlExpiresAt ?? (Date.now() + (performerMinutes ?? 15) * 60_000);
+                active.controlExpiresAt = exp;
+                active.allowControl = true;
+                currentProps.current.onPerformerStateChange?.({
+                    active: true,
+                    clientLabel: active.clientLabel || 'Paired IDE',
+                    controlExpiresAt: exp,
+                    revokeControl: () => revokePerformerControl(),
+                });
+            }
             setPaired(true);
             setPendingPairRequests((prev) => prev.filter((item) => item.requestId !== req.requestId));
-            setNotice(`Approved IDE connection "${req.phrase}" (${active.scopes.join(', ')}).`);
-        } catch {
+            currentProps.current.onIdePairDecided?.(req.requestId);
+            setNotice(
+                grantControl
+                    ? `Performer mode enabled for ${active.clientLabel || 'Paired IDE'} (${performerMinutes} min). Press Esc or Stop AI anytime.`
+                    : `Approved IDE connection "${req.phrase}" (${active.scopes.join(', ')}).`,
+            );
+        } catch (err) {
             setNotice('Could not complete the IDE connection request.');
+            throw err;
         } finally {
             setBusy(false);
         }
     };
+
+    if (pairApprovalRef) {
+        pairApprovalRef.current = {
+            approve: (req, decision) => decideIdePairRequest(req, 'approve', decision),
+            deny: (req) => decideIdePairRequest(req, 'deny'),
+            revokeControl: () => revokePerformerControl(),
+        };
+    }
 
     const allowedEditorEdits = session?.allowEdit ?? (shareEditor && canEditEditor);
     const undoEditorActivity = async (entry: EditorActivity) => {
@@ -1002,8 +1201,13 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                             <span key={scope} data-pairing-scope-chip={scope} className="rounded-full border border-[var(--g3d-brass)]/50 bg-black/30 px-2 py-0.5 text-[10px] uppercase tracking-wide text-[var(--g3d-bone)]">{scope}</span>
                         ))}
                     </div>
-                    <span className="tabular-nums text-[var(--g3d-sage)]" data-pairing-countdown>{minsLeft} min left</span>
+                    <span className="tabular-nums text-[var(--g3d-sage)]" data-pairing-countdown>{minsLeft} min left{session.relay.prefix ? ' · renews while this tab is open' : ''}</span>
                     {!paired && codeSecsLeft > 0 && <span className="tabular-nums text-[var(--g3d-brass)]" data-pairing-code-countdown>Code: {codeSecsLeft}s</span>}
+                    {session.allowControl && (
+                        <button type="button" data-pairing-revoke-control className="optical-key optical-key--secondary" disabled={busy} onClick={() => void revokePerformerControl()}>
+                            Stop AI
+                        </button>
+                    )}
                     {session.shareArrangement && <span className="text-slate-400">{arrangement ? 'Arrange shared' : 'Arrange too large or unavailable to share'}</span>}
                     {session.shareSsnn && <span className="text-slate-400">{ssnn ? 'SSNN settings shared' : 'SSNN settings unavailable to share'}</span>}
                     {session.shareVoice && <span className="text-slate-400">{voice ? 'Voice effects shared' : 'Voice settings unavailable to share'}</span>}
@@ -1014,7 +1218,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     {session.allowEdit && <span className="text-[var(--g3d-sage)]">Approved edits allowed</span>}
                     {session.shareDj && <span className="text-slate-400">DJ shared</span>}
                     {session.shareGarden && <span className="text-slate-400">Grow shared</span>}
-                    {!paired && session.code && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-cyan-200">{session.code}</output>}
+                    {!paired && session.code && <output aria-label="IDE pairing code" className="select-all rounded bg-black/30 px-2 py-1 font-mono text-[var(--g3d-brass)]">{session.code}</output>}
                     {session.relay.prefix && <button type="button" data-pairing-renew className={button} disabled={busy} onClick={() => void renewSessionNow()}>Renew</button>}
                     {session.relay.prefix && <button type="button" data-pairing-new-code className={button} disabled={busy} onClick={() => void reissueCodeForSession()}>New code for this session</button>}
                     <button type="button" className={button} onClick={() => void disconnect()}>Disconnect IDE</button>
@@ -1072,7 +1276,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     {remoteActivity.map(entry => (
                         <li key={entry.requestId} data-remote-transport={entry.action} data-remote-result={entry.status} data-remote-reason={entry.status === 'rejected' ? entry.reason : undefined}>
                             <time dateTime={new Date(entry.at).toISOString()} className="mr-2 tabular-nums">{new Date(entry.at).toLocaleTimeString()}</time>
-                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
+                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue', slot_fill: 'Fill co-pilot slot', perform: 'Performer live move', take_start: 'Start live take', take_stop: 'Stop live take' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
                         </li>
                     ))}
                 </ol>

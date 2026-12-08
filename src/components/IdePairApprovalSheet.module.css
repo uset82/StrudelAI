@@ -1,0 +1,169 @@
+.sheetStack {
+    position: fixed;
+    right: 1rem;
+    bottom: 2.5rem;
+    z-index: 95;
+    display: grid;
+    gap: 0.65rem;
+    width: min(26rem, calc(100vw - 2rem));
+    pointer-events: none;
+}
+
+.card {
+    pointer-events: auto;
+    display: grid;
+    gap: 0.6rem;
+    padding: 0.85rem 1rem;
+    border-radius: 10px;
+    background: var(--g3d-loam, #1f241c);
+    border: 1px solid var(--g3d-brass, #c9a66b);
+    color: var(--g3d-bone, #eef2eb);
+    box-shadow:
+        0 14px 36px rgba(8, 10, 7, 0.62),
+        inset 0 1px 0 rgba(238, 242, 235, 0.08);
+    font-size: 0.82rem;
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--g3d-brass, #c9a66b);
+    font-weight: 600;
+}
+
+.dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--g3d-sprout, #8fd175);
+    box-shadow: 0 0 8px rgba(143, 209, 117, 0.55);
+}
+
+.countdown {
+    font-variant-numeric: tabular-nums;
+    font-size: 0.74rem;
+    color: var(--g3d-sage, #a8b59e);
+}
+
+.titleRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.clientName {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.phrase {
+    display: inline-block;
+    padding: 0.2rem 0.5rem;
+    border-radius: 6px;
+    background: var(--g3d-subsoil, #151913);
+    border: 1px solid var(--g3d-lichen, #394433);
+    color: var(--g3d-brass, #c9a66b);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.84rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.scopes {
+    margin: 0;
+    color: var(--g3d-sage, #a8b59e);
+    line-height: 1.4;
+}
+
+.performerBox {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: 8px;
+    background: var(--g3d-subsoil, #151913);
+    border: 1px solid var(--g3d-lichen, #394433);
+}
+
+.performerToggle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 44px;
+    cursor: pointer;
+    color: var(--g3d-bone, #eef2eb);
+}
+
+.performerToggle input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--g3d-brass, #c9a66b);
+    flex-shrink: 0;
+}
+
+.minutesInput {
+    width: 3.7rem;
+    min-height: 2rem;
+    padding: 0.2rem 0.35rem;
+    border-radius: 5px;
+    border: 1px solid var(--g3d-lichen, #394433);
+    background: var(--g3d-loam, #1f241c);
+    color: var(--g3d-bone, #eef2eb);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.performerHint {
+    margin: 0;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--g3d-sage, #a8b59e);
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.actions button {
+    min-height: 44px;
+    min-width: 5.5rem;
+    padding: 0.45rem 0.9rem;
+}
+
+.error {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--g3d-rust, #e07a5f);
+}
+
+@media (max-width: 600px) {
+    .sheetStack {
+        right: 0.5rem;
+        left: 0.5rem;
+        bottom: 1rem;
+        width: auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dot {
+        box-shadow: none;
+    }
+}

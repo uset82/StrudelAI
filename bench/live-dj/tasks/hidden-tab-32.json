@@ -1,0 +1,56 @@
+{
+  "id": "hidden-tab-32",
+  "name": "Hidden-Tab Worker Clock (32 bars)",
+  "mode": "hidden-tab",
+  "bars": 32,
+  "bpm": 128,
+  "key": "E minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 2,
+  "hideStudioTab": true,
+  "sectionsText": "1 Intro\n9 Groove\n17 Build\n25 Drop",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").gain(0.75),\n  // BASS\n  note(\"e2 ~ e2 g2\").s(\"triangle\").lpf(420).gain(0.5),\n  // MELODY\n  note(\"e4 ~ b4 ~\").s(\"sine\").gain(0.32),\n  // VOICE\n  silence,\n  // FX\n  silence\n)",
+  "setlist": {
+    "version": 1,
+    "name": "Hidden Tab Test",
+    "bpm": 128,
+    "endBar": 32,
+    "cues": [
+      {
+        "id": "ht-groove",
+        "bar": 9,
+        "label": "Groove (hidden)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, RolandTR909_hh*8]\").gain(0.78)" }
+        ]
+      },
+      {
+        "id": "ht-build",
+        "bar": 17,
+        "label": "Build (hidden)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "bass", "source": "note(\"e2 e2 g2 a2 b1 e2 d2 b1\").s(\"sawtooth\").lpf(760).gain(0.56)" }
+        ]
+      },
+      {
+        "id": "ht-drop",
+        "bar": 25,
+        "label": "Drop (hidden)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "melody", "source": "note(\"e4 g4 b4 d5 e5 d5 b4 g4\").s(\"triangle\").lpf(2200).gain(0.4)" }
+        ]
+      }
+    ]
+  },
+  "acceptance": {
+    "minAppliedOnBar": 3,
+    "plannedCues": 3,
+    "maxExpirations": 0,
+    "requireHiddenVerified": true,
+    "maxLateQueries": 2,
+    "maxPeakDbfs": -1.0
+  }
+}

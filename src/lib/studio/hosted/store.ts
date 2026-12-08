@@ -66,6 +66,7 @@ export const storedHostedPerformCommandSchema = z.strictObject({
     status: hostedCommandStatusSchemaV12,
     targetBar: hostedRevisionSchema.optional(),
     actualBar: hostedRevisionSchema.optional(),
+    lateMs: z.number().int().nonnegative().optional(),
     reason: z.string().max(240).optional(),
     expiresAt: timestampSchema,
     createdAt: timestampSchema,
@@ -86,10 +87,12 @@ export const storedHostedMcpSentDraftSchema = z.strictObject({
 export const storedIdePairRequestSchema = z.strictObject({
     requestId: hostedRequestIdSchema,
     phrase: z.string().min(3).max(80),
-    requestedScopes: z.array(z.enum(['read', 'draft', 'perform'])).min(1).max(3),
+    requestedScopes: z.array(z.enum(['read', 'draft', 'perform', 'control'])).min(1).max(4),
+    performerMinutes: z.number().int().min(5).max(60).optional(),
     clientLabel: z.string().min(1).max(80).optional(),
     mode: z.enum(['mcp', 'http']),
-    status: z.enum(['pending', 'approved', 'denied']),
+    status: z.enum(['pending', 'approved', 'denied', 'expired']),
+    expiresAt: timestampSchema.optional(),
     claimed: z.boolean().optional(),
 });
 
@@ -118,6 +121,8 @@ export const storedHostedSessionSchema = z.strictObject({
     pairExpiresAt: timestampSchema,
     createdAt: timestampSchema,
     expiresAt: timestampSchema,
+    controlExpiresAt: timestampSchema.optional(),
+    clientLabel: z.string().min(1).max(80).optional(),
     lastBrowserSyncAt: timestampSchema,
     scopes: hostedScopesSchema,
     snapshot: hostedSnapshotSchemaV12,
@@ -159,6 +164,7 @@ export interface StoredHostedPerformCommand {
     status: HostedCommandStatus;
     targetBar?: number;
     actualBar?: number;
+    lateMs?: number;
     reason?: string;
     expiresAt: number;
     createdAt: number;
@@ -168,10 +174,12 @@ export interface StoredHostedPerformCommand {
 export interface StoredIdePairRequest {
     requestId: string;
     phrase: string;
-    requestedScopes: ('read' | 'draft' | 'perform')[];
+    requestedScopes: ('read' | 'draft' | 'perform' | 'control')[];
+    performerMinutes?: number;
     clientLabel?: string;
     mode: 'mcp' | 'http';
-    status: 'pending' | 'approved' | 'denied';
+    status: 'pending' | 'approved' | 'denied' | 'expired';
+    expiresAt?: number;
     claimed?: boolean;
 }
 
@@ -216,6 +224,8 @@ export interface StoredHostedSession {
     pairExpiresAt: number;
     createdAt: number;
     expiresAt: number;
+    controlExpiresAt?: number;
+    clientLabel?: string;
     lastBrowserSyncAt: number;
     scopes: HostedPairingScope[];
     snapshot: HostedPairingSnapshot;

@@ -7,7 +7,7 @@ import {
     HOSTED_RANGE_TEXT_MAX,
     type HostedDiagnostic,
 } from '../hostedLanes';
-import type { HostedCallContext, HostedPairingService } from './service';
+import { defaultHintForHostedError, type HostedCallContext, type HostedPairingService } from './service';
 import { HostedPairingError } from './types';
 
 export const MCP_SESSION_ID_HEADER = 'mcp-session-id' as const;
@@ -22,18 +22,111 @@ const DEFAULT_MCP_PROTOCOL_VERSION = '2025-03-26';
 
 export const HOSTED_MCP_SERVER_INFO = Object.freeze({
     name: 'strudel-studio-hosted',
-    version: '0.2.0',
+    version: '0.3.0',
 });
 
 export const HOSTED_MCP_INSTRUCTIONS =
-    'Pair first with hosted_pair_request (browser-approved phrase, no secret crosses chat) or hosted_pair_redeem (one-use code shown by the browser studio); the client token never leaves the server. ' +
-    'Then read the hosted project (including any shared arrangement, ssnn, voice, mixer or dj lanes), read live take status via hosted_take_status, or propose track, multi-track, character-range, lane, or setlist drafts for review. ' +
-    'Proposing only stages a draft; the server has no applied status. ' +
-    'hosted_request_status derives applied from track and range proposals recorded by THIS MCP session (plus multi-track batches) and the published revision and track: ' +
-    'true only when the receipt is still open, the revision moved past baseRevision and the published track matches the proposed source; ' +
-    'false when it clearly did not happen; null for lane plans or requestIds this session never proposed. ' +
-    'hosted_transport, hosted_dj_perform, and hosted_cue_arm require explicit perform permission and unlocked browser audio. ' +
-    'Latency rule: arm timed cues at least 2 phrases (16 bars) ahead; timed cues run only from a musician-approved setlist or reviewed draft.';
+    'Pair first with hosted_pair_request (supports waitMs <= 25000 long-poll, no secret crosses chat) or hosted_pair_redeem; the client token never leaves the server. ' +
+    'Use hosted_help for server capabilities, tools, scopes, and pollAfterMs defaults, and read studio://playbook before performing live. ' +
+    'Default mode is review-gated (setlists, pre-approved co-pilot slots via hosted_slot_fill, or reviewed drafts). ' +
+    'Opt-in Performer mode (control scope with performerMinutes 5-60) requires the musician to explicitly toggle it on in the browser approval sheet; the musician can click Stop AI or press Esc at any time. ' +
+    'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible.';
+
+export interface HostedMcpResourceDefinition {
+    uri: string;
+    name: string;
+    description: string;
+    mimeType: string;
+    text: string;
+}
+
+export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Object.freeze([
+    {
+        uri: 'studio://playbook',
+        name: 'Live DJ Playbook',
+        description: 'Timing budget, arming lead times, long-poll rules, hidden-tab checks, and approval boundaries.',
+        mimeType: 'text/markdown',
+        text: [
+            '# StrudelAI Live DJ Playbook',
+            '',
+            '1. **Approvals are always human.** Never click Approve, Renew, or Performer mode on behalf of the musician. Call `hosted_pair_request` with `waitMs: 25000` (counted as 1 rate-limit call) and wait for the musician to click Approve in the studio approval sheet.',
+            '2. **Use long-poll, never tight loops.** Wait for bar boundaries or cue landings with `hosted_take_wait({ untilBar, untilCueId, timeoutMs: 25000 })`. Respect `pollAfterMs` on pending replies.',
+            '3. **Arm >= 2 phrases (16 bars) ahead.** Agent round-trip latency can reach 6-9 s (~4-5 bars at 128 BPM). Always arm score cues, mixer ramps, and co-pilot slot fills at least 2 phrases before their target bar.',
+            '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
+            '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke).',
+        ].join('\n'),
+    },
+    {
+        uri: 'studio://hooks',
+        name: 'Studio DOM Test & Accessibility Hooks',
+        description: 'Catalog of stable data-live-*, data-setlist-*, data-code-draft-*, data-code-*, data-ide-pair-*, and data-performer-* attributes.',
+        mimeType: 'text/markdown',
+        text: [
+            '# Studio Stable DOM Hooks',
+            '',
+            '## Live Take Panel',
+            '- `[data-live-take]` — Live take details root (`idle | running | tail | ended`)',
+            '- `[data-live-take-tempo]` — Confirmed take tempo readout',
+            '- `[data-live-timing-health]` — Timing health / worker clock / visibility status',
+            '- `[data-live-sections-error]` — Inline live section map validation error',
+            '- `[data-live-start]`, `[data-live-stop]` — Separate Start and Stop buttons',
+            '- `[data-live-next]`, `[data-live-cue-list]`, `[data-live-ledger]` — Next cue chip, cue queue, and in-panel ledger table',
+            '- `[data-live-copilot-chip]` — Sticky co-pilot ready chip (`A` key to arm at next phrase)',
+            '- `[data-live-auto-download]` — Auto-download masters toggle (off by default)',
+            '',
+            '## Code Editor & Review Cards',
+            '- `[data-code-run-mix]`, `[data-code-copy]`, `[data-code-stop]`, `[data-code-undo]` — Stable Code toolbar hooks',
+            '- `[data-drum-samples]` — Drum sample mode (`samples | fallback`)',
+            '- `[data-code-draft-review]`, `[data-code-draft-apply-now]`, `[data-code-draft-arm-phrase]`, `[data-code-draft-discard]` — In-Code draft review card',
+            '- `[data-setlist-review]`, `[data-setlist-approve]`, `[data-setlist-discard]` — In-Code setlist review card',
+            '',
+            '## Pairing & Performer Mode',
+            '- `[data-ide-pair-sheet]`, `[data-ide-pair-request]`, `[data-ide-pair-performer-toggle]`, `[data-ide-pair-approve]`, `[data-ide-pair-deny]` — Root-level floating approval sheet',
+            '- `[data-performer-banner]`, `[data-performer-stop-ai]` — Active Performer mode banner and instant Stop AI button',
+        ].join('\n'),
+    },
+    {
+        uri: 'studio://bench',
+        name: 'Live DJ Bench Spec Summary',
+        description: 'Standard Live DJ Bench tasks, scoring dimensions, and anti-cheat rules for any IDE + model pair.',
+        mimeType: 'text/markdown',
+        text: [
+            '# Live DJ Bench',
+            '',
+            'Tasks in `bench/live-dj/tasks/*.json`: `sunrise-64`, `drop-swap-32`, `copilot-duel-48`, `recovery-32`, `hidden-tab-32`, `performer-64`.',
+            'Rules: MCP tools only (no DOM injection, no clicking browser Approve buttons). Auto-approve is restricted strictly to localhost runs with `AETHER_BENCH_AUTOAPPROVE=1`; hosted targets always require `--human`.',
+            'Scoring: cue accuracy (planned === actual), slips & expirations, co-pilot phrase landing & key adherence, true peak <= -1 dBFS & LUFS, dropouts (late queries + RMS gaps), human interventions, time-to-pair, time-to-first-sound, RTT, and wall time.',
+        ].join('\n'),
+    },
+]);
+
+export interface HostedMcpPromptDefinition {
+    name: string;
+    description: string;
+    arguments: Array<{ name: string; description: string; required: boolean }>;
+}
+
+export const HOSTED_MCP_PROMPTS: readonly HostedMcpPromptDefinition[] = Object.freeze([
+    {
+        name: 'perform_setlist',
+        description: 'Plan, propose, wait for approval, and perform a bar-locked live setlist with >= 2 phrases lead time.',
+        arguments: [
+            { name: 'genre', description: 'Target genre or vibe (e.g. house, techno, ambient).', required: false },
+            { name: 'bpm', description: 'Target BPM between 40 and 240 (default 128).', required: false },
+            { name: 'bars', description: 'Total set length in bars (default 64).', required: false },
+        ],
+    },
+    {
+        name: 'copilot_answer',
+        description: 'Craft a key-accurate Strudel answer for an upcoming co-pilot slot or next-phrase draft.',
+        arguments: [
+            { name: 'key', description: 'Musical key root (e.g. A, C, F#).', required: false },
+            { name: 'scale', description: 'Scale name (e.g. minor, dorian, major).', required: false },
+            { name: 'trackId', description: 'Target stem (drums, bass, melody, voice, fx).', required: false },
+            { name: 'bar', description: 'Target entry bar for the answer.', required: false },
+        ],
+    },
+]);
 
 export interface HostedMcpToolDefinition {
     name: string;
@@ -322,20 +415,33 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_pair_request',
         title: 'Request browser-approved IDE pairing',
         description:
-            'Ask the open browser studio to approve an IDE connection by confirming a short 3-word phrase. ' +
-            'No secret crosses chat or the terminal. Never grants control scope. Pass requestId to poll approval status.',
+            'Ask the open browser studio to approve an IDE connection by confirming a short 3-word phrase in the root approval sheet. ' +
+            'No secret crosses chat or the terminal. Supports waitMs (<= 25000) long-poll counted as one rate-limit call and returns pollAfterMs while pending. ' +
+            'Include "control" in scopes plus performerMinutes (5-60) to request opt-in Performer mode (off by default unless the musician toggles it on).',
         inputSchema: {
             type: 'object',
             properties: {
                 scopes: {
                     type: 'array',
                     minItems: 1,
-                    maxItems: 3,
-                    items: { type: 'string', enum: ['read', 'draft', 'perform'] },
-                    description: 'Requested scopes (subset of read, draft, perform; never control). Defaults to ["read","draft","perform"].',
+                    maxItems: 4,
+                    items: { type: 'string', enum: ['read', 'draft', 'perform', 'control'] },
+                    description: 'Requested scopes. Defaults to ["read","draft","perform"]. Include "control" only to request opt-in Performer mode.',
                 },
-                clientLabel: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional IDE client label shown in the approval banner.' },
+                performerMinutes: {
+                    type: 'integer',
+                    minimum: 5,
+                    maximum: 60,
+                    description: 'Requested Performer mode window in minutes (5-60, default 15) when "control" is requested.',
+                },
+                clientLabel: { type: 'string', minLength: 1, maxLength: 80, description: 'Optional IDE client label shown in the approval sheet.' },
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Optional request ID to create or poll status.' },
+                waitMs: {
+                    type: 'integer',
+                    minimum: 0,
+                    maximum: 25000,
+                    description: 'Optional long-poll timeout in ms (up to 25000). Returns immediately when status changes; counted as one rate-limit call.',
+                },
             },
             additionalProperties: false,
         },
@@ -417,6 +523,125 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         },
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
+    {
+        name: 'hosted_take_wait',
+        title: 'Long-poll live take status until a bar or cue settles',
+        description:
+            'Wait up to timeoutMs (<= 25000) until the live take reaches untilBar, untilCueId settles, or the take ends. Read scope, counted as one call. Prefer this over tight polling.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                untilBar: { type: 'integer', minimum: 1, maximum: 4096, description: 'Return as soon as take.bar >= untilBar or the take ends.' },
+                untilCueId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Return as soon as this cue appears in the ledger or settles.' },
+                timeoutMs: { type: 'integer', minimum: 0, maximum: 25000, description: 'Maximum wait in ms (default 15000, max 25000).' },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_slot_fill',
+        title: 'Fill a pre-approved co-pilot setlist slot',
+        description:
+            'Fill a musician-approved co-pilot slot cue from an approved setlist (perform scope). Validated against Strudel syntax, scale, and slot constraints, then armed automatically for the slot bar with Undo and ✕ cancel.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                slotId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                source: { type: 'string', minLength: 1, maxLength: 4096 },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            },
+            required: ['setlistRequestId', 'slotId', 'source'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_perform',
+        title: 'Perform a live edit or mixer move in opt-in Performer mode',
+        description:
+            'Requires active opt-in Performer mode (control scope before controlExpiresAt). Schedules bar- or phrase-locked edits, mixer ops, or ramps under guardrails (-1 dBFS limiter, <= 1 score/bar, <= 8 mixer ops/bar, gain <= 1.0, tempo only between takes).',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                label: { type: 'string', minLength: 1, maxLength: 160 },
+                timing: {
+                    type: 'object',
+                    properties: {
+                        takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+                        afterBar: { type: 'integer', minimum: 0 },
+                        quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
+                    },
+                    required: ['takeId', 'afterBar', 'quantize'],
+                    additionalProperties: false,
+                },
+                targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+                source: { type: 'string', minLength: 1, maxLength: 32768 },
+                edits: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 5,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                            source: { type: 'string', minLength: 1, maxLength: 4096 },
+                        },
+                        required: ['trackId', 'source'],
+                        additionalProperties: false,
+                    },
+                },
+                operations: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object' } },
+                ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
+                bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'Tempo update (allowed only between takes).' },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_take_control',
+        title: 'Start or stop a live take in opt-in Performer mode',
+        description:
+            'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                action: { type: 'string', enum: ['start', 'stop'] },
+                bars: { type: 'integer', minimum: 1, maximum: 4096 },
+                tailSeconds: { type: 'number', minimum: 0, maximum: 60 },
+                bpm: { type: 'integer', minimum: 40, maximum: 240 },
+                checkTake: { type: 'boolean' },
+                sections: {
+                    type: 'array',
+                    maxItems: 32,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            bar: { type: 'integer', minimum: 1, maximum: 4096 },
+                            name: { type: 'string', minLength: 1, maxLength: 160 },
+                        },
+                        required: ['bar', 'name'],
+                        additionalProperties: false,
+                    },
+                },
+                requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+            },
+            required: ['action'],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+        name: 'hosted_help',
+        title: 'Inspect hosted studio MCP version, tools, scopes, limits, and pairing state',
+        description:
+            'Returns server version, available tools with required scopes, rate caps, pollAfterMs defaults, resources, prompts, and current pairing/Performer state. Works before or after pairing.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
 ]);
 
 interface JsonRpcRequestObject {
@@ -485,8 +710,19 @@ function formatToolError(
     code: string,
     message: string,
     diagnostics?: HostedDiagnostic[],
+    hint?: string,
+    retryAfterMs?: number,
 ): JsonRpcResponseObject {
-    const payload = { ok: false, error: { code, message, ...(diagnostics ? { diagnostics } : {}) } };
+    const payload = {
+        ok: false,
+        error: {
+            code,
+            message,
+            hint: hint ?? defaultHintForHostedError(code),
+            ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+            ...(diagnostics ? { diagnostics } : {}),
+        },
+    };
     return {
         jsonrpc: '2.0',
         id,
@@ -595,6 +831,16 @@ async function dispatchHostedMcpTool(
             return (await service.mcpProposeSetlistDraft(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         case 'hosted_cue_arm':
             return (await service.mcpSubmitCueCommand(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_take_wait':
+            return (await service.mcpTakeWait(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_slot_fill':
+            return (await service.mcpSubmitSlotFill(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_perform':
+            return (await service.mcpSubmitPerform(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_take_control':
+            return (await service.mcpSubmitTakeControl(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_help':
+            return (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
         default:
             throw new HostedPairingError('unknown_tool', `Unknown tool: ${toolName}`, 400);
     }
@@ -689,7 +935,7 @@ export async function handleHostedMcpHttpRequest(
             id: items[0].id ?? null,
             result: {
                 protocolVersion,
-                capabilities: { tools: {} },
+                capabilities: { tools: {}, resources: {}, prompts: {} },
                 serverInfo: HOSTED_MCP_SERVER_INFO,
                 instructions: HOSTED_MCP_INSTRUCTIONS,
             },
@@ -756,6 +1002,112 @@ export async function handleHostedMcpHttpRequest(
             continue;
         }
 
+        if (item.method === 'resources/list') {
+            await ensureProtocolSession();
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                    resources: HOSTED_MCP_RESOURCES.map(({ uri, name, description, mimeType }) => ({
+                        uri,
+                        name,
+                        description,
+                        mimeType,
+                    })),
+                },
+            });
+            continue;
+        }
+
+        if (item.method === 'resources/read') {
+            await ensureProtocolSession();
+            const uri = item.params?.uri;
+            const found = typeof uri === 'string' ? HOSTED_MCP_RESOURCES.find((r) => r.uri === uri) : undefined;
+            if (!found) {
+                responses.push({
+                    jsonrpc: '2.0',
+                    id,
+                    error: { code: -32602, message: `Unknown resource: ${String(uri ?? '')}` },
+                });
+                continue;
+            }
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                    contents: [{ uri: found.uri, mimeType: found.mimeType, text: found.text }],
+                },
+            });
+            continue;
+        }
+
+        if (item.method === 'prompts/list') {
+            await ensureProtocolSession();
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                result: { prompts: HOSTED_MCP_PROMPTS },
+            });
+            continue;
+        }
+
+        if (item.method === 'prompts/get') {
+            await ensureProtocolSession();
+            const promptName = item.params?.name;
+            const promptArgs = (item.params?.arguments ?? {}) as Record<string, unknown>;
+            if (promptName === 'perform_setlist') {
+                const genre = typeof promptArgs.genre === 'string' ? promptArgs.genre : 'house';
+                const bpm = typeof promptArgs.bpm === 'string' || typeof promptArgs.bpm === 'number' ? String(promptArgs.bpm) : '128';
+                const bars = typeof promptArgs.bars === 'string' || typeof promptArgs.bars === 'number' ? String(promptArgs.bars) : '64';
+                responses.push({
+                    jsonrpc: '2.0',
+                    id,
+                    result: {
+                        description: 'Perform a bar-locked live setlist using StrudelAI hosted MCP.',
+                        messages: [
+                            {
+                                role: 'user',
+                                content: {
+                                    type: 'text',
+                                    text: `Perform a ${bars}-bar ${genre} set at ${bpm} BPM in StrudelAI. First call hosted_help and read studio://playbook. Pair with hosted_pair_request (waitMs: 25000). Propose a complete setlist with hosted_setlist_propose (including optional startMix and co-pilot slot cues), wait for musician approval, then use hosted_take_wait to track bars and fill any co-pilot slots with hosted_slot_fill at least 2 phrases ahead.`,
+                                },
+                            },
+                        ],
+                    },
+                });
+                continue;
+            }
+            if (promptName === 'copilot_answer') {
+                const key = typeof promptArgs.key === 'string' ? promptArgs.key : 'A';
+                const scale = typeof promptArgs.scale === 'string' ? promptArgs.scale : 'minor';
+                const trackId = typeof promptArgs.trackId === 'string' ? promptArgs.trackId : 'melody';
+                const bar = typeof promptArgs.bar === 'string' || typeof promptArgs.bar === 'number' ? String(promptArgs.bar) : '49';
+                responses.push({
+                    jsonrpc: '2.0',
+                    id,
+                    result: {
+                        description: 'Compose and arm a key-locked co-pilot answer.',
+                        messages: [
+                            {
+                                role: 'user',
+                                content: {
+                                    type: 'text',
+                                    text: `Read the current project with hosted_project_read and check live state with hosted_take_status. Write a clean, in-key ${key} ${scale} Strudel pattern for track "${trackId}" to enter at bar ${bar} (<= 0.7 gain, no unsupported helpers). If an approved co-pilot slot exists, submit via hosted_slot_fill; otherwise propose via hosted_draft_propose at least 2 phrases before bar ${bar}.`,
+                                },
+                            },
+                        ],
+                    },
+                });
+                continue;
+            }
+            responses.push({
+                jsonrpc: '2.0',
+                id,
+                error: { code: -32602, message: `Unknown prompt: ${String(promptName ?? '')}` },
+            });
+            continue;
+        }
+
         if (item.method === 'tools/call') {
             const toolName = item.params?.name;
             if (typeof toolName !== 'string' || !HOSTED_MCP_TOOLS.some((t) => t.name === toolName)) {
@@ -781,7 +1133,7 @@ export async function handleHostedMcpHttpRequest(
                     if (error.code === 'mcp_session_not_found' || error.status === 503) {
                         throw error;
                     }
-                    responses.push(formatToolError(id, error.code, error.message, error.diagnostics));
+                    responses.push(formatToolError(id, error.code, error.message, error.diagnostics, error.hint, error.retryAfterMs));
                 } else {
                     responses.push(formatToolError(id, 'internal_error', 'Unexpected hosted MCP tool failure.'));
                 }

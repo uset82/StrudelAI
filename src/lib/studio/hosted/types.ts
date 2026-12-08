@@ -20,13 +20,14 @@ export const HOSTED_PAIRING_DEFAULTS = Object.freeze({
     sessionTtlMs: 20 * 60_000,
     maxSessionLifetimeMs: 4 * 60 * 60_000,
     pairTtlMs: 5 * 60_000,
+    unpairedMcpTtlMs: 15 * 60_000,
     commandTtlMs: 30_000,
     performCommandTtlMs: 10_000,
     browserLeaseMs: 30_000,
     maxActiveSessions: 128,
     maxActiveMcpSessions: 256,
     maxRequestsPerSession: 40,
-    maxCommandsPerSession: 80,
+    maxCommandsPerSession: 160,
     ownerBodyLimitBytes: 1_100_000,
     agentBodyLimitBytes: 65_536,
 });
@@ -141,14 +142,17 @@ export interface HostedReissueCodeResult {
     expiresAt: number;
 }
 
-export type HostedIdePairScope = 'read' | 'draft' | 'perform';
+export type HostedIdePairScope = 'read' | 'draft' | 'perform' | 'control';
 
 export interface HostedPairRequestResult {
     requestId: string;
     phrase: string;
     scopes: HostedIdePairScope[];
     expiresAt: number;
-    status: 'pending' | 'approved' | 'denied';
+    status: 'pending' | 'approved' | 'denied' | 'expired';
+    pollAfterMs?: number;
+    performerMinutes?: number;
+    controlExpiresAt?: number | null;
     /** Returned ONLY on HTTP/stdio POST /pair/request so the client holds it in memory for claiming; never returned by MCP tools. */
     claimToken?: string;
     sessionId?: string;
@@ -160,6 +164,8 @@ export interface HostedPendingPairRequestView {
     phrase: string;
     scopes: HostedIdePairScope[];
     clientLabel?: string;
+    performerMinutes?: number;
+    requestedControl?: boolean;
     expiresAt: number;
 }
 
@@ -169,16 +175,24 @@ export interface HostedPairRequestDecideResult {
     sessionId?: string;
     scopes?: HostedPairingScope[];
     expiresAt?: number;
+    controlExpiresAt?: number | null;
 }
 
 export interface HostedPairRequestClaimResult {
     requestId: string;
     phrase: string;
-    status: 'pending' | 'approved' | 'denied';
+    status: 'pending' | 'approved' | 'denied' | 'expired';
+    pollAfterMs?: number;
     sessionId?: string;
     token?: string;
     scopes?: HostedPairingScope[];
     expiresAt?: number;
+    controlExpiresAt?: number | null;
+}
+
+export interface HostedRevokeControlResult {
+    controlRevoked: true;
+    scopes: HostedPairingScope[];
 }
 
 export interface HostedStartPairingResult {
@@ -211,6 +225,7 @@ export interface HostedCommandReceipt {
     status: HostedCommandStatus;
     targetBar?: number;
     actualBar?: number;
+    lateMs?: number;
     expiresAt: number;
     reason?: string;
 }
@@ -229,6 +244,12 @@ export interface HostedCommandAckResult {
 export interface HostedSyncResult {
     paired: boolean;
     pending: HostedPairingPendingItem | null;
+    /** F-029: Slid session expiry timestamp so the browser countdown stays accurate without extra Renew clicks. */
+    expiresAt: number;
+    /** Phase 5: Opt-in Performer mode (`control` scope) expiry timestamp when active. */
+    controlExpiresAt?: number | null;
+    /** Active granted scopes after any control expiry/revocation. */
+    scopes?: HostedPairingScope[];
     /** Explicit control request for this browser session. Ordinary draft deliveries omit this. */
     direct?: true;
     command?: HostedDeliveredCommand | null;
@@ -240,7 +261,16 @@ export interface HostedRevokeResult {
 }
 
 export type HostedApiSuccess<T> = { ok: true; result: T };
-export type HostedApiFailure = { ok: false; error: { code: string; message: string; diagnostics?: HostedDiagnostic[] } };
+export type HostedApiFailure = {
+    ok: false;
+    error: {
+        code: string;
+        message: string;
+        hint?: string;
+        retryAfterMs?: number;
+        diagnostics?: HostedDiagnostic[];
+    };
+};
 export type HostedApiEnvelope<T> = HostedApiSuccess<T> | HostedApiFailure;
 
 export type HostedRateLimitAction =
@@ -307,8 +337,10 @@ export interface HostedPairingAuditEvent {
         | 'pair_request_decided'
         | 'pair_code_reissued'
         | 'session_renewed'
+        | 'control_revoked'
         | 'project_read'
         | 'take_status_read'
+        | 'take_wait_completed'
         | 'draft_submitted'
         | 'draft_deduplicated'
         | 'draft_status_read'
@@ -336,7 +368,7 @@ export interface HostedPairingAuditEvent {
     requestId?: string;
     lane?: HostedLane;
     status?: HostedDraftStatus | HostedCommandStatus;
-    commandAction?: HostedTransportAction | 'play' | 'perform_transition' | 'arm' | 'cancel';
+    commandAction?: HostedTransportAction | 'play' | 'perform_transition' | 'arm' | 'cancel' | 'slot_fill' | 'perform' | 'take_control';
     accepted?: boolean;
     errorCode?: string;
 }
@@ -347,6 +379,8 @@ export class HostedPairingError extends Error {
         message: string,
         readonly status: number,
         readonly diagnostics?: HostedDiagnostic[],
+        readonly hint?: string,
+        readonly retryAfterMs?: number,
     ) {
         super(message);
         this.name = 'HostedPairingError';

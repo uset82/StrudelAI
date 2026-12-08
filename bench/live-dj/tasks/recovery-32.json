@@ -1,0 +1,58 @@
+{
+  "id": "recovery-32",
+  "name": "Late-Cue Honest Recovery (32 bars)",
+  "mode": "recovery",
+  "bars": 32,
+  "bpm": 128,
+  "key": "E minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 3,
+  "sectionsText": "1 Intro\n9 Recover\n17 Drop\n25 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").gain(0.75),\n  // BASS\n  note(\"e2 ~ e2 g2\").s(\"triangle\").lpf(440).gain(0.5),\n  // MELODY\n  note(\"e4 ~ b4 ~\").s(\"sine\").gain(0.32),\n  // VOICE\n  silence,\n  // FX\n  silence\n)",
+  "setlist": {
+    "version": 1,
+    "name": "Recovery Set",
+    "bpm": 128,
+    "endBar": 32,
+    "cues": [
+      {
+        "id": "rec-early",
+        "bar": 3,
+        "label": "Early cue (deliberately missed)",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, RolandTR909_hh*8]\").gain(0.75)" }
+        ]
+      },
+      {
+        "id": "rec-drop",
+        "bar": 17,
+        "label": "Recovered Drop",
+        "kind": "score",
+        "edits": [
+          { "trackId": "bass", "source": "note(\"e2 e2 g2 b2 e2 d2 b1 g1\").s(\"sawtooth\").lpf(880).gain(0.58)" },
+          { "trackId": "melody", "source": "note(\"e4 g4 b4 d5 e5 d5 b4 g4\").s(\"triangle\").gain(0.38)" }
+        ]
+      },
+      {
+        "id": "rec-ramp",
+        "bar": 25,
+        "label": "Recovered Outro",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.9,
+        "to": 0.35,
+        "durationBars": 4
+      }
+    ]
+  },
+  "deliberateLateArmAtBar": 5,
+  "deliberateLateCueId": "rec-early",
+  "recoverCueId": "rec-drop",
+  "acceptance": {
+    "minAppliedOnBar": 2,
+    "plannedCues": 2,
+    "requireLateRejection": true,
+    "maxPeakDbfs": -1.0
+  }
+}

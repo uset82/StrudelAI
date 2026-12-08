@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import type { InstrumentType } from '@/types/sonic';
 import type { LiveChange, LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive } from '@/lib/studio/takeArchive';
@@ -58,7 +58,22 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
 function describeSetlistCue(cue: SetlistCue): string {
     if (cue.kind === 'score') return 'score snapshot';
     if (cue.kind === 'ramp') return `${cue.track} ${cue.from} → ${cue.to} (${cue.bars}b)`;
+    if (cue.kind === 'slot') {
+        const parts = [`co-pilot slot (${cue.trackId})`];
+        if (cue.fillBy) parts.push(`fill by bar ${cue.fillBy}`);
+        if (cue.constraints?.key) parts.push(cue.constraints.key);
+        if (cue.filledSource) parts.push('filled');
+        return parts.join(' · ');
+    }
     return `${cue.track} ${cue.control} ${cue.enabled ? 'on' : 'off'}`;
+}
+
+function formatRemainingTime(expiresAt: number | null, nowMs: number): string {
+    if (!expiresAt) return '–';
+    const secs = Math.max(0, Math.ceil((expiresAt - nowMs) / 1000));
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 export function LiveTakePanel({
@@ -73,6 +88,9 @@ export function LiveTakePanel({
     autoDownloadMasters,
     onAutoDownloadMastersChange,
     agentLatencyBars = 0,
+    timingHealth,
+    pendingCopilot,
+    performer,
     onStart,
     onMove,
     onCancelCue,
@@ -91,6 +109,9 @@ export function LiveTakePanel({
     autoDownloadMasters: boolean;
     onAutoDownloadMastersChange: (enabled: boolean) => void;
     agentLatencyBars?: number;
+    timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
+    pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
+    performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
     onStart(config: TakeSetup): Promise<void>;
     onMove(move: TakeMove): TakeMoveOutcome;
     onCancelCue(requestId: string): void;
@@ -100,7 +121,9 @@ export function LiveTakePanel({
 }) {
     const snap = useSyncExternalStore(take.subscribe, take.snapshot, take.snapshot);
     const savedTakes = useSyncExternalStore(archive.subscribe, archive.snapshot, archive.snapshot);
+    const sectionsErrorId = useId();
     const [panelOpen, setPanelOpen] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
     const [savedId, setSavedId] = useState('');
     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
     const [grid, setGrid] = useState<TakeGrid>('next_bar');
@@ -116,6 +139,13 @@ export function LiveTakePanel({
     const [starting, setStarting] = useState(false);
     const [confirmStop, setConfirmStop] = useState(false);
 
+    useEffect(() => {
+        if (!performer?.active) return;
+        setNowMs(Date.now());
+        const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+        return () => window.clearInterval(id);
+    }, [performer?.active]);
+
     const active = snap.state === 'running' || snap.state === 'tail';
     const cues = snap.cues ?? [];
     const armedCues = cues.filter(c => c.status === 'armed');
@@ -123,6 +153,19 @@ export function LiveTakePanel({
     const bars = setlist.bars;
     const tail = setlist.tailSeconds;
     const sections = setlist.sectionsText;
+
+    // F-032: Live inline validation for section map and length before Start is clicked.
+    const sectionsError = useMemo(() => {
+        if (!Number.isInteger(bars) || bars < 1 || bars > 4096) {
+            return 'Take length must be an integer between 1 and 4096 bars.';
+        }
+        try {
+            readSectionsText(sections, bars);
+            return '';
+        } catch (err) {
+            return err instanceof Error ? err.message : 'Invalid section map.';
+        }
+    }, [sections, bars]);
 
     const updateSetlist = (patch: Partial<LiveSetlist>) => {
         onSetlistChange({ ...setlist, ...patch });
@@ -260,6 +303,26 @@ export function LiveTakePanel({
     };
 
     return (
+        <>
+        {performer?.active && (
+            <div className={styles.performerBanner} role="region" aria-label="AI Performer mode active" data-performer-banner="true">
+                <div className={styles.performerInfo}>
+                    <i className={styles.performerDot} aria-hidden="true" />
+                    <strong>AI performing</strong>
+                    <span>· {performer.clientLabel}</span>
+                    <span data-performer-countdown>· {formatRemainingTime(performer.controlExpiresAt, nowMs)} left</span>
+                    <span>· Press Esc to revoke</span>
+                </div>
+                <button
+                    type="button"
+                    className={styles.stopAiBtn}
+                    data-performer-stop-ai="true"
+                    onClick={performer.onStopAi}
+                >
+                    Stop AI
+                </button>
+            </div>
+        )}
         <details
             className={styles.panel}
             data-live-take={snap.state}
@@ -277,6 +340,32 @@ export function LiveTakePanel({
                 <span data-recording={masterRecording || undefined} data-live-status>
                     {masterRecording ? 'Recording' : snap.state === 'ended' ? 'Ended' : active ? 'Running' : 'Standby'}
                 </span>
+                {timingHealth && active && (
+                    <span
+                        className={styles.timingBadge}
+                        data-live-timing-health
+                        data-risk={timingHealth.timingRisk ? 'true' : 'false'}
+                        data-worker-clock={timingHealth.workerClockActive ? 'true' : 'false'}
+                    >
+                        {timingHealth.workerClockActive
+                            ? (timingHealth.pageVisible ? 'Worker clock' : 'Worker clock · tab hidden')
+                            : (timingHealth.pageVisible ? 'Main clock' : 'Keep this window visible')}
+                    </span>
+                )}
+                {pendingCopilot && snap.state === 'running' && (
+                    <button
+                        type="button"
+                        className={styles.copilotChip}
+                        data-live-copilot-chip="true"
+                        onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            pendingCopilot.onArmNextPhrase();
+                        }}
+                    >
+                        Co-pilot ready · A to arm at next phrase (bar {pendingCopilot.nextPhraseBar})
+                    </button>
+                )}
                 {snap.next && (
                     <span data-live-next>
                         Armed · {snap.next.label} · bar {snap.next.targetBar}
@@ -317,6 +406,8 @@ export function LiveTakePanel({
                         <textarea
                             rows={2}
                             data-live-sections
+                            aria-invalid={sectionsError ? true : undefined}
+                            aria-describedby={sectionsError ? sectionsErrorId : undefined}
                             placeholder={'1 Intro\n17 First drop'}
                             value={sections}
                             disabled={active || starting}
@@ -346,8 +437,9 @@ export function LiveTakePanel({
                         type="button"
                         data-live-start
                         className="optical-key optical-key--commit"
-                        disabled={active || starting || masterRecording || Boolean(tempoUncommittedReason)}
-                        title={tempoUncommittedReason || 'Start recorded take'}
+                        disabled={active || starting || masterRecording || Boolean(tempoUncommittedReason) || Boolean(sectionsError)}
+                        aria-describedby={sectionsError ? sectionsErrorId : undefined}
+                        title={sectionsError || tempoUncommittedReason || 'Start recorded take'}
                         onClick={() => void start()}
                     >
                         Start recorded take
@@ -582,6 +674,9 @@ export function LiveTakePanel({
                                     <strong>Bar {cue.targetBar}</strong>
                                     <span>{cue.label}</span>
                                     <span className={styles.cueStatus}>{cue.status}</span>
+                                    {typeof cue.lateMs === 'number' && cue.lateMs > 0 && (
+                                        <span className={styles.warnTag} data-live-cue-late-ms={cue.lateMs}>+{cue.lateMs} ms</span>
+                                    )}
                                     <span>lead +{cue.leadBars}b</span>
                                     {cue.status === 'armed' && agentLatencyBars > 0 && cue.leadBars < agentLatencyBars && (
                                         <span className={styles.warnTag} data-live-lead-warning>
@@ -629,6 +724,7 @@ export function LiveTakePanel({
                                     plannedBar: entry.plannedBar ?? entry.bar,
                                     targetBar: entry.bar,
                                     actualBar: entry.bar,
+                                    lateMs: entry.lateMs,
                                     leadBars: 0,
                                     status: 'applied' as const,
                                     changes: entry.changes,
@@ -638,7 +734,10 @@ export function LiveTakePanel({
                                     <tr key={row.requestId} data-live-ledger-row={row.status}>
                                         <td>{row.actualBar ?? row.targetBar}</td>
                                         <td>{row.label}</td>
-                                        <td>{row.plannedBar} → {row.actualBar ?? '–'}</td>
+                                        <td>
+                                            {row.plannedBar} → {row.actualBar ?? '–'}
+                                            {typeof row.lateMs === 'number' && row.lateMs > 0 ? ` (+${row.lateMs} ms)` : ''}
+                                        </td>
                                         <td>{row.status}{row.reason ? `: ${row.reason}` : ''}</td>
                                         <td>{summarizeChanges(row.changes)}</td>
                                     </tr>
@@ -673,11 +772,18 @@ export function LiveTakePanel({
                     </div>
                 )}
 
+                {sectionsError && <p id={sectionsErrorId} role="alert" className={styles.error} data-live-sections-error>{sectionsError}</p>}
+                {timingHealth && !timingHealth.pageVisible && (
+                    <p role="status" className={styles.notice} data-live-keep-visible>
+                        Keep this window visible for lowest jitter{timingHealth.workerClockActive ? ' (worker clock is keeping time in background)' : ''}.
+                    </p>
+                )}
                 {tempoUncommittedReason && <p role="alert" className={styles.error} data-live-tempo-uncommitted>{tempoUncommittedReason}</p>}
                 {tempoLockedMessage && <p role="alert" className={styles.error} data-live-tempo-locked>{tempoLockedMessage}</p>}
                 {notice && <p role="status" className={styles.notice} data-live-notice>{notice}</p>}
                 {error && <p role="alert" className={styles.error} data-live-error>{error}</p>}
             </div>
         </details>
+        </>
     );
 }

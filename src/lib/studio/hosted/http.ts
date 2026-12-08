@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { HOSTED_MULTI_TRACK_ROUTE, HOSTED_RANGE_ROUTE, HOSTED_SETLIST_ROUTE, hostedLaneFromRoute, type HostedLane } from '../hostedLanes';
 import { handleHostedMcpHttpRequest } from './mcp';
-import type { HostedPairingService } from './service';
+import { defaultHintForHostedError, type HostedPairingService } from './service';
 import {
     DEFAULT_HOSTED_CLIENT_RATE_LIMITS,
     DEFAULT_HOSTED_GLOBAL_RATE_LIMITS,
@@ -18,12 +18,13 @@ const UUID_PATTERN = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
 const REQUEST_ID_PATTERN = '[A-Za-z0-9_-]{1,80}';
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9_/-]+$/;
 const BEARER_HEADER_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
-const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke|renew|reissue-code)$`);
+const OWNER_ROUTE_PATTERN = new RegExp(`^/owner/(${UUID_PATTERN})/(sync|revoke|renew|reissue-code|revoke-control)$`);
 const OWNER_PAIR_REQUESTS_PATTERN = /^\/owner\/pair-requests$/;
 const OWNER_PAIR_REQUEST_DECIDE_PATTERN = new RegExp(`^/owner/pair-requests/(${REQUEST_ID_PATTERN})/decide$`);
 const AGENT_PAIR_REQUEST_CLAIM_PATTERN = new RegExp(`^/pair/request/(${REQUEST_ID_PATTERN})/claim$`);
 const SESSION_PROJECT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/project$`);
 const SESSION_TAKE_STATUS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/take-status$`);
+const SESSION_TAKE_WAIT_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/take-wait$`);
 const SESSION_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/drafts$`);
 const SESSION_SETLIST_DRAFTS_PATTERN = new RegExp(`^/sessions/(${UUID_PATTERN})/${HOSTED_SETLIST_ROUTE}$`);
 const SESSION_LANE_DRAFTS_PATTERN = new RegExp(
@@ -281,6 +282,7 @@ type MatchedRoute =
     | { channel: 'owner'; action: 'owner_revoke'; sessionId: string; allow: string }
     | { channel: 'owner'; action: 'owner_renew'; sessionId: string; allow: string }
     | { channel: 'owner'; action: 'owner_reissue'; sessionId: string; allow: string }
+    | { channel: 'owner'; action: 'owner_revoke_control'; sessionId: string; allow: string }
     | { channel: 'owner'; action: 'owner_pair_requests'; allow: string }
     | { channel: 'owner'; action: 'owner_pair_request_decide'; requestId: string; allow: string }
     | { channel: 'agent'; action: 'pair_redeem'; allow: string }
@@ -289,6 +291,7 @@ type MatchedRoute =
     | { channel: 'agent'; action: 'mcp'; allow: string }
     | { channel: 'agent'; action: 'project'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'take_status'; sessionId: string; allow: string }
+    | { channel: 'agent'; action: 'take_wait'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'setlist_drafts'; sessionId: string; allow: string }
     | { channel: 'agent'; action: 'multi_track_drafts'; sessionId: string; allow: string }
@@ -323,7 +326,8 @@ function matchRoute(subpath: string): MatchedRoute | null {
         const action =
             op === 'sync' ? 'owner_sync' :
             op === 'revoke' ? 'owner_revoke' :
-            op === 'renew' ? 'owner_renew' : 'owner_reissue';
+            op === 'renew' ? 'owner_renew' :
+            op === 'revoke-control' ? 'owner_revoke_control' : 'owner_reissue';
         return {
             channel: 'owner',
             action,
@@ -337,6 +341,9 @@ function matchRoute(subpath: string): MatchedRoute | null {
 
     const takeStatusMatch = subpath.match(SESSION_TAKE_STATUS_PATTERN);
     if (takeStatusMatch) return { channel: 'agent', action: 'take_status', sessionId: takeStatusMatch[1], allow: 'GET' };
+
+    const takeWaitMatch = subpath.match(SESSION_TAKE_WAIT_PATTERN);
+    if (takeWaitMatch) return { channel: 'agent', action: 'take_wait', sessionId: takeWaitMatch[1], allow: 'POST' };
 
     const draftsMatch = subpath.match(SESSION_DRAFTS_PATTERN);
     if (draftsMatch) return { channel: 'agent', action: 'drafts', sessionId: draftsMatch[1], allow: 'POST' };
@@ -547,6 +554,9 @@ export function createHostedPairingHttpHandler(
             } else if (route.action === 'owner_reissue') {
                 await request.body?.cancel().catch(() => {});
                 result = await service.reissuePairCode(route.sessionId, corsOrigin!, token, callContext);
+            } else if (route.action === 'owner_revoke_control') {
+                await request.body?.cancel().catch(() => {});
+                result = await service.revokeControl(route.sessionId, corsOrigin!, token, callContext);
             } else if (route.action === 'owner_pair_requests') {
                 await request.body?.cancel().catch(() => {});
                 result = await service.listPendingPairRequests(corsOrigin!, callContext);
@@ -560,12 +570,24 @@ export function createHostedPairingHttpHandler(
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.createHttpPairRequest(body, callContext);
             } else if (route.action === 'pair_request_claim') {
-                await request.body?.cancel().catch(() => {});
-                result = await service.claimHttpPairRequest(route.requestId, token, callContext);
+                let waitMs = 0;
+                const ct = request.headers.get('content-type')?.toLowerCase() ?? '';
+                if (ct.includes('application/json') && request.body) {
+                    const body = await readJsonBody(request, agentBodyLimitBytes).catch(() => null);
+                    if (body && typeof body === 'object' && typeof (body as { waitMs?: unknown }).waitMs === 'number') {
+                        waitMs = (body as { waitMs: number }).waitMs;
+                    }
+                } else {
+                    await request.body?.cancel().catch(() => {});
+                }
+                result = await service.claimHttpPairRequest(route.requestId, token, callContext, { waitMs });
             } else if (route.action === 'project') {
                 result = await service.getProject(route.sessionId, token, callContext);
             } else if (route.action === 'take_status') {
                 result = await service.getTakeStatus(route.sessionId, token, callContext);
+            } else if (route.action === 'take_wait') {
+                const body = await readJsonBody(request, agentBodyLimitBytes);
+                result = await service.waitTakeStatus(route.sessionId, token, body, callContext);
             } else if (route.action === 'drafts') {
                 const body = await readJsonBody(request, agentBodyLimitBytes);
                 result = await service.submitDraft(route.sessionId, token, body, callContext);
@@ -596,7 +618,12 @@ export function createHostedPairingHttpHandler(
                 error instanceof HostedPairingError
                     ? error
                     : new HostedPairingError('internal_error', 'The hosted studio pairing service could not fulfill this request.', 500);
-            const extra = allowHeader ? { Allow: allowHeader } : undefined;
+            const extraHeaders: Record<string, string> = {};
+            if (allowHeader) extraHeaders.Allow = allowHeader;
+            if (failure.retryAfterMs !== undefined) {
+                extraHeaders['Retry-After'] = String(Math.max(1, Math.ceil(failure.retryAfterMs / 1000)));
+            }
+            const extra = Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined;
             const responseCorsOrigin = failure.code === 'invalid_origin' ? undefined : corsOrigin;
             return jsonResponse(
                 failure.status,
@@ -605,6 +632,8 @@ export function createHostedPairingHttpHandler(
                     error: {
                         code: failure.code,
                         message: failure.message,
+                        hint: failure.hint ?? defaultHintForHostedError(failure.code),
+                        ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
                         ...(failure.diagnostics ? { diagnostics: failure.diagnostics } : {}),
                     },
                 },

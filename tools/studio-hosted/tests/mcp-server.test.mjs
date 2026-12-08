@@ -44,6 +44,7 @@ test('handshake exposes eleven tools with pairing-first instructions', async () 
                 'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_propose_set', 'hosted_dj_perform',
                 'hosted_multi_draft_propose', 'hosted_range_draft_propose',
                 'hosted_pair_request', 'hosted_take_status', 'hosted_setlist_propose', 'hosted_cue_arm',
+                'hosted_take_wait', 'hosted_slot_fill', 'hosted_perform', 'hosted_take_control', 'hosted_help',
             ]);
             const byName = Object.fromEntries(tools.result.tools.map((tool) => [tool.name, tool]));
             assert.deepEqual(byName.hosted_pair_redeem.inputSchema.required, ['code']);
@@ -453,7 +454,7 @@ test('protocol errors: malformed JSON, unknown method and unknown tool', async (
 
             // The server must still be healthy after all of the above.
             const tools = await mcp.request('tools/list');
-            assert.equal(tools.result.tools.length, 17);
+            assert.equal(tools.result.tools.length, 22);
         } finally {
             await mcp.stop();
         }

@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useId, useRef } from 'react';
 import type { InstrumentType } from '@/types/sonic';
 import styles from './CodeDraftReviewCard.module.css';
 
@@ -19,6 +20,7 @@ export interface PendingCodeDraftReview {
 export function CodeDraftReviewCard({
     review,
     takeRunning,
+    nextPhraseBar,
     error,
     onApplyNow,
     onArmNextPhrase,
@@ -26,13 +28,31 @@ export function CodeDraftReviewCard({
 }: {
     review: PendingCodeDraftReview;
     takeRunning: boolean;
+    nextPhraseBar?: number;
     error?: string;
     onApplyNow: () => void;
     onArmNextPhrase: () => void;
     onDiscard: () => void;
 }) {
+    const cardRef = useRef<HTMLElement>(null);
+    const armDescId = useId();
+
+    // F-031: Bring review cards into view and focus cleanly when a new co-pilot draft arrives.
+    useEffect(() => {
+        const el = cardRef.current;
+        if (!el) return;
+        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        el.focus({ preventScroll: true });
+    }, [review.requestId]);
+
+    const armDescription = takeRunning
+        ? `Arms the spliced draft on the next 8-bar phrase${nextPhraseBar ? ` (bar ${nextPhraseBar})` : ''}. Shortcut: press A.`
+        : 'Start a live take to arm this draft at the next 8-bar phrase.';
+
     return (
         <section
+            ref={cardRef}
+            tabIndex={-1}
             className={styles.card}
             aria-label="Co-pilot draft review"
             data-code-draft-review={review.requestId}
@@ -56,11 +76,13 @@ export function CodeDraftReviewCard({
                         data-code-draft-arm-phrase
                         className="optical-key optical-key--alive"
                         disabled={!takeRunning}
-                        title={takeRunning ? 'Arm spliced draft on the next 8-bar phrase' : 'Start a live take to arm at next phrase'}
+                        aria-describedby={armDescId}
+                        title={armDescription}
                         onClick={onArmNextPhrase}
                     >
                         Arm at next phrase
                     </button>
+                    <span id={armDescId} className="sr-only">{armDescription}</span>
                     <button
                         type="button"
                         data-code-draft-discard

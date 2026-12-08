@@ -15,6 +15,7 @@ export type LiveReceipt = {
     targetBar: number;
     plannedBar?: number;
     actualBar?: number;
+    lateMs?: number;
     leadBars?: number;
     shiftedFromBar?: number;
     notice?: string;
@@ -25,6 +26,7 @@ export type LiveEntry = {
     label: string;
     bar: number;
     plannedBar?: number;
+    lateMs?: number;
     seconds: number;
     changes: LiveChange[];
 };
@@ -34,6 +36,7 @@ export type LiveCueStatus = {
     plannedBar: number;
     targetBar: number;
     actualBar?: number;
+    lateMs?: number;
     leadBars: number;
     status: 'armed' | 'applied' | 'expired';
     reason?: string;
@@ -56,6 +59,11 @@ export type LiveTakeSnapshot = {
     cues?: LiveCueStatus[];
     ledger: LiveEntry[];
 };
+export type LiveAppliedCheck = boolean | {
+    applied: boolean;
+    committedAt?: number;
+    error?: string;
+};
 export type LiveTakeCommand = {
     requestId: string;
     timing: LiveTiming;
@@ -66,10 +74,16 @@ export type LiveTakeCommand = {
     /** When true (UI panel "Next bar"), auto-shift a late bar to the next free bar instead of silently expiring (F-010). */
     autoAdvanceLateBar?: boolean;
     prepare: (at: LiveBoundary, current: () => boolean) => void | Promise<void>;
-    applied?: () => boolean;
+    applied?: () => LiveAppliedCheck;
     cancel?: () => void;
 };
-type Armed = { command: LiveTakeCommand; boundary: LiveBoundary; ready: boolean; plannedBar: number };
+type Armed = {
+    command: LiveTakeCommand;
+    boundary: LiveBoundary;
+    ready: boolean;
+    plannedBar: number;
+    missedInitialCheck?: boolean;
+};
 type TakeConfig = {
     bars: number;
     bpm: number;
@@ -79,7 +93,16 @@ type TakeConfig = {
     onEnd?: () => void;
     onTempoDrift?: (expectedBpm: number) => void;
 };
-type Options = { clock: () => LiveClock | null; persist?: (snap: LiveTakeSnapshot) => void; previous?: LiveTakeSnapshot };
+export type LiveTakeTicker = {
+    setInterval: (fn: () => void, ms?: number) => number;
+    clearInterval: (id: number) => void;
+};
+type Options = {
+    clock: () => LiveClock | null;
+    persist?: (snap: LiveTakeSnapshot) => void;
+    previous?: LiveTakeSnapshot;
+    ticker?: () => LiveTakeTicker | null;
+};
 const empty: LiveTakeSnapshot = {
     takeId: '', bar: 0, section: '', recording: false, state: 'idle',
     endBar: 0, elapsedSeconds: 0, next: null, cues: [], ledger: [],
@@ -91,7 +114,8 @@ export class LiveTake {
     private receipts = new Map<string, LiveReceipt>();
     private cueMap = new Map<string, LiveCueStatus>();
     private pending = new Map<string, Armed>();
-    private timer?: ReturnType<typeof setInterval>;
+    private timer?: ReturnType<typeof setInterval> | number;
+    private activeTicker?: LiveTakeTicker;
     private cancelEnd?: () => void;
     private cancelTail?: () => void;
     private tailStarted = false;
@@ -263,7 +287,14 @@ export class LiveTake {
             cues: [],
             ledger: [],
         }, true);
-        this.timer = setInterval(this.tick, 80);
+        const ticker = this.options.ticker?.() ?? null;
+        if (ticker) {
+            this.activeTicker = ticker;
+            this.timer = ticker.setInterval(this.tick, 60);
+        } else {
+            this.activeTicker = undefined;
+            this.timer = setInterval(this.tick, 80);
+        }
         this.cancelTail = clock.alarm?.(this.end - config.tailSeconds, this.startTail);
         this.cancelEnd = clock.alarm?.(this.end, () => {
             this.startTail();
@@ -400,16 +431,55 @@ export class LiveTake {
         let changed = false;
         for (const [id, item] of [...this.pending].sort((a, b) => a[1].boundary.audioTime - b[1].boundary.audioTime)) {
             if (clock.audioTime < item.boundary.audioTime) continue;
-            let confirmed: boolean;
-            try { confirmed = item.ready && (item.command.applied?.() ?? true); }
-            catch (error) { this.expire(id, String(error).slice(0, 140), bar); continue; }
+            let confirmed = false;
+            let committedAt: number | undefined;
+            let explicitError: string | undefined;
+            try {
+                if (!item.ready) {
+                    confirmed = false;
+                } else if (!item.command.applied) {
+                    confirmed = true;
+                    committedAt = item.boundary.audioTime;
+                } else {
+                    const check = item.command.applied();
+                    if (typeof check === 'boolean') {
+                        confirmed = check;
+                    } else {
+                        confirmed = check.applied;
+                        committedAt = check.committedAt;
+                        explicitError = check.error;
+                    }
+                }
+            } catch (error) {
+                this.expire(id, String(error).slice(0, 140), bar);
+                continue;
+            }
+            if (explicitError) {
+                this.expire(id, explicitError.slice(0, 140), bar);
+                continue;
+            }
             if (!confirmed) {
-                if (clock.audioTime >= item.boundary.audioTime + clock.secondsPerBar) {
-                    this.expire(id, 'The engine did not confirm the change at its boundary.', bar);
+                item.missedInitialCheck = true;
+                // F-028: Expire only after 2 full bars with no engine commit (or explicit failure above).
+                if (clock.audioTime >= item.boundary.audioTime + 2 * clock.secondsPerBar) {
+                    this.expire(id, 'Engine did not confirm the change within 2 bars of its boundary.', bar);
                 }
                 continue;
             }
             this.pending.delete(id);
+            const commitTime = committedAt !== undefined
+                ? committedAt
+                : (item.missedInitialCheck ? clock.audioTime : item.boundary.audioTime);
+            const rawLateMs = Math.max(0, Math.round((commitTime - item.boundary.audioTime) * 1000));
+            const maxBar = this.config?.bars ?? Math.max(bar, item.boundary.bar);
+            const computedBar = Math.max(
+                item.boundary.bar,
+                Math.min(maxBar, Math.floor((commitTime - this.downbeat) / clock.secondsPerBar) + 1),
+            );
+            // Small tick-quantization jitter (<= 120 ms) on the planned bar counts as on-time (lateMs: 0).
+            const lateMs = (computedBar > item.boundary.bar || rawLateMs > 120) ? rawLateMs : 0;
+            const actualBar = lateMs > 0 ? computedBar : item.boundary.bar;
+            const seconds = Math.max(0, (lateMs > 0 ? commitTime : item.boundary.audioTime) - this.downbeat);
             const prev = this.receipts.get(id);
             this.receipts.set(id, {
                 ...prev,
@@ -417,7 +487,8 @@ export class LiveTake {
                 status: 'applied',
                 targetBar: item.boundary.bar,
                 plannedBar: item.plannedBar,
-                actualBar: item.boundary.bar,
+                actualBar,
+                lateMs,
                 leadBars: prev?.leadBars ?? 0,
             });
             const prevCue = this.cueMap.get(id);
@@ -426,7 +497,8 @@ export class LiveTake {
                 label: item.command.label,
                 plannedBar: item.plannedBar,
                 targetBar: item.boundary.bar,
-                actualBar: item.boundary.bar,
+                actualBar,
+                lateMs,
                 leadBars: prevCue?.leadBars ?? 0,
                 status: 'applied',
                 notice: prevCue?.notice,
@@ -435,9 +507,10 @@ export class LiveTake {
             ledger = [...ledger, {
                 requestId: id,
                 label: item.command.label,
-                bar: item.boundary.bar,
+                bar: actualBar,
                 plannedBar: item.plannedBar,
-                seconds: item.boundary.audioTime - this.downbeat,
+                lateMs,
+                seconds,
                 changes: item.command.changes,
             }];
             changed = true;
@@ -473,21 +546,36 @@ export class LiveTake {
         const beatsToNextCue = firstPending
             ? Math.max(0, Math.ceil((firstPending.boundary.cycle - clock.cycle) * 4))
             : null;
-        this.publish({
-            bar,
-            beatInBar,
-            phrase,
-            beatsToNextCue,
-            section,
-            elapsedSeconds: elapsed,
-            state: clock.cycle >= this.origin + session.bars ? 'tail' : 'running',
-            next: firstPending ? {
-                requestId: firstPending.command.requestId,
-                label: firstPending.command.label,
-                targetBar: firstPending.boundary.bar,
-                leadBars: Math.max(0, firstPending.boundary.bar - bar),
-            } : null,
-        });
+        const nextState = clock.cycle >= this.origin + session.bars ? 'tail' : 'running';
+        const nextCue = firstPending ? {
+            requestId: firstPending.command.requestId,
+            label: firstPending.command.label,
+            targetBar: firstPending.boundary.bar,
+            leadBars: Math.max(0, firstPending.boundary.bar - bar),
+        } : null;
+        const v = this.view;
+        const uiChanged =
+            bar !== v.bar ||
+            beatInBar !== v.beatInBar ||
+            phrase !== v.phrase ||
+            beatsToNextCue !== v.beatsToNextCue ||
+            section !== v.section ||
+            nextState !== v.state ||
+            Math.floor(elapsed) !== Math.floor(v.elapsedSeconds) ||
+            (nextCue?.requestId ?? null) !== (v.next?.requestId ?? null) ||
+            (nextCue?.leadBars ?? null) !== (v.next?.leadBars ?? null);
+        if (uiChanged) {
+            this.publish({
+                bar,
+                beatInBar,
+                phrase,
+                beatsToNextCue,
+                section,
+                elapsedSeconds: elapsed,
+                state: nextState,
+                next: nextCue,
+            });
+        }
         if (clock.audioTime >= this.end - session.tailSeconds) this.startTail();
         if (clock.audioTime >= this.end) this.stop();
     };
@@ -497,7 +585,15 @@ export class LiveTake {
         const { onEnd } = this.config;
         this.reconcileNow();
         this.config = undefined;
-        clearInterval(this.timer);
+        if (this.timer !== undefined) {
+            if (this.activeTicker && typeof this.timer === 'number') {
+                this.activeTicker.clearInterval(this.timer);
+            } else {
+                clearInterval(this.timer as ReturnType<typeof setInterval>);
+            }
+            this.timer = undefined;
+            this.activeTicker = undefined;
+        }
         this.cancelTail?.();
         this.cancelTail = undefined;
         this.cancelEnd?.();

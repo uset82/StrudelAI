@@ -1,0 +1,127 @@
+{
+  "id": "sunrise-64",
+  "name": "Sunrise Sketch (64-bar full show)",
+  "mode": "setlist",
+  "bars": 64,
+  "bpm": 128,
+  "key": "E minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 4,
+  "sectionsText": "1 Intro\n17 Groove\n25 Build\n33 Drop\n49 Breakdown\n57 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").gain(0.75),\n  // BASS\n  note(\"e2 ~ e2 g2\").s(\"triangle\").lpf(420).gain(0.45),\n  // MELODY\n  note(\"e4 ~ b4 ~\").s(\"sine\").gain(0.32),\n  // VOICE\n  silence,\n  // FX\n  s(\"~ ~ ~ ~\").gain(0.2)\n)",
+  "setlist": {
+    "version": 1,
+    "name": "Sunrise Sketch",
+    "bpm": 128,
+    "endBar": 64,
+    "startMix": { "drums": 0.9, "bass": 0.55, "melody": 0.65 },
+    "cues": [
+      {
+        "id": "cue-01-bass-in",
+        "bar": 5,
+        "label": "Bass swell",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.55,
+        "to": 0.92,
+        "durationBars": 4
+      },
+      {
+        "id": "cue-02-hats-open",
+        "bar": 9,
+        "label": "Open hats",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, [~ RolandTR909_oh]*4, ~ RolandTR909_cp ~ RolandTR909_cp]\").gain(0.78)" }
+        ]
+      },
+      {
+        "id": "cue-03-groove",
+        "bar": 17,
+        "label": "Groove",
+        "kind": "score",
+        "edits": [
+          { "trackId": "bass", "source": "note(\"e2 e2 g2 a2 b1 e2 d2 b1\").s(\"sawtooth\").lpf(620).gain(0.55)" },
+          { "trackId": "melody", "source": "note(\"e4 g4 b4 d5 e5 d5 b4 g4\").s(\"triangle\").lpf(1800).gain(0.36)" }
+        ]
+      },
+      {
+        "id": "cue-04-melody-lift",
+        "bar": 21,
+        "label": "Melody lift",
+        "kind": "ramp",
+        "trackId": "melody",
+        "from": 0.65,
+        "to": 0.95,
+        "durationBars": 4
+      },
+      {
+        "id": "cue-05-build",
+        "bar": 25,
+        "label": "Build",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, RolandTR909_sd*8, RolandTR909_hh*8]\").gain(0.72)" },
+          { "trackId": "melody", "source": "note(\"b4 d5 e5 g5 b4 d5 e5 f#5\").s(\"sawtooth\").lpf(2200).gain(0.38)" }
+        ]
+      },
+      {
+        "id": "cue-06-bass-pull",
+        "bar": 29,
+        "label": "Pre-drop bass pull",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.92,
+        "to": 0.35,
+        "durationBars": 3
+      },
+      {
+        "id": "cue-07-drop",
+        "bar": 33,
+        "label": "Drop",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [RolandTR909_hh RolandTR909_oh]*4]\").gain(0.82)" },
+          { "trackId": "bass", "source": "note(\"e2 e2 e2 g2 a2 g2 e2 d2\").s(\"sawtooth\").lpf(920).gain(0.62)" },
+          { "trackId": "melody", "source": "note(\"e5 b4 g4 e4 g4 b4 d5 e5\").s(\"triangle\").lpf(2400).gain(0.4)" }
+        ]
+      },
+      {
+        "id": "cue-08-bass-back",
+        "bar": 33,
+        "label": "Drop bass full",
+        "kind": "ramp",
+        "trackId": "bass",
+        "from": 0.35,
+        "to": 1.0,
+        "durationBars": 1
+      },
+      {
+        "id": "cue-09-breakdown",
+        "bar": 49,
+        "label": "Breakdown",
+        "kind": "score",
+        "edits": [
+          { "trackId": "drums", "source": "s(\"[RolandTR909_bd ~ ~ ~, ~ ~ RolandTR909_hh ~]\").gain(0.6)" },
+          { "trackId": "melody", "source": "note(\"e4 g4 b4 d5\").slow(2).s(\"sine\").room(0.45).gain(0.42)" }
+        ]
+      },
+      {
+        "id": "cue-10-outro-fade",
+        "bar": 57,
+        "label": "Outro fade",
+        "kind": "ramp",
+        "trackId": "melody",
+        "from": 0.95,
+        "to": 0.25,
+        "durationBars": 6
+      }
+    ]
+  },
+  "acceptance": {
+    "minAppliedOnBar": 10,
+    "plannedCues": 10,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0
+  }
+}

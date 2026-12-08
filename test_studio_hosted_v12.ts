@@ -518,7 +518,10 @@ test('v1.2 all five lanes end-to-end: project read, draft submit, single-pending
                 },
             );
             assert.equal(syncAck.status, 200);
-            assert.deepEqual(syncAck.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.ok(syncAck.payload.ok);
+            assert.equal(syncAck.payload.result.paired, true);
+            assert.equal(syncAck.payload.result.pending, null);
+            assert.equal(typeof syncAck.payload.result.expiresAt, 'number');
 
             const receipt = await callJson<HostedDraftReceipt>(
                 server.handler,

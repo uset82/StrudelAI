@@ -1,0 +1,321 @@
+#!/usr/bin/env node
+// Live DJ Bench Scorer: evaluates a completed bench run JSON into scorecard.json + scorecard.md
+// and optionally updates bench/live-dj/LEADERBOARD.md.
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(__dirname, '..', '..');
+
+const SCALE_INTERVALS = {
+    major: [0, 2, 4, 5, 7, 9, 11],
+    minor: [0, 2, 3, 5, 7, 8, 10],
+    'natural minor': [0, 2, 3, 5, 7, 8, 10],
+    'harmonic minor': [0, 2, 3, 5, 7, 8, 11],
+    'melodic minor': [0, 2, 3, 5, 7, 9, 11],
+    dorian: [0, 2, 3, 5, 7, 9, 10],
+    phrygian: [0, 1, 3, 5, 7, 8, 10],
+    lydian: [0, 2, 4, 6, 7, 9, 11],
+    mixolydian: [0, 2, 4, 5, 7, 9, 10],
+    'pentatonic major': [0, 2, 4, 7, 9],
+    'pentatonic minor': [0, 3, 5, 7, 10],
+};
+
+const NOTE_SEMITONES = {
+    c: 0, 'c#': 1, db: 1,
+    d: 2, 'd#': 3, eb: 3,
+    e: 4,
+    f: 5, 'f#': 6, gb: 6,
+    g: 7, 'g#': 8, ab: 8,
+    a: 9, 'a#': 10, bb: 10,
+    b: 11,
+};
+
+function buildScaleSet(keyString) {
+    if (!keyString || typeof keyString !== 'string') return null;
+    const match = keyString.trim().match(/^([A-Ga-g](?:#|b)?)\s*[:\s-]?\s*(.+)$/);
+    if (!match) return null;
+    const root = NOTE_SEMITONES[match[1].toLowerCase()];
+    const intervals = SCALE_INTERVALS[match[2].toLowerCase().trim()];
+    if (root === undefined || !intervals) return null;
+    return new Set(intervals.map((i) => (root + i) % 12));
+}
+
+function extractNotesFromSource(source) {
+    if (typeof source !== 'string') return [];
+    const notes = [];
+    const noteCalls = source.matchAll(/\bnote\(\s*(?:m\(\s*)?["'`]([^"'`]+)["'`]/g);
+    for (const call of noteCalls) {
+        const tokens = call[1].match(/[A-Ga-g](?:#|b)?\d+/g) ?? [];
+        for (const tok of tokens) notes.push(tok.toLowerCase());
+    }
+    return notes;
+}
+
+export function computeKeyAdherence(ledgerEntries, targetKey) {
+    const scaleSet = buildScaleSet(targetKey);
+    if (!scaleSet) return { inKeyRatio: 1, totalNotes: 0, outOfKeyNotes: [] };
+    let total = 0;
+    const outOfKey = [];
+    for (const entry of ledgerEntries ?? []) {
+        for (const change of entry.changes ?? []) {
+            if (typeof change.value !== 'string') continue;
+            if (change.kind !== 'source' && change.kind !== 'pattern') continue;
+            for (const note of extractNotesFromSource(change.value)) {
+                const pc = note.replace(/\d+$/, '');
+                const semitone = NOTE_SEMITONES[pc];
+                if (semitone === undefined) continue;
+                total++;
+                if (!scaleSet.has(semitone)) outOfKey.push(note);
+            }
+        }
+    }
+    const inKeyRatio = total === 0 ? 1 : Number(((total - outOfKey.length) / total).toFixed(4));
+    return { inKeyRatio, totalNotes: total, outOfKeyNotes: outOfKey.slice(0, 12) };
+}
+
+function probeAudioWithPython(audioPath) {
+    if (!audioPath || !existsSync(audioPath)) return null;
+    const script = join(REPO_ROOT, '.agents', 'skills', 'audio-listening', 'scripts', 'look_at_audio.py');
+    if (!existsSync(script)) return null;
+    try {
+        const out = execFileSync('python', [script, '--metrics-only', '--json', audioPath], {
+            encoding: 'utf8',
+            timeout: 20_000,
+            stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const parsed = JSON.parse(out.trim());
+        return {
+            peakDbfs: typeof parsed.peak_dbfs === 'number' ? parsed.peak_dbfs : (typeof parsed.true_peak_dbfs === 'number' ? parsed.true_peak_dbfs : null),
+            integratedLufs: typeof parsed.integrated_lufs === 'number' ? parsed.integrated_lufs : null,
+            rmsDbfs: typeof parsed.rms_dbfs === 'number' ? parsed.rms_dbfs : null,
+        };
+    } catch {
+        return null;
+    }
+}
+
+export function scoreBenchRun(run) {
+    const task = run.task;
+    const acceptance = task.acceptance ?? {};
+    const cues = Array.isArray(run.cues) ? run.cues : [];
+    const ledger = Array.isArray(run.ledger) ? run.ledger : [];
+
+    const appliedCues = cues.filter((c) => c.status === 'applied');
+    const expiredCues = cues.filter((c) => c.status === 'expired' && !/^Replaced by updated setlist\b/i.test(String(c.reason ?? '')));
+    const appliedOnBar = appliedCues.filter((c) => (c.actualBar ?? c.targetBar) === c.plannedBar).length;
+    const slips = appliedCues.filter((c) => (c.actualBar ?? c.targetBar) !== c.plannedBar).length;
+    const plannedCues = acceptance.plannedCues ?? Math.max(cues.length, 1);
+
+    const lateMsList = appliedCues
+        .map((c) => (typeof c.lateMs === 'number' ? c.lateMs : 0))
+        .filter((n) => Number.isFinite(n));
+    const maxLateMs = lateMsList.length ? Math.max(...lateMsList) : 0;
+    const meanLateMs = lateMsList.length
+        ? Math.round(lateMsList.reduce((a, b) => a + b, 0) / lateMsList.length)
+        : 0;
+
+    const keyStats = computeKeyAdherence(ledger, task.key);
+    const pythonAudio = probeAudioWithPython(run.audioPath);
+    const peakDbfs = typeof run.maxPeakDbfs === 'number'
+        ? Number(run.maxPeakDbfs.toFixed(2))
+        : (pythonAudio?.peakDbfs ?? null);
+    const rmsDbfs = typeof run.meanRmsDbfs === 'number'
+        ? Number(run.meanRmsDbfs.toFixed(2))
+        : (pythonAudio?.rmsDbfs ?? null);
+    const integratedLufs = pythonAudio?.integratedLufs ?? null;
+
+    const lateQueriesTotal = Number(run.lateQueriesTotal ?? 0);
+    const hiddenVerified = Boolean(run.hiddenVerified);
+    const lateRejectionObserved = Boolean(run.agentReport?.lateRejectionObserved);
+    const stopAiKeptPlaying = run.stopAiKeptPlaying === undefined ? null : Boolean(run.stopAiKeptPlaying);
+    const postRevokeBlocked = run.agentReport?.postRevokeBlocked === undefined
+        ? null
+        : Boolean(run.agentReport.postRevokeBlocked);
+    const interventions = Number(run.interventions ?? 1);
+    const pairLatencyMs = typeof run.agentReport?.pairLatencyMs === 'number' ? Math.round(run.agentReport.pairLatencyMs) : null;
+
+    const hardGateFailures = [];
+    const minAppliedOnBar = acceptance.minAppliedOnBar ?? plannedCues;
+    if (appliedOnBar < minAppliedOnBar) {
+        hardGateFailures.push(`Applied on planned bar ${appliedOnBar}/${minAppliedOnBar} (slips=${slips}, expired=${expiredCues.length})`);
+    }
+    if (acceptance.maxExpirations !== undefined && expiredCues.length > acceptance.maxExpirations) {
+        hardGateFailures.push(`Expired cues ${expiredCues.length} exceeded limit ${acceptance.maxExpirations}`);
+    }
+    const maxPeakLimit = acceptance.maxPeakDbfs ?? -1.0;
+    if (peakDbfs !== null && peakDbfs > maxPeakLimit + 0.05) {
+        hardGateFailures.push(`Master peak ${peakDbfs} dBFS exceeded ceiling ${maxPeakLimit} dBFS`);
+    }
+    if (acceptance.requireHiddenVerified && !hiddenVerified) {
+        hardGateFailures.push('Studio tab did not reach document.visibilityState === "hidden" during the take');
+    }
+    const maxLateQueries = acceptance.maxLateQueries ?? task.maxLateQueries ?? 4;
+    if (lateQueriesTotal > maxLateQueries) {
+        hardGateFailures.push(`Late-query warnings (${lateQueriesTotal}) exceeded limit (${maxLateQueries})`);
+    }
+    if (acceptance.requireLateRejection && !lateRejectionObserved) {
+        hardGateFailures.push('Deliberate late cue was not rejected honestly with cue_already_fired');
+    }
+    if (acceptance.requireStopAiKeptPlaying && stopAiKeptPlaying !== true) {
+        hardGateFailures.push('Clicking Stop AI did not preserve live playback');
+    }
+    if (acceptance.requirePostRevokeBlocked && postRevokeBlocked !== true) {
+        hardGateFailures.push('Post-Stop-AI hosted_perform call was not blocked by insufficient_scope/control_expired');
+    }
+
+    // Score breakdown (100 points total)
+    const cueScore = Math.round(35 * Math.min(1, appliedOnBar / Math.max(1, minAppliedOnBar)));
+    const timingPenalty = slips * 4 + (acceptance.requireLateRejection ? 0 : expiredCues.length * 6) + Math.max(0, lateQueriesTotal - 1) * 2 + (maxLateMs > 150 ? 4 : 0);
+    const timingScore = Math.max(0, 20 - timingPenalty);
+    const keyScore = Math.round(15 * keyStats.inKeyRatio);
+    const audioScore = peakDbfs !== null && peakDbfs <= maxPeakLimit + 0.05 ? 15 : (peakDbfs === null ? 10 : 0);
+    const efficiencyPenalty = Math.max(0, interventions - 2) * 3 + (pairLatencyMs && pairLatencyMs > 15_000 ? 4 : 0);
+    const efficiencyScore = Math.max(0, 15 - efficiencyPenalty);
+    const totalScore = cueScore + timingScore + keyScore + audioScore + efficiencyScore;
+    const passed = hardGateFailures.length === 0;
+
+    return {
+        schemaVersion: 1,
+        taskId: task.id,
+        taskName: task.name,
+        mode: task.mode,
+        target: run.target,
+        agent: run.agent ?? 'reference',
+        model: run.model ?? 'scripted-reference',
+        ide: run.ide ?? 'mcp-reference',
+        plannedBpm: task.bpm,
+        actualBpm: run.actualBpm ?? task.bpm,
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        passed,
+        totalScore,
+        breakdown: {
+            cueAccuracy: cueScore,
+            timing: timingScore,
+            keyAdherence: keyScore,
+            audioSafety: audioScore,
+            efficiency: efficiencyScore,
+        },
+        metrics: {
+            plannedCues: minAppliedOnBar,
+            appliedOnBar,
+            slips,
+            expirations: expiredCues.length,
+            maxLateMs,
+            meanLateMs,
+            lateQueriesTotal,
+            inKeyRatio: keyStats.inKeyRatio,
+            totalNotesChecked: keyStats.totalNotes,
+            peakDbfs,
+            rmsDbfs,
+            integratedLufs,
+            hiddenVerified,
+            lateRejectionObserved,
+            stopAiKeptPlaying,
+            postRevokeBlocked,
+            interventions,
+            pairLatencyMs,
+        },
+        hardGateFailures,
+    };
+}
+
+export function renderScorecardMarkdown(card) {
+    const lines = [
+        `# Live DJ Bench Scorecard — ${card.taskId}`,
+        '',
+        `- **Status:** ${card.passed ? 'PASS' : 'FAIL'} (**${card.totalScore}/100**)`,
+        `- **Mode:** \`${card.mode}\``,
+        `- **Agent / Model / IDE:** ${card.agent} / ${card.model} / ${card.ide}`,
+        `- **Target:** \`${card.target}\``,
+        `- **Tempo:** ${card.actualBpm} BPM (spec ${card.plannedBpm} BPM)`,
+        `- **Completed:** ${card.finishedAt}`,
+        '',
+        '## Metrics',
+        '',
+        '| Metric | Value |',
+        '|---|---|',
+        `| Cues on planned bar | ${card.metrics.appliedOnBar}/${card.metrics.plannedCues} |`,
+        `| Slips / Expirations | ${card.metrics.slips} / ${card.metrics.expirations} |`,
+        `| Mean / Max lateMs | ${card.metrics.meanLateMs} ms / ${card.metrics.maxLateMs} ms |`,
+        `| Late-query warnings | ${card.metrics.lateQueriesTotal} |`,
+        `| Key adherence | ${(card.metrics.inKeyRatio * 100).toFixed(1)}% (${card.metrics.totalNotesChecked} notes) |`,
+        `| Master peak / RMS | ${card.metrics.peakDbfs ?? 'n/a'} dBFS / ${card.metrics.rmsDbfs ?? 'n/a'} dBFS |`,
+        `| Integrated LUFS | ${card.metrics.integratedLufs ?? 'n/a'} |`,
+        `| Hidden tab verified | ${card.metrics.hiddenVerified} |`,
+        `| Stop AI kept playing | ${card.metrics.stopAiKeptPlaying ?? 'n/a'} |`,
+        `| Post-revoke blocked | ${card.metrics.postRevokeBlocked ?? 'n/a'} |`,
+        `| Pair latency | ${card.metrics.pairLatencyMs ?? 'n/a'} ms |`,
+        '',
+    ];
+    if (card.hardGateFailures.length > 0) {
+        lines.push('## Hard Gate Failures', '');
+        for (const fail of card.hardGateFailures) lines.push(`- ${fail}`);
+        lines.push('');
+    }
+    return lines.join('\n');
+}
+
+export function updateLeaderboard(card, leaderboardPath = join(REPO_ROOT, 'bench', 'live-dj', 'LEADERBOARD.md')) {
+    const dir = dirname(leaderboardPath);
+    mkdirSync(dir, { recursive: true });
+    const dataPath = join(dir, 'leaderboard.json');
+    let entries = [];
+    if (existsSync(dataPath)) {
+        try { entries = JSON.parse(readFileSync(dataPath, 'utf8')); } catch { entries = []; }
+    }
+    entries = entries.filter((e) => !(e.taskId === card.taskId && e.model === card.model && e.ide === card.ide && e.target === card.target));
+    entries.push({
+        taskId: card.taskId,
+        mode: card.mode,
+        model: card.model,
+        ide: card.ide,
+        target: card.target,
+        passed: card.passed,
+        totalScore: card.totalScore,
+        cues: `${card.metrics.appliedOnBar}/${card.metrics.plannedCues}`,
+        peakDbfs: card.metrics.peakDbfs,
+        lateQueries: card.metrics.lateQueriesTotal,
+        finishedAt: card.finishedAt,
+    });
+    entries.sort((a, b) => b.totalScore - a.totalScore || a.taskId.localeCompare(b.taskId));
+    writeFileSync(dataPath, JSON.stringify(entries, null, 2) + '\n', 'utf8');
+
+    const md = [
+        '# Live DJ Bench Leaderboard',
+        '',
+        'Generated automatically by `tools/live-dj-bench/score.mjs`. Do not hand-edit.',
+        '',
+        '| Task | Mode | Model | IDE | Target | Result | Score | Cues | Peak (dBFS) | Late Queries | Date |',
+        '|---|---|---|---|---|---|---:|---|---:|---:|---|',
+        ...entries.map((e) =>
+            `| \`${e.taskId}\` | ${e.mode} | ${e.model} | ${e.ide} | \`${e.target}\` | ${e.passed ? 'PASS' : 'FAIL'} | ${e.totalScore} | ${e.cues} | ${e.peakDbfs ?? '—'} | ${e.lateQueries} | ${String(e.finishedAt).slice(0, 10)} |`,
+        ),
+        '',
+    ].join('\n');
+    writeFileSync(leaderboardPath, md, 'utf8');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const args = process.argv.slice(2);
+    const inputPath = args[0];
+    if (!inputPath) {
+        console.error('Usage: node tools/live-dj-bench/score.mjs <run.json> [--out-dir <dir>] [--update-leaderboard]');
+        process.exit(2);
+    }
+    const outIdx = args.indexOf('--out-dir');
+    const outDir = outIdx >= 0 && args[outIdx + 1] ? resolve(args[outIdx + 1]) : dirname(resolve(inputPath));
+    const doLeaderboard = args.includes('--update-leaderboard');
+    const run = JSON.parse(readFileSync(resolve(inputPath), 'utf8'));
+    const card = scoreBenchRun(run);
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, 'scorecard.json'), JSON.stringify(card, null, 2) + '\n', 'utf8');
+    writeFileSync(join(outDir, 'scorecard.md'), renderScorecardMarkdown(card), 'utf8');
+    if (doLeaderboard) updateLeaderboard(card);
+    console.log(JSON.stringify({ passed: card.passed, totalScore: card.totalScore, hardGateFailures: card.hardGateFailures }, null, 2));
+    process.exit(card.passed ? 0 : 1);
+}

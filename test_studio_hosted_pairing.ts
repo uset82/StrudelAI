@@ -256,7 +256,10 @@ test('first goal end-to-end on /api/studio/v1: read bass, submit draft -> pendin
                 },
             );
             assert.equal(ackStaged.status, 200);
-            assert.deepEqual(ackStaged.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.ok(ackStaged.payload.ok);
+            assert.equal(ackStaged.payload.result.paired, true);
+            assert.equal(ackStaged.payload.result.pending, null);
+            assert.equal(typeof ackStaged.payload.result.expiresAt, 'number');
 
             // Retrying the same browser ack is idempotent.
             const ackRetry = await fetchJson<HostedSyncResult>(
@@ -268,7 +271,10 @@ test('first goal end-to-end on /api/studio/v1: read bass, submit draft -> pendin
                 },
             );
             assert.equal(ackRetry.status, 200);
-            assert.deepEqual(ackRetry.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.ok(ackRetry.payload.ok);
+            assert.equal(ackRetry.payload.result.paired, true);
+            assert.equal(ackRetry.payload.result.pending, null);
+            assert.equal(typeof ackRetry.payload.result.expiresAt, 'number');
 
             // 8. IDE checks request status -> `staged`, and confirms snapshot is STILL revision 3 (not applied!).
             const reqStatus = await fetchJson<HostedDraftReceipt>(
@@ -487,7 +493,10 @@ test('strict isolation between two projects, owner/client role separation, and s
                 headers: { Origin: LOCAL_BROWSER_ORIGIN, Authorization: `Bearer ${ownerB.ownerToken}` },
                 body: { snapshot: projectBSnap },
             });
-            assert.deepEqual(syncBEmpty.payload, { ok: true, result: { paired: true, pending: null } });
+            assert.ok(syncBEmpty.payload.ok);
+            assert.equal(syncBEmpty.payload.result.paired, true);
+            assert.equal(syncBEmpty.payload.result.pending, null);
+            assert.equal(typeof syncBEmpty.payload.result.expiresAt, 'number');
 
             // Project B can independently submit its own `bass-01` with different content & revision!
             const subB = await fetchJson<HostedDraftReceipt>(baseUrl, `${PREFIX}/sessions/${clientB.sessionId}/drafts`, {
@@ -706,7 +715,10 @@ test('service restart over the same durable file store preserves revision, dedup
                     body: { snapshot: snapshotRev3, ack: { requestId: 'bass-01', status: 'staged' } },
                 });
                 assert.equal(ack.status, 200);
-                assert.deepEqual(ack.payload, { ok: true, result: { paired: true, pending: null } });
+                assert.ok(ack.payload.ok);
+                assert.equal(ack.payload.result.paired, true);
+                assert.equal(ack.payload.result.pending, null);
+                assert.equal(typeof ack.payload.result.expiresAt, 'number');
 
                 // Browser manually applies and syncs revision 4.
                 const syncRev4 = await fetchJson<HostedSyncResult>(srv3.baseUrl, `${PREFIX}/owner/${owner.sessionId}/sync`, {
@@ -907,7 +919,9 @@ test('expiry, browser lease timeout, stale revision auto-rejection, browser reje
             snapshot: snap3,
             ack: { requestId: 'bass-01', status: 'staged' },
         });
-        assert.deepEqual(lateAck, { paired: true, pending: null });
+        assert.equal(lateAck.paired, true);
+        assert.equal(lateAck.pending, null);
+        assert.equal(typeof lateAck.expiresAt, 'number');
         assert.equal((await service.getRequestStatus(owner.sessionId, client.token, 'bass-01')).status, 'expired');
         // Identical retry returns expired, never extends.
         assert.equal((await service.submitDraft(owner.sessionId, client.token, draft)).status, 'expired');
@@ -940,7 +954,9 @@ test('expiry, browser lease timeout, stale revision auto-rejection, browser reje
         // 5. Pending draft auto-rejected if browser advances revision before delivery.
         await service.submitDraft(owner.sessionId, client.token, { ...draft, requestId: 'bass-stale' });
         const syncAdvanced = await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4 });
-        assert.deepEqual(syncAdvanced, { paired: true, pending: null });
+        assert.equal(syncAdvanced.paired, true);
+        assert.equal(syncAdvanced.pending, null);
+        assert.equal(typeof syncAdvanced.expiresAt, 'number');
         assert.equal((await service.getRequestStatus(owner.sessionId, client.token, 'bass-stale')).status, 'rejected');
 
         // 6. Browser cannot roll back revision or mutate tracks at the same revision.
@@ -1270,14 +1286,14 @@ test('delivered draft can be acknowledged alongside a local apply advancing revi
 
         // Browser sends both the post-apply revision 4 snapshot and the `staged` ack in one sync.
         const ack = { requestId: draft.requestId, status: 'staged' as const };
-        assert.deepEqual(
-            await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack }),
-            { paired: true, pending: null },
-        );
-        assert.deepEqual(
-            await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack }),
-            { paired: true, pending: null },
-        );
+        const syncAck1 = await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack });
+        assert.equal(syncAck1.paired, true);
+        assert.equal(syncAck1.pending, null);
+        assert.equal(typeof syncAck1.expiresAt, 'number');
+        const syncAck2 = await service.syncBrowser(owner.sessionId, BROWSER_ORIGIN, owner.ownerToken, { snapshot: snap4, ack });
+        assert.equal(syncAck2.paired, true);
+        assert.equal(syncAck2.pending, null);
+        assert.equal(typeof syncAck2.expiresAt, 'number');
         assert.equal((await service.getRequestStatus(owner.sessionId, client.token, draft.requestId)).status, 'staged');
         assert.deepEqual(await service.getProject(owner.sessionId, client.token), snap4);
     });
@@ -1662,7 +1678,10 @@ test('real localhost CLI server with temporary storage demonstrates pairing, rea
             body: { snapshot: snapshotRev3, ack: { requestId: 'bass-01', status: 'staged' } },
         });
         assert.equal(browserAck.status, 200);
-        assert.deepEqual(browserAck.payload, { ok: true, result: { paired: true, pending: null } });
+        assert.ok(browserAck.payload.ok);
+        assert.equal(browserAck.payload.result.paired, true);
+        assert.equal(browserAck.payload.result.pending, null);
+        assert.equal(typeof browserAck.payload.result.expiresAt, 'number');
 
         const statusRes = await fetchJson<HostedDraftReceipt>(
             baseUrl,

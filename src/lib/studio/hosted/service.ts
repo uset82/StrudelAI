@@ -25,7 +25,10 @@ import {
     type HostedPendingMultiTrackDraft,
     type HostedPendingRangeDraft,
     type HostedPendingSetlistDraft,
+    type HostedPerformCommand,
     type HostedSetlistPlan,
+    type HostedSlotFillCommand,
+    type HostedTakeControlCommand,
     type HostedTakeStatus,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
@@ -70,10 +73,73 @@ import {
     type HostedRedeemResult,
     type HostedReissueCodeResult,
     type HostedRenewResult,
+    type HostedRevokeControlResult,
     type HostedRevokeResult,
     type HostedStartPairingResult,
     type HostedSyncResult,
 } from './types';
+
+function sleepMs(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function commandAuditAction(command: HostedCommandV12): HostedPairingAuditEvent['commandAction'] {
+    if (command.type === 'slot_fill') return 'slot_fill';
+    if (command.type === 'perform') return 'perform';
+    if (command.type === 'take_control') return 'take_control';
+    return command.action;
+}
+
+export function defaultHintForHostedError(code: string): string {
+    switch (code) {
+        case 'not_paired':
+            return 'Call hosted_pair_request (with waitMs up to 25000) and ask the musician to click Approve in the studio.';
+        case 'unauthorized':
+            return 'The pairing session expired or was revoked. Start a new pairing with hosted_pair_request.';
+        case 'insufficient_scope':
+            return 'Ask the musician to approve the required scope (read, draft, perform, or opt-in Performer control).';
+        case 'control_expired':
+            return 'Performer mode timed out or was stopped by the musician. Request a new Performer session or switch to review-gated setlists/drafts.';
+        case 'rate_limited':
+            return 'Wait for retryAfterMs and prefer long-poll tools (hosted_pair_request waitMs or hosted_take_wait) instead of tight polling loops.';
+        case 'rate_cap_exceeded':
+            return 'Performer mode allows at most 1 score edit and 8 mixer operations per bar. Spread moves across bars or phrases.';
+        case 'revision_conflict':
+            return 'Call hosted_project_read to fetch the latest revision and track source, then retry.';
+        case 'draft_pending':
+            return 'Wait for the musician to apply or discard the currently open draft before proposing another.';
+        case 'invalid_draft':
+            return 'Fix the Strudel syntax or disallowed helper named in diagnostics, then resubmit.';
+        case 'setlist_not_approved':
+            return 'Propose the setlist with hosted_setlist_propose and wait for the musician to click Approve setlist.';
+        case 'slot_not_found':
+            return 'Verify setlistRequestId and slotId against the approved setlist cues.';
+        case 'slot_deadline_passed':
+            return 'This co-pilot slot passed its fillBy deadline. Target a later slot or propose a review-gated draft.';
+        case 'constraint_violation':
+            return 'Keep the slot fill within its approved constraints (maxGain, allowed sounds, scale, and maxEventsPerBar).';
+        case 'cue_already_fired':
+            return 'Only future bars after the current take bar can be modified.';
+        case 'mcp_session_not_found':
+            return 'Re-initialize the MCP session and pair again with hosted_pair_request.';
+        case 'tempo_locked':
+            return 'Tempo changes are allowed only between takes. Stop the current take first.';
+        default:
+            return 'Check the request fields and studio state with hosted_help or hosted_take_status.';
+    }
+}
+
+export function hasActiveControl(session: Pick<StoredHostedSession, 'scopes' | 'controlExpiresAt'>, now: number): boolean {
+    if (!session.scopes.includes('control')) return false;
+    return session.controlExpiresAt === undefined || session.controlExpiresAt > now;
+}
+
+export function effectiveSessionScopes(session: Pick<StoredHostedSession, 'scopes' | 'controlExpiresAt'>, now: number): HostedPairingScope[] {
+    if (session.scopes.includes('control') && session.controlExpiresAt !== undefined && session.controlExpiresAt <= now) {
+        return session.scopes.filter((s) => s !== 'control');
+    }
+    return [...session.scopes];
+}
 
 const IDE_PAIR_WORDS = [
     'amber', 'cedar', 'pulse', 'moss', 'brass', 'fern', 'chord', 'grove',
@@ -87,13 +153,15 @@ function generatePairPhrase(): string {
     return `${IDE_PAIR_WORDS[bytes[0] % IDE_PAIR_WORDS.length]}-${IDE_PAIR_WORDS[bytes[1] % IDE_PAIR_WORDS.length]}-${IDE_PAIR_WORDS[bytes[2] % IDE_PAIR_WORDS.length]}`;
 }
 
-const idePairScopeSchema = z.enum(['read', 'draft', 'perform']);
+const idePairScopeSchema = z.enum(['read', 'draft', 'perform', 'control']);
 const idePairRequestInputSchema = z.strictObject({
-    scopes: z.array(idePairScopeSchema).min(1).max(3)
+    scopes: z.array(idePairScopeSchema).min(1).max(4)
         .refine((scopes) => new Set(scopes).size === scopes.length, 'Scopes must be unique.')
         .optional(),
+    performerMinutes: z.number().int().min(5).max(60).optional(),
     clientLabel: z.string().min(1).max(80).optional(),
     requestId: hostedRequestIdSchema.optional(),
+    waitMs: z.number().int().min(0).max(25_000).optional(),
 });
 const idePairDecideSchema = z.discriminatedUnion('decision', [
     z.strictObject({ decision: z.literal('deny') }),
@@ -101,8 +169,15 @@ const idePairDecideSchema = z.discriminatedUnion('decision', [
         decision: z.literal('approve'),
         sessionId: hostedSessionIdSchema,
         ownerToken: hostedBearerSchema,
+        grantControl: z.boolean().optional(),
+        performerMinutes: z.number().int().min(5).max(60).optional(),
     }),
 ]);
+const hostedTakeWaitInputSchema = z.strictObject({
+    untilBar: z.number().int().min(1).max(4096).optional(),
+    untilCueId: hostedRequestIdSchema.optional(),
+    timeoutMs: z.number().int().min(0).max(25_000).optional(),
+});
 
 const hostedStartPairingSchemaV12 = hostedStartPairingSchema.extend({
     snapshot: hostedSnapshotSchemaV12,
@@ -137,6 +212,7 @@ export interface HostedPairingServiceOptions {
     sessionTtlMs?: number;
     maxSessionLifetimeMs?: number;
     pairTtlMs?: number;
+    unpairedMcpTtlMs?: number;
     commandTtlMs?: number;
     performCommandTtlMs?: number;
     browserLeaseMs?: number;
@@ -315,6 +391,7 @@ function projectCommandReceipt(entry: StoredHostedPerformCommand, now: number): 
         status,
         ...(entry.targetBar !== undefined ? { targetBar: entry.targetBar } : {}),
         ...(entry.actualBar !== undefined ? { actualBar: entry.actualBar } : {}),
+        ...(entry.lateMs !== undefined ? { lateMs: entry.lateMs } : {}),
         expiresAt: entry.expiresAt,
         ...(entry.reason ? { reason: entry.reason } : {}),
     };
@@ -372,6 +449,19 @@ function validateSetlistPlanForSession(
                 return {
                     ok: false,
                     error: new HostedPairingError('invalid_input', `Mixer cue "${cue.id}" requires operations or ramps.`, 400),
+                };
+            }
+        } else if (cue.kind === 'slot') {
+            if (!cue.trackId) {
+                return {
+                    ok: false,
+                    error: new HostedPairingError('invalid_input', `Co-pilot slot "${cue.id}" requires a trackId.`, 400),
+                };
+            }
+            if (cue.fillBy !== undefined && cue.fillBy > cue.bar) {
+                return {
+                    ok: false,
+                    error: new HostedPairingError('invalid_input', `Co-pilot slot "${cue.id}" fillBy (${cue.fillBy}) must be <= bar (${cue.bar}).`, 400),
                 };
             }
         }
@@ -436,9 +526,17 @@ function validateSetlistPlanForSession(
     return { ok: true };
 }
 
-function buildTakeStatusSnapshot(session: StoredHostedSession): HostedTakeStatus {
+function buildTakeStatusSnapshot(session: StoredHostedSession, now = Date.now()): HostedTakeStatus {
+    const activeControl = hasActiveControl(session, now);
+    const performerInfo = {
+        active: activeControl,
+        ...(session.clientLabel ? { clientLabel: session.clientLabel } : {}),
+        controlExpiresAt: activeControl ? (session.controlExpiresAt ?? null) : null,
+    };
     if (session.snapshot.takeStatus) {
-        return structuredClone(session.snapshot.takeStatus);
+        const cloned = structuredClone(session.snapshot.takeStatus);
+        if (!cloned.performer) cloned.performer = performerInfo;
+        return cloned;
     }
     const perf = session.snapshot.performance;
     const mixerLevels = session.snapshot.mixer?.levels;
@@ -554,6 +652,259 @@ function validateCueCommandForSession(
     return { ok: true };
 }
 
+function validateSlotFillCommandForSession(
+    command: HostedSlotFillCommand,
+    session: StoredHostedSession,
+): { ok: true } | { ok: false; error: HostedPairingError } {
+    const req = getOwnEntry(session.requests, command.setlistRequestId);
+    if (!req || !('kind' in req.draft) || req.draft.kind !== 'setlist' || req.status !== 'applied') {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'setlist_not_approved',
+                'That setlist has not been approved by the musician.',
+                409,
+            ),
+        };
+    }
+    const slot = req.draft.plan.cues.find((c) => c.id === command.slotId && c.kind === 'slot');
+    if (!slot) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'slot_not_found',
+                `No co-pilot slot "${command.slotId}" exists in approved setlist "${command.setlistRequestId}".`,
+                404,
+            ),
+        };
+    }
+    const currentBar = session.snapshot.takeStatus?.bar ?? session.snapshot.performance?.bar ?? 0;
+    const deadlineBar = slot.fillBy ?? slot.bar;
+    if (currentBar > 0 && currentBar >= deadlineBar && session.snapshot.takeStatus?.state === 'running') {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'slot_deadline_passed',
+                `Co-pilot slot "${slot.id}" (bar ${slot.bar}, fillBy ${deadlineBar}) is past its fill deadline at bar ${currentBar}.`,
+                409,
+            ),
+        };
+    }
+    const checked = validateStrudelDraft(command.source);
+    if (!checked.ok) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'invalid_draft',
+                'The co-pilot slot fill did not pass Strudel syntax and limits.',
+                422,
+                toHostedDiagnostics(checked.diagnostics),
+            ),
+        };
+    }
+    const constraints = slot.constraints;
+    if (constraints) {
+        if (constraints.maxGain !== undefined) {
+            for (const match of command.source.matchAll(/\.gain\(\s*([0-9]*\.?[0-9]+)\s*\)/g)) {
+                const g = Number(match[1]);
+                if (Number.isFinite(g) && g > constraints.maxGain + 1e-6) {
+                    return {
+                        ok: false,
+                        error: new HostedPairingError(
+                            'constraint_violation',
+                            `Slot "${slot.id}" limits gain to <= ${constraints.maxGain} (found ${g}).`,
+                            422,
+                        ),
+                    };
+                }
+            }
+        }
+        if (constraints.sounds && constraints.sounds.length > 0) {
+            const allowedSounds = new Set(constraints.sounds.map((s) => s.toLowerCase()));
+            for (const match of command.source.matchAll(/(?:\.s|s)\(\s*["']([^"']+)["']\s*\)/g)) {
+                const tokens = match[1].split(/[\s,<>[\]()]+/).map((t) => t.replace(/[:*!/].*$/, '').trim().toLowerCase()).filter((t) => t && t !== '~');
+                for (const tok of tokens) {
+                    if (!allowedSounds.has(tok)) {
+                        return {
+                            ok: false,
+                            error: new HostedPairingError(
+                                'constraint_violation',
+                                `Slot "${slot.id}" only permits sounds [${constraints.sounds.join(', ')}] (found "${tok}").`,
+                                422,
+                            ),
+                        };
+                    }
+                }
+            }
+        }
+        if (constraints.maxEventsPerBar !== undefined) {
+            const noteMatches = [...command.source.matchAll(/(?:note|s)\(\s*["']([^"']+)["']\s*\)/g)];
+            for (const m of noteMatches) {
+                const approxEvents = m[1].split(/\s+/).filter((t) => t && t !== '~').reduce((acc, tok) => {
+                    const mult = /\*(\d+)/.exec(tok);
+                    return acc + (mult ? Number(mult[1]) : 1);
+                }, 0);
+                if (approxEvents > constraints.maxEventsPerBar) {
+                    return {
+                        ok: false,
+                        error: new HostedPairingError(
+                            'constraint_violation',
+                            `Slot "${slot.id}" limits density to <= ${constraints.maxEventsPerBar} events per bar (estimated ${approxEvents}).`,
+                            422,
+                        ),
+                    };
+                }
+            }
+        }
+    }
+    return { ok: true };
+}
+
+function validatePerformCommandForSession(
+    command: HostedPerformCommand,
+    session: StoredHostedSession,
+    now: number,
+): { ok: true } | { ok: false; error: HostedPairingError; auditEvent?: 'scope_rejected' } {
+    if (!session.scopes.includes('control')) {
+        return { ok: false, error: insufficientScopeError('control'), auditEvent: 'scope_rejected' };
+    }
+    if (!hasActiveControl(session, now)) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'control_expired',
+                'Performer mode has expired or was stopped by the musician.',
+                403,
+            ),
+            auditEvent: 'scope_rejected',
+        };
+    }
+    if (command.bpm !== undefined) {
+        const takeState = session.snapshot.takeStatus?.state ?? session.snapshot.performance?.state;
+        if (takeState === 'running' || takeState === 'tail') {
+            return {
+                ok: false,
+                error: new HostedPairingError(
+                    'tempo_locked',
+                    'Performer mode can change tempo only between takes.',
+                    409,
+                ),
+            };
+        }
+    }
+    const collectedDiagnostics: HostedDiagnostic[] = [];
+    if (command.edits) {
+        for (const edit of command.edits) {
+            const checked = validateStrudelDraft(edit.source);
+            if (!checked.ok) {
+                collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: edit.trackId, diagnostics: checked.diagnostics }]));
+            }
+        }
+    }
+    if (command.source) {
+        const stacked = readCodeMixerStack(command.source);
+        if (stacked && stacked.parts.length > 0) {
+            for (const part of stacked.parts) {
+                const checked = validateStrudelDraft(command.source.slice(part.start, part.end));
+                if (!checked.ok) {
+                    collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: part.stem, diagnostics: checked.diagnostics }]));
+                }
+            }
+        } else {
+            const checked = validateStrudelDraft(command.source);
+            if (!checked.ok) {
+                collectedDiagnostics.push(...toHostedDiagnostics(checked.diagnostics));
+            }
+        }
+    }
+    if (collectedDiagnostics.length > 0) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'invalid_draft',
+                'The Performer mode pattern did not pass Studio syntax and safety validation.',
+                422,
+                collectedDiagnostics.slice(0, 10),
+            ),
+        };
+    }
+
+    const currentBar = session.snapshot.takeStatus?.bar ?? session.snapshot.performance?.bar ?? 0;
+    const resolveBar = (c: HostedPerformCommand): number => {
+        if (c.targetBar !== undefined) return c.targetBar;
+        if (c.timing) {
+            return c.timing.quantize === 'next_phrase'
+                ? Math.ceil(c.timing.afterBar / 8) * 8 + 1
+                : c.timing.afterBar + 1;
+        }
+        return currentBar;
+    };
+    const barKey = resolveBar(command);
+    const hasScoreChange = Boolean(command.source || (command.edits && command.edits.length > 0));
+    const mixerOpsCount = (command.operations?.length ?? 0) + (command.ramps?.length ?? 0);
+    let existingScoresOnBar = 0;
+    let existingMixerOpsOnBar = 0;
+    for (const existing of Object.values(session.commands ?? {})) {
+        if (existing.command.type !== 'perform') continue;
+        if (existing.status === 'rejected' || existing.status === 'expired' || existing.status === 'cancelled') continue;
+        const existingBar = existing.targetBar ?? resolveBar(existing.command);
+        if (existingBar !== barKey) continue;
+        if (existing.command.source || (existing.command.edits && existing.command.edits.length > 0)) {
+            existingScoresOnBar += 1;
+        }
+        existingMixerOpsOnBar += (existing.command.operations?.length ?? 0) + (existing.command.ramps?.length ?? 0);
+    }
+    if (hasScoreChange && existingScoresOnBar >= 1) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'rate_cap_exceeded',
+                `Performer mode allows at most 1 score change per bar (bar ${barKey} already has one).`,
+                429,
+                undefined,
+                defaultHintForHostedError('rate_cap_exceeded'),
+                1500,
+            ),
+        };
+    }
+    if (mixerOpsCount > 0 && existingMixerOpsOnBar + mixerOpsCount > 8) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'rate_cap_exceeded',
+                `Performer mode allows at most 8 mixer operations per bar (bar ${barKey} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
+                429,
+                undefined,
+                defaultHintForHostedError('rate_cap_exceeded'),
+                1500,
+            ),
+        };
+    }
+    return { ok: true };
+}
+
+function validateTakeControlCommandForSession(
+    _command: HostedTakeControlCommand,
+    session: StoredHostedSession,
+    now: number,
+): { ok: true } | { ok: false; error: HostedPairingError; auditEvent?: 'scope_rejected' } {
+    if (!session.scopes.includes('control')) {
+        return { ok: false, error: insufficientScopeError('control'), auditEvent: 'scope_rejected' };
+    }
+    if (!hasActiveControl(session, now)) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'control_expired',
+                'Performer mode has expired or was stopped by the musician.',
+                403,
+            ),
+            auditEvent: 'scope_rejected',
+        };
+    }
+    return { ok: true };
+}
+
 /**
  * Durable hosted Studio pairing domain service.
  *
@@ -572,6 +923,7 @@ export class HostedPairingService {
     private readonly sessionTtlMs: number;
     private readonly maxSessionLifetimeMs: number;
     private readonly pairTtlMs: number;
+    private readonly unpairedMcpTtlMs: number;
     private readonly commandTtlMs: number;
     private readonly performCommandTtlMs: number;
     private readonly browserLeaseMs: number;
@@ -594,6 +946,10 @@ export class HostedPairingService {
             assertPositiveInt('maxSessionLifetimeMs', options.maxSessionLifetimeMs ?? defaultMaxLife),
         );
         this.pairTtlMs = assertPositiveInt('pairTtlMs', options.pairTtlMs ?? HOSTED_PAIRING_DEFAULTS.pairTtlMs);
+        this.unpairedMcpTtlMs = assertPositiveInt(
+            'unpairedMcpTtlMs',
+            options.unpairedMcpTtlMs ?? HOSTED_PAIRING_DEFAULTS.unpairedMcpTtlMs,
+        );
         this.commandTtlMs = assertPositiveInt('commandTtlMs', options.commandTtlMs ?? HOSTED_PAIRING_DEFAULTS.commandTtlMs);
         this.performCommandTtlMs = assertPositiveInt(
             'performCommandTtlMs',
@@ -635,7 +991,14 @@ export class HostedPairingService {
         });
         if (!decision.allowed) {
             this.emit({ event: 'rate_limited', at: now, errorCode: 'rate_limited' });
-            throw new HostedPairingError('rate_limited', 'Too many studio pairing requests. Retry shortly.', 429);
+            throw new HostedPairingError(
+                'rate_limited',
+                'Too many studio pairing requests. Retry shortly.',
+                429,
+                undefined,
+                defaultHintForHostedError('rate_limited'),
+                decision.retryAfterMs ?? 2000,
+            );
         }
     }
 
@@ -1616,7 +1979,7 @@ export class HostedPairingService {
                   ok: true;
                   deduplicated: boolean;
                   projectId: string;
-                  action: HostedCommandV12['action'];
+                  action: HostedPairingAuditEvent['commandAction'];
                   value: HostedCommandReceipt;
               }
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
@@ -1632,7 +1995,31 @@ export class HostedPairingService {
             if (!verifySecretHash(session.clientTokenHash, secret)) {
                 return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
             }
-            if (!session.scopes.includes('perform')) {
+
+            const parsed = hostedCommandRequestSchemaV12.safeParse(raw);
+            if (!parsed.success) {
+                if (!session.scopes.includes('perform') && !hasActiveControl(session, currentNow)) {
+                    return {
+                        kind: 'noop',
+                        result: {
+                            ok: false,
+                            error: insufficientScopeError('perform'),
+                            auditEvent: 'scope_rejected',
+                            projectId: session.projectId,
+                        },
+                    };
+                }
+                return {
+                    kind: 'noop',
+                    result: {
+                        ok: false,
+                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
+                    },
+                };
+            }
+            const input = parsed.data;
+            const needsControl = input.command.type === 'perform' || input.command.type === 'take_control';
+            if (!needsControl && !session.scopes.includes('perform')) {
                 return {
                     kind: 'noop',
                     result: {
@@ -1643,18 +2030,6 @@ export class HostedPairingService {
                     },
                 };
             }
-
-            const parsed = hostedCommandRequestSchemaV12.safeParse(raw);
-            if (!parsed.success) {
-                return {
-                    kind: 'noop',
-                    result: {
-                        ok: false,
-                        error: new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400),
-                    },
-                };
-            }
-            const input = parsed.data;
             const swept = sweepCommandExpiries(session, currentNow);
             const preserveSweep = (result: SubmitCommandOutcome): HostedStoreMutationResult<SubmitCommandOutcome> =>
                 swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
@@ -1676,7 +2051,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: true,
                     projectId: session.projectId,
-                    action: existing.command.action,
+                    action: commandAuditAction(existing.command),
                     value: projectCommandReceipt(existing, currentNow),
                 });
             }
@@ -1685,6 +2060,31 @@ export class HostedPairingService {
                 const cueCheck = validateCueCommandForSession(input.command, session);
                 if (!cueCheck.ok) {
                     return preserveSweep({ ok: false, error: cueCheck.error });
+                }
+            } else if (input.command.type === 'slot_fill') {
+                const slotCheck = validateSlotFillCommandForSession(input.command, session);
+                if (!slotCheck.ok) {
+                    return preserveSweep({ ok: false, error: slotCheck.error });
+                }
+            } else if (input.command.type === 'perform') {
+                const perfCheck = validatePerformCommandForSession(input.command, session, currentNow);
+                if (!perfCheck.ok) {
+                    return preserveSweep({
+                        ok: false,
+                        error: perfCheck.error,
+                        auditEvent: perfCheck.auditEvent,
+                        projectId: session.projectId,
+                    });
+                }
+            } else if (input.command.type === 'take_control') {
+                const tcCheck = validateTakeControlCommandForSession(input.command, session, currentNow);
+                if (!tcCheck.ok) {
+                    return preserveSweep({
+                        ok: false,
+                        error: tcCheck.error,
+                        auditEvent: tcCheck.auditEvent,
+                        projectId: session.projectId,
+                    });
                 }
             }
 
@@ -1717,7 +2117,7 @@ export class HostedPairingService {
                     ok: true,
                     deduplicated: false,
                     projectId: session.projectId,
-                    action: record.command.action,
+                    action: commandAuditAction(record.command),
                     value: projectCommandReceipt(record, currentNow),
                 },
             };
@@ -1764,7 +2164,7 @@ export class HostedPairingService {
             this.emit({ event: 'auth_rejected', at: currentNow, sessionId: id, errorCode: 'unauthorized' });
             throw unauthorizedError();
         }
-        if (!session.scopes.includes('perform')) {
+        if (!session.scopes.includes('perform') && !hasActiveControl(session, currentNow)) {
             this.emit({
                 event: 'scope_rejected',
                 at: currentNow,
@@ -1787,7 +2187,7 @@ export class HostedPairingService {
             projectId: session.projectId,
             requestId: receipt.requestId,
             status: receipt.status,
-            commandAction: command.command.action,
+            commandAction: commandAuditAction(command.command),
         });
         return receipt;
     }
@@ -1818,14 +2218,14 @@ export class HostedPairingService {
                       requestId: string;
                       status: 'scheduled' | 'armed' | 'rejected';
                       accepted: boolean;
-                      commandAction?: HostedCommandV12['action'];
+                      commandAction?: HostedPairingAuditEvent['commandAction'];
                   };
                   commandUpdateAudit?: {
                       requestId: string;
                       status: 'completed' | 'cancelled' | 'applied' | 'expired';
-                      commandAction: HostedCommandV12['action'];
+                      commandAction: HostedPairingAuditEvent['commandAction'];
                   };
-                  deliveredCommandAudit?: { requestId: string; commandAction: HostedCommandV12['action'] };
+                  deliveredCommandAudit?: { requestId: string; commandAction: HostedPairingAuditEvent['commandAction'] };
               }
             | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
 
@@ -1997,7 +2397,7 @@ export class HostedPairingService {
                       requestId: string;
                       status: 'scheduled' | 'armed' | 'rejected';
                       accepted: boolean;
-                      commandAction?: HostedCommandV12['action'];
+                      commandAction?: HostedPairingAuditEvent['commandAction'];
                   }
                 | undefined;
             if (commandAck) {
@@ -2011,7 +2411,7 @@ export class HostedPairingService {
                         requestId: commandAck.requestId,
                         status: commandAck.status,
                         accepted: true,
-                        commandAction: commandAckTarget.command.action,
+                        commandAction: commandAuditAction(commandAckTarget.command),
                     };
                 } else {
                     commandAckResult = { requestId: commandAck.requestId, accepted: false };
@@ -2019,7 +2419,7 @@ export class HostedPairingService {
                         requestId: commandAck.requestId,
                         status: commandAck.status,
                         accepted: false,
-                        commandAction: commandAckTarget?.command.action,
+                        commandAction: commandAckTarget ? commandAuditAction(commandAckTarget.command) : undefined,
                     };
                 }
             }
@@ -2028,7 +2428,7 @@ export class HostedPairingService {
                 | {
                       requestId: string;
                       status: 'completed' | 'cancelled' | 'applied' | 'expired';
-                      commandAction: HostedCommandV12['action'];
+                      commandAction: HostedPairingAuditEvent['commandAction'];
                   }
                 | undefined;
             if (
@@ -2039,6 +2439,7 @@ export class HostedPairingService {
                 commandUpdateTarget.status = commandUpdate.status;
                 if (commandUpdate.status === 'applied') {
                     commandUpdateTarget.actualBar = commandUpdate.actualBar;
+                    commandUpdateTarget.lateMs = commandUpdate.lateMs;
                     commandUpdateTarget.reason = undefined;
                 } else if (commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired') {
                     commandUpdateTarget.reason = commandUpdate.reason;
@@ -2049,8 +2450,14 @@ export class HostedPairingService {
                 commandUpdateAudit = {
                     requestId: commandUpdate.requestId,
                     status: commandUpdate.status,
-                    commandAction: commandUpdateTarget.command.action,
+                    commandAction: commandAuditAction(commandUpdateTarget.command),
                 };
+            }
+
+            // Phase 5: Enforce Performer mode `controlExpiresAt` server-side on sync.
+            if (session.scopes.includes('control') && session.controlExpiresAt !== undefined && session.controlExpiresAt <= currentNow) {
+                session.scopes = session.scopes.filter((s) => s !== 'control');
+                session.controlExpiresAt = undefined;
             }
 
             const mergedSeen: Partial<Record<HostedLane, StoredHostedLaneFingerprint>> = {
@@ -2142,8 +2549,9 @@ export class HostedPairingService {
             }
 
             let deliveredCommand: HostedDeliveredCommand | null = null;
-            let deliveredCommandAudit: { requestId: string; commandAction: HostedCommandV12['action'] } | undefined;
-            if (session.scopes.includes('perform') && session.commands) {
+            let deliveredCommandAudit: { requestId: string; commandAction: HostedPairingAuditEvent['commandAction'] } | undefined;
+            const canDeliverCommands = session.scopes.includes('perform') || hasActiveControl(session, currentNow);
+            if (canDeliverCommands && session.commands) {
                 const nextCommand = Object.values(session.commands)
                     .filter((entry) => entry.status === 'pending' && entry.expiresAt > currentNow)
                     .sort((a, b) => a.createdAt - b.createdAt)[0];
@@ -2157,16 +2565,19 @@ export class HostedPairingService {
                     };
                     deliveredCommandAudit = {
                         requestId: nextCommand.requestId,
-                        commandAction: nextCommand.command.action,
+                        commandAction: commandAuditAction(nextCommand.command),
                     };
                 }
             }
 
-            const includeCommandField = session.scopes.includes('perform') || commandAckResult !== undefined;
+            const includeCommandField = canDeliverCommands || commandAckResult !== undefined;
+            const activeControl = hasActiveControl(session, currentNow);
             const value: HostedSyncResult = {
                 paired,
                 pending: pendingItem,
-                ...(pendingItem && pending?.direct && session.scopes.includes('control') ? { direct: true as const } : {}),
+                expiresAt: session.expiresAt,
+                ...(activeControl && session.controlExpiresAt !== undefined ? { controlExpiresAt: session.controlExpiresAt, scopes: effectiveSessionScopes(session, currentNow) } : {}),
+                ...(pendingItem && pending?.direct && activeControl ? { direct: true as const } : {}),
                 ...(includeCommandField ? { command: deliveredCommand } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
             };
@@ -2354,7 +2765,8 @@ export class HostedPairingService {
         const mcpStore = this.ensureMcpStore();
         const mcpSessionId = randomBytes(32).toString('base64url');
         const mcpSessionHash = hashSecret(mcpSessionId);
-        const unpairedExpiresAt = now + this.pairTtlMs;
+        // F-023: Unpaired MCP session lives for its own TTL (15 min) so an expired 5-min pair request never kills it.
+        const unpairedExpiresAt = now + (browserApproval ? this.pairTtlMs : this.unpairedMcpTtlMs);
 
         const record: StoredHostedMcpSession = {
             schemaVersion: 1,
@@ -2836,15 +3248,17 @@ export class HostedPairingService {
                     const canRead = pairingSession.scopes.includes('read');
                     const snapshot = copyHostedSnapshot(pairingSession.snapshot);
                     const isOpen = receipt.status === 'pending' || receipt.status === 'staged';
-                    const applied = canRead
-                        ? isOpen &&
-                          snapshot.revision > multiDraft.baseRevision &&
-                          multiDraft.edits.every(
-                              (edit) =>
-                                  canonicalHostedStudioSource(snapshot.tracks[edit.trackId]) ===
-                                  canonicalHostedStudioSource(edit.source),
-                          )
-                        : null;
+                    const applied = receipt.status === 'applied'
+                        ? true
+                        : canRead
+                            ? isOpen &&
+                              snapshot.revision > multiDraft.baseRevision &&
+                              multiDraft.edits.every(
+                                  (edit) =>
+                                      canonicalHostedStudioSource(snapshot.tracks[edit.trackId]) ===
+                                      canonicalHostedStudioSource(edit.source),
+                              )
+                            : null;
                     this.emit({
                         event: 'draft_status_read',
                         at: now,
@@ -2923,9 +3337,10 @@ export class HostedPairingService {
         const snapshot = copyHostedSnapshot(pairingSession.snapshot);
         const isOpen = receipt.status === 'pending' || receipt.status === 'staged';
         const applied =
-            isOpen &&
-            snapshot.revision > sent.baseRevision &&
-            canonicalHostedStudioSource(snapshot.tracks[sent.trackId]) === canonicalHostedStudioSource(sent.source);
+            receipt.status === 'applied' ||
+            (isOpen &&
+                snapshot.revision > sent.baseRevision &&
+                canonicalHostedStudioSource(snapshot.tracks[sent.trackId]) === canonicalHostedStudioSource(sent.source));
 
         this.emit({
             event: 'draft_status_read',
@@ -3119,7 +3534,7 @@ export class HostedPairingService {
             projectId: pairingSession.projectId,
             requestId: receipt.requestId,
             status: receipt.status,
-            commandAction: command.command.action,
+            commandAction: commandAuditAction(command.command),
         });
         return receipt;
     }
@@ -3973,7 +4388,99 @@ export class HostedPairingService {
             throw insufficientScopeError('read');
         }
         this.emit({ event: 'take_status_read', at: currentNow, sessionId: session.sessionId, projectId: session.projectId });
-        return buildTakeStatusSnapshot(session);
+        return buildTakeStatusSnapshot(session, currentNow);
+    }
+
+    /** Phase 4: Long-poll until a target bar or cue settles (read scope, 1 rate-limit call). */
+    async waitTakeStatus(
+        sessionId: string,
+        token: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedTakeStatus & { satisfied: boolean; pollAfterMs: number }> {
+        const now = this.now();
+        await this.enforceRateLimit('agent_read', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+        const parsed = hostedTakeWaitInputSchema.safeParse(rawArgs ?? {});
+        if (!parsed.success) {
+            throw new HostedPairingError('invalid_input', 'take-wait accepts untilBar, untilCueId, and timeoutMs (<= 25000).', 400);
+        }
+        const { untilBar, untilCueId, timeoutMs = 15_000 } = parsed.data;
+        const deadline = Date.now() + Math.min(25_000, Math.max(0, timeoutMs));
+
+        const checkSatisfied = (ts: HostedTakeStatus): boolean => {
+            if (untilBar !== undefined && (ts.bar >= untilBar || ts.state === 'ended')) return true;
+            if (untilCueId !== undefined) {
+                if (ts.ledgerTail.some((e) => e.requestId === untilCueId)) return true;
+                if (ts.setlist?.cues.some((c) => c.id === untilCueId && c.status !== 'armed' && c.status !== 'pending')) return true;
+            }
+            return untilBar === undefined && untilCueId === undefined;
+        };
+
+        while (true) {
+            const session = await this.store.getSession(id);
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifySecretHash(session.clientTokenHash, secret)) {
+                this.emit({ event: 'auth_rejected', at: currentNow, sessionId: id, errorCode: 'unauthorized' });
+                throw unauthorizedError();
+            }
+            if (!session.scopes.includes('read')) {
+                this.emit({ event: 'scope_rejected', at: currentNow, sessionId: session.sessionId, projectId: session.projectId, errorCode: 'insufficient_scope' });
+                throw insufficientScopeError('read');
+            }
+            const status = buildTakeStatusSnapshot(session, currentNow);
+            const satisfied = checkSatisfied(status);
+            if (satisfied || Date.now() >= deadline) {
+                this.emit({ event: 'take_wait_completed', at: currentNow, sessionId: session.sessionId, projectId: session.projectId });
+                return { ...status, satisfied, pollAfterMs: 1000 };
+            }
+            await sleepMs(Math.min(180, Math.max(20, deadline - Date.now())));
+        }
+    }
+
+    /** Phase 4: Remote MCP long-poll `hosted_take_wait` (`read` scope). */
+    async mcpTakeWait(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedTakeStatus & { satisfied: boolean; pollAfterMs: number }> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request or hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_read', context, now);
+        if (!pairingSession.scopes.includes('read')) {
+            throw insufficientScopeError('read');
+        }
+        const parsed = hostedTakeWaitInputSchema.safeParse(rawArgs ?? {});
+        if (!parsed.success) {
+            throw new HostedPairingError('invalid_input', 'hosted_take_wait accepts untilBar, untilCueId, and timeoutMs (<= 25000).', 400);
+        }
+        const { untilBar, untilCueId, timeoutMs = 15_000 } = parsed.data;
+        const deadline = Date.now() + Math.min(25_000, Math.max(0, timeoutMs));
+        const checkSatisfied = (ts: HostedTakeStatus): boolean => {
+            if (untilBar !== undefined && (ts.bar >= untilBar || ts.state === 'ended')) return true;
+            if (untilCueId !== undefined) {
+                if (ts.ledgerTail.some((e) => e.requestId === untilCueId)) return true;
+                if (ts.setlist?.cues.some((c) => c.id === untilCueId && c.status !== 'armed' && c.status !== 'pending')) return true;
+            }
+            return untilBar === undefined && untilCueId === undefined;
+        };
+
+        while (true) {
+            const session = await this.store.getSession(pairingSession.sessionId);
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                throw unauthorizedError();
+            }
+            const status = buildTakeStatusSnapshot(session, currentNow);
+            const satisfied = checkSatisfied(status);
+            if (satisfied || Date.now() >= deadline) {
+                this.emit({ event: 'take_wait_completed', at: currentNow, sessionId: session.sessionId, projectId: session.projectId });
+                return { ...status, satisfied, pollAfterMs: 1000 };
+            }
+            await sleepMs(Math.min(180, Math.max(20, deadline - Date.now())));
+        }
     }
 
     /** Propose a full setlist (scores, ramps, mixer moves, bars) for musician approval in the Code view (`draft` scope). */
@@ -4142,7 +4649,7 @@ export class HostedPairingService {
             throw insufficientScopeError('read');
         }
         this.emit({ event: 'take_status_read', at: now, sessionId: pairingSession.sessionId, projectId: pairingSession.projectId });
-        return buildTakeStatusSnapshot(pairingSession);
+        return buildTakeStatusSnapshot(pairingSession, now);
     }
 
     async mcpProposeSetlistDraft(
@@ -4462,6 +4969,418 @@ export class HostedPairingService {
         return outcome.value;
     }
 
+    /** Phase 4: Remote MCP `hosted_slot_fill` (`perform` scope) — fills a pre-approved co-pilot slot. */
+    async mcpSubmitSlotFill(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request or hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_command', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'hosted_slot_fill requires setlistRequestId, slotId, and source.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const allowed = new Set(['setlistRequestId', 'slotId', 'source', 'requestId']);
+        if (Object.keys(candidate).some((k) => !allowed.has(k))) {
+            throw new HostedPairingError('invalid_input', 'hosted_slot_fill has unexpected fields.', 400);
+        }
+        const requestId = candidate.requestId !== undefined ? parseInput(hostedRequestIdSchema, candidate.requestId) : randomUUID();
+        const parsedReq = hostedCommandRequestSchemaV12.safeParse({
+            requestId,
+            command: {
+                type: 'slot_fill',
+                setlistRequestId: candidate.setlistRequestId,
+                slotId: candidate.slotId,
+                source: candidate.source,
+            },
+        });
+        if (!parsedReq.success || parsedReq.data.command.type !== 'slot_fill') {
+            throw new HostedPairingError('invalid_input', 'hosted_slot_fill requires valid setlistRequestId, slotId, and source.', 400);
+        }
+        const command = parsedReq.data.command;
+
+        type Outcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<Outcome>(pairingSession.sessionId, (session) => {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            if (!session.scopes.includes('perform')) {
+                return { kind: 'noop', result: { ok: false, error: insufficientScopeError('perform'), auditEvent: 'scope_rejected', projectId: session.projectId } };
+            }
+            const swept = sweepCommandExpiries(session, currentNow);
+            const preserveSweep = (result: Outcome): HostedStoreMutationResult<Outcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+            const commands = session.commands ?? {};
+            const existing = getOwnEntry(commands, requestId);
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                    return preserveSweep({ ok: false, error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409) });
+                }
+                return preserveSweep({ ok: true, deduplicated: true, projectId: session.projectId, value: projectCommandReceipt(existing, currentNow) });
+            }
+            const check = validateSlotFillCommandForSession(command, session);
+            if (!check.ok) return preserveSweep({ ok: false, error: check.error });
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({ ok: false, error: new HostedPairingError('session_limit', `This pairing reached its ${this.maxCommandsPerSession}-command limit.`, 429) });
+            }
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: structuredClone(command),
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return { kind: 'commit', session, result: { ok: true, deduplicated: false, projectId: session.projectId, value: projectCommandReceipt(record, currentNow) } };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') await mcpStore.deleteMcpSession(mcpSessionHash);
+            if (outcome.auditEvent) {
+                this.emit({ event: outcome.auditEvent, at: now, sessionId: pairingSession.sessionId, projectId: outcome.projectId, errorCode: outcome.error.code });
+            }
+            throw outcome.error;
+        }
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: 'slot_fill',
+        });
+        return outcome.value;
+    }
+
+    /** Phase 5: Remote MCP `hosted_perform` (opt-in `control` scope) — direct timed edit + mixer ops under guardrails. */
+    async mcpSubmitPerform(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request (requesting Performer control).', 401);
+        }
+        await this.enforceRateLimit('agent_command', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'source', 'edits', 'operations', 'ramps', 'bpm']);
+        if (Object.keys(candidate).some((k) => !allowed.has(k))) {
+            throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
+        }
+        const requestId = candidate.requestId !== undefined ? parseInput(hostedRequestIdSchema, candidate.requestId) : randomUUID();
+        const parsedReq = hostedCommandRequestSchemaV12.safeParse({
+            requestId,
+            command: {
+                type: 'perform',
+                ...(candidate.label !== undefined ? { label: candidate.label } : {}),
+                ...(candidate.timing !== undefined ? { timing: candidate.timing } : {}),
+                ...(candidate.targetBar !== undefined ? { targetBar: candidate.targetBar } : {}),
+                ...(candidate.source !== undefined ? { source: candidate.source } : {}),
+                ...(candidate.edits !== undefined ? { edits: candidate.edits } : {}),
+                ...(candidate.operations !== undefined ? { operations: candidate.operations } : {}),
+                ...(candidate.ramps !== undefined ? { ramps: candidate.ramps } : {}),
+                ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
+            },
+        });
+        if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm.', 400);
+        }
+        const command = parsedReq.data.command;
+
+        type Outcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<Outcome>(pairingSession.sessionId, (session) => {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            const swept = sweepCommandExpiries(session, currentNow);
+            const preserveSweep = (result: Outcome): HostedStoreMutationResult<Outcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+            const commands = session.commands ?? {};
+            const existing = getOwnEntry(commands, requestId);
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                    return preserveSweep({ ok: false, error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409) });
+                }
+                return preserveSweep({ ok: true, deduplicated: true, projectId: session.projectId, value: projectCommandReceipt(existing, currentNow) });
+            }
+            const check = validatePerformCommandForSession(command, session, currentNow);
+            if (!check.ok) return preserveSweep({ ok: false, error: check.error, auditEvent: check.auditEvent, projectId: session.projectId });
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({ ok: false, error: new HostedPairingError('session_limit', `This pairing reached its ${this.maxCommandsPerSession}-command limit.`, 429) });
+            }
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: structuredClone(command),
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return { kind: 'commit', session, result: { ok: true, deduplicated: false, projectId: session.projectId, value: projectCommandReceipt(record, currentNow) } };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') await mcpStore.deleteMcpSession(mcpSessionHash);
+            if (outcome.auditEvent) {
+                this.emit({ event: outcome.auditEvent, at: now, sessionId: pairingSession.sessionId, projectId: outcome.projectId, errorCode: outcome.error.code });
+            }
+            throw outcome.error;
+        }
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: 'perform',
+        });
+        return outcome.value;
+    }
+
+    /** Phase 5: Remote MCP `hosted_take_control` (opt-in `control` scope) — start or stop a live take. */
+    async mcpSubmitTakeControl(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedCommandReceipt> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request (requesting Performer control).', 401);
+        }
+        await this.enforceRateLimit('agent_command', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires action ("start" or "stop").', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const allowed = new Set(['requestId', 'action', 'bars', 'tailSeconds', 'bpm', 'checkTake', 'sections']);
+        if (Object.keys(candidate).some((k) => !allowed.has(k))) {
+            throw new HostedPairingError('invalid_input', 'hosted_take_control has unexpected fields.', 400);
+        }
+        const requestId = candidate.requestId !== undefined ? parseInput(hostedRequestIdSchema, candidate.requestId) : randomUUID();
+        const parsedReq = hostedCommandRequestSchemaV12.safeParse({
+            requestId,
+            command: {
+                type: 'take_control',
+                action: candidate.action,
+                ...(candidate.bars !== undefined ? { bars: candidate.bars } : {}),
+                ...(candidate.tailSeconds !== undefined ? { tailSeconds: candidate.tailSeconds } : {}),
+                ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
+                ...(candidate.checkTake !== undefined ? { checkTake: candidate.checkTake } : {}),
+                ...(candidate.sections !== undefined ? { sections: candidate.sections } : {}),
+            },
+        });
+        if (!parsedReq.success || parsedReq.data.command.type !== 'take_control') {
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires valid action ("start" or "stop").', 400);
+        }
+        const command = parsedReq.data.command;
+
+        type Outcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<Outcome>(pairingSession.sessionId, (session) => {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            const swept = sweepCommandExpiries(session, currentNow);
+            const preserveSweep = (result: Outcome): HostedStoreMutationResult<Outcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+            const commands = session.commands ?? {};
+            const existing = getOwnEntry(commands, requestId);
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                    return preserveSweep({ ok: false, error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409) });
+                }
+                return preserveSweep({ ok: true, deduplicated: true, projectId: session.projectId, value: projectCommandReceipt(existing, currentNow) });
+            }
+            const check = validateTakeControlCommandForSession(command, session, currentNow);
+            if (!check.ok) return preserveSweep({ ok: false, error: check.error, auditEvent: check.auditEvent, projectId: session.projectId });
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({ ok: false, error: new HostedPairingError('session_limit', `This pairing reached its ${this.maxCommandsPerSession}-command limit.`, 429) });
+            }
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: structuredClone(command),
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(currentNow + this.performCommandTtlMs, session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return { kind: 'commit', session, result: { ok: true, deduplicated: false, projectId: session.projectId, value: projectCommandReceipt(record, currentNow) } };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') await mcpStore.deleteMcpSession(mcpSessionHash);
+            if (outcome.auditEvent) {
+                this.emit({ event: outcome.auditEvent, at: now, sessionId: pairingSession.sessionId, projectId: outcome.projectId, errorCode: outcome.error.code });
+            }
+            throw outcome.error;
+        }
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: 'take_control',
+        });
+        return outcome.value;
+    }
+
+    /** Phase 6: Remote MCP `hosted_help` — returns server version, tools with scopes, limits, poll defaults, and pairing state. */
+    async mcpHelp(rawMcpSessionId: unknown, context?: HostedCallContext) {
+        const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const activeScopes = pairingSession ? effectiveSessionScopes(pairingSession, now) : [];
+        const controlActive = pairingSession ? hasActiveControl(pairingSession, now) : false;
+        return {
+            serverVersion: '0.3.0',
+            pairing: {
+                paired: Boolean(pairingSession),
+                sessionId: pairingSession?.sessionId ?? null,
+                scopes: activeScopes,
+                expiresAt: pairingSession?.expiresAt ?? null,
+                controlActive,
+                controlExpiresAt: controlActive ? (pairingSession?.controlExpiresAt ?? null) : null,
+                pendingPairRequest: mcpSession.idePairRequest
+                    ? {
+                          requestId: mcpSession.idePairRequest.requestId,
+                          phrase: mcpSession.idePairRequest.phrase,
+                          status: (mcpSession.idePairRequest.expiresAt ?? mcpSession.unpairedExpiresAt) <= now && mcpSession.idePairRequest.status === 'pending'
+                              ? 'expired'
+                              : mcpSession.idePairRequest.status,
+                          expiresAt: mcpSession.idePairRequest.expiresAt ?? mcpSession.unpairedExpiresAt,
+                      }
+                    : null,
+            },
+            pollAfterMs: {
+                pairRequest: 2500,
+                takeWait: 1000,
+            },
+            rateCaps: {
+                performerScoreChangesPerBar: 1,
+                performerMixerOpsPerBar: 8,
+                maxStemGain: 1.0,
+                masterCeilingDbfs: -1,
+            },
+            resources: ['studio://playbook', 'studio://hooks', 'studio://bench'],
+            prompts: ['perform_setlist', 'copilot_answer'],
+            tools: [
+                { name: 'hosted_help', scopes: [] },
+                { name: 'hosted_pair_request', scopes: [] },
+                { name: 'hosted_pair_redeem', scopes: [] },
+                { name: 'hosted_project_read', scopes: ['read'] },
+                { name: 'hosted_take_status', scopes: ['read'] },
+                { name: 'hosted_take_wait', scopes: ['read'] },
+                { name: 'hosted_request_status', scopes: ['read', 'draft'] },
+                { name: 'hosted_command_status', scopes: ['perform'] },
+                { name: 'hosted_track_propose_draft', scopes: ['draft'] },
+                { name: 'hosted_track_propose_multi_draft', scopes: ['draft'] },
+                { name: 'hosted_track_propose_range_draft', scopes: ['draft'] },
+                { name: 'hosted_arrange_propose_plan', scopes: ['draft'] },
+                { name: 'hosted_ssnn_propose_preset', scopes: ['draft'] },
+                { name: 'hosted_voice_propose_preset', scopes: ['draft'] },
+                { name: 'hosted_mixer_propose_plan', scopes: ['draft'] },
+                { name: 'hosted_dj_propose_set', scopes: ['draft'] },
+                { name: 'hosted_setlist_propose', scopes: ['draft'] },
+                { name: 'hosted_transport', scopes: ['perform'] },
+                { name: 'hosted_dj_command', scopes: ['perform'] },
+                { name: 'hosted_cue_arm', scopes: ['perform'] },
+                { name: 'hosted_slot_fill', scopes: ['perform'] },
+                { name: 'hosted_perform', scopes: ['control'] },
+                { name: 'hosted_take_control', scopes: ['control'] },
+            ],
+        };
+    }
+
+    /** Phase 5: Browser owner revokes Performer mode (`control` scope) immediately while keeping playback & other scopes live. */
+    async revokeControl(
+        sessionId: string,
+        ownerOrigin: string,
+        token: unknown,
+        context?: HostedCallContext,
+    ): Promise<HostedRevokeControlResult> {
+        const now = this.now();
+        await this.enforceRateLimit('owner_sync', context, now);
+        const { id, secret } = this.parseCredentials(sessionId, token, now);
+
+        type Outcome =
+            | { ok: true; projectId: string; value: HostedRevokeControlResult }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'origin_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<Outcome>(id, (session) => {
+            const currentNow = this.now();
+            if (!session) return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            if (isHostedSessionExpired(session, currentNow, this.browserLeaseMs)) {
+                return { kind: 'delete', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (!verifySecretHash(session.ownerTokenHash, secret)) {
+                return { kind: 'noop', result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' } };
+            }
+            if (session.ownerOrigin !== ownerOrigin) {
+                return { kind: 'noop', result: { ok: false, error: invalidOriginError(), auditEvent: 'origin_rejected', projectId: session.projectId } };
+            }
+            const nextScopes = session.scopes.filter((s) => s !== 'control');
+            if (nextScopes.length === 0) nextScopes.push('read');
+            session.scopes = nextScopes;
+            session.controlExpiresAt = undefined;
+            return {
+                kind: 'commit',
+                session,
+                result: { ok: true, projectId: session.projectId, value: { controlRevoked: true, scopes: [...nextScopes] } },
+            };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.auditEvent) {
+                this.emit({ event: outcome.auditEvent, at: now, sessionId: id, projectId: outcome.projectId, errorCode: outcome.error.code });
+            }
+            throw outcome.error;
+        }
+        this.emit({ event: 'control_revoked', at: now, sessionId: id, projectId: outcome.projectId });
+        return outcome.value;
+    }
+
     // -------------------------------------------------------------------------
     // Phase 5: Session renewal, code reissue (F-016), IDE-initiated pairing (F-017).
     // -------------------------------------------------------------------------
@@ -4578,7 +5497,7 @@ export class HostedPairingService {
         return outcome.value;
     }
 
-    /** F-017: IDE-initiated pairing request over Remote MCP (zero secrets cross chat/terminal). */
+    /** F-017, F-022, F-023 & Phase 5: IDE-initiated pairing request over Remote MCP (long-poll supported, zero secrets). */
     async mcpRequestPairing(
         rawMcpSessionId: unknown,
         rawArgs: unknown,
@@ -4592,37 +5511,115 @@ export class HostedPairingService {
         if (!parsed.success) {
             throw new HostedPairingError(
                 'invalid_input',
-                'IDE pairing requests accept scopes (subset of read, draft, perform — never control), optional clientLabel, and optional requestId.',
+                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, requestId, and waitMs (<= 25000).',
                 400,
             );
         }
 
         if (pairingSession) {
+            const scopes = effectiveSessionScopes(pairingSession, now);
+            const controlActive = hasActiveControl(pairingSession, now);
             return {
                 requestId: mcpSession.idePairRequest?.requestId ?? 'paired',
                 phrase: mcpSession.idePairRequest?.phrase ?? 'connected',
-                scopes: pairingSession.scopes.filter((s): s is HostedIdePairScope => s !== 'control'),
+                scopes,
                 expiresAt: pairingSession.expiresAt,
                 status: 'approved',
                 sessionId: pairingSession.sessionId,
                 sessionExpiresAt: pairingSession.expiresAt,
+                ...(controlActive && pairingSession.controlExpiresAt ? { controlExpiresAt: pairingSession.controlExpiresAt } : {}),
             };
         }
 
-        if (parsed.data.requestId && mcpSession.idePairRequest?.requestId === parsed.data.requestId) {
+        const waitMs = Math.min(25_000, Math.max(0, parsed.data.waitMs ?? 0));
+
+        const evaluateExisting = async (targetRequestId: string): Promise<HostedPairRequestResult | null> => {
+            const latestMcp = await mcpStore.getMcpSession(mcpSessionHash);
+            const currentNow = this.now();
+            if (!latestMcp) {
+                throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
+            }
+            if (latestMcp.pairingSessionId) {
+                const linked = await this.store.getSession(latestMcp.pairingSessionId);
+                if (linked && !isHostedSessionExpired(linked, currentNow, this.browserLeaseMs)) {
+                    const scopes = effectiveSessionScopes(linked, currentNow);
+                    const controlActive = hasActiveControl(linked, currentNow);
+                    return {
+                        requestId: latestMcp.idePairRequest?.requestId ?? targetRequestId,
+                        phrase: latestMcp.idePairRequest?.phrase ?? 'connected',
+                        scopes,
+                        expiresAt: linked.expiresAt,
+                        status: 'approved',
+                        sessionId: linked.sessionId,
+                        sessionExpiresAt: linked.expiresAt,
+                        ...(controlActive && linked.controlExpiresAt ? { controlExpiresAt: linked.controlExpiresAt } : {}),
+                    };
+                }
+            }
+            const req = latestMcp.idePairRequest;
+            if (!req || req.requestId !== targetRequestId) return null;
+            const reqExpiresAt = req.expiresAt ?? latestMcp.unpairedExpiresAt;
+            if (req.status === 'pending' && reqExpiresAt <= currentNow) {
+                // F-023: Mark request expired while keeping the unpaired MCP session alive until its 15-min TTL!
+                await mcpStore.updateMcpSession(mcpSessionHash, (cur) => {
+                    if (!cur?.idePairRequest || cur.idePairRequest.requestId !== targetRequestId) {
+                        return { kind: 'noop', result: undefined };
+                    }
+                    return {
+                        kind: 'commit',
+                        session: {
+                            ...cur,
+                            idePairRequest: { ...cur.idePairRequest, status: 'expired' },
+                        },
+                        result: undefined,
+                    };
+                });
+                return {
+                    requestId: req.requestId,
+                    phrase: req.phrase,
+                    scopes: [...req.requestedScopes],
+                    ...(req.performerMinutes !== undefined ? { performerMinutes: req.performerMinutes } : {}),
+                    expiresAt: reqExpiresAt,
+                    status: 'expired',
+                };
+            }
             return {
-                requestId: mcpSession.idePairRequest.requestId,
-                phrase: mcpSession.idePairRequest.phrase,
-                scopes: [...mcpSession.idePairRequest.requestedScopes],
-                expiresAt: mcpSession.unpairedExpiresAt,
-                status: mcpSession.idePairRequest.status,
+                requestId: req.requestId,
+                phrase: req.phrase,
+                scopes: [...req.requestedScopes],
+                ...(req.performerMinutes !== undefined ? { performerMinutes: req.performerMinutes } : {}),
+                expiresAt: reqExpiresAt,
+                status: req.status,
+                ...(req.status === 'pending' ? { pollAfterMs: 2500 } : {}),
             };
+        };
+
+        const waitForResolution = async (reqId: string, initial: HostedPairRequestResult): Promise<HostedPairRequestResult> => {
+            if (initial.status !== 'pending' || waitMs <= 0) return initial;
+            const deadline = Date.now() + waitMs;
+            let latest = initial;
+            while (latest.status === 'pending' && Date.now() < deadline) {
+                await sleepMs(Math.min(200, Math.max(20, deadline - Date.now())));
+                const checked = await evaluateExisting(reqId);
+                if (!checked) break;
+                latest = checked;
+            }
+            return latest;
+        };
+
+        if (parsed.data.requestId && mcpSession.idePairRequest?.requestId === parsed.data.requestId) {
+            const current = await evaluateExisting(parsed.data.requestId);
+            if (current) {
+                return waitForResolution(parsed.data.requestId, current);
+            }
         }
 
         const requestedScopes: HostedIdePairScope[] = parsed.data.scopes ?? ['read', 'draft', 'perform'];
+        const wantsControl = requestedScopes.includes('control');
+        const performerMinutes = wantsControl ? (parsed.data.performerMinutes ?? 15) : undefined;
         const requestId = parsed.data.requestId ?? randomUUID();
         const phrase = generatePairPhrase();
-        const expiresAt = now + this.pairTtlMs;
+        const pairExpiresAt = now + this.pairTtlMs;
 
         await mcpStore.updateMcpSession(mcpSessionHash, (current) => {
             if (!current) {
@@ -4632,14 +5629,17 @@ export class HostedPairingService {
                 kind: 'commit',
                 session: {
                     ...current,
-                    unpairedExpiresAt: expiresAt,
+                    // F-023: Keep unpaired MCP session alive for its own 15-min TTL even if the 5-min pair request expires.
+                    unpairedExpiresAt: Math.max(current.unpairedExpiresAt, now + this.unpairedMcpTtlMs),
                     idePairRequest: {
                         requestId,
                         phrase,
                         requestedScopes,
+                        ...(performerMinutes !== undefined ? { performerMinutes } : {}),
                         ...(parsed.data.clientLabel ? { clientLabel: parsed.data.clientLabel } : {}),
                         mode: 'mcp',
                         status: 'pending',
+                        expiresAt: pairExpiresAt,
                     },
                 },
                 result: undefined,
@@ -4647,10 +5647,19 @@ export class HostedPairingService {
         });
 
         this.emit({ event: 'pair_requested', at: now, requestId });
-        return { requestId, phrase, scopes: requestedScopes, expiresAt, status: 'pending' };
+        const created: HostedPairRequestResult = {
+            requestId,
+            phrase,
+            scopes: requestedScopes,
+            ...(performerMinutes !== undefined ? { performerMinutes } : {}),
+            expiresAt: pairExpiresAt,
+            status: 'pending',
+            pollAfterMs: 2500,
+        };
+        return waitForResolution(requestId, created);
     }
 
-    /** F-017: IDE-initiated pairing request over HTTP/stdio (`POST /pair/request`). */
+    /** F-017 & Phase 5: IDE-initiated pairing request over HTTP/stdio (`POST /pair/request`). */
     async createHttpPairRequest(raw: unknown, context?: HostedCallContext): Promise<HostedPairRequestResult> {
         const now = this.now();
         await this.enforceRateLimit('pair_start', context, now);
@@ -4660,31 +5669,35 @@ export class HostedPairingService {
         if (!parsed.success) {
             throw new HostedPairingError(
                 'invalid_input',
-                'IDE pairing requests accept scopes (subset of read, draft, perform — never control), optional clientLabel, and optional requestId.',
+                'IDE pairing requests accept scopes (read, draft, perform, optional opt-in control), performerMinutes (5-60), clientLabel, and requestId.',
                 400,
             );
         }
         const requestedScopes: HostedIdePairScope[] = parsed.data.scopes ?? ['read', 'draft', 'perform'];
+        const wantsControl = requestedScopes.includes('control');
+        const performerMinutes = wantsControl ? (parsed.data.performerMinutes ?? 15) : undefined;
         const requestId = parsed.data.requestId ?? randomUUID();
         const phrase = generatePairPhrase();
         const claimToken = randomBytes(32).toString('base64url');
         const claimHash = hashSecret(claimToken);
-        const expiresAt = now + this.pairTtlMs;
+        const pairExpiresAt = now + this.pairTtlMs;
 
         const record: StoredHostedMcpSession = {
             schemaVersion: 1,
             version: 1,
             mcpSessionHash: claimHash,
             createdAt: now,
-            unpairedExpiresAt: expiresAt,
+            unpairedExpiresAt: now + this.unpairedMcpTtlMs,
             sentDrafts: {},
             idePairRequest: {
                 requestId,
                 phrase,
                 requestedScopes,
+                ...(performerMinutes !== undefined ? { performerMinutes } : {}),
                 ...(parsed.data.clientLabel ? { clientLabel: parsed.data.clientLabel } : {}),
                 mode: 'http',
                 status: 'pending',
+                expiresAt: pairExpiresAt,
             },
         };
         await mcpStore.createMcpSession(record, {
@@ -4694,14 +5707,24 @@ export class HostedPairingService {
         });
 
         this.emit({ event: 'pair_requested', at: now, requestId });
-        return { requestId, phrase, scopes: requestedScopes, expiresAt, status: 'pending', claimToken };
+        return {
+            requestId,
+            phrase,
+            scopes: requestedScopes,
+            ...(performerMinutes !== undefined ? { performerMinutes } : {}),
+            expiresAt: pairExpiresAt,
+            status: 'pending',
+            pollAfterMs: 2500,
+            claimToken,
+        };
     }
 
-    /** F-017: HTTP/stdio client polls/claims an approved IDE pairing request using its in-memory claimToken. */
+    /** F-017 & F-022: HTTP/stdio client polls/claims an approved IDE pairing request using its in-memory claimToken (supports waitMs <= 25000). */
     async claimHttpPairRequest(
         requestId: string,
         claimToken: unknown,
         context?: HostedCallContext,
+        options?: { waitMs?: number },
     ): Promise<HostedPairRequestClaimResult> {
         const now = this.now();
         await this.enforceRateLimit('pair_redeem', context, now);
@@ -4712,68 +5735,86 @@ export class HostedPairingService {
         }
         const mcpStore = this.ensureMcpStore();
         const claimHash = hashSecret(parsedClaim.data);
-        const record = await mcpStore.getMcpSession(claimHash);
-        if (!record || !record.idePairRequest || record.idePairRequest.requestId !== validReqId || record.idePairRequest.mode !== 'http') {
-            throw unauthorizedError();
-        }
-        if (record.idePairRequest.status === 'denied') {
-            await mcpStore.deleteMcpSession(claimHash);
-            return { requestId: validReqId, phrase: record.idePairRequest.phrase, status: 'denied' };
-        }
-        if (record.idePairRequest.status === 'pending' || !record.pairingSessionId) {
-            if (record.unpairedExpiresAt <= now) {
-                await mcpStore.deleteMcpSession(claimHash);
+        const waitMs = Math.min(25_000, Math.max(0, Math.trunc(options?.waitMs ?? 0)));
+        const deadline = Date.now() + waitMs;
+
+        while (true) {
+            const currentNow = this.now();
+            const record = await mcpStore.getMcpSession(claimHash);
+            if (!record || !record.idePairRequest || record.idePairRequest.requestId !== validReqId || record.idePairRequest.mode !== 'http') {
                 throw unauthorizedError();
             }
+            const reqExpiresAt = record.idePairRequest.expiresAt ?? record.unpairedExpiresAt;
+            if (record.idePairRequest.status === 'denied') {
+                await mcpStore.deleteMcpSession(claimHash);
+                return { requestId: validReqId, phrase: record.idePairRequest.phrase, status: 'denied' };
+            }
+            if (record.idePairRequest.status === 'expired' || (record.idePairRequest.status === 'pending' && reqExpiresAt <= currentNow)) {
+                return { requestId: validReqId, phrase: record.idePairRequest.phrase, status: 'expired', expiresAt: reqExpiresAt };
+            }
+            if (record.idePairRequest.status === 'pending' || !record.pairingSessionId) {
+                if (Date.now() < deadline) {
+                    await sleepMs(Math.min(200, Math.max(20, deadline - Date.now())));
+                    continue;
+                }
+                return {
+                    requestId: validReqId,
+                    phrase: record.idePairRequest.phrase,
+                    status: 'pending',
+                    pollAfterMs: 2500,
+                    expiresAt: reqExpiresAt,
+                };
+            }
+            if (record.idePairRequest.claimed) {
+                throw unauthorizedError();
+            }
+
+            const token = randomBytes(32).toString('base64url');
+            const claimOutcome = await this.store.updateSession<
+                { ok: true; sessionId: string; scopes: HostedPairingScope[]; expiresAt: number; controlExpiresAt?: number } | { ok: false }
+            >(record.pairingSessionId, (session) => {
+                const tNow = this.now();
+                if (!session || isHostedSessionExpired(session, tNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, claimHash)) {
+                    return { kind: 'noop', result: { ok: false } };
+                }
+                const nextSession: StoredHostedSession = {
+                    ...session,
+                    pairCodeHash: undefined,
+                    clientTokenHash: hashSecret(token),
+                    mcpSessionHash: undefined,
+                };
+                return {
+                    kind: 'commit',
+                    session: nextSession,
+                    result: {
+                        ok: true,
+                        sessionId: session.sessionId,
+                        scopes: effectiveSessionScopes(session, tNow),
+                        expiresAt: session.expiresAt,
+                        ...(hasActiveControl(session, tNow) && session.controlExpiresAt ? { controlExpiresAt: session.controlExpiresAt } : {}),
+                    },
+                };
+            });
+
+            await mcpStore.deleteMcpSession(claimHash);
+            if (!claimOutcome.ok) {
+                throw unauthorizedError();
+            }
+
             return {
                 requestId: validReqId,
                 phrase: record.idePairRequest.phrase,
-                status: 'pending',
-                expiresAt: record.unpairedExpiresAt,
+                status: 'approved',
+                sessionId: claimOutcome.sessionId,
+                token,
+                scopes: claimOutcome.scopes,
+                expiresAt: claimOutcome.expiresAt,
+                ...(claimOutcome.controlExpiresAt !== undefined ? { controlExpiresAt: claimOutcome.controlExpiresAt } : {}),
             };
         }
-        if (record.idePairRequest.claimed) {
-            throw unauthorizedError();
-        }
-
-        const token = randomBytes(32).toString('base64url');
-        const claimOutcome = await this.store.updateSession<
-            { ok: true; sessionId: string; scopes: HostedPairingScope[]; expiresAt: number } | { ok: false }
-        >(record.pairingSessionId, (session) => {
-            const currentNow = this.now();
-            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, claimHash)) {
-                return { kind: 'noop', result: { ok: false } };
-            }
-            const nextSession: StoredHostedSession = {
-                ...session,
-                pairCodeHash: undefined,
-                clientTokenHash: hashSecret(token),
-                mcpSessionHash: undefined,
-            };
-            return {
-                kind: 'commit',
-                session: nextSession,
-                result: { ok: true, sessionId: session.sessionId, scopes: [...session.scopes], expiresAt: session.expiresAt },
-            };
-        });
-
-        await mcpStore.deleteMcpSession(claimHash);
-        if (!claimOutcome.ok) {
-            throw unauthorizedError();
-        }
-
-        return {
-            requestId: validReqId,
-            phrase: record.idePairRequest.phrase,
-            status: 'approved',
-            sessionId: claimOutcome.sessionId,
-            token,
-            scopes: claimOutcome.scopes,
-            expiresAt: claimOutcome.expiresAt,
-        };
     }
 
-    /** F-017: Owner browser polls pending IDE-initiated pairing requests (no secrets exposed). */
+    /** F-017 & F-024: Owner browser polls pending unexpired IDE-initiated pairing requests (no secrets exposed). */
     async listPendingPairRequests(
         ownerOrigin: string,
         context?: HostedCallContext,
@@ -4788,18 +5829,26 @@ export class HostedPairingService {
         }
         const entries = await this.store.listPendingMcpPairRequests(now);
         const requests: HostedPendingPairRequestView[] = entries
-            .filter((e) => Boolean(e.idePairRequest && e.idePairRequest.status === 'pending'))
-            .map((e) => ({
-                requestId: e.idePairRequest!.requestId,
-                phrase: e.idePairRequest!.phrase,
-                scopes: [...e.idePairRequest!.requestedScopes],
-                ...(e.idePairRequest!.clientLabel ? { clientLabel: e.idePairRequest!.clientLabel } : {}),
-                expiresAt: e.unpairedExpiresAt,
-            }));
+            .filter((e) => {
+                const exp = e.idePairRequest?.expiresAt ?? e.unpairedExpiresAt;
+                return Boolean(e.idePairRequest && e.idePairRequest.status === 'pending' && exp > now);
+            })
+            .map((e) => {
+                const req = e.idePairRequest!;
+                return {
+                    requestId: req.requestId,
+                    phrase: req.phrase,
+                    scopes: [...req.requestedScopes],
+                    ...(req.clientLabel ? { clientLabel: req.clientLabel } : {}),
+                    ...(req.performerMinutes !== undefined ? { performerMinutes: req.performerMinutes } : {}),
+                    ...(req.requestedScopes.includes('control') ? { requestedControl: true } : {}),
+                    expiresAt: req.expiresAt ?? e.unpairedExpiresAt,
+                };
+            });
         return { requests };
     }
 
-    /** F-017: Owner browser approves or denies a pending IDE-initiated pairing request (reusing commitPluginPairing). */
+    /** F-017 & Phase 5: Owner browser approves (with opt-in Performer mode control) or denies an IDE pairing request. */
     async decidePairRequest(
         requestId: string,
         ownerOrigin: string,
@@ -4843,7 +5892,8 @@ export class HostedPairingService {
         for (let attempt = 0; attempt < 8; attempt += 1) {
             const mcp = await this.store.findMcpSessionByPairRequestId(validReqId);
             const currentNow = this.now();
-            if (!mcp?.idePairRequest || mcp.idePairRequest.status !== 'pending' || mcp.unpairedExpiresAt <= currentNow) {
+            const pairExp = mcp?.idePairRequest?.expiresAt ?? mcp?.unpairedExpiresAt ?? 0;
+            if (!mcp?.idePairRequest || mcp.idePairRequest.status !== 'pending' || pairExp <= currentNow) {
                 throw new HostedPairingError('request_not_found', 'This IDE pairing request expired or was already handled.', 404);
             }
             const browser = await this.store.getSession(input.sessionId);
@@ -4853,16 +5903,36 @@ export class HostedPairingService {
             if (browser.ownerOrigin !== ownerOrigin) {
                 throw invalidOriginError();
             }
-            // Baked-in rule: the AI never gets the `control` scope via IDE-initiated pairing.
-            if (browser.scopes.includes('control')) {
-                throw new HostedPairingError('invalid_scope', 'IDE pairing sessions cannot include the control scope.', 403);
-            }
             if (mcp.pairingSessionId) {
                 throw new HostedPairingError('already_paired', 'This pairing request is already connected.', 409);
             }
 
+            // Phase 5: Performer mode (`control`) is strictly opt-in via explicit musician toggle (`grantControl: true`).
+            let nextScopes: HostedPairingScope[];
+            let controlExpiresAt: number | undefined;
+            if (input.grantControl === true) {
+                const minutes = Math.min(60, Math.max(5, Math.trunc(input.performerMinutes ?? mcp.idePairRequest.performerMinutes ?? 15)));
+                const set = new Set<HostedPairingScope>(browser.scopes);
+                set.add('read');
+                set.add('draft');
+                set.add('perform');
+                set.add('control');
+                nextScopes = Array.from(set);
+                controlExpiresAt = currentNow + minutes * 60_000;
+            } else {
+                // Without explicit opt-in Performer mode, never grant `control`.
+                if (browser.scopes.includes('control')) {
+                    throw new HostedPairingError('invalid_scope', 'Approve Performer mode explicitly to grant the control scope.', 403);
+                }
+                nextScopes = browser.scopes.filter((s) => s !== 'control');
+                controlExpiresAt = undefined;
+            }
+
             const nextBrowser: StoredHostedSession = {
                 ...browser,
+                scopes: nextScopes,
+                ...(controlExpiresAt !== undefined ? { controlExpiresAt } : { controlExpiresAt: undefined }),
+                ...(mcp.idePairRequest.clientLabel ? { clientLabel: mcp.idePairRequest.clientLabel } : {}),
                 pairCodeHash: undefined,
                 mcpSessionHash: mcp.mcpSessionHash,
                 clientTokenHash: hashSecret(randomBytes(32).toString('base64url')),
@@ -4872,7 +5942,7 @@ export class HostedPairingService {
                 pairingSessionId: browser.sessionId,
                 idePairRequest: { ...mcp.idePairRequest, status: 'approved' },
             };
-            const deadline = Math.min(mcp.unpairedExpiresAt, browser.expiresAt, browser.lastBrowserSyncAt + this.browserLeaseMs);
+            const deadline = Math.min(pairExp, browser.expiresAt, browser.lastBrowserSyncAt + this.browserLeaseMs);
             if (await this.store.commitPluginPairing(nextBrowser, nextMcp, () => deadline - this.now())) {
                 this.emit({ event: 'pair_request_decided', at: currentNow, sessionId: browser.sessionId, projectId: browser.projectId, requestId: validReqId, accepted: true });
                 this.emit({ event: 'mcp_session_paired', at: currentNow, sessionId: browser.sessionId, projectId: browser.projectId });
@@ -4880,8 +5950,9 @@ export class HostedPairingService {
                     requestId: validReqId,
                     decision: 'approve',
                     sessionId: browser.sessionId,
-                    scopes: [...browser.scopes],
+                    scopes: [...nextScopes],
                     expiresAt: browser.expiresAt,
+                    controlExpiresAt: controlExpiresAt ?? null,
                 };
             }
         }

@@ -467,8 +467,9 @@ export function createMockStudioServer({
             const body = await parseBody(req, res);
             if (body === undefined) return;
             const scopes = body?.scopes ?? ['read', 'draft', 'perform'];
-            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 3 || !scopes.every((s) => SCOPES.includes(s))) {
-                return fail(res, 400, 'invalid_input', 'scopes must be a subset of read, draft, perform.');
+            const allowedPairScopes = [...SCOPES, 'control'];
+            if (!Array.isArray(scopes) || scopes.length === 0 || scopes.length > 4 || !scopes.every((s) => allowedPairScopes.includes(s))) {
+                return fail(res, 400, 'invalid_input', 'scopes must be a subset of read, draft, perform, control.');
             }
             const requestId = typeof body?.requestId === 'string' && REQUEST_ID_PATTERN.test(body.requestId) ? body.requestId : randomUUID();
             const claimToken = mintToken();
@@ -543,7 +544,7 @@ export function createMockStudioServer({
             });
         }
 
-        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/take-status|\/drafts|\/setlist-drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/range-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
+        const sessionMatch = subpath.match(/^\/sessions\/([^/]+)(\/project|\/take-status|\/take-wait|\/drafts|\/setlist-drafts|\/requests\/[^/]+|\/commands|\/commands\/[^/]+|\/multi-track-drafts|\/range-drafts|\/arrange-drafts|\/ssnn-drafts|\/voice-drafts|\/mixer-drafts|\/dj-drafts)?$/);
         if (sessionMatch) {
             const sessionId = decodeURIComponent(sessionMatch[1]);
             const target = sessionMatch[2] ?? '';
@@ -576,6 +577,30 @@ export function createMockStudioServer({
                     levels: null,
                 };
                 return sendJson(res, 200, { ok: true, result: cloneJson(status) });
+            }
+            if (target === '/take-wait' && req.method === 'POST') {
+                const session = authedClientSession(sessionId, token);
+                if (!session) return fail(res, 401, 'unauthorized', 'This studio pairing is invalid, expired or revoked.');
+                if (!session.scopes.includes('read')) return fail(res, 403, 'insufficient_scope', 'This pairing does not permit read operations.');
+                const body = await parseBody(req, res);
+                if (body === undefined) return;
+                const status = session.snapshot.takeStatus ?? {
+                    takeId: '',
+                    state: 'idle',
+                    bar: 0,
+                    endBar: 0,
+                    bpm: 120,
+                    phrase: 1,
+                    beatInBar: 1,
+                    section: 'Idle',
+                    recording: false,
+                    elapsedSeconds: 0,
+                    nextCues: [],
+                    ledgerTail: [],
+                    levels: null,
+                };
+                const satisfied = body?.untilBar !== undefined ? (status.bar >= body.untilBar || status.state === 'ended') : true;
+                return sendJson(res, 200, { ok: true, result: { ...cloneJson(status), satisfied, pollAfterMs: 1000 } });
             }
             if (target === `/${SETLIST_ROUTE}` && req.method === 'POST') {
                 const session = authedClientSession(sessionId, token);

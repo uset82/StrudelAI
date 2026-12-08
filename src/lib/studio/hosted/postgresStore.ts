@@ -708,7 +708,8 @@ export class PostgresHostedPairingStore implements HostedPairingStore {
         const out: StoredHostedMcpSession[] = [];
         for (const row of result.rows) {
             const decoded = decodeMcpSessionRow(row);
-            if (decoded.idePairRequest?.status === 'pending') {
+            const pairExp = decoded.idePairRequest?.expiresAt ?? decoded.unpairedExpiresAt;
+            if (decoded.idePairRequest?.status === 'pending' && pairExp > now) {
                 out.push(decoded);
             }
         }

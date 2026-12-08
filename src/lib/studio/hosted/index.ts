@@ -55,6 +55,7 @@ export {
     type HostedRedeemResult,
     type HostedReissueCodeResult,
     type HostedRenewResult,
+    type HostedRevokeControlResult,
     type HostedRevokeResult,
     type HostedStartPairingInput,
     type HostedStartPairingResult,
@@ -92,10 +93,14 @@ export {
 export {
     handleHostedMcpHttpRequest,
     HOSTED_MCP_INSTRUCTIONS,
+    HOSTED_MCP_PROMPTS,
+    HOSTED_MCP_RESOURCES,
     HOSTED_MCP_SERVER_INFO,
     HOSTED_MCP_TOOLS,
     MCP_SESSION_ID_HEADER,
     SUPPORTED_MCP_PROTOCOL_VERSIONS,
+    type HostedMcpPromptDefinition,
+    type HostedMcpResourceDefinition,
     type HostedMcpToolDefinition,
 } from './mcp';
 
@@ -106,6 +111,9 @@ export {
 
 export {
     canonicalHostedStudioSource,
+    defaultHintForHostedError,
+    effectiveSessionScopes,
+    hasActiveControl,
     HostedPairingService,
     type HostedCallContext,
     type HostedPairingServiceOptions,

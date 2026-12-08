@@ -362,11 +362,13 @@ export class FileHostedPairingStore implements HostedPairingStore {
             const doc = await this.readDocument();
             const found: StoredHostedMcpSession[] = [];
             for (const entry of Object.values(doc.mcpSessions)) {
+                const pairExp = entry.idePairRequest?.expiresAt ?? entry.unpairedExpiresAt;
                 if (
                     entry.idePairRequest &&
                     entry.idePairRequest.status === 'pending' &&
                     !entry.pairingSessionId &&
-                    entry.unpairedExpiresAt > now
+                    entry.unpairedExpiresAt > now &&
+                    pairExp > now
                 ) {
                     found.push(structuredClone(entry));
                 }

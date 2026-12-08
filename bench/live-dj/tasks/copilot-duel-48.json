@@ -1,0 +1,61 @@
+{
+  "id": "copilot-duel-48",
+  "name": "Co-pilot Slot & Draft Duel (48 bars)",
+  "mode": "copilot",
+  "bars": 48,
+  "bpm": 124,
+  "key": "C minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 3,
+  "sectionsText": "1 Intro\n9 Call\n17 Slot A\n25 Draft Phrase\n33 Slot B\n41 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, RolandTR909_hh*8]\").gain(0.75),\n  // BASS\n  note(\"c2 c2 eb2 g2\").s(\"triangle\").lpf(500).gain(0.55),\n  // MELODY\n  note(\"c4 ~ g4 ~\").s(\"sine\").gain(0.32),\n  // VOICE\n  silence,\n  // FX\n  silence\n)",
+  "setlist": {
+    "version": 1,
+    "name": "Co-pilot Duel",
+    "bpm": 124,
+    "endBar": 48,
+    "cues": [
+      {
+        "id": "slot-melody-17",
+        "bar": 17,
+        "label": "Melody answer A",
+        "kind": "slot",
+        "trackId": "melody",
+        "fillBy": 15,
+        "constraints": { "key": "C minor", "maxGain": 0.75, "maxEventsPerBar": 8 }
+      },
+      {
+        "id": "slot-melody-33",
+        "bar": 33,
+        "label": "Melody answer B",
+        "kind": "slot",
+        "trackId": "melody",
+        "fillBy": 31,
+        "constraints": { "key": "C minor", "maxGain": 0.75, "maxEventsPerBar": 8 }
+      }
+    ]
+  },
+  "slotFills": [
+    {
+      "waitUntilBar": 5,
+      "slotId": "slot-melody-17",
+      "source": "note(\"c4 eb4 g4 bb4 c5 bb4 g4 eb4\").s(\"triangle\").lpf(1800).gain(0.42)"
+    },
+    {
+      "waitUntilBar": 25,
+      "slotId": "slot-melody-33",
+      "source": "note(\"g4 bb4 c5 d5 eb5 d5 c5 g4\").s(\"sine\").room(0.35).gain(0.4)"
+    }
+  ],
+  "copilotDraft": {
+    "waitUntilBar": 18,
+    "trackId": "bass",
+    "source": "note(\"c2 c2 eb2 f2 g2 f2 eb2 d2\").s(\"sawtooth\").lpf(720).gain(0.54)"
+  },
+  "acceptance": {
+    "minAppliedOnBar": 3,
+    "plannedCues": 3,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0
+  }
+}

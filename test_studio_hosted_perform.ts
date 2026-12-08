@@ -161,7 +161,10 @@ test('perform scope enforcement, pending -> sync delivery with ttlMs (one at a t
             headers: { Origin: PROD_ORIGIN, Authorization: `Bearer ${v1Owner.ownerToken}` },
             body: { snapshot: SNAPSHOT_REV3 },
         });
-        assert.deepEqual(v1Sync.payload, { ok: true, result: { paired: true, pending: null } });
+        assert.ok(v1Sync.payload.ok);
+        assert.equal(v1Sync.payload.result.paired, true);
+        assert.equal(v1Sync.payload.result.pending, null);
+        assert.equal(typeof v1Sync.payload.result.expiresAt, 'number');
 
         // 2. Session WITH `perform` scope: start + stop queued, delivered ONE AT A TIME with ttlMs.
         const pStart = await callJson<HostedStartPairingResult>(handler, '/pair/start', {
@@ -195,7 +198,11 @@ test('perform scope enforcement, pending -> sync delivery with ttlMs (one at a t
             headers: ownerHeaders,
             body: { snapshot: SNAPSHOT_REV3 },
         });
-        assert.deepEqual(emptySync.payload, { ok: true, result: { paired: true, pending: null, command: null } });
+        assert.ok(emptySync.payload.ok);
+        assert.equal(emptySync.payload.result.paired, true);
+        assert.equal(emptySync.payload.result.pending, null);
+        assert.equal(emptySync.payload.result.command, null);
+        assert.equal(typeof emptySync.payload.result.expiresAt, 'number');
 
         // IDE submits two commands (`cmd-1` start, `cmd-2` stop). Default short TTL is 10 s.
         const cmd1 = await callJson<HostedCommandReceipt>(handler, `/sessions/${client.sessionId}/commands`, {
@@ -227,18 +234,15 @@ test('perform scope enforcement, pending -> sync delivery with ttlMs (one at a t
             body: { snapshot: SNAPSHOT_REV3 },
         });
         assert.equal(sync1.status, 200);
-        assert.deepEqual(sync1.payload, {
-            ok: true,
-            result: {
-                paired: true,
-                pending: null,
-                command: {
-                    requestId: 'cmd-1',
-                    command: { type: 'transport', action: 'start' },
-                    ttlMs: 7_500,
-                },
-            },
+        assert.ok(sync1.payload.ok);
+        assert.equal(sync1.payload.result.paired, true);
+        assert.equal(sync1.payload.result.pending, null);
+        assert.deepEqual(sync1.payload.result.command, {
+            requestId: 'cmd-1',
+            command: { type: 'transport', action: 'start' },
+            ttlMs: 7_500,
         });
+        assert.equal(typeof sync1.payload.result.expiresAt, 'number');
 
         // Browser cannot ack undelivered cmd-2 yet -> accepted: false (and cmd-1 remains pending).
         const prematureAck = await callJson<HostedSyncResult>(handler, `/owner/${owner.sessionId}/sync`, {
@@ -404,10 +408,11 @@ test('expired perform commands are never delivered, ack returns accepted:false, 
             body: { snapshot: SNAPSHOT_REV3 },
         });
         assert.equal(reconnectSync.status, 200, harness.name);
-        assert.deepEqual(reconnectSync.payload, {
-            ok: true,
-            result: { paired: true, pending: null, command: null },
-        });
+        assert.ok(reconnectSync.payload.ok);
+        assert.equal(reconnectSync.payload.result.paired, true);
+        assert.equal(reconnectSync.payload.result.pending, null);
+        assert.equal(reconnectSync.payload.result.command, null);
+        assert.equal(typeof reconnectSync.payload.result.expiresAt, 'number');
 
         // IDE reads `expired`, and retrying identical POST returns `expired` without reviving.
         const offlineStatus = await callJson<HostedCommandReceipt>(
@@ -671,15 +676,12 @@ test('deduplication across restarts, 409 request_conflict on different content, 
             },
         });
         assert.equal(combinedAck.status, 200);
-        assert.deepEqual(combinedAck.payload, {
-            ok: true,
-            result: {
-                paired: true,
-                pending: null,
-                command: null,
-                commandAckResult: { requestId: 'play-01', accepted: true },
-            },
-        });
+        assert.ok(combinedAck.payload.ok);
+        assert.equal(combinedAck.payload.result.paired, true);
+        assert.equal(combinedAck.payload.result.pending, null);
+        assert.equal(combinedAck.payload.result.command, null);
+        assert.deepEqual(combinedAck.payload.result.commandAckResult, { requestId: 'play-01', accepted: true });
+        assert.equal(typeof combinedAck.payload.result.expiresAt, 'number');
 
         // Neither the command nor the staged draft mutated tracks or revision!
         const projectBeforeApply = await callJson<HostedPairingSnapshot>(
@@ -941,7 +943,10 @@ test('local CLI server (server.ts) accepts v1.1 perform scope and commands over 
         });
         const sync1Body = (await sync1.json()) as { ok: true; result: HostedSyncResult };
         assert.equal(sync1Body.result.command?.requestId, 'local-start-1');
-        assert.equal(sync1Body.result.command?.command.action, 'start');
+        assert.equal(
+            sync1Body.result.command?.command.type === 'transport' ? sync1Body.result.command.command.action : undefined,
+            'start',
+        );
         assert.ok((sync1Body.result.command?.ttlMs ?? 0) > 0 && (sync1Body.result.command?.ttlMs ?? 0) <= 5_000);
 
         const sync2 = await fetch(`${api}/owner/${owner.sessionId}/sync`, {
@@ -1174,4 +1179,167 @@ test('Phase 5 (F-016 & F-017): sliding renewal capped at 4h, /renew, /reissue-co
         assert.equal(replayClaim.status, 401, harness.name);
     });
 });
+
+test('Live DJ v2: opt-in Performer mode (off by default), rate caps, tempo lock, controlExpiresAt, revoke-control, and sliding expiresAt (File & PGlite)', async () => {
+    await withEachBackend(async (harness) => {
+        let now = 5_000_000;
+        const service = new HostedPairingService({
+            store: harness.openStore(),
+            now: () => now,
+            sessionTtlMs: 20 * 60_000,
+            maxSessionLifetimeMs: 4 * 60 * 60_000,
+            browserLeaseMs: 120_000,
+        });
+        const handler = createHostedPairingHttpHandler(service, { allowedOrigins: [PROD_ORIGIN] });
+
+        // 1. IDE requests control + 10 min Performer mode, but musician approves WITHOUT grantControl -> control NOT granted!
+        const reqNoOptIn = await callJson<{ requestId: string; phrase: string; claimToken: string }>(
+            handler,
+            '/pair/request',
+            { body: { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 10, clientLabel: 'Claude Performer' } },
+        );
+        assert.equal(reqNoOptIn.status, 200, harness.name);
+        assert.ok(reqNoOptIn.payload.ok);
+
+        const startBase = await callJson<HostedStartPairingResult>(handler, '/pair/start', {
+            headers: { Origin: PROD_ORIGIN },
+            body: { projectId: 'v2-perf', scopes: ['read', 'draft', 'perform'], snapshot: SNAPSHOT_REV3 },
+        });
+        assert.ok(startBase.payload.ok);
+        const owner = startBase.payload.result;
+        const ownerHeaders = { Origin: PROD_ORIGIN, Authorization: `Bearer ${owner.ownerToken}` };
+
+        const approveNoOptIn = await callJson(handler, `/owner/pair-requests/${reqNoOptIn.payload.result.requestId}/decide`, {
+            headers: { Origin: PROD_ORIGIN },
+            body: { decision: 'approve', sessionId: owner.sessionId, ownerToken: owner.ownerToken },
+        });
+        assert.equal(approveNoOptIn.status, 200, harness.name);
+        const claimedNoOptIn = await callJson<{ status: string; scopes: string[]; token: string; controlExpiresAt?: number | null }>(
+            handler,
+            `/pair/request/${reqNoOptIn.payload.result.requestId}/claim`,
+            { method: 'POST', headers: { Authorization: `Bearer ${reqNoOptIn.payload.result.claimToken}` }, body: {} },
+        );
+        assert.ok(claimedNoOptIn.payload.ok && claimedNoOptIn.payload.result.status === 'approved');
+        assert.equal(claimedNoOptIn.payload.result.scopes.includes('control'), false, `${harness.name}: control must stay off without opt-in`);
+
+        // 2. Second request approved WITH explicit grantControl + performerMinutes: 5 -> grants control + controlExpiresAt!
+        const reqOptIn = await callJson<{ requestId: string; phrase: string; claimToken: string }>(
+            handler,
+            '/pair/request',
+            { body: { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 5, clientLabel: 'Claude Performer' } },
+        );
+        assert.ok(reqOptIn.payload.ok);
+        const approveOptIn = await callJson(handler, `/owner/pair-requests/${reqOptIn.payload.result.requestId}/decide`, {
+            headers: { Origin: PROD_ORIGIN },
+            body: {
+                decision: 'approve',
+                sessionId: owner.sessionId,
+                ownerToken: owner.ownerToken,
+                grantControl: true,
+                performerMinutes: 5,
+            },
+        });
+        assert.equal(approveOptIn.status, 200, harness.name);
+        const claimedOptIn = await callJson<{ status: string; sessionId: string; token: string; scopes: string[]; controlExpiresAt?: number | null }>(
+            handler,
+            `/pair/request/${reqOptIn.payload.result.requestId}/claim`,
+            { method: 'POST', headers: { Authorization: `Bearer ${reqOptIn.payload.result.claimToken}` }, body: {} },
+        );
+        assert.ok(claimedOptIn.payload.ok && claimedOptIn.payload.result.status === 'approved');
+        assert.equal(claimedOptIn.payload.result.scopes.includes('control'), true, harness.name);
+        assert.equal(claimedOptIn.payload.result.controlExpiresAt, now + 5 * 60_000, harness.name);
+
+        const ideHeaders = { Authorization: `Bearer ${claimedOptIn.payload.result.token}` };
+        const runningTakeSnap = {
+            ...SNAPSHOT_REV3,
+            takeStatus: {
+                takeId: 'take-perf-1',
+                state: 'running',
+                bar: 4,
+                endBar: 64,
+                bpm: 128,
+                phrase: 1,
+                beatInBar: 1,
+                section: 'Intro',
+                recording: false,
+                elapsedSeconds: 7.5,
+                nextCues: [],
+                ledgerTail: [],
+                levels: { peakDbfs: -6.2, rmsDbfs: -12.5 },
+            },
+        };
+        const sync1 = await callJson<HostedSyncResult>(handler, `/owner/${owner.sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: runningTakeSnap },
+        });
+        assert.ok(sync1.payload.ok);
+        assert.equal(sync1.payload.result.controlExpiresAt, now + 5 * 60_000);
+
+        // 3. Performer mode rate caps: max 1 score change/bar, tempo locked during running take!
+        const perfScore1 = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders,
+            body: {
+                requestId: 'perf-score-1',
+                command: { type: 'perform', targetBar: 9, source: 'stack(s("bd*4"), note("c2*4").s("triangle"))' },
+            },
+        });
+        assert.equal(perfScore1.status, 200, harness.name);
+        const perfScore2SameBar = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders,
+            body: {
+                requestId: 'perf-score-2',
+                command: { type: 'perform', targetBar: 9, source: 'stack(s("bd*4"), note("g2*4").s("triangle"))' },
+            },
+        });
+        assert.equal(perfScore2SameBar.status, 429, harness.name);
+        assert.equal(perfScore2SameBar.payload.ok === false && perfScore2SameBar.payload.error.code, 'rate_cap_exceeded');
+
+        const tempoDuringTake = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders,
+            body: {
+                requestId: 'perf-tempo-locked',
+                command: { type: 'perform', bpm: 132 },
+            },
+        });
+        assert.equal(tempoDuringTake.status, 409, harness.name);
+        assert.equal(tempoDuringTake.payload.ok === false && tempoDuringTake.payload.error.code, 'tempo_locked');
+
+        // 4. Stop AI (`POST /owner/{id}/revoke-control`) strips `control` while keeping session alive!
+        const revoked = await callJson<{ controlRevoked: true; scopes: string[] }>(handler, `/owner/${owner.sessionId}/revoke-control`, {
+            headers: ownerHeaders,
+            body: {},
+        });
+        assert.equal(revoked.status, 200, harness.name);
+        assert.ok(revoked.payload.ok && revoked.payload.result.controlRevoked === true);
+        assert.equal(revoked.payload.result.scopes.includes('control'), false);
+        assert.equal(revoked.payload.result.scopes.includes('read'), true);
+
+        // Session still reads project, but `perform` command now fails with `insufficient_scope` + hint!
+        const readAfterRevoke = await callJson<HostedPairingSnapshot>(handler, `/sessions/${owner.sessionId}/project`, {
+            headers: ideHeaders,
+        });
+        assert.equal(readAfterRevoke.status, 200, harness.name);
+
+        const perfAfterRevoke = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders,
+            body: {
+                requestId: 'perf-after-stop-ai',
+                command: { type: 'perform', targetBar: 17, source: 's("bd*4")' },
+            },
+        });
+        assert.equal(perfAfterRevoke.status, 403, harness.name);
+        assert.equal(perfAfterRevoke.payload.ok === false && perfAfterRevoke.payload.error.code, 'insufficient_scope');
+        assert.ok(perfAfterRevoke.payload.ok === false && typeof perfAfterRevoke.payload.error.hint === 'string');
+
+        // 5. F-029: Browser sync returns slid expiresAt as time advances.
+        now += 60_000;
+        const slidSync = await callJson<HostedSyncResult>(handler, `/owner/${owner.sessionId}/sync`, {
+            headers: ownerHeaders,
+            body: { snapshot: runningTakeSnap },
+        });
+        assert.ok(slidSync.payload.ok);
+        assert.equal(slidSync.payload.result.expiresAt, now + 20 * 60_000, harness.name);
+    });
+});
+
 

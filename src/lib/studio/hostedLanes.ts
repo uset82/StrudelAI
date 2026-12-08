@@ -179,11 +179,50 @@ export const hostedTakeStatusSchema = z.strictObject({
     section: z.string().max(160),
     recording: z.boolean(),
     elapsedSeconds: z.number().nonnegative(),
+    pageVisible: z.boolean().optional(),
+    workerClockActive: z.boolean().optional(),
+    lateQueriesLastSec: z.number().int().nonnegative().optional(),
+    timingRisk: z.boolean().optional(),
+    startBlockedReason: z.string().max(240).nullable().optional(),
+    sections: z.array(z.strictObject({
+        bar: z.number().int().min(1).max(4096),
+        name: z.string().min(1).max(160),
+    })).max(64).optional(),
+    mix: z.strictObject({
+        master: z.number().min(0).max(1.5),
+        stems: z.strictObject({
+            drums: z.number().min(0).max(1),
+            bass: z.number().min(0).max(1),
+            melody: z.number().min(0).max(1),
+            voice: z.number().min(0).max(1),
+            fx: z.number().min(0).max(1),
+        }),
+        muted: z.array(z.enum(STUDIO_TRACKS)).max(5),
+        soloed: z.array(z.enum(STUDIO_TRACKS)).max(5),
+    }).optional(),
+    pendingDraft: z.strictObject({
+        requestId: hostedRequestIdSchema,
+        status: z.string().max(40),
+        armableBars: z.array(z.number().int().min(1).max(4096)).max(16),
+    }).nullable().optional(),
+    setlist: z.strictObject({
+        requestId: hostedRequestIdSchema,
+        cues: z.array(z.strictObject({
+            id: hostedRequestIdSchema,
+            bar: z.number().int().min(1).max(4096),
+            status: z.string().max(40),
+        })).max(32),
+    }).nullable().optional(),
+    performer: z.strictObject({
+        active: z.boolean(),
+        clientLabel: z.string().max(80).optional(),
+        controlExpiresAt: z.number().int().nonnegative().nullable().optional(),
+    }).nullable().optional(),
     nextCues: z.array(z.strictObject({
         requestId: hostedRequestIdSchema,
         label: z.string().max(160),
         targetBar: z.number().int().nonnegative(),
-        kind: z.enum(['score', 'ramp', 'mixer', 'gate']).optional(),
+        kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']).optional(),
         leadBars: z.number().int().nonnegative().optional(),
     })).max(32),
     ledgerTail: z.array(z.strictObject({
@@ -191,6 +230,7 @@ export const hostedTakeStatusSchema = z.strictObject({
         label: z.string().max(160),
         plannedBar: z.number().int().nonnegative().optional(),
         bar: z.number().int().nonnegative(),
+        lateMs: z.number().int().nonnegative().optional(),
         seconds: z.number().nonnegative(),
         status: z.enum(['applied', 'expired', 'cancelled']).optional(),
     })).max(16),
@@ -374,11 +414,20 @@ export const hostedCueMixerOpSchema = z.discriminatedUnion('type', [
 ]);
 export type HostedCueMixerOp = z.infer<typeof hostedCueMixerOpSchema>;
 
+export const hostedSetlistSlotConstraintsSchema = z.strictObject({
+    key: z.string().min(1).max(16).optional(),
+    scale: z.string().min(1).max(40).optional(),
+    maxGain: z.number().min(0.05).max(1).optional(),
+    sounds: z.array(z.string().min(1).max(60)).min(1).max(16).optional(),
+    maxEventsPerBar: z.number().int().min(1).max(64).optional(),
+});
+export type HostedSetlistSlotConstraints = z.infer<typeof hostedSetlistSlotConstraintsSchema>;
+
 export const hostedSetlistCueSchema = z.strictObject({
     id: hostedRequestIdSchema,
     bar: z.number().int().min(1).max(4096),
     label: z.string().min(1).max(160),
-    kind: z.enum(['score', 'ramp', 'mixer', 'gate']),
+    kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']),
     source: z.string().min(1).max(32_768).optional(),
     edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
     trackId: z.enum(STUDIO_TRACKS).optional(),
@@ -388,14 +437,25 @@ export const hostedSetlistCueSchema = z.strictObject({
     operations: z.array(hostedCueMixerOpSchema).min(1).max(5).optional(),
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     gate: z.enum(['stop']).optional(),
+    fillBy: z.number().int().min(1).max(4096).optional(),
+    constraints: hostedSetlistSlotConstraintsSchema.optional(),
 });
 export type HostedSetlistCue = z.infer<typeof hostedSetlistCueSchema>;
+
+export const hostedSetlistStartMixSchema = z.strictObject({
+    drums: z.number().min(0).max(1).optional(),
+    bass: z.number().min(0).max(1).optional(),
+    melody: z.number().min(0).max(1).optional(),
+    voice: z.number().min(0).max(1).optional(),
+    fx: z.number().min(0).max(1).optional(),
+});
 
 export const hostedSetlistPlanSchema = z.strictObject({
     version: z.literal(1),
     name: z.string().min(1).max(120),
     bpm: z.number().int().min(40).max(240).optional(),
     endBar: z.number().int().min(1).max(4096).optional(),
+    startMix: hostedSetlistStartMixSchema.optional(),
     replacesRequestId: hostedRequestIdSchema.optional(),
     cues: z.array(hostedSetlistCueSchema).min(1).max(32)
         .refine((cues) => new Set(cues.map((c) => c.id)).size === cues.length, 'Each setlist cue ID must be unique.'),
@@ -457,7 +517,55 @@ export const hostedCueCancelCommandSchema = z.strictObject({
 export const hostedCueCommandSchema = z.union([hostedCueArmCommandSchema, hostedCueCancelCommandSchema]);
 export type HostedCueCommand = z.infer<typeof hostedCueCommandSchema>;
 
-export const hostedCommandSchemaV12 = z.union([hostedTransportCommandSchema, hostedDjCommandSchema, hostedCueCommandSchema]);
+/** Live DJ v2 Phase 4: Fill a pre-approved co-pilot slot from an approved setlist (perform scope). */
+export const hostedSlotFillCommandSchema = z.strictObject({
+    type: z.literal('slot_fill'),
+    setlistRequestId: hostedRequestIdSchema,
+    slotId: hostedRequestIdSchema,
+    source: z.string().min(1).max(4096),
+});
+export type HostedSlotFillCommand = z.infer<typeof hostedSlotFillCommandSchema>;
+
+/** Live DJ v2 Phase 5: Performer mode direct timed edit + mixer ops (opt-in control scope only). */
+export const hostedPerformCommandSchema = z.strictObject({
+    type: z.literal('perform'),
+    label: z.string().min(1).max(160).optional(),
+    timing: liveTimingSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    bpm: z.number().int().min(40).max(240).optional(),
+}).refine(
+    (cmd) => cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.bpm !== undefined,
+    { message: 'A perform command needs at least one of source, edits, operations, ramps, or bpm.' },
+);
+export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
+
+/** Live DJ v2 Phase 5: Performer mode take start/stop control (opt-in control scope only). */
+export const hostedTakeControlCommandSchema = z.strictObject({
+    type: z.literal('take_control'),
+    action: z.enum(['start', 'stop']),
+    bars: z.number().int().min(1).max(4096).optional(),
+    tailSeconds: z.number().min(0).max(60).optional(),
+    bpm: z.number().int().min(40).max(240).optional(),
+    checkTake: z.boolean().optional(),
+    sections: z.array(z.strictObject({
+        bar: z.number().int().min(1).max(4096),
+        name: z.string().min(1).max(160),
+    })).max(32).optional(),
+});
+export type HostedTakeControlCommand = z.infer<typeof hostedTakeControlCommandSchema>;
+
+export const hostedCommandSchemaV12 = z.union([
+    hostedTransportCommandSchema,
+    hostedDjCommandSchema,
+    hostedCueCommandSchema,
+    hostedSlotFillCommandSchema,
+    hostedPerformCommandSchema,
+    hostedTakeControlCommandSchema,
+]);
 export type HostedCommandV12 = z.infer<typeof hostedCommandSchemaV12>;
 export const hostedCommandRequestSchemaV12 = hostedCommandRequestSchema.extend({ command: hostedCommandSchemaV12 });
 
@@ -465,7 +573,7 @@ export const hostedCommandRequestSchemaV12 = hostedCommandRequestSchema.extend({
 export const hostedCommandStatusSchemaV12 = z.enum(['pending', 'scheduled', 'armed', 'applied', 'rejected', 'expired', 'completed', 'cancelled']);
 export type HostedCommandStatusV12 = z.infer<typeof hostedCommandStatusSchemaV12>;
 
-/** user_action_required and late are the v1.1 reasons; the rest belong to DJ and timed cue commands. */
+/** user_action_required and late are the v1.1 reasons; the rest belong to DJ, timed cues, slots and Performer mode. */
 export const HOSTED_COMMAND_REJECT_REASONS = [
     'user_action_required',
     'late',
@@ -476,6 +584,12 @@ export const HOSTED_COMMAND_REJECT_REASONS = [
     'draft_not_approved',
     'cue_already_fired',
     'no_active_take',
+    'slot_not_found',
+    'slot_deadline_passed',
+    'constraint_violation',
+    'control_expired',
+    'rate_cap_exceeded',
+    'invalid_draft',
 ] as const;
 export type HostedCommandRejectReason = typeof HOSTED_COMMAND_REJECT_REASONS[number];
 export const HOSTED_COMMAND_CANCEL_REASONS = ['manual_override', 'stopped', 'revoked'] as const;
@@ -501,7 +615,12 @@ export type HostedCommandAckV12 = z.infer<typeof hostedCommandAckSchemaV12>;
 export const hostedCommandUpdateSchema = z.discriminatedUnion('status', [
     z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('completed') }),
     z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('cancelled'), reason: z.enum(HOSTED_COMMAND_CANCEL_REASONS) }),
-    z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('applied'), actualBar: hostedRevisionSchema }),
+    z.strictObject({
+        requestId: hostedRequestIdSchema,
+        status: z.literal('applied'),
+        actualBar: hostedRevisionSchema,
+        lateMs: z.number().int().nonnegative().optional(),
+    }),
     z.strictObject({ requestId: hostedRequestIdSchema, status: z.literal('expired'), reason: z.string().max(120).optional() }),
 ]);
 export type HostedCommandUpdate = z.infer<typeof hostedCommandUpdateSchema>;
@@ -511,13 +630,16 @@ export const hostedCommandReceiptSchemaV12 = z.strictObject({
     status: hostedCommandStatusSchemaV12,
     targetBar: hostedRevisionSchema.optional(),
     actualBar: hostedRevisionSchema.optional(),
+    lateMs: z.number().int().nonnegative().optional(),
     expiresAt,
     reason: z.string().max(120).optional(),
 });
 
 export function expectsCommandUpdate(command: HostedCommandV12) {
     return (command.type === 'dj' && command.action === 'perform_transition')
-        || (command.type === 'cue' && command.action === 'arm');
+        || (command.type === 'cue' && command.action === 'arm')
+        || command.type === 'slot_fill'
+        || command.type === 'perform';
 }
 
 export const hostedSyncSchemaV12 = hostedSyncSchema.extend({

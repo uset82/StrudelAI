@@ -60,8 +60,9 @@ await withMock(async (mock) => {
             'hosted_transport', 'hosted_command_status', 'hosted_lane_propose', 'hosted_dj_read', 'hosted_dj_propose_set', 'hosted_dj_perform',
             'hosted_multi_draft_propose', 'hosted_range_draft_propose',
             'hosted_pair_request', 'hosted_take_status', 'hosted_setlist_propose', 'hosted_cue_arm',
+            'hosted_take_wait', 'hosted_slot_fill', 'hosted_perform', 'hosted_take_control', 'hosted_help',
         ]);
-        process.stdout.write('PASS tools/list (17 tools)\n');
+        process.stdout.write('PASS tools/list (22 tools)\n');
 
         const browser = makeBrowser(mock);
         const started = await browser.start();

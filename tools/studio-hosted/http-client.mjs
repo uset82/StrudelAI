@@ -425,14 +425,116 @@ export class StudioHostedHttpClient {
         return normalizeRequestView(receipt);
     }
 
-    // Phase 5 (F-017): IDE-initiated phrase-approval pairing (no secret returned to caller).
-    async requestPairing({ scopes, clientLabel, requestId } = {}) {
+    // Phase 4: Long-poll live take status until a target bar or cue settles (`read` scope).
+    async waitTakeStatus({ untilBar, untilCueId, timeoutMs } = {}) {
+        this.#requirePaired();
+        const waitBudget = Number.isInteger(timeoutMs) ? Math.min(25_000, Math.max(0, timeoutMs)) : 15_000;
+        const body = {
+            ...(untilBar !== undefined ? { untilBar } : {}),
+            ...(untilCueId !== undefined ? { untilCueId } : {}),
+            ...(timeoutMs !== undefined ? { timeoutMs: waitBudget } : {}),
+        };
+        return await this.#send(`/sessions/${encodeURIComponent(this.#session)}/take-wait`, {
+            method: 'POST',
+            body,
+            timeoutMs: Math.max(this.#timeoutMs, waitBudget + 5_000),
+        });
+    }
+
+    // Phase 4: Fill a pre-approved co-pilot slot from an approved setlist (`perform` scope).
+    async fillSlot({ setlistRequestId, slotId, source, requestId = randomUUID() } = {}) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const command = { type: 'slot_fill', setlistRequestId, slotId, source };
+        const check = validateCommand(command);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // Phase 5: Opt-in Performer mode direct timed edit / mixer move (`control` scope).
+    async perform({ label, timing, targetBar, source, edits, operations, ramps, bpm, requestId = randomUUID() } = {}) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const command = {
+            type: 'perform',
+            ...(label !== undefined ? { label } : {}),
+            ...(timing !== undefined ? { timing } : {}),
+            ...(targetBar !== undefined ? { targetBar } : {}),
+            ...(source !== undefined ? { source } : {}),
+            ...(edits !== undefined ? { edits } : {}),
+            ...(operations !== undefined ? { operations } : {}),
+            ...(ramps !== undefined ? { ramps } : {}),
+            ...(bpm !== undefined ? { bpm } : {}),
+        };
+        const check = validateCommand(command);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // Phase 5: Opt-in Performer mode take start/stop (`control` scope).
+    async takeControl({ action, bars, tailSeconds, bpm, checkTake, sections, requestId = randomUUID() } = {}) {
+        if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
+            throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
+        }
+        const command = {
+            type: 'take_control',
+            action,
+            ...(bars !== undefined ? { bars } : {}),
+            ...(tailSeconds !== undefined ? { tailSeconds } : {}),
+            ...(bpm !== undefined ? { bpm } : {}),
+            ...(checkTake !== undefined ? { checkTake } : {}),
+            ...(sections !== undefined ? { sections } : {}),
+        };
+        const check = validateCommand(command);
+        if (!check.ok) throw new StudioHostedError(check.code, check.message);
+        this.#requirePaired();
+        const receipt = await this.#send(`/sessions/${encodeURIComponent(this.#session)}/commands`, {
+            method: 'POST',
+            body: { requestId, command },
+        });
+        return normalizeRequestView(receipt);
+    }
+
+    // Phase 6: Help summary for stdio/HTTP clients.
+    help() {
+        return {
+            serverVersion: '0.3.0',
+            pairing: {
+                paired: Boolean(this.#session && this.#token),
+                sessionId: this.#session ?? null,
+                scopes: this.#scopes ? [...this.#scopes] : [],
+                expiresAt: this.#pairingExpiresAt,
+            },
+            pollAfterMs: { pairRequest: 2500, takeWait: 1000 },
+            rateCaps: { performerScoreChangesPerBar: 1, performerMixerOpsPerBar: 8, maxStemGain: 1.0, masterCeilingDbfs: -1 },
+            resources: ['studio://playbook', 'studio://hooks', 'studio://bench'],
+            prompts: ['perform_setlist', 'copilot_answer'],
+        };
+    }
+
+    // Phase 5 (F-017, F-022 & Performer mode): IDE-initiated phrase-approval pairing (no secret returned to caller).
+    async requestPairing({ scopes, performerMinutes, clientLabel, requestId, waitMs } = {}) {
+        const waitBudget = Number.isInteger(waitMs) ? Math.min(25_000, Math.max(0, waitMs)) : 0;
         if (requestId && this.#claimTokens.has(requestId)) {
             const claimToken = this.#claimTokens.get(requestId);
             const reply = await this.#send(`/pair/request/${encodeURIComponent(requestId)}/claim`, {
                 method: 'POST',
                 auth: false,
                 headers: { authorization: `Bearer ${claimToken}` },
+                ...(waitBudget > 0 ? { body: { waitMs: waitBudget } } : {}),
+                timeoutMs: Math.max(this.#timeoutMs, waitBudget + 5_000),
             });
             if (reply?.status === 'approved' && typeof reply.sessionId === 'string' && typeof reply.token === 'string') {
                 this.#session = reply.sessionId;
@@ -449,20 +551,23 @@ export class StudioHostedHttpClient {
                     sessionId: reply.sessionId,
                     scopes: this.#scopes ? [...this.#scopes] : null,
                     expiresAt: this.#pairingExpiresAt,
+                    ...(reply.controlExpiresAt !== undefined ? { controlExpiresAt: reply.controlExpiresAt } : {}),
                 };
             }
-            if (reply?.status === 'denied') {
+            if (reply?.status === 'denied' || reply?.status === 'expired') {
                 this.#claimTokens.delete(requestId);
             }
             return {
                 requestId: reply.requestId,
                 phrase: reply.phrase,
                 status: reply.status,
+                ...(reply.pollAfterMs !== undefined ? { pollAfterMs: reply.pollAfterMs } : {}),
                 ...(reply.expiresAt !== undefined ? { expiresAt: reply.expiresAt } : {}),
             };
         }
         const body = {
             ...(scopes !== undefined ? { scopes } : {}),
+            ...(performerMinutes !== undefined ? { performerMinutes } : {}),
             ...(clientLabel !== undefined ? { clientLabel } : {}),
             ...(requestId !== undefined ? { requestId } : {}),
         };
@@ -470,16 +575,21 @@ export class StudioHostedHttpClient {
         if (typeof reply?.claimToken === 'string' && typeof reply?.requestId === 'string') {
             this.#claimTokens.set(reply.requestId, reply.claimToken);
         }
+        if (waitBudget > 0 && reply?.status === 'pending' && typeof reply.requestId === 'string') {
+            return await this.requestPairing({ requestId: reply.requestId, waitMs: waitBudget });
+        }
         return {
             requestId: reply.requestId,
             phrase: reply.phrase,
             scopes: Array.isArray(reply.scopes) ? [...reply.scopes] : null,
+            ...(reply.performerMinutes !== undefined ? { performerMinutes: reply.performerMinutes } : {}),
+            ...(reply.pollAfterMs !== undefined ? { pollAfterMs: reply.pollAfterMs } : {}),
             expiresAt: reply.expiresAt,
             status: reply.status ?? 'pending',
         };
     }
 
-    async #send(path, { method = 'GET', body, auth = true, headers: extraHeaders } = {}) {
+    async #send(path, { method = 'GET', body, auth = true, headers: extraHeaders, timeoutMs } = {}) {
         let response;
         try {
             response = await this.#fetchImpl(`${this.#baseUrl}${API_PREFIX}${path}`, {
@@ -490,7 +600,7 @@ export class StudioHostedHttpClient {
                     ...(extraHeaders ?? {}),
                 },
                 ...(body ? { body: JSON.stringify(body) } : {}),
-                signal: AbortSignal.timeout(this.#timeoutMs),
+                signal: AbortSignal.timeout(timeoutMs ?? this.#timeoutMs),
                 redirect: 'error',
                 cache: 'no-store',
             });

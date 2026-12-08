@@ -1,6 +1,6 @@
 import { ensureCodeStemGate, ensureCodeStemOutput, getCodeMixerInput } from 'superdough';
 import { CODE_ORBITS, CODE_STEMS } from '../studio/codeMixerRouting';
-import { getMeterChannels, getOutputAnalyser, getStudioMasterOutput, readStudioOrbitLevel } from './studioMeter';
+import { ensureStudioMasterLimiter, getMeterChannels, getOutputAnalyser, getStudioMasterOutput, readStudioOrbitLevel } from './studioMeter';
 import { sampleMeterTaps } from './studioMixerLevels';
 import type { InstrumentType } from '@/types/sonic';
 
@@ -153,7 +153,7 @@ export class CodePlaybackMixer {
     }
 
     private startDisplayTimer() {
-        this.rampDisplayTimer ??= setInterval(() => this.refreshFaders(), 80);
+        this.rampDisplayTimer ??= setInterval(() => this.refreshFaders(), 35);
     }
 
     private programRampTimeline(stem: InstrumentType) {
@@ -318,6 +318,7 @@ export class CodePlaybackMixer {
             this.release();
             this.master = master;
             this.baseGain = master.gain.value;
+            ensureStudioMasterLimiter(master);
         }
         for (const stem of this.stemOutputs.keys()) {
             if (!stems.includes(stem)) this.releaseStem(stem);
@@ -363,8 +364,21 @@ export class CodePlaybackMixer {
     level(channel: CodeMixChannel) {
         if (!this.master || this.master.context.state !== 'running') return null;
         if (channel !== 'master' && channel !== 'reverb') return readStudioOrbitLevel(CODE_ORBITS[channel]);
-        const output = channel === 'reverb' ? this.room?.wet : this.master;
+        const output = channel === 'reverb' ? this.room?.wet : (ensureStudioMasterLimiter(this.master) ?? this.master);
         return output ? sampleMeterTaps(getMeterChannels(getOutputAnalyser(output))) ?? null : null;
+    }
+
+    /** F-025: Read live peak/RMS levels for every active Code stem regardless of the active sub-view. */
+    readStemLevels(): Partial<Record<InstrumentType, { peakDbfs: number; rmsDbfs: number }>> {
+        if (!this.master || this.master.context.state !== 'running') return {};
+        const out: Partial<Record<InstrumentType, { peakDbfs: number; rmsDbfs: number }>> = {};
+        for (const stem of CODE_STEMS) {
+            const measured = readStudioOrbitLevel(CODE_ORBITS[stem]);
+            if (measured) {
+                out[stem] = { peakDbfs: measured.peakDbfs, rmsDbfs: measured.rmsDbfs };
+            }
+        }
+        return out;
     }
 
     private releaseStem(stem: InstrumentType) {

@@ -111,6 +111,12 @@ export const COMMAND_REJECT_REASONS = Object.freeze([
     'draft_not_approved',
     'cue_already_fired',
     'no_active_take',
+    'slot_not_found',
+    'slot_deadline_passed',
+    'constraint_violation',
+    'control_expired',
+    'rate_cap_exceeded',
+    'invalid_draft',
 ]);
 
 /** Reasons a browser may cancel a scheduled perform_transition with. */
@@ -323,6 +329,26 @@ export function validateCommand(command) {
     if (command.type === 'cue') {
         return validateCueCommand(command);
     }
+    if (command.type === 'slot_fill') {
+        if (typeof command.setlistRequestId !== 'string' || !REQUEST_ID_PATTERN.test(command.setlistRequestId)
+            || typeof command.slotId !== 'string' || !REQUEST_ID_PATTERN.test(command.slotId)
+            || typeof command.source !== 'string' || !command.source.trim() || command.source.length > MAX_SOURCE_CHARS) {
+            return { ok: false, code: 'invalid_command', message: 'slot_fill requires setlistRequestId, slotId, and source.' };
+        }
+        return { ok: true };
+    }
+    if (command.type === 'perform') {
+        if (command.source === undefined && command.edits === undefined && command.operations === undefined && command.ramps === undefined && command.bpm === undefined) {
+            return { ok: false, code: 'invalid_command', message: 'perform requires source, edits, operations, ramps, or bpm.' };
+        }
+        return { ok: true };
+    }
+    if (command.type === 'take_control') {
+        if (command.action !== 'start' && command.action !== 'stop') {
+            return { ok: false, code: 'invalid_command', message: "take_control requires action 'start' or 'stop'." };
+        }
+        return { ok: true };
+    }
     return validateDjCommand(command);
 }
 
@@ -405,6 +431,7 @@ export function canonicalStudioSource(input) {
 // A revision bump caused by an edit in another track does NOT count, because the
 // published track would not match the proposed source.
 export function deriveApplied(sent, receipt, snapshot) {
+    if (receipt?.status === 'applied') return true;
     if (!sent || sent.kind === 'lane' || (sent.kind === 'range' && typeof sent.source !== 'string')) return null;
     if (!receipt || !OPEN_STATUSES.includes(receipt.status)) return false;
     if (!snapshot || !Number.isInteger(snapshot.revision) || !snapshot.tracks) return false;

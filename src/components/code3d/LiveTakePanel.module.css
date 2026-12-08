@@ -113,6 +113,66 @@
     color: var(--g3d-brass);
     font-size: .72rem;
 }
+.performerBanner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem .85rem;
+    padding: .45rem .85rem;
+    background: color-mix(in srgb, var(--g3d-rust, #e07a5f) 14%, var(--g3d-subsoil, #151913));
+    border-bottom: 1px solid color-mix(in srgb, var(--g3d-rust, #e07a5f) 55%, var(--g3d-lichen, #394433));
+    color: var(--g3d-bone, #eef2eb);
+    font-variant-numeric: tabular-nums;
+}
+.performerInfo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .45rem;
+}
+.performerDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--g3d-sprout, #8fd175);
+    flex-shrink: 0;
+}
+.stopAiBtn {
+    min-height: 44px;
+    padding: .35rem .85rem;
+    border-radius: 6px;
+    border: 1px solid var(--g3d-rust, #e07a5f);
+    background: color-mix(in srgb, var(--g3d-rust, #e07a5f) 24%, var(--g3d-loam, #1f241c));
+    color: var(--g3d-bone, #eef2eb);
+    font-weight: 600;
+    cursor: pointer;
+}
+.stopAiBtn:hover {
+    background: color-mix(in srgb, var(--g3d-rust, #e07a5f) 38%, var(--g3d-loam, #1f241c));
+}
+.copilotChip {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 2rem;
+    padding: .2rem .55rem;
+    border-radius: 999px;
+    border: 1px solid var(--g3d-sprout, #8fd175);
+    background: color-mix(in srgb, var(--g3d-sprout, #8fd175) 14%, var(--g3d-subsoil, #151913));
+    color: var(--g3d-bone, #eef2eb);
+    font-size: .74rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.timingBadge {
+    font-size: .72rem;
+    color: var(--g3d-sage);
+}
+.timingBadge[data-risk="true"] {
+    color: var(--g3d-rust, #e07a5f);
+    font-weight: 600;
+}
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }
 }

@@ -385,6 +385,7 @@ export function StrudelCodeView({
                     <div className={styles.toolbarPrimary}>
                         <button
                             type="button"
+                            data-code-run-mix="true"
                             className={`optical-key optical-key--alive ${styles.runMix}`}
                             title="Run mix (Ctrl+Enter or ⌘+Enter)"
                             onClick={() => void runManual(editableCode)}
@@ -395,6 +396,7 @@ export function StrudelCodeView({
                         {onStop && (
                             <button
                                 type="button"
+                                data-code-stop="true"
                                 className={`optical-key optical-key--secondary ${styles.stopMix}`}
                                 onClick={() => {
                                     if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
@@ -457,19 +459,10 @@ export function StrudelCodeView({
                             <Clipboard size={13} aria-hidden="true" />
                             <span className={styles.toolbarBtnLabel}>{pasteFeedback || 'Paste'}</span>
                         </button>
-                        <button
-                            type="button"
-                            className="optical-key optical-key--secondary"
-                            onClick={copyCodeToClipboard}
-                            aria-label="Copy code"
-                            title="Copy code"
-                        >
-                            <Copy size={13} aria-hidden="true" />
-                            <span className={styles.toolbarBtnLabel}>{copyFeedback || 'Copy'}</span>
-                        </button>
                         {onUndo && (
                             <button
                                 type="button"
+                                data-code-undo="true"
                                 className="optical-key optical-key--secondary"
                                 onClick={undoEditorChange}
                                 aria-label="Undo last edit"
@@ -479,6 +472,17 @@ export function StrudelCodeView({
                                 <span className={styles.toolbarBtnLabel}>Undo</span>
                             </button>
                         )}
+                        <button
+                            type="button"
+                            data-code-copy="true"
+                            className="optical-key optical-key--secondary"
+                            onClick={copyCodeToClipboard}
+                            aria-label="Copy code"
+                            title="Copy code"
+                        >
+                            <Copy size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>{copyFeedback || 'Copy'}</span>
+                        </button>
                     </div>
                 </div>
 

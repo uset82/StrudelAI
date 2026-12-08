@@ -1,6 +1,14 @@
 import type { InstrumentType } from '@/types/sonic';
 import { CODE_STEMS } from './codeMixerRouting';
 
+export type SetlistSlotConstraints = {
+    key?: string;
+    scale?: string;
+    maxGain?: number;
+    sounds?: string[];
+    maxEventsPerBar?: number;
+};
+
 export type SetlistCue =
     | {
         id: string;
@@ -30,6 +38,17 @@ export type SetlistCue =
         control: 'mute' | 'solo';
         enabled: boolean;
         origin?: 'user' | 'ai';
+    }
+    | {
+        id: string;
+        bar: number;
+        label: string;
+        kind: 'slot';
+        trackId: InstrumentType;
+        fillBy?: number;
+        constraints?: SetlistSlotConstraints;
+        filledSource?: string;
+        origin?: 'user' | 'ai';
     };
 
 export type LiveSetlist = {
@@ -37,6 +56,7 @@ export type LiveSetlist = {
     tailSeconds: number;
     sectionsText: string;
     checkTake?: boolean;
+    startMix?: Partial<Record<InstrumentType, number>>;
     cues: SetlistCue[];
 };
 
@@ -70,6 +90,10 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
             (raw.control === 'mute' || raw.control === 'solo') &&
             typeof raw.enabled === 'boolean';
     }
+    if (raw.kind === 'slot') {
+        return typeof raw.trackId === 'string' && VALID_STEMS.has(raw.trackId) &&
+            (raw.fillBy === undefined || (typeof raw.fillBy === 'number' && Number.isInteger(raw.fillBy) && raw.fillBy >= 1 && raw.fillBy <= 4096));
+    }
     return false;
 }
 
@@ -88,8 +112,23 @@ export function parseStoredLiveSetlist(raw: string | null): LiveSetlist {
             ? parsed.tailSeconds : DEFAULT_LIVE_SETLIST.tailSeconds;
         const sectionsText = typeof parsed.sectionsText === 'string' ? parsed.sectionsText : '';
         const checkTake = Boolean(parsed.checkTake);
+        const startMix: Partial<Record<InstrumentType, number>> = {};
+        if (parsed.startMix && typeof parsed.startMix === 'object') {
+            for (const [k, v] of Object.entries(parsed.startMix)) {
+                if (VALID_STEMS.has(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) {
+                    startMix[k as InstrumentType] = v;
+                }
+            }
+        }
         const cues = Array.isArray(parsed.cues) ? sortSetlistCues(parsed.cues.filter(isValidSetlistCue)) : [];
-        return { bars, tailSeconds, sectionsText, checkTake, cues };
+        return {
+            bars,
+            tailSeconds,
+            sectionsText,
+            checkTake,
+            ...(Object.keys(startMix).length ? { startMix } : {}),
+            cues,
+        };
     } catch {
         return { ...DEFAULT_LIVE_SETLIST };
     }

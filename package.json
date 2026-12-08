@@ -16,6 +16,8 @@
     "studio:hosted:migrate": "tsx src/lib/studio/hosted/postgresMigrate.ts",
     "studio:hosted:preflight": "tsx src/lib/studio/hosted/preflight.ts",
     "studio:hosted-doctor": "node tools/studio-hosted/doctor.mjs",
+    "studio:live": "node tools/studio-hosted/live-cli.mjs",
+    "bench:live-dj": "node tools/live-dj-bench/run.mjs",
     "studio:plugin:preflight": "tsx StrudelAI-Sites-Plugin-Integration/preflight-production-pairing.ts",
     "studio:plugin:verify": "node StrudelAI-Sites-Plugin-Integration/verify-production-sign-in.mjs",
     "test:studio-cli": "tsx --test --test-concurrency=1 test_studio_cli.ts test_studio_local_multitrack.ts",
