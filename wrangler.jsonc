@@ -20,7 +20,9 @@
   "vars": {
     "AETHER_HOSTED_PAIRING": "1",
     "AETHER_HOSTED_PAIRING_ORIGINS": "https://strudelai.party,https://www.strudelai.party",
-    "NEXT_PUBLIC_APP_URL": "https://strudelai.party"
+    "NEXT_PUBLIC_APP_URL": "https://strudelai.party",
+    "OPENROUTER_MODEL": "nvidia/nemotron-3.5-super-vl:free",
+    "OPENROUTER_FALLBACK_MODELS": "openrouter/free"
   },
   "d1_databases": [
     {

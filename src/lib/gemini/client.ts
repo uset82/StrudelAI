@@ -1,8 +1,10 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { isCloudflareWorker } from '../ai/openrouter-config';
 
-const apiKey = process.env.GOOGLE_API_KEY || '';
+// Never allow paid external Google API calls on Cloudflare Workers.
+const apiKey = isCloudflareWorker() ? '' : (process.env.GOOGLE_API_KEY || '');
 
-if (!apiKey) {
+if (!apiKey && !isCloudflareWorker()) {
     console.error('GOOGLE_API_KEY is not set');
 }
 

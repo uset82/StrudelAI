@@ -1,10 +1,13 @@
 import { OpenRouter, callModel, maxCost, stepCountIs, tool } from '@openrouter/agent';
 import { z } from 'zod';
 import {
-    OPENROUTER_API_KEY,
-    OPENROUTER_HEADERS,
-    OPENROUTER_TIMEOUT_MS,
+    assertCloudflareFreeModel,
+    createCloudflareOpenRouterBeforeRequestHook,
+    getOpenRouterApiKey,
+    getOpenRouterHeaders,
     getOpenRouterModelCandidates,
+    getOpenRouterTimeoutMs,
+    shouldTryNextFreeModel,
 } from '@/lib/ai/openrouter-config';
 import { buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply, type MusicContext, type MusicIntent } from '@/lib/music/musicIntent';
 import type { SonicSessionState, InstrumentType } from '@/types/sonic';
@@ -30,6 +33,7 @@ import {
     providerFailureKind,
     providerQuotaCoolingDown,
     providerRequestKey,
+    providerStatusCode,
     withBuiltInGeneratorNotice,
     type ProviderFailureKind,
 } from './providerFallback';
@@ -74,17 +78,24 @@ type AgentUpdateResponseWithDebug = AgentUpdateResponse & {
 // constructing it at module scope took the whole route down at import time on
 // an unconfigured deployment instead of letting the caller fall back.
 let agentClient: OpenRouter | null = null;
+let agentClientApiKey = '';
 
 function getAgentClient(): OpenRouter {
-    if (!OPENROUTER_API_KEY) {
+    const apiKey = getOpenRouterApiKey();
+    if (!apiKey) {
         throw new Error('OPENROUTER_API_KEY is not configured; the music agent cannot call a provider.');
     }
-    agentClient ??= new OpenRouter({
-        apiKey: OPENROUTER_API_KEY,
-        timeoutMs: OPENROUTER_TIMEOUT_MS,
-        httpReferer: OPENROUTER_HEADERS['HTTP-Referer'],
-        appTitle: OPENROUTER_HEADERS['X-Title'],
-    });
+    if (!agentClient || agentClientApiKey !== apiKey) {
+        agentClientApiKey = apiKey;
+        const headers = getOpenRouterHeaders();
+        agentClient = new OpenRouter({
+            apiKey,
+            timeoutMs: getOpenRouterTimeoutMs(),
+            httpReferer: headers['HTTP-Referer'],
+            appTitle: headers['X-Title'],
+            hooks: [createCloudflareOpenRouterBeforeRequestHook()],
+        });
+    }
     return agentClient;
 }
 
@@ -263,7 +274,7 @@ export async function refineWithOpenRouterAgent(params: {
     /** Called once per failed provider attempt; quota is terminal for the request. */
     onProviderFailure?: (kind: ProviderFailureKind) => void;
 }): Promise<AgentUpdateResponse | null> {
-    if (!OPENROUTER_API_KEY) {
+    if (!getOpenRouterApiKey()) {
         params.onProviderFailure?.('unavailable');
         return null;
     }
@@ -276,7 +287,7 @@ export async function refineWithOpenRouterAgent(params: {
         params.onProviderFailure?.('quota');
         return null;
     }
-    const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, OPENROUTER_TIMEOUT_MS)));
+    const deadline = AbortSignal.timeout(Math.max(1, Math.min(60_000, getOpenRouterTimeoutMs())));
     const signal = params.signal ? AbortSignal.any([params.signal, deadline]) : deadline;
 
     const grounding = formatAgentGrounding(params.prompt, params.local.brief, params.local.theory, params.local.sound);
@@ -305,7 +316,10 @@ export async function refineWithOpenRouterAgent(params: {
     ].filter(Boolean).join('\n\n');
 
     let lastError: unknown;
-    for (const model of getOpenRouterModelCandidates()) {
+    const candidates = getOpenRouterModelCandidates();
+    for (let index = 0; index < candidates.length; index++) {
+        const model = assertCloudflareFreeModel(candidates[index]);
+        const nextModel = candidates[index + 1];
         if (signal.aborted) {
             if (!params.signal?.aborted) params.onProviderFailure?.('timeout');
             return null;
@@ -316,7 +330,7 @@ export async function refineWithOpenRouterAgent(params: {
                 input,
                 tools,
                 temperature: 0.35,
-                maxOutputTokens: 1400,
+                maxOutputTokens: 2000,
                 stopWhen: [stepCountIs(3), maxCost(0.04)],
                 allowFinalResponse: 'Return the final validated JSON response now.',
             }, { signal, retries: { strategy: 'none' } });
@@ -447,6 +461,12 @@ export async function refineWithOpenRouterAgent(params: {
                 return null;
             }
             const failure = providerFailureKind(err);
+            const status = providerStatusCode(err);
+            if (failure === 'quota' && shouldTryNextFreeModel(model, nextModel, status)) {
+                lastError = err;
+                console.warn(`[MusicAgent] Free model "${model}" rate-limited (HTTP ${status}); falling back to "${nextModel}".`);
+                continue;
+            }
             if (failure) params.onProviderFailure?.(failure);
             if (failure === 'quota') {
                 // A quota response is terminal for this musical request: do not
@@ -491,7 +511,7 @@ export async function runMusicAgentVariation(params: {
     signal?: AbortSignal;
     workstationContext?: WorkstationContext;
 }): Promise<AgentUpdateResponse | null> {
-    if (!OPENROUTER_API_KEY || params.signal?.aborted || params.intent.kind !== 'create_full_style') return null;
+    if (!getOpenRouterApiKey() || params.signal?.aborted || params.intent.kind !== 'create_full_style') return null;
     if (!validateGeneratedTracks(params.preview.tracks, params.prompt, params.currentCode ?? undefined, params.intent).valid) return null;
 
     const requestKey = providerRequestKey(params.prompt, params.preview);

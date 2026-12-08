@@ -1,4 +1,5 @@
-import { getOpenAIClient, MODEL_NAME } from '../ai/client';
+import { getOpenAIClient } from '../ai/client';
+import { assertCloudflareFreeModel, getOpenRouterModelCandidates } from '../ai/openrouter-config';
 import { AGENT_TOOLS, executeTool } from './tool-bridge';
 import { ContextManager } from './context-manager';
 import { SonicSessionState, ChatMessage } from '../../types/sonic';
@@ -444,7 +445,7 @@ export class AgentRuntime {
                 const messagesToSend = [...this.history, stateMessage, actionInstruction] as ChatCompletionMessageParam[];
 
                 const completion = await getOpenAIClient().chat.completions.create({
-                    model: MODEL_NAME,
+                    model: assertCloudflareFreeModel(getOpenRouterModelCandidates()[0]),
                     messages: messagesToSend,
                     tools: AGENT_TOOLS,
                     tool_choice: needsAction ? 'required' : 'auto',
@@ -498,7 +499,7 @@ export class AgentRuntime {
 
                     // Second call to LLM to summarize/confirm actions
                     const secondCompletion = await getOpenAIClient().chat.completions.create({
-                        model: MODEL_NAME,
+                        model: assertCloudflareFreeModel(getOpenRouterModelCandidates()[0]),
                         messages: this.history as ChatCompletionMessageParam[],
                         // @ts-expect-error - reasoning is a custom property
                         extra_body: {

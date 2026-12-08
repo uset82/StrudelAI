@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import { OpenRouter, callModel } from '@openrouter/agent';
 import {
-    OPENROUTER_API_KEY,
-    OPENROUTER_HEADERS,
+    assertCloudflareFreeModel,
+    createCloudflareOpenRouterBeforeRequestHook,
+    filterCloudflareFreeModels,
+    getOpenRouterApiKey,
+    getOpenRouterHeaders,
     getOpenRouterModelCandidates,
+    isCloudflareWorker,
+    shouldTryNextFreeModel,
 } from '@/lib/ai/openrouter-config';
 import {
     clampBias, clampControls, clampNames, sanitizeText,
@@ -13,8 +18,8 @@ import { interpretGardenLocally } from './localGardenInterpreter';
 
 /** Server-only Garden interpreter: OpenRouter refinement with deterministic fallback. */
 
-const TIMEOUT_MS = 8_000;
-const MAX_OUTPUT_TOKENS = 600;
+const TIMEOUT_MS = 15_000;
+const MAX_OUTPUT_TOKENS = 1500;
 const SYSTEM_PROMPT = [
     'You translate a musician\'s Garden request into bounded sound parameters.',
     'Garden grows exactly three variations of the current sound; it is not a full-track arranger.',
@@ -81,15 +86,18 @@ function classifyFailure(error: unknown): GardenProviderError {
 }
 
 function createDefaultProvider(): GardenProvider {
+    const headers = getOpenRouterHeaders();
     const client = new OpenRouter({
-        apiKey: OPENROUTER_API_KEY,
+        apiKey: getOpenRouterApiKey(),
         timeoutMs: TIMEOUT_MS,
-        httpReferer: OPENROUTER_HEADERS['HTTP-Referer'],
-        appTitle: OPENROUTER_HEADERS['X-Title'],
+        httpReferer: headers['HTTP-Referer'],
+        appTitle: headers['X-Title'],
+        hooks: [createCloudflareOpenRouterBeforeRequestHook()],
     });
     return async ({ model, instructions, input, signal }) => {
+        const checkedModel = assertCloudflareFreeModel(model);
         const result = callModel(client, {
-            model,
+            model: checkedModel,
             instructions,
             input,
             temperature: 0.2,
@@ -97,7 +105,7 @@ function createDefaultProvider(): GardenProvider {
             allowFinalResponse: true,
         }, { signal, retries: { strategy: 'none' } });
         const text = await result.getText();
-        return { text, model };
+        return { text, model: checkedModel };
     };
 }
 
@@ -127,18 +135,21 @@ export async function interpretGardenRequest(
     request: GardenInterpretRequest,
     options: GardenInterpretOptions = {},
 ): Promise<GardenInterpretation> {
-    const hasKey = options.hasApiKey ?? Boolean(OPENROUTER_API_KEY);
+    const hasKey = options.hasApiKey ?? Boolean(getOpenRouterApiKey());
     if (!hasKey) return localFailure(request, 'no_key');
 
     const provider = options.provider ?? createDefaultProvider();
     const timeoutMs = Math.max(1, Math.min(30_000, options.timeoutMs ?? TIMEOUT_MS));
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-    const models = options.models?.length ? options.models : getOpenRouterModelCandidates();
+    const rawModels = options.models?.length ? options.models : getOpenRouterModelCandidates();
+    const models = isCloudflareWorker() ? filterCloudflareFreeModels(rawModels) : rawModels;
     const user = userInput(request);
     let failure: GardenProviderError = 'invalid_output';
 
-    for (const model of models) {
+    for (let index = 0; index < models.length; index++) {
+        const model = assertCloudflareFreeModel(models[index]);
+        const nextModel = models[index + 1];
         if (signal.aborted) return localFailure(request, options.signal?.aborted ? 'timeout' : 'timeout');
         let text: string;
         try {
@@ -150,8 +161,10 @@ export async function interpretGardenRequest(
             });
             text = response.text;
         } catch (error) {
+            const status = statusOf(error);
             failure = classifyFailure(error);
-            if (failure === 'timeout' || failure === 'rate_limited') break;
+            if (failure === 'timeout') break;
+            if (failure === 'rate_limited' && !shouldTryNextFreeModel(model, nextModel, status)) break;
             continue;
         }
 

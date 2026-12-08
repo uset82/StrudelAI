@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
-import OpenAI from 'openai';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { InstrumentType, SonicSessionState } from '@/types/sonic';
+import { getOpenAIClient } from '@/lib/ai/client';
 import {
-    OPENROUTER_API_KEY,
-    OPENROUTER_HEADERS,
-    OPENROUTER_TIMEOUT_MS,
+    assertCloudflareFreeModel,
+    getOpenRouterApiKey,
     getOpenRouterModelCandidates,
     getServerEnv,
     isCloudflareWorker,
+    shouldTryNextFreeModel,
 } from '@/lib/ai/openrouter-config';
 import {
     TrackMap,
@@ -43,19 +43,6 @@ import { VoiceStyle, VoiceEffectSettings, AmbienceType, VoiceGenerationCommand }
 const MUSICGEN_URL = process.env.MUSICGEN_URL || 'http://localhost:5001';
 
 const MUSIC_AGENT_DEBUG = /^(1|true|yes)$/i.test(getServerEnv('MUSIC_AGENT_DEBUG'));
-// Initialize OpenRouter client (using OpenAI SDK with custom baseURL).
-// Constructed only when a key exists: the SDK throws on an empty apiKey, which
-// would take down the whole route at import time instead of letting the
-// deterministic fallback below handle an unconfigured deployment.
-const openai = OPENROUTER_API_KEY
-    ? new OpenAI({
-        baseURL: 'https://openrouter.ai/api/v1',
-        apiKey: OPENROUTER_API_KEY,
-        timeout: OPENROUTER_TIMEOUT_MS,
-        maxRetries: 0,
-        defaultHeaders: OPENROUTER_HEADERS,
-    })
-    : null;
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -975,7 +962,7 @@ export async function POST(req: Request) {
                 workstationContext: workstation ?? undefined,
             });
             const offerVariation = generationMode === 'preview' && request === 'session'
-                && intent.kind === 'create_full_style' && !!OPENROUTER_API_KEY && musicAgentResponse.type === 'update_tracks';
+                && intent.kind === 'create_full_style' && !!getOpenRouterApiKey() && musicAgentResponse.type === 'update_tracks';
             const arranged = withArrange(musicAgentResponse);
             return jsonWithCors(offerVariation ? { ...arranged, variationAvailable: true } : arranged);
         }
@@ -986,7 +973,7 @@ export async function POST(req: Request) {
             return jsonWithCors(withArrange(deterministicResponse));
         }
 
-        if (!OPENROUTER_API_KEY) {
+        if (!getOpenRouterApiKey()) {
             console.warn('[API/Agent] OPENROUTER_API_KEY not found, generating locally through deterministic fallback');
             const fallback = buildProviderFallback(
                 intent,
@@ -1036,10 +1023,13 @@ ${targetedGrounding}
         let lastError: unknown;
         let wasRateLimited = false;
         const attemptedModels: string[] = [];
-        for (const model of getOpenRouterModelCandidates()) {
+        const candidates = getOpenRouterModelCandidates();
+        for (let index = 0; index < candidates.length; index++) {
+            const model = assertCloudflareFreeModel(candidates[index]);
+            const nextModel = candidates[index + 1];
             attemptedModels.push(model);
             try {
-                completion = await openai!.chat.completions.create({
+                completion = await getOpenAIClient().chat.completions.create({
                     model,
                     messages: [
                         { role: "system", content: augmentedSystemPrompt },
@@ -1057,9 +1047,12 @@ User Request: ${prompt}`
                 break;
             } catch (err: unknown) {
                 lastError = err;
-                const status = (err as { status?: number })?.status;
+                const status = (err as { status?: number })?.status ?? null;
                 console.warn(`[API/Agent] OpenRouter model failed (${model})`, err);
                 if (status === 429 || status === 402) {
+                    if (shouldTryNextFreeModel(model, nextModel, status)) {
+                        continue;
+                    }
                     // Quota is terminal: do not rotate models or retry. The same
                     // request goes to one built-in generation below.
                     wasRateLimited = true;

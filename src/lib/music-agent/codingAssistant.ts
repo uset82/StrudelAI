@@ -1,7 +1,13 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { z } from 'zod';
 import type { SonicSessionState } from '../../types/sonic';
-import { OPENROUTER_API_KEY, OPENROUTER_MODEL, OPENROUTER_TIMEOUT_MS } from '../ai/openrouter-config';
+import {
+    assertCloudflareFreeModel,
+    getOpenRouterApiKey,
+    getOpenRouterModelCandidates,
+    getOpenRouterTimeoutMs,
+    shouldTryNextFreeModel,
+} from '../ai/openrouter-config';
 import { getOpenAIClient } from '../ai/client';
 import { STUDIO_SOUNDS } from '../audio/studioSoundCatalog';
 import { detectGenre, GENRE_TEMPLATES, isDrumOnlyPrompt } from '../music/genreTemplates';
@@ -38,10 +44,26 @@ const resultSchema = z.discriminatedUnion('type', [
 ]);
 
 const completeOnOpenRouter: Complete = async (messages, signal) => {
-    const completion = await getOpenAIClient().chat.completions.create({
-        model: OPENROUTER_MODEL, messages, temperature: 0.35, max_tokens: 3500,
-    }, { signal, maxRetries: 0 });
-    return completion.choices[0]?.message.content || '';
+    const candidates = getOpenRouterModelCandidates();
+    let lastError: unknown;
+    for (let index = 0; index < candidates.length; index++) {
+        const model = assertCloudflareFreeModel(candidates[index]);
+        const nextModel = candidates[index + 1];
+        try {
+            const completion = await getOpenAIClient().chat.completions.create({
+                model, messages, temperature: 0.35, max_tokens: 3500,
+            }, { signal, maxRetries: 0 });
+            const content = completion.choices[0]?.message?.content || '';
+            if (content.trim() || !nextModel) return content;
+        } catch (error) {
+            lastError = error;
+            if (signal.aborted || !shouldTryNextFreeModel(model, nextModel, providerStatusCode(error))) {
+                throw error;
+            }
+        }
+    }
+    if (lastError !== undefined) throw lastError;
+    return '';
 };
 
 const rules = [
@@ -354,7 +376,7 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
     }
     const localTake = builtInTake(input);
     if (localTake) return localTake;
-    if (!complete && !OPENROUTER_API_KEY) return studioFailure(input, 'OpenRouter is not configured for this studio.', 'OpenRouter no está configurado en este estudio.');
+    if (!complete && !getOpenRouterApiKey()) return studioFailure(input, 'OpenRouter is not configured for this studio.', 'OpenRouter no está configurado en este estudio.');
     const source = getSource(input);
     if (source.length > 32768) return { type: 'chat', author: 'studio', message: 'Open a draft with at most 32,768 characters so I can work from its exact source.' };
     const scope = editableScope(input, source);
@@ -378,7 +400,7 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             requestedRoles: editStem ? [editStem] : intent.targetTracks,
         }) }];
     // The initial answer and its single optional repair share one interactive deadline.
-    const deadline = AbortSignal.timeout(Math.max(1, Math.min(30000, OPENROUTER_TIMEOUT_MS)));
+    const deadline = AbortSignal.timeout(Math.max(1, Math.min(30000, getOpenRouterTimeoutMs())));
     const signal = input.signal ? AbortSignal.any([deadline, input.signal]) : deadline;
     for (let attempt = 0; attempt < 2; attempt++) {
         let raw: string;

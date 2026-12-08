@@ -1,15 +1,11 @@
 import OpenAI from 'openai';
 import {
-    OPENROUTER_API_KEY,
-    OPENROUTER_HEADERS,
     OPENROUTER_MODEL,
-    OPENROUTER_TIMEOUT_MS,
+    createCloudflareGuardedFetch,
+    getOpenRouterApiKey,
+    getOpenRouterHeaders,
+    getOpenRouterTimeoutMs,
 } from './openrouter-config';
-
-// API key must be set via environment variable.
-if (!OPENROUTER_API_KEY) {
-    console.warn('OPENROUTER_API_KEY is not defined - AI features will not work');
-}
 
 // Created on first use, never at import time. The OpenAI SDK throws when apiKey
 // is empty, and building the client at module scope crashed every route that
@@ -17,18 +13,24 @@ if (!OPENROUTER_API_KEY) {
 // src/lib/agent/runtime.ts) on an unconfigured deployment, instead of letting
 // the caller fall back to deterministic generation.
 let client: OpenAI | null = null;
+let clientApiKey = '';
 
 export function getOpenAIClient(): OpenAI {
-    if (!OPENROUTER_API_KEY) {
+    const apiKey = getOpenRouterApiKey();
+    if (!apiKey) {
         throw new Error('OPENROUTER_API_KEY is not configured; AI generation is unavailable.');
     }
-    client ??= new OpenAI({
-        baseURL: 'https://openrouter.ai/api/v1',
-        apiKey: OPENROUTER_API_KEY,
-        timeout: OPENROUTER_TIMEOUT_MS,
-        maxRetries: 0,
-        defaultHeaders: OPENROUTER_HEADERS,
-    });
+    if (!client || clientApiKey !== apiKey) {
+        clientApiKey = apiKey;
+        client = new OpenAI({
+            baseURL: 'https://openrouter.ai/api/v1',
+            apiKey,
+            timeout: getOpenRouterTimeoutMs(),
+            maxRetries: 0,
+            defaultHeaders: getOpenRouterHeaders(),
+            fetch: createCloudflareGuardedFetch(),
+        });
+    }
     return client;
 }
 
