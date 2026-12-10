@@ -2,6 +2,7 @@
   "name": "strudelai",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "scripts": {
     "postinstall": "node tools/patch-superdough.mjs",
     "prebuild": "node tools/patch-superdough.mjs",
