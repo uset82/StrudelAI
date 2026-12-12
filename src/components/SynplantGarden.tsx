@@ -1960,6 +1960,39 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
 
                     {page === 'grow' && (
                         <div className="garden-grow studio-scrollbar">
+                            {reviewFallbackDraft && (
+                                <div
+                                    role="status"
+                                    aria-live="polite"
+                                    data-testid="garden-review-fallback-notice"
+                                    style={{
+                                        gridColumn: '1 / -1',
+                                        display: 'flex',
+                                        flexWrap: 'wrap',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '8px 12px',
+                                        padding: '6px 12px',
+                                        borderRadius: '8px',
+                                        border: '1px solid rgba(246, 183, 101, 0.48)',
+                                        background: '#18231d',
+                                        color: '#eef2eb',
+                                        fontSize: '12px',
+                                    }}
+                                >
+                                    <span>Live code uses dynamic modulation, so your track was kept intact. Reference patch:</span>
+                                    <code style={{ fontFamily: 'var(--g3d-mono, monospace)', fontSize: '11px', color: '#f6b765' }}>
+                                        {reviewFallbackDraft.replace(/^expr:/, '')}
+                                    </code>
+                                    <button
+                                        type="button"
+                                        className="optical-key optical-key--tab"
+                                        onClick={() => setReviewFallbackDraft(null)}
+                                    >
+                                        Dismiss
+                                    </button>
+                                </div>
+                            )}
                             <section
                                 className="garden-seed"
                                 aria-label="Branch editor"
@@ -2227,9 +2260,9 @@ export function SynplantGarden({ state, onApplyPattern, onArrangePattern, projec
                                 </div>
 
                                 {reviewFallbackDraft && (
-                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#f6b765]/50 bg-[#263138] px-3 py-2 text-xs text-[#edf0ed]">
+                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#f6b765]/50 bg-[#18231d] px-3 py-2 text-xs text-[#eef2eb]">
                                         <span>Live code could not be edited in place; your track was kept intact.</span>
-                                        <code className="max-w-full truncate font-mono text-[11px] text-[#cad1d1]">{reviewFallbackDraft.replace(/^expr:/, '')}</code>
+                                        <code className="max-w-full truncate font-mono text-[11px] text-[#f6b765]">{reviewFallbackDraft.replace(/^expr:/, '')}</code>
                                     </div>
                                 )}
 

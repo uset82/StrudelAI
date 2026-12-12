@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
     EDITOR_SOURCE_LIMIT, approvalIdFor, checkAssistantEdit, checkEditorUndo, editorError,
-    editorSourceHash, editorTargetError, lineDiff, normalizeEditorSource, validateEditorCode,
+    editorSourceHash, editorStopError, editorTargetError, lineDiff, normalizeEditorSource, validateEditorCode,
     type EditorCommand, type EditorCommandResult, type EditorPlayback, type EditorSnapshot,
 } from '@/lib/studio/editorBridge';
 
@@ -9,9 +9,11 @@ type EditorDocument = Pick<EditorSnapshot, 'room' | 'documentId' | 'source' | 'r
 type EditorWrite = Omit<EditorDocument, 'source'>;
 type EditorOptions = EditorDocument & Pick<EditorSnapshot, 'label' | 'view' | 'visible' | 'bpm' | 'key'> & {
     editorPlayback: EditorPlayback['editor'];
+    playingSource?: string | null;
     transport: EditorPlayback['transport'];
     audioUnlocked: () => boolean;
     write: (source: string) => EditorWrite;
+    cancelStart?: (authorized: () => boolean) => void;
     run: (source: string, authorized?: () => boolean) => Promise<'playing' | 'idle' | 'superseded'>;
     stop: () => void;
     meter: () => { peakDbfs: number; rmsDbfs: number } | undefined;
@@ -22,6 +24,7 @@ type EditorConsent = {
     shareEditor: boolean;
     allowEdit: boolean;
     allowPerform: boolean;
+    expiresAt?: number;
     stillAuthorized: () => boolean;
 };
 
@@ -40,8 +43,22 @@ function historyKey({ room, documentId }: EditorWrite) {
     return JSON.stringify([room, documentId]);
 }
 
+// Audio engine exceptions may contain a private sample URL, request details or credentials.
 function errorMessage(error: unknown) {
-    return error instanceof Error ? error.message.slice(0, 500) : 'The Code editor could not play this source.';
+    const message = error instanceof Error ? error.message : '';
+    if (/suspend|locked|audio could not start/i.test(message)) return 'Audio is unavailable. Click Run mix to enable audio again.';
+    if (/sample|decode/i.test(message)) return 'A sound could not load. Check the sample names and run the code again.';
+    return 'The Code editor could not play this source. Check the pattern and try Run mix again.';
+}
+
+function documentOf({ room, documentId, revision, source }: EditorDocument): EditorDocument {
+    return { room, documentId, revision, source: normalizeEditorSource(source) };
+}
+
+function measuredLevels(options: EditorOptions) {
+    const levels = options.meter();
+    return levels && Number.isFinite(levels.peakDbfs) && Number.isFinite(levels.rmsDbfs) &&
+        levels.peakDbfs >= levels.rmsDbfs ? levels : undefined;
 }
 
 export function useCodeEditorBridge(options: EditorOptions) {
@@ -49,31 +66,40 @@ export function useCodeEditorBridge(options: EditorOptions) {
     const hashCache = useRef<{ source: string; digest: Promise<string> } | null>(null);
     const history = useRef(new Map<string, HistoryEntry[]>());
     const errors = useRef<string[]>([]);
-    const runningRevision = useRef<number | null>(null);
+    const running = useRef<EditorDocument | null>(null);
     const [needsAudio, setNeedsAudio] = useState(false);
 
     useLayoutEffect(() => {
         latest.current = options;
-        if (options.editorPlayback === 'idle') runningRevision.current = null;
+        if (options.editorPlayback === 'idle') running.current = null;
     }, [options]);
 
     const recordError = (message: string) => {
         errors.current = [message, ...errors.current].slice(0, 5);
     };
 
+    const playingRevision = (current: EditorOptions) => {
+        const active = running.current;
+        if (!active || current.editorPlayback !== 'playing' || active.room !== current.room ||
+            active.documentId !== current.documentId || current.playingSource === null ||
+            (current.playingSource !== undefined && normalizeEditorSource(current.playingSource) !== active.source)) return null;
+        return active.revision;
+    };
+
     const playback = (current: EditorOptions): EditorPlayback => ({
         editor: current.editorPlayback,
         transport: current.transport,
-        runningRevision: current.editorPlayback === 'playing' ? runningRevision.current : null,
+        runningRevision: playingRevision(current),
         audioUnlocked: current.audioUnlocked(),
     });
 
     const snapshot = async (): Promise<EditorSnapshot | undefined> => {
-        const current = latest.current;
-        const source = normalizeEditorSource(current.source);
-        if (source.length > EDITOR_SOURCE_LIMIT || current.room.length > 200 || current.documentId.length > 240) return;
+        const source = normalizeEditorSource(latest.current.source);
+        if (source.length > EDITOR_SOURCE_LIMIT) return;
         if (hashCache.current?.source !== source) hashCache.current = { source, digest: editorSourceHash(source) };
         const sourceHash = await hashCache.current.digest;
+        const current = latest.current;
+        if (normalizeEditorSource(current.source) !== source || current.room.length > 200 || current.documentId.length > 240) return;
         return {
             room: current.room, documentId: current.documentId, revision: current.revision, source, sourceHash,
             label: current.label.slice(0, 200), view: current.view, visible: current.visible,
@@ -98,23 +124,35 @@ export function useCodeEditorBridge(options: EditorOptions) {
     };
 
     const execute = async (command: EditorCommand, consent: EditorConsent): Promise<EditorCommandResult> => {
-        if (!consent.stillAuthorized()) return editorError('pairing_revoked');
+        const checkAuthorization = () => {
+            if (consent.expiresAt !== undefined && Date.now() >= consent.expiresAt) return editorError('browser_timeout');
+            return consent.stillAuthorized() ? null : editorError('pairing_revoked');
+        };
+        const expired = checkAuthorization();
+        if (expired) return expired;
         if (!consent.shareEditor) return editorError('editor_not_shared');
         const editing = command.action === 'apply' || command.action === 'undo';
         if (!(editing ? consent.allowEdit : consent.allowPerform)) return editorError('insufficient_scope');
         if (command.action === 'stop') {
             const current = latest.current;
-            current.stop();
-            runningRevision.current = null;
-            return { ok: true, status: 'stopped', playback: { ...playback(current), editor: 'idle', runningRevision: null, transport: 'idle' } };
+            const conflict = editorStopError(current, command.target);
+            if (conflict) return conflict;
+            const active = current.editorPlayback !== 'idle';
+            if (active) current.stop();
+            running.current = null;
+            return { ok: true, status: 'stopped', playback: {
+                ...playback(current), editor: 'idle', runningRevision: null, transport: active ? 'idle' : current.transport,
+            } };
         }
 
+        const requested = latest.current;
         const state = await snapshot();
-        if (!state) return editorError('editor_not_shared');
+        if (!state) return editorError(sameDocument(requested, latest.current) ? 'editor_not_shared' : 'revision_conflict');
         const conflict = editorTargetError(state, command);
         if (conflict) return conflict;
         const checkCurrent = () => {
-            if (!consent.stillAuthorized()) return editorError('pairing_revoked');
+            const revoked = checkAuthorization();
+            if (revoked) return revoked;
             const current = latest.current;
             if (!current.visible) return editorError('editor_not_visible');
             if (current.room !== state.room || current.documentId !== state.documentId) return editorError('document_changed');
@@ -138,7 +176,10 @@ export function useCodeEditorBridge(options: EditorOptions) {
             const written = latest.current.write(command.newSource);
             const key = historyKey(written);
             const stack = history.current.get(key) ?? [];
-            stack.push({ before: state, revision: written.revision, sourceHash: newSourceHash });
+            // After a manual edit earlier undo entries are no longer reachable.
+            if (checkEditorUndo(state, stack.at(-1))) stack.length = 0;
+            stack.push({ before: { ...documentOf(state), sourceHash: state.sourceHash }, revision: written.revision, sourceHash: newSourceHash });
+            if (stack.length > 40) stack.shift();
             history.current.set(key, stack);
             return { ok: true, status: 'applied', ...written, source: command.newSource, sourceHash: newSourceHash };
         }
@@ -146,29 +187,59 @@ export function useCodeEditorBridge(options: EditorOptions) {
         const current = latest.current;
         const checked = validateEditorCode(state.source);
         if (!checked.ok) return editorError('invalid_code', undefined, checked.diagnostics);
-        if (!current.audioUnlocked()) {
+        const audioRequired = () => {
             setNeedsAudio(true);
-            return editorError('user_action_required', 'Click Run mix in the Code editor once to enable audio.');
-        }
+            return editorError('user_action_required');
+        };
+        if (!current.audioUnlocked()) return audioRequired();
+        if (current.editorPlayback === 'starting') return editorError('run_failed', 'The editor is already starting. Check playback before retrying.');
+        if (!state.source.trim() || state.source.trim() === 'silence') return editorError('invalid_code', 'Enter a playable pattern before running the editor.');
         try {
-            const status = await current.run(state.source, () => checkCurrent() === null && latest.current.audioUnlocked());
-            if (status !== 'playing') return checkCurrent() ?? editorError('run_failed', 'The requested editor revision did not start.');
-            runningRevision.current = state.revision;
+            // Repeating Run for the same take must not restart the clock or cut a playing phrase.
+            if (playingRevision(current) !== state.revision || !running.current || !sameDocument(running.current, state)) {
+                // Reserve time for the PCM window and owner acknowledgement.
+                const deadline = Math.min(Date.now() + 5_000, consent.expiresAt ?? Infinity);
+                let pending = true;
+                const allowed = () => pending && Date.now() < deadline && checkCurrent() === null && latest.current.audioUnlocked();
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const timeout = new Promise<'timeout'>(resolve => {
+                    timer = setTimeout(() => {
+                        current.cancelStart?.(allowed);
+                        resolve('timeout');
+                    }, Math.max(0, deadline - Date.now()));
+                });
+                try {
+                    const status = await Promise.race([current.run(state.source, allowed), timeout]);
+                    const stale = checkCurrent();
+                    if (stale) return stale;
+                    if (status === 'timeout' || Date.now() >= deadline) return editorError('browser_timeout');
+                    if (!latest.current.audioUnlocked()) return audioRequired();
+                    if (status !== 'playing') return editorError('run_failed', 'The requested editor revision did not start.');
+                    running.current = documentOf(state);
+                } finally {
+                    pending = false;
+                    clearTimeout(timer);
+                }
+            }
             setNeedsAudio(false);
             // The first read attaches a lazy master tap. Keep one complete PCM window
             // from the next 1.5 seconds so a beat rest cannot hide measured output.
-            let levels = latest.current.meter();
+            let levels = measuredLevels(latest.current);
             for (let sample = 0; sample < 4; sample++) {
                 await new Promise<void>((resolve) => setTimeout(resolve, 375));
-                const reading = latest.current.meter();
+                const stale = checkCurrent();
+                if (stale) return stale;
+                if (!latest.current.audioUnlocked()) return audioRequired();
+                if (playingRevision(latest.current) !== state.revision) {
+                    return editorError('run_failed', 'Editor playback was interrupted.');
+                }
+                const reading = measuredLevels(latest.current);
                 if (reading && (!levels || reading.rmsDbfs > levels.rmsDbfs)) levels = reading;
             }
-            const after = latest.current;
-            if (after.editorPlayback !== 'playing' || runningRevision.current !== state.revision) {
-                return editorError('run_failed', 'Editor playback was interrupted.');
-            }
-            return { ok: true, status: 'running', playback: playback(after), levels: levels ?? null, heard: 'unknown' };
+            return { ok: true, status: 'running', playback: playback(latest.current), levels: levels ?? null, heard: 'unknown' };
         } catch (error) {
+            const stale = checkCurrent();
+            if (stale) return stale;
             const message = errorMessage(error);
             recordError(message);
             return editorError('run_failed', message);
@@ -181,11 +252,12 @@ export function useCodeEditorBridge(options: EditorOptions) {
         try {
             const status = await current.run(source);
             if (status === 'playing') {
-                runningRevision.current = normalizeEditorSource(source) === normalizeEditorSource(current.source) ? current.revision : null;
+                running.current = normalizeEditorSource(source) === normalizeEditorSource(current.source) ? documentOf(current) : null;
             }
         } catch (error) {
-            recordError(errorMessage(error));
-            throw error;
+            const message = errorMessage(error);
+            recordError(message);
+            throw new Error(message);
         }
     };
 

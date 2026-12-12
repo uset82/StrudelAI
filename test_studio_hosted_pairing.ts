@@ -1060,6 +1060,18 @@ test('HTTP security: HTTPS enforcement, CORS isolation, origin binding, query-st
         assert.equal(badPreflightOrigin.status, 403);
         assert.equal(badPreflightOrigin.headers.get('access-control-allow-origin'), null);
 
+        const deployment = createHostedPairingHttpHandler(service, {
+            allowedOrigins: [BROWSER_ORIGIN], getClientKey: () => 'client-test',
+        });
+        const mismatch = await deployment.handleRequest(new Request(`https://studio.strudelai.example${PREFIX}/pair/start`, {
+            method: 'OPTIONS', headers: { Origin: 'https://different.invalid', 'Access-Control-Request-Method': 'POST' },
+        }));
+        assert.equal(mismatch.status, 403);
+        assert.equal(mismatch.headers.get('access-control-allow-origin'), null);
+        const diagnostic = (await mismatch.json()).error;
+        assert.equal(diagnostic.code, 'invalid_origin');
+        assert.ok(diagnostic.message.includes(BROWSER_ORIGIN) && !diagnostic.message.includes('different.invalid'));
+
         const badPreflightMethod = await call(`https://studio.strudelai.example${PREFIX}/pair/start`, {
             method: 'OPTIONS',
             headers: { Origin: BROWSER_ORIGIN, 'Access-Control-Request-Method': 'GET' },

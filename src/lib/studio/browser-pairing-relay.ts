@@ -38,10 +38,11 @@ export function resolveBrowserPairingRelay(development: boolean, override: strin
 export type BrowserPairingRelay = ReturnType<typeof resolveBrowserPairingRelay>;
 
 export function browserPairingScopes(
-    relay: BrowserPairingRelay, allowDraft = false, allowPerform = false, allowEditorEdit = false,
-): ('read' | 'draft' | 'edit' | 'perform')[] {
-    const scopes: ('read' | 'draft' | 'edit' | 'perform')[] = ['read'];
-    if (allowDraft) scopes.push('draft');
+    relay: BrowserPairingRelay, allowDraft = false, allowPerform = false, allowEditorEdit = false, allowDirect = false,
+): ('read' | 'draft' | 'edit' | 'perform' | 'control')[] {
+    const scopes: ('read' | 'draft' | 'edit' | 'perform' | 'control')[] = ['read'];
+    if (allowDraft || (relay.prefix && allowDirect)) scopes.push('draft');
+    if (relay.prefix && allowDirect) scopes.push('control');
     if (!relay.prefix && allowEditorEdit) scopes.push('edit');
     if (allowPerform) scopes.push('perform');
     return scopes;

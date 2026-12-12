@@ -310,6 +310,19 @@ export class FileHostedPairingStore implements HostedPairingStore {
         });
     }
 
+    async commitPluginPairing(browser: StoredHostedSession, mcp: StoredHostedMcpSession,
+        remainingMs: () => number): Promise<boolean> {
+        return this.withLock(async () => {
+            const doc = await this.readDocument();
+            if (remainingMs() <= 0 || doc.sessions[browser.sessionId]?.version !== browser.version ||
+                doc.mcpSessions[mcp.mcpSessionHash]?.version !== mcp.version) return false;
+            doc.sessions[browser.sessionId] = storedHostedSessionSchema.parse({ ...browser, version: browser.version + 1 });
+            doc.mcpSessions[mcp.mcpSessionHash] = storedHostedMcpSessionSchema.parse({ ...mcp, version: mcp.version + 1 });
+            await this.writeDocument(doc);
+            return true;
+        });
+    }
+
     async updateMcpSession<T>(
         mcpSessionHash: string,
         mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,

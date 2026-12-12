@@ -218,7 +218,7 @@ function jsonResponse<T>(status: number, body: HostedApiEnvelope<T>, allowOrigin
     return new Response(JSON.stringify(body), { status, headers });
 }
 
-async function readJsonBody(request: Request, limitBytes: number): Promise<unknown> {
+export async function readJsonBody(request: Request, limitBytes: number): Promise<unknown> {
     const contentType = request.headers.get('content-type') ?? '';
     if (!/^application\/json(?:;|$)/i.test(contentType)) {
         throw new HostedPairingError('invalid_content_type', 'Studio pairing requires application/json.', 415);
@@ -428,7 +428,8 @@ export function createHostedPairingHttpHandler(
 
             if (route.channel === 'owner') {
                 if (!origin || !allowedOrigins.has(origin)) {
-                    throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.', 403);
+                    const expected = allowedOrigins.size === 1 ? ` Open Studio at ${options.allowedOrigins[0]}.` : '';
+                    throw new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing operation.' + expected, 403);
                 }
                 corsOrigin = origin;
 

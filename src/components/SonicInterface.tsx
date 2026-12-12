@@ -5,10 +5,12 @@ import dynamic from 'next/dynamic';
 import { useSonicSocket, type HomeMusicResult, type PendingArrangementProposal } from '@/hooks/useSonicSocket';
 import { HomeRequestPanel, type HomeRequestPanelProps } from './HomeRequestPanel';
 import { HomeWorkstationChrome } from './HomeWorkstationChrome';
+import { DjBenchmarkHud } from './DjBenchmarkHud';
 import { useWorkstationAudioController } from './turntable3d/useWorkstationAudioController';
 import { useHomeSoundChat } from '@/hooks/useHomeSoundChat';
 import { homeAgentContext, homeScoreMatches } from '@/lib/studio/homeSoundEdits';
-import { useWorkstationStore } from '@/store/useWorkstationStore';
+import { DEFAULT_WORKSTATION_CODE, effectiveWorkstationBpm, useWorkstationStore } from '@/store/useWorkstationStore';
+import type { DjInitialLiveHandoff, DjLivePatternSource } from '@/lib/dj/strudelDeckPerformance';
 
 const WorkstationCanvas3D = dynamic(
     () => import('./turntable3d/WorkstationCanvas3D').then(mod => mod.WorkstationCanvas3D),
@@ -31,12 +33,14 @@ import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
 import { CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
 import { routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
+import type { BrowserControlPort } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
-import { StudioPairingPanel } from './StudioPairingPanel';
+import { CODING_REQUEST_LIMIT_MS } from '@/lib/studio/codingConversation';
+import { StudioPairingPanel, type PairingStatus } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
@@ -201,11 +205,14 @@ function writeLocal(key: string, value: string | null) {
 type HomeTake = HomeMusicResult & { id: string; prompt: string; label: string };
 type BeginHomeCue = () => (take?: HomeTake) => void;
 
-function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, onSubmit, onRetry, onSeeCode, log, queuedTake, loadQueuedTake, discardQueuedTake, ...panel }: {
+function StudioPresentation({ result, results, onSelect, onOpenStudio, onOpenView, handoffRef, settings, unlock, onSubmit, onRetry, onSeeCode, log, queuedTake, loadQueuedTake, discardQueuedTake, ...panel }: {
     result?: HomeTake;
     results: HomeTake[];
     onSelect: (index: number) => void;
     onOpenStudio: () => void;
+    onOpenView?: (view: 'code' | 'arrange' | 'garden' | 'hub') => void;
+    handoffRef?: React.MutableRefObject<(() => void) | null>;
+    settings?: React.ReactNode;
     unlock: () => Promise<boolean>;
     onSubmit: (prompt: string, beginCue: BeginHomeCue) => void;
     onRetry: (beginCue: BeginHomeCue) => void;
@@ -215,11 +222,25 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     discardQueuedTake: () => void;
 } & Pick<HomeRequestPanelProps, 'messages' | 'draft' | 'onDraftChange' | 'onSeeCode' | 'error' | 'busy' | 'codingCard'>) {
     const [audioError, setAudioError] = useState('');
-    const { beginTakeCue, stop } = useWorkstationAudioController({
+    const { beginTakeCue, prepareStudioAudioHandoff, stop } = useWorkstationAudioController({
         result,
         unlock,
         onAudioError: setAudioError,
     });
+    useEffect(() => {
+        if (!handoffRef) return;
+        handoffRef.current = prepareStudioAudioHandoff;
+        return () => {
+            if (handoffRef.current === prepareStudioAudioHandoff) handoffRef.current = null;
+        };
+    }, [handoffRef, prepareStudioAudioHandoff]);
+    const stopUnlessPlayingHandoff = () => {
+        if (useWorkstationStore.getState().isPlaying) {
+            prepareStudioAudioHandoff();
+        } else {
+            stop();
+        }
+    };
     const soundChat = useHomeSoundChat({ log, unlock });
     const submitRequest = (prompt: string) => {
         soundChat.discard();
@@ -239,14 +260,20 @@ function StudioPresentation({ result, results, onSelect, onOpenStudio, unlock, o
     };
     return <main className="wb-home" data-testid="studio-presentation">
         <link rel="icon" href={GROOVE_ICON}/>
+        <DjBenchmarkHud/>
         <HomeWorkstationChrome
-            onOpenStudio={() => { stop(); onOpenStudio(); }}
-            onOpenView={view => { stop(); window.location.hash = `studio=${view}`; }}
+            onOpenStudio={() => { stopUnlessPlayingHandoff(); onOpenStudio(); }}
+            onOpenView={view => {
+                stopUnlessPlayingHandoff();
+                if (onOpenView) onOpenView(view);
+                else window.location.hash = `studio=${view}`;
+            }}
+            settings={settings}
             deck={<WorkstationCanvas3D/>}
             composer={<HomeRequestPanel {...panel} result={result && {
                 id: result.id, label: result.label, source: result.source, bpm: result.bpm, notice: result.notice,
             }} soundChat={soundChat} onSubmitRequest={submitRequest} onRetry={() => onRetry(beginTakeCue)}
-                onSeeCode={showHomeCode} onOpenStudioCode={(source, take) => { stop(); onSeeCode(source, take); }}/>}>
+                onSeeCode={showHomeCode} onOpenStudioCode={(source, take) => { stopUnlessPlayingHandoff(); onSeeCode(source, take); }}/>}>
             {queuedTake && <section className="wb-home-takes" aria-label="New take ready">
                 <span>{queuedTake.prompt} · ready to load</span>
                 <button type="button" className="optical-key optical-key--commit" onClick={() => loadQueuedTake(beginTakeCue)}>Load take</button>
@@ -344,8 +371,12 @@ export default function SonicInterface() {
     const ssnnInstrumentActions = useRef<{ duplicatePreset: () => void }>(null);
     const [codeTab, setCodeTab] = useState<CodeTab>('living');
     const [sourceRevision, setSourceRevision] = useState(0);
+    const [pairingStatus, setPairingStatus] = useState<PairingStatus>('Disconnected');
+    const pairingTools = useRef<HTMLDetailsElement>(null);
+    const [playingSource, setPlayingSource] = useState<string | null>(null);
     const [editorPlayback, setEditorPlayback] = useState<'idle' | 'starting' | 'playing'>('idle');
     const editorRequest = useRef(0);
+    const cancelEditorStart = useRef<{ owner: () => boolean; cancel: () => void } | null>(null);
     const editorLayer = useRef(false);
     const [codeMixer] = useState(() => new CodePlaybackMixer());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
@@ -521,7 +552,7 @@ export default function SonicInterface() {
         isConnected,
         messages,
         sendHomeRequest,
-        codingReview, codingFailure, previewCodingDraft, applyCodingDraft, playCodingDraft, undoCodingDraft,
+        codingReview, codingFailure, codingStatus, cancelCodingRequest, previewCodingDraft, applyCodingDraft, playCodingDraft, undoCodingDraft,
         discardCodingDraft, retryCodingRequest, tryBuiltInTake,
         reviewHomeTracks,
         sendCommand: sendMusicCommand,
@@ -539,6 +570,7 @@ export default function SonicInterface() {
         isAudioReady,
         isThinking,
         playbackStatus,
+        effectiveTransport,
         playbackError,
         isRefining,
         variation,
@@ -560,7 +592,7 @@ export default function SonicInterface() {
         applyRecommendedTempo,
         dismissRhythmReport,
         restoreSonicStateSnapshot,
-    } = useSonicSocket({ codingEditorRef, readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: previewingProposal || (songMode && arrangement.isPlaying), restoreRoom });
+    } = useSonicSocket({ editorPlayback, codingEditorRef, readSsnn: ssnn.readState, receiveSsnn: ssnn.applyIncoming, playlistPlaying: previewingProposal || (songMode && arrangement.isPlaying), restoreRoom });
 
     const [pendingArrangementProposal, setPendingArrangementProposal] = useState<PendingArrangementProposal | null>(null);
     const [autoApplyArrange, setAutoApplyArrange] = useState(false);
@@ -726,10 +758,30 @@ export default function SonicInterface() {
             const hash = window.location.hash;
             const view = hash === '' ? 'arrange' : viewFromFragment(hash);
             if (view) {
+                const targetMode = studioViewMode(view);
+                const ws = useWorkstationStore.getState();
+                if (ws.isPlaying && homeAudioHandoffRef.current) {
+                    homeAudioHandoffRef.current();
+                    const effBpm = Math.round(effectiveWorkstationBpm(ws.bpm, ws.pitchRatio));
+                    const liveSource = (ws.appliedCode || ws.code).trim();
+                    if (liveSource && liveSource !== 'silence') {
+                        if (targetMode === 'djmixer') {
+                            setLiveDjHandoff({
+                                id: `handoff_${Date.now()}`,
+                                name: `Live Turntable · ${ws.activeTakeLabel || 'Home Mix'}`,
+                                bpm: effBpm,
+                                pattern: liveSource,
+                                autoPlay: true,
+                            });
+                        } else {
+                            pendingStudioPlaybackRef.current = { source: liveSource, bpm: effBpm };
+                        }
+                    }
+                }
                 setPresentation(false);
                 if (view !== 'code') setCodeTab('living');
                 if (view !== 'ssnn') setSsnnInspectorOpen(false);
-                displayView(studioViewMode(view));
+                displayView(targetMode);
                 setDrawer(null);
             }
         };
@@ -742,6 +794,10 @@ export default function SonicInterface() {
     }, []);
     const stageMixer = mixer.stage;
     const [djSetProposal, setDjSetProposal] = useState<DJSetProposal | null>(null);
+    const [liveDjHandoff, setLiveDjHandoff] = useState<DjInitialLiveHandoff | null>(null);
+    const [djAudioActive, setDjAudioActive] = useState(false);
+    const homeAudioHandoffRef = useRef<(() => void) | null>(null);
+    const pendingStudioPlaybackRef = useRef<{ source: string; bpm: number } | null>(null);
     const djActions = useRef<DjLocalActions>(null);
     const djEvents = useRef<ReturnType<typeof createDjBrowserSession> | null>(null);
     const { handleSmartCommand, preview: djPreview } = useStudioDjChat(djActions, logLocalExchange, viewMode === 'djmixer' && !presentation, djEvents);
@@ -969,6 +1025,7 @@ export default function SonicInterface() {
     }, [songPattern, songBpm, isAudioReady, state?.isPlaying, updatePlaylist]);
     // The editor has its own audio layer so a stopped rack cannot silence a manual take.
     const releaseEditorLayer = useCallback(() => {
+        cancelEditorStart.current = null;
         editorRequest.current++;
         if (editorLayer.current) {
             editorLayer.current = false;
@@ -978,6 +1035,7 @@ export default function SonicInterface() {
     }, [codeMixer]);
     const stopEditor = useCallback(() => {
         releaseEditorLayer();
+        setPlayingSource(null);
         setEditorPlayback('idle');
     }, [releaseEditorLayer]);
     useEffect(() => releaseEditorLayer, [releaseEditorLayer]);
@@ -991,6 +1049,7 @@ export default function SonicInterface() {
         const routing = routeCodeMixerSource(source);
         const current = () => ticket === editorRequest.current && (!authorized || authorized());
         const activateMix = () => {
+            setPlayingSource(source);
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
             if (typeof auditionBpm === 'number' && auditionBpm >= 40 && auditionBpm <= 240) lockTempoBpm(auditionBpm);
@@ -1014,8 +1073,15 @@ export default function SonicInterface() {
         setTransportMode('PAT');
         if (!source.trim() || source.trim() === 'silence') { stopEditor(); return 'idle'; }
         setEditorPlayback('starting');
+        // A timed-out remote start must not leave the editor stuck in Loading.
+        if (authorized) cancelEditorStart.current = { owner: authorized, cancel: () => {
+            if (ticket !== editorRequest.current) return;
+            editorRequest.current++;
+            editorLayer.current = previousLayer;
+            setEditorPlayback(previousLayer ? 'playing' : 'idle');
+        } };
         try {
-            const unlocked = isStudioTransportAudioRunning() || (!authorized && await startSession());
+            const unlocked = isTransportAudioUnlocked() || (!authorized && await startSession());
             if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
             editorLayer.current = true;
@@ -1037,8 +1103,19 @@ export default function SonicInterface() {
             editorLayer.current = previousLayer;
             setEditorPlayback(previousLayer ? 'playing' : 'idle');
             throw error;
+        } finally {
+            if (cancelEditorStart.current?.owner === authorized) cancelEditorStart.current = null;
         }
-    }, [codeMixer, discardVariation, draftTempo, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+    }, [codeMixer, discardVariation, draftTempo, isTransportAudioUnlocked, setLocalTransport, startSession, stopEditor, updatePlaylist]);
+
+    useEffect(() => {
+        if (presentation || !pendingStudioPlaybackRef.current) return;
+        const pending = pendingStudioPlaybackRef.current;
+        pendingStudioPlaybackRef.current = null;
+        setBpm(pending.bpm);
+        setTransportMode('PAT');
+        void handleRunCode(pending.source, undefined, pending.bpm).catch(() => {});
+    }, [handleRunCode, presentation, setBpm]);
 
     // Simple Web Speech API wrapper
     useEffect(() => {
@@ -1198,6 +1275,8 @@ export default function SonicInterface() {
     const sessionSource = useMemo(() => state && hasSession ? buildStrudelCode(state) : null, [state, hasSession]);
     const incomingSource = currentCode.trim() && currentCode !== '// Audio Paused' && currentCode !== 'silence' ? currentCode : null;
     const editorSource = editorDraft ?? incomingSource ?? sessionSource ?? STARTER_SOURCE;
+    const visibleEditorSource = editorDraft ?? formatStrudelDisplayCode(editorSource);
+    const editorVisible = !presentation && viewMode === 'simple' && (codeTab === 'living' || codeTab === 'source');
     const previewCodeStems = useMemo(() => routeCodeMixerSource(editorSource).stems, [editorSource]);
     // PAT owns its track controls; Code's master and return act on the same physical output.
     useEffect(() => {
@@ -1254,6 +1333,12 @@ export default function SonicInterface() {
         }
         if (editorPlayback !== 'idle') { stopEditor(); return; }
         if (!songMode) {
+            if (editorVisible && !patternArmed && playbackStatus !== 'loading') {
+                unlockStrudelAudioInGesture();
+                try { await editorBridge.runFromEditor(visibleEditorSource); }
+                catch { setUnlockError('Could not play this code. Check the editor and press Run mix to retry.'); }
+                return;
+            }
             setLocalTransport(patternArmed || playbackStatus === 'loading' ? 'stop' : 'start');
             return;
         }
@@ -1597,13 +1682,41 @@ export default function SonicInterface() {
         setSourceRevision(value => value + 1);
         return written;
     };
+    const readPairedDocument = () => {
+        const { active, items } = draftsRef.current;
+        const doc = items.find(item => item.id === active);
+        return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
+            bpm: doc?.bpm ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
+    };
+    const pairedControlPort: BrowserControlPort = {
+        read: readPairedDocument,
+        strips: codeMixer.snapshot,
+        setStrips: changes => codeMixer.setStrips(changes),
+        write(source, authorized) {
+            const written = writeEditorSource(source);
+            if (!editorLayer.current) return;
+            const fresh = () => {
+                const { active, items } = draftsRef.current;
+                const doc = items.find(item => item.id === active);
+                return authorized() && active === written.documentId && codeDraftRevision(doc) === written.revision;
+            };
+            void handleRunCode(source, fresh, readPairedDocument().bpm, true).catch(error => {
+                setUnlockError(error instanceof Error ? error.message : 'Could not update the playing loop.');
+            });
+        },
+    };
     const editorBridge = useCodeEditorBridge({
         room: draftRoom, documentId: selectedDraft?.id ?? 'live', label: selectedDraft?.label ?? 'Live editor',
-        revision: codeDraftRevision(selectedDraft), source: editorDraft ?? formatStrudelDisplayCode(editorSource),
+        revision: codeDraftRevision(selectedDraft), source: visibleEditorSource,
         view: presentation ? 'home' : viewForMode(viewMode),
-        visible: !presentation && viewMode === 'simple' && (codeTab === 'living' || codeTab === 'source'),
-        bpm: draftTempo ?? tempo, key: activeMusicalKey, editorPlayback, transport: playbackStatus,
-        audioUnlocked: isTransportAudioUnlocked, write: writeEditorSource, run: handleRunCode, stop,
+        visible: editorVisible, playingSource,
+        bpm: draftTempo ?? tempo, key: activeMusicalKey, editorPlayback, transport: effectiveTransport,
+        audioUnlocked: isTransportAudioUnlocked, write: writeEditorSource, run: handleRunCode, stop: stopEditor,
+        cancelStart: owner => {
+            if (cancelEditorStart.current?.owner !== owner) return;
+            cancelEditorStart.current.cancel();
+            cancelEditorStart.current = null;
+        },
         meter: () => readStudioMixerLevels(getStudioMasterAnalyser())?.master,
     });
     const restoreCodingAudition = useRef<(() => void) | null>(null);
@@ -1651,7 +1764,10 @@ export default function SonicInterface() {
             else if (!playing && !patternArmed && !starting && editorPlayback === 'idle') void beginPlay();
         },
     });
-    const codingCard = (codingReview || codingFailure) && <CodingReviewCard
+    const codingCard = codingStatus === 'Requesting' ? <div role="status" className={vibeStyles.request}>
+        <span>Preparing a take · {CODING_REQUEST_LIMIT_MS / 1000} s limit</span>
+        <button type="button" className="optical-key optical-key--secondary" onClick={cancelCodingRequest}>Cancel request</button>
+    </div> : (codingReview || codingFailure) && <CodingReviewCard
         review={codingReview} failure={codingFailure} busy={isThinking} onPreview={previewCodingDraft}
         onApply={applyCodingDraft} onPlay={playCodingDraft} onUndo={undoCodingDraft}
         onDismiss={discardCodingDraft} onRetry={retryCodingRequest} onLocal={tryBuiltInTake}/>;
@@ -1678,7 +1794,7 @@ export default function SonicInterface() {
     const chatContents = <StudioChatDock mode={viewMode === 'djmixer' ? 'dj' : 'strudel'} messages={chatMessages}
         subtitle={viewMode === 'simple' ? 'AI music coding assistant' : ssnnWorkspace ? 'SSNN preset assistant' : undefined}
         bpm={gardenView?.bpm ?? tempo} scale={activeMusicalKey}
-        connected={isConnected}
+        connected={viewMode === 'simple' ? undefined : isConnected}
         instrument={gardenView?.track ?? (viewMode === 'arrangement' ? 'Arrange' : viewMode === 'simple' ? CHANNEL_NAMES[selectedTrack] : undefined)}
         gardenCard={gardenCard}
         codeCard={codingCard || codeRefinementCard}
@@ -1796,7 +1912,7 @@ export default function SonicInterface() {
         } catch {
             setSpeechError('Unable to arm live audio recorder in this browser.');
         }
-    }, [beginPlay, playing, projectName, startSession]);
+    }, [beginPlay, isTransportAudioUnlocked, playing, projectName, startSession]);
     useEffect(() => () => {
         const activeRec = masterRecorderRef.current;
         if (!activeRec) return;
@@ -1870,7 +1986,73 @@ export default function SonicInterface() {
             finishCue?.(take);
         }
     };
+    const syncHomeOledToStudioDraft = (targetMode?: ViewMode) => {
+        const ws = useWorkstationStore.getState();
+        const liveCode = ws.code.trim();
+        if (liveCode && ws.code !== DEFAULT_WORKSTATION_CODE) {
+            saveDrafts(openHomeTake(drafts, editorSource, ws.code, ws.bpm));
+            setCurrentCode(ws.code);
+            setSourceRevision(value => value + 1);
+        }
+        if (ws.isPlaying) {
+            const effBpm = Math.round(effectiveWorkstationBpm(ws.bpm, ws.pitchRatio));
+            const liveSource = (ws.appliedCode || ws.code).trim();
+            if (liveSource && liveSource !== 'silence') {
+                if (targetMode === 'djmixer') {
+                    setLiveDjHandoff({
+                        id: `handoff_${Date.now()}`,
+                        name: `Live Turntable · ${ws.activeTakeLabel || 'Home Mix'}`,
+                        bpm: effBpm,
+                        pattern: liveSource,
+                        autoPlay: true,
+                    });
+                } else {
+                    pendingStudioPlaybackRef.current = { source: liveSource, bpm: effBpm };
+                }
+            }
+        }
+    };
+    const homeStoreCode = useWorkstationStore(s => s.code);
+    const homeStoreBpm = useWorkstationStore(s => s.bpm);
+    const homeStorePitch = useWorkstationStore(s => s.pitchRatio);
+    const homeStoreLabel = useWorkstationStore(s => s.activeTakeLabel);
+    const liveDjPatterns = useMemo<DjLivePatternSource[]>(() => {
+        const items: DjLivePatternSource[] = [];
+        const seen = new Set<string>();
+        const pushUnique = (entry: DjLivePatternSource) => {
+            const norm = entry.pattern.trim();
+            if (!norm || norm === 'silence' || norm === '// Audio Paused' || seen.has(norm)) return;
+            seen.add(norm);
+            items.push({ ...entry, pattern: norm });
+        };
+        pushUnique({
+            id: 'live_home_workstation',
+            name: `Live Turntable · ${homeStoreLabel || 'Home Mix'}`,
+            bpm: Math.round(effectiveWorkstationBpm(homeStoreBpm, homeStorePitch)),
+            pattern: homeStoreCode,
+            badge: 'LIVE SESSION',
+        });
+        const codeSource = (editorDraft ?? editorSource).trim();
+        pushUnique({
+            id: `live_code_${selectedDraft?.id ?? 'workspace'}`,
+            name: `VibeCoder · ${selectedDraft?.label ?? 'Live Draft'}`,
+            bpm: Math.round(draftTempo ?? tempo),
+            pattern: codeSource,
+            badge: 'CODE DRAFT',
+        });
+        for (const take of homeTakes.slice(-3).reverse()) {
+            pushUnique({
+                id: `live_take_${take.id}`,
+                name: `AI Take · ${(take.label || take.prompt || 'Take').slice(0, 34)}`,
+                bpm: Math.round(take.bpm || 120),
+                pattern: take.displayCode || take.source,
+                badge: 'AI TAKE',
+            });
+        }
+        return items;
+    }, [draftTempo, editorDraft, editorSource, homeStoreBpm, homeStoreCode, homeStoreLabel, homeStorePitch, homeTakes, selectedDraft?.id, selectedDraft?.label, tempo]);
     if (presentation) return <StudioPresentation unlock={startSession} messages={chatMessages}
+        handoffRef={homeAudioHandoffRef}
         codingCard={codingCard} log={logLocalExchange} queuedTake={queuedHomeTake} discardQueuedTake={() => setQueuedHomeTake(null)}
         loadQueuedTake={beginCue => {
             if (!queuedHomeTake) return;
@@ -1880,9 +2062,23 @@ export default function SonicInterface() {
             setQueuedHomeTake(null);
             finish(queuedHomeTake);
         }}
+        settings={<StudioSettingsPopover quality={quality} onQualityChange={useGardenStore.getState().setQuality}
+            reducedMotion={reducedMotion} onReducedMotionChange={useGardenStore.getState().setReducedMotion}
+            onTestAudio={testAudioOutput} chatOpen={false}
+            onToggleChat={() => document.getElementById('home-music-request')?.focus()}/>}
         draft={promptDraft} onDraftChange={setPromptDraft} onSubmit={submitHome} onRetry={beginCue => void submitHome(lastHomeRequest.current, beginCue)}
         busy={isThinking} error={homeError} results={homeTakes} result={homeTakes[selectedTake]} onSelect={setSelectedTake}
-        onOpenStudio={() => setViewMode('arrangement')} onSeeCode={(source, result) => {
+        onOpenStudio={() => { syncHomeOledToStudioDraft('arrangement'); setViewMode('arrangement'); }}
+        onOpenView={view => {
+            const map = { code: 'simple', arrange: 'arrangement', garden: 'garden', hub: 'hub' } as const;
+            syncHomeOledToStudioDraft(map[view]);
+            if (view === 'code') setTransportMode('PAT');
+            setViewMode(map[view]);
+        }}
+        onSeeCode={(source, result) => {
+        if (useWorkstationStore.getState().isPlaying) {
+            pendingStudioPlaybackRef.current = { source, bpm: Math.round(result.bpm || 120) };
+        }
         saveDrafts(openHomeTake(drafts, editorSource, source, result.bpm));
         setCurrentCode(source);
         setSourceRevision(value => value + 1);
@@ -1892,14 +2088,15 @@ export default function SonicInterface() {
     return <GardenComparisonContext.Provider value={gardenComparison}><div className="wb-studio wb-botanical" data-workspace={viewMode} data-landscape-compact={landscapePhone ? 'true' : undefined} data-compact-phone={compactPhone ? 'true' : undefined} onMouseOver={e => displayHint(e.target)} onFocus={e => displayHint(e.target)}
         onBlur={e => displayHint(e.relatedTarget)} onMouseLeave={() => displayHint(document.activeElement)}>
         <link rel="icon" href={GROOVE_ICON}/>
+        <DjBenchmarkHud/>
         <StudioTopBar transportAttributes={{
             'data-transport-mode': transportMode,
-            'data-studio-main-transport': editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing',
+            'data-studio-main-transport': effectiveTransport,
             'data-studio-transport-armed': String(state?.isPlaying === true || editorPlayback !== 'idle'),
             'data-g3d-region': 'topbar',
         }}
         brand={<div className="wb-brand"><GrooveMark size={30}/><strong>Strudel<span>AI</span></strong>{!ssnnWorkspace && <button type="button" className="wb-project-pill" title="Open Arrangement" onClick={() => setViewMode('arrangement')}><span>{projectName}</span><ChevronDown aria-hidden="true"/></button>}</div>}
-        nav={ssnnWorkspace ? <SsnnLabMenus groups={labMenus}/> : <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
+        nav={ssnnWorkspace ? <SsnnLabMenus groups={labMenus} onExitToStudio={() => setViewMode('arrangement')}/> : <nav className="wb-tabs" aria-label="Studio workspaces"><button type="button" aria-label="Home" onClick={openHome}><House/><span>Home</span></button>{navOrder.map(mode => {
             const { Icon, label } = VIEW_MODE_META[mode];
             return <button key={mode} data-hint={'Open ' + VIEW_MODE_META[mode].title} data-shortcut={mode === 'arrangement' ? 'F5' : mode === 'simple' ? 'F6' : ''} aria-label={label} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}><Icon/><span>{label}</span></button>;
         })}</nav>}
@@ -1912,7 +2109,7 @@ export default function SonicInterface() {
                 <button type="button" className="wb-record" data-hint={masterRecording ? "Stop and save live recording" : "Record live master output"} title={masterRecording ? "Stop recording" : "Record live audio"} aria-label={masterRecording ? "Stop recording" : "Record"} aria-pressed={masterRecording} onClick={() => void toggleMasterRecord()}><Circle size={12} fill="currentColor"/></button>
                 <button type="button" data-hint="Undo last edit" data-shortcut="Ctrl+Z" title="Undo" aria-label="Undo" onClick={() => { undoLastStudioAction(); }}><Undo2 size={15}/></button>
                 {(unlockError || playbackStatus === 'error') && <div className="wb-transport-retry" role="alert">
-                    <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
+                    <button type="button" title={unlockError || playbackError} onClick={() => { if (songMode || editorVisible) void beginPlay(); else setLocalTransport('start'); }}>Retry audio</button>
                     <span className="sr-only">{unlockError || playbackError}</span>
                 </div>}
             </div> </>}
@@ -1923,7 +2120,21 @@ export default function SonicInterface() {
             }}/>
             <StudioKeyReadout musicalKey={activeMusicalKey}/></>}
         meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
-        status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
+        status={<>
+            <div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>
+            {djAudioActive && viewMode !== 'djmixer' && (
+                <span className="wb-on-air-pill" data-testid="topbar-on-air-dj">
+                    <span>ON AIR · DJ</span>
+                    <button type="button" aria-label="Stop background DJ decks" onClick={() => djActions.current?.stop()}>Mute DJ</button>
+                </span>
+            )}
+            {playing && viewMode === 'djmixer' && (
+                <span className="wb-on-air-pill" data-testid="topbar-on-air-studio">
+                    <span>ON AIR · STUDIO</span>
+                    <button type="button" aria-label="Stop background Studio transport" onClick={stop}>Stop Studio</button>
+                </span>
+            )}
+        </>}
         docks={<div className="wb-dock-switches">
                 {!ssnnWorkspace && <button ref={browserTrigger} data-hint="Toggle project browser" data-shortcut="F8" onClick={toggleBrowser} aria-pressed={browserVisible} aria-label="Project browser" title="Project browser"><PanelLeft/><span>Browser</span></button>}
                 <button ref={mixerTrigger} data-hint="Toggle mixer" data-shortcut="F9" onClick={toggleMixer} aria-pressed={mixerVisible} aria-label="Mixer" title="Mixer"><SlidersHorizontal/><span>Mixer</span></button>
@@ -1968,7 +2179,7 @@ export default function SonicInterface() {
                                 ? drafts.items.map(d => ({ id: d.id, label: d.label, active: drafts.active === d.id }))
                                 : [{ id: 'workspace', label: 'Workspace draft', active: true }];
                             const activePatternCount = Math.max(1, parseCodeStemSections(editorSource).length);
-                            const editorNode = <StrudelCodeView key={sourceRevision} code={editorDraft ?? formatStrudelDisplayCode(editorSource)} tracks={state?.tracks} isConnected={isConnected}
+                            const editorNode = <StrudelCodeView key={sourceRevision} code={visibleEditorSource} tracks={state?.tracks} isConnected={isConnected}
                                 selectedTrack={selectedTrack}
                                 aiDraftTrack={studioProject.draft?.trackId ?? null}
                                 playing={playing}
@@ -1988,10 +2199,6 @@ export default function SonicInterface() {
                                         <span className={vibeStyles.subtitle}>Live algorithmic music studio</span>
                                     </div>
                                     <div className={vibeStyles.headerRight}>
-                                        <span className={vibeStyles.audioPill} data-ready={isAudioReady ? 'true' : undefined}>
-                                            <i aria-hidden="true"/>
-                                            <span>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</span>
-                                        </span>
                                         <div ref={codeModeGroupRef} className={vibeStyles.modeGroup} role="group" aria-label="Code workspace views">
                                             {([
                                                 { id: 'source', label: 'Code editor' },
@@ -2003,6 +2210,7 @@ export default function SonicInterface() {
                                                     key={tab.id}
                                                     type="button"
                                                     aria-pressed={codeTab === tab.id}
+                                                    aria-label={tab.label}
                                                     className={`optical-key ${codeTab === tab.id ? (tab.id === 'living' ? 'optical-key--alive' : 'optical-key--secondary') : 'optical-key--secondary'}`}
                                                     style={codeTab === tab.id && tab.id !== 'living' ? { borderColor: '#e6a652', color: '#eef2eb' } : undefined}
                                                     onClick={(event) => {
@@ -2011,11 +2219,16 @@ export default function SonicInterface() {
                                                     }}
                                                 >
                                                     {'icon' in tab && <Sprout aria-hidden="true"/>}
-                                                    <span>{tab.label}</span>
+                                                    <span>{mobile ? { source: 'Editor', rack: 'Rack', spectrum: 'Spectrum', living: 'Living' }[tab.id] : tab.label}</span>
                                                 </button>
                                             ))}
                                         </div>
-                                        <details className={vibeStyles.toolsPopover}>
+                                        <details ref={pairingTools} className={vibeStyles.toolsPopover} onKeyDown={event => {
+                                            if (event.key === 'Escape') {
+                                                event.currentTarget.open = false;
+                                                event.currentTarget.querySelector('summary')?.focus();
+                                            }
+                                        }}>
                                             <summary className="optical-key optical-key--secondary" aria-label="Studio IDE pairing and mixer drafts" title="IDE pairing & mixer drafts">
                                                 <Wrench size={13} aria-hidden="true"/>
                                             </summary>
@@ -2027,16 +2240,35 @@ export default function SonicInterface() {
                                                 {editorDraft !== null && sessionSource && sessionSource !== editorDraft && <button type="button" className="optical-key optical-key--secondary" onClick={() => {
                                                     writeEditorSource(sessionSource);
                                                 }}>Load session code</button>}
-                                                <MixerDraftPanel {...mixer.controls}/>
-                                                <StudioPairingPanel project={studioProject} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
+                                                <StudioPairingPanel onStatus={setPairingStatus} directPort={pairedControlPort} project={studioProject} projectName={projectName} draftLabel={selectedDraft?.label ?? 'Workspace draft'} onGardenExchange={logLocalExchange} arrangement={arrangementSnapshot} ssnn={ssnn.snapshot} voice={voice.snapshot} mixer={mixer.snapshot}
                                                     stageDraft={stagePairedDraft} djPort={djActions} djEvents={djEvents} reviewDj={reviewDj} meter={() => readStudioMixerLevels(analyser)}
                                                     stagePairedArrangement={stagePairedArrangement} stagePairedSsnn={ssnn.stagePaired} stagePairedVoice={voice.stagePaired} stagePairedMixer={mixer.stagePaired}
                                                     isTransportAudioUnlocked={isTransportAudioUnlocked} performPairedTransport={performPairedTransport} editorBridge={editorBridge}/>
+                                                <MixerDraftPanel {...mixer.controls}/>
                                             </div>
                                         </details>
                                     </div>
                                 </header>
 
+                                <div className={vibeStyles.connection} data-code-connection="">
+                                    <div role="status" aria-live="polite">
+                                        <span data-playing={effectiveTransport === 'playing' || undefined}>Audio<strong>{effectiveTransport === 'playing' ? 'Playing' : starting || effectiveTransport === 'loading' ? 'Starting' : isTransportAudioUnlocked() ? 'Ready' : 'Locked'}</strong></span>
+                                        <span>Provider<strong>{codingStatus}</strong></span>
+                                        <span>Pairing<strong>{pairingStatus}</strong></span>
+                                    </div>
+                                    {editorBridge.needsAudio && !isTransportAudioUnlocked() && <button type="button" className="optical-key optical-key--commit" onClick={() => {
+                                        unlockStrudelAudioInGesture();
+                                        void startSession();
+                                    }}>Enable audio</button>}
+                                    <button type="button" className="optical-key optical-key--secondary" onClick={() => {
+                                        const tools = pairingTools.current;
+                                        const panel = tools?.querySelector<HTMLDetailsElement>('[data-studio-pairing-panel]');
+                                        if (!tools || !panel) return;
+                                        tools.open = panel.open = true;
+                                        panel.querySelector('summary')?.focus({ preventScroll: true });
+                                        if (panel.parentElement) panel.parentElement.scrollTop = 0;
+                                    }}>{pairingStatus === 'Paired' || pairingStatus === 'Awaiting approval' ? 'Manage pairing' : 'Connect to Codex'}</button>
+                                </div>
                                 <div className={vibeStyles.stageArea}>
                                     <div
                                         className={vibeStyles.splitGrid}
@@ -2080,7 +2312,12 @@ export default function SonicInterface() {
                     <div hidden={viewMode !== 'garden'} className="wb-pane wb-instrument"><SynplantGarden key={draftKey} projectId={draftKey} onArrangePattern={arrangeGardenPattern} state={state} onApplyPattern={setTrackPattern}
                         patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
                     <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><DJMixerView bpm={state?.bpm || 120} active={viewMode === 'djmixer'} transitionProposal={transitionProposal}
-                        djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj} onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
+                        djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj}
+                        livePatterns={liveDjPatterns} initialLiveDeckA={liveDjHandoff}
+                        onConsumeLiveHandoff={() => setLiveDjHandoff(null)}
+                        onPlayingChange={setDjAudioActive}
+                        onTakeOverStudioLive={() => { if (playing || editorPlayback !== 'idle') stop(); }}
+                        onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
                     {ssnnWorkspace && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}
                         ssnnState={ssnn.state} onStateChange={ssnn.updateLocal} presetDrafts={<SsnnPresetDraftPanel {...ssnn.controls}/>}
                         inspectorOpen={ssnnInspectorOpen} onInspectorOpenChange={setSsnnInspectorOpen}

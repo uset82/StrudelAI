@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CodingConversation } from './src/lib/studio/codingConversation';
+import { CodingConversation, isCodingReply } from './src/lib/studio/codingConversation';
 import { createCodingEditorAdapter } from './src/lib/studio/codingEditorAdapter';
 import type { CodingResponse } from './src/lib/music-agent/codingContract';
 import { chatTransport } from './src/lib/agent/requestIntent';
@@ -126,6 +126,35 @@ test('a provider failure leaves the current draft in place and dispatches built-
     await s.conversation.tryBuiltIn();
     assert.deepEqual(s.actions, ['builtin']);
     assert.equal(s.heard(), '');
+});
+
+test('Code failures preserve the document and only dispatch an explicitly chosen built-in take', async () => {
+    for (const failureCode of ['timeout', 'quota', 'invalid_response'] as const) {
+        const s = session(true);
+        const original = s.live();
+        await s.receive({ type: 'chat', author: 'studio', message: 'Provider unavailable.',
+            failureCode, retry: true, builtInAvailable: true });
+        await s.conversation.retryRequest();
+        assert.deepEqual(s.actions, []);
+        assert.equal(s.conversation.snapshot().failure?.requireChange, true);
+        assert.equal(s.live(), original);
+        await s.conversation.tryBuiltIn();
+        assert.deepEqual(s.actions, ['builtin']);
+    }
+});
+
+test('malformed track payloads, unrecognized authors and aborted replies cannot replace Code', async () => {
+    assert.equal(isCodingReply(arrangement), true);
+    for (const invalid of [{ tracks: { bass: 'silence' } }, { author: 'unknown' }, { disposition: 'live' },
+        { bpm: 999 }, { thought: null }, { tracks: { ...arrangement.tracks, drums: {} } }]) {
+        assert.equal(isCodingReply({ ...arrangement, ...invalid }), false);
+    }
+    const s = session(true);
+    const original = s.live();
+    await s.conversation.receive('cancelled', arrangement, await s.editor.snapshot(), s.editor,
+        s.retry, () => {}, undefined, AbortSignal.abort());
+    assert.equal(s.live(), original);
+    assert.deepEqual(s.actions, []);
 });
 
 test('history contains only six completed exchanges and is local to the studio instance', async () => {

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "strudelai": {
+      "type": "streamable-http",
+      "url": "https://strudelai.uset182.chatgpt.site/api/strudel-plugin/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "client": {
+              "mode": "provided",
+              "clientId": "e2nIx1dJ9YaaoG10rPBqjyunSeAfOq1w",
+              "tokenEndpointAuthMethod": "none"
+            },
+            "baseScopes": ["studio:control"]
+          }
+        }
+      }
+    }
+  }
+}

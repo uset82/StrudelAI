@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo, useSyncExternalStore, type RefObject } from 'react';
-import type { CodingContext, CodingResponse } from '@/lib/music-agent/codingContract';
+import type { CodingContext } from '@/lib/music-agent/codingContract';
 import type { CodingEditorAdapter } from '@/lib/studio/codingEditorAdapter';
-import { CodingConversation } from '@/lib/studio/codingConversation';
+import { CODING_REQUEST_LIMIT_MS, CodingConversation, isCodingReply } from '@/lib/studio/codingConversation';
 import { homeAgentContext } from '@/lib/studio/homeSoundEdits';
 import { useWorkstationStore } from '@/store/useWorkstationStore';
 export type { CodingReview, CodingFailure } from '@/lib/studio/codingConversation';
@@ -118,8 +118,8 @@ function resolveSocketUrl() {
         }
 
         return current.origin;
-    } catch (err) {
-        console.warn('[SonicSocket] Invalid socket URL, falling back to env/default.', err);
+    } catch {
+        console.warn('[SonicSocket] Invalid socket URL, falling back to env/default.');
         return fallback;
     }
 }
@@ -199,13 +199,17 @@ function hydrateSonicState(
     };
 }
 
-export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false, restoreRoom, codingEditorRef }: {
+export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false, restoreRoom, codingEditorRef, editorPlayback = 'idle' }: {
     readSsnn: () => SSNNState;
     receiveSsnn: (settings: unknown) => void;
     playlistPlaying?: boolean;
+    editorPlayback?: 'idle' | 'starting' | 'playing';
     restoreRoom?: (session: SonicSessionState) => void;
     codingEditorRef?: RefObject<CodingEditorAdapter | null>;
 }) {
+    const [codingStatus, setCodingStatus] = useState<'Idle' | 'Requesting' | 'Cancelled' | 'Timed out' | 'Unavailable' | 'OpenRouter' | 'Built-in' | 'Studio'>('Idle');
+    const pendingCoding = useRef<AbortController | null>(null);
+    const cancelCodingRequest = useCallback(() => pendingCoding.current?.abort(), []);
     const [coding] = useState(() => new CodingConversation());
     const codingView = useSyncExternalStore(coding.subscribe, coding.snapshot, coding.snapshot);
     const codingProjectionRef = useRef<SonicSessionState | null>(null);
@@ -229,6 +233,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
     const lastDisplayedRef = useRef<string>('');
     const lastAppliedRef = useRef<string>('');
     const [playbackStatus, setPlaybackStatus] = useState<PlaybackStatus>('idle');
+    const effectiveTransport: PlaybackStatus = editorPlayback === 'idle' ? playbackStatus : editorPlayback === 'starting' ? 'loading' : 'playing';
     const [playbackError, setPlaybackError] = useState('');
     const [playbackRetry, setPlaybackRetry] = useState(0);
     const [variation, setVariation] = useState<Variation | null>(null);
@@ -328,8 +333,6 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         console.log('[SonicSocket] Initializing socket...');
         const socketUrl = resolveSocketUrl();
         const roomId = resolveRoomId();
-        console.log('[SonicSocket] Connecting to:', socketUrl);
-        console.log('[SonicSocket] Room:', roomId);
 
         const socket = io(socketUrl, {
             query: { room: roomId },
@@ -366,13 +369,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             setMessages(prev => [...prev, 'System: Disconnected from server']);
         });
 
-        socket.on('connect_error', (err) => {
-            const msg = (err as { message?: string })?.message || String(err);
+        socket.on('connect_error', () => {
             setIsConnected(false);
             // On some hosts or when using next dev without the custom server,
             // the socket server won't exist. Treat this as a warning and fall back.
             if (!socketErrorNotifiedRef.current) {
-                console.warn('[SonicSocket] WebSocket unavailable, running in standalone mode:', msg);
+                console.warn('[SonicSocket] WebSocket unavailable, running in standalone mode.');
                 setMessages(prev => [...prev, 'System: WebSocket unavailable, running in standalone mode.']);
                 socketErrorNotifiedRef.current = true;
             }
@@ -384,7 +386,6 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         });
 
         socket.on('sonic:state', (newState) => {
-            console.log('[SonicSocket] 📡 Received state:', newState);
             const session = hydrateSonicState({ ...newState, ssnn: undefined }, false);
             if (!roomRestored.current) {
                 roomRestored.current = true;
@@ -394,13 +395,11 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         });
 
         socket.on('sonic:message', (msg) => {
-            console.log('[SonicSocket] 🤖 Received message:', msg);
             setMessages(prev => [...prev, `AI: ${msg}`]);
         });
 
-        socket.on('sonic:error', (err) => {
-            console.error('[SonicSocket] Server error:', err);
-            setMessages(prev => [...prev, `Error: ${err}`]);
+        socket.on('sonic:error', () => {
+            setMessages(prev => [...prev, 'Error: The studio could not process this command.']);
         });
 
         return () => {
@@ -500,6 +499,14 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         return () => { current = false; };
     }, [playlistPlaying, state, isAudioReady, playbackRetry, studioAudition]);
 
+    // The Code layer may create the master bus after the unlock gesture has completed.
+    useEffect(() => {
+        if (editorPlayback !== 'playing') return;
+        let current = true;
+        void refreshAnalyser().then(node => { if (current) setAnalyser(node); });
+        return () => { current = false; };
+    }, [editorPlayback]);
+
     // Effect 3: analyser loop
     useEffect(() => {
         if (!analyser) {
@@ -525,12 +532,12 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                 highEnergy: spectrum.highEnergy,
             };
             frequencyDataRef.current = profile;
-            if (socketRef.current?.connected) socketRef.current.emit('sonic:analysis', profile);
+            if (socketRef.current?.connected) socketRef.current.emit('sonic:analysis', { ...profile, transport: effectiveTransport });
         };
         update();
         const timer = window.setInterval(update, 500);
         return () => window.clearInterval(timer);
-    }, [analyser]);
+    }, [analyser, effectiveTransport]);
 
     const normalizeQuotes = (text: string) => text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
 
@@ -953,8 +960,21 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
             activeRequestRef.current = controller;
             setIsThinking(true);
             coding.clearFailure();
+            pendingCoding.current = controller;
+            setCodingStatus('Requesting');
+            let inWorkspace = false;
+            const deadline = window.setTimeout(() => {
+                if (controller.signal.aborted || pendingCoding.current !== controller) return;
+                const message = 'The coding request timed out. Your code is unchanged.';
+                coding.failed(message, run, false, inWorkspace);
+                log(message);
+                setCodingStatus('Timed out');
+                pendingCoding.current = null;
+                controller.abort();
+            }, CODING_REQUEST_LIMIT_MS);
             try {
                 const doc = await editor.snapshot();
+                inWorkspace = Boolean(doc.applyInWorkspace);
                 if (controller.signal.aborted) return;
                 const codingContext = coding.context(doc, action);
                 codingContext.lastPlaybackError ??= playbackError.slice(0, 500) || undefined;
@@ -970,19 +990,27 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
                         workstationContext: homeState?.workstationContext ?? (doc.musicalKey ? { musicalKey: doc.musicalKey } : undefined) });
                 const data = await result.json();
                 if (controller.signal.aborted) return;
-                if (!result.ok) throw new Error(data?.error || 'The coding request failed. Please retry.');
-                if (!data || !['chat', 'update_tracks', 'code_proposal'].includes(data.type) ||
-                    !['openrouter', 'studio', 'builtin'].includes(data.author)) {
-                    throw new Error('The studio could not verify the coding response. Please retry.');
-                }
-                await coding.receive(prompt, data as CodingResponse, doc, editor, run, log,
+                if (!result.ok || !isCodingReply(data)) throw new Error('Invalid coding response');
+                // The deadline covers the provider and response body. An accepted edit owns its own commit.
+                window.clearTimeout(deadline);
+                pendingCoding.current = null;
+                setCodingStatus(data.type === 'chat' && data.retry
+                    ? data.failureCode === 'timeout' ? 'Timed out' : 'Unavailable'
+                    : data.author === 'builtin' ? 'Built-in' : data.author === 'openrouter' ? 'OpenRouter' : 'Studio');
+                await coding.receive(prompt, data, doc, editor, run, log,
                     homeState ? undefined : projectCodingTracks, controller.signal);
-            } catch (error) {
+            } catch {
                 if (controller.signal.aborted) return;
-                const message = error instanceof Error ? error.message : 'The coding request failed. Please retry.';
-                coding.failed(message, run);
+                const message = 'The studio could not verify the coding response. Check the connection or change the request.';
+                setCodingStatus('Unavailable');
+                coding.failed(message, run, false, inWorkspace);
                 log(message);
             } finally {
+                window.clearTimeout(deadline);
+                if (pendingCoding.current === controller) {
+                    pendingCoding.current = null;
+                    if (controller.signal.aborted) setCodingStatus('Cancelled');
+                }
                 if (activeRequestRef.current === controller) {
                     activeRequestRef.current = null;
                     setIsThinking(false);
@@ -1606,6 +1634,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         messages,
         sendCommand,
         sendHomeRequest,
+        codingStatus, cancelCodingRequest,
         codingReview: codingView.review,
         codingFailure: codingView.failure,
         previewCodingDraft: coding.preview,
@@ -1625,6 +1654,7 @@ export function useSonicSocket({ readSsnn, receiveSsnn, playlistPlaying = false,
         isAudioReady,
         isThinking,
         playbackStatus,
+        effectiveTransport,
         playbackError,
         isRefining,
         variation: variation ? (variation.auditioning ? 'auditioning' as const : 'ready' as const) : null,

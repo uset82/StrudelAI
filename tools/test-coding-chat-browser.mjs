@@ -248,6 +248,65 @@ try {
     await until(async () => (await staleReplies.count()) > staleCount, 'stale reply after switching documents');
     assert.equal(await editor.inputValue(), otherDraft);
 
+    const status = page.locator('[data-code-connection]');
+    const cancel = page.getByRole('button', { name: 'Cancel request' });
+    const cancelAt = requests.length;
+    responseGate = new Promise(resolve => { release = resolve; });
+    try {
+        await chat.fill(write);
+        await chat.press('Enter');
+        await until(() => requests.length > cancelAt, 'Code request awaiting a reply');
+        await cancel.waitFor();
+        assert.match(await status.innerText(), /Requesting/);
+        assert.ok(await page.getByText(/16 s limit/).isVisible());
+        await cancel.click();
+        await until(async () => (await status.innerText()).includes('Cancelled'), 'Code cancellation');
+    } finally {
+        release();
+        responseGate = undefined;
+    }
+    await until(() => results.length === requests.length, 'cancelled Code reply drained');
+    assert.equal(await editor.inputValue(), otherDraft);
+    // Hold the entire HTTP reply beyond the client deadline, including any late valid result.
+    const stalled = requests.length;
+    responseGate = new Promise(resolve => { release = resolve; });
+    try {
+        await chat.fill(write);
+        await chat.press('Enter');
+        await until(() => requests.length > stalled, 'stalled request');
+        await status.getByText('Timed out', { exact: true }).waitFor({ timeout: 20_000 });
+        assert.equal(await cancel.count(), 0);
+        assert.equal(await button('Retry').count(), 0);
+    } finally {
+        release();
+        responseGate = undefined;
+    }
+    await until(() => results.length === requests.length, 'late reply drained');
+    assert.equal(await editor.inputValue(), otherDraft);
+    offline = true;
+    const quota = await submit(chat, 'Make a driving techno beat at 138 BPM');
+    assert.equal(quota.failureCode, 'quota');
+    await button('Try built-in take').waitFor();
+    assert.equal(await button('Retry').count(), 0);
+    assert.equal(await editor.inputValue(), otherDraft);
+    assert.match(await status.innerText(), /Unavailable/);
+    const quotaCalls = completions.length;
+    await button('Try built-in take').click();
+    await until(async () => (await status.innerText()).includes('Built-in') && (await editor.inputValue()) !== otherDraft,
+        'explicit built-in recovery');
+    assert.equal(completions.length, quotaCalls);
+    assert.equal(results.at(-1).bpm, 138);
+    const house = await submit(chat, 'Make a short warm house groove with a clear bassline');
+    assert.equal(house.author, 'builtin');
+    assert.equal(house.bpm, 124);
+    assert.equal(completions.length, quotaCalls);
+    await until(async () => /124 BPM/.test(await editor.inputValue()) && (await editor.inputValue()).includes('Bass'), 'house score');
+    await page.getByRole('button', { name: 'Run mix', exact: true }).click();
+    await page.locator('[data-studio-main-transport="playing"]').waitFor();
+    const warmHouse = await capture('warm-house');
+    assert.ok(warmHouse.peak < 1, 'The built-in house mix must have headroom.');
+    await page.getByRole('button', { name: 'Stop audio', exact: true }).click();
+    offline = false;
     await page.goto(origin.href, { waitUntil: 'domcontentloaded' });
     const home = page.getByRole('textbox', { name: 'Music request' });
     await home.waitFor();
@@ -290,7 +349,7 @@ try {
     assert.match(local.tracks.bass, /note\(/);
     assert.doesNotMatch(local.tracks.drums, /\b(?:bd|kick)\b/i);
     assert.equal(completions.length, beforeLocal, 'the recognized composition never contacts OpenRouter');
-    console.log(JSON.stringify({ result: 'Studio and Home coding chat passed with a mocked OpenRouter transport', timings, changedHat, boomBap, salsa }));
+    console.log(JSON.stringify({ result: 'Studio and Home coding chat passed with a mocked OpenRouter transport', timings, changedHat, boomBap, warmHouse, salsa }));
 } finally {
     await qa.close();
 }

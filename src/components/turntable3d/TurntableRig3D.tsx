@@ -513,15 +513,30 @@ export interface HardwareHudStatus {
     value: string;
 }
 
+export interface ProjectedControlPoint {
+    leftPct: number;
+    topPct: number;
+}
+
+export interface ProjectedHardwareControls {
+    pads: Record<InstrumentType, ProjectedControlPoint>;
+    knobs: Record<WorkstationKnobKey, ProjectedControlPoint>;
+    pitch: ProjectedControlPoint;
+}
+
 interface TurntableRig3DProps {
     onOledTransform: (transform: OledCss3dTransform) => void;
+    onHardwareProjection?: (controls: ProjectedHardwareControls) => void;
     onHudChange?: (hud: HardwareHudStatus | null) => void;
+    pressPadRef?: React.MutableRefObject<((stem: InstrumentType) => void) | null>;
     reducedMotion: boolean;
 }
 
 export function TurntableRig3D({
     onOledTransform,
+    onHardwareProjection,
     onHudChange,
+    pressPadRef,
     reducedMotion,
 }: TurntableRig3DProps) {
     const { root, nodes, padLedMaterials, strobeMaterials } = useStrudelTurntableGLTF();
@@ -584,6 +599,16 @@ export function TurntableRig3D({
         voice: 0,
         fx: 0,
     });
+
+    useEffect(() => {
+        if (!pressPadRef) return;
+        pressPadRef.current = (stem: InstrumentType) => {
+            padPressSpringRef.current[stem] = 1.0;
+        };
+        return () => {
+            pressPadRef.current = null;
+        };
+    }, [pressPadRef]);
 
     const dragRef = useRef<
         | { kind: 'knob'; key: WorkstationKnobKey; label: string; format: (v: number) => string; startY: number; startValue: number }
@@ -880,6 +905,29 @@ export function TurntableRig3D({
                         return [(x + 1) * widthHalf, (1 - y) * heightHalf];
                     }),
                 };
+
+                if (onHardwareProjection) {
+                    const projectPoint = (node: THREE.Object3D | undefined, fallback: [number, number, number]): ProjectedControlPoint => {
+                        const world = node
+                            ? node.getWorldPosition(new THREE.Vector3())
+                            : new THREE.Vector3(fallback[0], fallback[1], fallback[2]);
+                        const ndc = world.project(camera);
+                        return {
+                            leftPct: Number(((ndc.x + 1) * 50).toFixed(2)),
+                            topPct: Number(((1 - ndc.y) * 50).toFixed(2)),
+                        };
+                    };
+                    const pads = {} as Record<InstrumentType, ProjectedControlPoint>;
+                    for (const pad of PAD_META) {
+                        pads[pad.stem] = projectPoint(rigNodes[pad.nodeName], pad.threeXYZ);
+                    }
+                    const knobsProj = {} as Record<WorkstationKnobKey, ProjectedControlPoint>;
+                    for (const knob of KNOB_META) {
+                        knobsProj[knob.key] = projectPoint(rigNodes[knob.nodeName], knob.knobThreeXYZ);
+                    }
+                    const pitch = projectPoint(rigNodes.Pitch_Fader, [0.196, basePositions.pitchBaseY, basePositions.pitchBaseZ]);
+                    onHardwareProjection({ pads, knobs: knobsProj, pitch });
+                }
             }
             onOledTransform({ planeTransform: oledProjection.current.transform });
         }

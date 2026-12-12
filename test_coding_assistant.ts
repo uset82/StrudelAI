@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { answerCodingRequest } from './src/lib/music-agent/codingAssistant';
-import type { CodingContext } from './src/lib/music-agent/codingContract';
+import { CODING_PROVIDER_TIMEOUT_MS, type CodingContext } from './src/lib/music-agent/codingContract';
 import { buildMusicContext } from './src/lib/music/musicIntent';
 import { buildDisplayCode } from './src/lib/music-agent/soundDesign';
 import { checkAssistantEdit } from './src/lib/studio/editorBridge';
@@ -70,6 +70,90 @@ test('plain beat requests produce playable tracks without waiting for a provider
     if (occupied.type === 'update_tracks') {
         assert.equal(occupied.bpm, 90);
         assert.match(occupied.tracks.drums ?? '', /RolandTR808_bd/);
+    }
+});
+
+test('warm house compositions with a clear bassline stay in the local house pipeline', async () => {
+    let calls = 0;
+    for (const [prompt, bpm, disposition] of [
+        ['Make a short warm house groove with a clear bassline', 124, 'draft'],
+        ['Play a warm short house groove with a clear bass line at 127 BPM.', 127, 'play'],
+    ] as const) {
+        const reply = await answerCodingRequest(input(prompt), async () => { calls++; throw Error('offline'); });
+        assert.equal(reply.type, 'update_tracks', prompt);
+        assert.equal(reply.author, 'builtin');
+        assert.equal(reply.bpm, bpm);
+        assert.equal(reply.disposition, disposition);
+        assert.match(reply.tracks.bass ?? '', /triangle/);
+        assert.match(reply.tracks.drums ?? '', /RolandTR808_bd\*4/);
+        assert.ok(checkAssistantEdit('', buildDisplayCode(reply.tracks, { bpm })).ok);
+    }
+    assert.equal(calls, 0);
+});
+
+test('provider failures keep the editor intact and offer a validated local action without a provider retry', async () => {
+    for (const [reason, attempts] of [['quota', 1], ['timeout', 1], ['invalid_response', 2]] as const) {
+        const prompt = 'Play a dark house groove with a clear bassline at 122 BPM';
+        const context = { history: [], document: { ...document } };
+        let calls = 0;
+        const provider = async () => {
+            calls++;
+            if (reason === 'invalid_response') return 'not a response';
+            throw { status: reason === 'quota' ? 429 : 408 };
+        };
+        const failure = await answerCodingRequest(input(prompt, context), provider);
+        assert.equal(failure.type, 'chat');
+        assert.equal(failure.failureCode, reason);
+        assert.equal(failure.builtInAvailable, true);
+        assert.match(failure.message, /built-in take.*122 BPM/);
+        assert.equal('tracks' in failure || 'source' in failure, false);
+        assert.deepEqual(context.document, document);
+        const local = await answerCodingRequest(input(prompt, { ...context, action: 'builtin' }), provider);
+        assert.equal(calls, attempts);
+        assert.equal(local.type, 'update_tracks');
+        assert.equal(local.author, 'builtin');
+        assert.equal(local.bpm, 122);
+        assert.equal(local.disposition, 'play');
+        assert.match(local.tracks.melody ?? '', /lpf\(1600\)/);
+        assert.match(local.tracks.bass ?? '', /triangle/);
+        assert.ok(checkAssistantEdit(document.source, buildDisplayCode(local.tracks, { bpm: local.bpm })).ok);
+    }
+});
+
+test('deadline and caller cancellation release an unresponsive provider without waiting for it', async (t) => {
+    const deadline = new AbortController();
+    const caller = new AbortController();
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+        assert.ok(ms > 0 && ms <= CODING_PROVIDER_TIMEOUT_MS && ms <= 12_000);
+        return deadline.signal;
+    });
+    const prompt = 'Make a driving techno beat at 138 BPM';
+    const stalled = () => new Promise<string>(() => {});
+    const cancelled = answerCodingRequest({ ...input(prompt), signal: caller.signal }, stalled);
+    caller.abort();
+    await assert.rejects(cancelled, { name: 'AbortError' });
+    const pending = answerCodingRequest(input(prompt), stalled);
+    deadline.abort();
+    const reply = await pending;
+    assert.equal(reply.type, 'chat');
+    assert.equal(reply.failureCode, 'timeout');
+    assert.equal(reply.builtInAvailable, true);
+});
+
+test('ambiguous edits, pending drafts and unsupported constraints never offer replacement arrangements', async () => {
+    for (const request of [
+        input('Make a dark house beat', { document, history: [], pendingDraft: { source: document.source } }),
+        input('Edit this into a dark house beat', { document, history: [] }),
+        input('Make a short warm house groove with a flute solo'),
+        input('Make a short warm house groove in D minor for 8 bars'),
+        input('Make a dark house beat at 350 BPM'),
+    ]) {
+        const reply = await answerCodingRequest(request, async () => { throw { status: 429 }; });
+        assert.equal(reply.type, 'chat', request.prompt);
+        assert.equal(reply.builtInAvailable, undefined);
+        assert.equal(reply.failureCode, 'quota');
+        const explicit = await answerCodingRequest({ ...request, coding: { ...request.coding, action: 'builtin' } });
+        assert.equal(explicit.type, 'chat');
     }
 });
 
@@ -235,7 +319,7 @@ test('custom requests get safe, localized diagnostics when the provider is unava
 test('a slow edit and its repair share one deadline and never replace the draft with another song', async (t) => {
     const deadline = new AbortController();
     const budget = t.mock.method(AbortSignal, 'timeout', (ms: number) => {
-        assert.ok(ms > 0 && ms <= 30_000);
+        assert.ok(ms > 0 && ms <= CODING_PROVIDER_TIMEOUT_MS);
         return deadline.signal;
     });
     let attempts = 0;

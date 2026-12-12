@@ -1211,19 +1211,145 @@ export async function initAudio() {
             window.m = mini.m;
         }
 
-        // Polyfill .scale() if missing (to prevent crashes from AI code)
+        // Polyfill .scale() if missing (@strudel/tonal is not bundled) so scale-degree and pitch patterns quantize musically.
         if (core.Pattern && !core.Pattern.prototype.scale) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.scale (missing in this version)');
-            core.Pattern.prototype.scale = function () {
-                console.warn('Warning: .scale() is not supported in this environment and was ignored.');
-                return this;
+            const NOTE_NAMES = ['c', 'db', 'd', 'eb', 'e', 'f', 'gb', 'g', 'ab', 'a', 'bb', 'b'] as const;
+            const ROOT_OFFSETS: Record<string, number> = {
+                c: 0, 'c#': 1, db: 1, d: 2, 'd#': 3, eb: 3, e: 4, fb: 4, 'e#': 5,
+                f: 5, 'f#': 6, gb: 6, g: 7, 'g#': 8, ab: 8, a: 9, 'a#': 10, bb: 10, b: 11, cb: 11,
+            };
+            const SCALE_INTERVALS: Record<string, readonly number[]> = {
+                major: [0, 2, 4, 5, 7, 9, 11],
+                ionian: [0, 2, 4, 5, 7, 9, 11],
+                minor: [0, 2, 3, 5, 7, 8, 10],
+                aeolian: [0, 2, 3, 5, 7, 8, 10],
+                dorian: [0, 2, 3, 5, 7, 9, 10],
+                phrygian: [0, 1, 3, 5, 7, 8, 10],
+                lydian: [0, 2, 4, 6, 7, 9, 11],
+                mixolydian: [0, 2, 4, 5, 7, 9, 10],
+                locrian: [0, 1, 3, 5, 6, 8, 10],
+                'harmonic minor': [0, 2, 3, 5, 7, 8, 11],
+                'melodic minor': [0, 2, 3, 5, 7, 9, 11],
+                pentatonic: [0, 2, 4, 7, 9],
+                'major pentatonic': [0, 2, 4, 7, 9],
+                'minor pentatonic': [0, 3, 5, 7, 10],
+                blues: [0, 3, 5, 6, 7, 10],
+                chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            };
+            const parseScaleSpec = (spec: unknown) => {
+                const raw = typeof spec === 'string' ? spec.trim() : 'C:minor';
+                const m = /^([a-gA-G][#b]?)(\d)?(?:\s*[:\s]\s*(.+))?$/.exec(raw);
+                const rootKey = (m?.[1] ?? 'c').toLowerCase();
+                const root = ROOT_OFFSETS[rootKey] ?? 0;
+                const baseOctave = m?.[2] !== undefined ? Number(m[2]) : 3;
+                const modeRaw = (m?.[3] ?? (raw.endsWith('m') && raw.length <= 3 ? 'minor' : 'minor'))
+                    .toLowerCase()
+                    .replace(/[_-]+/g, ' ')
+                    .trim();
+                const intervals = SCALE_INTERVALS[modeRaw] ?? SCALE_INTERVALS.minor;
+                return { root, baseOctave, intervals };
+            };
+            const degreeToNote = (deg: number, root: number, baseOctave: number, intervals: readonly number[]) => {
+                const len = intervals.length;
+                const idx = ((Math.trunc(deg) % len) + len) % len;
+                const octShift = Math.floor(Math.trunc(deg) / len);
+                const midi = (baseOctave + 1 + octShift) * 12 + root + intervals[idx];
+                const clampedMidi = clampNumber(midi, 12, 108);
+                const pitchClass = ((clampedMidi % 12) + 12) % 12;
+                const oct = Math.floor(clampedMidi / 12) - 1;
+                return `${NOTE_NAMES[pitchClass]}${oct}`;
+            };
+            const snapNoteString = (noteStr: string, root: number, intervals: readonly number[]) => {
+                const nm = /^([a-gA-G][#b]?)(-?\d)$/.exec(noteStr.trim());
+                if (!nm) return noteStr;
+                const pc = ROOT_OFFSETS[nm[1].toLowerCase()];
+                if (pc === undefined) return noteStr;
+                const oct = Number(nm[2]);
+                const midi = (oct + 1) * 12 + pc;
+                const rel = (((midi - root) % 12) + 12) % 12;
+                if (intervals.includes(rel)) return noteStr;
+                let bestOffset = 0;
+                let bestDist = 99;
+                for (const iv of intervals) {
+                    for (const candidate of [iv - 12, iv, iv + 12]) {
+                        const dist = Math.abs(candidate - rel);
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestOffset = candidate - rel;
+                        }
+                    }
+                }
+                const snapped = clampNumber(midi + bestOffset, 12, 108);
+                return `${NOTE_NAMES[((snapped % 12) + 12) % 12]}${Math.floor(snapped / 12) - 1}`;
+            };
+            core.Pattern.prototype.scale = function (scaleArg: unknown) {
+                if (typeof this.withValue !== 'function') return this;
+                if (scaleArg && typeof scaleArg === 'object' && typeof (scaleArg as { _Pattern?: unknown })._Pattern !== 'undefined') {
+                    // Dynamic Pattern scale arguments: resolve per event when inner string is available
+                }
+                const { root, baseOctave, intervals } = parseScaleSpec(scaleArg);
+                return this.withValue((val: unknown) => {
+                    if (typeof val === 'number' && Number.isFinite(val)) {
+                        return degreeToNote(val, root, baseOctave, intervals);
+                    }
+                    if (typeof val === 'string') {
+                        if (/^-?\d+$/.test(val.trim())) {
+                            return degreeToNote(Number(val.trim()), root, baseOctave, intervals);
+                        }
+                        return snapNoteString(val, root, intervals);
+                    }
+                    if (val && typeof val === 'object') {
+                        const rec = val as Record<string, unknown>;
+                        if (typeof rec.note === 'number' && Number.isFinite(rec.note)) {
+                            return { ...rec, note: degreeToNote(rec.note, root, baseOctave, intervals) };
+                        }
+                        if (typeof rec.note === 'string') {
+                            const trimmed = rec.note.trim();
+                            return {
+                                ...rec,
+                                note: /^-?\d+$/.test(trimmed)
+                                    ? degreeToNote(Number(trimmed), root, baseOctave, intervals)
+                                    : snapNoteString(trimmed, root, intervals),
+                            };
+                        }
+                        if (rec.note === undefined && typeof rec.n === 'number' && Number.isFinite(rec.n) && rec.s === undefined) {
+                            const next: Record<string, unknown> = { ...rec, note: degreeToNote(rec.n, root, baseOctave, intervals) };
+                            delete next.n;
+                            return next;
+                        }
+                    }
+                    return val;
+                });
             };
         }
-        // Older Strudel builds don't ship .acidenv; provide a safe no-op so AI-suggested chains don't crash.
+        // Provide a real SuperDough filter-envelope implementation for .acidenv() so 303 acid chains squelch audibly.
         if (core.Pattern && !core.Pattern.prototype.acidenv) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.acidenv as no-op');
-            core.Pattern.prototype.acidenv = function () {
-                return this;
+            type FilterEnvelopeChain = {
+                lpenv?: (v: unknown) => FilterEnvelopeChain;
+                lps?: (v: number) => FilterEnvelopeChain;
+                lpd?: (v: number) => FilterEnvelopeChain;
+                lpattack?: (v: number) => FilterEnvelopeChain;
+            };
+            const applyAcidEnvelope = (base: FilterEnvelopeChain, depth: unknown): FilterEnvelopeChain => {
+                let next = base;
+                if (depth && typeof depth === 'object' && typeof (depth as { mul?: unknown }).mul === 'function') {
+                    if (typeof next.lpenv === 'function') next = next.lpenv((depth as { mul: (n: number) => unknown }).mul(7.5));
+                } else {
+                    const parsed = typeof depth === 'string' ? Number(depth) : typeof depth === 'number' ? depth : 0.7;
+                    const amount = clampNumber(Number.isFinite(parsed) ? parsed : 0.7, 0, 1);
+                    if (typeof next.lpenv === 'function') next = next.lpenv(Number((amount * 7.5).toFixed(2)));
+                }
+                if (typeof next.lps === 'function') next = next.lps(0.04);
+                if (typeof next.lpd === 'function') next = next.lpd(0.16);
+                if (typeof next.lpattack === 'function') next = next.lpattack(0.004);
+                return next;
+            };
+            core.Pattern.prototype.acidenv = function (depth: unknown = 0.7) {
+                try {
+                    return applyAcidEnvelope(this as unknown as FilterEnvelopeChain, depth);
+                } catch {
+                    return this;
+                }
             };
         }
 

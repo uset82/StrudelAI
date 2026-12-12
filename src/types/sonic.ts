@@ -122,6 +122,9 @@ export interface SonicSessionState {
     lastAnalysis?: {
         rms: number;
         peakFrequency: number;
+        peakDbfs?: number;
+        rmsDbfs?: number;
+        transport?: 'idle' | 'loading' | 'playing' | 'locked' | 'error';
     };
     // New: arrangement mode
     arrangement?: ArrangementState;
@@ -140,7 +143,7 @@ export type ServerToClientEvents = {
 
 export type ClientToServerEvents = {
     'sonic:command': (text: string) => void; // Voice command transcribed
-    'sonic:analysis': (analysis: { rms: number; peakFrequency: number }) => void;
+    'sonic:analysis': (analysis: NonNullable<SonicSessionState['lastAnalysis']>) => void;
     'sonic:togglePlayback': () => void;
 };
 

@@ -102,6 +102,7 @@ function parseKey(prompt: string) {
 
 function parseMood(prompt: string) {
     const moods: Array<[string, RegExp]> = [
+        ['warm', /\bwarm\b/i],
         ['dark', /\b(dark|evil|menacing|moody)\b/i],
         ['uplifting', /\b(uplifting|euphoric|bright|happy|anthemic)\b/i],
         ['aggressive', /\b(aggressive|heavy|hard|raw|angry)\b/i],
@@ -199,8 +200,14 @@ function energyForDensity(density: string, genre: GenreKey) {
     return 'balanced';
 }
 
+function densityForPrompt(genre: GenreKey, prompt: string) {
+    if (genre === 'house' && /\b(?:short|sparse|stripped[- ]back)\b/i.test(prompt)) return 'sparse';
+    return (GENRE_STYLE_TRAITS[genre] || GENRE_STYLE_TRAITS.generic).density;
+}
+
 function buildQualityTarget(params: {
     genre: GenreKey;
+    prompt: string;
     references: string[];
     traits: typeof GENRE_STYLE_TRAITS.generic;
 }) {
@@ -214,7 +221,7 @@ function buildQualityTarget(params: {
         rhythmicFeel: params.traits.drumFeel,
         harmony: params.traits.harmony,
         arrangement: params.traits.arrangement,
-        energy: energyForDensity(params.traits.density, params.genre),
+        energy: energyForDensity(densityForPrompt(params.genre, params.prompt), params.genre),
         soundDesign: params.traits.soundPalette,
         requiredTracks: params.traits.requiredTracks,
         requiredCodeTraits: REQUIRED_CODE_TRAITS[params.genre] || params.traits.soundPalette,
@@ -275,7 +282,7 @@ export function buildMusicBrief(
             ...(workstation?.bars ? [`Workstation length: ${workstation.bars} bars.`] : []),
             ...(workstation?.musicalKey ? [`Workstation key: ${workstation.musicalKey}.`] : []),
         ],
-        qualityTarget: buildQualityTarget({ genre: templateId, references, traits: fallbackTraits }),
+        qualityTarget: buildQualityTarget({ prompt, genre: templateId, references, traits: fallbackTraits }),
         currentBpm: context.currentBpm,
         contextSummary: summarizeContext(context),
         variationSeed: seed,
@@ -407,7 +414,7 @@ export function buildTheoryPlan(brief: MusicBrief): TheoryPlan {
         arrangement: (brief as BriefWithWorkstation).workstationBars
             ? `${(brief as BriefWithWorkstation).workstationBars}-bar loop. ${traits.arrangement}`
             : traits.arrangement,
-        density: traits.density,
+        density: densityForPrompt(brief.genre, brief.prompt),
         variationSeed: brief.variationSeed,
     };
 }
@@ -580,7 +587,7 @@ function cleanVoiceForPrompt(brief: MusicBrief): string | null {
     return `note(m("<${keyBase}4 e4 g4> ~ <g4 b4 d5> ~")).s("sawtooth").vowel("a").slow(4).room(0.85).gain(0.36)`;
 }
 
-function genreTracks(brief: MusicBrief): TrackMap {
+function genreTracks(brief: MusicBrief, theory: TheoryPlan): TrackMap {
     const seed = brief.variationSeed;
     switch (brief.genre) {
         case 'rock':
@@ -617,14 +624,24 @@ function genreTracks(brief: MusicBrief): TrackMap {
                 voice: null,
                 fx: null,
             };
-        case 'house':
+        case 'house': {
+            const sparse = theory.density === 'sparse';
+            const dark = brief.mood.includes('dark');
+            const warm = brief.mood.includes('warm');
+            const clearBass = /\bclear\s+bass(?:\s*line)?\b/i.test(brief.prompt);
+            const drums = "s('RolandTR808_bd*4').gain(0.9), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.66), s('~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh ~ RolandTR909_hh').gain(0.28).hpf(7000)";
             return {
-                drums: "stack(s('RolandTR808_bd*4').gain(0.9), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.66), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.28).hpf(7000), s('RolandTR909_hh*8').gain(0.12).hpf(7600))",
-                bass: "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.008).decay(0.22).lpf(650).gain(0.64)",
-                melody: "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.28).slow(2)",
+                drums: sparse ? 'stack(' + drums + ')' : 'stack(' + drums + ", s('RolandTR909_hh*8').gain(0.12).hpf(7600))",
+                bass: clearBass
+                    ? "note(m('~ ~ c2 ~ ~ ~ g1 ~ ~ ~ c2 ~ ~ ~ ~ d2')).s('triangle').att(0.008).decay(0.18).lpf(850).gain(0.66)"
+                    : "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.008).decay(0.22).lpf(650).gain(0.64)",
+                melody: dark || warm || sparse
+                    ? "note(m('~ [g3,c4,e4] ~ [a3,c4,e4]')).s('piano').decay(0.16).room(0.2).hpf(300).lpf(" + (dark ? 1600 : 3200) + ").gain(0.18)"
+                    : "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.28).slow(2)",
                 voice: null,
-                fx: "s('pink').lpf(sine.range(600, 7500).slow(16)).gain(sine.range(0.03, 0.16).slow(16)).room(0.32)",
+                fx: sparse ? null : "s('pink').lpf(sine.range(600, 7500).slow(16)).gain(sine.range(0.03, 0.16).slow(16)).room(0.32)",
             };
+        }
         case 'techno':
             return {
                 drums: "stack(s('RolandTR909_bd*4').gain(0.98), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.82), s('RolandTR909_hh*16').gain(0.32), s('~ RolandTR909_oh ~ RolandTR909_oh').gain(0.18))",
@@ -676,7 +693,7 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
     }
 
     const drumTemplate = composeDrumTemplateTracks(brief);
-    const baseTracks = drumTemplate || studioTracks(brief, sound) || genreTracks(brief);
+    const baseTracks = drumTemplate || studioTracks(brief, sound) || genreTracks(brief, theory);
     const contextual = intent.kind === 'modify_current_track'
         || intent.kind === 'repair_current_context'
         || intent.kind === 'style_reference';

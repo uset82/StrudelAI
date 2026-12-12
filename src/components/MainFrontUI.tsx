@@ -4,24 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, ChevronDown, ChevronRight, FileMusic, Folder, FolderOpen, ListMusic, MoreHorizontal, Plus, SlidersHorizontal, Waves, X, Mic, Drum, Guitar, Keyboard, Music2, type LucideIcon } from 'lucide-react';
 import type { ArrangementState, InstrumentType } from '@/types/sonic';
 import type { ProjectBrowserAction, ProjectBrowserExtensionProps } from './studioChromeTypes';
+import { STUDIO_LIBRARY_TEMPLATES, STUDIO_QUICK_STYLES } from '@/lib/studio/libraryPresets';
 import styles from './MainFrontUI.module.css';
 import '@/styles/optical-key.css';
 
-const templates = [
-    { name: 'Berlin Industrial Techno', bpm: 136, prompt: 'Dark Berlin techno with a 909 kick, rolling bass and filtered stabs at 136 BPM' },
-    { name: 'Midnight Rhodes Chill', bpm: 86, prompt: 'Dusty lo-fi hip hop with warm Rhodes chords, vinyl texture and relaxed drums at 86 BPM' },
-    { name: 'Analog Outrun 1984', bpm: 124, prompt: 'Retro outrun synthwave with driving analog bass, gated snare and a bright lead at 124 BPM' },
-    { name: 'Deep Space Drone', bpm: 72, prompt: 'Space ambient drone with slowly evolving pads, pitch shimmer and a subtle sub pulse at 72 BPM' },
-];
-
-const quickStyles = [
-    ['Berlin Techno 909', templates[0].prompt],
-    ['Acid House 303', 'Acid house with a resonant 303 bassline and 909 drums'],
-    ['Deep Melodic House', 'Deep melodic house with a punchy kick, sub bass and warm chords'],
-    ['Lo-Fi Chillhop', templates[1].prompt],
-    ['Liquid Drum & Bass', 'Liquid drum and bass with rolling breaks and a deep Reese bass at 174 BPM'],
-    ['Ambient Drone', templates[3].prompt],
-];
+const templates = STUDIO_LIBRARY_TEMPLATES;
+const quickStyles = STUDIO_QUICK_STYLES;
 
 type LibraryAction = (prompt: string) => void;
 

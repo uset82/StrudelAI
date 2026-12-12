@@ -48,11 +48,18 @@ async function main() {
         history.push({ role: 'user', content: prompt }, { role: 'assistant', content: reply.message });
     }
     const spanishPrompt = 'toca una salsa';
-    const unavailable = await (await post({ prompt: spanishPrompt, codingContext: { history } })).json();
+    const customPrompt = 'Make a dark house groove at 122 BPM';
+    const unavailable = await (await post({ prompt: customPrompt, codingContext: { history } })).json();
+    assert.equal(unavailable.type, 'chat');
+    assert.equal(unavailable.failureCode, 'not_configured');
     assert.equal(unavailable.retry, true);
     assert.equal(unavailable.builtInAvailable, true);
-    assert.match(unavailable.message, /estudio/);
-    for (const codingContext of [undefined, { history, action: 'builtin' }]) {
+    assert.match(unavailable.message, /built-in take.*122 BPM/);
+    const local = await (await post({ prompt: customPrompt, codingContext: { history, action: 'builtin' } })).json();
+    assert.equal(local.type, 'update_tracks');
+    assert.equal(local.bpm, 122);
+    assert.equal(local.author, 'builtin');
+    for (const codingContext of [undefined, { history }, { history, action: 'builtin' }]) {
         const take = await (await post({ prompt: spanishPrompt, codingContext, currentState: fixture })).json();
         assert.equal(take.type, 'update_tracks');
         assert.match(take.thought, /tumbao/);

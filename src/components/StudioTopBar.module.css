@@ -17,7 +17,7 @@
     box-shadow: inset 0 1px 0 rgba(196, 227, 138, 0.12);
     color: var(--g3d-bone, #eef2eb);
     font: 500 13px/1.35 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
-    overflow: hidden;
+    overflow: visible;
 }
 
 .brand, .transport, .readouts, .meters, .status, .docks, .settings {

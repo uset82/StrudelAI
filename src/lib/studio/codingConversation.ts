@@ -1,8 +1,24 @@
 import type { CodingContext, CodingResponse } from '@/lib/music-agent/codingContract';
+import { TrackMapSchema } from '@/lib/music-agent/types';
 import { buildDisplayCode } from '@/lib/music-agent/soundDesign';
 import type { TrackMap } from '@/lib/music/genreTemplates';
 import type { CodingEditorAdapter, CodingEditorDocument } from './codingEditorAdapter';
 import { checkAssistantEdit } from './editorBridge';
+
+// Check the wire response before any code can be applied to the live workspace.
+export function isCodingReply(data: unknown): data is CodingResponse {
+    if (!data || typeof data !== 'object') return false;
+    const value = data as Record<string, unknown>;
+    if (value.type === 'chat') return (value.author === 'studio' || value.author === 'openrouter')
+        && typeof value.message === 'string' && (value.retry === undefined || value.retry === true)
+        && (value.builtInAvailable === undefined || value.builtInAvailable === true);
+    if (typeof value.thought !== 'string' || (value.disposition !== 'play' && value.disposition !== 'draft')) return false;
+    const validTempo = typeof value.bpm === 'number' && Number.isInteger(value.bpm) && value.bpm >= 40 && value.bpm <= 240;
+    if (value.type === 'code_proposal') return value.author === 'openrouter' && typeof value.source === 'string'
+        && (value.bpm === undefined || validTempo);
+    return value.type === 'update_tracks' && (value.author === 'openrouter' || value.author === 'builtin')
+        && validTempo && TrackMapSchema.strict().safeParse(value.tracks).success;
+}
 
 export type CodingReview = {
     source: string;
@@ -15,7 +31,8 @@ export type CodingReview = {
     workspace?: boolean;
     problem?: string;
 };
-export type CodingFailure = { message: string; builtInAvailable: boolean };
+export const CODING_REQUEST_LIMIT_MS = 16_000;
+export type CodingFailure = { message: string; builtInAvailable: boolean; requireChange?: true };
 type ChatView = { review: CodingReview | null; failure: CodingFailure | null };
 type Resend = (action?: 'builtin') => Promise<void>;
 type Draft = {
@@ -70,12 +87,12 @@ export class CodingConversation {
         };
     }
     clearFailure() { this.retry = undefined; if (this.state.failure) this.show({ failure: null }); }
-    failed(message: string, retry: Resend, builtInAvailable = false) {
+    failed(message: string, retry: Resend, builtInAvailable = false, requireChange = false) {
         this.retry = retry;
         this.lastRequestError = message.slice(0, 500);
-        this.show({ failure: { message, builtInAvailable } });
+        this.show({ failure: { message, builtInAvailable, ...(requireChange && { requireChange: true }) } });
     }
-    retryRequest = () => this.retry?.();
+    retryRequest = () => this.state.failure?.requireChange ? undefined : this.retry?.();
     tryBuiltIn = () => this.state.failure?.builtInAvailable ? this.retry?.('builtin') : undefined;
     stopped() {
         const review = this.state.review;
@@ -100,7 +117,7 @@ export class CodingConversation {
         }
         if (reply.type === 'chat') {
             log(reply.author === 'openrouter' ? 'OpenRouter · ' + reply.message : reply.message);
-            if (reply.retry) this.failed(reply.message, retry, reply.builtInAvailable);
+            if (reply.retry) this.failed(reply.message, retry, reply.builtInAvailable, base?.applyInWorkspace);
             else this.lastRequestError = undefined;
             this.remember(prompt, reply.message);
             return;
@@ -115,7 +132,7 @@ export class CodingConversation {
         const validation = checkAssistantEdit(base.source, source);
         if (!validation.ok) {
             const message = 'The proposed code failed editor validation: ' + validation.diagnostics.join(' ');
-            this.failed(message, retry);
+            this.failed(message, retry, false, base.applyInWorkspace);
             log(message);
             return;
         }

@@ -524,7 +524,9 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
         }, context);
     }
 
-    const clearTrackMatch = normalized.match(/\b(?:remove|delete|clear|mute)\s+(bass|melody|voice|fx)\b/);
+    // “With a clear bass line” describes the mix. Only an imperative “clear bass” removes it.
+    const clearTrackMatch = normalized.replace(/\bwith\s+(?:a\s+)?clear\s+/g, 'with ')
+        .match(/\b(?:remove|delete|clear|mute)\s+(bass|melody|voice|fx)\b/);
     if (clearTrackMatch) {
         const trackId = clearTrackMatch[1] as InstrumentType;
         return buildIntent({

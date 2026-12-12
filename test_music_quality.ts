@@ -699,6 +699,23 @@ const localFunkPipeline = buildLocalMusicAgentPipeline({ prompt: 'funky groove',
 assert.equal(localFunkPipeline.brief.genre, 'funk');
 assert.equal(localFunkPipeline.validation.valid, true, JSON.stringify(localFunkPipeline.validation.issues));
 assert.match(localFunkPipeline.tracks.bass || '', /~/, 'funk bass should include syncopated rests');
+const warmHouse = buildLocalMusicAgentPipeline({
+    prompt: 'Make a short warm house groove with a clear bassline',
+    enableOpenRouter: false,
+});
+assert.equal(warmHouse.brief.genre, 'house');
+assert.equal(warmHouse.brief.requestedScope, 'full_arrangement');
+assert.ok(warmHouse.brief.mood.includes('warm'));
+assert.ok(warmHouse.bpm >= 120 && warmHouse.bpm <= 128);
+assert.equal(warmHouse.theory.density, 'sparse');
+assert.equal(warmHouse.validation.valid, true);
+assert.equal(warmHouse.review.listenability, true);
+assert.match(warmHouse.tracks.bass || '', /triangle/);
+assert.match(warmHouse.tracks.melody || '', /piano/);
+assert.equal(warmHouse.tracks.voice, null);
+assert.equal(warmHouse.tracks.fx, null);
+assert.deepEqual(routeMusicIntent('clear bass', buildMusicContext({})).clearTracks, ['bass']);
+assert.deepEqual(routeMusicIntent('Make a house beat with a clear bass line', buildMusicContext({})).clearTracks, []);
 // Regression root causes covered here:
 // weak deterministic templates, incomplete genre-trait validation, under-specified
 // artist/concept interpretation, and generic fallback code reaching the workspace.
@@ -1185,12 +1202,28 @@ async function verifyStudioPlaybackPatterns() {
     assert.deepEqual([3, 4, 5, 6].map(bar => count(loop, bar)), [0, 4, 0, 4], 'loop and resume align to the shared scheduler origin');
     sub.volume = 0;
     assert.equal(buildArrangementCode(bassSolo), 'silence', 'a zero fader schedules no audio on its solo lane');
-    for (const arrangement of [localRockPipeline, electronicDemo]) {
+    for (const arrangement of [localRockPipeline, electronicDemo, warmHouse]) {
         for (const [role, code] of Object.entries(arrangement.tracks)) {
             if (!code || code === 'silence') continue;
             const { pattern } = await strudelCore.evaluate(code);
             const haps = pattern.queryArc(0, 4);
             assert.ok(haps.length > 0, `${arrangement.brief.genre} ${role} should schedule events in the installed engine`);
+            if (arrangement === warmHouse) {
+                type Event = { value: { s: string }; whole: { begin: number } };
+                const onsets = (sound: string) => pattern.queryArc(0, 1)
+                    .filter((hit: Event) => hit.value.s === sound)
+                    .map((hit: Event) => Number(hit.whole.begin));
+                if (role === 'drums') {
+                    assert.deepEqual(onsets('RolandTR808_bd'), [0, 1 / 4, 1 / 2, 3 / 4]);
+                    assert.deepEqual(onsets('RolandTR909_cp'), [1 / 4, 3 / 4]);
+                    assert.deepEqual(onsets('RolandTR909_hh'), [1 / 8, 3 / 8, 5 / 8, 7 / 8]);
+                }
+                if (role === 'bass') {
+                    const notes = onsets('triangle');
+                    assert.ok(notes.length >= 3 && notes.every((onset: number) => onset % 0.25 !== 0),
+                        'the bass leaves room for each quarter-note kick');
+                }
+            }
             if ((arrangement === localRockPipeline && (role === 'drums' || role === 'melody')) ||
                 (arrangement === electronicDemo && (role === 'drums' || role === 'bass' || role === 'melody'))) {
                 const bar1 = JSON.stringify(pattern.queryArc(0, 1).map((h: { value: unknown }) => h.value));

@@ -210,7 +210,7 @@ export function DJPlatterWheel({
             type="button"
             aria-pressed={isPlaying}
             aria-label={`${deckId} platter`}
-            title={onBeginScratch ? 'Drag vinyl to scratch, drag the outer rim to bend pitch, or tap for transport' : 'Tap for transport'}
+            title={onBeginScratch ? 'Drag vinyl to scratch, drag the outer rim to bend pitch, or tap for transport' : onJogBend ? 'Drag the outer rim to bend pitch, flick back to spinback, or tap for transport' : 'Tap for transport'}
             onClick={(event) => {
                 if (suppressNextClickRef.current) {
                     suppressNextClickRef.current = false;
@@ -272,6 +272,10 @@ export function DJPlatterWheel({
                     onJogBend?.(bend);
                     setBendPct(Number((bend * 100).toFixed(1)));
                     setGestureMode('bend');
+                    return;
+                }
+
+                if (!onBeginScratch) {
                     return;
                 }
 

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
-    approvalIdFor, checkAssistantEdit, EDITOR_DIFF_LIMIT, editorCommandResultSchema, editorError, editorSnapshotSchema,
+    approvalIdFor, checkAssistantEdit, EDITOR_COMMAND_TTL_MS, EDITOR_DIFF_LIMIT, editorCommandResultSchema, editorError, editorSnapshotSchema,
     editorTargetError, lineDiff, normalizeEditorSource, validateEditorCode, type EditorCommand, type EditorSnapshot,
 } from '../src/lib/studio/editorBridge';
 import {
@@ -13,8 +13,9 @@ import { StudioLocalError } from './studio-local-project';
 
 const PREVIEW_LIMIT = 20;
 const PREVIEW_TTL_MS = 10 * 60_000;
-const BROWSER_TIMEOUT_MS = 8_000;
 const BROWSER_POLL_MS = 150;
+// Keep polling through broker expiry. A paused owner must not get a fresh delivery after a timeout.
+const BROWSER_TIMEOUT_MS = EDITOR_COMMAND_TTL_MS + 2 * BROWSER_POLL_MS;
 
 const empty = z.strictObject({});
 const pairInput = z.strictObject({ code: z.string().regex(/^[A-Za-z0-9_-]{24}$/) });
@@ -176,7 +177,10 @@ export function createStudioEditorMcp(broker = STUDIO_PAIRING_LOOPBACK) {
         const reply = await readEditor(credentials);
         if (!reply.ok) return reply;
         const current = reply.snapshot;
-        const known = observed?.documentId === documentId && observed.revision === expectedRevision ? observed : current;
+        const known = observed;
+        if (!known) return editorError('revision_conflict', 'Read get_project_state before previewing an editor revision.');
+        if (known.documentId !== documentId) return editorError('document_changed');
+        if (known.revision !== expectedRevision) return editorError('revision_conflict');
         const conflict = editorTargetError(current, {
             action: 'undo', room: known.room, documentId, expectedRevision, sourceHash: known.sourceHash,
         });
@@ -186,14 +190,13 @@ export function createStudioEditorMcp(broker = STUDIO_PAIRING_LOOPBACK) {
         if (!validation.ok) return editorError('invalid_code', undefined, validation.diagnostics);
         const { diff, changedLines } = lineDiff(current.source, normalized);
         if (!diff) return { ok: false, error: { code: 'no_changes', message: 'The proposed source matches the current editor text.' } };
+        const { room } = current;
         const binding = {
-            sessionId: credentials.sessionId, documentId, expectedRevision, sourceHash: current.sourceHash, newSourceHash: sourceHash(normalized),
+            sessionId: credentials.sessionId, room, documentId, expectedRevision, sourceHash: current.sourceHash, newSourceHash: sourceHash(normalized),
         };
         const approvalId = approvalIdFor(binding, sourceHash);
         prunePreviews();
         const previous = previews.get(approvalId);
-        const { room } = current;
-        if (previous && previous.room !== room) return editorError('document_changed');
         const requestId = previous?.requestId ?? randomUUID();
         previews.delete(approvalId);
         previews.set(approvalId, {
@@ -265,7 +268,10 @@ export function createStudioEditorMcp(broker = STUDIO_PAIRING_LOOPBACK) {
     }
 
     function stop() {
-        return pairing ? sendCommand(pairing, { action: 'stop' }) : editorError('not_paired');
+        if (!pairing) return editorError('not_paired');
+        if (!pairing.scopes.includes('perform')) return editorError('insufficient_scope');
+        const target = observed && { room: observed.room, documentId: observed.documentId };
+        return sendCommand(pairing, { action: 'stop', ...(target && { target }) });
     }
 
     const handlers = {

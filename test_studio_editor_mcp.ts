@@ -138,9 +138,9 @@ function workspaceEditor(): EditorSnapshot {
     };
 }
 
-async function fixture(context: TestContext) {
+async function fixture(context: TestContext, realTime = false) {
     let now = Date.now();
-    const broker = new RecordingBroker({ now: () => now });
+    const broker = new RecordingBroker({ now: realTime ? Date.now : () => now });
     const server = createStudioPairingHttpServer('http://127.0.0.1:3171', broker);
     const tabs: FakeCodeTab[] = [];
     const client = new Client({ name: 'studio-editor-pairing-test', version: '1.0.0' });
@@ -236,6 +236,7 @@ test('stdio MCP advertises and executes the approved editor workflow', { timeout
     assert.ok(invalid.diagnostics?.length);
 
     const tab = await pair();
+    await fails('preview_edit', 'revision_conflict', PREVIEW);
     assert.deepEqual(await ok('get_project_state'), { sessionId: tab.owner.sessionId, ...workspaceEditor() });
     const preview = await ok('preview_edit', PREVIEW);
     assert.match(String(preview.diff), /-.*lpf\(800\)\n/);
@@ -288,10 +289,12 @@ test('stdio MCP binds approvals to the displayed document and refuses to undo ty
     tab.update({ room: 'a-different-room' });
     await fails('apply_code', 'document_changed', first);
     await fails('run_code', 'document_changed', TARGET);
+    await fails('stop_playback', 'document_changed');
     tab.update({ room: ROOM, visible: false });
     await fails('apply_code', 'editor_not_visible', first);
     tab.update({ visible: true, revision: 5, source: MANUAL, sourceHash: hash(MANUAL) });
     await fails('apply_code', 'revision_conflict', first);
+    await fails('preview_edit', 'revision_conflict', { ...PREVIEW, expectedRevision: 5 });
     assert.equal(tab.editor.source, MANUAL);
     assert.deepEqual(tab.actions, []);
 
@@ -345,11 +348,12 @@ test('stdio MCP distinguishes revocation, a lost tab, an expired lease, and an o
     assert.deepEqual(await ok('validate_code', { source: BEFORE }), { valid: true, diagnostics: [] });
 });
 
-test('stdio MCP returns browser_timeout when no owner acknowledges the editor request', { timeout: 35_000 }, async (context) => {
-    const { ok, fails, pair } = await fixture(context);
+test('stdio MCP times out only after an unresponsive owner can no longer receive the command', { timeout: 35_000 }, async (context) => {
+    const { ok, fails, pair } = await fixture(context, true);
     const tab = await pair();
     tab.pause();
     await ok('get_project_state');
     await fails('run_code', 'browser_timeout', TARGET);
+    tab.update({ visible: true });
     assert.deepEqual(tab.actions, []);
 });

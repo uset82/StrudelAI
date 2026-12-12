@@ -24,11 +24,13 @@ export const codingContextSchema = z.object({
 export type CodingDocument = z.infer<typeof codingDocumentSchema>;
 export type CodingContext = z.infer<typeof codingContextSchema>;
 export type CodingDisposition = 'draft' | 'play';
+export const CODING_PROVIDER_TIMEOUT_MS = 12_000;
+export type CodingFailureCode = 'timeout' | 'quota' | 'invalid_response' | 'unavailable' | 'not_configured';
 export type CodingProposal = {
     type: 'code_proposal'; source: string; thought: string; bpm?: number; author: 'openrouter';
     disposition: CodingDisposition; documentId?: string; baseRevision?: number; sourceHash?: string;
 };
 export type CodingResponse = CodingProposal
-    | { type: 'chat'; message: string; author: 'openrouter' | 'studio'; retry?: true; builtInAvailable?: true }
+    | { type: 'chat'; message: string; author: 'openrouter' | 'studio'; retry?: true; builtInAvailable?: true; failureCode?: CodingFailureCode }
     | { type: 'update_tracks'; thought: string; bpm: number; tracks: TrackMap;
         author: 'openrouter' | 'builtin'; disposition: CodingDisposition };

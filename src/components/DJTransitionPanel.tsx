@@ -24,7 +24,7 @@ type Props = {
 };
 
 const button =
-    'min-h-8 rounded border border-white/14 bg-[#151922] px-2.5 py-1 text-xs font-medium text-slate-100 transition-colors hover:border-sky-400/55 disabled:opacity-40';
+    'min-h-8 rounded border border-white/14 bg-[#141f19] px-2.5 py-1 text-xs font-medium text-[#eef2eb] transition-colors hover:border-[#e6a652]/60 disabled:opacity-40';
 
 export function DJTransitionPanel({
     proposal,
@@ -81,28 +81,28 @@ export function DJTransitionPanel({
     return (
         <section
             aria-label="DJ phrase transition"
-            className="flex flex-wrap items-start justify-between gap-2.5 rounded-md border border-white/10 bg-[#0e1218] p-3 text-xs text-slate-300"
+            className="flex flex-wrap items-start justify-between gap-2.5 rounded-md border border-white/10 bg-[#0c140f] p-3 text-xs text-[#b9c8ba]"
         >
             <div className="min-w-[220px] flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-100">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-[#eef2eb]">
                         Phrase Transition
                     </h3>
-                    <span className="text-[11px] text-slate-400 tabular-nums">
+                    <span className="text-[11px] text-[#8ca08e] tabular-nums">
                         {names[intent.from]} ({intent.from}) → {names[destination]} ({destination}) · {intent.bars} bars
                     </span>
                 </div>
 
-                <p aria-label="DJ deck grids" className="text-[11px] text-slate-400 tabular-nums">
+                <p aria-label="DJ deck grids" className="text-[11px] text-[#8ca08e] tabular-nums">
                     {grids}
                 </p>
 
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <label className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                    <label className="inline-flex items-center gap-1 text-[11px] text-[#b9c8ba]">
                         From
                         <select
                             aria-label="Transition source deck"
-                            className="min-h-8 rounded border border-white/12 bg-[#151922] px-2 py-0.5 text-slate-100"
+                            className="min-h-8 rounded border border-white/12 bg-[#141f19] px-2 py-0.5 text-[#eef2eb]"
                             disabled={!!running}
                             value={intent.from}
                             onChange={(event) =>
@@ -114,11 +114,11 @@ export function DJTransitionPanel({
                         </select>
                     </label>
 
-                    <label className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                    <label className="inline-flex items-center gap-1 text-[11px] text-[#b9c8ba]">
                         Bars
                         <select
                             aria-label="Transition length in bars"
-                            className="min-h-8 rounded border border-white/12 bg-[#151922] px-2 py-0.5 text-slate-100"
+                            className="min-h-8 rounded border border-white/12 bg-[#141f19] px-2 py-0.5 text-[#eef2eb]"
                             disabled={!!running}
                             value={intent.bars}
                             onChange={(event) =>
@@ -135,11 +135,11 @@ export function DJTransitionPanel({
                     </label>
 
                     {onStyleChange && (
-                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                        <label className="inline-flex items-center gap-1 text-[11px] text-[#b9c8ba]">
                             Curve
                             <select
                                 aria-label="Transition mix style"
-                                className="min-h-8 rounded border border-white/12 bg-[#151922] px-2 py-0.5 text-slate-100"
+                                className="min-h-8 rounded border border-white/12 bg-[#141f19] px-2 py-0.5 text-[#eef2eb]"
                                 disabled={!!running}
                                 value={style}
                                 onChange={(event) =>
@@ -156,23 +156,23 @@ export function DJTransitionPanel({
                 </div>
 
                 {review && (
-                    <p className={review.ready ? 'text-sky-200 tabular-nums' : 'text-amber-200'}>
+                    <p className={review.ready ? 'text-emerald-200 tabular-nums' : 'text-amber-200'}>
                         {review.note}
                     </p>
                 )}
                 {status && (
-                    <p role="status" className="text-slate-200 tabular-nums">
+                    <p role="status" className="text-[#eef2eb] tabular-nums">
                         {status}
                     </p>
                 )}
                 {notice && (
-                    <p role="status" className="text-slate-200 tabular-nums">
+                    <p role="status" className="text-[#eef2eb] tabular-nums">
                         {notice}
                     </p>
                 )}
 
                 <details className="pt-0.5">
-                    <summary className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200">
+                    <summary className="cursor-pointer text-[11px] text-[#8ca08e] hover:text-[#eef2eb]">
                         Import CLI or MCP transition plan
                     </summary>
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -180,7 +180,7 @@ export function DJTransitionPanel({
                             aria-label="Transition plan JSON"
                             rows={2}
                             maxLength={4096}
-                            className="min-w-[180px] flex-1 rounded border border-white/10 bg-[#080a0d] p-2 font-mono text-slate-200"
+                            className="min-w-[180px] flex-1 rounded border border-white/10 bg-[#080e0b] p-2 font-mono text-[#eef2eb]"
                             value={portable}
                             disabled={!!running}
                             onChange={(event) => {

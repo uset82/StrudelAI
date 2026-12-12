@@ -1018,7 +1018,7 @@ const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
     ['rock', /\b(rockl?|rokc|rocl|rokk|rock\s*en\s*espa[ñn]ol|guitar|guitarra|riff|power\s*chords?|distorted\s*guitar|guitarra\s*distorsionada|grunge|hard\s*rock|rock\s*pesado|folk|acoustic|ac[uú]stico|indie|alternative|nirvana|foo\s*fighters|ac\/?dc|led\s*zeppelin|queen|the\s*beatles|beatles|arctic\s*monkeys|radiohead|weezer|red\s*hot\s*chili\s*peppers|rhcp|oasis|pink\s*floyd|rolling\s*stones|deep\s*purple)\b/i],
     ['techno', /\b(techno|tekno|tehno|rave|industrial|tech house|electr[oó]nica|m[uú]sica\s*electr[oó]nica|daft\s*punk|kraftwerk|deadmau5|justice)\b/i],
     ['jazz', /\b(jazz|jaz|jazzy|swing|blues|bossa(?:\s*nova)?|miles\s*davis|coltrane)\b/i],
-    ['funk', /\b(funk|fnuk|funky|groove|disco|nu-?disco|earth\s*wind\s*(?:and|&)\s*fire|chic|parliament|funkadelic)\b/i],
+    ['funk', /\b(funk|fnuk|funky|disco|nu-?disco|earth\s*wind\s*(?:and|&)\s*fire|chic|parliament|funkadelic)\b/i],
     ['latin', /\b(latin|latino|m[uú]sica\s*latina|cumbia|reggaet[oó]n|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee|rosal[íi]a)\b/i],
     ['reggae', /\b(reggae|dub(?!\s*step)|ska|bob\s*marley)\b/i],
     ['trance', /\b(trance|uplifting|euphoric|edm|progressive|big room|festival|dubstep|bass\s*music|tiesto|tiësto|armin\s+van\s+buuren|skrillex|calvin\s*harris|david\s*guetta|avicii)\b/i],
@@ -1027,6 +1027,8 @@ const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
     ['ambient', /\b(ambient|ambiental|m[uú]sica\s*ambiental|atmospheric|atmosf[eé]rico|chill|relax|relajante|calm|tranquilo|peaceful|dreamy|ethereal|soundscape|drone|meditation|meditaci[oó]n|brian\s*eno)\b/i],
     ['house', /\b(house|hous|deep\s*house|groovy)\b/i],
     ['pop', /\b(pop|catchy|radio|taylor\s*swift|dua\s*lipa|billie\s*eilish|lady\s*gaga)\b/i],
+    // A groove describes the rhythm. Use the funk default only in the absence of a style.
+    ['funk', /\bgroove\b/i],
 ];
 
 export function detectGenre(prompt: string): GenreKey | null {

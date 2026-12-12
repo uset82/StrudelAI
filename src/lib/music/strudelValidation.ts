@@ -25,7 +25,7 @@ export type ValidationResult = {
     issues: TrackValidationIssue[];
 };
 
-const SAFE_TRACK_START = /^(stack|note|s|sound|sample|seq|cat|silence|m)\s*\(/i;
+const SAFE_TRACK_START = /^(stack|slowcat|fastcat|note|n|s|sound|sample|seq|cat|silence|m)\s*\(/i;
 const UNSUPPORTED_METHODS = [
     /\.bank\s*\(/i,
     /\.slider\s*\(/i,

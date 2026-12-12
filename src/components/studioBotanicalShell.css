@@ -39,13 +39,41 @@
 .wb-botanical .wb-assistant { padding: 0; width: clamp(293px,25.2vw,470px) !important; }
 .wb-botanical .wb-assistant[style] { width: revert-layer !important; width: var(--chat-resized-width) !important; }
 .wb-botanical .wb-chat-divider { display: grid; width: 6px; left: -6px; background: transparent; color: transparent; }
-.wb-botanical .wb-browser::after {
+.wb-botanical[data-workspace="garden"] .wb-browser::after {
     content: ''; position: absolute; bottom: -30px; left: -13px;
     width: min(131%, 342px); height: min(61%, 430px);
     background: url('/garden/foliage-left.webp') left bottom / 100% auto no-repeat;
     mask-image: linear-gradient(transparent, #000 31%);
     filter: blur(1.15px) saturate(1.13);
     pointer-events: none; z-index: 1;
+}
+.wb-on-air-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid rgba(230, 166, 82, 0.55);
+    border-radius: 999px;
+    background: linear-gradient(145deg, #3b2b17, #1c150c);
+    color: #f6b765;
+    font: 700 10px/1 var(--font-geist-mono, monospace);
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+}
+.wb-on-air-pill button {
+    min-height: 18px;
+    padding: 0 5px;
+    border: 1px solid rgba(230, 166, 82, 0.45);
+    border-radius: 999px;
+    background: rgba(14, 22, 17, 0.72);
+    color: #eef2eb;
+    font: 600 9.5px/1 var(--font-ui, sans-serif);
+    cursor: pointer;
+}
+.wb-on-air-pill button:hover {
+    border-color: #f6b765;
+    color: #f6b765;
 }
 .wb-botanical[data-workspace="arrangement"] .wb-assistant:not([style]) {
     width: clamp(300px, 20.5vw, 390px) !important;

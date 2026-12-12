@@ -209,7 +209,7 @@ test('another room cannot read or acknowledge the family; disconnect is recovera
     assert.throws(() => broker.submitGardenVariation(other.sessionId, client.token, request), expectCode('unauthorized'));
     assert.throws(() => broker.sync(other.sessionId, owner.ownerToken, { snapshot: pairedSnapshot }), expectCode('unauthorized'));
     broker.revoke(owner.sessionId, owner.ownerToken);
-    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('unauthorized'));
+    assert.throws(() => broker.inspect(owner.sessionId, client.token), expectCode('pairing_revoked'));
 });
 
 test('the loopback HTTP bridge and IDE client exchange the same request and candidate IDs', { timeout: 15_000 }, async () => {
@@ -291,7 +291,7 @@ test('the loopback HTTP bridge and IDE client exchange the same request and cand
         });
         const disconnected = await live.run('garden_inspect', {});
         assert.equal(disconnected.ok, false);
-        assert.equal(disconnected.error?.code, 'unauthorized');
+        assert.equal(disconnected.error?.code, 'pairing_revoked');
     } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }

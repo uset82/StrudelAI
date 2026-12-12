@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react';
-import { Brain, ChevronDown, Menu } from 'lucide-react';
+import { ArrowLeft, Brain, ChevronDown, Menu } from 'lucide-react';
 import '@/styles/optical-key.css';
 import styles from './SsnnLabMenus.module.css';
 
@@ -17,7 +17,13 @@ export type SsnnLabMenuItem = {
 
 const GROUPS: MenuGroup[] = ['File', 'Edit', 'Window'];
 
-export function SsnnLabMenus({ groups }: { groups: Record<MenuGroup, SsnnLabMenuItem[]> }) {
+export function SsnnLabMenus({
+    groups,
+    onExitToStudio,
+}: {
+    groups: Record<MenuGroup, SsnnLabMenuItem[]>;
+    onExitToStudio?: () => void;
+}) {
     const [open, setOpen] = useState<Trigger | null>(null);
     const id = useId();
     const root = useRef<HTMLElement>(null);
@@ -145,5 +151,17 @@ export function SsnnLabMenus({ groups }: { groups: Record<MenuGroup, SsnnLabMenu
         {GROUPS.map(renderTrigger)}
         {renderTrigger('compact')}
         <span className={styles.current} aria-current="page"><Brain aria-hidden="true"/>SSNN</span>
+        {onExitToStudio && (
+            <button
+                type="button"
+                className={`optical-key optical-key--tab ${styles.exitBtn}`}
+                onClick={onExitToStudio}
+                aria-label="Back to Studio Arrange"
+                title="Return to Studio workspace tabs"
+            >
+                <ArrowLeft aria-hidden="true"/>
+                <span>Studio</span>
+            </button>
+        )}
     </nav>;
 }

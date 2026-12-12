@@ -1,4 +1,6 @@
 .shell {
+    position: relative;
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     flex: 1 1 0%;
@@ -64,34 +66,64 @@
     min-width: 0;
 }
 
-.audioPill {
-    display: inline-flex;
+@container (max-width: 840px) {
+    .subtitle { display: none; }
+}
+@container (max-width: 620px) {
+    .brandGroup { display: none; }
+}
+.connection, .request {
+    display: flex;
+    flex: none;
     align-items: center;
-    gap: 6px;
-    padding: 4px 9px;
-    border-radius: 999px;
-    border: 1px solid rgba(82, 108, 86, 0.48);
-    background: rgba(14, 23, 16, 0.72);
-    color: var(--g3d-sage, #b9c8ba);
-    font: 600 11px/1.1 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
-    white-space: nowrap;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    color: var(--g3d-sage);
+    background: var(--g3d-subsoil);
+    border-bottom: 1px solid var(--g3d-seam);
+    font-size: 12px;
+    line-height: 1.3;
+    padding: 3px 14px;
 }
-
-.audioPill i {
-    width: 7px;
-    height: 7px;
+.connection > div {
+    display: flex;
+    flex: 1;
+    gap: clamp(10px, 2vw, 32px);
+}
+.connection span {
+    display: grid;
+    gap: 1px;
+    font-size: 11px;
+}
+.connection strong {
+    color: var(--g3d-bone);
+    font-size: 12px;
+    font-weight: 600;
+}
+.connection [data-playing] strong { color: var(--g3d-sprout); }
+.connection [data-playing] strong::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 5px;
     border-radius: 50%;
-    background: #6c8070;
+    background: currentColor;
+    vertical-align: 1px;
 }
-
-.audioPill[data-ready="true"] {
-    color: #e4f3d6;
-    border-color: rgba(126, 224, 88, 0.45);
+.connection :global(.optical-key), .request :global(.optical-key) {
+    --ok-pad-x: 10px;
+    --ok-font-size: 12px;
+    min-height: 44px;
 }
-
-.audioPill[data-ready="true"] i {
-    background: var(--g3d-chlorophyll, #7ee058);
-    box-shadow: 0 0 8px rgba(126, 224, 88, 0.65);
+.request { padding: 6px; }
+@media (max-width: 767px) {
+    .connection { gap: 4px; padding: 2px 6px; }
+    .connection > div { gap: 8px; justify-content: space-between; }
+    .connection span { font-size: 10px; }
+    .connection strong { font-size: 11px; }
+    .connection :global(.optical-key) { --ok-pad-x: 6px; --ok-font-size: 11px; }
 }
 
 .modeGroup {
@@ -124,9 +156,9 @@
 .stageArea {
     display: flex;
     flex-direction: column;
-    flex: 1 1 0%;
+    flex: 1 1 240px;
     min-width: 0;
-    min-height: 0;
+    min-height: 220px;
     overflow: hidden;
 }
 
@@ -178,7 +210,7 @@
 }
 
 .toolsPopover {
-    position: relative;
+    position: static;
     flex: 0 0 auto;
 }
 
@@ -193,11 +225,12 @@
 
 .toolsMenu {
     position: absolute;
-    right: 0;
-    top: calc(100% + 6px);
+    right: 4px;
+    top: 52px;
     z-index: 50;
-    width: min(440px, 82vw);
-    max-height: 62vh;
+    width: min(440px, calc(100% - 8px));
+    max-height: calc(100% - 60px);
+    overscroll-behavior: contain;
     overflow: auto;
     padding: 10px;
     border: 1px solid #3c5243;
@@ -237,9 +270,6 @@
     .brandGroup {
         display: none;
     }
-    .audioPill {
-        display: none;
-    }
     .headerRight {
         display: flex;
         flex-wrap: nowrap;
@@ -261,20 +291,19 @@
         scrollbar-width: none;
         -webkit-overflow-scrolling: touch;
         gap: 4px;
-        padding: 2px 12px 2px 2px;
-        mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent 100%);
-        -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 16px), transparent 100%);
+        padding: 2px;
     }
+    .modeGroup button svg { display: none; }
     .modeGroup::-webkit-scrollbar {
         display: none;
     }
     .modeGroup :global(.optical-key) {
-        flex: 0 0 auto;
+        flex: 1 0 auto;
         scroll-snap-align: center;
         min-height: 44px;
         justify-content: center;
-        --ok-pad-x: 11px;
-        --ok-font-size: 12px;
+        --ok-pad-x: 6px;
+        --ok-font-size: 11px;
         white-space: nowrap;
     }
     .toolsPopover > summary {
@@ -331,10 +360,7 @@
         width: 15px;
         height: 15px;
     }
-    .subtitle,
-    .audioPill {
-        display: none;
-    }
+    .subtitle { display: none; }
     .headerRight {
         display: flex;
         flex-wrap: nowrap;
@@ -377,6 +403,10 @@
         min-height: 0;
         overflow: hidden;
         padding-bottom: 0;
+    }
+    .stageArea {
+        min-height: 0;
+        flex: 1 1 0%;
     }
     .splitGrid[data-mode="source"] {
         grid-template-columns: minmax(0, 1fr);

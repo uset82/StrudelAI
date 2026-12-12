@@ -22,8 +22,8 @@ export function CodingReviewCard({ review, failure, busy, onPreview, onApply, on
     return <section className={styles.card} aria-label="Coding assistant review">
         {failure && <div>
             <p role="status">{failure.message}</p>
-            <div className={styles.actions}>{retry}
-                {failure.builtInAvailable && <button type="button" className="optical-key" disabled={busy} onClick={onLocal}>Try built-in take</button>}
+            <div className={styles.actions}>{failure.requireChange ? <span>Change your prompt to try again.</span> : retry}
+                {failure.builtInAvailable && <button type="button" className="optical-key optical-key--commit" disabled={busy} onClick={onLocal}>Try built-in take</button>}
             </div>
         </div>}
         {review && <div>

@@ -103,6 +103,49 @@
     padding-right: 8px;
     border-right: 1px solid #25372d;
 }
+.phaseChip {
+    padding: 2px 6px;
+    border: 1px solid #2b4234;
+    border-radius: 3px;
+    background: #0c1510;
+    color: #cfe58a;
+    font: 700 10px/1.15 var(--font-geist-mono), monospace;
+    letter-spacing: 0.06em;
+}
+.phaseChip[data-live] {
+    border-color: #4f8a42;
+    color: var(--grow-emerald, #7ee058);
+}
+.quantizeBtn {
+    min-height: 22px;
+    padding: 0 7px;
+    border: 1px solid #3c5243;
+    border-radius: 3px;
+    background: linear-gradient(145deg, #213226, #0f1813);
+    color: var(--grow-muted, #b9c8ba);
+    font: 700 9.5px/1 var(--font-geist-mono), monospace;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+}
+.quantizeBtn[aria-pressed="true"] {
+    border-color: var(--grow-brass, #e6a652);
+    background: linear-gradient(145deg, #4b361c, #241a0f);
+    color: var(--grow-amber, #f6b765);
+    box-shadow: inset 0 1px 0 rgba(246, 183, 101, 0.24);
+}
+.quantizeBtn:focus-visible {
+    outline: 2px solid var(--grow-brass, #e6a652);
+    outline-offset: 1px;
+}
+.armedBadge {
+    padding: 2px 6px;
+    border: 1px solid #8a6735;
+    border-radius: 3px;
+    background: #271d11;
+    color: var(--grow-amber, #f6b765);
+    font: 700 9px/1.15 var(--font-geist-mono), monospace;
+    letter-spacing: 0.06em;
+}
 .statusLabel {
     color: #9de586;
     letter-spacing: 0.12em;
@@ -263,7 +306,57 @@
 
 /* ---------- mix / arrange / garden ---------- */
 
-.mixGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 7px; height: 100%; }
+.mixWrap {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    height: 100%;
+    min-height: 0;
+}
+.mixGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 6px 7px 4px; height: 100%; min-height: 0; }
+.macroBar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 7px 6px;
+    border-top: 1px solid #1f3127;
+    background: linear-gradient(180deg, #0d1612, #080e0b);
+}
+.macroLabel {
+    color: #84a18d;
+    font: 700 8.5px/1 var(--font-geist-mono), monospace;
+    letter-spacing: 0.1em;
+    margin-right: 2px;
+}
+.macroBtn, .nudgeBtn {
+    flex: 1 1 auto;
+    min-height: 26px;
+    padding: 0 7px;
+    border: 1px solid #354c3d;
+    border-radius: 4px;
+    background: linear-gradient(145deg, #213327, #0f1813 72%);
+    box-shadow: inset 0 1px 0 rgba(238, 242, 235, 0.12);
+    color: var(--grow-text, #eef2eb);
+    font: 650 10px/1.1 var(--font-ui, "Segoe UI", sans-serif);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.nudgeBtn {
+    flex: 0 1 auto;
+    border-color: #5b482c;
+    color: #eedab2;
+    background: linear-gradient(145deg, #2e2416, #16120c 74%);
+}
+.macroBtn[aria-pressed="true"], .nudgeBtn[aria-pressed="true"] {
+    border-color: var(--grow-amber, #f6b765);
+    background: linear-gradient(145deg, #563d1f, #271c0f);
+    color: var(--grow-amber, #f6b765);
+    box-shadow: 0 0 8px rgba(246, 183, 101, 0.28);
+}
+.macroBtn:focus-visible, .nudgeBtn:focus-visible {
+    outline: 2px solid var(--grow-brass, #e6a652);
+    outline-offset: 1px;
+}
 .stem {
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -410,6 +503,7 @@
     .spectrum, .stereoColumn { height: 30px; }
     .outputBlock { display: none; }
     .diagnostics button { min-height: 44px; }
+    .macroBtn, .nudgeBtn, .quantizeBtn { min-height: 44px; }
     .knob input { height: 44px; }
 }
 
@@ -457,5 +551,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .oledLink { transition: none; }
+    .oledLink, .macroBtn, .nudgeBtn, .quantizeBtn { transition: none; }
 }

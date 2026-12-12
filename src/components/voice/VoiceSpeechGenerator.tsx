@@ -13,10 +13,12 @@ export function VoiceSpeechGenerator({ text, active, onGenerated, recipe, onEdit
     const [speed, setSpeed] = useState(1);
     const [busy, setBusy] = useState(false);
     const [status, setStatus] = useState('');
-    useEffect(() => {
-        if (!active) { setBusy(false); setStatus(''); }
-        return () => { worker.current?.terminate(); worker.current = null; };
-    }, [active]);
+    // Reset on deactivation before rendering the controls. Keep the chosen voice and speed.
+    if (!active && (busy || status)) {
+        setBusy(false);
+        setStatus('');
+    }
+    useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, [active]);
     const stop = () => { worker.current?.terminate(); worker.current = null; setBusy(false); };
     function generate() {
         const phrase = text.trim();

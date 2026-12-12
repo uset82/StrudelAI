@@ -8,7 +8,7 @@ export const DEFAULT_DJ_SET: StudioDjSetPlan = {
 };
 export type DjLocalAction = { type: 'grids' | 'preview' | 'perform' | 'stop' | 'export' }
     | { type: 'edit' | 'deck'; json: string }
-    | { type: 'play' | 'cue'; deck: 'A' | 'B' }
+    | { type: 'play' | 'cue' | 'load_live'; deck: 'A' | 'B' }
     | { type: 'grid'; deck: 'A' | 'B'; downbeatSec: number };
 export type DjLocalActions = import('./browser-dj-session').DjBrowserPort & {
     run(action: DjLocalAction): string;
@@ -33,6 +33,8 @@ export function parseDjLocalAction(command: string): DjLocalAction | null {
     const text = command.trim().toLowerCase();
     const grid = /^grid ([ab]) (\d+(?:\.\d+)?)$/.exec(text);
     if (grid) return { type: 'grid', deck: grid[1].toUpperCase() as 'A' | 'B', downbeatSec: Number(grid[2]) };
+    const loadLive = /^load live(?: (?:track|score|mix|pattern|session))? (?:to |into |on )?(?:deck )?([ab])$/.exec(text);
+    if (loadLive) return { type: 'load_live', deck: loadLive[1].toUpperCase() as 'A' | 'B' };
     const match = /^(play|cue) (?:deck )?([ab])(?: at cue 1)?$/.exec(text);
     if (match) return { type: match[1] as 'play' | 'cue', deck: match[2].toUpperCase() as 'A' | 'B' };
     if (/^(?:see |show )?grids$/.test(text)) return { type: 'grids' };

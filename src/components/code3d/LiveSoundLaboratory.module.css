@@ -1,12 +1,14 @@
 .lab {
-    flex: none;
+    flex: 0 1 auto;
+    max-height: clamp(146px, 28dvh, 212px);
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px 9px;
+    gap: 5px;
+    padding: 6px 10px 7px;
     border-top: 1px solid var(--g3d-seam, #35483e);
     background: linear-gradient(180deg, #131d16 0%, #0d1510 100%);
     color: var(--g3d-bone, #eef2eb);
+    overflow: hidden;
 }
 
 .labHeader {
@@ -35,7 +37,9 @@
     display: grid;
     grid-template-columns: minmax(180px, 0.92fr) minmax(200px, 0.96fr) minmax(300px, 1.48fr);
     gap: 8px;
-    min-height: 148px;
+    min-height: 112px;
+    flex: 1 1 0%;
+    min-height: 0;
     align-items: stretch;
 }
 
@@ -68,7 +72,7 @@
 
 .canvasWell {
     flex: 1 1 0%;
-    min-height: 112px;
+    min-height: 86px;
     border: 1px solid #26362b;
     border-radius: 6px;
     overflow: hidden;
@@ -86,7 +90,7 @@
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 3px;
-    min-height: 112px;
+    min-height: 86px;
 }
 
 .strip {

@@ -830,6 +830,39 @@ test('editor commands check room, document, revision, hash, visible view and pre
     assert.equal(pairing.submit('stop', { action: 'stop' }).status, 'pending');
 });
 
+test('a preview cannot be reused in another room with an identical workspace', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['read', 'edit']);
+    const command = applyEditorCommand(pairing.owner.sessionId);
+    const room = 'same-source-other-room';
+    pairing.sync({ ...editorSnapshot, editor: { ...editor, room } });
+    assert.throws(() => pairing.submit('cross-room', { ...command, room }), expectCode('approval_mismatch'));
+});
+
+test('editor writes return source and require permission to read it', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['edit']);
+    assert.throws(() => pairing.submit('undo', { action: 'undo', ...target }), expectCode('insufficient_scope'));
+    assert.throws(() => pairing.submit('apply', applyEditorCommand(pairing.owner.sessionId)), expectCode('insufficient_scope'));
+});
+
+test('the broker rejects playback receipts that contradict the requested action', () => {
+    const pairing = pairEditor(new StudioPairingBroker(), ['read', 'perform']);
+    const active = { ...editor.playback, editor: 'playing', runningRevision: editor.revision, audioUnlocked: true };
+    const running = { ok: true, status: 'running', playback: active, levels: null, heard: 'unknown' };
+    pairing.submit('run', { action: 'run', ...target });
+    pairing.sync();
+    for (const playback of [{ ...active, editor: 'idle' }, { ...active, audioUnlocked: false }]) {
+        assert.throws(() => pairing.sync(editorSnapshot, {
+            requestId: 'run', status: 'done', result: { ...running, playback },
+        }), expectCode('invalid_ack'));
+    }
+    pairing.sync(editorSnapshot, { requestId: 'run', status: 'done', result: running });
+    pairing.submit('stop', { action: 'stop' });
+    pairing.sync();
+    assert.throws(() => pairing.sync(editorSnapshot, {
+        requestId: 'stop', status: 'done', result: { ok: true, status: 'stopped', playback: active },
+    }), expectCode('invalid_ack'));
+});
+
 test('editor requests deliver once and acknowledgements preserve the original idempotent result', () => {
     const pairing = pairEditor(new StudioPairingBroker(), ['read', 'draft', 'edit', 'perform']);
     const command = applyEditorCommand(pairing.owner.sessionId);
@@ -896,6 +929,16 @@ test('editor requests expire after ten seconds and cannot be revived by a late o
     assert.equal(pairing.status('expires').result, undefined);
 });
 
+test('a shorter command lifetime also bounds local editor actions', () => {
+    let now = 10_000;
+    const relay = pairEditor(new StudioPairingBroker({ now: () => now, commandTtlMs: 200 }), ['read', 'perform']);
+    const submitted = relay.submit('short', { action: 'run', ...target });
+    assert.equal(submitted.expiresAt, now + 200);
+    now += 200;
+    assert.equal(relay.sync().pending, null);
+    assert.equal(relay.status('short').status, 'expired');
+});
+
 test('pairing tombstones distinguish expired, unreachable and revoked for the original credentials', () => {
     let now = 10_000;
     const broker = new StudioPairingBroker({ now: () => now, sessionTtlMs: 40_000, browserLeaseMs: 30_000 });
@@ -917,7 +960,7 @@ test('pairing tombstones distinguish expired, unreachable and revoked for the or
 });
 
 test('loopback editor HTTP commands reject invalid code with 422 and serve only exact owner origins', { timeout: 15_000 }, async () => {
-    const allowed = ['http://localhost:3163', 'http://127.0.0.1:3171'];
+    const allowed = ['http://localhost:3163', 'http://127.0.0.1:3163', 'http://127.0.0.1:3171'];
     const server = createStudioPairingHttpServer(allowed);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -938,6 +981,14 @@ test('loopback editor HTTP commands reject invalid code with 422 and serve only 
             assert.equal(consent.status, 200);
             assert.equal(consent.headers.get('access-control-allow-origin'), origin);
             const { result: owner } = await consent.json();
+            const differentOrigin = allowed.find(value => value !== origin)!;
+            for (const action of ['sync', 'revoke']) {
+                const denied = await post('/v1/owner/' + owner.sessionId + '/' + action, { snapshot: editorSnapshot }, {
+                    Origin: differentOrigin, Authorization: 'Bearer ' + owner.ownerToken,
+                });
+                assert.equal(denied.status, 403, 'The same owner token cannot be used from a different allowlisted origin.');
+                assert.equal((await denied.json()).error.code, 'invalid_origin');
+            }
             const redeemed = await post('/v1/pair/redeem', { code: owner.code });
             assert.equal(redeemed.status, 200);
             const { result: client } = await redeemed.json();

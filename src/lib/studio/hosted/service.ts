@@ -106,6 +106,8 @@ export interface HostedPairingServiceOptions {
 
 export interface HostedCallContext {
     rateLimitKey?: string;
+    /** Set only by the authenticated public adapter for an explicit track or mixer edit. */
+    directControl?: boolean;
 }
 
 function getOwnEntry<T>(record: Record<string, T> | undefined, key: string): T | undefined {
@@ -218,10 +220,15 @@ function invalidOriginError(): HostedPairingError {
     return new HostedPairingError('invalid_origin', 'This origin is not authorized for this pairing session.', 403);
 }
 
+function isDraftExpired(request: StoredHostedDraftRequest, now: number): boolean {
+    const awaitingBrowser = request.status === 'pending' || (request.direct === true && request.status === 'staged');
+    return awaitingBrowser && request.draft.expiresAt <= now;
+}
+
 function sweepRequestExpiries(session: StoredHostedSession, now: number): boolean {
     let changed = false;
     for (const request of Object.values(session.requests)) {
-        if (request.status === 'pending' && request.draft.expiresAt <= now) {
+        if (isDraftExpired(request, now)) {
             request.status = 'expired';
             request.updatedAt = now;
             changed = true;
@@ -244,7 +251,7 @@ function sweepCommandExpiries(session: StoredHostedSession, now: number): boolea
 }
 
 function projectReceipt(request: StoredHostedDraftRequest, now: number): HostedDraftReceipt {
-    const status = request.status === 'pending' && request.draft.expiresAt <= now ? 'expired' : request.status;
+    const status = isDraftExpired(request, now) ? 'expired' : request.status;
     return {
         requestId: request.draft.requestId,
         status,
@@ -549,6 +556,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
@@ -729,6 +737,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
                     prior.kind === 'range' ||
@@ -915,6 +924,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind !== 'multi_track' ||
                     prior.baseRevision !== input.baseRevision ||
@@ -1096,6 +1106,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    existing.direct ||
                     !('kind' in prior) ||
                     prior.kind !== 'range' ||
                     prior.trackId !== input.trackId ||
@@ -1499,7 +1510,7 @@ export class HostedPairingService {
                   ok: true;
                   projectId: string;
                   value: HostedSyncResult;
-                  ackAudit?: { requestId: string; status: 'staged' | 'rejected' };
+                  ackAudit?: { requestId: string; status: 'staged' | 'applied' | 'rejected' };
                   autoRejectedRequestId?: string;
                   commandAckAudit?: {
                       requestId: string;
@@ -1597,7 +1608,11 @@ export class HostedPairingService {
             }
 
             const ackTarget = ack ? getOwnEntry(session.requests, ack.requestId) : undefined;
-            if (ack && (!ackTarget || !ackTarget.delivered || !['pending', 'expired', ack.status].includes(ackTarget.status))) {
+            const completingReview = ackTarget?.direct && ackTarget.status === 'staged' &&
+                (ack?.status === 'applied' || ack?.status === 'rejected');
+            if (ack && (!ackTarget?.delivered ||
+                (!completingReview && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
+                (ack.status === 'applied' && (!ackTarget.direct || !session.scopes.includes('control'))))) {
                 return preserveSweep({
                     ok: false,
                     error: new HostedPairingError('invalid_ack', 'The browser cannot acknowledge this draft status.', 409),
@@ -1638,8 +1653,8 @@ export class HostedPairingService {
                 }
             }
 
-            let ackAudit: { requestId: string; status: 'staged' | 'rejected' } | undefined;
-            if (ack && ackTarget && ackTarget.status === 'pending') {
+            let ackAudit: { requestId: string; status: 'staged' | 'applied' | 'rejected' } | undefined;
+            if (ack && ackTarget && (ackTarget.status === 'pending' || completingReview)) {
                 // Acknowledging `staged` records that the browser queued the draft for review;
                 // it never implies automatic application. A manual local apply may advance
                 // the snapshot revision before this ack arrives.
@@ -1713,7 +1728,14 @@ export class HostedPairingService {
             let autoRejectedRequestId: string | undefined;
             const pending = Object.values(session.requests).find((request) => request.status === 'pending');
             if (pending) {
-                if ('kind' in pending.draft && pending.draft.kind === 'multi_track') {
+                // The browser has the latest editable buffer and gives the musician a review
+                // when a direct edit conflicts. Keep the originally authorized revision intact.
+                if (pending.direct && session.scopes.includes('control') &&
+                    (!('kind' in pending.draft) || pending.draft.kind !== 'mixer' || snapshot.mixer)) {
+                    pending.delivered = true;
+                    pending.updatedAt = currentNow;
+                    pendingItem = structuredClone(pending.draft);
+                } else if ('kind' in pending.draft && pending.draft.kind === 'multi_track') {
                     if (pending.draft.baseRevision !== snapshot.revision) {
                         pending.status = 'rejected';
                         pending.reason = 'The browser project changed before the draft was acknowledged.';
@@ -1797,6 +1819,7 @@ export class HostedPairingService {
             const value: HostedSyncResult = {
                 paired,
                 pending: pendingItem,
+                ...(pendingItem && pending?.direct && session.scopes.includes('control') ? { direct: true as const } : {}),
                 ...(includeCommandField ? { command: deliveredCommand } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
             };
@@ -1970,8 +1993,15 @@ export class HostedPairingService {
         };
     }
 
-    /** Create an unpaired hosted MCP session (`Mcp-Session-Id` stored strictly as SHA-256 hash). */
-    async initializeMcpSession(context?: HostedCallContext): Promise<{ mcpSessionId: string; unpairedExpiresAt: number }> {
+    initializeMcpSession(context?: HostedCallContext) {
+        return this.createMcpSession(false, context);
+    }
+
+    initializePluginPairing(context?: HostedCallContext) {
+        return this.createMcpSession(true, context);
+    }
+
+    private async createMcpSession(browserApproval: boolean, context?: HostedCallContext) {
         const now = this.now();
         await this.enforceRateLimit('mcp_initialize', context, now);
         const mcpStore = this.ensureMcpStore();
@@ -1985,6 +2015,7 @@ export class HostedPairingService {
             mcpSessionHash,
             createdAt: now,
             unpairedExpiresAt,
+            ...(browserApproval ? { browserApproval: true as const } : {}),
             sentDrafts: {},
         };
         await mcpStore.createMcpSession(record, {
@@ -1994,6 +2025,49 @@ export class HostedPairingService {
         });
         this.emit({ event: 'mcp_session_initialized', at: now });
         return { mcpSessionId, unpairedExpiresAt };
+    }
+
+    /** Called by the same-origin approval page after the musician explicitly consents. */
+    async approvePluginPairing(
+        rawMcpSessionId: unknown, ownerOrigin: string, owner: { sessionId: string; ownerToken: string },
+        context?: HostedCallContext,
+    ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
+        await this.enforceRateLimit('pair_redeem', context, this.now());
+        if (!hostedBearerSchema.safeParse(rawMcpSessionId).success ||
+            !hostedSessionIdSchema.safeParse(owner.sessionId).success ||
+            !hostedBearerSchema.safeParse(owner.ownerToken).success) throw unauthorizedError();
+        if (!this.store.commitPluginPairing) {
+            throw new HostedPairingError('storage_unavailable', 'Studio connection approval is unavailable.', 503);
+        }
+        const mcpStore = this.ensureMcpStore();
+        const mcpHash = hashSecret(rawMcpSessionId as string);
+        for (let attempt = 0; attempt < 8; attempt++) {
+            const [browser, mcp] = await Promise.all([this.store.getSession(owner.sessionId), mcpStore.getMcpSession(mcpHash)]);
+            const now = this.now();
+            if (!browser || !mcp?.browserApproval || !verifySecretHash(browser.ownerTokenHash, owner.ownerToken) ||
+                isHostedSessionExpired(browser, now, this.browserLeaseMs)) throw unauthorizedError();
+            if (browser.ownerOrigin !== ownerOrigin) throw invalidOriginError();
+            if (!browser.scopes.includes('control')) throw insufficientScopeError('control');
+
+            const grant = { sessionId: browser.sessionId, scopes: [...browser.scopes], expiresAt: browser.expiresAt };
+            if (mcp.pairingSessionId === browser.sessionId && verifyHexDigest(browser.mcpSessionHash, mcpHash)) return grant;
+            if (mcp.unpairedExpiresAt <= now) throw unauthorizedError();
+            if (mcp.pairingSessionId || browser.clientTokenHash || browser.mcpSessionHash) {
+                throw new HostedPairingError('already_paired', 'This request or studio is already connected.', 409);
+            }
+            // The owner browser determines its paired status from this hashed sentinel.
+            // Discard its random preimage so this flow never issues a legacy client token.
+            const nextBrowser = { ...browser, pairCodeHash: undefined, mcpSessionHash: mcpHash,
+                clientTokenHash: hashSecret(randomBytes(32).toString('base64url')) };
+            const nextMcp = { ...mcp, pairingSessionId: browser.sessionId };
+            const deadline = Math.min(mcp.unpairedExpiresAt, browser.expiresAt, browser.pairExpiresAt,
+                browser.lastBrowserSyncAt + this.browserLeaseMs);
+            if (await this.store.commitPluginPairing(nextBrowser, nextMcp, () => deadline - this.now())) {
+                this.emit({ event: 'mcp_session_paired', at: now, sessionId: browser.sessionId, projectId: browser.projectId });
+                return grant;
+            }
+        }
+        throw new HostedPairingError('pairing_busy', 'The studio connection changed. Retry this approval.', 409);
     }
 
     /** Validate a hosted MCP session for protocol requests (`ping`, `tools/list`, notifications) or `tools/call`. */
@@ -2015,7 +2089,7 @@ export class HostedPairingService {
             throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
         }
         const mcpSessionHash = hashSecret(parsedId.data);
-        const mcpSession = await mcpStore.getMcpSession(mcpSessionHash);
+        let mcpSession = await mcpStore.getMcpSession(mcpSessionHash);
         if (!mcpSession) {
             throw new HostedPairingError('mcp_session_not_found', 'Invalid or expired MCP session.', 404);
         }
@@ -2023,11 +2097,16 @@ export class HostedPairingService {
         if (!mcpSession.pairingSessionId) {
             const currentNow = this.now();
             if (mcpSession.unpairedExpiresAt <= currentNow) {
-                await mcpStore.deleteMcpSession(mcpSessionHash);
-                this.emit({ event: 'mcp_session_terminated', at: currentNow, errorCode: 'session_expired' });
-                throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
+                // A browser approval can finish after this read but before pruning.
+                // Check the current record under the store's version guard.
+                mcpSession = await mcpStore.updateMcpSession<StoredHostedMcpSession | null>(mcpSessionHash, latest =>
+                    latest?.pairingSessionId ? { kind: 'noop', result: latest } : { kind: 'delete', result: null });
+                if (!mcpSession) {
+                    this.emit({ event: 'mcp_session_terminated', at: currentNow, errorCode: 'session_expired' });
+                    throw new HostedPairingError('mcp_session_not_found', 'Unpaired MCP session expired.', 404);
+                }
             }
-            return { mcpSessionHash, mcpSession, pairingSession: null, now: currentNow };
+            if (!mcpSession.pairingSessionId) return { mcpSessionHash, mcpSession, pairingSession: null, now: currentNow };
         }
 
         const pairingSession = await this.store.getSession(mcpSession.pairingSessionId);
@@ -2086,7 +2165,10 @@ export class HostedPairingService {
         rawArgs: unknown,
         context?: HostedCallContext,
     ): Promise<{ sessionId: string; scopes: HostedPairingScope[]; expiresAt: number }> {
-        const { mcpSessionHash, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { mcpSessionHash, mcpSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (mcpSession.browserApproval || mcpSession.pairingSessionId) {
+            throw new HostedPairingError('invalid_pair_code', 'This session cannot redeem a studio code.', 401);
+        }
         await this.enforceRateLimit('pair_redeem', context, now);
         const mcpStore = this.ensureMcpStore();
 
@@ -2210,12 +2292,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -2229,6 +2312,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     'kind' in prior ||
                     prior.trackId !== input.trackId ||
                     prior.source !== input.source ||
@@ -2293,6 +2377,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -2370,6 +2455,18 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.', 400);
         }
         const requestId = parsedReqId.data;
+        const direct = getOwnEntry(pairingSession.requests, requestId);
+        if (context?.directControl && !direct?.direct) {
+            // Public edit receipts never describe requests from the legacy review lanes.
+            return { requestId, status: null, applied: null };
+        }
+        if (direct?.direct) {
+            if (!pairingSession.scopes.includes('control')) throw insufficientScopeError('control');
+            const receipt = projectReceipt(direct, now);
+            // Only a browser commit is evidence that an immediate edit was applied.
+            const awaitingConfirmation = direct.delivered && (receipt.status === 'pending' || receipt.status === 'expired');
+            return { ...receipt, applied: awaitingConfirmation ? null : receipt.status === 'applied' };
+        }
         const sent = getOwnEntry(mcpSession.sentDrafts, requestId);
         if (!sent) {
             const structuredRequest = getOwnEntry(pairingSession.requests, requestId);
@@ -2698,6 +2795,13 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'This studio pairing request has invalid fields.', 400);
         }
         const input = parsedLane.value;
+        if (context?.directControl) {
+            const mixer = lane === 'mixer' ? parseHostedLaneRequest('mixer', { requestId, plan: candidate.plan }) : null;
+            if (!mixer?.ok || !mixer.value.plan.operations.every(op =>
+                op.type === 'set_gain' || op.type === 'set_mute' || op.type === 'set_solo')) {
+                throw new HostedPairingError('invalid_input', 'Studio control accepts track gain, mute and solo only for the mixer.', 400);
+            }
+        }
 
         type SubmitOutcome =
             | { ok: true; deduplicated: boolean; projectId: string; value: HostedDraftReceipt }
@@ -2711,12 +2815,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -2731,6 +2836,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind === 'multi_track' ||
                     prior.kind === 'range' ||
@@ -2803,6 +2909,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -3064,12 +3171,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -3084,6 +3192,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind !== 'multi_track' ||
                     prior.baseRevision !== input.baseRevision ||
@@ -3148,6 +3257,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,
@@ -3255,12 +3365,13 @@ export class HostedPairingService {
                     result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
                 };
             }
-            if (!session.scopes.includes('draft')) {
+            const requiredScope = context?.directControl ? 'control' : 'draft';
+            if (!session.scopes.includes(requiredScope)) {
                 return {
                     kind: 'noop',
                     result: {
                         ok: false,
-                        error: insufficientScopeError('draft'),
+                        error: insufficientScopeError(requiredScope),
                         auditEvent: 'scope_rejected',
                         projectId: session.projectId,
                     },
@@ -3275,6 +3386,7 @@ export class HostedPairingService {
             if (existing) {
                 const prior = existing.draft;
                 if (
+                    Boolean(existing.direct) !== Boolean(context?.directControl) ||
                     !('kind' in prior) ||
                     prior.kind !== 'range' ||
                     prior.trackId !== input.trackId ||
@@ -3381,6 +3493,7 @@ export class HostedPairingService {
             const record: StoredHostedDraftRequest = {
                 draft: item,
                 delivered: false,
+                ...(context?.directControl ? { direct: true as const } : {}),
                 status: 'pending',
                 createdAt: currentNow,
                 updatedAt: currentNow,

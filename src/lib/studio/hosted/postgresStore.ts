@@ -608,6 +608,35 @@ export class PostgresHostedPairingStore implements HostedPairingStore {
         return decodeMcpSessionRow(result.rows[0]);
     }
 
+    async commitPluginPairing(browser: StoredHostedSession, mcp: StoredHostedMcpSession,
+        remainingMs: () => number): Promise<boolean> {
+        const nextBrowser = storedHostedSessionSchema.parse({ ...browser, version: browser.version + 1 });
+        const nextMcp = storedHostedMcpSessionSchema.parse({ ...mcp, version: mcp.version + 1 });
+        const remaining = remainingMs();
+        if (remaining <= 0) return false;
+        // One statement is a transaction even with the stateless Neon HTTP driver. Both
+        // row locks must be acquired at the observed versions before either link is written.
+        const updated = await this.exec(
+            `WITH candidate AS MATERIALIZED (
+                 SELECT s.session_id, m.mcp_session_hash FROM ${this.table} s CROSS JOIN ${this.mcpTable} m
+                 WHERE s.session_id = $1 AND m.mcp_session_hash = $2 AND s.version = $3 AND m.version = $4
+                 FOR UPDATE OF s, m
+             ), linked AS (
+                 UPDATE ${this.table} s SET version = s.version + 1, pair_code_hash = NULL,
+                     client_token_hash = $5, data = $6
+                 FROM candidate c WHERE c.session_id = s.session_id
+                     AND clock_timestamp() < statement_timestamp() + ($8::double precision * interval '1 millisecond')
+                 RETURNING s.session_id
+             )
+             UPDATE ${this.mcpTable} m SET version = m.version + 1, pairing_session_id = c.session_id, data = $7
+             FROM candidate c JOIN linked l ON l.session_id = c.session_id
+             WHERE m.mcp_session_hash = c.mcp_session_hash RETURNING m.version`,
+            [browser.sessionId, mcp.mcpSessionHash, browser.version, mcp.version, nextBrowser.clientTokenHash,
+                JSON.stringify(nextBrowser), JSON.stringify(nextMcp), remaining],
+        );
+        return effectiveRowCount(updated) === 1;
+    }
+
     async updateMcpSession<T>(
         mcpSessionHash: string,
         mutate: (session: StoredHostedMcpSession | null) => HostedMcpStoreMutationResult<T>,

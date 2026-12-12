@@ -5,7 +5,8 @@ import { sampleMeterTaps } from './studioMixerLevels';
 import type { InstrumentType } from '@/types/sonic';
 
 export type CodeMixChannel = 'master' | InstrumentType | 'reverb';
-type Strip = { volume: number; muted: boolean; solo: boolean };
+export type CodeMixerStrip = { volume: number; muted: boolean; solo: boolean };
+type Strip = CodeMixerStrip;
 type Mix = Record<CodeMixChannel, Strip>;
 
 /** A short, deterministic stereo room impulse, allocated only when the return is used. */
@@ -39,7 +40,11 @@ export class CodePlaybackMixer {
     snapshot = () => this.mix;
 
     set(channel: CodeMixChannel, changes: Partial<Strip>) {
-        this.mix = { ...this.mix, [channel]: { ...this.mix[channel], ...changes } };
+        this.setStrips({ [channel]: { ...this.mix[channel], ...changes } });
+    }
+
+    setStrips(changes: Partial<Mix>) {
+        this.mix = { ...this.mix, ...changes };
         this.apply();
         this.listeners.forEach(notify => notify());
     }

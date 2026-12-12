@@ -251,6 +251,148 @@ async function pairSession(
     };
 }
 
+test('one browser can approve one plugin connection request, atomically and without giving chat a pairing code', async () => {
+    await withEachBackend(async harness => {
+        let now = 1_000_000;
+        const { service } = makeServer(harness, { now: () => now });
+        const start = (scopes: HostedPairingScope[] = ['read', 'draft', 'control']) =>
+            service.startPairing(PROD_ORIGIN, { scopes, snapshot: FULL_V12_SNAPSHOT });
+        const a = await start();
+        const b = await start();
+        const readOnly = await start(['read']);
+        const legacy = await service.initializeMcpSession();
+        const first = await service.initializePluginPairing();
+        const approve = (id: string, owner: HostedStartPairingResult) =>
+            service.approvePluginPairing(id, PROD_ORIGIN, owner);
+        await assert.rejects(approve(legacy.mcpSessionId, a), { code: 'unauthorized' });
+        await assert.rejects(service.mcpRedeemPairing(first.mcpSessionId, { code: a.code }), { code: 'invalid_pair_code' });
+        await assert.rejects(approve(first.mcpSessionId, readOnly), { code: 'insufficient_scope' });
+        await assert.rejects(approve(first.mcpSessionId, { ...a, ownerToken: b.ownerToken }), { code: 'unauthorized' });
+        await assert.rejects(service.approvePluginPairing(first.mcpSessionId, 'https://elsewhere.example', a), { code: 'invalid_origin' });
+        await assert.rejects(service.mcpGetProject(first.mcpSessionId), { code: 'not_paired' });
+
+        const competing = await Promise.allSettled([approve(first.mcpSessionId, a), approve(first.mcpSessionId, b)]);
+        assert.equal(competing.filter(outcome => outcome.status === 'fulfilled').length, 1);
+        const winner = competing[0].status === 'fulfilled' ? a : b;
+        const other = winner === a ? b : a;
+        const grant = await approve(first.mcpSessionId, winner);
+        assert.equal(grant.sessionId, winner.sessionId);
+        assert.deepEqual(await service.mcpGetProject(first.mcpSessionId), FULL_V12_SNAPSHOT);
+        await assert.rejects(approve(first.mcpSessionId, other), { code: 'already_paired' });
+        await assert.rejects(service.redeemPairing({ code: winner.code }), { code: 'invalid_pair_code' });
+        await assert.rejects(service.mcpRedeemPairing(legacy.mcpSessionId, { code: winner.code }), { code: 'invalid_pair_code' });
+        const second = await service.initializePluginPairing();
+        const third = await service.initializePluginPairing();
+        const simultaneous = await Promise.allSettled([approve(second.mcpSessionId, other), approve(third.mcpSessionId, other)]);
+        assert.equal(simultaneous.filter(outcome => outcome.status === 'fulfilled').length, 1);
+        const unclaimed = simultaneous[0].status === 'fulfilled' ? third : second;
+        await assert.rejects(service.mcpGetProject(unclaimed.mcpSessionId), { code: 'not_paired' });
+        await assert.rejects(approve(unclaimed.mcpSessionId, winner), { code: 'already_paired' });
+        await service.revokeSession(winner.sessionId, PROD_ORIGIN, winner.ownerToken);
+        await assert.rejects(approve(first.mcpSessionId, winner), { code: 'unauthorized' });
+        now = unclaimed.unpairedExpiresAt;
+        const late = await start();
+        await assert.rejects(approve(unclaimed.mcpSessionId, late), { code: 'unauthorized' });
+        const expiring = await service.initializePluginPairing();
+        now += HOSTED_PAIRING_DEFAULTS.browserLeaseMs;
+        await assert.rejects(approve(expiring.mcpSessionId, late), { code: 'unauthorized' });
+    });
+});
+
+test('explicit studio control is scoped, idempotent and acknowledged by the paired browser', async () => {
+    await withEachBackend(async harness => {
+        let now = 1_000_000;
+        const { service } = makeServer(harness, { now: () => now });
+        const direct = { directControl: true };
+        let snapshot = structuredClone(FULL_V12_SNAPSHOT);
+        const pair = async (scopes: HostedPairingScope[]) => {
+            const owner = await service.startPairing(PROD_ORIGIN, { scopes, snapshot });
+            const { mcpSessionId } = await service.initializeMcpSession();
+            await service.mcpRedeemPairing(mcpSessionId, { code: owner.code });
+            return { owner, mcpSessionId };
+        };
+        const tune = { requestId: 'tune', trackId: 'bass', baseRevision: snapshot.revision, source: 'note("c2 eb2")' };
+        await assert.rejects(pair(['control']), { code: 'invalid_input' });
+        const reviewed = await pair(['read', 'draft', 'perform']);
+        await assert.rejects(service.mcpProposeDraft(reviewed.mcpSessionId, tune, direct), { code: 'insufficient_scope' });
+        await service.mcpProposeDraft(reviewed.mcpSessionId, tune);
+        const reviewedSync = (input: unknown) =>
+            service.syncBrowser(reviewed.owner.sessionId, PROD_ORIGIN, reviewed.owner.ownerToken, input);
+        assert.equal((await reviewedSync({ snapshot })).direct, undefined);
+        await assert.rejects(reviewedSync({ snapshot, ack: { requestId: 'tune', status: 'applied' } }), { code: 'invalid_ack' });
+        assert.deepEqual(await service.mcpGetRequestStatus(reviewed.mcpSessionId, 'tune', direct),
+            { requestId: 'tune', status: null, applied: null });
+
+        const { owner, mcpSessionId } = await pair(['read', 'draft', 'control']);
+        const sync = (input: unknown) => service.syncBrowser(owner.sessionId, PROD_ORIGIN, owner.ownerToken, input);
+        const status = (requestId: string) => service.mcpGetRequestStatus(mcpSessionId, requestId);
+        const ack = (requestId: string, outcome: 'applied' | 'staged') =>
+            sync({ snapshot, ack: { requestId, status: outcome } });
+        const receipt = await service.mcpProposeDraft(mcpSessionId, tune, direct);
+        assert.equal(receipt.status, 'pending');
+        await assert.rejects(ack('tune', 'applied'), { code: 'invalid_ack' });
+        await assert.rejects(service.mcpProposeDraft(mcpSessionId, tune), { code: 'request_conflict' });
+        assert.deepEqual(await service.mcpProposeDraft(mcpSessionId, tune, direct), receipt);
+        assert.equal((await sync({ snapshot })).direct, true);
+        assert.equal((await status('tune')).applied, null, 'delivery may precede the browser commit');
+        snapshot = { ...snapshot, revision: snapshot.revision + 1, tracks: { ...snapshot.tracks, bass: tune.source } };
+        assert.equal((await ack('tune', 'applied')).pending, null);
+        assert.equal((await status('tune')).applied, true);
+        assert.equal((await service.mcpProposeDraft(mcpSessionId, tune, direct)).status, 'applied');
+        assert.equal((await service.mcpGetRequestStatus(reviewed.mcpSessionId, 'tune')).applied, false);
+
+        const multi = { requestId: 'batch', baseRevision: snapshot.revision, edits: [
+            { trackId: 'drums', source: 's("hh*4")' }, { trackId: 'melody', source: 'note("c4 e4")' },
+        ] };
+        await service.mcpProposeMultiTrackDraft(mcpSessionId, multi, direct);
+        // The musician typed after submission. Deliver the original base for conflict review.
+        snapshot = { ...snapshot, revision: snapshot.revision + 1, tracks: { ...snapshot.tracks, melody: 'note("f4")' } };
+        const conflict = await sync({ snapshot });
+        assert.equal(conflict.direct, true);
+        assert.ok(conflict.pending && 'baseRevision' in conflict.pending);
+        assert.equal(conflict.pending.baseRevision, multi.baseRevision);
+        await ack('batch', 'staged');
+        assert.equal((await status('batch')).status, 'staged');
+        snapshot = { ...snapshot, revision: snapshot.revision + 1, tracks: {
+            ...snapshot.tracks, drums: multi.edits[0].source, melody: multi.edits[1].source,
+        } };
+        await ack('batch', 'applied');
+        assert.equal((await status('batch')).applied, true);
+
+        const mixer = (operations: unknown[]) => ({
+            requestId: 'mix', lane: 'mixer', plan: { version: 1, baseRevision: snapshot.mixer!.revision, operations },
+        });
+        await assert.rejects(service.mcpProposeLaneDraft(mcpSessionId, mixer([{ type: 'set_tempo', bpm: 100 }]), direct), { code: 'invalid_input' });
+        const mixerEdit = mixer([
+            { type: 'set_mute', trackId: 'bass', muted: true },
+            { type: 'set_gain', trackId: 'drums', gain: 0.5 },
+            { type: 'set_solo', trackId: 'melody', solo: true },
+        ]);
+        await service.mcpProposeLaneDraft(mcpSessionId, mixerEdit, direct);
+        assert.equal((await sync({ snapshot })).direct, true);
+        const before = snapshot.mixer!;
+        snapshot = { ...snapshot, mixer: { ...before, revision: before.revision + 1, tracks: {
+            ...before.tracks, bass: { ...before.tracks.bass, muted: true },
+            drums: { ...before.tracks.drums, gain: 0.5 }, melody: { ...before.tracks.melody, solo: true },
+        } } };
+        await ack('mix', 'applied');
+        assert.equal((await status('mix')).applied, true);
+        const range = { requestId: 'range', trackId: 'bass', baseRevision: snapshot.revision,
+            start: 6, end: 8, expected: 'c2', replacement: 'd2' };
+        await service.mcpProposeRangeDraft(mcpSessionId, range, direct);
+        assert.equal((await sync({ snapshot })).direct, true);
+        await service.revokeSession(owner.sessionId, PROD_ORIGIN, owner.ownerToken);
+        await assert.rejects(ack('range', 'applied'), { code: 'unauthorized' });
+        await assert.rejects(status('range'));
+
+        const fresh = await pair(['read', 'draft', 'control']);
+        await service.mcpProposeRangeDraft(fresh.mcpSessionId, range, direct);
+        now += HOSTED_PAIRING_DEFAULTS.browserLeaseMs + 1;
+        await assert.rejects(service.mcpGetRequestStatus(fresh.mcpSessionId, 'range'));
+        await assert.rejects(service.syncBrowser(fresh.owner.sessionId, PROD_ORIGIN, fresh.owner.ownerToken, { snapshot }), { code: 'unauthorized' });
+    });
+});
+
 test('v1.2 all five lanes end-to-end: project read, draft submit, single-pending, dedup across restart, sync delivery and staged ack', async () => {
     await withEachBackend(async (harness) => {
         let now = 1_760_000_000_000;

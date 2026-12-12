@@ -178,7 +178,11 @@ export function deriveHostedRateLimitClientKey(
 interface CachedHandler {
     cacheKey: string;
     handler: HostedPairingHttpHandler;
+    service: HostedPairingService;
 }
+
+/** In-process adapter for another authenticated transport sharing the browser's store. */
+export type HostedServiceHandler = (service: HostedPairingService) => Promise<Response>;
 
 /**
  * Create a feature-flagged Next.js App Router handler for `/api/studio/v1/[...path]`.
@@ -201,7 +205,7 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
     let cached: CachedHandler | null = null;
     let devEphemeralRateKeySecret: string | null = null;
 
-    const handleRequest = async (request: Request): Promise<Response> => {
+    const handleRequest = async (request: Request, dispatchToService?: HostedServiceHandler): Promise<Response> => {
         const env = getEnv();
         const isHead = request.method.toUpperCase() === 'HEAD';
 
@@ -339,10 +343,10 @@ export function createHostedPairingNextRoute(options: HostedPairingNextRouteOpti
                 getClientKey: (incoming) =>
                     deriveHostedRateLimitClientKey(incoming, effectiveRateKeySecret, { fallbackTag }),
             });
-            cached = { cacheKey, handler: activeHandler };
+            cached = { cacheKey, handler: activeHandler, service };
         }
 
-        return activeHandler.handleRequest(request);
+        return dispatchToService ? dispatchToService(cached.service) : activeHandler.handleRequest(request);
     };
 
     const resetCache = () => {
@@ -357,6 +361,10 @@ const defaultHostedPairingNextRoute = createHostedPairingNextRoute();
 
 export function handleHostedPairingNextRequest(request: Request): Promise<Response> {
     return defaultHostedPairingNextRoute.handleRequest(request);
+}
+
+export function withHostedPairingService(request: Request, dispatchToService: HostedServiceHandler): Promise<Response> {
+    return defaultHostedPairingNextRoute.handleRequest(request, dispatchToService);
 }
 
 export function resetDefaultHostedPairingNextRoute(): void {

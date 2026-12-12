@@ -68,7 +68,7 @@ export function RotaryBrassKnob({
     onChange,
 }: RotaryBrassKnobProps) {
     const [dragging, setDragging] = useState(false);
-    const dialRef = useRef<HTMLDivElement>(null);
+    const dialRef = useRef<HTMLInputElement>(null);
     const dragRef = useRef<{ startX: number; startY: number; lastY: number; value: number; moved: boolean } | null>(null);
 
     const span = Math.max(1e-6, max - min);
@@ -92,7 +92,7 @@ export function RotaryBrassKnob({
         if (next !== clamped) onChange(next);
     };
 
-    const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    const handlePointerDown = (e: PointerEvent<HTMLInputElement>) => {
         if (disabled || e.button !== 0 || !e.isPrimary) return;
         e.preventDefault();
         e.currentTarget.focus({ preventScroll: true });
@@ -101,7 +101,7 @@ export function RotaryBrassKnob({
         setDragging(true);
     };
 
-    const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const handlePointerMove = (e: PointerEvent<HTMLInputElement>) => {
         const drag = dragRef.current;
         if (!drag || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
         if (!drag.moved && Math.hypot(drag.startX - e.clientX, drag.startY - e.clientY) < 3) return;
@@ -111,7 +111,7 @@ export function RotaryBrassKnob({
         commit(drag.value);
     };
 
-    const handlePointerEnd = (e: PointerEvent<HTMLDivElement>) => {
+    const handlePointerEnd = (e: PointerEvent<HTMLInputElement>) => {
         if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
         if (e.type === 'pointerup' && dragRef.current && !dragRef.current.moved) {
             const box = e.currentTarget.getBoundingClientRect();
@@ -138,7 +138,7 @@ export function RotaryBrassKnob({
         return () => dial?.removeEventListener('wheel', handleWheel);
     }, []);
 
-    const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
         if (disabled) return;
         const coarse = Math.max(step, span / 24);
         const fine = Math.max(step, span / 100);
@@ -171,26 +171,37 @@ export function RotaryBrassKnob({
             data-accent={accent}
         >
             <div
-                ref={dialRef}
                 className={styles.dial}
-                role="slider"
-                tabIndex={disabled ? -1 : 0}
-                aria-label={ariaLabel}
-                aria-valuemin={min}
-                aria-valuemax={max}
-                aria-valuenow={Number(clamped.toFixed(2))}
-                aria-valuetext={valueText}
-                aria-disabled={disabled || undefined}
-                title={`${ariaLabel} · ${valueText} · Tap the dial or drag vertically. Shift for fine adjustment. Double-click to reset.`}
                 style={{ width: size, height: size }}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerEnd}
-                onPointerCancel={handlePointerEnd}
-                onLostPointerCapture={() => { dragRef.current = null; setDragging(false); }}
-                onDoubleClick={() => { if (!disabled) commit(defaultValue); }}
-                onKeyDown={handleKeyDown}
             >
+                <input
+                    ref={dialRef}
+                    type="range"
+                    role="slider"
+                    className={styles.rangeInput}
+                    min={min}
+                    max={max}
+                    step={step}
+                    value={Number(clamped.toFixed(4))}
+                    disabled={disabled}
+                    aria-label={ariaLabel}
+                    aria-valuemin={min}
+                    aria-valuemax={max}
+                    aria-valuenow={Number(clamped.toFixed(2))}
+                    aria-valuetext={valueText}
+                    aria-disabled={disabled || undefined}
+                    title={`${ariaLabel} · ${valueText} · Tap the dial or drag vertically. Shift for fine adjustment. Double-click to reset.`}
+                    onChange={(e) => {
+                        if (!disabled && !dragRef.current) commit(Number(e.target.value));
+                    }}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerEnd}
+                    onPointerCancel={handlePointerEnd}
+                    onLostPointerCapture={() => { dragRef.current = null; setDragging(false); }}
+                    onDoubleClick={() => { if (!disabled) commit(defaultValue); }}
+                    onKeyDown={handleKeyDown}
+                />
                 <svg className={styles.ring} viewBox="0 0 48 48" aria-hidden="true">
                     <path d={trackPath} className={styles.track} />
                     {bipolar && (

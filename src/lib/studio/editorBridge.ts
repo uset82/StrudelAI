@@ -7,6 +7,7 @@ import { STUDIO_DRAFT_METHOD_NAMES } from './strudelDraft';
 
 export const EDITOR_SOURCE_LIMIT = 32_768;
 export const EDITOR_DIFF_LIMIT = EDITOR_SOURCE_LIMIT * 4 + 512;
+export const EDITOR_COMMAND_TTL_MS = 10_000;
 const sourceSchema = z.string().max(EDITOR_SOURCE_LIMIT);
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const revisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -46,7 +47,7 @@ export const editorCommandSchema = z.discriminatedUnion('action', [
     }),
     z.strictObject({ action: z.literal('undo'), ...target }),
     z.strictObject({ action: z.literal('run'), ...target }),
-    z.strictObject({ action: z.literal('stop') }),
+    z.strictObject({ action: z.literal('stop'), target: z.strictObject(identity).optional() }),
 ]);
 
 const EDITOR_ERRORS = {
@@ -65,7 +66,7 @@ const EDITOR_ERRORS = {
     undo_conflict: 'The editor changed after the last assistant edit. The current text was kept.',
     nothing_to_undo: 'There is no assistant edit to undo for this document.',
     invalid_code: 'The source did not pass the editor checks.',
-    user_action_required: 'Click Run mix in the Code editor once to enable audio.',
+    user_action_required: 'Choose Enable audio in the Code editor, or press Run mix to start playback.',
     run_failed: 'The editor could not run the requested revision.',
     request_conflict: 'The request ID was already used for a different action.',
     draft_pending: 'Wait for the paired tab to acknowledge the pending request.',
@@ -103,8 +104,14 @@ export function editorError(code: EditorErrorCode, message: string = EDITOR_ERRO
     return { ok: false, error: { code, message: message.slice(0, 500), ...(diagnostics ? { diagnostics } : {}) } };
 }
 
+export function editorStopError(snapshot: Pick<EditorSnapshot, 'room' | 'documentId'>, target?: Pick<EditorSnapshot, 'room' | 'documentId'>) {
+    return target && (target.room !== snapshot.room || target.documentId !== snapshot.documentId)
+        ? editorError('document_changed') : null;
+}
+
 export function editorTargetError(snapshot: EditorSnapshot, command: EditorCommand) {
-    if (command.action === 'stop') return null;
+    // Stop remains available when the editor is hidden or the text was edited.
+    if (command.action === 'stop') return editorStopError(snapshot, command.target);
     if (!snapshot.visible) return editorError('editor_not_visible');
     if (command.room !== snapshot.room || command.documentId !== snapshot.documentId) return editorError('document_changed');
     if (command.expectedRevision !== snapshot.revision || command.sourceHash !== snapshot.sourceHash) return editorError('revision_conflict');
@@ -121,6 +128,7 @@ export function checkEditorUndo(snapshot: EditorUndoEntry, lastEdit?: EditorUndo
 
 type ApprovalBinding = {
     sessionId: string;
+    room: string;
     documentId: string;
     expectedRevision: number;
     sourceHash: string;
@@ -128,7 +136,7 @@ type ApprovalBinding = {
 };
 
 export function approvalIdFor<T>(binding: ApprovalBinding, digest: (text: string) => T): T {
-    return digest(JSON.stringify([binding.sessionId, binding.documentId, binding.expectedRevision, binding.sourceHash, binding.newSourceHash]));
+    return digest(JSON.stringify([binding.sessionId, binding.room, binding.documentId, binding.expectedRevision, binding.sourceHash, binding.newSourceHash]));
 }
 
 export async function editorSourceHash(source: string): Promise<string> {

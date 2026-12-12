@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "coverage/**",
+    // Generated and vendored by tools/prepare-voice-{dsp,inference}.mjs at install time.
+    "public/worklets/voice/vendor/**",
     "scratch/**",
     "training_data/awesome_strudel_raw/**",
     "next-env.d.ts",

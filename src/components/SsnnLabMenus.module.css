@@ -52,9 +52,19 @@
 
 .current svg { width: 16px; height: 16px; color: var(--g3d-sage); }
 
+.exitBtn {
+    margin-inline-start: 6px;
+}
+
+.exitBtn svg {
+    width: 13px;
+    height: 13px;
+    color: var(--g3d-sage);
+}
+
 .popup {
     position: absolute;
-    z-index: 2;
+    z-index: 40;
     inset-block-start: calc(100% + 6px);
     inset-inline-start: 0;
     width: max-content;
@@ -130,4 +140,5 @@
     .desktop { display: none; }
     .compact { display: block; }
     .current { margin-inline-start: 4px; }
+    .exitBtn span { display: none; }
 }
