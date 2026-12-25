@@ -11,6 +11,9 @@ export type TakeCheckReport = {
     lateQueriesLastSec: number;
     peakDbfs: number | null;
     clipped: boolean;
+    /** Null or missing when the browser could not count them for the whole take. */
+    dropouts?: number | null;
+    dropoutMs?: number | null;
     drumSampleStatus: 'idle' | 'samples' | 'fallback';
     checkedAt: number;
 };
