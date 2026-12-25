@@ -3295,6 +3295,7 @@ export default function SonicInterface() {
                 transportStart: { canStart: current, committed: () => { staged = true; } },
                 cycleChange: {
                     boundary: origin,
+                    fromBeginning: true,
                     requestId: running.takeId + ':start',
                     current,
                     committed: () => {

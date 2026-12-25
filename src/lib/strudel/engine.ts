@@ -1525,9 +1525,15 @@ export function readLiveTakeClock(): LiveClock | null {
     };
 }
 
-type CycleChange = { current: () => boolean; committed: () => void; boundary?: number; requestId?: string };
+type CycleChange = {
+    current: () => boolean; committed: () => void; boundary?: number; requestId?: string;
+    /** Play the score from its own cycle 0 at the boundary. Later changes keep that count. */
+    fromBeginning?: boolean;
+};
 type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
 let queuedCodeCycles: QueuedCodeCycle[] = [];
+/** The scheduler cycle that the sounding Code score counts as its cycle 0: bar 1 of a recorded take. */
+let codeCycleOrigin = 0;
 let pendingCodeCycleUpdates = 0;
 
 export function cancelQueuedCodeCycle(requestId?: string) {
@@ -1626,8 +1632,10 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 mainLayerIsPAT = isPAT && Boolean(code.trim()) && code !== 'silence';
                 if (!mainLayerIsPAT) gardenCapture?.cancel();
             }
-            if (!code.trim() || code === 'silence') audioLayers.delete(layerId);
-            else audioLayers.set(layerId, code);
+            if (!code.trim() || code === 'silence') {
+                audioLayers.delete(layerId);
+                if (layerId === 'code-editor') codeCycleOrigin = 0;
+            } else audioLayers.set(layerId, code);
 
             try {
                 if (atBarBoundary) requestBarBoundaryTransition();
@@ -1691,6 +1699,9 @@ async function evaluateLayers() {
                     return `studioCodeCycleList([\n${[before, ...stages].join('\n,\n')}\n])`;
                 }
             }
+            if (id === 'code-editor' && codeCycleOrigin) {
+                return `studioCodeCycleList([\n${sanitizeCodeForEval(code)}\n])`;
+            }
             if (transitionSweep?.active && transitionSweep.layerId === id) {
                 const hpf = getTransitionSweepHpf();
                 if (hpf > 50) {
@@ -1721,6 +1732,7 @@ export function stopAudio() {
     studioUpdateGeneration++;
     globalStopGeneration++;
     queuedCodeCycles = [];
+    codeCycleOrigin = 0;
     mainLayerIsPAT = false;
     gardenCapture?.cancel();
     pendingAudioLayers.clear();
@@ -1896,8 +1908,11 @@ function switchCodeAtCycle(previous: PatternQuery, next: PatternQuery): PatternQ
     return switchCodeAtCycleList([previous, next], [stage]);
 }
 
-function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: QueuedCodeCycle[]): PatternQuery {
+function switchCodeAtCycleList(scores: PatternQuery[], explicitStages?: QueuedCodeCycle[]): PatternQuery {
     const stages = (explicitStages ?? queuedCodeCycles).slice();
+    const origins = [codeCycleOrigin];
+    for (const stage of stages) origins.push(stage.change.fromBeginning ? stage.boundary : origins[origins.length - 1]);
+    const patterns = scores.map((score, i) => origins[i] ? core.reify(score).late(origins[i]) as PatternQuery : score);
     if (!stages.length || patterns.length < 2) return patterns[0];
     return new core.Pattern((query: PatternQueryState) => {
         const { begin, end } = query.span;
@@ -1914,6 +1929,7 @@ function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: Queued
                 stage.applied = true;
                 queuedCodeCycles = queuedCodeCycles.filter((item) => item !== stage);
                 audioLayers.set('code-editor', stage.code);
+                codeCycleOrigin = origins[i + 1];
                 if (stage.sourceBpm) lockTempoBpm(stage.sourceBpm);
                 stage.change.committed();
             }
