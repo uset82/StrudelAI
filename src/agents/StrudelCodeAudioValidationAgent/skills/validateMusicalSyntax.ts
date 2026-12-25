@@ -13,7 +13,7 @@ import type { CorrectionReport, ValidationWarning } from '../types';
 // ─── Supported top-level / chainable functions ─────────────────────────────────
 
 const SUPPORTED_TOP_LEVEL = new Set([
-  'note', 's', 'sound', 'sample', 'stack', 'seq', 'cat', 'silence', 'm',
+  'note', 'n', 'chord', 's', 'sound', 'sample', 'stack', 'seq', 'cat', 'silence', 'm',
 ]);
 
 const SUPPORTED_CHAINABLE = new Set([
@@ -39,8 +39,8 @@ const SUPPORTED_CHAINABLE = new Set([
   'staccato', 'legato', 'portamento',
   // Vowel formant
   'vowel',
-  // Scale
-  'scale',
+  // Harmony
+  'scale', 'transpose', 'scaleTranspose', 'chord', 'voicing', 'rootNotes', 'dict', 'anchor', 'mode',
   // Misc valid
   'sine', 'range', 'segment',
 ]);
@@ -130,7 +130,7 @@ function hasValidVowels(code: string): { ok: boolean; detail: string } {
 
 // ─── Safe track start ─────────────────────────────────────────────────────────
 
-const SAFE_START = /^(stack|note|s|sound|sample|seq|cat|silence|m)\s*\(/i;
+const SAFE_START = /^(stack|note|n|chord|s|sound|sample|seq|cat|silence|m)\s*\(/i;
 
 // ─── Main skill ───────────────────────────────────────────────────────────────
 

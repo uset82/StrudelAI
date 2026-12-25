@@ -1265,7 +1265,7 @@ User Request: ${prompt}`
 
         // Check if the AI returned raw Strudel code (common model failure)
         const strippedForCheck = stripMarkdown(raw);
-        const looksLikeRawCode = /^(stack\(|note\(|s\(|sound\(|m\(|\(\s*\(\s*\)\s*=>)/i.test(strippedForCheck.trim());
+        const looksLikeRawCode = /^(stack\(|note\(|n\(|chord\(|s\(|sound\(|m\(|\(\s*\(\s*\)\s*=>)/i.test(strippedForCheck.trim());
         if (looksLikeRawCode) {
             console.log('[API/Agent] Detected raw Strudel code, treating as single-track code output');
             const sanitizedCode = cleanStrudelCode(sanitizeGeneratedCode(strippedForCheck));

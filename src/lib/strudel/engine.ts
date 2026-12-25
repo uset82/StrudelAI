@@ -2,6 +2,7 @@ import { getAudioContext, initAudio as initStrudelAudio, webaudioOutput, webaudi
 import { AUDIO_RESUME_TIMEOUT_MS, resumeAudioContextBounded } from '@/lib/audio/audioStartupDiagnostics';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
+import { tonal } from './harmony';
 import { createScheduledHapFeed, type ScheduledHapEvent } from './scheduledHaps';
 import * as superdough from 'superdough';
 import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
@@ -1311,6 +1312,7 @@ export async function initAudio() {
         // Initialize Strudel libraries
         Object.assign(window, core);
         Object.assign(window, mini);
+        Object.assign(window, tonal);
         Object.assign(window, superdough);
 
         // Enable mini-notation parsing for strings (so s("bd ~ hh") works as expected).
@@ -1331,14 +1333,6 @@ export async function initAudio() {
             window.m = mini.m;
         }
 
-        // Polyfill .scale() if missing (to prevent crashes from AI code)
-        if (core.Pattern && !core.Pattern.prototype.scale) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.scale (missing in this version)');
-            core.Pattern.prototype.scale = function () {
-                console.warn('Warning: .scale() is not supported in this environment and was ignored.');
-                return this;
-            };
-        }
         // Older Strudel builds don't ship .acidenv; provide a safe no-op so AI-suggested chains don't crash.
         if (core.Pattern && !core.Pattern.prototype.acidenv) {
             console.warn('[initAudio] Polyfilling Pattern.prototype.acidenv as no-op');
