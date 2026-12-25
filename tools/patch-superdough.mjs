@@ -99,6 +99,15 @@ const codeRouting = [
 for (const addition of [meters, djRouting, homeRouting, codeRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
+// Chrome's 10 ms default on Windows falls silent whenever a dense score makes the audio thread miss
+// one buffer. 30 ms was the smallest size that kept a full DJ set clean. The DJ decks share this
+// context and answer about 30 ms later than before, so measure them before raising it.
+const AUDIO_BUFFER_SECONDS = 0.03;
+const openContext = /const Rn = \(\) => \(Lt = new AudioContext\((?:\{[^}]*\})?\), Lt\)/g;
+if (next.match(openContext)?.length !== 1) {
+    throw new Error('SuperDough 1.2.6 layout differs from the studio audio buffer.');
+}
+next = next.replace(openContext, `const Rn = () => (Lt = new AudioContext({ latencyHint: ${AUDIO_BUFFER_SECONDS} }), Lt)`);
 if (source !== next) writeFileSync(entry, next);
 
 // F-015 & Live DJ v2 Phase 1: Cyclist emits one console.log per late query (4k+ lines per take).

@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react
 import type { InstrumentType } from '@/types/sonic';
 import type { LiveChange, LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
+import { dropoutLabel } from '@/lib/studio/takeCheck';
 import { sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
@@ -750,6 +751,7 @@ export function LiveTakePanel({
                             <span>Max late: {lastCheckReport.maxLateMs} ms</span>
                             <span>Peak: {lastCheckReport.peakDbfs !== null ? `${lastCheckReport.peakDbfs.toFixed(2)} dBFS` : '–'}{lastCheckReport.clipped ? ' (clipped)' : ' (0 clips)'}</span>
                             <span>Late queries: {lastCheckReport.lateQueriesLastSec}</span>
+                            <span data-live-dropouts>Dropouts: {dropoutLabel(lastCheckReport)}</span>
                             <span>Drums: {lastCheckReport.drumSampleStatus}</span>
                         </div>
                     </div>
