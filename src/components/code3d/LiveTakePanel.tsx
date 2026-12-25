@@ -122,7 +122,7 @@ export function LiveTakePanel({
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
     performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
-    onStart(config: TakeSetup): Promise<void>;
+    onStart(config: TakeSetup, onStatus: (text: string) => void): Promise<void>;
     onMove(move: TakeMove): TakeMoveOutcome;
     onCancelCue(requestId: string): void;
     onClearCues(): void;
@@ -210,7 +210,7 @@ export function LiveTakePanel({
                 sections: readSectionsText(sections, bars),
                 checkTake: Boolean(setlist.checkTake),
                 setlistCues: setlist.cues,
-            });
+            }, setNotice);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Could not start the take.');
         } finally {

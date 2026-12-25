@@ -11,6 +11,7 @@ import {
     type StudioDraftRuntime,
 } from "./src/lib/studio/strudelDraft";
 import { sanitizeCodeForEval } from "./src/lib/strudel/engine";
+import { soundsBetween, type SoundScore } from "./src/lib/strudel/scoreSounds";
 
 type MusicPattern = ReturnType<typeof core.s>;
 const inputPattern = (value: string | number) => typeof value === "string" ? m(value) : value;
@@ -122,5 +123,24 @@ const realBd = sanitizeCodeForEval('s("bd*4").gain(0.8)', () => {}, { drumSample
 assert.ok(realBd.includes('s("bd*4")'), `Expected s("bd*4") to survive eval: ${realBd}`);
 const synthFallback = sanitizeCodeForEval('s("RolandTR909_bd*4")', () => {}, { drumSamplesLoaded: false });
 assert.ok(!synthFallback.includes('RolandTR909_bd'), `Expected synth fallback when samples are unloaded: ${synthFallback}`);
+
+// The sounds a take loads before bar 1: each variant, pitch and bank once, in the bars it plays.
+async function checkScoreSounds() {
+    const score = core.stack(
+        core.s(m("RolandTR909_bd*4")),
+        core.s(m("<hh:1 cp>")),
+        core.note(m("<c3 c5>*2")).s("marimba"),
+        core.s(m("~ - rim")).bank("RolandTR808"),
+        core.note(m("a1")).s("sawtooth"),
+    ) as unknown as SoundScore;
+    const names = async (from: number, to: number) => (await soundsBetween(score, from, to))
+        .map(({ s, n, note }) => [s, n, note].filter(part => part !== undefined).join(" ")).sort();
+    assert.deepEqual(await names(0, 2), [
+        "RolandTR808_rim", "RolandTR909_bd", "cp", "hh 1", "marimba c3", "marimba c5", "sawtooth a1",
+    ]);
+    assert.ok(!(await names(0, 1)).includes("cp"), "Bar 1 does not wait for a sound of bar 2.");
+    assert.deepEqual(await names(3, 3), []);
+}
+void checkScoreSounds();
 
 console.log("Studio Strudel drafts: parser, bounded mini-notation, diagnostics, drum sample preservation, and real Strudel pattern queries passed.");

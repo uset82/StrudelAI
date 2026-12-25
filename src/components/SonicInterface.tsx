@@ -45,7 +45,7 @@ import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
 import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
 import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, prepareStudioSamples, prewarmCuratedDrumSamples, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, loadScoreSounds, prepareStudioSamples, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
@@ -505,6 +505,8 @@ export default function SonicInterface() {
         return () => { if (scope.getLiveTakeOrigin === liveTake.originCycle) delete scope.getLiveTakeOrigin; };
     }, [liveTake]);
     const scheduledSources = useRef(new Map<string, { source: string; cycle: number; committed: boolean; committedAt?: number }>());
+    /** Scores whose sounds were loaded before the take began. */
+    const loadedTakeScores = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; ramps: InstrumentType[]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
     const liveTakeKey = useSyncExternalStore(
@@ -2249,7 +2251,9 @@ export default function SonicInterface() {
             }
             const routing = routeCodeMixerSource(source);
             void prepareStudioSamples(source).catch(() => {});
-            void prewarmCuratedDrumSamples(source).catch(() => {});
+            if (!loadedTakeScores.current.has(source)) {
+                void loadScoreSounds([{ code: routing.code, from: at.bar - 1, to: liveTake.snapshot().endBar }]).catch(() => {});
+            }
             const job: { source: string; cycle: number; committed: boolean; committedAt?: number } = { source, cycle: at.cycle, committed: false };
             scheduledSources.current.set(at.requestId, job);
             await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
@@ -3128,7 +3132,7 @@ export default function SonicInterface() {
             if (!playing) void beginPlay();
         } catch (error) { setSpeechError(error instanceof Error ? error.message : 'Could not start the recorder.'); }
     };
-    const startRecordedTake = async (setup: TakeSetup) => {
+    const startRecordedTake = async (setup: TakeSetup, onStatus: (text: string) => void = () => {}) => {
         // F-004: flush any valid pending tempo entry, or block with a clear reason if uncommitted/invalid.
         const flushed = tempoFlushRef.current?.() ?? { ok: true };
         if (!flushed.ok) throw Error(flushed.reason || 'Commit a valid BPM before starting a take.');
@@ -3140,6 +3144,17 @@ export default function SonicInterface() {
             // Prime a silent Code layer on the user's gesture. The requested score gets one musical origin.
             if (await handleRunCode('s("~")', undefined, takeBpm) !== 'playing') throw Error('Could not unlock Code playback.');
         }
+        // Have every recording ready before bar 1: a sound that is still downloading skips its first hits.
+        const scores = [
+            { source: doc.source, bar: 1 },
+            ...(setup.setlistCues ?? []).flatMap(cue => cue.kind === 'score' && cue.bar > 1 ? [cue] : []).sort((a, b) => a.bar - b.bar),
+        ];
+        await prepareStudioSamples(scores.map(score => score.source).join('\n'));
+        const silent = await loadScoreSounds(scores.map(({ source, bar }, i) => ({
+            code: routeCodeMixerSource(source).code, from: bar - 1, to: scores[i + 1] ? scores[i + 1].bar - 1 : setup.bars,
+        })), (done, total) => onStatus(`Loading ${done} of ${total} sounds`));
+        onStatus(silent.length ? `No recording to play for ${silent.join(', ')}. The take goes on without ${silent.length > 1 ? 'them' : 'it'}.` : '');
+        loadedTakeScores.current = new Set(scores.map(score => score.source));
         // F-033: Apply explicit setlist startMix, or restore faders modified by ramps in a previous take.
         const mixResetControls: { track: string; kind: string; value: number }[] = [];
         if (liveSetlist.startMix && Object.keys(liveSetlist.startMix).length > 0) {
@@ -3281,13 +3296,6 @@ export default function SonicInterface() {
             takeStart.current = before;
             writeLocal(takeStorageKey + ':start', JSON.stringify(before));
             const routing = routeCodeMixerSource(doc.source);
-            // DJB-010: Pre-warm curated drum & studio samples for bar 1 and every queued setlist score cue.
-            const allCueSources = [
-                doc.source,
-                ...(setup.setlistCues ?? []).flatMap(c => c.kind === 'score' ? [c.source] : []),
-            ].join('\n');
-            void prepareStudioSamples(allCueSources).catch(() => {});
-            void prewarmCuratedDrumSamples(allCueSources).catch(() => {});
             let staged = false;
             const current = () => liveTake.snapshot().takeId === running.takeId && liveTake.snapshot().state === 'running';
             await updateAudioLayer('code-editor', routing.code, {

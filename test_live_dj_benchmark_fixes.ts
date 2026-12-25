@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { isStudioHome, studioHomeUrl } from './src/lib/studio/viewLink';
-import { extractReferencedSampleTokens } from './src/lib/audio/studioSampleLoader';
 import { normalizePanForSuperdough } from './src/lib/strudel/engine';
 import { spanishMusicCommand } from './src/lib/music/multilingualChat';
 
@@ -25,23 +24,6 @@ test('DJB-011: normalizePanForSuperdough maps legacy [-1, 0) bipolar pan cleanly
     assert.equal(normalizePanForSuperdough(-2), 0);
     assert.equal(normalizePanForSuperdough(1.5), 1);
     assert.equal(normalizePanForSuperdough(Number.NaN), 0.5);
-});
-
-test('DJB-010: extractReferencedSampleTokens finds drum & percussion sample tokens across cues', () => {
-    const tokens = extractReferencedSampleTokens(`
-        stack(
-            s("RolandTR909_bd*4"),
-            s("~ RolandTR909_cp ~ [RolandTR909_rim:1 ~]"),
-            note("a1 c2").s("sawtooth"),
-            s("vcsl_conga:2 vcsl_bongo ~")
-        )
-    `);
-    assert.ok(tokens.includes('rolandtr909_bd'));
-    assert.ok(tokens.includes('rolandtr909_cp'));
-    assert.ok(tokens.includes('rolandtr909_rim'));
-    assert.ok(tokens.includes('vcsl_conga'));
-    assert.ok(tokens.includes('vcsl_bongo'));
-    assert.ok(tokens.includes('sawtooth'));
 });
 
 test('DJB-015: spanishMusicCommand ignores commentary/opinion requests while keeping real music commands', () => {

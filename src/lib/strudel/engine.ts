@@ -9,16 +9,17 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { prepareStudioSamples, prewarmCuratedDrumSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
+import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import type { LiveClock } from '@/lib/studio/liveTake';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
+import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
-export { prepareStudioSamples, prewarmCuratedDrumSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
+export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
 
 /**
  * Superdough expects `.pan()` in [0, 1] (`0 = left`, `0.5 = center`, `1 = right`)
@@ -1544,6 +1545,32 @@ export function cancelQueuedCodeCycle(requestId?: string) {
     queuedCodeCycles = queuedCodeCycles.filter((item) => item.id !== requestId);
 }
 
+/** Score cycles to search for sounds, from `from` up to, not including, `to`. */
+export type ScorePart = { code: string; from: number; to: number };
+const MAX_SEARCH_CYCLES = 128;
+const FIRST_SOUNDS_MS = 1_500;
+
+/** Load every recording these scores will play, so no first hit is skipped. Returns the sounds that stay silent. */
+export async function loadScoreSounds(parts: ScorePart[], onProgress?: (done: number, total: number) => void): Promise<string[]> {
+    if (!isInitialized) return [];
+    const sounds: SoundRequest[] = [];
+    for (const { code, from, to } of parts) {
+        try {
+            const { pattern } = await core.evaluate(prepareExpression(code, () => {}));
+            sounds.push(...await soundsBetween(core.reify(pattern) as SoundScore, from, Math.min(to, from + MAX_SEARCH_CYCLES)));
+        } catch { /* Playing or arming this score reports what is wrong with it. */ }
+    }
+    return loadSounds(sounds, onProgress);
+}
+
+/** Give a score's first bars a moment to download. The rest of the phrase follows behind the music. */
+async function loadFirstSounds(code: string) {
+    const from = Math.max(0, Math.floor(getPlaylistSchedulerCycle()) - codeCycleOrigin);
+    const first = loadScoreSounds([{ code, from, to: from + 2 }]);
+    void first.then(() => loadScoreSounds([{ code, from: from + 2, to: from + 16 }])).catch(() => {});
+    await withinTime(first, FIRST_SOUNDS_MS);
+}
+
 /**
  * Update a specific audio layer.
  * System automatically stacks all active layers and evaluates the result.
@@ -1574,6 +1601,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             await initAudio();
         }
         await prepareStudioSamples(code);
+        if (layerId === 'code-editor' && !cycleChange) await loadFirstSounds(code);
 
         const isCodeCycleChange = Boolean(cycleChange && layerId === 'code-editor');
         if (isCodeCycleChange) pendingCodeCycleUpdates += 1;
@@ -2012,7 +2040,18 @@ export async function evalStrudelCode(code: string) {
     await updateAudioLayer('main', code);
 }
 
-// INTERNAL EVALUATION (The actual heavy lifting, formerly evalStrudelCode)
+/** Editor text as the one-line expression the evaluator expects. Empty when nothing is left to play. */
+function prepareExpression(code: string, onTempo?: (bpm: number) => void) {
+    let trimmed = code.trim();
+    // Strip expr: prefix if someone passed a raw genome/track string.
+    if (trimmed.startsWith(EXPR_PREFIX)) {
+        trimmed = trimmed.slice(EXPR_PREFIX.length).trim();
+    }
+    // Clean common issues and wrap mini-notation note literals safely.
+    const sanitized = sanitizeCodeForEval(trimmed.replace(/^\)\s*/, ''), onTempo);
+    return wrapComplexNoteLiterals(sanitized).replace(/\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 // INTERNAL EVALUATION (The actual heavy lifting, formerly evalStrudelCode)
 async function internalEvaluate(code: string) {
     if (typeof window === 'undefined') return;
@@ -2022,29 +2061,11 @@ async function internalEvaluate(code: string) {
     const replEvaluate = window.__strudelEvaluate__;
     if (!replEvaluate) return;
 
-    let trimmed = code.trim();
-    if (!trimmed) {
+    const flatPrepared = prepareExpression(code);
+    if (!flatPrepared) {
         return replEvaluate('s("~")');
     }
-
-    // Strip expr: prefix if someone passed a raw genome/track string.
-    if (trimmed.startsWith(EXPR_PREFIX)) {
-        trimmed = trimmed.slice(EXPR_PREFIX.length).trim();
-    }
-
-    // Clean common issues and wrap mini-notation note literals safely.
-    const normalized = trimmed.replace(/^\)\s*/, '');
-    const sanitized = sanitizeCodeForEval(normalized);
-    const prepared = wrapComplexNoteLiterals(sanitized);
-    if (!prepared) {
-        return replEvaluate('s("~")');
-    }
-
-    const startsWithDeclaration = /^(const|let|var|function)\s/.test(prepared);
-
-    const flattenCode = (src: string) =>
-        src.replace(/\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    const flatPrepared = flattenCode(prepared);
+    const startsWithDeclaration = /^(const|let|var|function)\s/.test(flatPrepared);
 
     // Wrap declarations so evaluation doesn't choke on top-level const/let.
     const codeToEval = startsWithDeclaration ? `(() => { ${flatPrepared}; })()` : flatPrepared;
