@@ -15,6 +15,7 @@ import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strud
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import type { LiveClock } from '@/lib/studio/liveTake';
+import { readDropouts, type DropoutReading } from '@/lib/studio/takeCheck';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
@@ -1524,6 +1525,11 @@ export function readLiveTakeClock(): LiveClock | null {
             };
         },
     };
+}
+
+/** Null until audio has started: asking SuperDough for its context would open one. */
+export function readStudioDropouts(): DropoutReading | null {
+    return isInitialized ? readDropouts(superdough.getAudioContext()) : null;
 }
 
 type CycleChange = {

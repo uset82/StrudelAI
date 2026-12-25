@@ -93,6 +93,25 @@ try {
     assert.ok(log.ledger.some(e => e.changes.some(c => c.track === 'drums' && c.kind === 'gain' && c.value === .99)));
     assert.ok(log.ledger.find(e => e.label === 'High answer')?.changes.some(e => e.kind === 'source' && e.value === candidate));
     assert.ok(log.ledger.find(e => e.label === 'Run mix')?.changes.some(e => e.kind === 'source' && e.value === manual));
+    // The report owns up to sound the room lost. The browser keeps that count, so stand in for it.
+    await page.evaluate(() => {
+        window.__qaDropouts = 5;
+        Object.defineProperty(AudioContext.prototype, 'playbackStats', { configurable: true, get() {
+            const events = window.__qaDropouts;
+            return events === null ? undefined : { underrunEvents: events, underrunDuration: events / 100, totalDuration: this.currentTime };
+        } });
+    });
+    const report = page.locator('[data-live-check-report]');
+    for (const [during, verdict, line] of [[17, 'warn', 'Dropouts: 12 (120 ms), speakers only'], [null, 'pass', 'Dropouts: not measured']]) {
+        await page.getByLabel('Length (bars)').fill('2');
+        await page.getByLabel('Section map').fill('1 Entry');
+        await page.getByRole('button',{name:'Start recorded take'}).click();
+        await take.getByText('Bar 1 / 2', {exact:true}).waitFor({timeout:15_000});
+        await page.evaluate(events => { window.__qaDropouts = events; }, during);
+        await take.locator('summary').getByText('Ended',{exact:true}).waitFor({timeout:30_000});
+        await report.getByText(line, {exact:true}).waitFor();
+        assert.equal(await report.getAttribute('data-live-check-report'), verdict, line);
+    }
     console.log(JSON.stringify({bpm:log.start.bpm,drumStatus,bars:log.endBar,elapsedSeconds:log.elapsedSeconds, file:audio.suggestedFilename(), changes:log.ledger.map(e => ({bar:e.bar,label:e.label}))}));
 } catch (error) {
     console.error('Panel', await page.locator('[data-live-take]').innerText().catch(() => ''), 'Errors', errors);

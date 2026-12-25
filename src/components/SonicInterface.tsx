@@ -43,9 +43,10 @@ import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeD
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
 import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
 import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
+import { buildTakeCheckReport, dropoutsBetween } from '@/lib/studio/takeCheck';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
 import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, getDrumSampleStatus, peekStudioWorkerTicker, loadScoreSounds, prepareStudioSamples, readLiveTakeClock, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { cancelQueuedCodeCycle, getDrumSampleStatus, loadScoreSounds, peekStudioWorkerTicker, prepareStudioSamples, readLiveTakeClock, readStudioDropouts, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } from '@/lib/studio/browser-studio-control';
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
@@ -3191,6 +3192,7 @@ export default function SonicInterface() {
         lastTakeModifiedFadersRef.current = false;
 
         takePeakDbfsRef.current = null;
+        const dropoutsAtStart = readStudioDropouts();
         takeCheckReportRef.current = null;
         setLastCheckReport(null);
         editorDirtyDuringTakeRef.current = false;
@@ -3216,29 +3218,13 @@ export default function SonicInterface() {
                     liveTake.recordFinalMix(finalMix);
                 }
                 // DJB-013: Build and persist structured post-take Check take report.
-                const endedSnap = liveTake.snapshot();
-                const allCues = endedSnap.cues ?? [];
-                const cuesApplied = allCues.filter(c => c.status === 'applied').length;
-                const cuesExpired = allCues.filter(c => c.status === 'expired').length;
-                const maxLateMs = allCues.reduce((max, c) => Math.max(max, typeof c.lateMs === 'number' ? c.lateMs : 0), 0);
-                const timing = readStudioTimingHealth();
-                const peakDbfs = takePeakDbfsRef.current;
-                const clipped = peakDbfs !== null && peakDbfs > -0.05;
-                const verdict: TakeCheckReport['verdict'] =
-                    cuesExpired > 0 || clipped ? 'fail'
-                        : (maxLateMs > 25 || timing.lateQueriesLastSec > 0 ? 'warn' : 'pass');
-                const report: TakeCheckReport = {
-                    verdict,
-                    cuesApplied,
-                    cuesExpired,
-                    cuesTotal: allCues.length,
-                    maxLateMs,
-                    lateQueriesLastSec: timing.lateQueriesLastSec,
-                    peakDbfs,
-                    clipped,
+                const report = buildTakeCheckReport({
+                    cues: liveTake.snapshot().cues ?? [],
+                    peakDbfs: takePeakDbfsRef.current,
+                    lateQueriesLastSec: readStudioTimingHealth().lateQueriesLastSec,
+                    dropouts: dropoutsBetween(dropoutsAtStart, readStudioDropouts()),
                     drumSampleStatus: getDrumSampleStatus(),
-                    checkedAt: Date.now(),
-                };
+                });
                 takeCheckReportRef.current = report;
                 setLastCheckReport(report);
                 editorDirtyDuringTakeRef.current = false;
