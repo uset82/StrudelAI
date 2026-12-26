@@ -152,7 +152,9 @@ export const sanitizeGeneratedCode = (input: string) => {
     output = output.replace(/\.cpm\([^)]*\)/gi, '');
     output = output.replace(/setcpm\([^)]*\)/gi, '');
 
-    // BPM lock: prevent accidental tempo drift from fractional fast/slow values.
+    // BPM lock: a value such as 1.07 drifts against the bar, so it snaps. Whole numbers and plain fractions stay:
+    // slow(3) is a flamenco compás, slow(6) a waltz, slow(16) a long sweep and fast(1.5) a triplet.
+    const steady = (v: number) => v >= 0.125 && v <= 64 && Math.abs(v * 12 - Math.round(v * 12)) < 0.05;
     const snapFactor = (v: number) => {
         const candidates = [0.5, 1, 2, 4];
         let best = candidates[0];
@@ -169,7 +171,7 @@ export const sanitizeGeneratedCode = (input: string) => {
     output = output.replace(/\.(fast|slow)\(\s*(-?\d+(?:\.\d+)?)\s*\)/gi, (_m, fn, rawVal) => {
         const v = Number(rawVal);
         if (!Number.isFinite(v) || v === 0) return '';
-        const snapped = snapFactor(Math.abs(v));
+        const snapped = steady(Math.abs(v)) ? Math.abs(v) : snapFactor(Math.abs(v));
         return `.${String(fn).toLowerCase()}(${snapped})`;
     });
 
@@ -181,10 +183,8 @@ export const sanitizeGeneratedCode = (input: string) => {
             return match ? match[0].toLowerCase() : 'a';
         });
 
-        const finalVowelMatch = sanitizedTokenContent.match(/[aeiou]/i);
-        const finalVowel = finalVowelMatch ? finalVowelMatch[0].toLowerCase() : 'a';
-
-        return `.vowel("${finalVowel}")`;
+        // A pattern of vowels stays a pattern: "<a e i o>" speaks, one "a" only hums.
+        return `.vowel("${/[aeiou]/.test(sanitizedTokenContent) ? sanitizedTokenContent : 'a'}")`;
     });
 
     // Fix mini-notation strings that start with "(" which breaks the mini parser

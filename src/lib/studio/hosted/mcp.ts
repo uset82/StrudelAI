@@ -35,7 +35,7 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_request (supports waitMs <= 25000 long-poll, no secret crosses chat) or hosted_pair_redeem; the client token never leaves the server. ' +
     'Use hosted_help for server capabilities, tools, scopes, pollAfterMs defaults and the Strudel you can write, and read studio://playbook before performing live. ' +
-    'Never guess a sound name: hosted_sound_search finds them by name, type or mood, with their range and an example. ' +
+    'Never guess a sound name: hosted_sound_search finds them by name, type or mood, with their range and an example. Before you play a genre, read hosted_style_guide for it. ' +
     'Default mode is review-gated (setlists, pre-approved co-pilot slots via hosted_slot_fill, or reviewed drafts). ' +
     'Opt-in Performer mode (control scope with performerMinutes 5-60) requires the musician to explicitly toggle it on in the browser approval sheet; the musician can click Stop AI or press Esc at any time. ' +
     'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible.';
@@ -970,6 +970,18 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
     {
+        name: 'hosted_style_guide',
+        title: 'Learn a style',
+        description:
+            'How a genre works before you write it: tempo, rhythm, bass, harmony, lead, sounds, form, what to avoid, and a few bars as a model for each stem. Knows 60 styles, from bossa nova, tango and amapiano to gamelan and film score, by name or by a musician who stands for one. Without a style it lists them. Works before or after pairing. Read-only.',
+        inputSchema: {
+            type: 'object',
+            properties: { style: { type: 'string', maxLength: 80, description: 'A genre or a musician, such as "bossa nova", "cumbia" or "Hans Zimmer".' } },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
         name: 'hosted_help',
         title: 'Inspect hosted studio MCP version, tools, scopes, limits, and pairing state',
         description:
@@ -1176,6 +1188,8 @@ async function dispatchHostedMcpTool(
             return (await service.mcpSubmitTakeControl(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         case 'hosted_sound_search':
             return (await service.mcpSoundSearch(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
+        case 'hosted_style_guide':
+            return (await service.mcpStyleGuide(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
         case 'hosted_help':
             return (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
         default:

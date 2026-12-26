@@ -35,7 +35,10 @@ test('Redline is in F minor until bar 57 lifts it to G minor', () => {
 
 test('the studio templates are heard in the key they are written in', () => {
     // These share all their notes with another key, and a listener could call them either.
-    const either: Record<string, string> = { jazz: 'A minor', salsa: 'G minor', latin: 'E minor', stranger_things: 'A minor', charli_360: 'C major' };
+    const either: Record<string, string> = { jazz: 'A minor', salsa: 'G minor', latin: 'E minor', stranger_things: 'A minor', charli_360: 'C major',
+        afrobeats: 'F# minor', samba: 'A minor', bossa_nova: 'A minor', swing: 'G minor', soul: 'D minor',
+        // Dorian, hijaz and a scale of five notes also fit another key better than the one that they are named after.
+        disco: 'G major', arabic: 'G minor', gamelan: 'D minor' };
     let heard = 0;
     for (const template of Object.values(GENRE_TEMPLATES) as { id: string; bpm?: number; scale?: string; tracks: Record<string, unknown> }[]) {
         const written = String(template.scale ?? '').replace(' pentatonic', '');

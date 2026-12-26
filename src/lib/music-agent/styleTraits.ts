@@ -1,5 +1,6 @@
 import type { InstrumentType } from '@/types/sonic';
-import { GENRE_TEMPLATES, type GenreKey } from '@/lib/music/genreTemplates';
+import { detectGenre, GENRE_TEMPLATES, type GenreKey } from '@/lib/music/genreTemplates';
+import { GENRE_RECIPES, RECIPE_KEYS, type RecipeKey } from '@/lib/music/recipes';
 import type { Density } from './types';
 
 export type GenreStyleTraits = {
@@ -22,7 +23,14 @@ export type GenreStyleTraits = {
 
 const template = (genre: GenreKey) => GENRE_TEMPLATES[genre];
 
+const recipeTraits = (genre: RecipeKey): GenreStyleTraits => {
+    const { tempo, bpm, key, rhythm, bass, harmony, lead, sounds, form, density, avoid } = GENRE_RECIPES[genre], { aliases, requiredTracks } = template(genre);
+    return { genre, aliases, bpmRange: [...tempo], defaultBpm: bpm, key, scale: key, drumFeel: rhythm, bassRole: bass, harmony, leadRole: lead,
+        soundPalette: [...sounds], arrangement: form, density, requiredTracks, failureModes: [...avoid] };
+};
+
 export const GENRE_STYLE_TRAITS: Partial<Record<GenreKey, GenreStyleTraits>> & { generic: GenreStyleTraits } = {
+    ...Object.fromEntries(RECIPE_KEYS.map(key => [key, recipeTraits(key)])),
     rock: {
         genre: 'rock',
         aliases: template('rock').aliases,
@@ -124,23 +132,6 @@ export const GENRE_STYLE_TRAITS: Partial<Record<GenreKey, GenreStyleTraits>> & {
         density: 'balanced',
         requiredTracks: ['drums', 'bass', 'melody'],
         failureModes: ['too abstract', 'no hook', 'overly harsh synths'],
-    },
-    jazz: {
-        genre: 'jazz',
-        aliases: template('jazz').aliases,
-        bpmRange: [78, 112],
-        defaultBpm: 92,
-        key: 'D minor',
-        scale: 'D minor',
-        drumFeel: 'Soft brushed-feel hats/snare with understated kick.',
-        bassRole: 'Walking contour using chord tones.',
-        harmony: 'Warm extended chords or piano-like voicings.',
-        leadRole: 'Sparse chord color over walking bass.',
-        soundPalette: ['soft hats', 'triangle bass', 'piano chords'],
-        arrangement: 'Relaxed loop with room for swing-like phrasing.',
-        density: 'sparse',
-        requiredTracks: ['bass', 'melody'],
-        failureModes: ['hard techno drums', 'static bass', 'too bright'],
     },
     hiphop: {
         genre: 'hiphop',
@@ -619,4 +610,16 @@ function templateTraitsFrom(baseGenre: GenreKey, genre: GenreKey, arrangement: s
         requiredTracks: source.requiredTracks,
         failureModes: [...base.qualityNotes, ...source.qualityNotes],
     };
+}
+
+const PARENTS: GenreKey[] = ['rock', 'punk', 'metal', 'funk', 'pop', 'hiphop', 'salsa', 'latin', 'reggae', 'techno', 'house', 'trance', 'acid', 'minimal', 'dnb', 'breakbeat_90s', 'spacesynth', 'italo_80s', 'ambient'];
+/** How a style works and a few bars of it, for an AI that writes its own. Without a known style: the list of styles. */
+export function styleGuide(name: string) {
+    const genre = name.trim() ? detectGenre(name) : null, traits = genre && GENRE_STYLE_TRAITS[genre];
+    if (!traits) return { styles: [...PARENTS, ...RECIPE_KEYS].map(key => ({ name: template(key).aliases[0], bpm: template(key).bpm })).sort((a, b) => a.name.localeCompare(b.name)),
+        ...name.trim() && { hint: 'The studio has no notes on that style. Take the closest one from this list as a start.' } };
+    const { bpmRange: [slowest, fastest], defaultBpm, key, drumFeel, bassRole, harmony, leadRole, soundPalette, arrangement, density, failureModes } = traits;
+    return { style: template(genre).aliases[0], bpm: defaultBpm, tempo: { slowest, fastest }, key, density, rhythm: drumFeel, bass: bassRole, harmony, lead: leadRole, sounds: soundPalette, form: arrangement,
+        avoid: failureModes, example: Object.fromEntries(Object.entries(template(genre).tracks).filter(([, code]) => code && code !== 'silence')),
+        use: 'The example shows rhythm, register and sound. Write your own notes and patterns, never a copy.' };
 }

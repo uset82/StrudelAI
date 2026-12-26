@@ -22,6 +22,7 @@ import { STRUDEL_GUIDE } from '../studio/strudelVocabulary';
 import { noteIsInScale } from '../../agents/StrudelCodeAudioValidationAgent/skills/validateNotesAgainstScale';
 import { buildLocalMusicAgentPipeline } from './pipeline';
 import { providerFailureKind, providerStatusCode } from './providerFallback';
+import { GENRE_RECIPES } from '../music/recipes';
 import { GENRE_STYLE_TRAITS } from './styleTraits';
 import { TRACK_IDS, TrackMapSchema } from './types';
 import type { CodingContext, CodingResponse } from './codingContract';
@@ -90,7 +91,7 @@ const completeOnOpenRouter: Complete = async (messages, signal) => {
 
 const rules = [
     'You are StrudelAI, a warm, friendly, conversational live-music studio partner. Always respond in the exact language and vibe of the user (including casual Spanish or Latin American slang) in BOTH chat messages and thought summaries.',
-    'Write original, playable Strudel that implements the user’s musical instructions. Use recent turns to resolve references. Prioritize explicit tempo, key, exclusions, bar counts and instrument changes over genre defaults.',
+    'Write original, playable Strudel that implements the user’s musical instructions. Use recent turns to resolve references. Prioritize explicit tempo, key, exclusions, bar counts and instrument changes over genre defaults. genreExample shows how a style moves and which sounds carry it: write your own notes and patterns, never a copy.',
     'Return one JSON object with double-quoted property names. For greetings, casual banter, small talk, explanations, diagnosis, clarifying questions, or offering an alternative instrument, reply warmly and naturally with {"type":"chat","message":"..."} — never force music on casual greetings or small talk. For casual hype/drop prompts like "lanza perro", "suelta algo", or "drop a beat", compose and play a fresh groove with update_tracks and a warm one-line thought in the user’s language. Send requested music as update_tracks or edit, never as chat or code inside the thought. The editor selection provides context only when the user asks to edit or discuss it. State only what the code, controls or error support; you cannot hear the audio.',
     'For a newly composed piece or a newly written stem, use {"type":"update_tracks","thought":"...","bpm":120,"tracks":{"drums":"...","bass":"...","melody":"...","voice":null,"fx":null}}. Always include all five keys drums, bass, melody, voice and fx; use null for unused roles. Never omit a key.',
     'For edits or repairs to the current code or pending draft use {"type":"edit","thought":"...","before":"...","after":"..."} with an optional "bpm". before must be an exact, uniquely anchored, contiguous portion of the editable source. Preserve surrounding bytes, comments, unrelated stems and earlier bars. Inside a selection, only edit that range. Prefer the smallest change. For blank source only, before may be empty.',
@@ -353,8 +354,10 @@ function builtInRequest(prompt: string) {
         // A bare Spanish request carries its article with no verb for spanishMusicCommand
         // to strip, so "una salsa" never reached the alias list.
         .replace(/\b(?:un|una|unos|unas|el|la|los|las)\b/g, '')
-        .replace(/[.!?,]/g, '').replace(/[-\s]+/g, ' ').trim();
-    const matchesGenre = GENRE_TEMPLATES[genre].aliases.some(alias => alias.toLowerCase().replace(/-/g, ' ') === words) || words === genre;
+        .replace(/[.!?,]/g, '').replace(/[-\s]+/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    // "Some tango music" is the same request as "tango".
+    const bare = words.replace(/ ?\b(?:music|musica)\b ?/g, ' ').trim();
+    const matchesGenre = GENRE_TEMPLATES[genre].aliases.some(alias => [words, bare].includes(alias.toLowerCase().replace(/-/g, ' '))) || words === genre;
     return matchesGenre ? { genre, prompt: localPrompt } : undefined;
 }
 
@@ -444,6 +447,8 @@ export async function answerCodingRequest(input: Input, complete?: Complete): Pr
             activeTracks: input.music.activeTracks,
             ...(!source && { trackSource: Object.fromEntries(TRACK_IDS.map(id => [id, input.music.tracks[id]?.slice(0, 4096) ?? null])) }),
             genreGuidance: genre ? GENRE_STYLE_TRAITS[genre] : undefined,
+            // A few bars that show the rhythm, register and sounds. The rules ask for original music.
+            ...(genre && genre in GENRE_RECIPES && { genreExample: GENRE_RECIPES[genre as keyof typeof GENRE_RECIPES].play }),
             ...(looksLikeMusicRequest(input.prompt) ? { requestedRoles: editStem ? [editStem] : intent.targetTracks } : {}),
         }) }];
     // The initial answer and its single optional repair share one interactive deadline.

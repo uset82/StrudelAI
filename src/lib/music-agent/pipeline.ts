@@ -569,15 +569,18 @@ function rockFamilyTracks(brief: MusicBrief): TrackMap {
 
 function cleanVoiceForPrompt(brief: MusicBrief): string | null {
     const p = normalizePrompt(brief.prompt);
-    const keyBase = (brief.key || 'C minor').split(' ')[0].toLowerCase() || 'c';
+    const [tonic = 'c', mode = 'minor'] = (brief.key || 'C minor').toLowerCase().split(' ');
+    const root = /^[a-g][#b]?$/.test(tonic) ? tonic : 'c', third = mode.startsWith('maj') ? 4 : 3;
+    // One chord on the first step of the key and one on the fifth, sung close together.
+    const chords = `<[0,${third},7] [-1,2,7]>`;
     if (/\b(choir|angel|heaven|ethereal|vocal|sing)\b/i.test(p)) {
-        return `stack(note(m("<${keyBase}4 e4 g4> <g4 b4 d5>")).s("sawtooth").vowel("a").slow(4).room(0.92).delay(0.35).gain(0.38), note(m("<e4 g4 b4> <${keyBase}5 e5 g5>")).s("sine").vowel("o").slow(8).room(0.88).gain(0.28))`;
+        return `note("${chords}").add(note("${root}4")).s("choir").attack(0.3).release(0.8).slow(2).room(0.9).gain(0.5)`;
     }
     if (/\b(robot|robotic|talk|machine)\b/i.test(p)) {
-        return `note(m("${keyBase}4 e4 g4 ${keyBase}5")).s("square").vowel("o").crush(5).room(0.35).slow(2).gain(0.32)`;
+            return `note("0 ${third} 7 12").add(note("${root}4")).s("square").vowel("o").crush(5).room(0.35).slow(2).gain(0.32)`;
     }
     // Generic clean voice pad/harmony
-    return `note(m("<${keyBase}4 e4 g4> ~ <g4 b4 d5> ~")).s("sawtooth").vowel("a").slow(4).room(0.85).gain(0.36)`;
+    return `note("${chords}").add(note("${root}4")).s("gm_voice_oohs").attack(0.1).release(0.4).struct("x ~ x ~").room(0.6).gain(0.45)`;
 }
 
 function genreTracks(brief: MusicBrief): TrackMap {
@@ -604,7 +607,7 @@ function genreTracks(brief: MusicBrief): TrackMap {
                 bass: "note(m('c2 ~ ~ ~ e2 ~ ~ ~')).s('sine').att(0.04).release(0.5).lpf(260).room(0.78).slow(4).gain(0.42)",
                 melody: null,
                 voice: null,
-                fx: "note(m('<c5 e5 g5> <g4 b4 d5>')).s('sine').slow(8).room(0.95).delay(0.55).lpf(1400).gain(0.34)",
+                fx: "note(m('[c5,e5,g5] [g4,b4,d5]')).s('sine').slow(8).room(0.95).delay(0.55).lpf(1400).gain(0.18)",
             };
         case 'dnb':
             return {
@@ -621,7 +624,7 @@ function genreTracks(brief: MusicBrief): TrackMap {
             return {
                 drums: "stack(s('RolandTR808_bd*4').gain(0.9), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.66), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.28).hpf(7000), s('RolandTR909_hh*8').gain(0.12).hpf(7600))",
                 bass: "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.008).decay(0.22).lpf(650).gain(0.64)",
-                melody: "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.28).slow(2)",
+                melody: "note(m('[c4,e4,g4] ~ [d4,f4,a4] ~')).s('piano').decay(0.18).room(0.32).lpf(4700).gain(0.2).slow(2)",
                 voice: null,
                 fx: "s('pink').lpf(sine.range(600, 7500).slow(16)).gain(sine.range(0.03, 0.16).slow(16)).room(0.32)",
             };
@@ -703,7 +706,7 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
         || (workstationBrief.targetKey && workstationBrief.targetKey !== workstationBrief.sourceKey)) {
         if (!tracks.melody || tracks.melody === 'silence') {
             if (brief.genre === 'hiphop') {
-                tracks.melody = "note(m('<f3 ab3 c4> ~ <eb3 g3 bb3> ~')).s('piano').decay(0.22).room(0.28).lpf(3800).gain(0.24)";
+                tracks.melody = "note(m('[f3,ab3,c4] ~ [eb3,g3,bb3] ~')).s('piano').decay(0.22).room(0.28).lpf(3800).gain(0.18)";
             } else if (brief.genre === 'acid') {
                 tracks.melody = "note(m('a4 ~ c5 ~ e5 ~ d5 ~')).s('square').att(0.003).decay(0.09).hpf(420).lpf(3200).delay(0.2).gain(0.2)";
             }
@@ -730,7 +733,7 @@ export function generateTracksFromPlans(brief: MusicBrief, theory: TheoryPlan, s
         tracks.melody = "note(m('a4 c5 e5 a5 e5 c5 a4 e4')).s('supersaw').att(0.01).decay(0.22).lpf(3200).room(0.45).delay(0.22).gain(0.45).slow(2)";
     }
     if ((/ufo|cosmic/.test(refStr) || brief.genre === 'ambient') && !tracks.fx) {
-        tracks.fx = "note(m('<c5 e5 g5> <g4 b4 d5>')).s('sine').slow(8).room(0.95).delay(0.55).lpf(1400).gain(0.34)";
+        tracks.fx = "note(m('[c5,e5,g5] [g4,b4,d5]')).s('sine').slow(8).room(0.95).delay(0.55).lpf(1400).gain(0.18)";
     }
     const template = GENRE_TEMPLATES[brief.genre] || GENRE_TEMPLATES.generic;
 

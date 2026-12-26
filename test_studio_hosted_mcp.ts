@@ -111,7 +111,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 23 expected tools (v1/v1.1 + v1.2 + Live DJ v1 + v2 tools).
+            // tools/list returns the 24 expected tools (v1/v1.1 + v1.2 + Live DJ v1 + v2 tools).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -138,6 +138,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_perform',
                     'hosted_take_control',
                     'hosted_sound_search',
+                    'hosted_style_guide',
                     'hosted_help',
                 ],
             );
@@ -445,10 +446,10 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 23);
+                assert.equal((await unpaired.client.listTools()).tools.length, 24);
                 // F-023: Unpaired MCP session outlives a 5-min pair request and expires at 15 min.
                 now += 5 * 60_000;
-                assert.equal((await unpaired.client.listTools()).tools.length, 23);
+                assert.equal((await unpaired.client.listTools()).tools.length, 24);
                 now += 10 * 60_000; // reaches 15-min unpairedMcpTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -2126,6 +2127,14 @@ test('DJB-003 / DJB-004 / DJB-005: hosted_help tool parity, explicit MCP JSON sc
             return `  // ${stem.toUpperCase()}\n  ${sounds[0].example}`;
         }));
         assert.deepEqual(checkCodeScore(`stack(\n${stems.join(',\n')}\n)`), []);
+        // And one that asks for a style gets its rules and a model it can play right away.
+        const guide = async (style?: string) => (await client.callTool({ name: 'hosted_style_guide', arguments: style === undefined ? {} : { style } }));
+        const bossa = (await guide('bossa nova')).structuredContent as { bpm: number; rhythm: string; example: Record<string, string> };
+        assert.equal(bossa.bpm, 132);
+        assert.match(bossa.rhythm, /clave/);
+        assert.deepEqual(checkCodeScore(`stack(\n${Object.entries(bossa.example).map(([stem, code]) => `  // ${stem.toUpperCase()}\n  ${code}`).join(',\n')}\n)`), []);
+        assert.ok(((await guide()).structuredContent as { styles: unknown[] }).styles.length > 55);
+        assert.equal((await guide('x'.repeat(81))).isError, true);
         assert.equal((await search({ type: 'kazoo' })).isError, true);
         assert.equal((await search({ query: 'x'.repeat(81) })).isError, true);
 

@@ -34,6 +34,7 @@ import {
     type HostedTakeStatus,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
+import { styleGuide } from '@/lib/music-agent/styleTraits';
 import { findSounds, noteName, SOUND_TYPES, soundExample, type SoundType } from '../soundFinder';
 import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import {
@@ -5205,6 +5206,14 @@ export class HostedPairingService {
         return { sounds, ...!sounds.length && { hint: `Nothing matches. Try one plain word, or a type: ${SOUND_TYPES.join(', ')}.` } };
     }
 
+    /** Remote MCP `hosted_style_guide`: how a genre works. Like the sound search it says nothing about the project. */
+    async mcpStyleGuide(rawMcpSessionId: unknown, args: Record<string, unknown>, context?: HostedCallContext) {
+        await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { style = '' } = args;
+        if (typeof style !== 'string' || style.length > 80) throw new HostedPairingError('invalid_input', 'style is a text of up to 80 characters.', 400);
+        return styleGuide(style);
+    }
+
     /** Phase 6: Remote MCP `hosted_help` — returns server version, tools with scopes, limits, poll defaults, and pairing state. */
     async mcpHelp(rawMcpSessionId: unknown, context?: HostedCallContext) {
         const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
@@ -5247,6 +5256,7 @@ export class HostedPairingService {
             tools: [
                 { name: 'hosted_help', scopes: [] },
                 { name: 'hosted_sound_search', scopes: [] },
+                { name: 'hosted_style_guide', scopes: [] },
                 { name: 'hosted_pair_request', scopes: [] },
                 { name: 'hosted_pair_redeem', scopes: [] },
                 { name: 'hosted_project_read', scopes: ['read'] },
