@@ -47,15 +47,17 @@ async function main() {
         if (prompt === 'quien eres?') assert.match(reply.message, /soy/i);
         history.push({ role: 'user', content: prompt }, { role: 'assistant', content: reply.message });
     }
-    const spanishPrompt = 'toca una salsa';
-    const unavailable = await (await post({ prompt: spanishPrompt, codingContext: { history } })).json();
+    // More than a genre needs the AI model, and this test has none.
+    const unavailable = await (await post({ prompt: 'toca una salsa lenta con un solo de piano triste', codingContext: { history } })).json();
+    assert.equal(unavailable.type, 'chat');
     assert.equal(unavailable.retry, true);
-    assert.equal(unavailable.builtInAvailable, true);
     assert.match(unavailable.message, /estudio/);
-    for (const codingContext of [undefined, { history, action: 'builtin' }]) {
+    // A plain genre the studio answers itself.
+    const spanishPrompt = 'toca una salsa';
+    for (const codingContext of [undefined, { history }, { history, action: 'builtin' }]) {
         const take = await (await post({ prompt: spanishPrompt, codingContext, currentState: fixture })).json();
         assert.equal(take.type, 'update_tracks');
-        assert.match(take.thought, /tumbao/);
+        assert.match(take.thought, codingContext ? /batería, bajo y melodía/ : /tumbao/);
         assert.match(take.tracks.drums, /vcsl_wood/);
         assert.match(take.tracks.drums, /vcsl_conga/);
         assert.match(take.tracks.bass, /aether_rock_bass/);

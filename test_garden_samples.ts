@@ -25,7 +25,13 @@ test('rooted banks use actual pitch and variant; synth aliases and invalid names
     assert.equal(sample?.url, '/studio-sounds/rock-v1/bass-db2-accent.wav');
     assert.equal(sample?.playbackRate, 1);
     assert.equal(resolveGardenSample('aether_rock_bass', 1, 25.5)?.playbackRate, 2 ** (0.5/12));
-    for (const id of ['bd', 'sd', 'RolandTR909_hh', 'sine', 'missing', '/arbitrary-url']) assert.equal(resolveGardenSample(id), null);
+    for (const id of ['sine', 'missing', '/arbitrary-url']) assert.equal(resolveGardenSample(id), null);
+    // Drum machines play their own recording, and one that ships with the studio when that can't load.
+    for (const id of ['bd', 'sd', 'RolandTR909_hh']) {
+        const drum = resolveGardenSample(id);
+        assert.match(drum?.url ?? '', /^https:\/\/raw\.githubusercontent\.com\/ritchse\/tidal-drum-machines\/main\//, id);
+        assert.match(drum?.fallbackUrl ?? '', /^\/studio-sounds\/rock-v1\//, id);
+    }
     assert.equal(resolveGardenSample('aether_rock_bass', 1, 'bad note'), null);
     assert.equal(resolveGardenSample('aether_rock_kick', NaN), null);
 });
@@ -41,7 +47,7 @@ test('explicit playback shares each decoded file, permits retry and promptly det
         await new Promise<void>(resolve=>{complete=resolve;});
         return new Response(new Uint8Array([1,2,3]));
     });
-    assert.equal(await loadGardenSample(ctx,'sd',0),null);
+    assert.equal(await loadGardenSample(ctx,'sine',0),null);
     assert.equal(await loadGardenSample(ctx,'aether_rock_snare',0,undefined,AbortSignal.abort()),null);
     assert.equal(gets,0);
     assert.equal(await loadGardenSample(ctx,'aether_rock_kick',2),null);

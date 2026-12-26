@@ -12,7 +12,8 @@ import test from 'node:test';
  */
 
 const ROOT = path.resolve(new URL('.', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
-const read = (relative: string) => readFileSync(path.join(ROOT, relative), 'utf8');
+// A checkout on Windows may have CRLF line endings.
+const read = (relative: string) => readFileSync(path.join(ROOT, relative), 'utf8').replaceAll('\r\n', '\n');
 const json = (relative: string) => JSON.parse(read(relative));
 const Skill = 'strudel-optical-button';
 const FORBIDDEN = [

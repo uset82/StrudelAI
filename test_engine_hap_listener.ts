@@ -47,7 +47,8 @@ test('the idle feed never reads hap values', () => {
     const unreadable = new Proxy({}, { get() { assert.fail('Idle feed touched the hap'); } });
     feed.publish(unreadable, 0, 0);
     const engine = readFileSync(new URL('./src/lib/strudel/engine.ts', import.meta.url), 'utf8');
-    assert.match(engine, /if \(scheduledHapFeed\.active\) scheduledHapFeed\.publish\(hap\.value, time, duration\)/);
+    assert.match(engine, /if \(scheduledHapFeed\.active\) scheduledHapFeed\.publish\(/);
+    assert.equal(engine.split('scheduledHapFeed.publish(').length, 2, 'and there is no other place that publishes');
 });
 
 test('malformed scheduled values cannot interrupt the audio producer', () => {

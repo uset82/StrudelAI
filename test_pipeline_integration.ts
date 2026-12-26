@@ -30,8 +30,8 @@ async function runTests() {
     console.log('Result Tracks:', JSON.stringify(res1.tracks, null, 2));
 
     assert.ok(res1.tracks.drums, 'Drums track should exist');
-    assert.match(res1.tracks.drums, /bd/i, 'Drums track should be patched to bd (kick)');
-    assert.doesNotMatch(res1.tracks.drums, /sd/i, 'Drums track should NOT contain sd (snare)');
+    assert.match(res1.tracks.drums, /bd|kick/i, 'Drums track should be patched to a kick');
+    assert.doesNotMatch(res1.tracks.drums, /sd|snare/i, 'Drums track should NOT contain a snare');
     console.log('✅ Test 1 Passed: Successfully validated and patched wrong drum role!');
 
     console.log('\nTest 2: Hard rock should not be mistaken for ride cymbal');
