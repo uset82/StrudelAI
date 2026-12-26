@@ -5,6 +5,8 @@ import { miniAllStrings } from '@strudel/mini';
 import { validateStrudelCode } from './src/agents/StrudelCodeAudioValidationAgent';
 import { looksLikeSafeStrudelTrack } from './src/lib/music/strudelValidation';
 import { homeSoundSuggestions, suggestedHomeEdit } from './src/lib/studio/homeSoundEdits';
+import { isScaleName } from './src/lib/studio/strudelVocabulary';
+import { TUNINGS } from './src/lib/studio/tunings';
 import { tonal } from './src/lib/strudel/harmony';
 
 // The studio reads every string as a pattern and offers these functions to its scores by name.
@@ -41,6 +43,33 @@ test('patterns transpose by semitones or by steps of their scale', async () => {
     assert.equal(await notes('n("0 2 4").scale("C:major").scaleTranspose(1)'), 'D3 F3 A3');
 });
 
+test('scales with a tuning of their own play between the keys of a piano', async () => {
+    assert.equal(await notes('n("0 1 2 3 4 5 6 7").scale("C4:rast")'), '60 62 63.5 65 67 69 70.5 72');
+    assert.equal(await notes('n("0 -1 -7").scale("D:bayati")'), '50 48 38', 'down to the octave below');
+    assert.equal(await notes('n("0 1 2 3 4").scale("C4:slendro")'), '60 62.4 64.8 67.2 69.6');
+    assert.equal(await notes('n("0 1 14").scale("C4:quarter:tones")'), '60 60.5 67');
+    assert.equal(await notes('n("0 2 4").scale("C4 rast")'), '60 63.5 67', 'also with spaces');
+    assert.equal(await notes('n("0 2").scale("<D4:hijaz D4:bayati C:minor>")', 3), '62 66 62 65 C3 Eb3', 'also in turn with other scales');
+    assert.equal(await notes('n("2 2b 2#").scale("C4:rast")'), '63.5 62.5 64.5');
+    for (const [name, cents] of Object.entries(TUNINGS)) {
+        assert.equal(cents[0], 0, name);
+        assert.ok(cents.every((value, i) => value > (cents[i - 1] ?? -1) && value < 1200), `${name} climbs through one octave`);
+        assert.ok(isScaleName(['C', ...name.split(':')]), name);
+    }
+    assert.deepEqual(TUNINGS.yaman.map(Math.round), [0, 204, 386, 590, 702, 884, 1088]);
+});
+
+test('written notes move into a tuned scale, and stay in it when they are transposed', async () => {
+    assert.equal(await notes('note("d4 eb4 e4 f4 a4").scale("D4:bayati")'), '62 63.5 63.5 65 69');
+    assert.equal(await notes('n("0 2").scale("C4:rast").scaleTranspose("<1 -2>")', 2), '62 65 57 60');
+    assert.equal(await notes('n("0 2").scale("C4:rast").transpose(2)'), '62 65.5');
+    assert.equal(await notes('n("0 2").scale("C4:rast").add(note(12))'), '72 75.5');
+    const { pattern } = await core.evaluate('n("0 x").scale("C4:rast").s("sine")') as { pattern: Score };
+    assert.deepEqual(pattern.queryArc(0, 1).map(hap => hap.value), [{ note: 60, s: 'sine' }], 'a wrong step is silent, and the step chooses no recording');
+    const drum = await core.evaluate('s("bd").scale("C:rast")') as { pattern: Score };
+    assert.deepEqual(drum.pattern.queryArc(0, 1).map(hap => hap.value), [{ s: 'bd' }]);
+});
+
 test('chord symbols become voicings and bass notes', async () => {
     assert.equal(await notes('chord("<Am7 Dm7>").voicing()', 2), 'A3 C4 E4 G4 C5 F3 C4 D4 F4 C5');
     assert.equal(await notes('n("0 1 2").chord("C").voicing()'), '52 60 64', 'E3, C4, E4: up through the voicing');
@@ -72,7 +101,7 @@ test("the chat's warm chords follow the song's key", async () => {
 });
 
 test('the checks on generated music accept scales and chords', async () => {
-    for (const code of ['n("0 2 4").scale("F:minor").s("piano")', 'chord("<Am7 Dm7>").voicing().s("piano")']) {
+    for (const code of ['n("0 2 4").scale("F:minor").s("piano")', 'chord("<Am7 Dm7>").voicing().s("piano")', 'n("0 1 2 3").scale("D4:bayati").s("piano")']) {
         assert.ok(looksLikeSafeStrudelTrack(code), code);
         assert.equal((await validateStrudelCode(code)).approved, true, code);
     }

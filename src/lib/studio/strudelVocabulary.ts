@@ -4,6 +4,7 @@ import { BREAKS, CONSOLE_SYNTHS, isBreak } from '../audio/moreSoundCatalog';
 import { packSoundTakes } from '../audio/soundPackCatalog';
 import { isStudioSoundId, STUDIO_SOUNDS } from '../audio/studioSoundCatalog';
 import { WAVETABLES } from '../audio/wavetables';
+import { TUNINGS } from './tunings';
 
 /**
  * Every Strudel word that may appear in music written by an assistant, with the values it takes.
@@ -365,7 +366,7 @@ export const STRUDEL_GUIDE = [
     'A value is a number, a text pattern such as "<400 800>*2 [1 2 3]" or "bd(3,8) hh*4 ~ cp?", or a signal such as sine.range(200, 800).slow(4). Signals from 0 to 1: sine, cosine, saw, tri, square, rand, perlin; with a 2, such as sine2, from -1 to 1; irand(8) gives whole numbers from 0 to 7, run(8) counts them in one bar.',
     `Sound controls and their values: ${CONTROL_ROWS.map(describeControl).join('; ')}.`,
     `Time, rhythm and variation, where change is a function such as x => x.fast(2): ${FUNCTION_ROWS.map(describeFunction).join(', ')}.`,
-    `Harmony: ${HARMONY_ROWS.map(describeFunction).join(', ')}. A scale is a root and a name joined by colons, such as "C:minor", "F#3:major:pentatonic" or "D:dorian".`,
+    `Harmony: ${HARMONY_ROWS.map(describeFunction).join(', ')}. A scale is a root and a name: "C:minor", "F#3:major:pentatonic", "D:dorian". Finer tunings: rast, bayati, saba, sikah, hijaz, slendro, yaman, bhairav, quarter:tones.`,
     'Calculate on a sound with .add(note(12)), .sub(note(12)) or .mul(gain(0.5)), and on numbers with .add(7), .range(200, 800), .round(), .floor() or .ceil().',
     `Synths: sine, triangle, sawtooth, square, pulse, supersaw, noise from pink, white, brown and crackle. .acidenv(0.8) on a sawtooth makes an acid bass. Wavetables, where .wt(sine.slow(4)) moves from the first sound to the last: ${Object.entries(WAVETABLES).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Sounds of old consoles: ${CONSOLE_SYNTHS.join(', ')}.`,
     `Drum breaks of two bars: ${Object.entries(BREAKS).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Loop one with s("break_jungle").loopAt(2), or play its sixteen eighth notes in any order with s("break_jungle").splice(16, "0 1 2 5 4 3 6 7").`,
@@ -408,8 +409,8 @@ export function isChordSymbol(text: string): boolean {
     return match !== null && CHORD_SYMBOLS.has(match[1]);
 }
 
-/** The scales Strudel knows, words joined by colons the way a text pattern needs them. */
-const SCALES = new Set((`major minor dorian phrygian lydian mixolydian locrian ionian aeolian chromatic
+/** The scales Strudel knows, words joined by colons the way a text pattern needs them, and those the studio tunes itself. */
+const SCALES = new Set([...Object.keys(TUNINGS), ...(`major minor dorian phrygian lydian mixolydian locrian ionian aeolian chromatic
     harmonic:minor melodic:minor harmonic:major double:harmonic:major double:harmonic:lydian
     pentatonic major:pentatonic minor:pentatonic ionian:pentatonic mixolydian:pentatonic lydian:pentatonic locrian:pentatonic
     lydian:dominant:pentatonic minor:six:pentatonic flat:three:pentatonic flat:six:pentatonic whole:tone:pentatonic
@@ -420,7 +421,7 @@ const SCALES = new Set((`major minor dorian phrygian lydian mixolydian locrian i
     hungarian:minor hungarian:major neopolitan:major neopolitan:major:pentatonic spanish:heptatonic flamenco oriental persian
     enigmatic prometheus prometheus:neopolitan scriabin six:tone:symmetric minor:six:diminished
     ritusen egyptian pelog kumoijoshi hirajoshi iwato in-sen balinese ichikosucho piongio
-    malkos:raga todi:raga purvi:raga kafi:raga vietnamese:1`).split(/\s+/));
+    malkos:raga todi:raga purvi:raga kafi:raga vietnamese:1`).split(/\s+/)]);
 
 /** `C:minor`, `F#3:major:pentatonic`: a root, an octave if you like, and the scale. */
 export function isScaleName(parts: readonly string[]): boolean {
