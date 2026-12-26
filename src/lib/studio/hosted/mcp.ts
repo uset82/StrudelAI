@@ -7,6 +7,7 @@ import {
     HOSTED_RANGE_TEXT_MAX,
     type HostedDiagnostic,
 } from '../hostedLanes';
+import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import { defaultHintForHostedError, type HostedCallContext, type HostedPairingService } from './service';
 import { HostedPairingError } from './types';
 
@@ -20,6 +21,9 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
 
 const DEFAULT_MCP_PROTOCOL_VERSION = '2025-03-26';
 
+const STEM_SOURCE = 'One Strudel expression for the track. hosted_help lists every function, control and limit as strudelGuide.';
+const SCORE_SOURCE = 'A whole score: stack( with each stem under its own // DRUMS, // BASS, // MELODY, // VOICE or // FX line, then ). Every stem follows the strudelGuide in hosted_help.';
+
 export const HOSTED_MCP_SERVER_INFO = Object.freeze({
     name: 'strudel-studio-hosted',
     version: '0.3.0',
@@ -27,7 +31,7 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_request (supports waitMs <= 25000 long-poll, no secret crosses chat) or hosted_pair_redeem; the client token never leaves the server. ' +
-    'Use hosted_help for server capabilities, tools, scopes, and pollAfterMs defaults, and read studio://playbook before performing live. ' +
+    'Use hosted_help for server capabilities, tools, scopes, pollAfterMs defaults and the Strudel you can write, and read studio://playbook before performing live. ' +
     'Default mode is review-gated (setlists, pre-approved co-pilot slots via hosted_slot_fill, or reviewed drafts). ' +
     'Opt-in Performer mode (control scope with performerMinutes 5-60) requires the musician to explicitly toggle it on in the browser approval sheet; the musician can click Stop AI or press Esc at any time. ' +
     'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible.';
@@ -55,6 +59,13 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
             '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke).',
         ].join('\n'),
+    },
+    {
+        uri: 'studio://strudel',
+        name: 'The Strudel you can write',
+        description: 'Every function, control, signal and limit that a pattern may use, with the values each one takes.',
+        mimeType: 'text/markdown',
+        text: STRUDEL_GUIDE,
     },
     {
         uri: 'studio://hooks',
@@ -363,7 +374,7 @@ const MCP_SETLIST_PLAN_SCHEMA = {
                     bar: { type: 'integer', minimum: 1, maximum: 4096 },
                     label: { type: 'string', minLength: 1, maxLength: 160 },
                     kind: { type: 'string', enum: ['score', 'ramp', 'mixer', 'gate', 'slot'] },
-                    source: { type: 'string', minLength: 1, maxLength: 32768 },
+                    source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
                     edits: {
                         type: 'array',
                         minItems: 1,
@@ -372,7 +383,7 @@ const MCP_SETLIST_PLAN_SCHEMA = {
                             type: 'object',
                             properties: {
                                 trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                                source: { type: 'string', minLength: 1, maxLength: 4096 },
+                                source: { type: 'string', minLength: 1, maxLength: 4096, description: STEM_SOURCE },
                             },
                             required: ['trackId', 'source'],
                             additionalProperties: false,
@@ -463,7 +474,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                     minimum: 0,
                     description: 'Project revision the draft was written against. Stale values fail with revision_conflict.',
                 },
-                source: { type: 'string', maxLength: 4096, description: 'Strudel source for the track.' },
+                source: { type: 'string', maxLength: 4096, description: STEM_SOURCE },
             },
             required: ['requestId', 'trackId', 'baseRevision', 'source'],
             additionalProperties: false,
@@ -616,7 +627,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                         type: 'object',
                         properties: {
                             trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                            source: { type: 'string', maxLength: 4096, description: 'Strudel source for the track.' },
+                            source: { type: 'string', maxLength: 4096, description: STEM_SOURCE },
                         },
                         required: ['trackId', 'source'],
                         additionalProperties: false,
@@ -816,7 +827,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
             properties: {
                 setlistRequestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
                 slotId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
-                source: { type: 'string', minLength: 1, maxLength: 4096 },
+                source: { type: 'string', minLength: 1, maxLength: 4096, description: STEM_SOURCE },
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
             },
             required: ['setlistRequestId', 'slotId', 'source'],
@@ -844,7 +855,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                     additionalProperties: false,
                 },
                 targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
-                source: { type: 'string', minLength: 1, maxLength: 32768 },
+                source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
                 edits: {
                     type: 'array',
                     minItems: 1,
@@ -853,7 +864,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                         type: 'object',
                         properties: {
                             trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                            source: { type: 'string', minLength: 1, maxLength: 4096 },
+                            source: { type: 'string', minLength: 1, maxLength: 4096, description: STEM_SOURCE },
                         },
                         required: ['trackId', 'source'],
                         additionalProperties: false,
@@ -1359,7 +1370,7 @@ export async function handleHostedMcpHttpRequest(
                                 role: 'user',
                                 content: {
                                     type: 'text',
-                                    text: `Read the current project with hosted_project_read and check live state with hosted_take_status. Write a clean, in-key ${key} ${scale} Strudel pattern for track "${trackId}" to enter at bar ${bar} (<= 0.7 gain, no unsupported helpers). If an approved co-pilot slot exists, submit via hosted_slot_fill; otherwise propose via hosted_draft_propose at least 2 phrases before bar ${bar}.`,
+                                    text: `Read the current project with hosted_project_read and check live state with hosted_take_status. Write a clean, in-key ${key} ${scale} Strudel pattern for track "${trackId}" to enter at bar ${bar} (<= 0.7 gain, only what the strudelGuide in hosted_help lists). If an approved co-pilot slot exists, submit via hosted_slot_fill; otherwise propose via hosted_draft_propose at least 2 phrases before bar ${bar}.`,
                                 },
                             },
                         ],

@@ -30,10 +30,17 @@ test('bare notation keeps the PAT instrument and explicit sample indexes', () =>
 });
 
 test('silence, unknown live code, and oversized sources leave the reference available', () => {
-    for (const source of ['', 'silence', '~ ~', 's("~")', 's("bd").gain(0)', 's("bd").degradeBy(.5)',
+    for (const source of ['', 'silence', '~ ~', 's("~")', 's("bd").gain(0)', 's("bd").onTrigger(() => {})',
         'globalThis.__executed = true', 's("bd*999999")', 'a'.repeat(5000)]) {
         assert.equal(readGardenTrackPhrase('drums', source, 120), null, source.slice(0, 40));
     }
+});
+
+test('a stopped track with chance in it reads the take that bars 1 and 2 will play', () => {
+    const phrase = readGardenTrackPhrase('drums', 's("hh*16").degradeBy(.5)', 120);
+    const played = core.s(m('hh*16')).degradeBy(0.5).queryArc(0, 2).filter((hap: ScheduledGardenHap & {hasOnset(): boolean}) => hap.hasOnset());
+    assert.ok(phrase && phrase.events.length > 4 && phrase.events.length < 28, `${phrase?.events.length} hits`);
+    assert.deepEqual(phrase.events.map(e => e.onset), played.map((hap: ScheduledGardenHap) => hap.whole!.begin.valueOf()));
 });
 
 test('capture freezes one resolved chance take and excludes other orbits, other same-orbit layers and MIDI-only output', async () => {

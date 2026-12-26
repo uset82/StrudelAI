@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { LiveCommandOptions } from '../performanceProtocol';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
-import { readCodeMixerStack } from '../codeMixerRouting';
+import { checkCodeScore } from '../codeMixerRouting';
+import { brokenSlotLimit } from '../liveSetlist';
 import {
     HOSTED_LANES,
     HOSTED_LANE_HAS_BASE_REVISION,
@@ -32,6 +33,7 @@ import {
     type HostedTakeStatus,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
+import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import {
     isHostedSessionExpired,
     type HostedPairingStore,
@@ -269,10 +271,12 @@ function verifyHexDigest(expectedHex: string | undefined, actualHex: string): bo
  * Canonicalize Studio Strudel source strings so `hosted_request_status` derives `applied`
  * identically to `tools/studio-hosted/contract.mjs` after browser normalization (`expr:` prefix,
  * quote style, numeric literals, `m("...")` mini-notation wrapper, and `silence` -> `s("~")`).
+ * A draft that passes the check is compared as the studio writes it, so `.every(4, rev)` matches `.every(4, x => x.rev())`.
  */
 export function canonicalHostedStudioSource(input: unknown): string {
     let text = typeof input === 'string' ? input : String(input ?? '');
-    text = text.trim();
+    const checked = validateStrudelDraft(text);
+    text = checked.ok ? checked.code : text.trim();
     while (/^expr:/i.test(text)) text = text.slice('expr:'.length).trim();
     while (text.endsWith(';')) text = text.slice(0, -1).trim();
 
@@ -419,23 +423,7 @@ function validateSetlistPlanForSession(
                     }
                 }
             }
-            if (cue.source) {
-                const stacked = readCodeMixerStack(cue.source);
-                if (stacked && stacked.parts.length > 0) {
-                    for (const part of stacked.parts) {
-                        const body = cue.source.slice(part.start, part.end);
-                        const checked = validateStrudelDraft(body);
-                        if (!checked.ok) {
-                            collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: part.stem, diagnostics: checked.diagnostics }]));
-                        }
-                    }
-                } else {
-                    const checked = validateStrudelDraft(cue.source);
-                    if (!checked.ok) {
-                        collectedDiagnostics.push(...toHostedDiagnostics(checked.diagnostics));
-                    }
-                }
-            }
+            if (cue.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(cue.source)));
         } else if (cue.kind === 'ramp') {
             const hasSingle = Boolean(cue.trackId && cue.to !== undefined);
             const hasList = Boolean(cue.ramps && cue.ramps.length > 0);
@@ -703,61 +691,8 @@ function validateSlotFillCommandForSession(
             ),
         };
     }
-    const constraints = slot.constraints;
-    if (constraints) {
-        if (constraints.maxGain !== undefined) {
-            for (const match of command.source.matchAll(/\.gain\(\s*([0-9]*\.?[0-9]+)\s*\)/g)) {
-                const g = Number(match[1]);
-                if (Number.isFinite(g) && g > constraints.maxGain + 1e-6) {
-                    return {
-                        ok: false,
-                        error: new HostedPairingError(
-                            'constraint_violation',
-                            `Slot "${slot.id}" limits gain to <= ${constraints.maxGain} (found ${g}).`,
-                            422,
-                        ),
-                    };
-                }
-            }
-        }
-        if (constraints.sounds && constraints.sounds.length > 0) {
-            const allowedSounds = new Set(constraints.sounds.map((s) => s.toLowerCase()));
-            for (const match of command.source.matchAll(/(?:\.s|s)\(\s*["']([^"']+)["']\s*\)/g)) {
-                const tokens = match[1].split(/[\s,<>[\]()]+/).map((t) => t.replace(/[:*!/].*$/, '').trim().toLowerCase()).filter((t) => t && t !== '~');
-                for (const tok of tokens) {
-                    if (!allowedSounds.has(tok)) {
-                        return {
-                            ok: false,
-                            error: new HostedPairingError(
-                                'constraint_violation',
-                                `Slot "${slot.id}" only permits sounds [${constraints.sounds.join(', ')}] (found "${tok}").`,
-                                422,
-                            ),
-                        };
-                    }
-                }
-            }
-        }
-        if (constraints.maxEventsPerBar !== undefined) {
-            const noteMatches = [...command.source.matchAll(/(?:note|s)\(\s*["']([^"']+)["']\s*\)/g)];
-            for (const m of noteMatches) {
-                const approxEvents = m[1].split(/\s+/).filter((t) => t && t !== '~').reduce((acc, tok) => {
-                    const mult = /\*(\d+)/.exec(tok);
-                    return acc + (mult ? Number(mult[1]) : 1);
-                }, 0);
-                if (approxEvents > constraints.maxEventsPerBar) {
-                    return {
-                        ok: false,
-                        error: new HostedPairingError(
-                            'constraint_violation',
-                            `Slot "${slot.id}" limits density to <= ${constraints.maxEventsPerBar} events per bar (estimated ${approxEvents}).`,
-                            422,
-                        ),
-                    };
-                }
-            }
-        }
-    }
+    const broken = slot.constraints && brokenSlotLimit(checked.reach, slot.constraints);
+    if (broken) return { ok: false, error: new HostedPairingError('constraint_violation', `Slot "${slot.id}": ${broken}`, 422) };
     return { ok: true };
 }
 
@@ -802,22 +737,7 @@ function validatePerformCommandForSession(
             }
         }
     }
-    if (command.source) {
-        const stacked = readCodeMixerStack(command.source);
-        if (stacked && stacked.parts.length > 0) {
-            for (const part of stacked.parts) {
-                const checked = validateStrudelDraft(command.source.slice(part.start, part.end));
-                if (!checked.ok) {
-                    collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: part.stem, diagnostics: checked.diagnostics }]));
-                }
-            }
-        } else {
-            const checked = validateStrudelDraft(command.source);
-            if (!checked.ok) {
-                collectedDiagnostics.push(...toHostedDiagnostics(checked.diagnostics));
-            }
-        }
-    }
+    if (command.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(command.source)));
     if (collectedDiagnostics.length > 0) {
         return {
             ok: false,
@@ -5304,7 +5224,9 @@ export class HostedPairingService {
                 maxStemGain: 1.0,
                 masterCeilingDbfs: -1,
             },
-            resources: ['studio://playbook', 'studio://hooks', 'studio://bench'],
+            resources: ['studio://playbook', 'studio://strudel', 'studio://hooks', 'studio://bench'],
+            /** The same text as studio://strudel, for clients that cannot read resources. */
+            strudelGuide: STRUDEL_GUIDE,
             prompts: ['perform_setlist', 'copilot_answer'],
             tools: [
                 { name: 'hosted_help', scopes: [] },

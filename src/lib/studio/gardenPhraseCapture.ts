@@ -1,10 +1,8 @@
-import * as core from '@strudel/core';
-import { m } from '@strudel/mini';
 import type { InstrumentType } from '@/types/sonic';
 import type { GardenPhrase, GardenPhraseEvent } from './gardenComparison';
 import { captureGardenControls } from './gardenSoundEdit';
-import { interpretStrudelDraft, STUDIO_DRAFT_LIMITS, type StudioDraftRuntime } from './strudelDraft';
-import { applyStudioGardenEvent, applyStudioSineRange } from './strudelDraftSignal';
+import { STUDIO_DRAFT_LIMITS } from './strudelDraft';
+import { strudelDraftPattern } from './strudelDraftRuntime';
 
 const PHRASE_CYCLES = 2;
 const EVENT_LIMIT = PHRASE_CYCLES * STUDIO_DRAFT_LIMITS.cycleEvents;
@@ -93,20 +91,6 @@ export function createGardenTake(trackId: InstrumentType, bpm: number, start: nu
 type QueryPattern = {
     queryArc(start: number, end: number): (GardenHap & { hasOnset(): boolean })[];
 };
-const miniValue = (value: number | string) => typeof value === 'string' ? m(value) : value;
-const phraseRuntime: StudioDraftRuntime<QueryPattern> = {
-    sound: value => core.s(m(value)),
-    note: value => core.note(miniValue(value)),
-    index: value => core.n(miniValue(value)),
-    stack: patterns => core.stack(...patterns),
-    slowcat: patterns => core.slowcat(...patterns),
-    sineRange: applyStudioSineRange,
-    gardenEvent: applyStudioGardenEvent,
-    method(pattern, name, value) {
-        const methods = pattern as unknown as Record<string, (input: unknown) => QueryPattern>;
-        return methods[name].call(pattern, name === 's' || name === 'n' ? miniValue(value) : value);
-    },
-};
 
 /** Query the bounded Studio grammar once. A live JavaScript expression must use the scheduler tap. */
 export function readGardenTrackPhrase(trackId: InstrumentType, source: string, bpm: number): GardenPhrase | null {
@@ -119,7 +103,7 @@ export function readGardenTrackPhrase(trackId: InstrumentType, source: string, b
             ? `s(${JSON.stringify(raw)})` : `note(${JSON.stringify(raw)}).s("${synth}")`;
     }
     try {
-        const pattern = interpretStrudelDraft(expression, phraseRuntime);
+        const pattern = strudelDraftPattern<QueryPattern>(expression);
         const take = createGardenTake(trackId, bpm, 0);
         for (const hap of pattern.queryArc(0, take.end)) {
             if (hap.hasOnset()) take.add(hap);

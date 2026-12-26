@@ -10,9 +10,10 @@
  */
 
 import type { ParsedStrudelIntent, CorrectionReport, ValidationWarning } from '../types';
-import { INSTRUMENTS, isInstrument } from '@/lib/audio/instrumentCatalog';
+import { INSTRUMENTS } from '@/lib/audio/instrumentCatalog';
 import { isStudioSoundId, STUDIO_SOUNDS } from '@/lib/audio/studioSoundCatalog';
-import { getAllCuratedDrumSampleBanks, resolveGitHubDrumSample } from '@/lib/audio/githubDrumCatalog';
+import { getAllCuratedDrumSampleBanks } from '@/lib/audio/githubDrumCatalog';
+import { isPlayableSound } from '@/lib/studio/strudelVocabulary';
 
 // ─── Sample Bank Registry ─────────────────────────────────────────────────────
 
@@ -221,13 +222,7 @@ export function validateSampleMap(parsed: ParsedStrudelIntent): SampleMapValidat
       }
       continue;
     }
-    if (resolveGitHubDrumSample(base) !== null && (variant === undefined || /^\d+$/.test(variant))) {
-      continue;
-    }
-    // Skip waveform and instrument names (they are always valid as s() arguments)
-    if (/^(sine|square|triangle|sawtooth|supersaw|pink)$/i.test(sound) || isInstrument(base)) {
-      continue;
-    }
+    if ((variant === undefined || /^\d+$/.test(variant)) && isPlayableSound(base)) continue;
     if (!GLOBAL_SAMPLE_TOKENS.has(sound) && !GLOBAL_SAMPLE_TOKENS.has(sound.toLowerCase())) {
       errors.push({
         type: 'sample_not_found',

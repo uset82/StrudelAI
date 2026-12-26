@@ -12,8 +12,8 @@ import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/l
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { registerInstruments } from '@/lib/audio/instruments';
 import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime, type MissingSounds } from '@/lib/audio/studioSampleLoader';
-import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
-import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
+import { strudelDraftPattern } from '@/lib/studio/strudelDraftRuntime';
+import { rampSignals } from '@/lib/strudel/signals';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import type { LiveClock } from '@/lib/studio/liveTake';
@@ -551,7 +551,19 @@ export function sanitizeCodeForEval(
         cleaned = replaceSampleCalls(cleaned);
     }
 
-    return cleaned.trim();
+    return wrapPatternTexts(cleaned.trim());
+}
+
+/**
+ * "0 2".add(7): strudel.cc reads a text as a pattern wherever it stands. JavaScript has its own methods for texts, so a
+ * text at the head of a call needs m() here. "a b".split(" ") and the like stay as they are.
+ */
+function wrapPatternTexts(code: string) {
+    return code.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1(?:\s*\.\s*([A-Za-z_$][\w$]*)\s*\()?/g, (found, quote, method) => {
+        if (!method || quote === '`' || method in String.prototype && method !== 'sub' && method !== 'anchor') return found;
+        const end = found.lastIndexOf(quote) + 1;
+        return `m(${found.slice(0, end)})${found.slice(end)}`;
+    });
 }
 
 // Wrap note("c3*4") or note("c7") into note(m("...")) so mini-notation gets parsed safely.
@@ -1416,7 +1428,7 @@ export async function initAudio() {
         replState = state;
         // These bindings contain compiled musical patterns, not draft JavaScript.
         // Only engine-generated fixed slot numbers enter the legacy layer expression.
-        await core.evalScope({
+        await core.evalScope(rampSignals, {
             studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
             studioGardenPAT: (rack: Parameters<typeof markGardenRack>[0]) => markGardenRack(rack, () => gardenCapture !== null),
             studioCodeCycle: switchCodeAtCycle,
@@ -2004,9 +2016,6 @@ function switchCodeAtCycleList(scores: PatternQuery[], explicitStages?: QueuedCo
     });
 }
 
-type DraftAudioPattern = PatternQuery & Record<string, (value: unknown) => DraftAudioPattern>;
-const miniValue = (value: string | number) => typeof value === 'string' ? mini.m(value) : value;
-
 export async function updateStrudel(
     state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false,
     draftTracks: Partial<Record<InstrumentType, string>> = {}, transportStart?: StudioTransportStartGate,
@@ -2022,19 +2031,7 @@ export async function updateStrudel(
             const source = draftTracks[trackId];
             const track = state.tracks[trackId];
             if (!source || source !== track.pattern || track.muted || (hasSolo && !track.solo)) continue;
-            const pattern = interpretStrudelDraft<DraftAudioPattern>(source, {
-                sound: (value) => core.s(mini.m(value)),
-                note: (value) => core.note(miniValue(value)),
-                index: (value) => core.n(miniValue(value)),
-                stack: (patterns) => core.stack(...patterns),
-                slowcat: (patterns) => core.slowcat(...patterns),
-                sineRange: applyStudioSineRange,
-                gardenEvent: applyStudioGardenEvent,
-                method: (pattern, name, value) => {
-                    if (typeof pattern[name] !== 'function') throw new Error(`The audio engine does not support ${name} on this track.`);
-                    return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);
-                },
-            });
+            const pattern = strudelDraftPattern<PatternQuery>(source);
             await prepareStudioSamples(source);
             if (updateGeneration !== studioUpdateGeneration) return;
             draftSlots.set(slot, pattern);

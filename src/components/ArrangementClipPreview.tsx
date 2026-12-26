@@ -1,11 +1,8 @@
 'use client';
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import * as core from '@strudel/core';
-import { m } from '@strudel/mini';
-import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
+import { strudelDraftPattern } from '@/lib/studio/strudelDraftRuntime';
 import { DRUM_VOICE_ROWS, drumTickPath, drumVoiceFor, type DrumVoice } from '@/lib/studio/arrangeClipRows';
-import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { ArrangementWaveformCanvas } from './arrange/ArrangementWaveformCanvas';
 import type { Lane } from '@/types/sonic';
 
@@ -16,23 +13,6 @@ type PatternEvent = {
     value: { s?: string; n?: number; note?: string | number };
 };
 type PreviewPattern = { queryArc(start: number, end: number): PatternEvent[] };
-type PatternMethod = (value: unknown) => PreviewPattern;
-const mini = (value: string | number) => typeof value === 'string' ? m(value) : value;
-
-// Query Strudel's scheduler data without creating an audio context or running source as JS.
-const previewRuntime: StudioDraftRuntime<PreviewPattern> = {
-    sound: value => core.s(m(value)),
-    note: value => core.note(mini(value)),
-    index: value => core.n(mini(value)),
-    stack: patterns => core.stack(...patterns),
-    slowcat: patterns => core.slowcat(...patterns),
-    sineRange: applyStudioSineRange,
-    gardenEvent: applyStudioGardenEvent,
-    method(pattern, name, value) {
-        const method = (pattern as unknown as Record<string, PatternMethod>)[name];
-        return method.call(pattern, name === 's' || name === 'n' ? mini(value) : value);
-    },
-};
 
 function pitch(value: string | number | undefined): number | undefined {
     if (typeof value === 'number') return value;
@@ -48,7 +28,8 @@ function pitch(value: string | number | undefined): number | undefined {
 function clipEvents(source: string, start: number, bars: number) {
     try {
         if (bars > 64) return null;
-        const pattern = interpretStrudelDraft(source, previewRuntime);
+        // Query Strudel's scheduler data without creating an audio context or running source as JS.
+        const pattern = strudelDraftPattern<PreviewPattern>(source);
         const events = [];
         for (let bar = start; bar < start + bars; bar++) {
             for (const event of pattern.queryArc(bar, bar + 1)) {

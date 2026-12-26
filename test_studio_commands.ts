@@ -146,8 +146,8 @@ test('last-bar rock edit keeps three original bars and only changes the bass tra
     const source = proposeLastBassBar(fixture.bass);
     assert.ok(source);
     const parsed = validateStrudelDraft(source);
-    assert.ok(parsed.ok && parsed.pattern.name === 'slowcat');
-    const [one, two, three, four] = parsed.pattern.patterns;
+    assert.ok(parsed.ok && parsed.pattern.start.type === 'call' && parsed.pattern.start.name === 'slowcat');
+    const [one, two, three, four] = parsed.pattern.start.args;
     assert.deepEqual(one, two);
     assert.deepEqual(one, three);
     assert.notDeepEqual(one, four);

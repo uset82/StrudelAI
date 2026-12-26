@@ -191,3 +191,11 @@ Each generated track goes through a 7-step pipeline:
   | Opus 5.5 | almost everything |
   | Fable 5.2 | long jobs, whole scenes, leading Opus agents |
   | Sonnet 5.5 | simple parts and variants |
+
+## Strudel Language for AI-Written Code (one shared list)
+
+- **`src/lib/studio/strudelVocabulary.ts`** is the only list of Strudel functions, sounds, chords and scales that AI-written or shared code may use. The studio, the chat, the hosted MCP server and the validation agent all read it, and `STRUDEL_GUIDE` is generated from it.
+  - To add a function: add it there with its growth and argument types. `test_strudel_language.ts` then compares it with real Strudel in random programs. Run that test with a few seeds, for example `STRUDEL_SEED=7 STRUDEL_PROGRAMS=900 npx tsx --test test_strudel_language.ts`.
+  - After changing the sound packs in the engine, regenerate `src/lib/audio/soundPackCatalog.ts` with `node tools/list-pack-sounds.mjs`.
+- **`src/lib/studio/strudelDraft.ts`** reads the code and never runs it. It refuses JavaScript, sounds the studio doesn't have, and code above the limits in `STUDIO_DRAFT_LIMITS` (notes per bar, loudness, length, operations, work).
+- **Automatic repairs** (`.reverb` → `.room`, a `setcpm` line and so on) belong in `REPAIRS` in `validateMusicalSyntax.ts`. A repair is only suggested when the result passes the shared check. This replaces the older notes about `UNSUPPORTED_PATTERNS`, `SAMPLE_BANKS` and `INSTRUMENT_REGISTRY` for syntax and sounds.

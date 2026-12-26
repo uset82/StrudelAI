@@ -3,29 +3,13 @@ import * as core from "@strudel/core";
 import { m } from "@strudel/mini";
 import { STUDIO_SOUND_DEMOS } from "./src/lib/audio/studioSoundCatalog";
 import { GENRE_TEMPLATES } from "./src/lib/music/genreTemplates";
-import { applyStudioSineRange } from "./src/lib/studio/strudelDraftSignal";
-import {
-    interpretStrudelDraft,
-    STUDIO_DRAFT_LIMITS,
-    validateStrudelDraft,
-    type StudioDraftRuntime,
-} from "./src/lib/studio/strudelDraft";
+import { interpretStrudelDraft, STUDIO_DRAFT_LIMITS, validateStrudelDraft } from "./src/lib/studio/strudelDraft";
+import { strudelDraftPattern } from "./src/lib/studio/strudelDraftRuntime";
 import { sanitizeCodeForEval } from "./src/lib/strudel/engine";
 import { soundsBetween, type SoundScore } from "./src/lib/strudel/scoreSounds";
 
 type MusicPattern = ReturnType<typeof core.s>;
-const inputPattern = (value: string | number) => typeof value === "string" ? m(value) : value;
-const runtime: StudioDraftRuntime<MusicPattern> = {
-    sound: (value) => core.s(m(value)),
-    note: (value) => core.note(inputPattern(value)),
-    index: (value) => core.n(inputPattern(value)),
-    stack: (patterns) => core.stack(...patterns),
-    slowcat: (patterns) => core.slowcat(...patterns),
-    sineRange: applyStudioSineRange,
-    method: (pattern, method, value) => pattern[method](
-        method === "s" || method === "n" ? inputPattern(value) : value,
-    ),
-};
+const play = (source: string) => strudelDraftPattern<MusicPattern>(source);
 
 function accept(src: string) {
     const result = validateStrudelDraft(src);
@@ -46,7 +30,7 @@ const bass = `// user note
 expr:note(m('e1 ~ a1 b1')).s('aether_rock_bass').n('1 0').att(.003).rel(.09).lpf(1200).gain(.52);`;
 const approved = accept(bass);
 assert.equal(approved.code, 'note(m("e1 ~ a1 b1")).s("aether_rock_bass").n("1 0").att(0.003).rel(0.09).lpf(1200).gain(0.52)');
-const events = interpretStrudelDraft(bass, runtime).queryArc(0, 1);
+const events = play(bass).queryArc(0, 1);
 assert.equal(events.length, 3);
 assert.equal(events[0].value.note, "e1");
 assert.equal(events[0].value.s, "aether_rock_bass");
@@ -59,11 +43,11 @@ const fourBars = `slowcat(note("e1 e1 b1 ~").s("triangle"),
     note("a1 a1 ~ ~").s("triangle"),
     note("b1 ~ d2 e2").s("triangle")).gain(0.5)`;
 accept(fourBars);
-assert.equal(interpretStrudelDraft(fourBars, runtime).queryArc(3, 4)[0].value.note, "b1");
-assert.deepEqual(interpretStrudelDraft("silence", runtime).queryArc(0, 1), []);
+assert.equal(play(fourBars).queryArc(3, 4)[0].value.note, "b1");
+assert.deepEqual(play("silence").queryArc(0, 1), []);
 
 const generatedFx = "s('pink').lpf(sine.range(600, 7500).slow(4)).gain(sine.range(0.03, 0.16).slow(4)).room(0.32)";
-const stagedFx = interpretStrudelDraft(accept(generatedFx).code, runtime).queryArc(0, 4);
+const stagedFx = play(accept(generatedFx).code).queryArc(0, 4);
 const expectedFx = core.s(m("pink")).lpf(core.sine.range(600, 7500).slow(4))
     .gain(core.sine.range(0.03, 0.16).slow(4)).room(0.32).queryArc(0, 4);
 assert.deepEqual(stagedFx, expectedFx);
@@ -80,40 +64,43 @@ for (const source of [
     'stack(s("bd*2"), s("~ sd")).fast(2)',
     's("RolandTR909_hh*16").gain(0.2)',
     'n(1).s("bd")',
+    's("bd*2*3")', 's("bd,sd")', 's("bd").gain(2)', 'note("c4").fmdecay(5)',
+    'note("a1").s("triangle").lpf(sine.range(300, 500))',
+    's("pink").gain(sine.range(0, 1).slow(4).fast(3))',
 ]) {
     accept(source);
-    assert.ok(interpretStrudelDraft(source, runtime).queryArc(0, 1).length > 0);
+    assert.ok(play(source).queryArc(0, 1).length > 0);
 }
 
 for (const source of [
     "", "note", "()", 's("")', 's("aether_rock_kick:4")', 's("aether_rock_unknown")',
     's("not_an_instrument")', 's("https://example.com/test.wav")', 's("bd:1:2")',
-    's("bd*0")', 's("bd*99")', 's("bd/0")', 's("bd*2*3")', 's("[[[bd*8]*8]*8]")',
-    's("[bd,]")', 's("bd,sd")', 's("[bd <sd]")', 's("[bd")', 's("bd []")',
+    's("bd*0")', 's("bd*99")', 's("bd/0")', 's("[[[bd*8]*8]*8]")',
+    's("[bd,]")', 's("[bd <sd]")', 's("[bd")', 's("bd []")',
     'note("g2 c11")', 'note(128)', 'n(33).s("sd")', 's("bd").n("0 32")',
-    's("bd").bank("RolandTR909")', 's("bd").orbit(16)', 's("bd").gain(2)',
+    's("bd").bank("RolandTR909")', 's("bd").orbit(16)', 's("bd").gain(3.5)',
     's("bd").fast(8).fast(8).fast(8)', 's("bd").delayfeedback(1)',
     's("bd").slow(-1)', 's("bd").slow(0.12500001)', 's("bd").gain(.8).vowel("x")',
-    'note("c4").fm(32)', 'note("c4").fmh(0)', 'note("c4").fmdecay(5)', 'note("c4").fmsustain(2)',
-    's("pink").gain(sine.range(0, 3).slow(4))', 's("pink").lpf(sine.range(10, 7000).slow(4))',
+    'note("c4").fm(32)', 'note("c4").fmh(0)', 'note("c4").fmdecay(17)', 'note("c4").fmsustain(2)',
+    's("pink").gain(sine.range(0, 4).slow(4))', 's("pink").lpf(sine.range(10, 7000).slow(4))',
     's("pink").gain(sine.range(0, 1).slow(0))', 's("pink").fast(sine.range(1, 4).slow(4))',
-    's("pink").gain(sine.range(0, 1).slow(4).fast(3))', 's("pink").gain(sine.range(0, other()).slow(4))',
-    's("pink")' + '.gain(sine.range(0, 1).slow(4))'.repeat(16),
+    's("pink").gain(sine.range(0, other()).slow(4))',
+    's("pink")' + '.gain(sine.range(0, 1).slow(4))'.repeat(STUDIO_DRAFT_LIMITS.nodes / 4),
     's("bd"); s("sd")', 's("bd").gain(other())', 's(`bd`)',
-    's("bd").room(1) /*', 'note("a1").s("triangle").lpf(sine.range(300, 500))',
+    's("bd").room(1) /*',
     "s(" + '"bd"'.repeat(STUDIO_DRAFT_LIMITS.sourceLength),
     'stack('.repeat(8) + 's("bd")' + ')'.repeat(8),
 ]) reject(source);
 
 assert.deepEqual(reject('s("bd")\n  .bank("RolandTR909")'), {
-    line: 2, column: 4, message: "This method isn’t available in Studio drafts.",
+    line: 2, column: 4, message: '“bank” isn’t available in Studio drafts. Write the full sound name, such as s("RolandTR909_bd").',
 });
 assert.deepEqual(reject('s("bd invalid")').column, 7);
-let constructed = false;
-assert.throws(() => interpretStrudelDraft('s("bd"); s("sd")', {
-    ...runtime, sound: () => { constructed = true; },
-}));
-assert.equal(constructed, false, "Invalid input must never reach the trusted pattern runtime.");
+const untouched = () => assert.fail("Invalid input must never reach the trusted pattern runtime.");
+assert.throws(
+    () => interpretStrudelDraft<unknown>('s("bd"); s("sd")', { text: untouched, start: untouched, call: untouched, garden: untouched }),
+    /just one track expression/,
+);
 
 // F-002: real drum samples survive evaluation when loaded; synth fallback applies only on failure.
 const real909 = sanitizeCodeForEval('stack(s("RolandTR909_bd*4"), s("~ cp"), s("hh*8"))', () => {}, { drumSamplesLoaded: true });

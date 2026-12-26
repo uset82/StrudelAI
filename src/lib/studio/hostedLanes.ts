@@ -285,7 +285,7 @@ export const hostedAckSchemaV12 = hostedAckSchema.extend({ diagnostics: diagnost
  * Clamp browser diagnostics to the wire limits before acknowledging a rejected draft. For a
  * multi-track draft, pass each track's diagnostics as { trackId, diagnostics }; the total stays ≤ 10.
  */
-type HostedTrackDiagnostics = { trackId: typeof STUDIO_TRACKS[number]; diagnostics: readonly StudioDraftDiagnostic[] };
+type HostedTrackDiagnostics = { trackId?: typeof STUDIO_TRACKS[number]; diagnostics: readonly StudioDraftDiagnostic[] };
 type TaggedDiagnostic = StudioDraftDiagnostic & { trackId?: typeof STUDIO_TRACKS[number] };
 export function toHostedDiagnostics(found: readonly (StudioDraftDiagnostic | HostedTrackDiagnostics)[]): HostedDiagnostic[] {
     const tagged = found.flatMap<TaggedDiagnostic>((item) => 'diagnostics' in item

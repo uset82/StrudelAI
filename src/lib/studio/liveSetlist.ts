@@ -1,5 +1,6 @@
 import type { InstrumentType } from '@/types/sonic';
 import { CODE_STEMS } from './codeMixerRouting';
+import type { StudioDraftReach } from './strudelDraft';
 
 export type SetlistSlotConstraints = {
     key?: string;
@@ -8,6 +9,20 @@ export type SetlistSlotConstraints = {
     sounds?: string[];
     maxEventsPerBar?: number;
 };
+
+/** The limit of a co-pilot slot that a checked pattern goes beyond, in words. The studio and the server share this. */
+export function brokenSlotLimit({ loudness, notesPerBar, sounds }: StudioDraftReach, limits: SetlistSlotConstraints): string | null {
+    if (limits.maxGain !== undefined && loudness > limits.maxGain + 1e-6) {
+        return `Gain ${Number(loudness.toFixed(2))} exceeds the slot maximum of ${limits.maxGain}. Without a gain, a sound plays at 0.8.`;
+    }
+    const allowed = limits.sounds?.length ? new Set(limits.sounds.map(sound => sound.toLowerCase())) : null;
+    const other = allowed && sounds.find(sound => !allowed.has(sound.toLowerCase()));
+    if (other) return `Sound “${other}” is not in the slot's allowed sounds (${limits.sounds!.join(', ')}).`;
+    if (limits.maxEventsPerBar !== undefined && notesPerBar > limits.maxEventsPerBar) {
+        return `This plays up to ${notesPerBar} notes in one bar. The slot allows ${limits.maxEventsPerBar}.`;
+    }
+    return null;
+}
 
 export type SetlistCue =
     | {

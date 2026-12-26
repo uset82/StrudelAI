@@ -33,6 +33,26 @@ export function readCodeMixerStack(source: string) {
     }
 }
 
+/**
+ * Checks a whole score: every labelled stem by itself, or the one expression it consists of.
+ * Lines and columns are those of the score.
+ */
+export function checkCodeScore(source: string): Array<{ trackId?: InstrumentType; diagnostics: StudioDraftDiagnostic[] }> {
+    const parts = readCodeMixerStack(source)?.parts;
+    if (!parts?.length) {
+        const checked = validateStrudelDraft(source);
+        return checked.ok ? [] : [{ diagnostics: checked.diagnostics }];
+    }
+    return parts.flatMap(({ stem, start, end }) => {
+        const checked = validateStrudelDraft(source.slice(start, end));
+        if (checked.ok) return [];
+        const before = source.slice(0, start);
+        const lines = before.split('\n').length - 1, columns = start - before.lastIndexOf('\n') - 1;
+        return [{ trackId: stem, diagnostics: checked.diagnostics.map(({ line, column, message }) =>
+            ({ line: line + lines, column: line === 1 ? column + columns : column, message })) }];
+    });
+}
+
 /** Extract the five canonical track bodies from a labelled Code stack (F-007a). */
 export function extractCodeMixerTracks(source: string): Record<InstrumentType, string> | null {
     const empty: Record<InstrumentType, string> = { drums: '', bass: '', melody: '', voice: '', fx: '' };

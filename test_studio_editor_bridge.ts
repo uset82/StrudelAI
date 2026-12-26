@@ -50,12 +50,14 @@ test('editor validation accepts a musical edit and ignores identifiers in commen
     assert.equal(validateEditorCode('note("c2").lpf(sine.range(1e2, 8e2)) // window fetch =>').ok, true);
     assert.equal(validateEditorCode('s("window [x]")').ok, true);
     assert.equal(validateEditorCode('/* fetch ["sample"] */ note("c2")').ok, true);
+    assert.equal(validateEditorCode('note("c2").off(0.5, x => x.add(note(12)).gain(.4)).every(4, (y) => y.rev())').ok, true);
+    assert.equal(validateEditorCode('arrange([4, s("bd*4")], [8, s("bd*4, hh*8")])').ok, true);
     assert.equal(checkAssistantEdit('const pattern = s("bd");\nnote("c2").lpf(800)', 'const pattern = s("bd");\nnote("c2").lpf(600)').ok, true);
 });
 
 test('editor validation rejects invalid syntax and unsupported changed code', () => {
     const invalid = [
-        'fetch("sample")', 'window.foo()', 'note("c2").off(0.5, x => x)', 'note["lpf"](800)',
+        'fetch("sample")', 'window.foo()', 'note["lpf"](800)',
         'note("c2").unknown(2)', 'note("c2".lpf(800)', 'note("c2");', 'note("c2").lpf(1).gain(x = 1)',
         'new note("c2")', 'this.note("c2")', 's(\x60bd\x60)', 's("bd")' + ' '.repeat(32_768),
     ];

@@ -1813,7 +1813,7 @@ test('Live DJ v2 Remote MCP: F-023 expired pair survives MCP session, F-026 appl
                 const resources = await client.listResources();
                 assert.deepEqual(
                     resources.resources.map((r) => r.uri),
-                    ['studio://playbook', 'studio://hooks', 'studio://bench'],
+                    ['studio://playbook', 'studio://strudel', 'studio://hooks', 'studio://bench'],
                     backend.name,
                 );
                 const playbook = await client.readResource({ uri: 'studio://playbook' });
