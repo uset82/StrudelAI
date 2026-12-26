@@ -227,6 +227,8 @@ export const hostedTakeStatusSchema = z.strictObject({
         mix: soundReadingSchema,
         stems: z.partialRecord(z.enum(STUDIO_TRACKS), soundReadingSchema),
     })).max(4).optional(),
+    /** The musician's own recordings, playable by name. `bars` is null for a sound that plays once. */
+    ownSounds: z.array(z.strictObject({ name: z.string().max(40), bars: z.number().int().min(1).max(16).nullable(), seconds: z.number().min(0).max(300) })).max(64).optional(),
     /** The loop that go_back returns to. */
     safeLoop: z.strictObject({ from: z.string().max(80) }).nullable().optional(),
     pendingDraft: z.strictObject({

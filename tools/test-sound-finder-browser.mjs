@@ -69,6 +69,7 @@ try {
     assert.equal(await editor.inputValue(), code.replace('piano', 'violin'));
     await editor.press('Control+Home');
     await row('violin').getByLabel('Copy a line with violin').click();
+    await page.getByText('Copied!').first().waitFor({ timeout: 20_000 });
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^note\("[a-g0-9# ]+"\)\.s\("violin"\)$/);
 
     // While music plays, only headphones will do, and nothing of it reaches the speakers.
@@ -84,7 +85,7 @@ try {
 
     await page.setViewportSize({ width: 390, height: 844 });
     if (shots) await page.screenshot({ path: join(shots, 'sound-finder-390.png') });
-    const small = await finder.locator('button, input, select').evaluateAll(all => all.map(each => each.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
+    const small = await finder.locator('button, input:not([hidden]), select').evaluateAll(all => all.map(each => each.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
     assert.equal(small, 0, 'Every control is at least 44 pixels');
     const box = await finder.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 390, 'It fits a phone');

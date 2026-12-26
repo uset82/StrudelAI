@@ -1,5 +1,6 @@
 import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, processSampleMap, registerSound, soundMap } from 'superdough';
 import { isInstrument } from './instrumentCatalog';
+import { ownSounds } from './ownSounds';
 import { readTuning, takeFor, takesOf, type Take } from './packInstruments';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
 import { BREAKS, breakUrl, type BreakId } from './moreSoundCatalog';
@@ -257,6 +258,7 @@ export async function loadSounds(
     sounds: (SampleValue & { s: string })[],
     onProgress: (done: number, total: number) => void = () => {},
 ): Promise<MissingSounds> {
+    if (sounds.some(({ s }) => s.startsWith('my_'))) await ownSounds.restore();
     if (!sounds.every(({ s }) => isRegisteredSound(s))) await withinTime(packs, SAMPLE_TIMEOUT_MS);
     const ctx = getAudioContext() as AudioContext;
     const silent = new Set<string>(), standIn = new Set<string>();

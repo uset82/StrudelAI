@@ -368,6 +368,7 @@ export const STRUDEL_GUIDE = [
     'Calculate on a sound with .add(note(12)), .sub(note(12)) or .mul(gain(0.5)), and on numbers with .add(7), .range(200, 800), .round(), .floor() or .ceil().',
     `Synths: sine, triangle, sawtooth, square, pulse, supersaw, noise from pink, white, brown and crackle. .acidenv(0.8) on a sawtooth makes an acid bass. Wavetables, where .wt(sine.slow(4)) moves from the first sound to the last: ${Object.entries(WAVETABLES).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Sounds of old consoles: ${CONSOLE_SYNTHS.join(', ')}.`,
     `Drum breaks of two bars: ${Object.entries(BREAKS).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Loop one with s("break_jungle").loopAt(2), or play its sixteen eighth notes in any order with s("break_jungle").splice(16, "0 1 2 5 4 3 6 7").`,
+    'A sound whose name begins with my_ is the musician\'s own recording. Use one only if the request, the code or ownSounds names it: s("my_loop").loopAt(2) fits a loop of two bars to the tempo.',
     'Limits per stem: 4096 characters, 128 notes in one bar, and gain × velocity × postgain up to 3. There is no JavaScript besides these functions, no .bank(), .orbit(), samples() or tempo call.',
 ].join('\n');
 
@@ -377,6 +378,8 @@ const SYNTHS = new Set(['sine', 'square', 'triangle', 'sawtooth', 'supersaw', 'p
 const STUDIO_DRUMS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc))$/i;
 
 /** Whether the studio can play `s("name")`, and that recording of it. Extra numbers wrap around, except in the studio's own kits. */
+/** A recording of the musician's own. Only their browser knows which ones there are. */
+export const isOwnSound = (name: string) => /^my_[a-z0-9_]{1,36}$/.test(name);
 export function isPlayableSound(name: string, index = 0): boolean {
     if (isStudioSoundId(name)) return index < STUDIO_SOUNDS[name].variants;
     return SYNTHS.has(name.toLowerCase()) || STUDIO_DRUMS.test(name) || isInstrument(name) || isBreak(name)

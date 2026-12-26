@@ -7,7 +7,7 @@ import {
     sharedCycles, SILENT, takingTurns, together, tooManyNotes, type Density, type StepCheck,
 } from './strudelNotation';
 import {
-    ARITHMETIC, GROUPS, HARMONY_FUNCTIONS, isChordSymbol, isPlayableSound, isScaleName, PATTERN_FUNCTIONS, refusalFor, SIGNALS,
+    ARITHMETIC, GROUPS, HARMONY_FUNCTIONS, isChordSymbol, isOwnSound, isPlayableSound, isScaleName, PATTERN_FUNCTIONS, refusalFor, SIGNALS,
     SIZED_SIGNALS, SOUND_CONTROLS, SOURCES, STUDIO_FUNCTION_NAMES, TIMED_GROUPS, VALUE_FUNCTIONS,
     type ArgSpec, type ControlSpec, type FunctionSpec, type NumberRange,
 } from './strudelVocabulary';
@@ -232,7 +232,7 @@ const soundWords: Words = {
     hint: 'Write sounds as text, such as s("bd ~ sd ~").',
     check: ([name, index = '0', extra]) => {
         if (extra !== undefined || !/^\d{1,2}$/.test(index) || Number(index) > SAMPLE_NUMBERS[1]) return 'Write a sound as its name, or as name:number with a number from 0 to 31.';
-        return isPlayableSound(name, Number(index)) || (isPlayableSound(name) ? `“${name}” has no recording number ${index}.` : noSoundCalled(name));
+        return isOwnSound(name) || isPlayableSound(name, Number(index)) || (isPlayableSound(name) ? `“${name}” has no recording number ${index}.` : noSoundCalled(name));
     },
 };
 const noteWords: Words = {

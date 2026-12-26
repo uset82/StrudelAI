@@ -67,6 +67,7 @@ import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
 import { StudioEars } from '@/lib/audio/ears';
+import { ownSounds } from '@/lib/audio/ownSounds';
 import { getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { readArrangementLaneLevel, syncLiveArrangementOrbitGains } from '@/lib/audio/arrangementAudioBus';
 import { ARRANGE_QUICK_SUGGESTIONS } from '@/lib/studio/arrangeChatPlan';
@@ -1385,6 +1386,8 @@ export default function SonicInterface() {
             const unlocked = isStudioTransportAudioRunning() || (!authorized && await startSession());
             if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
+            // Nothing sounds yet: the first notes are planned in this tempo, not in the one before.
+            if (!readLiveTakeClock()) lockTempoBpm(effectiveBpm);
             editorLayer.current = true;
             let committed = false;
             await updateAudioLayer('code-editor', routing.code, {
@@ -2243,6 +2246,7 @@ export default function SonicInterface() {
                 ...(Object.keys(tone).length ? { tone } : {}),
             },
             safeLoop: safeLoop ? { from: safeLoop.place } : null,
+            ownSounds: ownSounds.snapshot().map(({ name, bars, seconds }) => ({ name, bars, seconds: Math.round(seconds * 100) / 100 })),
             hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutsBetween(dropoutsBefore.current, dropoutsNow).dropouts } : null,
             rehearsals: rehearsed.map(({ requestId, bar, report: { problems, notes, key, mix, stems } }) => ({
                 requestId, ...(bar ? { bar } : {}), problems: problems.slice(0, 24).map(({ text }) => text.slice(0, 200)), notes: notes.map(note => note.slice(0, 200)), key, mix, stems,

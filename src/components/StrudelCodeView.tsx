@@ -2,10 +2,11 @@
 
 import dynamic from 'next/dynamic';
 import { createPortal } from 'react-dom';
-import { useEffect, useState, useRef, useCallback, useMemo, type KeyboardEvent } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo, useSyncExternalStore, type DragEvent, type KeyboardEvent } from 'react';
 import { AudioLines, CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, VolumeX, Wand2, WrapText, X, Zap } from 'lucide-react';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode, subscribeScheduledHaps, type DrumSampleStatus } from '@/lib/strudel/engine';
+import { ownSoundFacts, ownSoundLine, ownSounds, type OwnSound } from '@/lib/audio/ownSounds';
 import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
 import type { FoundSound } from '@/lib/studio/soundFinder';
@@ -14,6 +15,7 @@ import { expandStrudelCompletion, strudelCompletionRange, type StrudelCompletion
 import styles from './StudioChannels.module.css';
 import '@/styles/optical-key.css';
 
+const NO_SOUNDS: readonly OwnSound[] = [];
 const SoundFinder = dynamic(() => import('./SoundFinder'), { ssr: false });
 
 export interface CodeDraftTab {
@@ -113,7 +115,11 @@ export function StrudelCodeView({
         const pause = setTimeout(() => setCheckedCode(editableCode), 600);
         return () => clearTimeout(pause);
     }, [editableCode]);
-    const missing = useMemo(() => checkedCode === editableCode ? missingSounds(checkedCode, isRegisteredSound) : [], [checkedCode, editableCode]);
+    const own = useSyncExternalStore(ownSounds.subscribe, ownSounds.snapshot, () => NO_SOUNDS);
+    const [ownNote, setOwnNote] = useState<{ text: string; ok: boolean } | null>(null);
+    useEffect(() => { void ownSounds.restore(); }, []);
+    // `own` counts too: the musician's sounds of an earlier visit arrive a moment after the code.
+    const missing = useMemo(() => own && checkedCode === editableCode ? missingSounds(checkedCode, isRegisteredSound) : [], [checkedCode, editableCode, own]);
     const replacement = missing.length ? closestSound(missing[0].name) : undefined;
     const highlightedSection = useMemo(() => {
         const targetTrack = aiDraftTrack ?? selectedTrack;
@@ -313,14 +319,30 @@ export function StrudelCodeView({
         .reduceRight((code, { from, to }) => code.slice(0, from) + replacement + code.slice(to), editableCode));
 
     const soundHere = finderHost ? soundAt(editableCode, caret) : null;
-    const placeSound = async (sound: FoundSound) => {
+    const addOwnSounds = async (files: File[]) => {
+        for (const file of files) {
+            setOwnNote({ text: `Reading ${file.name}…`, ok: true });
+            try {
+                const { sound, kept } = await ownSounds.add(file);
+                setOwnNote({ text: `${sound.name} is ready. ${ownSoundFacts(sound)}.${kept ? '' : ' This browser can’t store it, so it lasts until you close the page.'}`, ok: true });
+            } catch (error) { setOwnNote({ text: error instanceof Error ? error.message : `${file.name} could not be read.`, ok: false }); }
+        }
+    };
+    const dropSounds = (event: DragEvent<HTMLElement>) => {
+        const files = [...event.dataTransfer.files];
+        if (!files.length) return;
+        event.preventDefault();
+        setFinderHost(event.currentTarget.closest('[data-code-split]') ?? document.body);
+        void addOwnSounds(files);
+    };
+    const placeSound = async (sound: Pick<FoundSound, 'name'>, line?: string) => {
         if (soundHere) {
             handleCodeChange(editableCode.slice(0, soundHere.from) + sound.name + editableCode.slice(soundHere.to));
             setCaret(soundHere.from);
             return;
         }
-        const { soundExample } = await import('@/lib/studio/soundFinder');
-        await navigator.clipboard.writeText(soundExample(sound)).then(() => setCopyFeedback('Copied!'), () => setCopyFeedback('Not copied'));
+        const text = line ?? (await import('@/lib/studio/soundFinder')).soundExample(sound as FoundSound);
+        await navigator.clipboard.writeText(text).then(() => setCopyFeedback('Copied!'), () => setCopyFeedback('Not copied'));
         setTimeout(() => setCopyFeedback(null), 2000);
     };
 
@@ -637,6 +659,8 @@ export function StrudelCodeView({
                                 wrap={softWrap ? 'soft' : 'off'}
                                 onPointerDown={dismissCompletion}
                                 onBlur={dismissCompletion}
+                                onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+                                onDrop={dropSounds}
                                 onSelect={event => {
                                     const field = event.currentTarget;
                                     setCaret(field.selectionStart);
@@ -665,7 +689,11 @@ export function StrudelCodeView({
                     {finderHost && createPortal(<SoundFinder
                         replaces={soundHere?.name ?? null}
                         musicPlaying={playing}
+                        own={own}
+                        ownNote={ownNote}
+                        onAddFiles={files => void addOwnSounds(files)}
                         onUse={sound => void placeSound(sound)}
+                        onUseOwn={sound => void placeSound(sound, ownSoundLine(sound))}
                         onClose={() => { setFinderHost(null); soundsKey.current?.focus(); }}
                     />, finderHost)}
                 </div>

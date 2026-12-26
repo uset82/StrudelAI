@@ -35,7 +35,18 @@
 .search input:focus-visible, .search select:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
 .output { justify-content: space-between; min-height: 20px; }
 .message { margin: 0; color: var(--g3d-rust); }
-.results { flex: 1; min-height: 0; margin: 0 -14px; padding: 0 14px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border-block: 1px solid var(--g3d-seam); }
+/* Own sounds and the list scroll together, so neither runs out of room on a small screen. */
+.body { flex: 1; min-height: 0; margin: 0 -14px; padding: 8px 14px 0; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--g3d-seam); }
+.body .output { padding: 6px 0; }
+.results { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--g3d-seam); }
+.own { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--g3d-seam); }
+.own .output { padding: 0; }
+.own .output strong { color: var(--g3d-bone); font-weight: 600; }
+.ownList { margin: 0; padding: 0; list-style: none; }
+.ownList li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 0; }
+.ownList select { min-width: 0; height: 28px; padding: 0 6px; border: 1px solid var(--g3d-seam); border-radius: 6px; background: var(--g3d-loam); color: var(--g3d-sage); font: inherit; font-size: 12px; }
+.ownList select:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
+@media (max-width: 639px) { .ownList select { height: 44px; } }
 .results li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; }
 .results li + li { border-top: 1px solid color-mix(in oklab, var(--g3d-seam) 55%, transparent); }
 .results li:first-child:last-child.none { display: block; padding: 14px 0; }
