@@ -8,11 +8,11 @@
   - Lane prompts for Codex, ZCode and DeepSeek: `docs/GARDEN_3D_AGENT_PROMPTS.md`. Each requires the four frontend design skills and the role cards.
   - Role cards: `.claude/agents/` (mirrored in `.agents/agents/` for the other tools).
   - Design spec: `docs/design/garden-3d/`. Reference: `assets/references/garden-target.webp`.
-- **This worktree is shared** with other agents' uncommitted work.
-  - Never run `git checkout`, `reset`, `clean` or `stash`.
+- **One folder.** This is the only StrudelAI folder, and all agents share it. Never create a worktree, clone or copy, not even for tests. The full rule is in `AGENTS.md` → "One Folder".
+  - Switch branches only while you hold the folder and it has no unsaved work. Never run `git reset --hard`, `clean` or `stash`.
   - No commits or pushes unless the user asks.
   - Edit only the files you own. Re-read shared files right before editing them, and only append to docs other agents own.
-- **Dev server:** this worktree's existing `next dev` at `http://127.0.0.1:3163`. Only one is allowed per worktree (`.next/dev/lock`). If it is down, run `PORT=3163 npm run dev`.
+- **Dev server:** this folder's `next dev` at `http://127.0.0.1:3163`. Only one can run at a time (`.next/dev/lock`). If it is down, run `PORT=3163 npm run dev`.
 - **Checks:**
   - `npx tsc --noEmit`, `npm run lint`, `npm run test:studio`.
   - `npx tsx --test test_studio_garden.ts test_garden_*.ts`.
