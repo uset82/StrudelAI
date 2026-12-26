@@ -1,5 +1,3 @@
-import * as strudelCore from '@strudel/core';
-import { m as strudelMini } from '@strudel/mini';
 import {
     ArrangementMarker,
     ArrangementState,
@@ -8,8 +6,7 @@ import {
     Lane,
     SonicSessionState,
 } from '@/types/sonic';
-import { interpretStrudelDraft, type StudioDraftRuntime } from '@/lib/studio/strudelDraft';
-import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
+import { strudelDraftPattern } from '@/lib/studio/strudelDraftRuntime';
 import {
     dbToLinearGainSplit,
     type ArrangementAgentPatch,
@@ -369,25 +366,10 @@ function canonicalLaneNameForTrack(trackId: InstrumentType): string {
 
 type OnsetEvent = { whole?: { begin: { valueOf(): number } }; hasOnset(): boolean };
 type OnsetPattern = { queryArc(start: number, end: number): OnsetEvent[] };
-type OnsetMethod = (value: unknown) => OnsetPattern;
-const onsetMini = (v: string | number) => (typeof v === 'string' ? strudelMini(v) : v);
-const onsetRuntime: StudioDraftRuntime<OnsetPattern> = {
-    sineRange: applyStudioSineRange,
-    gardenEvent: applyStudioGardenEvent,
-    sound: (v) => strudelCore.s(strudelMini(v)),
-    note: (v) => strudelCore.note(onsetMini(v)),
-    index: (v) => strudelCore.n(onsetMini(v)),
-    stack: (ps) => strudelCore.stack(...ps),
-    slowcat: (ps) => strudelCore.slowcat(...ps),
-    method(p, name, v) {
-        const fn = (p as unknown as Record<string, OnsetMethod>)[name];
-        return fn.call(p, name === 's' || name === 'n' ? onsetMini(v) : v);
-    },
-};
 
 function countPatternBarOnsets(source: string): number {
     try {
-        const pat = interpretStrudelDraft(source, onsetRuntime);
+        const pat = strudelDraftPattern<OnsetPattern>(source);
         let count = 0;
         for (const ev of pat.queryArc(0, 1)) {
             if (ev.whole && ev.hasOnset()) count += 1;

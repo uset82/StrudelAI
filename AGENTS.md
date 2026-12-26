@@ -29,6 +29,7 @@
   - `npm run test:music-quality`
   - `npm run lint`
   - `npm run build`
+- For changes to takes, the mixer, the tempo, sounds or the hosted AI tools, run every browser test, not only the one that fits the change: `npm run test:browser -- http://127.0.0.1:<port>`. They are hidden and muted, take about six minutes, and need a server with `AETHER_HOSTED_PAIRING=1`.
 - Add or update tests for new genre traits, contextual edits, repair behavior, sanitizer behavior, and regression prompts.
 - If a generated example sounds subjectively bad during manual listening, record it as a negative example before changing generator behavior.
 
@@ -191,3 +192,20 @@ Each generated track goes through a 7-step pipeline:
   | Opus 5.5 | almost everything |
   | Fable 5.2 | long jobs, whole scenes, leading Opus agents |
   | Sonnet 5.5 | simple parts and variants |
+
+## Strudel Language for AI-Written Code (one shared list)
+
+- **`src/lib/studio/strudelVocabulary.ts`** is the only list of Strudel functions, sounds, chords and scales that AI-written or shared code may use. The studio, the chat, the hosted MCP server and the validation agent all read it, and `STRUDEL_GUIDE` is generated from it.
+  - To add a function: add it there with its growth and argument types. `test_strudel_language.ts` then compares it with real Strudel in random programs. Run that test with a few seeds, for example `STRUDEL_SEED=7 STRUDEL_PROGRAMS=900 npx tsx --test test_strudel_language.ts`.
+  - After changing the sound packs in the engine, regenerate `src/lib/audio/soundPackCatalog.ts` with `node tools/list-pack-sounds.mjs`.
+- **`src/lib/studio/soundFinder.ts`** describes every sound (type, mood words, range, example) for the Sounds panel in Code and for the hosted tool `hosted_sound_search`. A new sound needs a line there; `test_sound_finder.ts` lists the ones it misses.
+- **`src/lib/studio/rehearse.ts`** judges a score before the crowd hears it: four bars are played into memory (`src/lib/strudel/rehearsal.ts`, with superdough's own code) and read by `src/lib/audio/loudness.ts` (LUFS, peak, lows, mids, highs). The renderer lives in `tools/patch-superdough.mjs` as `openStudioRehearsal`; run `node tools/patch-superdough.mjs` after changing it, and `node tools/test-rehearsal-browser.mjs <origin>` to check it.
+- **`src/lib/audio/ears.ts`** is what a paired AI hears: the last 8 seconds of each stem and of the mix. The limits for "hard to hear" are tuned on the 43 genre mixes, so check them again after changing the recipes' gains. `node tools/test-ears-browser.mjs <origin>` plays a mix with a buried bass and lets an AI find and fix it.
+- **`src/lib/audio/ownSounds.ts`** holds the sounds a musician drops into Code. Their names always begin with `my_`, which is how the draft check and the sample validator tell them from a typing mistake. They live in this browser's IndexedDB, not in the project file. `node tools/test-own-sounds-browser.mjs <origin>` checks a loop at four tempos and after a reload.
+- **Deck jumps** go through `AudioDeck.jump()` in `src/lib/dj/audio-deck.ts`. It cuts on the audio clock and, with Snap on, keeps the count (`keepBeat` in `beatgrid.ts`). Use it instead of `seek()` for anything a DJ presses while a track plays. `node tools/test-deck-jumps-browser.mjs <origin>` listens to the output.
+- **Meter** is the line `// METER 7/8` in the code (`src/lib/strudel/meter.ts`), 4/4 without it. One cycle is one bar and the tempo counts quarter notes, so never write `240 / bpm` or `* 4` for a bar: use `bpmToCps()` or `barBeats()`. A queued score with another tempo or meter passes `cps` in its `cycleChange`; calling `setCps` while the scheduler asks for notes puts the next one seconds away. `node tools/test-meter-browser.mjs <origin>` measures the bars.
+- **Tunings** (`src/lib/studio/tunings.ts`): scales such as `D4:bayati`, `C4:slendro` or `C4:quarter:tones` give notes between the keys, as MIDI numbers with decimals (63.5). Never round `note`, and don't expect a whole number or a name.
+- **`src/lib/studio/strudelDraft.ts`** reads the code and never runs it. It refuses JavaScript, sounds the studio doesn't have, and code above the limits in `STUDIO_DRAFT_LIMITS` (notes per bar, loudness, length, operations, work).
+- **`src/lib/music/recipes`** holds one recipe per genre (tempo, key, rhythm, bass, harmony, sounds, form and a playable example). The chat's local generator, the model's instructions and the hosted tool `hosted_style_guide` all read it. A new genre is one entry there; `test_genre_recipes.ts` checks its names, its notes and that the shared check accepts its example.
+  - Listening notes: hand percussion from the orchestra pack is recorded 15 to 40 dB softer than the drum machines. Give each layer its own gain, and pick the loud strokes (`conga:18`, `bongo:4`, `cowbell:6`), or a conga pattern disappears behind a 909.
+- **Automatic repairs** (`.reverb` → `.room`, a `setcpm` line and so on) belong in `REPAIRS` in `validateMusicalSyntax.ts`. A repair is only suggested when the result passes the shared check. This replaces the older notes about `UNSUPPORTED_PATTERNS`, `SAMPLE_BANKS` and `INSTRUMENT_REGISTRY` for syntax and sounds.

@@ -1,5 +1,4 @@
 import { InstrumentType } from '@/types/sonic';
-import { resolveGitHubDrumSample } from '@/lib/audio/githubDrumCatalog';
 import {
     GenreTemplate,
     TrackMap,
@@ -13,7 +12,9 @@ import {
 } from './genreTemplates';
 import type { MusicIntent } from './musicIntent';
 import { parseDrumRateEdit } from './stemRate';
-import { isStudioSoundId, STUDIO_SOUNDS, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
+import { STUDIO_SOUNDS, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
+import { allSounds } from '@/lib/studio/soundFinder';
+import { validateStrudelDraft } from '@/lib/studio/strudelDraft';
 
 export type TrackValidationIssue = {
     trackId: InstrumentType;
@@ -25,94 +26,20 @@ export type ValidationResult = {
     issues: TrackValidationIssue[];
 };
 
-const SAFE_TRACK_START = /^(stack|note|s|sound|sample|seq|cat|silence|m)\s*\(/i;
-const UNSUPPORTED_METHODS = [
-    /\.bank\s*\(/i,
-    /\.slider\s*\(/i,
-    /\._pianoroll\s*\(/i,
-    /\.analyze\s*\(/i,
-    /\banalyze\s*\(/i,
-    /\bsetcpm\s*\(/i,
-    /\.cpm\s*\(/i,
-    /\bcpm\s*\(/i,
-];
-const UNSAFE_TIME_FACTORS = /\.(?:fast|slow)\(\s*(?!0\.5\s*\)|1\s*\)|2\s*\)|4\s*\)|8\s*\)|16\s*\))(-?\d+(?:\.\d+)?)\s*\)/i;
-const KNOWN_SAMPLE_TOKEN = /^(?:~|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat)$/i;
-const KNOWN_SYNTH_TOKEN = /^(?:sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
+let percussion: Set<string> | undefined;
+/** Any drum, percussion instrument or break of the studio's library, from a conga to a taiko, or a burst of noise. */
+function hasPercussionSound(code: string) {
+    percussion ??= new Set([...['white', 'pink', 'brown', 'crackle', 'z_noise'], ...allSounds().filter(({ type }) => type === 'drums' || type === 'percussion' || type === 'breaks').map(({ name }) => name.toLowerCase())]);
+    return [...code.matchAll(/["'`]([^"'`]*)["'`]/g)].some(([, text]) => text.split(/[^a-z0-9_]+/i).some(name => percussion!.has(name.toLowerCase())));
+}
 
 function hasSalsaPercussion(drums: string) {
     return /\b(?:vcsl_(?:wood|conga|bongo|cabasa|rim)|(?:rolandtr(?:808|909)_)?(?:rim|cb)|clave|cowbell|shaker)\b/i.test(drums);
 }
 
-function hasBalancedDelimiters(value: string) {
-    const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' };
-    const openers = new Set(Object.values(pairs));
-    const stack: string[] = [];
-    let quote: string | null = null;
-
-    for (let i = 0; i < value.length; i++) {
-        const ch = value[i];
-        const prev = i > 0 ? value[i - 1] : '';
-        if ((ch === '"' || ch === "'" || ch === '`') && prev !== '\\') {
-            quote = quote === ch ? null : quote || ch;
-            continue;
-        }
-        if (quote) continue;
-        if (openers.has(ch)) {
-            stack.push(ch);
-            continue;
-        }
-        if (pairs[ch]) {
-            if (stack.pop() !== pairs[ch]) return false;
-        }
-    }
-    return !quote && stack.length === 0;
-}
-
-function hasValidVowels(value: string) {
-    const matches = value.matchAll(/\.vowel\(\s*(['"])(.*?)\1\s*\)/gi);
-    for (const match of matches) {
-        if (!/^[aeiou]$/i.test(match[2].trim())) return false;
-    }
-    return true;
-}
-
-function sampleTokensLookKnown(value: string) {
-    const sampleCalls = value.matchAll(/\bs\(\s*(['"])(.*?)\1\s*\)/gi);
-    for (const call of sampleCalls) {
-        const body = call[2];
-        const tokens = body
-            .replace(/[\[\]<>(),!*?/]/g, ' ')
-            .split(/\s+/)
-            .filter(Boolean);
-        for (const token of tokens) {
-            if (/^\d+$/.test(token)) continue;
-            const [name, index] = token.split(':');
-            if (isStudioSoundId(name) && (index === undefined || (/^[0-9]+$/.test(index) && Number(index) < STUDIO_SOUNDS[name].variants))) continue;
-            if (resolveGitHubDrumSample(name) !== null && (index === undefined || /^[0-9]+$/.test(index))) continue;
-            if (KNOWN_SYNTH_TOKEN.test(token)) continue;
-            if (!KNOWN_SAMPLE_TOKEN.test(token)) return false;
-        }
-    }
-    return true;
-}
-
-/**
- * @deprecated Superseded by StrudelCodeAudioValidationAgent (in src/agents/StrudelCodeAudioValidationAgent).
- * Use validateStrudelCode instead for comprehensive AST, scale, sample, and audio validation.
- */
+/** Whether the studio can play this track. An empty track is fine. */
 export function looksLikeSafeStrudelTrack(value: string | null): boolean {
-    if (!value || typeof value !== 'string') return true;
-    const trimmed = value.trim();
-    if (!trimmed) return true;
-    if (trimmed === 'silence') return true;
-    if (!SAFE_TRACK_START.test(trimmed)) return false;
-    if (!hasBalancedDelimiters(trimmed)) return false;
-    if (!hasValidVowels(trimmed)) return false;
-    if (!sampleTokensLookKnown(trimmed)) return false;
-    if (UNSUPPORTED_METHODS.some((pattern) => pattern.test(trimmed))) return false;
-    if (UNSAFE_TIME_FACTORS.test(trimmed)) return false;
-    return true;
+    return !value?.trim() || validateStrudelDraft(value).ok;
 }
 
 function trackHasPattern(value: string | null) {
@@ -417,17 +344,24 @@ export function getMiniNotationLayers(pattern: string): string[] {
     return layers;
 }
 
+/** Prompts that ask for a bar of five, seven or eleven, or for rhythms that cross each other. */
+const ODD_METER = /\b(?!(?:2|4|8)\/(?:4|8))\d{1,2}\s*\/\s*(?:4|8|16)\b|\b(?:odd|irregular)\s+(?:meters?|metres?|time)|\bpoly(?:rhythm|met)|\b(?:in|en)\s+(?:five|seven|nine|eleven|cinco|siete|nueve|once)\b|\bbalkan|\baksak/i;
+
 function getPatternStepCount(pattern: string): number {
+    // {a b c d e}%8 plays eight steps per bar, whatever stands in the braces.
+    const steps = /^\s*\{[\s\S]*\}%(\d+)\s*$/.exec(pattern);
+    if (steps) return Number(steps[1]);
     let collapsed = pattern;
     let prev = '';
     while (collapsed !== prev) {
         prev = collapsed;
-        collapsed = collapsed.replace(/\[[^\]]*\]/g, 'sub');
-        collapsed = collapsed.replace(/<[^>]*>/g, 'alt');
-        collapsed = collapsed.replace(/\([^)]*\)/g, 'euclid');
+        // Innermost groups first, so a chord inside a group doesn't end the group early.
+        collapsed = collapsed.replace(/\[[^[\]<>(){}]*\]/g, 'sub').replace(/<[^[\]<>(){}]*>/g, 'alt').replace(/\([^[\]<>(){}]*\)/g, 'euclid').replace(/\{[^[\]<>(){}]*\}/g, 'poly');
     }
     const tokens = collapsed.split(/\s+/).filter(Boolean);
-    return tokens.length;
+    if (STANDARD_STEP_COUNTS.has(tokens.length)) return tokens.length;
+    // "c4@3 e4 g4@4" fills eight steps and "x!3 y" four.
+    return tokens.reduce((sum, token) => sum + Number(/[@!](\d+(?:\.\d+)?)/.exec(token)?.[1] ?? 1), 0);
 }
 
 function extractMiniNotationPatterns(code: string): string[] {
@@ -455,8 +389,9 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
 
     if (drums && drums !== 'silence') {
         const hasDrumRole = /aether_rock_(?:kick|snare|hat)|rolandtr(?:808|909)_(?:bd|sd|cp|hh|oh)|\b(?:bd|sd|sn|cp|hh|kick|snare|clap|hat)\b|\.s\(['"](?:square|pink)['"]\)/i.test(drums);
-        const tonalSynthDrums = /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[^>]*\b[a-g](?:#|b)?[0-8]\b[^>]*\b[a-g](?:#|b)?[0-8]\b|\b[a-g](?:#|b)?[4-7]\b/i.test(drums);
-        if ((!hasDrumRole && !hasSalsaPercussion(drums)) || tonalSynthDrums) {
+        // A sine that falls into its note is a kick, however it is written.
+        const tonalSynthDrums = !drums.includes('.penv(') && /\b(?:sawtooth|supersaw|triangle|piano|sine)\b/.test(drums) && /<[^>]*\b[a-g](?:#|b)?[0-8]\b[^>]*\b[a-g](?:#|b)?[0-8]\b|\b[a-g](?:#|b)?[4-7]\b/i.test(drums);
+        if ((!hasDrumRole && !hasSalsaPercussion(drums) && !hasPercussionSound(drums)) || tonalSynthDrums) {
             issues.push({ trackId: 'drums', reason: 'drums track requires percussion sounds' });
         }
     }
@@ -489,7 +424,7 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
 
     // Step count validation to catch AI loop division hallucinations (e.g. 10-step or 9-step patterns)
     const isSpecificSong = prompt ? detectSpecificSong(prompt) : false;
-    if (!isSpecificSong) {
+    if (!isSpecificSong && !ODD_METER.test(prompt ?? '')) {
         for (const [rawTrackId, code] of Object.entries(tracks)) {
             const trackId = rawTrackId as InstrumentType;
             if (!code || code === 'silence') continue;
@@ -521,8 +456,9 @@ export function validateGeneratedTracks(
 
     for (const [rawTrackId, value] of Object.entries(tracks)) {
         const trackId = rawTrackId as InstrumentType;
-        if (!looksLikeSafeStrudelTrack(value)) {
-            issues.push({ trackId, reason: 'unsafe or unsupported Strudel code' });
+        const checked = value?.trim() ? validateStrudelDraft(value) : null;
+        if (checked && !checked.ok) {
+            issues.push({ trackId, reason: `unsafe or unsupported Strudel code: ${checked.diagnostics[0].message}` });
         }
     }
 

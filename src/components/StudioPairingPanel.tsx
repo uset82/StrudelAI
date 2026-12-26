@@ -578,7 +578,9 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     const nextExternal = externalQueue.shift()!;
                     reviewedAcks.current.set(nextExternal.requestId, nextExternal);
                 }
-                const reviewed = reviewedAcks.current.values().next().value;
+                const decided = reviewedAcks.current.values().next().value;
+                // The server hears that a proposal arrived before it hears what the musician decided, however quick the click.
+                const reviewed = decided && ack?.requestId !== decided.requestId ? decided : undefined;
                 const outgoing = reviewed ?? ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
                 const wireAck = outgoing && ('result' in outgoing
                     ? (session.relay.prefix ? undefined : outgoing)
@@ -655,7 +657,6 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (reviewed) {
                     reviewedAcks.current.delete(reviewed.requestId);
                     directResults.set(reviewed.requestId, reviewed);
-                    if (ack?.requestId === reviewed.requestId) ack = undefined;
                 } else ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;
@@ -1282,7 +1283,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     {remoteActivity.map(entry => (
                         <li key={entry.requestId} data-remote-transport={entry.action} data-remote-result={entry.status} data-remote-reason={entry.status === 'rejected' ? entry.reason : undefined}>
                             <time dateTime={new Date(entry.at).toISOString()} className="mr-2 tabular-nums">{new Date(entry.at).toLocaleTimeString()}</time>
-                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue', slot_fill: 'Fill co-pilot slot', perform: 'Performer live move', take_start: 'Start live take', take_stop: 'Stop live take' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
+                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue', slot_fill: 'Fill co-pilot slot', perform: 'Performer live move', take_start: 'Start live take', take_stop: 'Stop live take', take_save_loop: 'Save a safe loop', take_go_back: 'Go back to the safe loop' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
                         </li>
                     ))}
                 </ol>

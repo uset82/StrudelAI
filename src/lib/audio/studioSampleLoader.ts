@@ -1,12 +1,17 @@
-import { getAudioContext, loadBuffer, onTriggerSample, registerSound, samples as registerSuperdoughSamples } from 'superdough';
+import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, processSampleMap, registerSound, soundMap } from 'superdough';
+import { isInstrument } from './instrumentCatalog';
+import { ownSounds } from './ownSounds';
+import { readTuning, takeFor, takesOf, type Take } from './packInstruments';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
-import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
+import { BREAKS, breakUrl, type BreakId } from './moreSoundCatalog';
+import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, browserUrl, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
 
 const SAMPLE_TIMEOUT_MS = 7_500;
 const DRUM_PROBE_TIMEOUT_MS = 4_500;
+const SCORE_TIMEOUT_MS = 20_000;
 const files = new Map<string, Promise<unknown>>();
 let drumSampleProbe: Promise<boolean> | null = null;
 const retries = new Map<string, number>();
@@ -108,9 +113,54 @@ export function registerStudioSounds() {
             (time: number, value: SampleValue, onended: () => void) => onTriggerSample(time, value, onended, bank, sampleUrl),
             { type: 'sample', samples: bank, tag: sound.label });
     }
+    for (const name of Object.keys(BREAKS) as BreakId[]) registerBank(name, [breakUrl(name)]);
 }
 
-let remoteManifestsRequested = false;
+/** Studio banks look up each file through sampleUrl, so a failed download can be tried again. */
+function registerBank(token: string, bank: SampleBank) {
+    const trigger = (time: number, value: SampleValue, onended: () => void) =>
+        onTriggerSample(time, value, onended, bank, sampleUrl);
+    registerSound(token, trigger, { type: 'sample', samples: bank, tag: token });
+}
+
+/** Play each recording of a measured instrument on the written note, as loud as the others and without the silence before it. */
+function registerTuned(token: string, bank: SampleBank, takes: Take[]) {
+    const trigger = async (time: number, value: SampleValue, onended: () => void) => {
+        const { url, shift, gain, begin } = takeFor(takes, value);
+        const level = (getAudioContext() as AudioContext).createGain();
+        level.gain.value = gain;
+        // SuperDough takes a single recording to be a C2, MIDI note 36.
+        const sound = await onTriggerSample(time, { ...value, n: 0, freq: undefined, note: 36 + shift, begin: value.begin ?? begin },
+            () => { level.disconnect(); onended(); }, [url], sampleUrl);
+        if (!sound) return;
+        sound.node.connect(level);
+        return { ...sound, node: level };
+    };
+    registerSound(token, trigger, { type: 'sample', samples: bank, tag: token, takes });
+}
+
+/** The file a sound plays for this value, and how fast. */
+export function sampleFor(value: SampleValue, data: { samples: SampleBank; takes?: Take[] }): { url: string; index: number; playbackRate: number } {
+    if (!data.takes) return getSampleInfo(value, data.samples);
+    const { url, shift } = takeFor(data.takes, value);
+    return { url, index: 0, playbackRate: 2 ** (shift / 12) };
+}
+
+async function registerPack(url: string) {
+    const [response, { PACK_TUNING }] = await Promise.all([fetch(url), import('./packTuning')]);
+    if (!response.ok) throw new Error(`The sound pack answered ${response.status}.`);
+    const pack = await response.json(), tuning = readTuning(PACK_TUNING);
+    processSampleMap(pack, (token: string, files: SampleBank) => {
+        const bank = Array.isArray(files) ? files.map(browserUrl)
+            : Object.fromEntries(Object.entries(files).map(([note, urls]) => [note, urls.map(browserUrl)]));
+        // Where a pack also has a marimba, the plain name keeps the studio's own.
+        const name = isInstrument(token) ? 'vcsl_' + token : token, takes = takesOf(bank, tuning.get(token));
+        if (takes) registerTuned(name, bank, takes);
+        else registerBank(name, bank);
+    }, pack._base);
+}
+
+let packs: Promise<unknown> | null = null;
 
 /**
  * Register all curated GitHub drum machine & CC0 VCSL percussion banks in superdough,
@@ -119,36 +169,29 @@ let remoteManifestsRequested = false;
  */
 export function registerGitHubDrumSounds() {
     for (const { token, urls } of getAllCuratedDrumSampleBanks()) {
-        const bank = [...urls];
-        const trigger = (time: number, value: SampleValue, onended: () => void) =>
-            onTriggerSample(time, value, onended, bank, sampleUrl);
-        registerSound(token, trigger, { type: 'sample', samples: bank, tag: token });
-        const lower = token.toLowerCase();
-        if (lower !== token) {
-            registerSound(lower, trigger, { type: 'sample', samples: bank, tag: token });
-        }
+        registerBank(token, [...urls]);
     }
 
     // Lazily warm the full 71-kit tidal-drum-machines & 128-bank VCSL catalogs in the background
     // so Code editor patterns using any classic Strudel drum machine also resolve to real audio.
-    if (typeof window !== 'undefined' && !remoteManifestsRequested && typeof registerSuperdoughSamples === 'function') {
-        remoteManifestsRequested = true;
-        void Promise.allSettled([
-            registerSuperdoughSamples(`${DOUGH_SAMPLES_BASE}tidal-drum-machines.json`),
-            registerSuperdoughSamples(`${DOUGH_SAMPLES_BASE}vcsl.json`),
-        ]).catch(() => { /* Curated banks and offline fallbacks stay active. */ });
+    if (typeof window !== 'undefined') {
+        // Curated banks and offline fallbacks stay active when a pack cannot be reached.
+        packs ??= Promise.allSettled([
+            registerPack(`${DOUGH_SAMPLES_BASE}tidal-drum-machines.json`),
+            registerPack(`${DOUGH_SAMPLES_BASE}vcsl.json`),
+        ]);
     }
 }
 
-function prewarmFile(path: string, id: string, ctx: AudioContext, timeoutMs = SAMPLE_TIMEOUT_MS): Promise<unknown> {
+function prewarmFile(path: string, id: string, ctx: AudioContext, timeoutMs: number | null = SAMPLE_TIMEOUT_MS): Promise<unknown> {
     const existing = files.get(path);
     if (existing) return existing;
 
     // SuperDough caches failed decodes by URL. Retry failed URLs separately so
     // a temporary network failure does not poison the sound for the session.
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Sample decode timed out.')), timeoutMs);
+        if (timeoutMs !== null) timer = setTimeout(() => reject(new Error('Sample decode timed out.')), timeoutMs);
     });
     const decoded = Promise.race([Promise.resolve(loadBuffer(sampleUrl(path), ctx, id)), timeout]).catch((error: unknown) => {
         files.delete(path);
@@ -201,58 +244,47 @@ export async function prepareStudioSamples(code: string): Promise<void> {
     }));
 }
 
-let curatedBankUrlMap: Map<string, readonly string[]> | null = null;
+// The map answers unknown names with a synth until the packs arrive, so ask it which names it holds.
+export const isRegisteredSound = (name: string) => name.toLowerCase() in soundMap.get();
 
-function getCuratedBankUrlMap(): Map<string, readonly string[]> {
-    if (!curatedBankUrlMap) {
-        curatedBankUrlMap = new Map();
-        for (const { token, urls } of getAllCuratedDrumSampleBanks()) {
-            curatedBankUrlMap.set(token.toLowerCase(), urls);
-        }
-    }
-    return curatedBankUrlMap;
-}
+/** Sounds whose recording can't play: a synth stands in for an instrument, any other sound stays silent. */
+export type MissingSounds = { silent: string[]; standIn: string[] };
 
 /**
- * Extract sound tokens from `s("...")` / `.s("...")` expressions in Strudel code
- * and asynchronously pre-fetch their curated WAV buffers so scheduled score cues
- * trigger with zero cold-fetch delay on beat 1 (DJB-010).
+ * Download and decode the recording behind each of these sounds. SuperDough skips a hit whose file is
+ * still on its way, so this runs before the first one is due.
  */
-export function extractReferencedSampleTokens(code: string): string[] {
-    if (!code) return [];
-    const tokens = new Set<string>();
-    const soundCallPattern = /(?:^|[^a-zA-Z0-9_])s\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
-    let match: RegExpExecArray | null;
-    while ((match = soundCallPattern.exec(code)) !== null) {
-        const raw = match[1];
-        const parts = raw.split(/[\s,\[\]<>()*/!~]+/);
-        for (const part of parts) {
-            const cleaned = part.split(':')[0]?.trim().toLowerCase();
-            if (cleaned && /^[a-z0-9_-]{2,48}$/.test(cleaned)) {
-                tokens.add(cleaned);
-            }
+export async function loadSounds(
+    sounds: (SampleValue & { s: string })[],
+    onProgress: (done: number, total: number) => void = () => {},
+): Promise<MissingSounds> {
+    if (sounds.some(({ s }) => s.startsWith('my_'))) await ownSounds.restore();
+    if (!sounds.every(({ s }) => isRegisteredSound(s))) await withinTime(packs, SAMPLE_TIMEOUT_MS);
+    const ctx = getAudioContext() as AudioContext;
+    const silent = new Set<string>(), standIn = new Set<string>();
+    const waiting = new Map<string, { name: string; missing: Set<string>; load: () => Promise<unknown> }>();
+    for (const value of sounds) {
+        const name = value.s, data = isRegisteredSound(name) ? getSound(name).data : null;
+        if (!data) silent.add(name);
+        else if (data.load) waiting.set([name, value.note, value.freq].join(' '), { name, missing: standIn, load: () => data.load(value) });
+        else if (data.type === 'sample') {
+            const { url } = sampleFor(value, data);
+            waiting.set(url, { name, missing: silent, load: () => prewarmFile(url, name, ctx, null) });
         }
     }
-    return [...tokens];
+    const total = waiting.size;
+    let done = 0;
+    const loads = [...waiting].map(([key, { load }]) => load()
+        .then(() => { waiting.delete(key); }, () => {})
+        .then(() => onProgress(++done, total)));
+    await withinTime(Promise.all(loads), SCORE_TIMEOUT_MS);
+    for (const { name, missing } of waiting.values()) missing.add(name);
+    return { silent: [...silent], standIn: [...standIn] };
 }
 
-export async function prewarmCuratedDrumSamples(code: string): Promise<void> {
-    if (typeof window === 'undefined' || !code) return;
-    const ctx = getAudioContext() as AudioContext | undefined;
-    if (!ctx) return;
-    const bankMap = getCuratedBankUrlMap();
-    const tokens = extractReferencedSampleTokens(code);
-    if (!tokens.length) return;
-    const tasks: Promise<unknown>[] = [];
-    for (const token of tokens) {
-        const urls = bankMap.get(token);
-        if (!urls?.length) continue;
-        // Pre-warm the primary variants (up to 2) in the background without blocking playback.
-        for (const url of urls.slice(0, 2)) {
-            tasks.push(prewarmFile(url, token, ctx, DRUM_PROBE_TIMEOUT_MS).catch(() => undefined));
-        }
-    }
-    if (tasks.length) {
-        await Promise.allSettled(tasks);
-    }
+/** Wait for work that may go on after the time is up. */
+export async function withinTime(work: Promise<unknown> | null, ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise(resolve => { timer = setTimeout(resolve, ms); });
+    await Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }

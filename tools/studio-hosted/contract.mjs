@@ -36,6 +36,7 @@ export const OPEN_STATUSES = Object.freeze(['pending', 'staged', 'armed', 'appli
 export const SCOPES = Object.freeze(['read', 'draft', 'perform']);
 
 export const TRANSPORT_ACTIONS = Object.freeze(['start', 'stop']);
+export const TAKE_CONTROLS = Object.freeze(['start', 'stop', 'save_loop', 'go_back']);
 
 /**
  * v1.2 + Phase 4 command statuses.
@@ -291,6 +292,11 @@ export function validateSetlistRequest(request) {
     return { ok: true };
 }
 
+/** Beats and lengths move in quarter steps. Leaving them out is fine. */
+function isStep(value, min, max) {
+    return value === undefined || (typeof value === 'number' && Number.isInteger(value * 4) && value >= min && value <= max);
+}
+
 export function validateCueCommand(command) {
     if (!isPlainObject(command) || command.type !== 'cue') {
         return { ok: false, code: 'invalid_command', message: "command must be {type:'cue', ...}." };
@@ -306,8 +312,9 @@ export function validateCueCommand(command) {
     }
     if (!isPlainObject(command.timing) || typeof command.timing.takeId !== 'string' || !REQUEST_ID_PATTERN.test(command.timing.takeId)
         || !Number.isInteger(command.timing.afterBar) || command.timing.afterBar < 0
-        || !['next_bar', 'next_phrase'].includes(command.timing.quantize)) {
-        return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize}.' };
+        || !['next_beat', 'next_bar', 'next_phrase'].includes(command.timing.quantize)
+        || !isStep(command.timing.beat, 1, 8.75) || !isStep(command.timing.forBeats, 0.25, 64)) {
+        return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize, beat?, forBeats?}.' };
     }
     if (command.setlistRequestId === undefined && command.draftRequestId === undefined) {
         return { ok: false, code: 'invalid_command', message: 'arm cue requires setlistRequestId or draftRequestId.' };
@@ -341,11 +348,17 @@ export function validateCommand(command) {
         if (command.source === undefined && command.edits === undefined && command.operations === undefined && command.ramps === undefined && command.bpm === undefined) {
             return { ok: false, code: 'invalid_command', message: 'perform requires source, edits, operations, ramps, or bpm.' };
         }
+        if (command.bpmBars !== undefined && command.bpm === undefined) {
+            return { ok: false, code: 'invalid_command', message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.' };
+        }
+        if ((command.rehearse || command.anyway) && command.source === undefined && command.edits === undefined) {
+            return { ok: false, code: 'invalid_command', message: 'rehearse and anyway belong to a score. Add source or edits.' };
+        }
         return { ok: true };
     }
     if (command.type === 'take_control') {
-        if (command.action !== 'start' && command.action !== 'stop') {
-            return { ok: false, code: 'invalid_command', message: "take_control requires action 'start' or 'stop'." };
+        if (!TAKE_CONTROLS.includes(command.action)) {
+            return { ok: false, code: 'invalid_command', message: `take_control requires one of these actions: ${TAKE_CONTROLS.join(', ')}.` };
         }
         return { ok: true };
     }

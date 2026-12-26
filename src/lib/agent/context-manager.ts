@@ -1,4 +1,5 @@
 import { ChatMessage } from '../../types/sonic';
+import { INSTRUMENT_NAMES } from '../audio/instrumentCatalog';
 
 export class ContextManager {
     private systemPrompt: string;
@@ -26,7 +27,8 @@ Convert every user music request into tool calls that generate Strudel JavaScrip
 - For drums, prefer clear SAMPLE patterns with \`s("...")\` or reliable synth percussion.
   - Techno kit (909): RolandTR909_bd, RolandTR909_sd, RolandTR909_cp, RolandTR909_hh, RolandTR909_oh, RolandTR909_rd
   - Classic kit (808): RolandTR808_bd, RolandTR808_sd, RolandTR808_cp, RolandTR808_hh, RolandTR808_oh
-- For tonal parts, use \`note(m("...")).s("sawtooth"|"triangle"|"sine"|"supersaw"|"piano")\` and add a small attack to avoid clicks: \`.att(0.01)\`.
+- For tonal parts, use \`note(m("...")).s("sawtooth"|"triangle"|"sine"|"supersaw")\` and add a small attack to avoid clicks: \`.att(0.01)\`.
+- Recorded instruments go in the same place, for example \`.s("piano")\`: ${INSTRUMENT_NAMES.join(', ')}.
 - **BPM / TEMPO LOCK (MANDATORY)**:
   - If the user asks for tempo (e.g., "140 bpm", "faster", "slower"), ALWAYS call \`set_tempo(bpm)\`.
   - NEVER fake tempo with fractional \`.fast(1.1)\`, \`.slow(0.93)\`, or \`.speed(1.07)\`. Keep tempo stable.

@@ -164,7 +164,9 @@ export function parseStrudelCode(code: string): ParsedStrudelIntent {
   const bank = bankArgs[0] ?? null;
 
   // ── N-index extraction ───────────────────────────────────────────────────
-  const nPatterns = extractStringArgs(code, 'n');
+  // With a scale or a chord, n() counts its notes instead of a bank's samples.
+  const countsNotes = /\.(?:scale|voicing)\s*\(/.test(code);
+  const nPatterns = countsNotes ? [] : extractStringArgs(code, 'n');
   const nTokens: number[] = [];
   for (const pattern of nPatterns) {
     for (const token of splitMiniNotation(pattern)) {
@@ -187,7 +189,7 @@ export function parseStrudelCode(code: string): ParsedStrudelIntent {
   const fx = extractFx(code);
 
   // ── Structural flags ─────────────────────────────────────────────────────
-  const hasPitchedPattern = /(?:^|[.\s(])note\s*\(/.test(code);
+  const hasPitchedPattern = countsNotes || /(?:^|[.\s(])note\s*\(/.test(code);
   const hasSamplePattern = /(?:^|[.\s(])(?:s|sound|sample)\s*\(/.test(code);
 
   return {

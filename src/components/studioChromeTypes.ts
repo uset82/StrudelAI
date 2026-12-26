@@ -39,6 +39,10 @@ export interface StudioTopBarProps {
 export interface StudioKeyReadoutProps {
     /** e.g. "C minor"; null renders "—" with the title "Key unassigned". */
     musicalKey: string | null;
+    /** The key the musician chose by hand; null follows the music. */
+    chosen?: string | null;
+    /** With this the readout is a menu: any key, or null to follow the music again. */
+    onChoose?(key: string | null): void;
 }
 
 export interface StudioLedMetersProps {

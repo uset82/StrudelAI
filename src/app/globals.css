@@ -236,6 +236,12 @@ textarea {
   font-weight: 500;
 }
 
+.strudel-missing-sound {
+  color: #f29789;
+  text-decoration: underline wavy #f29789;
+  text-underline-offset: 4px;
+}
+
 .strudel-token-number {
   color: #f6b765;
   font-weight: 600;

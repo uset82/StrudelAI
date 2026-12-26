@@ -1,0 +1,257 @@
+[
+ {
+  "score": "bar-01-filter-in",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd*4\").gain(.54),\n    s(\"vcsl_conga(5,16,<0 3>)\").n(\"<0 1>\").gain(.34).pan(.36),\n    s(\"{woodblock ~ ~ woodblock:1 ~ ~ woodblock:2}%16\").gain(.2).pan(.66),\n    s(\"cabasa*16\").gain(perlin.range(.08,.34)).release(.05).pan(.58)\n  ).djf(saw.range(.17,.48).slow(8)).late(1)"
+ },
+ {
+  "score": "bar-01-filter-in",
+  "stem": "bass",
+  "code": "note(\"~ ~ 0 ~ ~ ~ 0 12 ~ ~ 0 ~ ~ 7 12 ~\").add(note(\"<f1 db2 ab1 eb2>\"))\n    .s(\"sawtooth\").lpf(saw.rangex(70,520).slow(8)).lpq(3)\n    .decay(.18).sustain(.35).gain(.9).mask(\"<0!4 1!4>\").late(1)"
+ },
+ {
+  "score": "bar-01-filter-in",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.3).echo(3,3/16,.42).postgain(.4),\n    note(\"<c6 ab5 g5 bb5>\").s(\"sine\").fm(3).fmh(3.5).fmdecay(.6).decay(1.6).sustain(0).gain(.22).pan(.62)\n  ).hpf(180).delay(.25).delayfeedback(.45).room(.25).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-01-filter-in",
+  "stem": "voice",
+  "code": "note(\"<[f3,c4,ab4] [f3,c4,ab4] [g3,c4,eb4] [g3,bb3,eb4]>\")\n    .s(\"sawtooth\").vowel(\"<u a o a>\").velocity(\"<.5 1.84 .85 1.06>\").attack(.7).release(.9).vib(4).vibmod(.1)\n    .hpf(220).gain(saw.range(.4,1.1).slow(8)).room(.6).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-01-filter-in",
+  "stem": "fx",
+  "code": "stack(\n    note(\"<f1 ~!7>\").s(\"sbd\").decay(1.6).pdecay(.7).gain(.45),\n    s(\"<RolandTR909_cr ~!7>\").gain(.3).lpf(5200),\n    s(\"crackle*4\").density(.22).gain(.2).hpf(900),\n    s(\"<~!3 white>/2\").attack(3.3).release(.05).hpf(400).hpattack(3.6).hpenv(4.2).gain(.42)\n  ).room(.3).roomsize(4).late(1)"
+ },
+ {
+  "score": "bar-05-clap-pickup",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd*4\").gain(.54),\n    s(\"vcsl_conga(5,16,<0 3>)\").n(\"<0 1>\").gain(.34).pan(.36),\n    s(\"{woodblock ~ ~ woodblock:1 ~ ~ woodblock:2}%16\").gain(.2).pan(.66),\n    s(\"~ RolandTR909_cp\").gain(.34),\n    s(\"cabasa*16\").gain(perlin.range(.08,.34)).release(.05).pan(.58)\n  ).djf(saw.range(.17,.48).slow(8)).late(1)"
+ },
+ {
+  "score": "bar-09-house",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd*4\").gain(.62).djf(.5).duck(100).duckattack(.2).duckdepth(.7),\n    s(\"~ RolandTR909_cp ~ [RolandTR909_cp,LinnDrum_cp]\").gain(.5).room(.14).roomsize(1),\n    s(\"RolandTR909_hh*16\").gain(\"[.2 .34 .54 .3]*4\").swingBy(1/6,8).pan(.56),\n    s(\"[~ RolandTR909_oh]*4\").release(.06).gain(.36).pan(.46),\n    s(\"RolandTR808_rim(5,16,<0 3>)\").gain(.26).pan(.3),\n    s(\"vcsl_tamb*8\").release(.06).gain(perlin.range(.1,.3)).pan(.7)\n  ).late(1)"
+ },
+ {
+  "score": "bar-09-house",
+  "stem": "bass",
+  "code": "note(\"~ ~ 0 ~ ~ ~ 0 12 ~ ~ 0 ~ ~ 7 12 ~\").add(note(\"<f1 db2 ab1 eb2>\"))\n    .decay(.2).sustain(.4).release(.04)\n    .layer(\n      x=>x.s(\"sawtooth\").lpf(300).lpenv(2.4).lpdecay(.12).lpq(5).gain(.6),\n      x=>x.s(\"sine\").gain(.95)\n    ).late(1)"
+ },
+ {
+  "score": "bar-09-house",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[ab3,c4,eb4,g4] [ab3,c4,f4,ab4] [g3,c4,eb4,bb4] [g3,bb3,eb4,f4]>\")\n      .struct(\"~ ~ x ~ ~ x ~ ~ ~ ~ x ~ ~ x ~ ~\")\n      .s(\"sine\").fm(2.6).fmh(2).fmdecay(.16).fmsustain(.08).decay(.34).sustain(0).release(.16).gain(.24)\n      .off(3/16,x=>x.add(note(12)).velocity(.3)).juxBy(.8,x=>x.add(note(.1))),\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.3).gain(.45).mask(\"<0!4 1!4>\")\n  ).hpf(200).delay(.28).delayfeedback(.45).room(.2).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-09-house",
+  "stem": "voice",
+  "code": "note(\"<[~ ~ ~ f4 ~ ~ ab4 ~] [~ ~ ~ f4 ~ ~ eb4 ~] [~ ~ ~ eb4 ~ ~ g4 ~] [~ ~ ~ eb4 ~ [f4 g4] ~ ~]>\")\n    .s(\"sawtooth\").vowel(\"<[a u] [o a] [a e] [a o]>\").penv(4).pattack(.06).decay(.2).sustain(.3).release(.1)\n    .hpf(240).gain(1.3).delay(.3).delayfeedback(.4).room(.4).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-09-house",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<RolandTR909_cr ~!7>\").gain(.28).hpf(300),\n    s(\"white\").hpf(6500).gain(.2),\n    s(\"<~!3 white>/2\").attack(3.3).release(.05).hpf(500).hpattack(3.6).hpenv(4).gain(.4)\n  ).late(1)"
+ },
+ {
+  "score": "bar-13-organ-stabs-vocal-stutter",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[ab3,c4,eb4,g4] [ab3,c4,f4,ab4] [g3,c4,eb4,bb4] [g3,bb3,eb4,f4]>\")\n      .struct(\"~ ~ x ~ ~ x ~ ~ ~ ~ x ~ ~ x ~ ~\")\n      .s(\"sine\").fm(\"<3.4 4.2>\").fmh(1).fmdecay(.24).fmsustain(.08).decay(.34).sustain(0).release(.16).gain(.24)\n      .off(3/16,x=>x.add(note(12)).velocity(.3)).juxBy(.8,x=>x.add(note(.1))),\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.3).gain(.45).mask(\"<0!4 1!4>\")\n  ).hpf(200).delay(.28).delayfeedback(.45).room(.2).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-13-organ-stabs-vocal-stutter",
+  "stem": "voice",
+  "code": "note(\"<[~ ~ ~ f4 ~ ~ ab4 ~] [~ ~ ~ f4 ~ ~ eb4 ~] [~ ~ ~ eb4 ~ ~ g4 ~] [~ ~ ~ eb4 ~ [f4 g4] ~ ~]>\")\n    .ply(\"<1 2 1 3>\").s(\"sawtooth\").vowel(\"<[a u] [o a] [a e] [a o]>\").penv(4).pattack(.06).decay(.2).sustain(.3).release(.1)\n    .hpf(240).gain(1.3).delay(.3).delayfeedback(.4).room(.4).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-17-acid-bass-swap",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd*4\").gain(.62).djf(.5).duck(100).duckattack(.2).duckdepth(.7),\n    s(\"~ [RolandTR909_cp,RolandTR909_sd:1] ~ [RolandTR909_cp,RolandTR909_sd:1]\").gain(.44).room(.14).roomsize(1),\n    s(\"RolandTR909_hh*16\").gain(\"[.17 .38 .55 .36]*4\").pan(.56),\n    s(\"[~ RolandTR909_rd]*4\").release(.1).gain(.3).pan(.42),\n    s(\"RolandTR808_ht RolandTR808_mt RolandTR808_lt\").struct(\"~ ~ x ~ ~ x ~ x ~ ~ x ~ ~ x ~ ~\")\n      .iter(4).release(.15).gain(.3).pan(\"<.3 .7>*4\"),\n    s(\"RolandTR909_sd*8\").ply(\"<1 2>\").gain(saw.range(.05,.42)).mask(\"<0!7 1>\")\n  ).late(1)"
+ },
+ {
+  "score": "bar-17-acid-bass-swap",
+  "stem": "bass",
+  "code": "stack(\n    note(\"<[f1 f2 f1 ab1 f1 f1 eb2 f2 f1 ab1 f1 c2 f1 eb2 f1 f1] [f1 f2 f1 ab1 f1 f1 eb2 f2 db2 db2 f2 db2 eb2 eb2 g2 eb2]>\")\n      .s(\"sawtooth\").ftype(\"ladder\").lpf(saw.rangex(200,1300).slow(8)).lpq(17)\n      .lpenv(\"[2 4 2 3 2 2 5 4]*2\").lpdecay(.11).decay(.14).sustain(.35).release(.03)\n      .distort(\"1.3:.9:diode\").gain(.95),\n    note(\"<f1 [f1 db2]>\").struct(\"~ x ~ x ~ x ~ x\").s(\"sine\").decay(.16).sustain(.5).gain(.5)\n  ).late(1)"
+ },
+ {
+  "score": "bar-17-acid-bass-swap",
+  "stem": "melody",
+  "code": "stack(\n    note(\"[f3,ab3,c4,f4]\").struct(\"x ~ ~ x ~ ~ x ~ ~ ~ x ~ ~ ~ ~ ~\").mask(\"<0 1>\")\n      .s(\"supersaw\").unison(3).detune(.35).lpf(1600).lpenv(2).lpdecay(.16).decay(.22).sustain(0).release(.1)\n      .phaser(2).phaserdepth(.5).gain(.6),\n    note(\"{f5 c5 ab4 eb5 f4}%16\").degradeBy(.35).s(\"triangle\").decay(.09).sustain(0)\n      .jux(x=>x.rev()).chunk(4,x=>x.add(note(12))).gain(.34)\n  ).hpf(260).delay(.35).delayfeedback(.5).room(.2).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-17-acid-bass-swap",
+  "stem": "voice",
+  "code": "note(\"f3*8\").s(\"pulse\").pw(.22).vowel(\"[a e i o]*2\").coarse(4).mask(\"<0!2 1!2>\")\n    .decay(.16).sustain(.5).hpf(300).gain(3).room(.3).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-17-acid-bass-swap",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<RolandTR909_cr ~!7>\").gain(.28).hpf(300),\n    s(\"<siren ~!7>\").gain(.22).hpf(500).lpf(5000),\n    note(\"<~ ~ ~ [~!7 c6]>\").s(\"sawtooth\").penv(-40).pattack(.18).panchor(0).lpf(6000).decay(.2).sustain(0).gain(.4),\n    s(\"white\").hpf(7000).gain(.2)\n  ).late(1)"
+ },
+ {
+  "score": "bar-21-acid-scream-acid-ratchet",
+  "stem": "bass",
+  "code": "stack(\n    note(\"<[f1 f2 f1 ab1 f1 f1 eb2 f2 f1 ab1 f1 c2 f1 eb2 f1 f1] [f1 f2 f1 ab1 f1 f1 eb2 f2 db2 db2 f2 db2 eb2 eb2 g2 eb2]>\")\n      .ply(\"<1 1 1 2>*4\").s(\"sawtooth\").ftype(\"ladder\").lpf(sine.rangex(300,2300).slow(2)).lpq(21)\n      .lpenv(\"[2 4 2 3 2 2 5 4]*2\").lpdecay(.15).decay(.16).sustain(.35).release(.03)\n      .distort(\"1.3:.9:diode\").gain(.95),\n    note(\"<f1 [f1 db2]>\").struct(\"~ x ~ x ~ x ~ x\").s(\"sine\").decay(.16).sustain(.5).gain(.5)\n  ).late(1)"
+ },
+ {
+  "score": "bar-25-breakdown",
+  "stem": "drums",
+  "code": "stack(\n    s(\"<RolandTR808_bd:2 ~!7>\").gain(.6).djf(.5),\n    s(\"RolandTR909_bd*4\").lpf(500).gain(saw.range(.13,.5).slow(4)).fast(4/3).late(29).mask(\"<0!5 1!3>\"),\n    s(\"EmuSP12_hh*8\").gain(saw.range(.05,.4).slow(4)).fast(4/3).late(29).mask(\"<0!5 1!3>\"),\n    s(\"EmuSP12_sd*<4 4 8 16>\").gain(saw.range(.04,.34).slow(4)).fast(4/3).late(29).mask(\"<0!5 1!3>\")\n  ).room(.15).roomsize(1).late(1)"
+ },
+ {
+  "score": "bar-25-breakdown",
+  "stem": "bass",
+  "code": "note(\"<f1 db2 ab1 eb2>\").layer(\n    x=>x.s(\"sine\").gain(.27),\n    x=>x.s(\"triangle\").lpf(260).gain(.16)\n  ).attack(.04).release(.3).late(1)"
+ },
+ {
+  "score": "bar-25-breakdown",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n      .sub(note(12)).s(\"piano1\").release(.35).gain(.75),\n    note(\"<[f3,c4] [f3,ab3] [eb3,c4] [eb3,bb3]>\").sub(note(12)).s(\"piano1\").release(.5).gain(.4),\n    note(\"<[ab4,c5,eb5,g5] [ab4,c5,f5,ab5] [g4,c5,eb5,bb5] [g4,bb4,eb5,f5]>\")\n      .arp(\"0 [1 3] 2 [3 1] 0 [2 1] 3 [1 2]\").s(\"folkharp\").release(.4).gain(.75).pan(sine.range(.25,.75).slow(3))\n      .mask(\"<0!4 1!4>\")\n  ).hpf(160).delay(.3).delayfeedback(.5).room(.35).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-25-breakdown",
+  "stem": "voice",
+  "code": "stack(\n    note(\"<[f3,c4,ab4] [f3,c4,ab4] [g3,c4,eb4] [g3,bb3,eb4]>\")\n      .s(\"sawtooth\").vowel(\"<a u o a>\").velocity(\"<1.84 .5 .85 1.06>\").attack(.4).release(1).vib(4.5).vibmod(.12).gain(.65)\n      .juxBy(.7,x=>x.add(note(.08))),\n    note(\"<[ab3,c4,eb4,g4] [ab3,c4,f4,ab4] [g3,c4,eb4,bb4] [g3,bb3,eb4,f4]>\")\n      .s(\"sawtooth\").attack(.5).release(.8).lpf(saw.rangex(500,3500).slow(8))\n      .gain(.12).jux(x=>x.add(note(.12)))\n  ).hpf(220).room(.6).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-25-breakdown",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<RolandTR909_cr ~!7>\").gain(.24).lpf(6000),\n    s(\"<~!3 white>/2\").attack(3.4).release(.05).hpf(300).hpattack(3.6).hpenv(4.8).gain(.45),\n    s(\"<~!7 [~ RolandTR909_cr]>\").speed(-1).gain(.35)\n  ).room(.4).roomsize(4).late(1)"
+ },
+ {
+  "score": "bar-29-piano-octaves",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n      .sub(note(12)).s(\"piano1\").release(.35).gain(.75)\n      .superimpose(x=>x.add(note(12)).late(1/8).velocity(.35)),\n    note(\"<[f3,c4] [f3,ab3] [eb3,c4] [eb3,bb3]>\").sub(note(12)).s(\"piano1\").release(.5).gain(.4),\n    note(\"<[ab4,c5,eb5,g5] [ab4,c5,f5,ab5] [g4,c5,eb5,bb5] [g4,bb4,eb5,f5]>\")\n      .arp(\"0 [1 3] 2 [3 1] 0 [2 1] 3 [1 2]\").s(\"folkharp\").release(.4).gain(.75).pan(sine.range(.25,.75).slow(3))\n      .mask(\"<0!4 1!4>\")\n  ).hpf(160).delay(.3).delayfeedback(.5).room(.35).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-33-tempo-switch",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd\").struct(\"<[x ~ ~ ~ ~ ~ ~ ~ ~ ~ x ~ ~ ~ ~ ~] [x ~ x ~ ~ ~ ~ ~ ~ ~ x ~ ~ ~ ~ x]>\").gain(.56).djf(.5),\n    s(\"~ [EmuSP12_sd,AkaiMPC60_sd] ~ [EmuSP12_sd,AkaiMPC60_sd]\").gain(.43).room(.14).roomsize(1),\n    s(\"EmuSP12_sd:1\").struct(\"~ ~ ~ ~ ~ ~ ~ x ~ x ~ ~ ~ ~ ~ x\").gain(.18).sometimesBy(.3,x=>x.ply(2)),\n    s(\"EmuSP12_hh*16\").gain(\"[.26 .09 .18 .11]*4\").sometimesBy(.12,x=>x.ply(2)).pan(.56),\n    s(\"RolandTR909_rd*8\").release(.08).gain(.18).pan(.42).mask(\"<0!8 1!8>\"),\n    s(\"LinnDrum_cr\").slice(8,\"0 2 [1 3] 2 0 4 [2 1] 6\").gain(.11).hpf(2500).pan(.62),\n    s(\"EmuSP12_sd*16\").gain(saw.range(.08,.45)).mask(\"<0!7 1>\")\n  ).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-33-tempo-switch",
+  "stem": "bass",
+  "code": "note(\"<f1!2 db2!2 ab1!2 eb2!2>\").struct(\"<[x@6 x@5 x@3 x@2] [x@6 x@6 x@4]>\")\n    .layer(\n      x=>x.s(\"supersaw\").unison(3).detune(.3).spread(.1).lpf(sine.range(300,1500).slow(4)).lpq(5)\n        .hpf(90).distort(\"1:.6\").gain(.75),\n      x=>x.s(\"sine\").gain(.9)\n    ).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-33-tempo-switch",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[c5 ab4 g4 ab4] [f4 ~ ~ ~] [c5 ab4 f4 ab4] [db5 ~ ~ ~] [c5 g4 eb4 g4] [bb4 ~ ~ ~] [bb4 g4 eb4 f4] [g4 ~ ~ ~]>\")\n      .layer(\n        x=>x.add(note(-12.14)).s(\"xylophone_medium_ff\").release(.3).gain(.5),\n        x=>x.add(note(12)).s(\"sine\").fm(2).fmh(3.5).fmdecay(.2).decay(.4).sustain(0).gain(.15)\n      ),\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>/2\")\n      .sub(note(12)).s(\"piano1\").release(.3).gain(1).mask(\"<0!8 1!8>\")\n  ).hpf(200).delay(.3).delayfeedback(.45).room(.25).roomsize(2).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-33-tempo-switch",
+  "stem": "voice",
+  "code": "stack(\n    note(\"<[ab3,c4,eb4,g4]!2 [ab3,c4,f4,ab4]!2 [g3,c4,eb4,bb4]!2 [g3,bb3,eb4,f4]!2>\")\n      .s(\"sawtooth\").attack(.05).release(.2).lpf(1800)\n      .tremolosync(16/3).tremolodepth(.5).tremoloskew(.9).gain(.24).jux(x=>x.add(note(.14))),\n    note(\"<[~ f4 ~ ~ ab4 ~ ~ ~] ~ [~ ~ ~ f4 ~ eb4 ~ ~] ~>\").s(\"sawtooth\").vowel(\"<[a u] a [o a] a>\")\n      .penv(5).pattack(.05).decay(.18).sustain(.3).release(.1).jux(x=>x.rev()).gain(1.1)\n  ).hpf(240).delay(.2).delayfeedback(.4).room(.4).roomsize(3).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-33-tempo-switch",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<RolandTR909_cr ~!7>\").gain(.32).hpf(250),\n    s(\"<siren ~!7>\").gain(.12).hpf(600).lpf(6000),\n    s(\"<~!7 [~ RolandTR909_cr]>\").speed(-1).gain(.35)\n  ).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-39-reese-wobble-break-edit",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd\").struct(\"<[x ~ ~ ~ ~ ~ ~ ~ ~ ~ x ~ ~ ~ ~ ~] [x ~ x ~ ~ ~ ~ ~ ~ ~ x ~ ~ ~ ~ x]>\").gain(.56).djf(.5),\n    s(\"~ [EmuSP12_sd,AkaiMPC60_sd] ~ [EmuSP12_sd,AkaiMPC60_sd]\").every(4,x=>x.rev().ply(2)).gain(.43).room(.14).roomsize(1),\n    s(\"EmuSP12_sd:1\").struct(\"~ ~ ~ ~ ~ ~ ~ x ~ x ~ ~ ~ ~ ~ x\").gain(.18).sometimesBy(.3,x=>x.ply(2)),\n    s(\"EmuSP12_hh*16\").gain(\"[.26 .09 .18 .11]*4\").ply(\"<1 1 1 [1 1 2 4]>\").pan(.56),\n    s(\"RolandTR909_rd*8\").release(.08).gain(.18).pan(.42).mask(\"<0!8 1!8>\"),\n    s(\"LinnDrum_cr\").slice(8,\"0 2 [1 3] 2 0 4 [2 1] 6\").gain(.11).hpf(2500).pan(.62),\n    s(\"EmuSP12_sd*16\").gain(saw.range(.08,.45)).mask(\"<0!7 1>\")\n  ).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-39-reese-wobble-break-edit",
+  "stem": "bass",
+  "code": "note(\"<f1!2 db2!2 ab1!2 eb2!2>\").struct(\"<[x@6 x@5 x@3 x@2] [x@6 x@6 x@4]>\")\n    .layer(\n      x=>x.s(\"supersaw\").unison(3).detune(.3).spread(.1).lpf(isaw.rangex(240,3200).fast(\"<2 4 3 6>\")).lpq(7)\n        .hpf(90).distort(\"1:.6\").gain(.75),\n      x=>x.s(\"sine\").gain(.9)\n    ).fast(4/3).late(33)"
+ },
+ {
+  "score": "bar-45-spinback",
+  "stem": "drums",
+  "code": "stack(\n    s(\"<[RolandTR909_cr RolandTR909_sd RolandTR909_bd EmuSP12_sd]*4 ~!3>\").speed(isaw.range(-.5,-3.5)).gain(.36),\n    s(\"<~ RolandTR909_sd*8 RolandTR909_sd*16 [[RolandTR909_sd*24]@3 ~]>\")\n      .crush(\"<16 12 9 6>\").gain(saw.range(.06,.5).slow(4)),\n    s(\"<~ RolandTR909_cp*4 RolandTR909_cp*4 [[RolandTR909_cp*6]@3 ~]>\").gain(saw.range(.05,.45).slow(4)),\n    s(\"<~!2 RolandTR909_bd*4 [[RolandTR909_bd*6]@3 ~]>\").gain(.6)\n  ).djf(saw.range(.5,.76).slow(4)).room(.15).roomsize(1).late(1)"
+ },
+ {
+  "score": "bar-45-spinback",
+  "stem": "bass",
+  "code": "note(\"<c2 ~!3>\").s(\"sine\").penv(-26).pattack(1.5).panchor(0).release(.2).gain(.8).late(1)"
+ },
+ {
+  "score": "bar-45-spinback",
+  "stem": "melody",
+  "code": "stack(\n    note(\"[f3,ab3,c4,eb4,g4]\").struct(\"<~ [x ~ ~ x ~ ~ x ~ ~ x ~ ~ x ~ ~ ~] [x ~]*8 [[x*12]@3 ~]>\")\n      .s(\"supersaw\").unison(3).detune(.3).decay(.14).sustain(0)\n      .lpf(saw.rangex(300,6500).slow(4)).lpq(3).gain(.55),\n    note(\"<~ [bb4@3 g4@3 eb4@3 f4@3 g4@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [[c5 eb5 g5 bb5]@3 ~]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.2).gain(.5)\n  ).hpf(200).delay(.3).delayfeedback(.45).room(.25).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-45-spinback",
+  "stem": "voice",
+  "code": "note(\"<~ [eb3,g3,bb3,eb4] [g3,bb3,eb4,f4] [[ab3,c4,eb4,g4]@3 ~]>\")\n    .s(\"sawtooth\").vowel(\"<a u a e>\").velocity(\"<1 .54 .85 .81>\").attack(.3).release(.25).vib(5).vibmod(.15)\n    .hpf(220).gain(saw.range(.5,2).slow(4)).room(.4).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-45-spinback",
+  "stem": "fx",
+  "code": "stack(\n    s(\"[white@3 ~@13]/4\").bpf(5200).bpq(3).bpattack(1.2).bpenv(-3.6).gain(.7),\n    s(\"[~@4 white@11 ~]/4\").attack(4.9).release(.03).hpf(250).hpattack(5).hpenv(5).gain(.55),\n    note(\"<~!3 [c5@3 ~]>\").s(\"sawtooth\").penv(24).pattack(1.35).attack(.4).release(.03).lpf(5000).gain(.35)\n  ).late(1)"
+ },
+ {
+  "score": "bar-49-finale",
+  "stem": "drums",
+  "code": "stack(\n    s(\"RolandTR909_bd*4\").gain(.62).djf(.5).duck(100).duckattack(.2).duckdepth(.8),\n    s(\"~ [RolandTR909_cp,RolandTR909_sd] ~ [RolandTR909_cp,RolandTR909_sd]\").gain(.48).room(.15).roomsize(1),\n    s(\"RolandTR909_hh*16\").gain(\"[.16 .28 .44 .26]*4\").pan(.56),\n    s(\"[~ RolandTR909_oh]*4\").release(.06).gain(.42).pan(.46),\n    s(\"RolandTR909_rd*8\").release(.08).gain(.22).pan(.4).mask(\"<0!4 1!8>\"),\n    s(\"RolandTR909_sd*16\").gain(saw.range(.08,.46)).mask(\"<0!7 1 0!3 1>\")\n  ).late(1)"
+ },
+ {
+  "score": "bar-49-finale",
+  "stem": "bass",
+  "code": "note(\"~ 0 0 0 ~ 0 0 0 ~ 0 0 0 ~ 0 0 12\").add(note(\"<f1 db2 ab1 eb2>\"))\n    .decay(.1).sustain(.6).release(.02)\n    .layer(\n      x=>x.s(\"sawtooth\").lpf(520).lpenv(2).lpdecay(.08).lpq(3).gain(.55),\n      x=>x.s(\"sine\").gain(.72)\n    ).late(1)"
+ },
+ {
+  "score": "bar-49-finale",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[f3,ab3,c4,eb4,g4] [f3,ab3,c4,f4,ab4] [eb3,g3,c4,eb4,bb4] [eb3,g3,bb3,eb4,f4]>\")\n      .struct(\"x*4\").s(\"sawtooth\").attack(.28).release(.03).lpf(4200).gain(.45)\n      .layer(x=>x.add(note(.12)).pan(.1), x=>x.add(note(-.12)).pan(.9)),\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n      .s(\"supersaw\").unison(3).detune(.16).attack(.01).release(.12).lpf(5200).gain(.46)\n      .superimpose(x=>x.add(note(12)).velocity(.4)),\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.25).gain(.38).pan(.38)\n  ).hpf(220).delay(.28).delayfeedback(.42).room(.22).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-49-finale",
+  "stem": "voice",
+  "code": "note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n    .add(note(\"[0,-12]\")).s(\"sawtooth\").vowel(\"a\").attack(.03).release(.2).vib(5).vibmod(.15)\n    .hpf(300).gain(1).delay(.3).delayfeedback(.4).room(.3).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-49-finale",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<RolandTR909_cr ~!7 RolandTR909_cr ~!3>\").gain(.34).hpf(250),\n    s(\"white\").hpf(5500).gain(.26),\n    s(\"[~@6 white@2 ~@4]/12\").attack(3.4).release(.05).hpf(400).hpattack(3.6).hpenv(4.5).gain(.45)\n  ).late(1)"
+ },
+ {
+  "score": "bar-53-piano-stabs",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[f3,ab3,c4,eb4,g4] [f3,ab3,c4,f4,ab4] [eb3,g3,c4,eb4,bb4] [eb3,g3,bb3,eb4,f4]>\")\n      .struct(\"x*4\").s(\"sawtooth\").attack(.28).release(.03).lpf(4200).gain(.45)\n      .layer(x=>x.add(note(.12)).pan(.1), x=>x.add(note(-.12)).pan(.9)),\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n      .s(\"supersaw\").unison(3).detune(.16).attack(.01).release(.12).lpf(5200).gain(.46)\n      .superimpose(x=>x.add(note(12)).velocity(.4)),\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.25).gain(.38).pan(.38)\n    ,note(\"<[ab4,c5,eb5,g5] [ab4,c5,f5,ab5] [g4,c5,eb5,bb5] [g4,bb4,eb5,f5]>\")\n      .struct(\"~ ~ x ~ ~ x ~ ~ ~ ~ x ~ ~ x ~ ~\").sub(note(12)).s(\"piano1\").release(.1).gain(.5)\n  ).hpf(220).delay(.28).delayfeedback(.42).room(.22).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-57-key-lift",
+  "stem": "bass",
+  "code": "note(\"~ 0 0 0 ~ 0 0 0 ~ 0 0 0 ~ 0 0 12\").add(note(\"<f1 db2 ab1 eb2>\"))\n    .decay(.1).sustain(.6).release(.02)\n    .layer(\n      x=>x.s(\"sawtooth\").lpf(520).lpenv(2).lpdecay(.08).lpq(3).gain(.55),\n      x=>x.s(\"sine\").gain(.72)\n    ).add(note(2)).late(1)"
+ },
+ {
+  "score": "bar-57-key-lift",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[f3,ab3,c4,eb4,g4] [f3,ab3,c4,f4,ab4] [eb3,g3,c4,eb4,bb4] [eb3,g3,bb3,eb4,f4]>\")\n      .struct(\"x*4\").s(\"sawtooth\").attack(.28).release(.03).lpf(4200).gain(.45)\n      .layer(x=>x.add(note(.12)).pan(.1), x=>x.add(note(-.12)).pan(.9)),\n    note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n      .s(\"supersaw\").unison(3).detune(.16).attack(.01).release(.12).lpf(5200).gain(.46)\n      .superimpose(x=>x.add(note(12)).velocity(.4)),\n    note(\"<[c5@3 ab4@3 g4@3 ab4@3 f4@4] [c5@3 ab4@3 f4@3 ab4@3 db5@4] [c5@3 g4@3 eb4@3 g4@3 bb4@4] [bb4@3 g4@3 eb4@3 f4@3 g4@4]>\")\n      .add(note(-12.14)).s(\"xylophone_medium_ff\").release(.25).gain(.38).pan(.38)\n    ,note(\"<[ab4,c5,eb5,g5] [ab4,c5,f5,ab5] [g4,c5,eb5,bb5] [g4,bb4,eb5,f5]>\")\n      .struct(\"~ ~ x ~ ~ x ~ ~ ~ ~ x ~ ~ x ~ ~\").sub(note(12)).s(\"piano1\").release(.1).gain(.5)\n  ).hpf(220).delay(.28).delayfeedback(.42).room(.22).roomsize(2).add(note(2)).late(1)"
+ },
+ {
+  "score": "bar-57-key-lift",
+  "stem": "voice",
+  "code": "note(\"<[c5@3 eb5@3 f5@4 eb5@3 c5@3] [ab4@3 c5@3 f5@4 eb5@3 db5@3] [c5@3 eb5@3 g5@4 f5@3 eb5@3] [bb4@3 eb5@3 g5@4 f5@6]>\")\n    .add(note(\"[0,-12]\")).s(\"sawtooth\").vowel(\"a\").attack(.03).release(.2).vib(5).vibmod(.15)\n    .hpf(300).gain(1).delay(.3).delayfeedback(.4).room(.3).roomsize(3).add(note(2)).late(1)"
+ },
+ {
+  "score": "bar-61-mix-out",
+  "stem": "drums",
+  "code": "stack(\n    s(\"<RolandTR909_bd*4!2 [RolandTR909_bd@4 RolandTR909_bd@5 RolandTR909_bd@7] ~>\")\n      .speed(\"<1!2 [1@4 .74@5 .5@7] 1>\").gain(.62),\n    s(\"<[~ RolandTR909_cp]*2!2 ~!2>\").gain(.45),\n    s(\"<RolandTR909_hh*16!2 ~!2>\").degradeBy(saw.slow(4)).gain(.34),\n    s(\"<[~ RolandTR909_oh]*4!2 ~!2>\").release(.06).degradeBy(.25).gain(.34)\n  ).djf(\"<[.5 .56 .6 .64] [.67 .7 .73 .76] .5 .5>\").room(.2).roomsize(1).late(1)"
+ },
+ {
+  "score": "bar-61-mix-out",
+  "stem": "bass",
+  "code": "note(\"<[~ c2]*4 [~ eb2]*4 c2 ~>\").s(\"<sawtooth!2 triangle!2>\").lpf(\"<700 320 900 900>\")\n    .penv(\"<0!2 -30!2>\").pattack(2.2).panchor(0).decay(.3).sustain(.7).release(.1).gain(.7).late(1)"
+ },
+ {
+  "score": "bar-61-mix-out",
+  "stem": "melody",
+  "code": "stack(\n    note(\"<[c5@3 bb4@3 g4@3 bb4@3 f4@4] [c5@3 g4@3 f4@3 eb4@3 g4@4] ~!2>\").add(note(-12.14)).s(\"xylophone_medium_ff\").release(.35).echo(4,3/16,.6).postgain(.4),\n    note(\"<~!2 [g3,bb3,eb4,c5] ~>\").s(\"supersaw\").unison(3).detune(.25).lpf(4200)\n      .penv(-30).pattack(2.2).panchor(0).release(.3).gain(.32)\n  ).hpf(180).delay(.45).delayfeedback(.55).room(.35).roomsize(2).late(1)"
+ },
+ {
+  "score": "bar-61-mix-out",
+  "stem": "voice",
+  "code": "note(\"<[g3,bb3,eb4] [g3,c4,f4] [g3,bb3,eb4,f4] ~>\").s(\"sawtooth\").vowel(\"<a o a a>\")\n    .penv(\"<0!2 -30!2>\").pattack(2.2).panchor(0).attack(.05).release(.6)\n    .hpf(220).gain(.55).room(.6).roomsize(3).late(1)"
+ },
+ {
+  "score": "bar-61-mix-out",
+  "stem": "fx",
+  "code": "stack(\n    s(\"<~!2 RolandTR909_cr ~>\").gain(.34).hpf(250),\n    s(\"crackle*4\").density(.2).gain(.18).hpf(900).mask(\"<0 1!2 0>\")\n  ).room(.4).roomsize(4).late(1)"
+ }
+]

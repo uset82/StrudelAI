@@ -181,7 +181,9 @@ const INPUT_SCHEMAS = {
                 properties: {
                     takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
                     afterBar: { type: 'integer', minimum: 0 },
-                    quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
+                    quantize: { type: 'string', enum: ['next_beat', 'next_bar', 'next_phrase'] },
+                    beat: { type: 'number', minimum: 1, maximum: 8.75, multipleOf: 0.25 },
+                    forBeats: { type: 'number', minimum: 0.25, maximum: 64, multipleOf: 0.25 },
                 },
                 required: ['takeId', 'afterBar', 'quantize'],
                 additionalProperties: false,
@@ -222,11 +224,16 @@ const INPUT_SCHEMAS = {
             label: { type: 'string', minLength: 1, maxLength: 160 },
             timing: { type: 'object' },
             targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+            beat: { type: 'number', minimum: 1, maximum: 8.75, multipleOf: 0.25 },
+            forBeats: { type: 'number', minimum: 0.25, maximum: 64, multipleOf: 0.25 },
             source: { type: 'string', minLength: 1, maxLength: 32768 },
             edits: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
             operations: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'object' } },
             ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
-            bpm: { type: 'integer', minimum: 40, maximum: 240 },
+            bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'New tempo. Inside a take it needs targetBar or timing.' },
+            bpmBars: { type: 'number', minimum: 0.0625, maximum: 256, multipleOf: 0.0625, description: 'Bars over which the tempo glides to bpm. Without it the tempo jumps.' },
+            rehearse: { type: 'boolean', const: true, description: 'Play the first four bars of source or edits into memory only. Nothing is armed or heard. The report is in rehearsals of hosted_take_status.' },
+            anyway: { type: 'boolean', const: true, description: 'Arm the score even if its rehearsal finds a problem, for a drop that should be much louder.' },
             requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
         },
         additionalProperties: false,
@@ -234,7 +241,7 @@ const INPUT_SCHEMAS = {
     hosted_take_control: {
         type: 'object',
         properties: {
-            action: { type: 'string', enum: ['start', 'stop'] },
+            action: { type: 'string', enum: ['start', 'stop', 'save_loop', 'go_back'] },
             bars: { type: 'integer', minimum: 1, maximum: 4096 },
             tailSeconds: { type: 'number', minimum: 0, maximum: 60 },
             bpm: { type: 'integer', minimum: 40, maximum: 240 },
@@ -391,8 +398,8 @@ const TOOLS = [
     },
     {
         name: 'hosted_take_control',
-        title: 'Start or stop a live take in opt-in Performer mode',
-        description: 'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock.',
+        title: 'Start or stop a live take, or go back to the safe loop',
+        description: 'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock. save_loop keeps what plays now, with the mixer, as the safe loop. go_back brings it back on the next bar when something went wrong.',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
     {

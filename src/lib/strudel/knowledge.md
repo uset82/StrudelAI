@@ -143,30 +143,37 @@ stack(
 
 ### Multi-Line Patterns with $:
 ```javascript
-$: note("<0 4 0 9 7>*16").scale('g:minor').trans(-12)
+$: n("<0 4 0 9 7>*16").scale('g:minor').trans(-12)
 .o(3).s("sawtooth").acidenv(0.8)
 
-$: note("-7 _ _ 6 5 _ <5 3> <6 4>>*2").scale("g:minor").trans(-24)
+$: n("-7 _ _ 6 5 _ <5 3> <6 4>>*2").scale("g:minor").trans(-24)
 .detune(rand).o(4).s("supersaw")
 ```
 
 ### Musical Scales
 ```javascript
-note("0 2 4 5 7").scale('g:minor')      // G minor scale
-note("<0 4 0 9 7>").scale('c:major')    // C major scale
+n("0 2 4 5 7").scale('g:minor')      // G minor scale
+n("<0 4 0 9 7>").scale('c:major')    // C major scale
 .trans(-12)                              // Transpose down octave
 .trans(7)                                // Transpose up perfect fifth
 ```
 
+### Chords
+```javascript
+chord("<Am7 Dm7 G7 Cmaj7>").voicing()     // One smooth chord per bar
+n("0 1 2 3").chord("<C Am F G>").voicing()  // Arpeggio through the chords
+chord("<Am7 Dm7>").rootNotes(2)          // Bass notes of the chords
+```
+
 ### Pattern Operations
 ```javascript
-note("<0 4 0 9>").add("-7 _ _ 6 5")     // Add patterns together
+n("<0 4 0 9>").add("-7 _ _ 6 5")     // Add patterns together
 note("c3 e3").sub(2)                     // Subtract from pattern
 ```
 
 ### Advanced Synthesis
 ```javascript
-.acidenv(0.8)              // Acid-style envelope (TB-303 style)
+.acidenv(0.8)              // Acid-style envelope (TB-303 style): .lpf(100).lpenv(7.2).lpdecay(.12).lpsustain(.2)
 .detune(rand)              // Random detuning
 .att(0.4)                  // Attack time
 .duckdepth(0.8)            // Ducking depth
@@ -193,18 +200,18 @@ note("c3 e3").sub(2)                     // Subtract from pattern
 
 ### Trance Lead
 ```javascript
-note("<0 4 0 9 7>*16").scale('g:minor').trans(-12)
+n("<0 4 0 9 7>*16").scale('g:minor').trans(-12)
 .o(3).s("sawtooth").acidenv(0.8).delay(0.4)
 ```
 
 ### Bass with Supersaw
 ```javascript
-note("-7 _ _ 6 5 _ <5 3> <6 4>>*2").scale("g:minor").trans(-24)
+n("-7 _ _ 6 5 _ <5 3> <6 4>>*2").scale("g:minor").trans(-24)
 .detune(rand).o(4).s("supersaw").acidenv(1)
 ```
 
 ### Pattern Addition
 ```javascript
-note("<0 4 0 9 7>*16").add("-7 _ _ 6 5 _ _ 6>*2")
+n("<0 4 0 9 7>*16").add("-7 _ _ 6 5 _ _ 6>*2")
 .scale("g:minor").s("sawtooth")
 ```

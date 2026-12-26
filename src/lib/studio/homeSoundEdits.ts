@@ -77,7 +77,8 @@ export function suggestedHomeEdit(prompt: string, score: HomeScore): HomeStemEdi
     if (prompt === suggestions.bass) return makeHomeStemEdit('bass',
         `note("${tonic}2 ~ [~ ${tonic}2] ${tonic}1").s("sine").release(0.16).gain(0.34)`, score.tracks.bass, true);
     if (prompt === suggestions.melody) {
-        const scale = score.musicalKey.trim().replace(/\s+/, ':');
+        const key = score.musicalKey.trim();
+        const scale = /^[a-g]/i.test(key) ? key.replace(/\s+/g, ':') : 'C:minor';
         return makeHomeStemEdit('melody', `n("[0,2,4] ~ ~ [2,4,6]").scale(${JSON.stringify(scale)}).s("triangle").lpf(1600).gain(0.14)`, score.tracks.melody, true);
     }
     if (/\b(?:echo|delay|reverb)\b/i.test(prompt) && /\b(?:my|the|this|recorded)\s+(?:voice|vocals?|recording)\b/i.test(prompt)) {

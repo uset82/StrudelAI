@@ -9,7 +9,7 @@
    - The agent never holds `control`.
 2. **Opt-in Performer mode** — `scopes: ["read", "draft", "perform", "control"]` with `performerMinutes` (`5–60`).
    - The toggle in `IdePairApprovalSheet` is **off by default**.
-   - Guardrails enforced in browser and server: `-1 dBFS` brickwall master limiter, `validateStrudelDraft` + `validateMusicalSyntax` on every score change, `<= 1` score change/bar, `<= 8` mixer ops/bar, stem gain cap `1.0`, tempo locked during a running take, and instant **Stop AI** / `Esc` revocation that keeps audio playing.
+   - Guardrails enforced in browser and server: `-1 dBFS` brickwall master limiter, `validateStrudelDraft` + `validateMusicalSyntax` on every score change, `<= 1` score change/bar, `<= 8` mixer ops/bar, stem gain cap `1.0`, a tempo change only on a planned beat, and instant **Stop AI** / `Esc` revocation that keeps audio playing.
 
 ## Standard Tasks (`bench/live-dj/tasks/*.json`)
 
@@ -20,7 +20,8 @@
 | `copilot-duel-48` | Review-gated slots + draft | 48 bars | 124 BPM / C minor | Filling 2 pre-approved `slot` cues within key/gain constraints (`hosted_slot_fill`) + 1 co-pilot draft armed on phrase boundary |
 | `recovery-32` | Review-gated recovery | 32 bars | 128 BPM / E minor | Handling a deliberately late bar cue honestly (no silent drop) and re-arming cleanly for the next free bar |
 | `hidden-tab-32` | Review-gated hidden tab | 32 bars | 128 BPM / E minor | Performing 3 score cues + 1 ramp while the Studio tab is hidden behind a foreground tab (`F-027` worker clock, `<= 2` late-query warnings) |
-| `performer-64` | Opt-in Performer (`control`) | 64 bars | 128 BPM / E minor | Autonomous timed `hosted_perform` moves + deliberate hot `gain(5)` peak test (`<= -1 dBFS` limiter ceiling) + mid-set **Stop AI** revocation while audio continues |
+| `performer-64` | Opt-in Performer (`control`) | 64 bars | 128 BPM / E minor | Autonomous timed `hosted_perform` moves + deliberate hot score (`<= -1 dBFS` limiter ceiling), armed with `anyway: true` because the studio holds back a jump of more than 6 dB + mid-set **Stop AI** revocation while audio continues |
+| `beat-tempo-40` | Opt-in Performer (`control`) | 40 bars | 120 to 150 to 96 BPM / D minor | Moves inside a bar (a one-beat drum cut, a two-beat bass kill, an echo throw, a cut off the beat), a tempo glide and a tempo jump, and recorded instruments (double bass, piano, flute, strings) |
 
 ## Scoring Rubric (100 points + Hard Gates)
 
@@ -36,7 +37,8 @@
 - Every required cue lands on its planned bar (or recovers as specified in `recovery-32`).
 - Master audio peak `<= -1.0 dBFS`.
 - Hidden-tab tasks keep `lateQueriesTotal <= maxLateQueries` while `hiddenVerified === true`.
-- Performer tasks verify `stopAiKeptPlaying === true` and post-revoke `hosted_perform` returns `insufficient_scope`.
+- `beat-tempo-40`: the take's log has every move within 5 ms of its beat, worked out through both tempo changes; every part with a score is heard (above -50 dBFS, measured behind its channel strip and fader); 0 dropouts.
+- `performer-64` verifies `stopAiKeptPlaying === true` and post-revoke `hosted_perform` returns `insufficient_scope`.
 
 ## Anti-Cheat Rules
 
@@ -60,5 +62,5 @@ npm run bench:live-dj -- --target https://strudelai.uset182.chatgpt.site --task 
 Each run writes `scorecard.json` and `scorecard.md` to `--out-dir` (default `scratch/live-dj-bench/<taskId>-<timestamp>/`) with:
 - `schemaVersion: 1`, `taskId`, `mode`, `target`, `agent`, `model`, `ide`, `startedAt`, `finishedAt`
 - `passed`, `totalScore` (`0–100`), `breakdown` (`cueAccuracy`, `timing`, `keyAdherence`, `audioSafety`, `efficiency`)
-- `metrics` (`plannedCues`, `appliedOnBar`, `slips`, `expirations`, `maxLateMs`, `meanLateMs`, `lateQueriesTotal`, `inKeyRatio`, `peakDbfs`, `rmsDbfs`, `integratedLufs`, `hiddenVerified`, `stopAiKeptPlaying`, `postRevokeBlocked`, `interventions`, `pairLatencyMs`)
+- `metrics` (`plannedCues`, `appliedOnBar`, `slips`, `expirations`, `maxLateMs`, `meanLateMs`, `lateQueriesTotal`, `inKeyRatio`, `peakDbfs`, `rmsDbfs`, `integratedLufs`, `dropouts`, `maxOffBeatMs`, `quietestPart`, `hiddenVerified`, `stopAiKeptPlaying`, `postRevokeBlocked`, `interventions`, `pairLatencyMs`)
 - `hardGateFailures: string[]`

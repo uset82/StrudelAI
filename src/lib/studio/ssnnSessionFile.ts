@@ -6,6 +6,7 @@ import type { ArrangementState, SonicSessionState } from '../../types/sonic';
 import type { SSNNState } from '../../types/ssnn';
 import { createDefaultTracks } from './defaultTracks';
 import { validateStrudelDraft } from './strudelDraft';
+import { STUDIO_FUNCTION_NAMES } from './strudelVocabulary';
 
 export const SSNN_LAB_FILE_LIMIT = 2 * 1024 * 1024;
 const SOURCE_LIMIT = 16_384;
@@ -13,33 +14,11 @@ const SESSION_KIND = 'strudelai-session';
 const PRESET_KIND = 'strudelai-ssnn-preset';
 
 type SyntaxNode = ReturnType<typeof javascriptLanguage.parser.parse>['topNode'];
-const patternFactories = new Set([
-    's', 'sound', 'sample', 'note', 'n', 'm', 'mini', 'pure', 'cat', 'fastcat', 'slowcat',
-    'stack', 'sequence', 'seq', 'polyrhythm', 'timeCat', 'stepCat', 'choose', 'chooseCycles',
-    'irand', 'euclid', 'silence',
-]);
-const patternTransforms = new Set([
-    'rev', 'palindrome', 'fast', 'slow', 'early', 'late', 'degrade', 'degradeBy', 'transpose',
-    'add', 'mul', 'gain', 'pan', 'struct', 'mask',
-]);
-const signals = new Set(['silence', 'sine', 'saw', 'square', 'tri', 'cosine', 'rand', 'perlin', 'time']);
-const patternMethods = new Set([
-    's', 'sound', 'n', 'note', 'freq', 'gain', 'postgain', 'pan', 'velocity',
-    'fast', 'slow', 'early', 'late', 'ribbon', 'rev', 'palindrome', 'segment', 'range', 'range2',
-    'add', 'sub', 'mul', 'div', 'mod', 'pow', 'round', 'floor', 'ceil', 'transpose',
-    'att', 'attack', 'dec', 'decay', 'sus', 'sustain', 'rel', 'release', 'clip', 'legato',
-    'lpf', 'lpq', 'hpf', 'hpq', 'bpf', 'bpq', 'resonance',
-    'lpenv', 'lpattack', 'lpdecay', 'lpsustain', 'lprelease', 'lpa', 'lpd', 'lps', 'lpr',
-    'hpenv', 'hpattack', 'hpdecay', 'hpsustain', 'hprelease', 'hpa', 'hpd', 'hps', 'hpr',
-    'bpenv', 'bpattack', 'bpdecay', 'bpsustain', 'bprelease', 'bpa', 'bpd', 'bps', 'bpr',
-    'penv', 'pattack', 'pdecay', 'patt', 'pdec', 'slide', 'vowel', 'room', 'roomsize',
-    'delay', 'delaytime', 'delayfeedback', 'distort', 'distortvol', 'coarse', 'crush',
-    'cut', 'speed', 'begin', 'end', 'loop', 'loopbegin', 'loopend', 'loopBegin', 'loopEnd',
-    'chop', 'slice', 'splice', 'striate', 'fit', 'struct', 'mask', 'euclid', 'euclidRot',
-    'orbit', 'bank', 'scale', 'scaleTranspose', 'anchor', 'rootNotes', 'voicing',
-    'jux', 'layer', 'superimpose', 'every', 'sometimes', 'sometimesBy', 'often', 'rarely',
-    'almostNever', 'almostAlways', 'when', 'off', 'echo', 'echoWith', 'degrade', 'degradeBy',
-    'undegradeBy', 'stutter', 'swing', 'swingBy', 'linger', 'ply', 'color',
+/** Everything an assistant may write, and what else people write by hand. */
+const patternWords = new Set([
+    ...STUDIO_FUNCTION_NAMES,
+    'sample', 'mini', 'pure', 'polyrhythm', 'stepCat', 'choose', 'chooseCycles', 'time', 'mod', 'pow', 'echoWith', 'stutter',
+    'slide', 'loopbegin', 'loopend', 'orbit', 'bank', 'color',
 ]);
 const comment = new Set(['LineComment', 'BlockComment']);
 const syntaxChildren = (node: SyntaxNode) => {
@@ -74,7 +53,7 @@ function supportsSessionSource(raw: string, miniAllowed = false): boolean {
                 case 'TemplateString':
                     return parts.length === 0 && !/\/\/|\/\*/.test(text(node));
                 case 'VariableName':
-                    return signals.has(text(node)) || patternTransforms.has(text(node)) || text(node) === boundName;
+                    return patternWords.has(text(node)) || text(node) === boundName;
                 case 'BooleanLiteral':
                     return true;
                 case 'ParenthesizedExpression':
@@ -96,11 +75,11 @@ function supportsSessionSource(raw: string, miniAllowed = false): boolean {
                     const callable = parts[0];
                     if (callable.name === 'VariableName') {
                         const name = text(callable);
-                        if (!(patternFactories.has(name) || patternTransforms.has(name)) || name === boundName) return false;
+                        if (!patternWords.has(name) || name === boundName) return false;
                     } else if (callable.name === 'MemberExpression') {
                         const member = syntaxChildren(callable);
                         if (member.length !== 3 || member[1].name !== '.' || member[2].name !== 'PropertyName'
-                            || !patternMethods.has(text(member[2])) || !nested(member[0])) return false;
+                            || !patternWords.has(text(member[2])) || !nested(member[0])) return false;
                     } else {
                         return false;
                     }
@@ -143,16 +122,23 @@ const sessionState = z.strictObject({
 const clip = z.strictObject({
     id, name: label, pattern: z.string().max(SOURCE_LIMIT), startBar: bar, lengthBars: bar.min(1), color, muted: z.boolean(),
     gain: z.number().min(0).max(1.5).optional(), phaseInverted: z.boolean().optional(),
+    audioAssetId: z.string().max(120).optional(), waveformPeaks: z.array(unit).max(512).optional(), trimStartBars: z.number().min(0).max(1024).optional(),
 });
 const lane = z.strictObject({
     id, name: label, type: z.enum(['synth', 'drums', 'bass', 'melody', 'fx', 'voice', 'audio']),
-    synthType: label, clips: z.array(clip).max(256), volume: z.number().min(0).max(1.5), pan: z.number().min(-1).max(1),
-    muted: z.boolean(), solo: z.boolean(), color,
+    synthType: label, clips: z.array(clip).max(256), volume: z.number().min(0).max(1.5), trimDb: z.number().min(-24).max(12).optional(),
+    pan: z.number().min(-1).max(1), muted: z.boolean(), solo: z.boolean(), color,
     fx: z.strictObject({
         reverb: unit.optional(), delay: unit.optional(),
         filter: z.strictObject({
             type: z.enum(['lpf', 'hpf', 'bpf']), cutoff: z.number().min(20).max(20_000), q: z.number().min(0).max(24).optional(),
         }).optional(),
+    }).optional(),
+    automation: z.strictObject({
+        parameter: z.enum(['volume', 'pan', 'reverb', 'delay', 'filterCutoff']), enabled: z.boolean(),
+        points: z.array(z.strictObject({
+            id, bar: z.number().min(0).max(1024), value: unit, curve: z.enum(['linear', 'smooth']).optional(),
+        })).max(64),
     }).optional(),
 });
 const group = z.strictObject({

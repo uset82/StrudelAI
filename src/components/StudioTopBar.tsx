@@ -1,14 +1,29 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { SONG_KEYS } from '@/lib/studio/songKey';
 import type { StudioKeyReadoutProps, StudioTopBarProps } from './studioChromeTypes';
 import styles from './StudioTopBar.module.css';
 
-export function StudioKeyReadout({ musicalKey }: StudioKeyReadoutProps) {
-    return <span className={styles.key} title={musicalKey ? 'Session key' : 'Key unassigned'} data-unassigned={musicalKey ? undefined : 'true'}>
-        <small>KEY</small>
+/** Major and minor keys, each in alphabetical order. */
+const KEY_GROUPS = ['minor', 'major'].map(mode => [mode, SONG_KEYS.filter(key => key.endsWith(mode)).sort()] as const);
+
+export function StudioKeyReadout({ musicalKey, chosen = null, onChoose }: StudioKeyReadoutProps) {
+    const title = chosen ? 'Key chosen by you' : onChoose ? 'Key of the music. Choose one to fix it.' : musicalKey ? 'Session key' : 'Key unassigned';
+    const readout = <>
+        <small>{chosen ? 'KEY · SET' : 'KEY'}</small>
         <strong>{musicalKey ?? '—'}</strong>
-    </span>;
+    </>;
+    if (!onChoose) return <span className={styles.key} title={title} data-unassigned={musicalKey ? undefined : 'true'}>{readout}</span>;
+    return <label className={styles.key} title={title} data-unassigned={musicalKey ? undefined : 'true'} data-studio-key={musicalKey ?? ''}>
+        {readout}
+        <select aria-label="Key" value={chosen ?? ''} onChange={event => onChoose(event.currentTarget.value || null)}>
+            <option value="">Follow the music</option>
+            {KEY_GROUPS.map(([mode, keys]) => <optgroup key={mode} label={mode === 'minor' ? 'Minor' : 'Major'}>
+                {keys.map(key => <option key={key}>{key}</option>)}
+            </optgroup>)}
+        </select>
+    </label>;
 }
 
 /**

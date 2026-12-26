@@ -2,7 +2,7 @@ import { parse, type Expression } from 'acorn';
 import { gardenControlPointSchema, gardenPatchControlsSchema, gardenTargetSchema, gardenTimbreSchema, type GardenOriginalControlsRequest, type GardenPhraseEvent, type GardenTarget, type GardenTimbre } from './gardenComparison';
 import { validateStrudelDraft } from './strudelDraft';
 import { resolveGardenPatchControls } from '@/lib/synplant/gardenPatchControls';
-import { gardenHitFrequency } from './strudelDraftSignal';
+import { gardenHitFrequency } from './strudelDraftRuntime';
 import { parseGardenEventPatch, serializeGardenEventPatch, transformGardenHit, type GardenEventPatch } from './gardenEventPatch';
 
 export type GardenSoundEdit =

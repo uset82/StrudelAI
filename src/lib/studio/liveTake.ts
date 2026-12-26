@@ -1,18 +1,45 @@
+import { barBeats } from '../strudel/meter';
+import { cpsToBpm, cycleOf, timeOf, type MusicClock, type TempoStep } from '../strudel/tempoMap';
+
 /** Cycle numbers use Strudel's clock. Bar 1 starts at `origin` in that clock. */
-export type LiveClock = {
-    cycle: number;
+export type LiveClock = MusicClock & {
     scheduledThrough: number;
-    audioTime: number;
-    secondsPerBar: number;
     alarm?: (audioTime: number, callback: () => void) => () => void;
 };
-export type LiveTiming = { takeId: string; afterBar: number; quantize: 'next_bar' | 'next_phrase' };
+/** The tempo jumps to `bpm`, or glides there over `bars`. */
+export type LiveTempo = Omit<TempoStep, 'cycle'>;
+export type LiveTiming = {
+    takeId: string;
+    afterBar: number;
+    quantize: 'next_beat' | 'next_bar' | 'next_phrase';
+    /** The place inside the bar: 1 is the downbeat, 4.5 the last off-beat. */
+    beat?: number;
+    /** Put the controls back after this many beats. */
+    forBeats?: number;
+};
 export type LiveChange = { track: string; kind: string; value: string | number | boolean };
-export type LiveBoundary = { bar: number; cycle: number; audioTime: number; secondsPerBar: number };
+/** `until` is the audio time at which a move with a length goes back. */
+export type LiveBoundary = { bar: number; beat?: number; cycle: number; audioTime: number; secondsPerBar: number; until?: number };
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 140);
+/** Notes are planned ahead, mixer moves are not: they need only the time to reach the audio thread. */
+const mixerLead = .03;
+
+/** "bar 60", or "bar 60, beat 4" away from the downbeat. */
+export function livePlace(bar: number, beat = 1) {
+    return beat === 1 ? `bar ${bar}` : `bar ${bar}, beat ${beat}`;
+}
+
+/** The bar a timed move asks for. A move on the next beat may still land in the bar that plays now. */
+export function plannedBar(timing: Pick<LiveTiming, 'afterBar' | 'quantize'>, currentBar = timing.afterBar) {
+    const from = Math.max(currentBar, timing.afterBar);
+    if (timing.quantize === 'next_beat') return Math.max(1, from);
+    return timing.quantize === 'next_bar' ? from + 1 : Math.ceil(from / 8) * 8 + 1;
+}
 export type LiveReceipt = {
     requestId: string;
     status: 'armed' | 'applied' | 'expired';
     targetBar: number;
+    beat?: number;
     plannedBar?: number;
     actualBar?: number;
     lateMs?: number;
@@ -25,6 +52,7 @@ export type LiveEntry = {
     requestId: string;
     label: string;
     bar: number;
+    beat?: number;
     plannedBar?: number;
     lateMs?: number;
     seconds: number;
@@ -35,6 +63,7 @@ export type LiveCueStatus = {
     label: string;
     plannedBar: number;
     targetBar: number;
+    beat?: number;
     actualBar?: number;
     lateMs?: number;
     leadBars: number;
@@ -51,11 +80,14 @@ export type LiveTakeSnapshot = {
     state: 'idle' | 'running' | 'tail' | 'ended';
     endBar: number;
     elapsedSeconds: number;
+    /** The tempo that the take began with. */
     bpm?: number;
+    /** The tempo now. */
+    tempo?: number;
     beatInBar?: number;
     phrase?: number;
     beatsToNextCue?: number | null;
-    next: { requestId: string; label: string; targetBar: number; leadBars?: number } | null;
+    next: { requestId: string; label: string; targetBar: number; beat?: number; leadBars?: number } | null;
     cues?: LiveCueStatus[];
     ledger: LiveEntry[];
 };
@@ -73,6 +105,10 @@ export type LiveTakeCommand = {
     targetBar?: number;
     /** When true (UI panel "Next bar"), auto-shift a late bar to the next free bar instead of silently expiring (F-010). */
     autoAdvanceLateBar?: boolean;
+    /** The move changes only the mixer, so it can still be made after the notes of its beat were planned. */
+    mixerOnly?: boolean;
+    /** The tempo changes from this place on. */
+    tempo?: LiveTempo;
     prepare: (at: LiveBoundary, current: () => boolean) => void | Promise<void>;
     applied?: () => LiveAppliedCheck;
     cancel?: () => void;
@@ -102,7 +138,12 @@ type Options = {
     persist?: (snap: LiveTakeSnapshot) => void;
     previous?: LiveTakeSnapshot;
     ticker?: () => LiveTakeTicker | null;
+    /** Puts all tempo changes of the take, each at its cycle, on the clock. */
+    planTempo?: (steps: TempoStep[]) => void;
 };
+const tempoOf = (clock: LiveClock) => Math.round(cpsToBpm(1 / clock.secondsPerBar) * 10) / 10;
+/** The beat is written down only when it isn't the downbeat. */
+const onBeat = (beat = 1) => beat === 1 ? {} : { beat };
 const empty: LiveTakeSnapshot = {
     takeId: '', bar: 0, section: '', recording: false, state: 'idle',
     endBar: 0, elapsedSeconds: 0, next: null, cues: [], ledger: [],
@@ -114,6 +155,8 @@ export class LiveTake {
     private receipts = new Map<string, LiveReceipt>();
     private cueMap = new Map<string, LiveCueStatus>();
     private pending = new Map<string, Armed>();
+    /** The tempo changes of this take, made or armed, by request. */
+    private tempo = new Map<string, TempoStep>();
     private timer?: ReturnType<typeof setInterval> | number;
     private activeTicker?: LiveTakeTicker;
     private cancelEnd?: () => void;
@@ -160,13 +203,19 @@ export class LiveTake {
     receipt = (id: string) => this.receipts.get(id);
     cues = () => Array.from(this.cueMap.values());
 
+    /** Is there still time to hear a change at this place? */
+    isAhead(bar: number, beat = 1) {
+        const clock = this.options.clock();
+        return Boolean(this.config && clock) && this.origin + bar - 1 + (beat - 1) / barBeats() > clock!.cycle;
+    }
+
     /** Refuse tempo mutations during an active take instead of ending the take (F-004). */
     requestTempoChange(nextBpm: number): { ok: boolean; reason?: string } {
         if (!this.config) return { ok: true };
         if (Math.abs(nextBpm - this.config.bpm) < 0.01) return { ok: true };
         return {
             ok: false,
-            reason: `Tempo is locked at ${this.config.bpm} BPM during an active take. Stop the take to change BPM.`,
+            reason: `The take began at ${this.config.bpm} BPM. To change the tempo now, arm a Tempo move in the take panel.`,
         };
     }
 
@@ -216,13 +265,74 @@ export class LiveTake {
     cancel(requestId: string, reason: string) {
         // An audio gate may already have sounded while its JS receipt observer was asleep.
         if (this.pending.has(requestId)) this.reconcileNow();
-        return this.pending.has(requestId) ? this.expire(requestId, reason) : this.receipt(requestId);
+        return this.canTakeBack(requestId) ? this.expire(requestId, reason) : this.receipt(requestId);
+    }
+
+    /** Once notes are planned in a new tempo, that tempo comes. */
+    private canTakeBack(requestId: string) {
+        const item = this.pending.get(requestId);
+        return Boolean(item) && !(item!.command.tempo && item!.boundary.cycle <= (this.options.clock()?.scheduledThrough ?? 0));
+    }
+
+    /** Put every tempo change on the clock. What is armed keeps its bar, so it moves to another moment. */
+    private planTempo() {
+        if (!this.config) return;
+        this.options.planTempo?.([...this.tempo.values()]);
+        const clock = this.options.clock();
+        if (!clock) return;
+        for (const { command, boundary } of this.pending.values()) Object.assign(boundary, this.momentsOf(clock, boundary.cycle, command.timing.forBeats));
+        this.scheduleEnd(clock);
+    }
+
+    private momentsOf(clock: LiveClock, cycle: number, forBeats?: number) {
+        return {
+            audioTime: timeOf(clock, cycle),
+            secondsPerBar: clock.map ? 1 / clock.map.cpsAt(cycle) : clock.secondsPerBar,
+            ...(forBeats ? { until: timeOf(clock, cycle + forBeats / barBeats()) } : {}),
+        };
+    }
+
+    private scheduleEnd(clock: LiveClock) {
+        const { bars, tailSeconds } = this.config!;
+        this.cancelTail?.();
+        this.cancelEnd?.();
+        this.end = timeOf(clock, this.origin + bars) + tailSeconds;
+        this.cancelTail = clock.alarm?.(this.end - tailSeconds, this.startTail);
+        this.cancelEnd = clock.alarm?.(this.end, () => {
+            this.startTail();
+            this.tick();
+            if (!this.config) return;
+            this.publish({ elapsedSeconds: this.end - this.downbeat });
+            this.stop();
+        });
+    }
+
+    /** The first bar whose downbeat can still be changed. */
+    nextBar() {
+        const clock = this.options.clock();
+        return clock && this.config ? Math.floor(Math.max(clock.cycle, clock.scheduledThrough) - this.origin) + 2 : this.view.bar + 1;
+    }
+
+    /** Where the first armed change of the score after a bar will sound. */
+    nextScore(afterBar: number) {
+        return [...this.pending.values()]
+            .filter(({ command, boundary }) => boundary.bar > afterBar && command.changes.some(change => change.kind === 'source'))
+            .sort((a, b) => a.boundary.cycle - b.boundary.cycle)[0]?.boundary;
+    }
+
+    /** Take back everything that is armed before a moment, except tempo changes: what comes later needs them. A score whose first notes are already planned still plays. */
+    cancelBefore(audioTime: number, reason: string) {
+        this.reconcileNow();
+        const planned = this.options.clock()?.scheduledThrough ?? 0;
+        for (const [id, { command, boundary }] of [...this.pending]) {
+            if (!command.tempo && boundary.audioTime < audioTime - .0005 && (command.mixerOnly || boundary.cycle > planned)) this.expire(id, reason);
+        }
     }
 
     /** Cancel every currently armed cue (F-011 Clear cues). */
     cancelAll(reason = 'Cleared by performer.') {
         this.reconcileNow();
-        const ids = Array.from(this.pending.keys());
+        const ids = Array.from(this.pending.keys()).filter(id => this.canTakeBack(id));
         for (const id of ids) this.expire(id, reason);
         return ids.length;
     }
@@ -230,9 +340,13 @@ export class LiveTake {
     /** Cancel the earliest upcoming armed cue (Phase 6 Esc shortcut). */
     cancelNext(reason = 'Cancelled next cue.') {
         this.reconcileNow();
-        const first = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
+        const first = this.firstPending(({ command }) => this.canTakeBack(command.requestId));
         if (!first) return undefined;
         return this.expire(first.command.requestId, reason);
+    }
+
+    private firstPending(wanted: (item: Armed) => boolean = () => true) {
+        return Array.from(this.pending.values()).filter(wanted).sort((a, b) => a.boundary.cycle - b.boundary.cycle)[0];
     }
 
     private publish(patch: Partial<LiveTakeSnapshot>, save = false) {
@@ -242,15 +356,18 @@ export class LiveTake {
     }
 
     private publishNext() {
-        const first = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
-        const currentBar = this.view.bar;
-        const next = first ? {
+        const next = this.nextCue(this.firstPending(), this.view.bar);
+        this.publish({ next, cues: Array.from(this.cueMap.values()) }, true);
+    }
+
+    private nextCue(first: Armed | undefined, currentBar: number): LiveTakeSnapshot['next'] {
+        return first ? {
             requestId: first.command.requestId,
             label: first.command.label,
             targetBar: first.boundary.bar,
+            ...onBeat(first.boundary.beat),
             leadBars: Math.max(0, first.boundary.bar - currentBar),
         } : null;
-        this.publish({ next, cues: Array.from(this.cueMap.values()) }, true);
     }
 
     begin(config: TakeConfig) {
@@ -262,23 +379,24 @@ export class LiveTake {
             throw Error('Choose 1–4096 bars and a tail of 0–60 seconds.');
         }
         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
-        if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1) {
+        if (!Number.isFinite(config.bpm) || Math.abs(cpsToBpm(1 / clock.secondsPerBar) - config.bpm) > .1) {
             throw Error('The take tempo must match the playing Code transport.');
         }
         this.origin = Math.ceil(Math.max(clock.cycle, clock.scheduledThrough));
         this.tailStarted = false;
-        this.downbeat = clock.audioTime + (this.origin - clock.cycle) * clock.secondsPerBar;
-        this.end = this.downbeat + config.bars * clock.secondsPerBar + config.tailSeconds;
+        this.downbeat = timeOf(clock, this.origin);
         this.config = { ...config, sections: config.sections.slice().sort((a, b) => a.bar - b.bar) };
         this.receipts.clear();
         this.cueMap.clear();
         this.pending.clear();
+        this.tempo.clear();
         this.publish({
             ...empty,
             takeId: globalThis.crypto.randomUUID(),
             state: 'running',
             endBar: config.bars,
             bpm: config.bpm,
+            tempo: tempoOf(clock),
             bar: 0,
             beatInBar: 1,
             phrase: 1,
@@ -295,14 +413,7 @@ export class LiveTake {
             this.activeTicker = undefined;
             this.timer = setInterval(this.tick, 80);
         }
-        this.cancelTail = clock.alarm?.(this.end - config.tailSeconds, this.startTail);
-        this.cancelEnd = clock.alarm?.(this.end, () => {
-            this.startTail();
-            this.tick();
-            if (!this.config) return;
-            this.publish({ elapsedSeconds: this.end - this.downbeat });
-            this.stop();
-        });
+        this.scheduleEnd(clock);
         return this.view;
     }
 
@@ -332,6 +443,7 @@ export class LiveTake {
         if (existingCue) {
             this.cueMap.set(id, { ...existingCue, status: 'expired', actualBar, reason });
         }
+        if (this.tempo.delete(id)) this.planTempo();
         try { item?.command.cancel?.(); } finally { this.publishNext(); }
         return result;
     }
@@ -340,12 +452,11 @@ export class LiveTake {
         const { requestId, timing } = command;
         const old = this.receipts.get(requestId);
         if (old) return old;
-        const clock = this.options.clock();
+        let clock = this.options.clock();
         const currentBar = clock && this.config ? Math.max(0, Math.floor(clock.cycle - this.origin) + 1) : this.view.bar;
-        const plannedBar = command.targetBar !== undefined
-            ? command.targetBar
-            : (timing.quantize === 'next_bar' ? timing.afterBar + 1 : Math.ceil(timing.afterBar / 8) * 8 + 1);
-        let targetBar = plannedBar;
+        const planned = command.targetBar ?? plannedBar(timing);
+        let targetBar = planned;
+        let beat = timing.beat ?? 1;
         let shiftedFromBar: number | undefined;
         let notice: string | undefined;
 
@@ -354,23 +465,32 @@ export class LiveTake {
             Number.isInteger(timing.afterBar) && timing.afterBar >= 0 &&
             (command.targetBar !== undefined || timing.afterBar <= currentBar)
         );
-        const watermark = clock ? Math.max(clock.cycle, clock.scheduledThrough) : 0;
+        const watermark = !clock ? 0 : command.mixerOnly
+            ? cycleOf(clock, clock.audioTime + mixerLead)
+            : Math.max(clock.cycle, clock.scheduledThrough);
+        const placeOf = (bar: number) => this.origin + bar - 1 + (beat - 1) / barBeats();
 
-        if (validBase && command.autoAdvanceLateBar && this.origin + targetBar - 1 <= watermark) {
-            const nextFreeBar = Math.max(targetBar + 1, Math.floor(watermark) - this.origin + 2);
+        if (validBase && command.targetBar === undefined && timing.quantize === 'next_beat') {
+            // Every bar counts its own beats, so the last beat of a 7/8 bar is a short one.
+            const into = watermark - this.origin, bars = Math.max(0, Math.floor(into + 1e-6)), next = Math.floor((into - bars) * barBeats() + 1e-6) + 1;
+            [targetBar, beat] = next < barBeats() ? [bars + 1, next + 1] : [bars + 2, 1];
+        } else if (validBase && command.autoAdvanceLateBar && placeOf(targetBar) <= watermark) {
+            const nextFreeBar = Math.max(targetBar + 1, Math.floor(watermark - placeOf(1)) + 2);
             if (nextFreeBar <= this.view.endBar) {
                 shiftedFromBar = targetBar;
                 targetBar = nextFreeBar;
-                notice = `Too late for bar ${shiftedFromBar}, armed for bar ${targetBar}.`;
+                notice = `Too late for ${livePlace(shiftedFromBar, beat)}, armed for bar ${targetBar}.`;
             }
         }
+        const plannedBarOfCue = timing.quantize === 'next_beat' && command.targetBar === undefined ? targetBar : planned;
 
         const leadBars = Math.max(0, targetBar - currentBar);
         this.receipts.set(requestId, {
             requestId,
             status: 'armed',
             targetBar,
-            plannedBar,
+            ...onBeat(beat),
+            plannedBar: plannedBarOfCue,
             leadBars,
             ...(shiftedFromBar !== undefined ? { shiftedFromBar } : {}),
             ...(notice ? { notice } : {}),
@@ -378,29 +498,33 @@ export class LiveTake {
         this.cueMap.set(requestId, {
             requestId,
             label: command.label,
-            plannedBar,
+            plannedBar: plannedBarOfCue,
             targetBar,
+            ...onBeat(beat),
             leadBars,
             status: 'armed',
             ...(notice ? { notice } : {}),
             changes: command.changes,
         });
 
-        const cycle = this.origin + targetBar - 1;
-        if (!validBase || !clock || targetBar < 1 || targetBar > this.view.endBar || cycle <= watermark) {
-            const reason = targetBar > this.view.endBar
+        const cycle = placeOf(targetBar);
+        const sameTempo = command.tempo && [...this.tempo.values()].some(step => step.cycle === cycle);
+        const missingBeat = beat >= 1 + barBeats();
+        if (!validBase || !clock || targetBar < 1 || targetBar > this.view.endBar || cycle <= watermark || missingBeat) {
+            const reason = missingBeat ? `A bar of this take has no beat ${beat}. It counts ${barBeats()} quarter notes.` : targetBar > this.view.endBar
                 ? `Bar ${targetBar} is beyond the end of this ${this.view.endBar}-bar take.`
-                : `Too late for bar ${targetBar}; that cycle was already scheduled.`;
+                : `Too late for ${livePlace(targetBar, beat)}; that cycle was already scheduled.`;
             return this.expire(requestId, reason);
         }
 
-        const boundary = {
-            bar: targetBar,
-            cycle,
-            audioTime: clock.audioTime + (cycle - clock.cycle) * clock.secondsPerBar,
-            secondsPerBar: clock.secondsPerBar,
-        };
-        const item: Armed = { command, boundary, ready: false, plannedBar };
+        if (sameTempo) return this.expire(requestId, `Another tempo change is already armed for ${livePlace(targetBar, beat)}.`);
+        if (command.tempo) {
+            this.tempo.set(requestId, { cycle, ...command.tempo });
+            this.planTempo();
+            clock = this.options.clock() ?? clock;
+        }
+        const boundary: LiveBoundary = { bar: targetBar, ...onBeat(beat), cycle, ...this.momentsOf(clock, cycle, timing.forBeats) };
+        const item: Armed = { command, boundary, ready: false, plannedBar: plannedBarOfCue };
         this.pending.set(requestId, item);
         this.publishNext();
         const current = () => this.pending.get(requestId) === item;
@@ -408,13 +532,13 @@ export class LiveTake {
             const prepare = command.prepare(boundary, current);
             if (prepare) {
                 void prepare.then(() => { item.ready = true; }, error => {
-                    if (current()) this.expire(requestId, String(error).slice(0, 140));
+                    if (current()) this.expire(requestId, reasonOf(error));
                 });
             } else {
                 item.ready = true;
             }
         } catch (error) {
-            return this.expire(requestId, String(error).slice(0, 140));
+            return this.expire(requestId, reasonOf(error));
         }
         return this.receipts.get(requestId)!;
     }
@@ -451,7 +575,7 @@ export class LiveTake {
                     }
                 }
             } catch (error) {
-                this.expire(id, String(error).slice(0, 140), bar);
+                this.expire(id, reasonOf(error), bar);
                 continue;
             }
             if (explicitError) {
@@ -461,7 +585,7 @@ export class LiveTake {
             if (!confirmed) {
                 item.missedInitialCheck = true;
                 // F-028: Expire only after 2 full bars with no engine commit (or explicit failure above).
-                if (clock.audioTime >= item.boundary.audioTime + 2 * clock.secondsPerBar) {
+                if (clock.cycle >= item.boundary.cycle + 2) {
                     this.expire(id, 'Engine did not confirm the change within 2 bars of its boundary.', bar);
                 }
                 continue;
@@ -474,18 +598,20 @@ export class LiveTake {
             const maxBar = this.config?.bars ?? Math.max(bar, item.boundary.bar);
             const computedBar = Math.max(
                 item.boundary.bar,
-                Math.min(maxBar, Math.floor((commitTime - this.downbeat) / clock.secondsPerBar) + 1),
+                Math.min(maxBar, Math.floor(cycleOf(clock, commitTime) - this.origin + 1e-6) + 1),
             );
             // Small tick-quantization jitter (<= 120 ms) on the planned bar counts as on-time (lateMs: 0).
             const lateMs = (computedBar > item.boundary.bar || rawLateMs > 120) ? rawLateMs : 0;
             const actualBar = lateMs > 0 ? computedBar : item.boundary.bar;
-            const seconds = Math.max(0, (lateMs > 0 ? commitTime : item.boundary.audioTime) - this.downbeat);
+            // The log reads 13.5, not 13.499999999999996.
+            const seconds = Number(Math.max(0, (lateMs > 0 ? commitTime : item.boundary.audioTime) - this.downbeat).toFixed(4));
             const prev = this.receipts.get(id);
             this.receipts.set(id, {
                 ...prev,
                 requestId: id,
                 status: 'applied',
                 targetBar: item.boundary.bar,
+                ...onBeat(item.boundary.beat),
                 plannedBar: item.plannedBar,
                 actualBar,
                 lateMs,
@@ -497,6 +623,7 @@ export class LiveTake {
                 label: item.command.label,
                 plannedBar: item.plannedBar,
                 targetBar: item.boundary.bar,
+                ...onBeat(item.boundary.beat),
                 actualBar,
                 lateMs,
                 leadBars: prevCue?.leadBars ?? 0,
@@ -508,6 +635,7 @@ export class LiveTake {
                 requestId: id,
                 label: item.command.label,
                 bar: actualBar,
+                ...(lateMs > 0 ? {} : onBeat(item.boundary.beat)),
                 plannedBar: item.plannedBar,
                 lateMs,
                 seconds,
@@ -530,7 +658,7 @@ export class LiveTake {
             if (!this.tailStarted || !this.cancelEnd) this.stop();
             return;
         }
-        if (Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
+        if (!this.tempo.size && Math.abs(cpsToBpm(1 / clock.secondsPerBar) - session.bpm) > .1) {
             // F-004: refuse mid-take tempo changes instead of silently ending the take.
             session.onTempoDrift?.(session.bpm);
             return;
@@ -538,21 +666,16 @@ export class LiveTake {
         const elapsed = Math.max(0, clock.audioTime - this.downbeat);
         const rawBarProgress = clock.cycle - this.origin;
         const bar = Math.max(0, Math.min(session.bars, Math.floor(rawBarProgress) + 1));
-        const beatInBar = rawBarProgress < 0 ? 1 : Math.min(4, Math.floor((rawBarProgress - Math.floor(rawBarProgress)) * 4) + 1);
+        const beatInBar = rawBarProgress < 0 ? 1 : Math.min(Math.ceil(barBeats()), Math.floor((rawBarProgress - Math.floor(rawBarProgress)) * barBeats()) + 1);
         const phrase = bar <= 0 ? 1 : Math.floor((bar - 1) / 8) + 1;
         this.reconcile(clock, bar);
         const section = session.sections.filter(item => item.bar <= Math.max(1, bar)).at(-1)?.name ?? '';
-        const firstPending = Array.from(this.pending.values()).sort((a, b) => a.boundary.bar - b.boundary.bar)[0];
+        const firstPending = this.firstPending();
         const beatsToNextCue = firstPending
             ? Math.max(0, Math.ceil((firstPending.boundary.cycle - clock.cycle) * 4))
             : null;
         const nextState = clock.cycle >= this.origin + session.bars ? 'tail' : 'running';
-        const nextCue = firstPending ? {
-            requestId: firstPending.command.requestId,
-            label: firstPending.command.label,
-            targetBar: firstPending.boundary.bar,
-            leadBars: Math.max(0, firstPending.boundary.bar - bar),
-        } : null;
+        const nextCue = this.nextCue(firstPending, bar), tempo = tempoOf(clock);
         const v = this.view;
         const uiChanged =
             bar !== v.bar ||
@@ -562,6 +685,7 @@ export class LiveTake {
             section !== v.section ||
             nextState !== v.state ||
             Math.floor(elapsed) !== Math.floor(v.elapsedSeconds) ||
+            Math.round(tempo) !== Math.round(v.tempo ?? 0) ||
             (nextCue?.requestId ?? null) !== (v.next?.requestId ?? null) ||
             (nextCue?.leadBars ?? null) !== (v.next?.leadBars ?? null);
         if (uiChanged) {
@@ -572,6 +696,7 @@ export class LiveTake {
                 beatsToNextCue,
                 section,
                 elapsedSeconds: elapsed,
+                tempo,
                 state: nextState,
                 next: nextCue,
             });

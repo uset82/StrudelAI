@@ -79,6 +79,21 @@
     gap: 4px;
 }
 
+.jump { display: grid; grid-template-columns: minmax(44px, .8fr) minmax(0, 1.5fr) minmax(44px, .8fr); gap: 4px; }
+.jump button { --ok-h: 44px; --ok-pad-x: 4px; }
+.jump select {
+    min-width: 0;
+    height: 44px;
+    padding: 0 4px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 5px;
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    font: 600 12px/1 var(--g3d-mono);
+    font-variant-numeric: tabular-nums;
+}
+.jump select:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
+
 @container dj-pad-panel (width < 188px) {
     .keys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

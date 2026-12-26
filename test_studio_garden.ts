@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as core from '@strudel/core';
-import { m } from '@strudel/mini';
 import { createStudioProject, dispatchStudioCommand } from './src/lib/studio/commands';
 import { GARDEN_FAVORITES_KEY, GARDEN_FAVORITES_LIMIT, readGardenFavorites, updateGardenFavorites } from './src/lib/studio/gardenFavorites';
 import { buildStudioGardenPatch, gardenPatchInputSchema, gardenPatchPlanSchema, type StudioGardenPatchPlan } from './src/lib/studio/gardenPlan';
-import { interpretStrudelDraft, validateStrudelDraft, type StudioDraftRuntime } from './src/lib/studio/strudelDraft';
+import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
+import { strudelDraftPattern } from './src/lib/studio/strudelDraftRuntime';
 import {
     evolveBranchGenome,
     genomeCutoffHz,
@@ -41,25 +40,9 @@ import {
 } from './src/lib/synplant/growVariations';
 import { gardenTimbreSchema } from './src/lib/studio/gardenComparison';
 import { GardenFilterWheel } from './src/lib/synplant/gardenFilterWheel';
-import { applyStudioSineRange } from './src/lib/studio/strudelDraftSignal';
 
 type MusicValue = { s: string; note?: string; gain: number; vowel?: string };
-type GardenMusicPattern = {
-    queryArc: (start: number, end: number) => { value: MusicValue }[];
-} & Record<string, (value: unknown) => GardenMusicPattern>;
-const miniValue = (value: string | number) => typeof value === 'string' ? m(value) : value;
-const runtime: StudioDraftRuntime<GardenMusicPattern> = {
-    sound: (value) => core.s(m(value)),
-    note: (value) => core.note(miniValue(value)),
-    index: (value) => core.n(miniValue(value)),
-    stack: (patterns) => core.stack(...patterns),
-    slowcat: (patterns) => core.slowcat(...patterns),
-    sineRange: applyStudioSineRange,
-    method: (pattern, name, value) => {
-        assert.equal(typeof pattern[name], 'function', `Missing Strudel method: ${name}`);
-        return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);
-    },
-};
+type GardenMusicPattern = { queryArc: (start: number, end: number) => { value: MusicValue }[] };
 
 const fixture = Object.freeze({ version: 1, trackId: 'bass', seed: 'glass-house', depth: 'gentle', branch: 0 } satisfies StudioGardenPatchPlan);
 function build(raw: unknown) {
@@ -93,7 +76,7 @@ test('every branch and depth builds bounded, role-specific real Strudel events',
             assert.ok(summary.gain >= min && summary.gain <= max);
             assert.ok(!/\bm\(|https?:|\bundefined\b|\bNaN\b/.test(source));
             assert.ok(validateStrudelDraft(source).ok);
-            const events = interpretStrudelDraft(source, runtime).queryArc(0, 4);
+            const events = strudelDraftPattern<GardenMusicPattern>(source).queryArc(0, 4);
             assert.ok(events.length > 0 && events.length <= (role === 'drums' ? 56 : 32));
             assert.ok(events.every(({ value }) => value.gain > 0 && value.gain <= max));
             const actual = new Set(events.map(({ value }) => value.s));

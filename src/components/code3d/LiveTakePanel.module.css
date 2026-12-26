@@ -39,6 +39,7 @@
 .row input[type=number] { width: 4.8rem; }
 .row button { min-height: 2.35rem; padding: .3rem .65rem; }
 .panel :focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
+.loopPlace { align-self: center; color: var(--g3d-sage); }
 .error { color: var(--g3d-rust, #e07a5f); margin: .2rem 0 0; }
 .notice { color: var(--g3d-brass); margin: .2rem 0 0; }
 .cueBlock {
@@ -207,6 +208,12 @@
     color: var(--g3d-bone);
     font-size: .75rem;
 }
+/* Beside the code the whole panel scrolls, and its status line stays in view. */
+@media (min-width: 1100px) {
+    .panel[open] .controls { max-height: none; overflow: visible; }
+    .panel[open] summary { position: sticky; top: 0; z-index: 1; background: var(--g3d-loam); }
+}
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }
+    .cueCancel { min-width: 44px; min-height: 44px !important; }
 }

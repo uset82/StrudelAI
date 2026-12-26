@@ -1,5 +1,6 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { STUDIO_SOUNDS } from '@/lib/audio/studioSoundCatalog';
+import { EVERYDAY } from '@/lib/studio/soundNames';
 
 export interface StrudelCompletion {
     label: string;
@@ -24,6 +25,7 @@ const modifiers: StrudelCompletion[] = Object.entries(methods).map(([label, exam
     label, template: label + '(${' + example + '})', type: 'method', detail: 'Strudel modifier',
 }));
 const sounds: StrudelCompletion[] = Object.entries({
+    ...Object.fromEntries(EVERYDAY.map(name => [name, 'Sound'])),
     bd: 'Kick', sd: 'Snare', hh: 'Closed hat', oh: 'Open hat', cp: 'Clap', rim: 'Rimshot',
     sine: 'Sine wave', triangle: 'Triangle wave', sawtooth: 'Sawtooth wave', square: 'Square wave', white: 'White noise',
     ...Object.fromEntries(Object.entries(STUDIO_SOUNDS).map(([id, sound]) => [id, sound.label])),

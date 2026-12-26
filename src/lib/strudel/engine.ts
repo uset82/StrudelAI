@@ -2,6 +2,7 @@ import { getAudioContext, initAudio as initStrudelAudio, webaudioOutput, webaudi
 import { AUDIO_RESUME_TIMEOUT_MS, resumeAudioContextBounded } from '@/lib/audio/audioStartupDiagnostics';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
+import { tonal } from './harmony';
 import { createScheduledHapFeed, type ScheduledHapEvent } from './scheduledHaps';
 import * as superdough from 'superdough';
 import { registerSynthSounds, soundAlias, soundMap } from 'superdough';
@@ -9,16 +10,24 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { prepareStudioSamples, prewarmCuratedDrumSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds } from '@/lib/audio/studioSampleLoader';
-import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
-import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
+import { registerInstruments } from '@/lib/audio/instruments';
+import { registerConsoleSynths, registerWavetables } from '@/lib/audio/moreSynths';
+import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime, type MissingSounds } from '@/lib/audio/studioSampleLoader';
+import { strudelDraftPattern } from '@/lib/studio/strudelDraftRuntime';
+import '@/lib/strudel/acidEnvelope';
+import { rampSignals } from '@/lib/strudel/signals';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
 import type { LiveClock } from '@/lib/studio/liveTake';
+import { readDropouts, type DropoutReading } from '@/lib/studio/takeCheck';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
+import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
+import { renderScore, type RehearsedPattern } from './rehearsal';
+import type { RenderedCheck } from '@/lib/studio/rehearse';
+import { bpmToCps, cpsToBpm, TempoMap, type TempoStep } from './tempoMap';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
-export { prepareStudioSamples, prewarmCuratedDrumSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
+export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
 
 /**
  * Superdough expects `.pan()` in [0, 1] (`0 = left`, `0.5 = center`, `1 = right`)
@@ -41,7 +50,6 @@ export function subscribeScheduledHaps(listener: (event: ScheduledHapEvent) => v
 }
 
 const EXPR_PREFIX = 'expr:';
-const DEFAULT_BEATS_PER_CYCLE = 4;
 
 // const TRACK_DEFAULTS: Record<InstrumentType, string> = {
 //     drums: 'expr:note(m("c3 ~ c3 ~")).s("square").decay(0.05).fast(2).gain(0.8)',
@@ -285,10 +293,6 @@ function escapePattern(pattern: string) {
 
 function clampNumber(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
-}
-
-function bpmToCps(bpm: number, beatsPerCycle = DEFAULT_BEATS_PER_CYCLE) {
-    return bpm / 60 / beatsPerCycle;
 }
 
 function getScheduler() {
@@ -547,7 +551,19 @@ export function sanitizeCodeForEval(
         cleaned = replaceSampleCalls(cleaned);
     }
 
-    return cleaned.trim();
+    return wrapPatternTexts(cleaned.trim());
+}
+
+/**
+ * "0 2".add(7): strudel.cc reads a text as a pattern wherever it stands. JavaScript has its own methods for texts, so a
+ * text at the head of a call needs m() here. "a b".split(" ") and the like stay as they are.
+ */
+function wrapPatternTexts(code: string) {
+    return code.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1(?:\s*\.\s*([A-Za-z_$][\w$]*)\s*\()?/g, (found, quote, method) => {
+        if (!method || quote === '`' || method in String.prototype && method !== 'sub' && method !== 'anchor') return found;
+        const end = found.lastIndexOf(quote) + 1;
+        return `m(${found.slice(0, end)})${found.slice(end)}`;
+    });
 }
 
 // Wrap note("c3*4") or note("c7") into note(m("...")) so mini-notation gets parsed safely.
@@ -1082,6 +1098,7 @@ async function ensureSynths(ctx?: AudioContext) {
             }
         };
 
+        // Until its recording arrives, each instrument plays on one of these synths.
         // Keyboards, Piano, and Tonal Keys
         safeAlias('triangle', 'piano');
         safeAlias('triangle', 'grand_piano');
@@ -1219,6 +1236,9 @@ async function ensureSynths(ctx?: AudioContext) {
         safeAlias('triangle', 'tri');
         safeAlias('sine', 'sin');
 
+        registerInstruments();
+        registerWavetables();
+        registerConsoleSynths();
         registerStudioSounds();
         registerGitHubDrumSounds();
 
@@ -1309,6 +1329,7 @@ export async function initAudio() {
         // Initialize Strudel libraries
         Object.assign(window, core);
         Object.assign(window, mini);
+        Object.assign(window, tonal);
         Object.assign(window, superdough);
 
         // Enable mini-notation parsing for strings (so s("bd ~ hh") works as expected).
@@ -1327,22 +1348,6 @@ export async function initAudio() {
         if (!window.m && mini.m) {
             // @ts-expect-error - polyfill for m
             window.m = mini.m;
-        }
-
-        // Polyfill .scale() if missing (to prevent crashes from AI code)
-        if (core.Pattern && !core.Pattern.prototype.scale) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.scale (missing in this version)');
-            core.Pattern.prototype.scale = function () {
-                console.warn('Warning: .scale() is not supported in this environment and was ignored.');
-                return this;
-            };
-        }
-        // Older Strudel builds don't ship .acidenv; provide a safe no-op so AI-suggested chains don't crash.
-        if (core.Pattern && !core.Pattern.prototype.acidenv) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.acidenv as no-op');
-            core.Pattern.prototype.acidenv = function () {
-                return this;
-            };
         }
 
         console.log('[initAudio] Libraries loaded');
@@ -1407,7 +1412,7 @@ export async function initAudio() {
                           value: { ...rawVal, pan: normalizePanForSuperdough(rawPan) },
                       })
                     : hap;
-                if (scheduledHapFeed.active) scheduledHapFeed.publish(safeHap.value, time, duration);
+                if (scheduledHapFeed.active) scheduledHapFeed.publish(safeHap.value, time, duration, safeHap.whole?.begin.valueOf());
                 if (gardenCapture && isGardenRackOutput(safeHap, gardenCapture.orbit)) {
                     gardenCapture.onEvent(safeHap);
                 }
@@ -1417,7 +1422,7 @@ export async function initAudio() {
         replState = state;
         // These bindings contain compiled musical patterns, not draft JavaScript.
         // Only engine-generated fixed slot numbers enter the legacy layer expression.
-        await core.evalScope({
+        await core.evalScope(rampSignals, {
             studioDraftPattern: (slot: number) => activeDraftSlots.get(slot) ?? core.silence,
             studioGardenPAT: (rack: Parameters<typeof markGardenRack>[0]) => markGardenRack(rack, () => gardenCapture !== null),
             studioCodeCycle: switchCodeAtCycle,
@@ -1438,7 +1443,7 @@ export async function initAudio() {
         }
 
         console.log('[initAudio] REPL initialized, testing with simple sound...');
-        await replEvaluate('s("~")');
+        await replEvaluate('s("~")', false);
 
         transportAudioContext = ctx;
         isInitialized = true;
@@ -1472,7 +1477,7 @@ export async function captureGardenPhrase(trackId: InstrumentType, bpm: number, 
     try {
         return await recordGardenPhrase(trackId, bpm, controller.signal, () => {
             const scheduler = getScheduler();
-            return mainLayerIsPAT && scheduler?.started && Math.abs(scheduler.cps - bpmToCps(bpm)) < 0.00001
+            return mainLayerIsPAT && scheduler?.started && !scheduler.tempo && Math.abs(scheduler.cps - bpmToCps(bpm)) < 0.00001
                 ? scheduler.lastEnd : null;
         }, onEvent => {
             const capture = { orbit: STUDIO_ORBITS[trackId], onEvent, cancel };
@@ -1506,10 +1511,10 @@ export function readLiveTakeClock(): LiveClock | null {
         nextPhase > 0;
     const anchorCycles = pendingCpsAnchor ? scheduler.lastEnd : scheduler.num_cycles_at_cps_change;
     const anchorSeconds = pendingCpsAnchor ? nextPhase : scheduler.seconds_at_cps_change;
-    // Invert Cyclist's onTrigger timestamp, including the latency it adds to every hap.
-    const cycle = anchorCycles +
-        (audioTime - anchorSeconds - scheduler.latency) * scheduler.cps;
-    return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / scheduler.cps,
+    // Cyclist adds its latency to every hap.
+    const planned: TempoMap = scheduler.tempo ?? TempoMap.steady(anchorCycles, anchorSeconds, scheduler.cps);
+    const map = planned.later(scheduler.latency), cycle = map.cycleAt(audioTime);
+    return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / map.cpsAt(cycle), map,
         alarm: (when, fn) => {
             const source = context.createBufferSource();
             source.buffer = context.createBuffer(1,1,context.sampleRate);
@@ -1525,17 +1530,119 @@ export function readLiveTakeClock(): LiveClock | null {
     };
 }
 
-type CycleChange = { current: () => boolean; committed: () => void; boundary?: number; requestId?: string };
-type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
+/**
+ * Let the tempo jump and glide at cycles whose notes aren't planned yet. Every bar keeps its number.
+ * Returns where each moment on the audio clock moves to, or null when nothing plays.
+ */
+export function planTempo(steps: readonly TempoStep[]) {
+    const scheduler = getScheduler(), before = readLiveTakeClock()?.map;
+    if (!before) return null;
+    const plan = before.plan(scheduler.lastEnd, steps);
+    scheduler.tempo = plan.later(-scheduler.latency);
+    return (audioTime: number) => plan.timeAt(before.cycleAt(audioTime));
+}
+
+/** The one tempo of the studio again, from the notes that aren't planned yet. */
+export function endTempoPlan() {
+    const scheduler = getScheduler();
+    if (!scheduler?.tempo) return;
+    scheduler.tempo = null;
+    // The scheduler counts on from where it is.
+    scheduler.num_ticks_since_cps_change = 0;
+}
+
+/** Null until audio has started: asking SuperDough for its context would open one. */
+export function readStudioDropouts(): DropoutReading | null {
+    return isInitialized ? readDropouts(superdough.getAudioContext()) : null;
+}
+
+type CycleChange = {
+    current: () => boolean; committed: () => void; boundary?: number; requestId?: string;
+    /** Play the score from its own cycle 0 at the boundary. Later changes keep that count. */
+    fromBeginning?: boolean;
+    /** Cycles per second from the boundary on, for a score with another tempo or meter. `committed` then makes it the studio's own. */
+    cps?: number;
+};
+type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean };
 let queuedCodeCycles: QueuedCodeCycle[] = [];
+/** The scheduler cycle that the sounding Code score counts as its cycle 0: bar 1 of a recorded take. */
+let codeCycleOrigin = 0;
 let pendingCodeCycleUpdates = 0;
 
 export function cancelQueuedCodeCycle(requestId?: string) {
-    if (!requestId) {
-        queuedCodeCycles = [];
-        return;
+    queuedCodeCycles = requestId ? queuedCodeCycles.filter((item) => item.id !== requestId) : [];
+    planQueuedTempo();
+}
+
+let tempoIsQueued = false;
+/**
+ * A score that brings another tempo or meter gets it exactly on its bar line. Changed in the middle of the scheduler's
+ * step instead, the first note would be placed with the old count and the new speed, many seconds away.
+ */
+function planQueuedTempo() {
+    const steps = queuedCodeCycles.flatMap(({ boundary, change, applied }) => change.cps && !applied && change.current() ? [{ cycle: boundary, bpm: cpsToBpm(change.cps) }] : []);
+    if (steps.length) planTempo(steps);
+    else if (tempoIsQueued) endTempoPlan();
+    tempoIsQueued = steps.length > 0;
+}
+
+/** Score cycles to search for sounds, from `from` up to, not including, `to`. */
+export type ScorePart = { code: string | SoundScore; from: number; to: number };
+const MAX_SEARCH_CYCLES = 128;
+const FIRST_SOUNDS_MS = 1_500;
+const PHRASE_SEARCH_DELAY_MS = 300;
+const PHRASE_CYCLES = 64;
+const phraseSearches = new Map<string, symbol>();
+
+/** Load every recording these scores will play, so no first hit is skipped. */
+export async function loadScoreSounds(parts: ScorePart[], onProgress?: (done: number, total: number) => void): Promise<MissingSounds> {
+    if (!isInitialized) return { silent: [], standIn: [] };
+    const sounds: SoundRequest[] = [];
+    for (const { code, from, to } of parts) {
+        try {
+            const score = typeof code === 'string' ? core.reify((await core.evaluate(prepareExpression(code, () => {}))).pattern) as SoundScore : code;
+            sounds.push(...await soundsBetween(score, from, Math.min(to, from + MAX_SEARCH_CYCLES)));
+        } catch { /* Playing or arming this score reports what is wrong with it. */ }
     }
-    queuedCodeCycles = queuedCodeCycles.filter((item) => item.id !== requestId);
+    return loadSounds(sounds, onProgress);
+}
+
+/** What went wrong while a pattern was compiled, in words a musician can use. */
+function patternProblem(error: unknown): string {
+    const text = error instanceof Error ? error.message : String(error);
+    const method = /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(text)?.[1];
+    if (method) return `This pattern does not support the method ${method}().`;
+    const name = /^([A-Za-z_$][\w$]*) is not defined\b/.exec(text)?.[1];
+    return name ? `Strudel has no ${name}.` : text.split('\n')[0];
+}
+
+/** Play bars of a score into memory, without a sound. The live music goes on. */
+export async function rehearseCode({ code, from, bars, secondsPerBar }: { code: string; from: number; bars: number; secondsPerBar: number }): Promise<RenderedCheck> {
+    if (!isInitialized) throw new Error('Run the mix once before rehearsing a score.');
+    const nothing = { rate: superdough.getAudioContext().sampleRate, stems: {}, notes: [], missing: { silent: [], standIn: [] } };
+    let pattern: RehearsedPattern & SoundScore;
+    try { pattern = core.reify((await core.evaluate(prepareExpression(code, () => {}))).pattern); }
+    catch (error) { return { ...nothing, errors: [patternProblem(error)] }; }
+    const missing = await loadScoreSounds([{ code: pattern, from, to: from + bars }]);
+    const rendered = await renderScore(pattern, {
+        from, bars, secondsPerBar,
+        prepare: value => typeof value.pan === 'number' && (value.pan < 0 || value.pan > 1) ? { ...value, pan: normalizePanForSuperdough(value.pan) } : value,
+    });
+    return { ...rendered, errors: rendered.errors.map(patternProblem), missing };
+}
+
+/** Give a layer's first bars a moment to download. The rest of the phrase follows behind the music. */
+async function loadFirstSounds(layerId: string, scores: (string | SoundScore)[]) {
+    const from = Math.max(0, Math.floor(getPlaylistSchedulerCycle()) - (layerId === 'code-editor' ? codeCycleOrigin : 0));
+    const load = (start: number, end: number) => loadScoreSounds(scores.map(code => ({ code, from: start, to: end })));
+    const first = load(from, from + 2), search = Symbol(layerId);
+    // A fader drag updates its layer many times a second. Only the last update searches the whole phrase.
+    phraseSearches.set(layerId, search);
+    void first.then(() => setTimeout(() => {
+        if (phraseSearches.get(layerId) === search) void load(from + 2, from + PHRASE_CYCLES).catch(() => {});
+    }, PHRASE_SEARCH_DELAY_MS), () => {});
+    // An update to music that is already playing doesn't wait. Run mix does, because it is a deliberate start.
+    if (layerId === 'code-editor' || !audioLayers.has(layerId)) await withinTime(first, FIRST_SOUNDS_MS);
 }
 
 /**
@@ -1568,6 +1675,9 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             await initAudio();
         }
         await prepareStudioSamples(code);
+        if (!cycleChange && code.trim() && code !== 'silence') {
+            await loadFirstSounds(layerId, [code, ...(draftSlots?.values() ?? []) as Iterable<PatternQuery & SoundScore>]);
+        }
 
         const isCodeCycleChange = Boolean(cycleChange && layerId === 'code-editor');
         if (isCodeCycleChange) pendingCodeCycleUpdates += 1;
@@ -1586,7 +1696,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
 
             const previous = audioLayers.get(layerId);
             const scheduler = getScheduler();
-            if (layerId === 'code-editor' && !cycleChange) queuedCodeCycles = [];
+            if (layerId === 'code-editor' && !cycleChange) cancelQueuedCodeCycle();
             if (cycleChange && layerId === 'code-editor') {
                 if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) {
                     throw Error('The audio scheduler is not running. Run the Code mix before arming changes.');
@@ -1603,10 +1713,11 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                     id: cycleChange.requestId ?? String(boundary),
                     code,
                     boundary,
-                    change: cycleChange,
+                    change: cycleChange.cps && Math.abs(cycleChange.cps - scheduler.cps) < 0.00001 ? { ...cycleChange, cps: undefined } : cycleChange,
                     applied: false,
                 };
                 queuedCodeCycles = [...queuedCodeCycles, staged].sort((a, b) => a.boundary - b.boundary);
+                planQueuedTempo();
                 try {
                     // Batch back-to-back setlist cue armings into a single replEvaluate once the queue drains.
                     if (pendingCodeCycleUpdates === 0) {
@@ -1615,6 +1726,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                     transportStart?.committed();
                 } catch (error) {
                     queuedCodeCycles = queuedCodeCycles.filter((item) => item !== staged);
+                    planQueuedTempo();
                     throw error;
                 }
                 return;
@@ -1626,11 +1738,14 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                 mainLayerIsPAT = isPAT && Boolean(code.trim()) && code !== 'silence';
                 if (!mainLayerIsPAT) gardenCapture?.cancel();
             }
-            if (!code.trim() || code === 'silence') audioLayers.delete(layerId);
-            else audioLayers.set(layerId, code);
+            if (!code.trim() || code === 'silence') {
+                audioLayers.delete(layerId);
+                if (layerId === 'code-editor') codeCycleOrigin = 0;
+            } else audioLayers.set(layerId, code);
 
             try {
                 if (atBarBoundary) requestBarBoundaryTransition();
+                if (!scheduler?.started) transportStart?.starting?.();
                 await evaluateLayers();
                 transportStart?.committed();
             } catch (error) {
@@ -1680,16 +1795,17 @@ async function evaluateLayers() {
                 if (queuedCodeCycles.length === 1) {
                     const stage = queuedCodeCycles[0];
                     const before = sanitizeCodeForEval(code, () => {});
-                    const after = sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; });
+                    const after = sanitizeCodeForEval(stage.code, () => {});
                     return `studioCodeCycle(\n${before}\n,\n${after}\n)`;
                 }
                 if (queuedCodeCycles.length > 1) {
                     const before = sanitizeCodeForEval(code, () => {});
-                    const stages = queuedCodeCycles.map((stage) =>
-                        sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; }),
-                    );
+                    const stages = queuedCodeCycles.map((stage) => sanitizeCodeForEval(stage.code, () => {}));
                     return `studioCodeCycleList([\n${[before, ...stages].join('\n,\n')}\n])`;
                 }
+            }
+            if (id === 'code-editor' && codeCycleOrigin) {
+                return `studioCodeCycleList([\n${sanitizeCodeForEval(code)}\n])`;
             }
             if (transitionSweep?.active && transitionSweep.layerId === id) {
                 const hpf = getTransitionSweepHpf();
@@ -1710,8 +1826,12 @@ async function evaluateLayers() {
         }
     }
 
+    // With nothing left to play the clock stops, so the next music begins on its own first beat.
+    const playing = layerEntries.length > 0;
+    if (!playing) getScheduler()?.stop();
+
     // Use internal evaluation that bypasses the layer update loop
-    await internalEvaluate(masterCode);
+    await internalEvaluate(masterCode, playing);
 }
 
 /**
@@ -1720,7 +1840,8 @@ async function evaluateLayers() {
 export function stopAudio() {
     studioUpdateGeneration++;
     globalStopGeneration++;
-    queuedCodeCycles = [];
+    cancelQueuedCodeCycle();
+    codeCycleOrigin = 0;
     mainLayerIsPAT = false;
     gardenCapture?.cancel();
     pendingAudioLayers.clear();
@@ -1732,7 +1853,7 @@ export function stopAudio() {
         if (scheduler) scheduler.stop();
 
         // Also explicitly evaluate silence
-        internalEvaluate('silence');
+        internalEvaluate('silence', false);
     }
 }
 
@@ -1896,8 +2017,11 @@ function switchCodeAtCycle(previous: PatternQuery, next: PatternQuery): PatternQ
     return switchCodeAtCycleList([previous, next], [stage]);
 }
 
-function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: QueuedCodeCycle[]): PatternQuery {
+function switchCodeAtCycleList(scores: PatternQuery[], explicitStages?: QueuedCodeCycle[]): PatternQuery {
     const stages = (explicitStages ?? queuedCodeCycles).slice();
+    const origins = [codeCycleOrigin];
+    for (const stage of stages) origins.push(stage.change.fromBeginning ? stage.boundary : origins[origins.length - 1]);
+    const patterns = scores.map((score, i) => origins[i] ? core.reify(score).late(origins[i]) as PatternQuery : score);
     if (!stages.length || patterns.length < 2) return patterns[0];
     return new core.Pattern((query: PatternQueryState) => {
         const { begin, end } = query.span;
@@ -1909,13 +2033,19 @@ function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: Queued
         const active: Array<{ stage: QueuedCodeCycle; pattern: PatternQuery }> = [];
         for (let i = 0; i < stages.length && i + 1 < patterns.length; i++) {
             const stage = stages[i];
-            if (!stage.applied && (!queuedCodeCycles.includes(stage) || !stage.change.current())) continue;
+            if (!stage.applied && (!queuedCodeCycles.includes(stage) || !stage.change.current())) {
+                // A change that is no longer wanted takes its tempo with it.
+                if (tempoIsQueued) queueMicrotask(planQueuedTempo);
+                continue;
+            }
             if (!stage.applied && endVal > stage.boundary && schedulerLastEnd >= stage.boundary) {
                 stage.applied = true;
                 queuedCodeCycles = queuedCodeCycles.filter((item) => item !== stage);
                 audioLayers.set('code-editor', stage.code);
-                if (stage.sourceBpm) lockTempoBpm(stage.sourceBpm);
+                codeCycleOrigin = origins[i + 1];
                 stage.change.committed();
+                // After this step of the scheduler the new tempo is the only one.
+                if (stage.change.cps) queueMicrotask(planQueuedTempo);
             }
             active.push({ stage, pattern: patterns[i + 1] });
         }
@@ -1942,9 +2072,6 @@ function switchCodeAtCycleList(patterns: PatternQuery[], explicitStages?: Queued
     });
 }
 
-type DraftAudioPattern = PatternQuery & Record<string, (value: unknown) => DraftAudioPattern>;
-const miniValue = (value: string | number) => typeof value === 'string' ? mini.m(value) : value;
-
 export async function updateStrudel(
     state: SonicSessionState, onCodeUpdate?: (code: string) => void, atBarBoundary = false,
     draftTracks: Partial<Record<InstrumentType, string>> = {}, transportStart?: StudioTransportStartGate,
@@ -1960,19 +2087,7 @@ export async function updateStrudel(
             const source = draftTracks[trackId];
             const track = state.tracks[trackId];
             if (!source || source !== track.pattern || track.muted || (hasSolo && !track.solo)) continue;
-            const pattern = interpretStrudelDraft<DraftAudioPattern>(source, {
-                sound: (value) => core.s(mini.m(value)),
-                note: (value) => core.note(miniValue(value)),
-                index: (value) => core.n(miniValue(value)),
-                stack: (patterns) => core.stack(...patterns),
-                slowcat: (patterns) => core.slowcat(...patterns),
-                sineRange: applyStudioSineRange,
-                gardenEvent: applyStudioGardenEvent,
-                method: (pattern, name, value) => {
-                    if (typeof pattern[name] !== 'function') throw new Error(`The audio engine does not support ${name} on this track.`);
-                    return pattern[name](name === 's' || name === 'n' ? miniValue(value) : value);
-                },
-            });
+            const pattern = strudelDraftPattern<PatternQuery>(source);
             await prepareStudioSamples(source);
             if (updateGeneration !== studioUpdateGeneration) return;
             draftSlots.set(slot, pattern);
@@ -1996,9 +2111,20 @@ export async function evalStrudelCode(code: string) {
     await updateAudioLayer('main', code);
 }
 
+/** Editor text as the one-line expression the evaluator expects. Empty when nothing is left to play. */
+function prepareExpression(code: string, onTempo?: (bpm: number) => void) {
+    let trimmed = code.trim();
+    // Strip expr: prefix if someone passed a raw genome/track string.
+    if (trimmed.startsWith(EXPR_PREFIX)) {
+        trimmed = trimmed.slice(EXPR_PREFIX.length).trim();
+    }
+    // Clean common issues and wrap mini-notation note literals safely.
+    const sanitized = sanitizeCodeForEval(trimmed.replace(/^\)\s*/, ''), onTempo);
+    return wrapComplexNoteLiterals(sanitized).replace(/\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 // INTERNAL EVALUATION (The actual heavy lifting, formerly evalStrudelCode)
-// INTERNAL EVALUATION (The actual heavy lifting, formerly evalStrudelCode)
-async function internalEvaluate(code: string) {
+async function internalEvaluate(code: string, start = true) {
     if (typeof window === 'undefined') return;
     if (!isInitialized) return;
 
@@ -2006,29 +2132,11 @@ async function internalEvaluate(code: string) {
     const replEvaluate = window.__strudelEvaluate__;
     if (!replEvaluate) return;
 
-    let trimmed = code.trim();
-    if (!trimmed) {
-        return replEvaluate('s("~")');
+    const flatPrepared = prepareExpression(code);
+    if (!flatPrepared) {
+        return replEvaluate('s("~")', start);
     }
-
-    // Strip expr: prefix if someone passed a raw genome/track string.
-    if (trimmed.startsWith(EXPR_PREFIX)) {
-        trimmed = trimmed.slice(EXPR_PREFIX.length).trim();
-    }
-
-    // Clean common issues and wrap mini-notation note literals safely.
-    const normalized = trimmed.replace(/^\)\s*/, '');
-    const sanitized = sanitizeCodeForEval(normalized);
-    const prepared = wrapComplexNoteLiterals(sanitized);
-    if (!prepared) {
-        return replEvaluate('s("~")');
-    }
-
-    const startsWithDeclaration = /^(const|let|var|function)\s/.test(prepared);
-
-    const flattenCode = (src: string) =>
-        src.replace(/\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
-    const flatPrepared = flattenCode(prepared);
+    const startsWithDeclaration = /^(const|let|var|function)\s/.test(flatPrepared);
 
     // Wrap declarations so evaluation doesn't choke on top-level const/let.
     const codeToEval = startsWithDeclaration ? `(() => { ${flatPrepared}; })()` : flatPrepared;
@@ -2037,20 +2145,19 @@ async function internalEvaluate(code: string) {
     (window as Window & { __aetherLastEvaluatedCode__?: string }).__aetherLastEvaluatedCode__ = codeToEval;
     debugAudio('[AudioEngine] Evaluating Combined Stack:', codeToEval);
 
-    let result = await replEvaluate(codeToEval);
+    let result = await replEvaluate(codeToEval, start);
     if (!result && flatPrepared !== codeToEval) {
-        result = await replEvaluate(flatPrepared);
+        result = await replEvaluate(flatPrepared, start);
     }
     if (!result) {
         const error = replState?.evalError;
-        const method = error instanceof Error && /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(error.message);
-        if (method) throw new Error(`This pattern does not support the method ${method[1]}().`);
+        if (error instanceof Error && error.message.includes('is not a function')) throw new Error(patternProblem(error));
         throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
     }
 
     // Ensure scheduler is running
     const scheduler = getScheduler();
-    if (scheduler && !scheduler.started && typeof scheduler.start === 'function') {
+    if (start && scheduler && !scheduler.started && typeof scheduler.start === 'function') {
         console.log('[AudioEngine] Starting scheduler...');
         scheduler.start();
     }

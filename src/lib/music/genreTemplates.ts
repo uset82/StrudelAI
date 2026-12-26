@@ -1,17 +1,18 @@
 import { InstrumentType } from '@/types/sonic';
 import type { MusicContext, MusicIntent } from './musicIntent';
 import { parseDrumRateEdit } from './stemRate';
+import { findRecipe, GENRE_RECIPES, RECIPE_KEYS, type RecipeKey } from './recipes';
 
 export type TrackMap = Record<InstrumentType, string | null>;
 
 export type GenreKey =
+    | RecipeKey
     | 'rock'
     | 'punk'
     | 'metal'
     | 'funk'
     | 'pop_funk'
     | 'pop'
-    | 'jazz'
     | 'hiphop'
     | 'salsa'
     | 'latin'
@@ -93,7 +94,18 @@ const tracks = (value: Partial<TrackMap>): TrackMap => ({
     ...value,
 });
 
+const templateFromRecipe = (id: RecipeKey): GenreTemplate => {
+    const { names, hints = [], bpm, key, thought, play, avoid } = GENRE_RECIPES[id];
+    const base = (['drums', 'bass', 'melody'] as const).filter(role => play[role]);
+    return {
+        id, aliases: [...names, ...hints], intentTags: [...names], bpm, key, scale: key, thought, tracks: tracks(play),
+        requiredTracks: play.melody ? base : [...base, 'voice'],
+        qualityNotes: avoid.map(what => `Avoid ${what}`),
+    };
+};
+
 export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
+    ...Object.fromEntries(RECIPE_KEYS.map(key => [key, templateFromRecipe(key)])) as Record<RecipeKey, GenreTemplate>,
     rock: {
         id: 'rock',
         aliases: ['rock', 'classic rock', 'guitar rock', 'power chord', 'riff'],
@@ -191,22 +203,6 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         requiredTracks: ['drums', 'bass', 'melody'],
         qualityNotes: ['Memorable hook', 'Low distortion', 'Moderate density'],
     },
-    jazz: {
-        id: 'jazz',
-        aliases: ['jazz', 'swing', 'jazzy'],
-        intentTags: ['jazz', 'walking-bass', 'chords'],
-        bpm: 92,
-        key: 'D minor',
-        scale: 'D minor',
-        thought: 'Jazz: brushed-feel percussion, walking bass, and warm piano-like chord color.',
-        tracks: tracks({
-            drums: "stack(s('~ RolandTR808_sd ~ RolandTR808_sd').gain(0.38).hpf(450), s('RolandTR909_hh ~ RolandTR909_hh ~').gain(0.16).hpf(6500), s('~ ~ RolandTR808_bd ~').gain(0.5))",
-            bass: "note(m('d2 f2 a1 c2 e2 f2 a1 c2')).s('triangle').att(0.01).decay(0.28).lpf(520).gain(0.62).slow(2)",
-            melody: "note(m('<d4 f4 a4> ~ <c4 e4 g4> ~')).s('piano').decay(0.25).room(0.32).lpf(4200).gain(0.34).slow(2)",
-        }),
-        requiredTracks: ['bass', 'melody'],
-        qualityNotes: ['Soft drums', 'Walking contour', 'Warm chords'],
-    },
     hiphop: {
         id: 'hiphop',
         aliases: ['hip hop', 'hip-hop', 'rap', 'rap beat', 'boom bap', 'trap'],
@@ -271,7 +267,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('~ ~ RolandTR808_bd ~').gain(0.82).lpf(210), s('~ ~ RolandTR909_sd ~').gain(0.62).hpf(470).delay(0.18), s('RolandTR909_hh ~ RolandTR909_hh ~').gain(0.12).hpf(6400), s('~ RolandTR909_rim ~ RolandTR909_rim').gain(0.16).hpf(1300).delay(0.28))",
             bass: "note(m('g1 ~ ~ d2 ~ bb1 ~ d2')).s('triangle').att(0.012).decay(0.38).lpf(360).gain(0.82).slow(2)",
-            melody: "note(m('~ <g3 bb3 d4> ~ <f3 a3 c4> ~ <eb3 g3 bb3> ~ <f3 a3 c4>')).s('square').att(0.004).decay(0.09).hpf(420).lpf(2100).delay(0.32).room(0.3).gain(0.32).slow(2)",
+            melody: "note(m('~ [g3,bb3,d4] ~ [f3,a3,c4] ~ [eb3,g3,bb3] ~ [f3,a3,c4]')).s('square').att(0.004).decay(0.09).hpf(420).lpf(2100).delay(0.32).room(0.3).gain(0.2).slow(2)",
             fx: "s('pink').hpf(sine.range(900, 4200).slow(8)).lpf(6800).delay(0.38).room(0.42).gain(sine.range(0.025, 0.12).slow(8))",
         }),
         requiredTracks: ['drums', 'bass', 'melody'],
@@ -339,7 +335,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('RolandTR808_bd*4').gain(0.95), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.75), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.32), s('RolandTR909_hh*8').gain(0.2))",
             bass: "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.01).decay(0.25).lpf(700).gain(0.7)",
-            melody: "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.2).room(0.35).lpf(5000).gain(0.35).slow(2)",
+            melody: "note(m('[c4,e4,g4] ~ [d4,f4,a4] ~')).s('piano').decay(0.2).room(0.35).lpf(5000).gain(0.26).slow(2)",
             fx: "s('pink').lpf(sine.range(500, 8000).slow(16)).gain(sine.range(0.05, 0.25).slow(16)).room(0.4)",
         }),
         requiredTracks: ['drums', 'bass'],
@@ -355,7 +351,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         thought: 'Ambient: slow evolving tones, no forced drums, heavy space, and gentle filter movement.',
         tracks: tracks({
             bass: "note(m('c2 ~ ~ ~ e2 ~ ~ ~')).s('sine').lpf(300).room(0.7).slow(4).gain(0.5)",
-            fx: "note(m('<c5 e5 g5> <g4 b4 d5>')).s('sine').slow(8).room(0.95).delay(0.6).lpf(1500).gain(0.4)",
+            fx: "note(m('[c5,e5,g5] [g4,b4,d5]')).s('sine').slow(8).room(0.95).delay(0.6).lpf(1500).gain(0.2)",
         }),
         requiredTracks: ['fx'],
         qualityNotes: ['No drums by default', 'Long timescale', 'Soft spectrum'],
@@ -387,7 +383,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('RolandTR909_bd ~ ~ RolandTR909_bd ~ RolandTR909_bd ~ ~').gain(0.96).lpf(220), s('~ ~ RolandTR909_sd ~ ~ RolandTR909_sd ~ RolandTR909_sd').gain(0.78).hpf(520), s('RolandTR909_hh*16').gain(0.18).hpf(7200), s('~ ~ ~ RolandTR909_oh ~ ~ RolandTR909_oh ~').gain(0.14).hpf(5600))",
             bass: "note(m('c1 c1 ~ eb1 c1 ~ g1 bb1')).s('sawtooth').att(0.006).decay(0.16).lpf(sine.range(220, 760).slow(2)).resonance(10).gain(0.72)",
-            melody: "stack(note(m('<c4 eb4 g4> ~ ~ <bb3 eb4 g4> ~ <c4 f4 g4> ~ ~')).s('square').att(0.003).decay(0.07).hpf(520).lpf(3400).room(0.16).gain(0.34), note(m('c5 ~ eb5 ~ g5 ~ bb5 ~')).s('supersaw').att(0.004).decay(0.08).hpf(900).lpf(4200).gain(0.2).slow(2))",
+            melody: "stack(note(m('[c4,eb4,g4] ~ ~ [bb3,eb4,g4] ~ [c4,f4,g4] ~ ~')).s('square').att(0.003).decay(0.07).hpf(520).lpf(3400).room(0.16).gain(0.2), note(m('c5 ~ eb5 ~ g5 ~ bb5 ~')).s('supersaw').att(0.004).decay(0.08).hpf(900).lpf(4200).gain(0.2).slow(2))",
             voice: null,
             fx: "stack(s('pink').hpf(sine.range(600, 12000).slow(8)).gain(sine.range(0.04, 0.18).slow(8)), note(m('c6 ~ c6 ~ eb6 ~ g6 ~')).s('square').att(0.001).decay(0.035).hpf(1200).crush(6).gain(0.14).every(4, rev))",
         }),
@@ -407,7 +403,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
             bass: "note(m('a1 a2 e2 a2 g1 g2 e2 g2')).s('square').att(0.004).decay(0.15).lpf(780).gain(0.62)",
             melody: "stack(note(m('a4 c5 d5 e5 g5 e5 d5 c5')).s('piano').att(0.002).decay(0.16).hpf(620).lpf(4300).delay(0.22).room(0.24).gain(0.3).slow(2), note(m('a5 ~ e5 ~ c5 ~ d5 ~')).s('sine').att(0.01).decay(0.18).hpf(700).lpf(3600).gain(0.16).slow(4))",
             voice: null,
-            fx: "stack(note(m('<a3 c4 e4> <g3 b3 e4>')).s('sine').slow(8).room(0.9).delay(0.48).lpf(1500).gain(0.24), s('pink').hpf(sine.range(1200, 9000).slow(16)).gain(sine.range(0.025, 0.12).slow(16)).room(0.55))",
+            fx: "stack(note(m('[a3,c4,e4] [g3,b3,e4]')).s('sine').slow(8).room(0.9).delay(0.48).lpf(1500).gain(0.13), s('pink').hpf(sine.range(1200, 9000).slow(16)).gain(sine.range(0.025, 0.12).slow(16)).room(0.55))",
         }),
         requiredTracks: ['drums', 'bass', 'melody'],
         qualityNotes: ['Pentatonic plucked lead suggests koto without unavailable samples', 'Retro octave bass', 'Cosmic pad/FX bed', 'No generic techno collapse'],
@@ -423,7 +419,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(note(m('c2 ~ ~ c2 ~ ~ c2 ~')).s('square').att(0.001).decay(0.055).lpf(130).gain(0.48), note(m('~ c6 ~ ~ c6 c6 ~ c6')).s('pink').att(0.001).decay(0.018).hpf(1800).crush(5).gain(0.12))",
             bass: "note(m('c1 ~ ~ g1 ~ eb1 ~ g1')).s('sine').att(0.02).decay(0.45).lpf(150).gain(0.58).slow(2)",
-            melody: "stack(note(m('c5 ~ g4 ~ eb5 ~ d5 ~')).s('square').att(0.001).decay(0.09).hpf(650).lpf(sine.range(900, 3600).slow(4)).crush(6).delay(0.18).gain(0.24), note(m('<c4 eb4 g4> ~ <g3 bb3 d4> ~')).s('sine').slow(8).room(0.88).lpf(1200).gain(0.2))",
+            melody: "stack(note(m('c5 ~ g4 ~ eb5 ~ d5 ~')).s('square').att(0.001).decay(0.09).hpf(650).lpf(sine.range(900, 3600).slow(4)).crush(6).delay(0.18).gain(0.24), note(m('[c4,eb4,g4] ~ [g3,bb3,d4] ~')).s('sine').slow(8).room(0.88).lpf(1200).gain(0.12))",
             voice: null,
             fx: "stack(s('pink').hpf(sine.range(200, 11000).slow(16)).gain(sine.range(0.02, 0.2).slow(16)).room(0.65), note(m('c6 ~ c6 ~ g5 c6 ~ eb6')).s('square').att(0.001).decay(0.03).hpf(1600).crush(4).gain(0.13).every(4, rev))",
         }),
@@ -441,7 +437,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('RolandTR909_bd*4').gain(0.98).lpf(190), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.7).hpf(620), s('~ RolandTR909_oh ~ RolandTR909_oh').gain(0.24).hpf(5600), s('RolandTR909_hh*16').gain(0.16).hpf(7600))",
             bass: "note(m('~ a1 ~ a1 ~ e2 ~ g1')).s('sawtooth').att(0.004).decay(0.16).lpf(sine.range(360, 980).slow(4)).resonance(9).gain(0.72)",
-            melody: "stack(note(m('a4 c5 e5 a5 e5 c5 a4 e4')).s('supersaw').att(0.006).decay(0.18).hpf(320).lpf(4200).room(0.42).delay(0.24).gain(0.38).slow(2), note(m('<a3 c4 e4> ~ <c4 e4 a4> ~ <e4 g4 b4> ~ <g4 b4 e5> ~')).s('supersaw').att(0.02).decay(0.42).hpf(260).lpf(sine.range(1600, 5200).slow(8)).room(0.72).delay(0.36).gain(0.24).slow(4))",
+            melody: "stack(note(m('a4 c5 e5 a5 e5 c5 a4 e4')).s('supersaw').att(0.006).decay(0.18).hpf(320).lpf(4200).room(0.42).delay(0.24).gain(0.38).slow(2), note(m('[a3,c4,e4] ~ [c4,e4,a4] ~ [e4,g4,b4] ~ [g4,b4,e5] ~')).s('supersaw').att(0.02).decay(0.42).hpf(260).lpf(sine.range(1600, 5200).slow(8)).room(0.72).delay(0.36).gain(0.14).slow(4))",
             voice: null,
             fx: "stack(s('pink').hpf(sine.range(450, 15000).slow(8)).gain(sine.range(0.03, 0.28).slow(8)).room(0.45), note(m('a5 b5 c6 e6 a6 e6 c6 b5')).s('sine').fast(2).hpf(900).lpf(sine.range(1800, 8000).slow(8)).delay(0.3).gain(0.13).slow(8), s('pink').hpf(sine.range(12000, 500).slow(16)).gain(sine.range(0.12, 0.02).slow(16)).room(0.65))",
         }),
@@ -459,7 +455,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('RolandTR909_bd*4').gain(1), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.75), s('RolandTR909_hh*16').gain(0.25))",
             bass: "note(m('a1 a2 a1 c2 a1 a2 d2 a1')).s('sawtooth').att(0.01).decay(0.18).lpf(sine.range(200, 2200).slow(1)).resonance(18).gain(0.8)",
-            fx: "note(m('<a3 c4 e4>')).s('sawtooth').lpf(sine.range(500, 3000).slow(2)).resonance(12).room(0.3).gain(0.35).slow(4)",
+            fx: "note(m('[a3,c4,e4]')).s('sawtooth').lpf(sine.range(500, 3000).slow(2)).resonance(12).room(0.3).gain(0.18).slow(4)",
         }),
         requiredTracks: ['drums', 'bass'],
         qualityNotes: ['Resonance is intentional', 'No extra lead clutter'],
@@ -828,7 +824,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "stack(s('~ ~ RolandTR909_bd ~ ~ ~ RolandTR909_sd ~').gain(0.28).lpf(900), s('~ ~ ~ RolandTR909_rd ~ ~ ~ ~').gain(0.06).hpf(6500))",
             bass: "note(m('f#1 ~ c#2 ~ a1 ~ c#2 ~')).s('sine').att(0.02).decay(0.35).lpf(180).gain(0.48)",
-            melody: "stack(note(m('<f#3 c#4 a4> ~ <g3 d4 b4> ~ <a3 e4 c#5> ~ <g3 d4 b4> ~')).s('piano').decay(0.32).room(0.55).gain(0.28), note(m('f#5 ~ e5 ~ g#5 e5 f#5 ~')).s('sine').att(0.04).decay(0.25).room(0.75).gain(0.16))",
+            melody: "stack(note(m('[f#3,c#4,a4] ~ [g3,d4,b4] ~ [a3,e4,c#5] ~ [g3,d4,b4] ~')).s('piano').decay(0.32).room(0.55).gain(0.2), note(m('f#5 ~ e5 ~ g#5 e5 f#5 ~')).s('sine').att(0.04).decay(0.25).room(0.75).gain(0.16))",
             voice: null,
             fx: null,
         }),
@@ -900,7 +896,7 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
         tracks: tracks({
             drums: "s('RolandTR909_bd ~ ~ RolandTR909_sd ~ ~').gain(0.22).slow(2)",
             bass: "note(m('c1 ~ ~ g1 ~ ~ eb1 ~ ~ g1 ~ ~')).s('triangle').att(0.02).decay(0.26).lpf(320).gain(0.42)",
-            melody: "stack(note(m('g4 eb4 d4 c4 ~ d4 eb4 g4 ~ f4 eb4 d4')).s('sine').att(0.02).decay(0.2).room(0.38).gain(0.28), note(m('<c3 eb3 g3> ~ ~ <g2 b2 d3> ~ ~')).s('piano').decay(0.26).room(0.32).gain(0.2))",
+            melody: "stack(note(m('g4 eb4 d4 c4 ~ d4 eb4 g4 ~ f4 eb4 d4')).s('sine').att(0.02).decay(0.2).room(0.38).gain(0.28), note(m('[c3,eb3,g3] ~ ~ [g2,b2,d3] ~ ~')).s('piano').decay(0.26).room(0.32).gain(0.15))",
             voice: null,
             fx: null,
         }),
@@ -997,41 +993,52 @@ export const GENRE_TEMPLATES: Record<GenreKey, GenreTemplate> = {
     },
 };
 
-const salsaPercussion: GenreTemplate = {
-    ...GENRE_TEMPLATES.salsa,
-    thought: 'Salsa percussion with a two-bar 3–2 son clave, conga open tones and a light cabasa pulse.',
-    requiredTracks: ['drums'],
-    tracks: tracks({ drums: GENRE_TEMPLATES.salsa.tracks.drums, bass: 'silence', melody: 'silence', voice: 'silence', fx: 'silence' }),
-};
+/** "Samba drums": the style's own percussion and nothing else. */
+const drumsOf = (template: GenreTemplate, thought = `${template.aliases[0][0].toUpperCase()}${template.aliases[0].slice(1)} drums at ${template.bpm} BPM.`): GenreTemplate => ({
+    ...template, thought, requiredTracks: ['drums'],
+    tracks: tracks({ drums: template.tracks.drums, bass: 'silence', melody: 'silence', voice: 'silence', fx: 'silence' }),
+});
+const salsaPercussion = drumsOf(GENRE_TEMPLATES.salsa, 'Salsa percussion with a two-bar 3–2 son clave, conga open tones and a light cabasa pulse.');
 
 const GENRE_PATTERNS: Array<[GenreKey, RegExp]> = [
     ['salsa', /\bsalsa\b/i],
     ['breakbeat_90s', /\b(90s\s+breakbeat|old\s+school\s+breakbeat|rave\s+breakbeat|big\s+beat|the\s+prodigy|prodigy|fatboy\s+slim|chemical\s+brothers)\b/i],
     ['dnb', /\b(dnb|drum\s*(?:and|&)\s*bass|jungle|breakbeat|pendulum|noisia)\b/i],
-    ['spacesynth', /\b(koto[-\s]*style\s+spacesynth|spacesynth|space\s+synth|synthwave|spacewave|chiptune|8-?bit|retrowave|vaporwave)\b/i],
+    ['spacesynth', /\b(koto[-\s]*style\s+spacesynth|spacesynth|space\s+synth|synthwave|spacewave|retrowave|vaporwave)\b/i],
     ['cinematic_electronic', /\b(cinematic\s+electronic|relay\s+and\s+capacitor|capacitor\s+sounds?|relay\s+sounds?|electroacoustic\s+cinematic)\b/i],
-    ['pop_funk', /\b(michael\s+jackson|mj|pop\s*funk|dance\s*pop\s*funk|rnb|r&b|soul|motown|prince|bruno\s*mars)\b/i],
+    ['pop_funk', /\b(michael\s+jackson|mj|pop\s*funk|dance\s*pop\s*funk|prince|bruno\s*mars)\b/i],
     ['italo_80s', /\b(italo|italo\s*disco|80s\s*techno|techno\s+italo\s+80s|italo\s+80s)\b/i],
-    ['hiphop', /\b(hip\s*hop|hip-hop|rap|boom\s*bap|trap|eminem|eminen|slim\s+shady|lo-?fi|lofi|drill|tupac|2pac|biggie|notorious\s+big|dr\s+dre|snoop\s+dogg|kanye|travis\s+scott|drake|kendrick(?:\s+lamar)?|j\s*cole)\b/i],
+    ['hiphop', /\b(hip\s*hop|hip-hop|rap|boom\s*bap|eminem|eminen|slim\s+shady|tupac|2pac|biggie|notorious\s+big|dr\s+dre|snoop\s+dogg|kanye|drake|kendrick(?:\s+lamar)?|j\s*cole)\b/i],
     ['punk', /\b(punk|pnuk|pop\s*punk|blink[-\s]*182|blink182|green\s*day|sum\s*41|nofx|ramones|the\s*offspring|offspring|fall\s*out\s*boy|paramore|my\s*chemical\s*romance|mcr|good\s*charlotte|bad\s*religion|sex\s*pistols|clash)\b/i],
     ['metal', /\b(metal|metall|metla|heavy\s*metal|metal\s*pesado|chug|double\s*kick|metallica|iron\s*maiden|megadeth|slayer|black\s*sabbath|pantera|slipknot|avenged\s*sevenfold|judas\s*priest|system\s+of\s+a\s+down|soad|rammstein)\b/i],
-    ['rock', /\b(rockl?|rokc|rocl|rokk|rock\s*en\s*espa[ñn]ol|guitar|guitarra|riff|power\s*chords?|distorted\s*guitar|guitarra\s*distorsionada|grunge|hard\s*rock|rock\s*pesado|folk|acoustic|ac[uú]stico|indie|alternative|nirvana|foo\s*fighters|ac\/?dc|led\s*zeppelin|queen|the\s*beatles|beatles|arctic\s*monkeys|radiohead|weezer|red\s*hot\s*chili\s*peppers|rhcp|oasis|pink\s*floyd|rolling\s*stones|deep\s*purple)\b/i],
+    ['rock', /\b(rockl?|rokc|rocl|rokk|rock\s*en\s*espa[ñn]ol|power\s*chords?|distorted\s*guitar|guitarra\s*distorsionada|grunge|hard\s*rock|rock\s*pesado|indie|alternative|nirvana|foo\s*fighters|ac\/?dc|led\s*zeppelin|queen|the\s*beatles|beatles|arctic\s*monkeys|radiohead|weezer|red\s*hot\s*chili\s*peppers|rhcp|oasis|pink\s*floyd|rolling\s*stones|deep\s*purple)\b/i],
     ['techno', /\b(techno|tekno|tehno|rave|industrial|tech house|electr[oó]nica|m[uú]sica\s*electr[oó]nica|daft\s*punk|kraftwerk|deadmau5|justice)\b/i],
-    ['jazz', /\b(jazz|jaz|jazzy|swing|blues|bossa(?:\s*nova)?|miles\s*davis|coltrane)\b/i],
-    ['funk', /\b(funk|fnuk|funky|groove|disco|nu-?disco|earth\s*wind\s*(?:and|&)\s*fire|chic|parliament|funkadelic)\b/i],
-    ['latin', /\b(latin|latino|m[uú]sica\s*latina|cumbia|reggaet[oó]n|reggaeton|bachata|bad\s*bunny|j\s*balvin|daddy\s*yankee|rosal[íi]a)\b/i],
-    ['reggae', /\b(reggae|dub(?!\s*step)|ska|bob\s*marley)\b/i],
-    ['trance', /\b(trance|uplifting|euphoric|edm|progressive|big room|festival|dubstep|bass\s*music|tiesto|tiësto|armin\s+van\s+buuren|skrillex|calvin\s*harris|david\s*guetta|avicii)\b/i],
+    ['funk', /\b(funk|fnuk|funky|parliament|funkadelic)\b/i],
+    ['latin', /\b(latin|latino|m[uú]sica\s*latina|rosal[íi]a)\b/i],
+    ['reggae', /\b(reggae|dub(?!\s*step)|bob\s*marley)\b/i],
+    ['trance', /\b(trance|edm|big room|tiesto|tiësto|armin\s+van\s+buuren|calvin\s*harris|david\s*guetta|avicii)\b/i],
     ['acid', /\b(acid|303|squelchy)\b/i],
     ['minimal', /\b(minimal|hypnotic|hipn[oó]tico)\b/i],
-    ['ambient', /\b(ambient|ambiental|m[uú]sica\s*ambiental|atmospheric|atmosf[eé]rico|chill|relax|relajante|calm|tranquilo|peaceful|dreamy|ethereal|soundscape|drone|meditation|meditaci[oó]n|brian\s*eno)\b/i],
-    ['house', /\b(house|hous|deep\s*house|groovy)\b/i],
-    ['pop', /\b(pop|catchy|radio|taylor\s*swift|dua\s*lipa|billie\s*eilish|lady\s*gaga)\b/i],
+    ['ambient', /\b(ambient|ambiental|m[uú]sica\s*ambiental|soundscape|drone|brian\s*eno)\b/i],
+    ['house', /\b(house|hous|deep\s*house)\b/i],
+    ['pop', /\b(pop|taylor\s*swift|dua\s*lipa|billie\s*eilish|lady\s*gaga)\b/i],
+];
+
+/** Moods and instruments. They decide only when the prompt names no style at all. */
+const MOOD_PATTERNS: Array<[GenreKey, RegExp]> = [
+    ['rock', /\b(guitar|guitarra|riff)\b/i],
+    ['funk', /\bgroove\b/i],
+    ['trance', /\b(uplifting|euphoric|progressive|festival)\b/i],
+    ['ambient', /\b(atmospheric|atmosf[eé]rico|chill|relax|relajante|calm|tranquilo|peaceful|dreamy|ethereal|meditation|meditaci[oó]n)\b/i],
+    ['house', /\bgroovy\b/i],
+    ['pop', /\b(catchy|radio)\b/i],
 ];
 
 export function detectGenre(prompt: string): GenreKey | null {
     const songKey = detectSpecificSong(prompt);
     if (songKey) return songKey;
+    const recipe = findRecipe(prompt);
+    if (recipe?.by === 'names') return recipe.key;
 
     // Call new artist/concept detector (added in 2.1) before falling back to generic patterns.
     // Assumption (noted per instructions): song-specific takes precedence, artist/concept next,
@@ -1043,6 +1050,10 @@ export function detectGenre(prompt: string): GenreKey | null {
     if (/\bacid(?:\s*303|\s*house|\s*groove)?\b/i.test(prompt)) return 'acid';
 
     for (const [genre, pattern] of GENRE_PATTERNS) {
+        if (pattern.test(prompt)) return genre;
+    }
+    if (recipe) return recipe.key;
+    for (const [genre, pattern] of MOOD_PATTERNS) {
         if (pattern.test(prompt)) return genre;
     }
     if (isElectronicBeatPrompt(prompt)) return 'techno';
@@ -1139,7 +1150,7 @@ export function detectArtistOrConcept(prompt: string): GenreKey | null {
     if (/\b(tiesto|tiësto|tiesto-style|tiesto style|tiësto style)\b/.test(p)) return 'trance';
     if (/\b(koto[-\s]*style|koto)\b.*\b(space\s*synth|spacesynth|synthwave)\b/.test(p)) return 'spacesynth';
     if (/\b(relay|capacitor)\b.*\b(cinematic|electronic|music|sound)\b|\b(cinematic|electronic)\b.*\b(relay|capacitor)\b/.test(p)) return 'cinematic_electronic';
-    if (/\b(armin van buuren|armin vanbuuren|above & beyond|aboveandbeyond|above and beyond|david guetta|calvin harris|martin garrix|skrillex|zedd|alesso|hardwell|avicii)\b/.test(p)) return 'trance';
+    if (/\b(armin van buuren|armin vanbuuren|above & beyond|aboveandbeyond|above and beyond|david guetta|calvin harris|martin garrix|zedd|alesso|hardwell|avicii)\b/.test(p)) return 'trance';
     if (/\b(daft\s*punk|kraftwerk|deadmau5|justice|the\s*prodigy|prodigy|fatboy\s*slim|chemical\s*brothers)\b/.test(p)) return 'techno';
 
     // Pop-Punk / Punk bands
@@ -1152,7 +1163,7 @@ export function detectArtistOrConcept(prompt: string): GenreKey | null {
     if (/\b(metallica|iron\s*maiden|megadeth|slayer|black\s*sabbath|pantera|slipknot|avenged\s*sevenfold|judas\s*priest|system\s+of\s+a\s+down|soad|rammstein)\b/.test(p)) return 'metal';
 
     // Hip-hop / Rap artists
-    if (/\b(eminem|eminen|slim\s+shady|tupac|2pac|biggie|notorious\s+big|dr\s+dre|snoop\s+dogg|kanye|travis\s+scott|drake|kendrick(?:\s+lamar)?|j\s*cole)\b/.test(p)) return 'hiphop';
+    if (/\b(eminem|eminen|slim\s+shady|tupac|2pac|biggie|notorious\s+big|dr\s+dre|snoop\s+dogg|kanye|drake|kendrick(?:\s+lamar)?|j\s*cole)\b/.test(p)) return 'hiphop';
 
     // Abstract / concept keywords
     if (/\b(ufo|alien|cosmic|space.*(signal|communicat|transmission)| (signal|communicat|transmission).*space|extraterrestrial|otherworldly|alien signal|cosmic signal|ufo communication)\b/.test(p)) return 'ambient';
@@ -1193,6 +1204,8 @@ export function getTemplateForPrompt(prompt: string, currentCode?: string): Genr
     if (/\b(?:triple\s*tap|triple|three\s*hit|3\s*hit)\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.triple_tap_drums;
     if (isDoubleTapDrumPrompt(prompt)) return GENRE_TEMPLATES.double_tap_drums;
     if (/\bsalsa\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return salsaPercussion;
+    const recipe = findRecipe(prompt);
+    if (recipe && GENRE_RECIPES[recipe.key].play.drums && isDrumOnlyPrompt(prompt)) return drumsOf(GENRE_TEMPLATES[recipe.key]);
     if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/i.test(prompt) && /\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.tight_clean_drums;
     if (/\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.clean_drums;
     if (isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.drums;
@@ -1247,8 +1260,9 @@ const applyIntentClears = (tracks: TrackMap, intent: MusicIntent): TrackMap => {
 };
 
 export function templateForIntent(intent: MusicIntent): GenreTemplate {
-    if (intent.templateId === 'salsa' && intent.targetTracks.length === 1 && intent.targetTracks[0] === 'drums') return salsaPercussion;
-    return GENRE_TEMPLATES[intent.templateId || 'generic'];
+    const template = GENRE_TEMPLATES[intent.templateId || 'generic'];
+    if (intent.targetTracks.length !== 1 || intent.targetTracks[0] !== 'drums') return template;
+    return template.id === 'salsa' ? salsaPercussion : template.id in GENRE_RECIPES ? drumsOf(template) : template;
 }
 
 export function buildIntentFallback(intent: MusicIntent, context: MusicContext, thought?: string): AgentUpdateResponse {

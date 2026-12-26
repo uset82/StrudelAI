@@ -68,7 +68,8 @@ export type RhythmRepairResult = {
 };
 
 const TRACK_IDS: InstrumentType[] = ['drums', 'bass', 'melody', 'voice', 'fx'];
-const GRID_STEPS_4_4 = new Set([1, 2, 4, 8, 12, 16, 24, 32]);
+// Three and six are triplets.
+const GRID_STEPS_4_4 = new Set([1, 2, 3, 4, 6, 8, 12, 16, 24, 32]);
 const GRID_STEPS_3_4 = new Set([3, 6, 12, 24]);
 const CLEAN_SLOW_FAST = new Set([0.5, 1, 2, 4, 8, 16]);
 
@@ -92,30 +93,25 @@ function miniBodies(code: string) {
     return bodies;
 }
 
+/** Steps at the top level, as Strudel plays them: a group such as [bd bd] or <~ bd> is one step, x@3 and x!3 are three. */
 function countLayerSteps(body: string) {
-    let depth = 0;
-    let steps = 0;
-    let token = false;
-    for (let i = 0; i < body.length; i++) {
-        const ch = body[i];
-        if (ch === '[' || ch === '<' || ch === '(') {
-            depth++;
-            continue;
-        }
-        if (ch === ']' || ch === '>' || ch === ')') {
-            depth = Math.max(0, depth - 1);
-            continue;
-        }
-        if (depth > 0) continue;
-        if (/\s|,/.test(ch)) {
-            if (token) steps++;
-            token = false;
-            continue;
-        }
-        token = true;
+    const steps = /^\s*\{[^]*\}%(\d+)\s*$/.exec(body);
+    if (steps) return Number(steps[1]);
+    let depth = 0, token = '', count = 0;
+    for (const ch of `${body} `) {
+        if ('[<({'.includes(ch)) depth++;
+        else if (']>)}'.includes(ch)) depth = Math.max(0, depth - 1);
+        if (depth > 0 || !/\s/.test(ch)) { token += ch; continue; }
+        if (token) count += Number(/[@!](\d+(?:\.\d+)?)$/.exec(token)?.[1] ?? 1);
+        token = '';
     }
-    if (token) steps++;
-    return steps;
+    return count;
+}
+
+/** "bd ~ sd ~, hh*8" plays two rows at once, each with its own steps. */
+function hasRows(body: string) {
+    let depth = 0;
+    return [...body].some(ch => { if ('[<({'.includes(ch)) depth++; else if (']>)}'.includes(ch)) depth--; return ch === ',' && depth === 0; });
 }
 
 function layerForBody(body: string): 'kick' | 'snare' | 'hat' | 'other' {
@@ -164,7 +160,7 @@ function repairDrumGrid(drums: string, timeSignature: ArrangementContext['timeSi
     const allowed = allowedSteps(timeSignature);
     let changed = false;
     const repaired = replaceMiniBodies(drums, (body) => {
-        if (layerForBody(body) === 'other') return body;
+        if (layerForBody(body) === 'other' || hasRows(body)) return body;
         const count = countLayerSteps(body);
         if (allowed.has(count)) return body;
         changed = true;
@@ -173,7 +169,8 @@ function repairDrumGrid(drums: string, timeSignature: ArrangementContext['timeSi
     return changed ? repaired : null;
 }
 
-function repairCycleDrift(tracks: TrackMap, clipLengthBars: number) {
+/** A pattern that lasts a whole number of bars drifts only when it has to fit a clip of a fixed length. */
+function repairCycleDrift(tracks: TrackMap, clipLengthBars: number, fixedLength: boolean) {
     let changed = false;
     const repairTrack = (code: string | null) => {
         if (!code) return code;
@@ -181,6 +178,7 @@ function repairCycleDrift(tracks: TrackMap, clipLengthBars: number) {
         if (!match) return code;
         const factor = Number(match[2]);
         if (!Number.isFinite(factor) || factor <= 0 || CLEAN_SLOW_FAST.has(factor)) return code;
+        if (Number.isInteger(factor) && factor <= 32 && (!fixedLength || match[1].toLowerCase() === 'fast')) return code;
         if (clipLengthBars % factor === 0) return code;
         changed = true;
         const target = factor >= 4 ? 4 : 2;
@@ -279,7 +277,7 @@ export function analyzeRhythm(input: RhythmAnalysisInput): RhythmReport {
             issues.push('off_grid_subdivision');
             repairs.push(`aligned the drum cycle from ${count} to ${nearestGrid(count, allowedSteps(input.arrangement?.timeSignature))} steps`);
         }
-        const drift = repairCycleDrift(input.tracks, clipLengthBars);
+        const drift = repairCycleDrift(input.tracks, clipLengthBars, Boolean(input.clipLengthBars || input.arrangement));
         if (drift) {
             issues.push('cycle_bar_drift');
             repairs.push('matched the slow/fast factor to the clip length');
@@ -357,7 +355,7 @@ export function repairRhythm(input: RhythmAnalysisInput): RhythmRepairResult {
         const repairedDrums = repairDrumGrid(drums, input.arrangement?.timeSignature);
         if (repairedDrums) tracks.drums = repairedDrums;
     }
-    const drift = repairCycleDrift(tracks, clipLengthBars);
+    const drift = repairCycleDrift(tracks, clipLengthBars, Boolean(input.clipLengthBars || input.arrangement));
     if (drift) tracks = drift;
     const currentDrums = track(tracks, 'drums');
     const currentBass = track(tracks, 'bass');

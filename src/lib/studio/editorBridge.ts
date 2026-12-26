@@ -1,9 +1,8 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { z } from 'zod';
-import { SUPPORTED_CHAINABLE, SUPPORTED_TOP_LEVEL } from '../../agents/StrudelCodeAudioValidationAgent/skills/validateMusicalSyntax';
 import { UNSAFE_CODE_PATTERN } from './codeSandbox';
 import { validateVibeCoderSyntax } from './codeStemSections';
-import { STUDIO_DRAFT_METHOD_NAMES } from './strudelDraft';
+import { adviceFor, STUDIO_FUNCTION_NAMES } from './strudelVocabulary';
 
 export const EDITOR_SOURCE_LIMIT = 32_768;
 export const EDITOR_DIFF_LIMIT = EDITOR_SOURCE_LIMIT * 4 + 512;
@@ -217,26 +216,36 @@ export function lineDiff(old: string, next: string) {
     return { diff, changedLines };
 }
 
-const ALLOWED_IDENTIFIERS = new Set([
-    ...SUPPORTED_TOP_LEVEL, ...SUPPORTED_CHAINABLE,
-    ...STUDIO_DRAFT_METHOD_NAMES, 'slowcat',
-    'sine', 'saw', 'square', 'tri', 'rand', 'perlin', 'cosine', 'saw2', 'square2', 'tri2', 'sine2',
-    'cosine2', 'time', 'true', 'false',
-]);
+const ALLOWED_IDENTIFIERS = new Set([...STUDIO_FUNCTION_NAMES, 'mini', 'time', 'true', 'false']);
 
 const MASKED_SYNTAX = new Set(['String', 'LineComment', 'BlockComment', 'Number']);
 const FORBIDDEN_CHANGED_SYNTAX = /[=;\x60[\]{}\\]|=>/;
 const IDENTIFIER = /[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*/gu;
 
+/** `x => x.rev()` as an argument. The x stands for the pattern: it takes calls, and nothing calls it. */
+const CHANGE = /^\(?\s*([a-z]\w{0,11})\s*\)?\s*=>\s*(?![\s{])/i;
+
 function scanCode(source: string) {
     const tree = javascriptLanguage.parser.parse(source);
     const parts: string[] = [];
+    const changes: { input: string; from: number; to: number }[] = [];
     let from = 0;
     let syntaxError = false;
     tree.iterate({
         enter(node) {
             if (node.type.isError) syntaxError = true;
-            if (!MASKED_SYNTAX.has(node.name)) return;
+            while (changes.length && changes[changes.length - 1].to <= node.from) changes.pop();
+            const parent = node.node.parent;
+            if (node.name === 'ArrowFunction' && parent?.name === 'ArgList') {
+                const change = CHANGE.exec(source.slice(node.from, node.to));
+                if (change) changes.push({ input: change[1], from: node.from, to: node.to });
+            }
+            // What the music needs besides names and calls: the lists of arrange([4, a], [8, b]), and changes.
+            const list = (node.name === '[' || node.name === ']') && parent?.name === 'ArrayExpression';
+            const arrow = node.name === 'Arrow' && changes.some(change => change.from === parent?.from);
+            const input = /^Variable(?:Name|Definition)$/.test(node.name) && !/^\s*\(/.test(source.slice(node.to))
+                && changes.some(change => change.input === source.slice(node.from, node.to));
+            if (!list && !arrow && !input && !MASKED_SYNTAX.has(node.name)) return;
             parts.push(source.slice(from, node.from), source.slice(node.from, node.to).replace(/[^\r\n]/g, ' '));
             from = node.to;
             return false;
@@ -269,7 +278,9 @@ function checkCode(source: string, prior?: string): { ok: boolean; diagnostics: 
     for (const code of changes) {
         if (FORBIDDEN_CHANGED_SYNTAX.test(code)) return invalid('An edited line contains syntax outside the supported Strudel expressions.');
         for (const [identifier] of code.matchAll(IDENTIFIER)) {
-            if (!ALLOWED_IDENTIFIERS.has(identifier)) return invalid('Unsupported identifier "' + identifier.slice(0, 100) + '" on an edited line.');
+            if (!ALLOWED_IDENTIFIERS.has(identifier)) {
+                return invalid(`Unsupported identifier "${identifier.slice(0, 100)}" on an edited line. ${adviceFor(identifier)}`.trimEnd());
+            }
         }
     }
     return { ok: true, diagnostics: [] };

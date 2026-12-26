@@ -18,6 +18,21 @@ export function parseDjBeatgrid(payload: unknown, durationSec: number): DjBeatgr
     return bpm === null && downbeat === null ? null : { bpm, downbeatSec: downbeat };
 }
 
+/** The beat nearest to a place in the track. */
+export function nearestBeat(bpm: number, downbeatSec: number, sec: number) {
+    const beat = 60 / bpm;
+    return downbeatSec + Math.max(Math.ceil(-downbeatSec / beat), Math.round((sec - downbeatSec) / beat)) * beat;
+}
+
+/**
+ * The place nearest to `toSec` that lies on the same part of its beat as `fromSec`. A jump there keeps the count:
+ * pressed a moment late it lands a moment after the cue, pressed early a moment before it.
+ */
+export function keepBeat(bpm: number, fromSec: number, toSec: number) {
+    const beat = 60 / bpm, apart = (fromSec - toSec) / beat, at = toSec + (apart - Math.round(apart)) * beat;
+    return at < 0 ? at + beat : at;
+}
+
 export interface DjPhaseTimeline {
     bpm: number;
     downbeatSec: number;

@@ -1,8 +1,11 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { LiveCommandOptions } from '../performanceProtocol';
+import { quartersIn } from '../../strudel/meter';
+import { plannedBar } from '../liveTake';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
-import { readCodeMixerStack } from '../codeMixerRouting';
+import { checkCodeScore } from '../codeMixerRouting';
+import { brokenSlotLimit } from '../liveSetlist';
 import {
     HOSTED_LANES,
     HOSTED_LANE_HAS_BASE_REVISION,
@@ -32,6 +35,9 @@ import {
     type HostedTakeStatus,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
+import { styleGuide } from '@/lib/music-agent/styleTraits';
+import { findSounds, noteName, SOUND_TYPES, soundExample, type SoundType } from '../soundFinder';
+import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import {
     isHostedSessionExpired,
     type HostedPairingStore,
@@ -123,7 +129,7 @@ export function defaultHintForHostedError(code: string): string {
         case 'mcp_session_not_found':
             return 'Re-initialize the MCP session and pair again with hosted_pair_request.';
         case 'tempo_locked':
-            return 'Tempo changes are allowed only between takes. Stop the current take first.';
+            return 'Inside a take a tempo change needs its place: add targetBar or timing, and bpmBars to let it glide. Later cues keep their bars.';
         default:
             return 'Check the request fields and studio state with hosted_help or hosted_take_status.';
     }
@@ -269,10 +275,12 @@ function verifyHexDigest(expectedHex: string | undefined, actualHex: string): bo
  * Canonicalize Studio Strudel source strings so `hosted_request_status` derives `applied`
  * identically to `tools/studio-hosted/contract.mjs` after browser normalization (`expr:` prefix,
  * quote style, numeric literals, `m("...")` mini-notation wrapper, and `silence` -> `s("~")`).
+ * A draft that passes the check is compared as the studio writes it, so `.every(4, rev)` matches `.every(4, x => x.rev())`.
  */
 export function canonicalHostedStudioSource(input: unknown): string {
     let text = typeof input === 'string' ? input : String(input ?? '');
-    text = text.trim();
+    const checked = validateStrudelDraft(text);
+    text = checked.ok ? checked.code : text.trim();
     while (/^expr:/i.test(text)) text = text.slice('expr:'.length).trim();
     while (text.endsWith(';')) text = text.slice(0, -1).trim();
 
@@ -419,23 +427,7 @@ function validateSetlistPlanForSession(
                     }
                 }
             }
-            if (cue.source) {
-                const stacked = readCodeMixerStack(cue.source);
-                if (stacked && stacked.parts.length > 0) {
-                    for (const part of stacked.parts) {
-                        const body = cue.source.slice(part.start, part.end);
-                        const checked = validateStrudelDraft(body);
-                        if (!checked.ok) {
-                            collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: part.stem, diagnostics: checked.diagnostics }]));
-                        }
-                    }
-                } else {
-                    const checked = validateStrudelDraft(cue.source);
-                    if (!checked.ok) {
-                        collectedDiagnostics.push(...toHostedDiagnostics(checked.diagnostics));
-                    }
-                }
-            }
+            if (cue.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(cue.source)));
         } else if (cue.kind === 'ramp') {
             const hasSingle = Boolean(cue.trackId && cue.to !== undefined);
             const hasList = Boolean(cue.ramps && cue.ramps.length > 0);
@@ -703,61 +695,8 @@ function validateSlotFillCommandForSession(
             ),
         };
     }
-    const constraints = slot.constraints;
-    if (constraints) {
-        if (constraints.maxGain !== undefined) {
-            for (const match of command.source.matchAll(/\.gain\(\s*([0-9]*\.?[0-9]+)\s*\)/g)) {
-                const g = Number(match[1]);
-                if (Number.isFinite(g) && g > constraints.maxGain + 1e-6) {
-                    return {
-                        ok: false,
-                        error: new HostedPairingError(
-                            'constraint_violation',
-                            `Slot "${slot.id}" limits gain to <= ${constraints.maxGain} (found ${g}).`,
-                            422,
-                        ),
-                    };
-                }
-            }
-        }
-        if (constraints.sounds && constraints.sounds.length > 0) {
-            const allowedSounds = new Set(constraints.sounds.map((s) => s.toLowerCase()));
-            for (const match of command.source.matchAll(/(?:\.s|s)\(\s*["']([^"']+)["']\s*\)/g)) {
-                const tokens = match[1].split(/[\s,<>[\]()]+/).map((t) => t.replace(/[:*!/].*$/, '').trim().toLowerCase()).filter((t) => t && t !== '~');
-                for (const tok of tokens) {
-                    if (!allowedSounds.has(tok)) {
-                        return {
-                            ok: false,
-                            error: new HostedPairingError(
-                                'constraint_violation',
-                                `Slot "${slot.id}" only permits sounds [${constraints.sounds.join(', ')}] (found "${tok}").`,
-                                422,
-                            ),
-                        };
-                    }
-                }
-            }
-        }
-        if (constraints.maxEventsPerBar !== undefined) {
-            const noteMatches = [...command.source.matchAll(/(?:note|s)\(\s*["']([^"']+)["']\s*\)/g)];
-            for (const m of noteMatches) {
-                const approxEvents = m[1].split(/\s+/).filter((t) => t && t !== '~').reduce((acc, tok) => {
-                    const mult = /\*(\d+)/.exec(tok);
-                    return acc + (mult ? Number(mult[1]) : 1);
-                }, 0);
-                if (approxEvents > constraints.maxEventsPerBar) {
-                    return {
-                        ok: false,
-                        error: new HostedPairingError(
-                            'constraint_violation',
-                            `Slot "${slot.id}" limits density to <= ${constraints.maxEventsPerBar} events per bar (estimated ${approxEvents}).`,
-                            422,
-                        ),
-                    };
-                }
-            }
-        }
-    }
+    const broken = slot.constraints && brokenSlotLimit(checked.reach, slot.constraints);
+    if (broken) return { ok: false, error: new HostedPairingError('constraint_violation', `Slot "${slot.id}": ${broken}`, 422) };
     return { ok: true };
 }
 
@@ -782,12 +721,13 @@ function validatePerformCommandForSession(
     }
     if (command.bpm !== undefined) {
         const takeState = session.snapshot.takeStatus?.state ?? session.snapshot.performance?.state;
-        if (takeState === 'running' || takeState === 'tail') {
+        const placed = command.targetBar !== undefined || command.timing !== undefined;
+        if (takeState === 'tail' || (takeState === 'running' && !placed)) {
             return {
                 ok: false,
                 error: new HostedPairingError(
                     'tempo_locked',
-                    'Performer mode can change tempo only between takes.',
+                    placed ? 'The last bars of the take are over.' : 'A tempo change inside a take needs targetBar or timing.',
                     409,
                 ),
             };
@@ -802,22 +742,7 @@ function validatePerformCommandForSession(
             }
         }
     }
-    if (command.source) {
-        const stacked = readCodeMixerStack(command.source);
-        if (stacked && stacked.parts.length > 0) {
-            for (const part of stacked.parts) {
-                const checked = validateStrudelDraft(command.source.slice(part.start, part.end));
-                if (!checked.ok) {
-                    collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: part.stem, diagnostics: checked.diagnostics }]));
-                }
-            }
-        } else {
-            const checked = validateStrudelDraft(command.source);
-            if (!checked.ok) {
-                collectedDiagnostics.push(...toHostedDiagnostics(checked.diagnostics));
-            }
-        }
-    }
+    if (command.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(command.source)));
     if (collectedDiagnostics.length > 0) {
         return {
             ok: false,
@@ -830,41 +755,45 @@ function validatePerformCommandForSession(
         };
     }
 
-    const currentBar = session.snapshot.takeStatus?.bar ?? session.snapshot.performance?.bar ?? 0;
-    const resolveBar = (c: HostedPerformCommand): number => {
-        if (c.targetBar !== undefined) return c.targetBar;
-        if (c.timing) {
-            return c.timing.quantize === 'next_phrase'
-                ? Math.ceil(c.timing.afterBar / 8) * 8 + 1
-                : c.timing.afterBar + 1;
-        }
-        return currentBar;
+    const take = session.snapshot.takeStatus, running = (take?.state ?? session.snapshot.performance?.state) === 'running';
+    const currentBar = take?.bar ?? session.snapshot.performance?.bar ?? 0;
+    const barMs = 60_000 * quartersIn(take?.meter ?? '4/4') / (take?.bpm ?? 120);
+    // Every take numbers its bars from 1. What was sent well before this one began belongs to other bars.
+    const takeBegan = take ? session.lastBrowserSyncAt - take.elapsedSeconds * 1000 - 4 * barMs : 0;
+    const placeOf = (c: HostedPerformCommand) => c.targetBar ?? (c.timing ? plannedBar(c.timing) : undefined);
+    const bar = running ? placeOf(command) ?? currentBar : undefined;
+    /** A move with a place counts on its bar of the take, any other one for as long as a bar lasts. */
+    const countsNow = (existing: StoredHostedPerformCommand, perform: HostedPerformCommand) => {
+        const place = running ? existing.targetBar ?? placeOf(perform) : undefined;
+        if (place !== undefined) return place === bar && existing.createdAt >= takeBegan;
+        return existing.createdAt > now - barMs && (bar === undefined || bar === currentBar);
     };
-    const barKey = resolveBar(command);
-    const hasScoreChange = Boolean(command.source || (command.edits && command.edits.length > 0));
+    // A rehearsal changes nothing, so it doesn't count.
+    const changesScore = (c: HostedPerformCommand) => !c.rehearse && Boolean(c.source || c.edits?.length);
+    const hasScoreChange = changesScore(command);
     const mixerOpsCount = (command.operations?.length ?? 0) + (command.ramps?.length ?? 0);
     let existingScoresOnBar = 0;
     let existingMixerOpsOnBar = 0;
+    let newest = 0;
     for (const existing of Object.values(session.commands ?? {})) {
-        if (existing.command.type !== 'perform') continue;
+        if (existing.command.type !== 'perform' || existing.command.rehearse) continue;
         if (existing.status === 'rejected' || existing.status === 'expired' || existing.status === 'cancelled') continue;
-        const existingBar = existing.targetBar ?? resolveBar(existing.command);
-        if (existingBar !== barKey) continue;
-        if (existing.command.source || (existing.command.edits && existing.command.edits.length > 0)) {
-            existingScoresOnBar += 1;
-        }
+        if (!countsNow(existing, existing.command)) continue;
+        newest = Math.max(newest, existing.createdAt);
+        if (changesScore(existing.command)) existingScoresOnBar += 1;
         existingMixerOpsOnBar += (existing.command.operations?.length ?? 0) + (existing.command.ramps?.length ?? 0);
     }
+    const retryAfterMs = bar === undefined ? Math.max(250, Math.ceil(newest + barMs - now)) : 1500;
     if (hasScoreChange && existingScoresOnBar >= 1) {
         return {
             ok: false,
             error: new HostedPairingError(
                 'rate_cap_exceeded',
-                `Performer mode allows at most 1 score change per bar (bar ${barKey} already has one).`,
+                `Performer mode allows at most 1 score change per bar (${bar === undefined ? 'the last one is less than a bar old' : `bar ${bar} already has one`}).`,
                 429,
                 undefined,
                 defaultHintForHostedError('rate_cap_exceeded'),
-                1500,
+                retryAfterMs,
             ),
         };
     }
@@ -873,11 +802,11 @@ function validatePerformCommandForSession(
             ok: false,
             error: new HostedPairingError(
                 'rate_cap_exceeded',
-                `Performer mode allows at most 8 mixer operations per bar (bar ${barKey} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
+                `Performer mode allows at most 8 mixer operations per bar (${bar === undefined ? 'this bar' : `bar ${bar}`} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
                 429,
                 undefined,
                 defaultHintForHostedError('rate_cap_exceeded'),
-                1500,
+                retryAfterMs,
             ),
         };
     }
@@ -2329,7 +2258,9 @@ export class HostedPairingService {
                 ackTarget && ackTarget.status === 'armed' && (ack?.status === 'applied' || ack?.status === 'expired'),
             );
             const timedStatus = ack?.status === 'armed' || ack?.status === 'expired' || ack?.targetBar !== undefined || ack?.actualBar !== undefined;
-            if (ack && ((!timed && timedStatus) || !ackTarget?.delivered ||
+            // Sent again, because the answer to the first one got lost. It changes nothing.
+            const repeated = Boolean(ackTarget?.delivered && ackTarget.status === ack?.status);
+            if (ack && !repeated && ((!timed && timedStatus) || !ackTarget?.delivered ||
                 (!completingReview && !completingArmed && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
                 (ack.status === 'applied' && !completingReview && !completingArmed && (!ackTarget.direct || !session.scopes.includes('control'))))) {
                 return preserveSweep({
@@ -2362,7 +2293,9 @@ export class HostedPairingService {
                         ((commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired') &&
                             commandUpdateTarget.reason === commandUpdate.reason));
                 const validTransition =
-                    (effectiveStatus === 'scheduled' && (commandUpdate.status === 'completed' || commandUpdate.status === 'cancelled')) ||
+                    (effectiveStatus === 'scheduled' && (commandUpdate.status === 'completed' || commandUpdate.status === 'cancelled' ||
+                        // A score that would play at once was rehearsed and held back.
+                        (commandUpdate.status === 'expired' && commandUpdateTarget?.command.type === 'perform'))) ||
                     (effectiveStatus === 'armed' && (commandUpdate.status === 'applied' || commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired'));
                 const canApplyUpdate =
                     session.scopes.includes('perform') &&
@@ -5086,7 +5019,7 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
-        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'source', 'edits', 'operations', 'ramps', 'bpm']);
+        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm', 'bpmBars', 'rehearse', 'anyway']);
         if (Object.keys(candidate).some((k) => !allowed.has(k))) {
             throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
         }
@@ -5098,15 +5031,20 @@ export class HostedPairingService {
                 ...(candidate.label !== undefined ? { label: candidate.label } : {}),
                 ...(candidate.timing !== undefined ? { timing: candidate.timing } : {}),
                 ...(candidate.targetBar !== undefined ? { targetBar: candidate.targetBar } : {}),
+                ...(candidate.beat !== undefined ? { beat: candidate.beat } : {}),
+                ...(candidate.forBeats !== undefined ? { forBeats: candidate.forBeats } : {}),
                 ...(candidate.source !== undefined ? { source: candidate.source } : {}),
                 ...(candidate.edits !== undefined ? { edits: candidate.edits } : {}),
                 ...(candidate.operations !== undefined ? { operations: candidate.operations } : {}),
                 ...(candidate.ramps !== undefined ? { ramps: candidate.ramps } : {}),
                 ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
+                ...(candidate.bpmBars !== undefined ? { bpmBars: candidate.bpmBars } : {}),
+                ...(candidate.rehearse !== undefined ? { rehearse: candidate.rehearse } : {}),
+                ...(candidate.anyway !== undefined ? { anyway: candidate.anyway } : {}),
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
-            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm.', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to the last beat of the bar in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
         }
         const command = parsedReq.data.command;
 
@@ -5170,7 +5108,7 @@ export class HostedPairingService {
         return outcome.value;
     }
 
-    /** Phase 5: Remote MCP `hosted_take_control` (opt-in `control` scope) — start or stop a live take. */
+    /** Phase 5: Remote MCP `hosted_take_control` (opt-in `control` scope) — start or stop a live take, or go back to the safe loop. */
     async mcpSubmitTakeControl(
         rawMcpSessionId: unknown,
         rawArgs: unknown,
@@ -5184,7 +5122,7 @@ export class HostedPairingService {
         const mcpStore = this.ensureMcpStore();
 
         if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
-            throw new HostedPairingError('invalid_input', 'hosted_take_control requires action ("start" or "stop").', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires action ("start", "stop", "save_loop" or "go_back").', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
         const allowed = new Set(['requestId', 'action', 'bars', 'tailSeconds', 'bpm', 'checkTake', 'sections']);
@@ -5205,7 +5143,7 @@ export class HostedPairingService {
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'take_control') {
-            throw new HostedPairingError('invalid_input', 'hosted_take_control requires valid action ("start" or "stop").', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires a valid action ("start", "stop", "save_loop" or "go_back").', 400);
         }
         const command = parsedReq.data.command;
 
@@ -5269,6 +5207,29 @@ export class HostedPairingService {
         return outcome.value;
     }
 
+    /** Remote MCP `hosted_sound_search`. It says nothing about the project, so it works before pairing too. */
+    async mcpSoundSearch(rawMcpSessionId: unknown, args: Record<string, unknown>, context?: HostedCallContext) {
+        await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { query = '', type, limit = 12 } = args;
+        if (typeof query !== 'string' || query.length > 80) throw new HostedPairingError('invalid_input', 'query is a text of up to 80 characters.', 400);
+        if (type !== undefined && !SOUND_TYPES.includes(type as SoundType)) throw new HostedPairingError('invalid_input', `type is one of ${SOUND_TYPES.join(', ')}.`, 400);
+        if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 40) throw new HostedPairingError('invalid_input', 'limit is a whole number from 1 to 40.', 400);
+        const sounds = findSounds(query, { type: type as SoundType | undefined, limit: Number(limit) }).map(sound => ({
+            name: sound.name, type: sound.type, about: sound.about,
+            ...sound.range && { range: sound.range.map(noteName).join(' to ') },
+            example: soundExample(sound),
+        }));
+        return { sounds, ...!sounds.length && { hint: `Nothing matches. Try one plain word, or a type: ${SOUND_TYPES.join(', ')}.` } };
+    }
+
+    /** Remote MCP `hosted_style_guide`: how a genre works. Like the sound search it says nothing about the project. */
+    async mcpStyleGuide(rawMcpSessionId: unknown, args: Record<string, unknown>, context?: HostedCallContext) {
+        await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { style = '' } = args;
+        if (typeof style !== 'string' || style.length > 80) throw new HostedPairingError('invalid_input', 'style is a text of up to 80 characters.', 400);
+        return styleGuide(style);
+    }
+
     /** Phase 6: Remote MCP `hosted_help` — returns server version, tools with scopes, limits, poll defaults, and pairing state. */
     async mcpHelp(rawMcpSessionId: unknown, context?: HostedCallContext) {
         const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
@@ -5304,10 +5265,14 @@ export class HostedPairingService {
                 maxStemGain: 1.0,
                 masterCeilingDbfs: -1,
             },
-            resources: ['studio://playbook', 'studio://hooks', 'studio://bench'],
+            resources: ['studio://playbook', 'studio://strudel', 'studio://hooks', 'studio://bench'],
+            /** The same text as studio://strudel, for clients that cannot read resources. */
+            strudelGuide: STRUDEL_GUIDE,
             prompts: ['perform_setlist', 'copilot_answer'],
             tools: [
                 { name: 'hosted_help', scopes: [] },
+                { name: 'hosted_sound_search', scopes: [] },
+                { name: 'hosted_style_guide', scopes: [] },
                 { name: 'hosted_pair_request', scopes: [] },
                 { name: 'hosted_pair_redeem', scopes: [] },
                 { name: 'hosted_project_read', scopes: ['read'] },

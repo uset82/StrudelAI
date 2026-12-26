@@ -99,8 +99,8 @@ assert.equal(detectGenre('something like eminen'), 'hiphop');
 assert.equal(detectGenre('play some salsa'), 'salsa');
 assert.equal(detectGenre('toca una salsa'), 'salsa');
 assert.equal(validateGeneratedTracks(GENRE_TEMPLATES.latin.tracks, 'toca una salsa').valid, false);
-assert.equal(detectGenre('play cumbia'), 'latin');
-assert.equal(detectGenre('play reggaeton'), 'latin');
+assert.equal(detectGenre('play cumbia'), 'cumbia');
+assert.equal(detectGenre('play reggaeton'), 'reggaeton');
 assert.equal(validateGeneratedTracks(GENRE_TEMPLATES.latin.tracks, 'play some salsa').valid, false,
     'the old 808/clap and sine loop should fail salsa review');
 assert.equal(isPureChatGreeting('rock'), false, 'a one-word genre must not be mistaken for small-talk');

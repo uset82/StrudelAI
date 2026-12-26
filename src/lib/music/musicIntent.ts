@@ -9,6 +9,7 @@ import {
     isHumanizePrompt,
     isRepairPrompt,
 } from './genreTemplates';
+import { findRecipe, GENRE_RECIPES } from './recipes';
 import { parseDrumRateEdit, type DrumRateEdit } from './stemRate';
 
 export type MusicIntentKind =
@@ -257,6 +258,10 @@ function drumTemplateForPrompt(prompt: string): GenreKey {
     if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/.test(prompt) && /\bclean\s+drums?\b/.test(prompt)) return 'tight_clean_drums';
     if (hasBlinkReference(prompt)) return 'pop_punk_drums';
     if (/^(?:low|lower|deeper)$/.test(prompt) || /\b(?:low|lower|deeper)\s+drums?\b/.test(prompt)) return 'low_drums';
+    // "Samba drums" have a pattern of their own. "Add some swing to the drums" is about the feel.
+    const recipe = findRecipe(prompt);
+    if (recipe && GENRE_RECIPES[recipe.key].play.drums && (recipe.by === 'names' || recipe.key !== 'swing')) return recipe.key;
+    if (/\bswing\b/.test(prompt)) return 'humanized_drums';
     if (/\bmetal\b|\bdouble\s*kick\b/.test(prompt)) return 'metal_double_kick';
     if (/\bboom\s*bap\b|\bhip\s*hop\b|\bhip-hop\b/.test(prompt)) return 'boom_bap_drums';
     if (/\bdnb\b|\bdrum\s*(?:and|&)\s*bass\b|\bjungle\b|\bbreakbeat\b/.test(prompt)) return 'dnb_breakbeat';
@@ -266,7 +271,7 @@ function drumTemplateForPrompt(prompt: string): GenreKey {
 }
 
 function isVocalBedHipHopPrompt(prompt: string) {
-    return /\b(hip\s*hop|hip-hop|rap|boom\s*bap|trap|eminem|eminen|slim\s+shady)\b/.test(prompt)
+    return /\b(hip\s*hop|hip-hop|rap|boom\s*bap|eminem|eminen|slim\s+shady)\b/.test(prompt)
         && !/\b(melod(?:y|ic)|hook|lead|topline|piano|sample|chords?|keys|arp|arpeggio)\b/.test(prompt);
 }
 
@@ -328,6 +333,20 @@ function isStemRefinementPrompt(prompt: string) {
     }
     if (!/\b(the|this|that|a|an|my)\b/.test(p) && !/^(?:more|less|add|drop|make|change|fix)\b/.test(p)) return false;
     return stemFromPrompt(p) !== null;
+}
+
+/** "Play some swing" names the music; "add some swing" and "make it swing" ask for a feel. */
+function asksForSwingMusic(prompt: string) {
+    const recipe = findRecipe(prompt);
+    return (recipe?.key === 'swing' && recipe.by === 'names')
+        || /^(?:please\s+)?(?:play|make|create|generate|write|give\s+me|toca|pon|haz)(?:\s+(?:me|us|some|a|an|un|una|algo\s+de))*\s+swing(?:\s+(?:song|track|tune|loop|groove|canci[oó]n|tema))?$/i.test(prompt)
+        || /^swing$/i.test(prompt);
+}
+
+/** "Make it more cinematic" is about the song that is open. "Make a cinematic song" starts a new one. */
+function asksToShiftTheMood(prompt: string) {
+    return /^(?:please\s+)?(?:make|turn|get|keep)\s+(?:it|this|that|everything|(?:the|my|this)\s+(?:song|track|music|mix|tune))\s+(?:sound\s+|feel\s+)?(?:(?:a\s+)?(?:bit|little|lot)\s+|slightly\s+|much\s+|way\s+|even\s+)?(?:more|less)\b/i.test(prompt)
+        || /^(?:hazlo|ponlo|que\s+(?:sea|suene))\s+(?:un\s+poco\s+|mucho\s+)?(?:m[aá]s|menos)\b/i.test(prompt);
 }
 
 export function routeMusicIntent(prompt: string, context: MusicContext): MusicIntent {
@@ -569,7 +588,9 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
 
     const explicitGenreBeforeHumanize = detectGenre(normalized);
     const explicitHumanizeLanguage = /\b(non\s*even|not\s+even|less\s+even|human|humanize|swing|syncop|too\s+straight|less\s+rigid|robotic|mechanical|stiff)\b/i.test(normalized);
-    if (isHumanizePrompt(normalized) && (!explicitGenreBeforeHumanize || explicitHumanizeLanguage)) {
+    const startsNewMusic = Boolean(explicitGenreBeforeHumanize) && /^(?:please\s+)?(?:play|create|generate|write|compose|give\s+me|make(?:\s+me)?\s+(?:a|an|some)|toca|pon|haz(?:me)?\s+(?:un|una|algo)|crea|genera)\b/i.test(normalized)
+        && !/\b(?:it|this|that|less|more|the\s+(?:drums|beat|groove|song|mix|track|loop))\b/i.test(normalized);
+    if (isHumanizePrompt(normalized) && (!explicitGenreBeforeHumanize || (explicitHumanizeLanguage && !startsNewMusic)) && !asksForSwingMusic(normalized)) {
         if (context.isDrumOnly || isDrumOnlyPrompt(normalized)) {
             return buildIntent({
                 kind: 'modify_current_track',
@@ -660,6 +681,19 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
         }, context);
     }
 
+    if (context.activeTracks.length > 0 && asksToShiftTheMood(normalized)) {
+        return buildIntent({
+            kind: 'modify_current_track',
+            targetTracks: context.activeTracks,
+            preserveTracks: context.activeTracks,
+            clearTracks: [],
+            templateId: null,
+            referenceStyle: null,
+            nextBpm: context.currentBpm,
+            reason: 'Keep the open song and shift its mood instead of starting a new one.',
+        }, context);
+    }
+
     const genre = detectGenre(normalized);
     if (genre) {
         const templateId = genre === 'italo_80s' && contextLooksLikeItalo(context)
@@ -668,7 +702,8 @@ export function routeMusicIntent(prompt: string, context: MusicContext): MusicIn
         const isHipHopVocalBed = genre === 'hiphop' && isVocalBedHipHopPrompt(normalized);
         return buildIntent({
             kind: 'create_full_style',
-            targetTracks: isHipHopVocalBed ? ['drums', 'bass'] : ['drums', 'bass', 'melody'],
+            targetTracks: isHipHopVocalBed ? ['drums', 'bass']
+                : templateId in GENRE_RECIPES ? TRACK_IDS.filter(id => id in GENRE_RECIPES[templateId as keyof typeof GENRE_RECIPES].play) : ['drums', 'bass', 'melody'],
             preserveTracks: [],
             clearTracks: isHipHopVocalBed ? ['melody', 'voice'] : [],
             templateId,

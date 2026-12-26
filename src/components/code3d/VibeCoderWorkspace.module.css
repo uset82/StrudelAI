@@ -131,6 +131,7 @@
 }
 
 .splitGrid {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1.08fr) minmax(290px, 0.92fr);
     flex: 1 1 0%;
@@ -236,6 +237,55 @@
     box-shadow: 0 18px 42px rgba(2, 6, 3, 0.65);
     display: grid;
     gap: 10px;
+}
+
+/* While a proposal waits for an answer, Run and Stop stay in view below it. On a small screen the take panel makes room. */
+@media (min-width: 1100px) {
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > .stageArea { min-height: 9.5rem; }
+}
+@media (max-width: 1099px) {
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > [data-live-take] > :not(summary) { max-height: 9rem; }
+}
+
+/*
+ * Desktop: the open take panel stands beside the code, in the place of the tree, and scrolls on its own.
+ * Stacked above the code it left two and a half lines of the score visible during a take.
+ */
+@media (min-width: 1100px) {
+    .shell:has(> [data-live-take][open]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(300px, 42%, 440px);
+        grid-template-rows: repeat(4, auto) 1fr auto;
+    }
+
+    .shell:has(> [data-live-take][open]) > * {
+        grid-column: 1;
+    }
+
+    .shell:has(> [data-live-take][open]) > .header,
+    .shell:has(> [data-live-take][open]) > .stageArea ~ * {
+        grid-column: 1 / -1;
+    }
+
+    .shell:has(> [data-live-take][open]) > .header { grid-row: 1; }
+    .shell:has(> [data-live-take][open]) > .stageArea { grid-row: 5; }
+    .shell:has(> [data-live-take][open]) > .stageArea ~ * { grid-row: 6; }
+
+    .shell > [data-live-take][open] {
+        grid-column: 2;
+        grid-row: 2 / 6;
+        min-height: 0;
+        overflow: auto;
+        border-left: 1px solid var(--g3d-lichen, #223029);
+    }
+
+    .shell:has(> [data-live-take][open]) .splitGrid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .shell:has(> [data-live-take][open]) .visualizerCol {
+        display: none;
+    }
 }
 
 /* Tablet (768px–1099px, height >= 500px) */

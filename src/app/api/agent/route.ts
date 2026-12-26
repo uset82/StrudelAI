@@ -19,6 +19,9 @@ import {
     buildTemplateGrounding,
     getTemplateForPrompt,
 } from '@/lib/music/genreTemplates';
+import { INSTRUMENT_NAMES } from '@/lib/audio/instrumentCatalog';
+import { BREAKS } from '@/lib/audio/moreSoundCatalog';
+import { WAVETABLES } from '@/lib/audio/wavetables';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply } from '@/lib/music/musicIntent';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
@@ -309,7 +312,7 @@ const detectRequestedTracks = (prompt: string) => {
 };
 
 const isPlainRapVocalBedPrompt = (prompt: string) =>
-    /\b(?:rap(?:per)?|hip\s*hop|hip-hop|hiphop|boom\s*bap|trap|eminem|eminen|slim\s+shady)\b/i.test(prompt)
+    /\b(?:rap(?:per)?|hip\s*hop|hip-hop|hiphop|boom\s*bap|eminem|eminen|slim\s+shady)\b/i.test(prompt)
     && !/\b(melod(?:y|ic)|hook|lead|topline|piano|sample|chords?|keys|arp|arpeggio)\b/i.test(prompt);
 
 const RAP_VOCAL_BED_THOUGHT = 'Rap vocal-bed loop: punchy half-time drums, low sub bass, and open space for vocals. No melodic lead was added.';
@@ -500,8 +503,12 @@ You are performing at a LIVE CODING FESTIVAL. Your goal is to BUILD UP a track l
   - Techno kit (909): RolandTR909_bd, RolandTR909_sd, RolandTR909_cp, RolandTR909_hh, RolandTR909_oh, RolandTR909_rd, RolandTR909_rim
   - Classic kit (808): RolandTR808_bd, RolandTR808_sd, RolandTR808_cp, RolandTR808_hh, RolandTR808_oh, RolandTR808_cb, RolandTR808_perc
 - Tonal synth waveforms: square, triangle, sawtooth, sine, supersaw
+- Moving synths, from .wt(0) to .wt(1): ${Object.keys(WAVETABLES).join(', ')}, for example note("c2*4").s("wt_growl").wt(sine.slow(4))
+- Acid bass: note("c2 c3 c2 eb2").s("sawtooth").acidenv(0.8).lpq(12)
+- Chiptune: z_square, z_triangle, z_sawtooth, z_noise
+- Drum breaks of two bars: ${Object.keys(BREAKS).join(', ')}, for example s("break_jungle").splice(16, "0 1 2 5 4 3 6 7")
 - Noise: pink (use for texture/FX, not primary drums)
-- Piano sample: note(m("c4 e4 g4")).s("piano")
+- Recorded instruments, for example note(m("c4 e4 g4")).s("piano"): ${INSTRUMENT_NAMES.join(', ')}
 
 ## SOUND DESIGN REFERENCE
 
@@ -525,7 +532,7 @@ You are performing at a LIVE CODING FESTIVAL. Your goal is to BUILD UP a track l
 - Sub: note(m("c1*2")).s("sine").lpf(100).gain(0.9)
 
 ### LEADS/MELODY (mid-high frequencies)
-- Stab: note(m("<c4 eb4 g4>")).s("square").decay(0.1).hpf(300).room(0.2).gain(0.5)
+- Stab: note(m("[c4,eb4,g4]")).s("square").decay(0.1).hpf(300).room(0.2).gain(0.3)
 - Arp: note(m("c4 eb4 g4 c5")).s("sawtooth").lpf(2000).room(0.3).slow(2).gain(0.45)
 
 ### 90s RAVE SYNTHS (high resonance filters for that classic sound)
@@ -535,7 +542,7 @@ You are performing at a LIVE CODING FESTIVAL. Your goal is to BUILD UP a track l
 - Filter Sweep Lead: note(m("d4*8")).s("sawtooth").lpf(sine.range(400, 6000).slow(4)).resonance(18).room(0.15).gain(0.45)
 
 ### CHOIR/VOCALS (formant synthesis)
-- Choir: note(m("<c4 e4 g4>")).s("sawtooth").vowel("a").slow(2).room(0.8).gain(0.5)
+- Choir: note(m("[c4,e4,g4]")).s("choir").slow(2).room(0.8).gain(0.5)
 - Robot: note(m("c4 e4 g4 c5")).s("square").vowel("o").crush(6).room(0.3).slow(2)
 
 ### RISERS/SWEEPS/DROPS (tension and release - USE IN FX TRACK)
@@ -591,7 +598,7 @@ Input: "house" or "deep house" or "house music" or "groovy beat"
   "tracks": {
     "drums": "stack(s('RolandTR808_bd*4').gain(0.95), s('~ RolandTR909_cp ~ RolandTR909_cp').gain(0.75), s('~ RolandTR909_hh ~ RolandTR909_hh').gain(0.32), s('RolandTR909_hh*8').gain(0.2))",
     "bass": "note(m('c2 ~ ~ c2 ~ g1 ~ ~')).s('triangle').att(0.01).decay(0.25).lpf(700).gain(0.7)",
-    "melody": "note(m('<c4 e4 g4> ~ <d4 f4 a4> ~')).s('piano').decay(0.2).room(0.35).lpf(5000).gain(0.35).slow(2)",
+    "melody": "note(m('[c4,e4,g4] ~ [d4,f4,a4] ~')).s('piano').decay(0.2).room(0.35).lpf(5000).gain(0.26).slow(2)",
     "voice": null,
     "fx": "s('pink').lpf(sine.range(500, 8000).slow(16)).gain(sine.range(0.05, 0.25).slow(16)).room(0.4)"
   }
@@ -607,7 +614,7 @@ Input: "ambient" or "atmospheric" or "chill" or "relax" or "calm"
     "bass": "note(m(\\"c2 ~ ~ ~ e2 ~ ~ ~\\")).s(\\"sine\\").lpf(300).room(0.7).slow(4).gain(0.5)",
     "melody": null,
     "voice": null,
-    "fx": "note(m(\\"<c5 e5 g5> <g4 b4 d5>\\")).s(\\"sine\\").slow(8).room(0.95).delay(0.6).lpf(1500).gain(0.4)"
+    "fx": "note(m(\\"[c5,e5,g5] [g4,b4,d5]\\")).s(\\"sine\\").slow(8).room(0.95).delay(0.6).lpf(1500).gain(0.24)"
   }
 }
 
@@ -650,7 +657,7 @@ Input: "trance" or "uplifting" or "euphoric"
     "bass": "note(m('~ a1 ~ a1 ~ a1 ~ a1')).s('sawtooth').att(0.01).decay(0.25).lpf(900).resonance(8).gain(0.7)",
     "melody": "note(m('a4 c5 e5 a5 e5 c5 a4 e4')).s('supersaw').att(0.01).decay(0.22).lpf(3200).room(0.45).delay(0.22).gain(0.45).slow(2)",
     "voice": null,
-    "fx": "stack(note(m('<a4 c5 e5> <e4 g4 b4>')).s('sine').slow(8).room(0.9).delay(0.5).lpf(2200).gain(0.25), s('pink').hpf(sine.range(500, 15000).slow(8)).gain(sine.range(0.1, 0.35).slow(8)))"
+    "fx": "stack(note(m('[a4,c5,e5] [e4,g4,b4]')).s('sine').slow(8).room(0.9).delay(0.5).lpf(2200).gain(0.15), s('pink').hpf(sine.range(500, 15000).slow(8)).gain(sine.range(0.1, 0.35).slow(8)))"
   }
 }
 
@@ -679,7 +686,7 @@ Input: "acid" or "acid house" or "303" or "squelchy"
     "bass": "note(m('a1 a2 a1 c2 a1 a2 d2 a1')).s('sawtooth').att(0.01).decay(0.18).lpf(sine.range(200, 2200).slow(1)).resonance(18).gain(0.8)",
     "melody": null,
     "voice": null,
-    "fx": "note(m('<a3 c4 e4>')).s('sawtooth').lpf(sine.range(500, 3000).slow(2)).resonance(12).room(0.3).gain(0.35).slow(4)"
+    "fx": "note(m('[a3,c4,e4]')).s('sawtooth').lpf(sine.range(500, 3000).slow(2)).resonance(12).room(0.3).gain(0.18).slow(4)"
   }
 }
 
@@ -693,7 +700,7 @@ Input: "progressive" or "progressive house" or "deep progressive"
     "bass": "note(m('g1 ~ ~ g1 ~ d2 ~ ~')).s('sawtooth').att(0.01).decay(0.25).lpf(sine.range(200, 900).slow(8)).gain(0.7)",
     "melody": "note(m('g4 bb4 d5 g5')).s('sine').att(0.01).decay(0.4).lpf(sine.range(900, 2600).slow(16)).room(0.55).delay(0.32).gain(0.32).slow(4)",
     "voice": null,
-    "fx": "stack(note(m('<g3 bb3 d4> <d3 f3 a3>')).s('sine').slow(16).room(0.95).delay(0.6).lpf(1200).gain(0.2), s('pink').hpf(sine.range(100, 14000).slow(16)).gain(sine.range(0.05, 0.35).slow(16)))"
+    "fx": "stack(note(m('[g3,bb3,d4] [d3,f3,a3]')).s('sine').slow(16).room(0.95).delay(0.6).lpf(1200).gain(0.12), s('pink').hpf(sine.range(100, 14000).slow(16)).gain(sine.range(0.05, 0.35).slow(16)))"
   }
 }
 
@@ -707,7 +714,7 @@ Input: "add angel voices" or "add heavenly choir" or "orchestra" or "orchestral"
     "drums": null,
     "bass": null,
     "melody": null,
-    "voice": "stack(note(m(\"<c4 e4 g4> <g4 b4 d5> <a4 c5 e5> <f4 a4 c5>\")).s(\"sawtooth\").vowel(\"a\").slow(8).room(0.95).delay(0.4).gain(0.4), note(m(\"<e4 g4 b4> <c5 e5 g5>\")).s(\"sine\").vowel(\"o\").slow(16).room(0.9).gain(0.3), note(m(\"c5 e5 g5 c6\")).s(\"triangle\").vowel(\"e\").slow(4).room(0.8).lpf(3000).gain(0.25))",
+    "voice": "stack(note(m(\"[c4,e4,g4] [g4,b4,d5] [a4,c5,e5] [f4,a4,c5]\")).s(\"sawtooth\").vowel(\"a\").slow(8).room(0.95).delay(0.4).gain(0.24), note(m(\"[e4,g4,b4] [c5,e5,g5]\")).s(\"sine\").vowel(\"o\").slow(16).room(0.9).gain(0.3), note(m(\"c5 e5 g5 c6\")).s(\"triangle\").vowel(\"e\").slow(4).room(0.8).lpf(3000).gain(0.25))",
     "fx": null
   }
 }
@@ -733,7 +740,7 @@ Input: "batucada" or "brazilian drums" or "samba" or "carnival" or "ANNA" or "Vi
   "tracks": {
     "drums": "stack(note(m(\\"c1*4\\")).s(\\"square\\").decay(0.12).lpf(100).gain(1), note(m(\\"~ c3 ~ c3\\")).s(\\"square\\").hpf(800).decay(0.06).room(0.15).gain(0.7), note(m(\\"~ g1 ~ ~\\")).s(\\"triangle\\").decay(0.25).lpf(180).gain(0.8), note(m(\\"c5 ~ c5 c5 ~ c5 c5 ~\\")).s(\\"pink\\").hpf(4000).decay(0.02).gain(0.35), note(m(\\"c6*16\\")).s(\\"pink\\").hpf(8000).decay(0.015).gain(0.25))",
     "bass": "note(m(\\"c2 c2 ~ c2 eb2 ~ c2 ~\\")).s(\\"sawtooth\\").lpf(sine.range(300, 900).slow(8)).decay(0.15).gain(0.75)",
-    "melody": "note(m(\\"<c4 eb4 g4> ~ ~ ~\\")).s(\\"square\\").decay(0.08).hpf(500).room(0.3).delay(0.2).gain(0.4).slow(2)",
+    "melody": "note(m(\\"[c4,eb4,g4] ~ ~ ~\\")).s(\\"square\\").decay(0.08).hpf(500).room(0.3).delay(0.2).gain(0.24).slow(2)",
     "voice": null,
     "fx": "note(m(\\"<c4 g4> <eb4 c4>\\")).s(\\"sawtooth\\").vowel(\\"a\\").decay(0.4).room(0.6).gain(0.3).slow(4)"
   }
@@ -1265,7 +1272,7 @@ User Request: ${prompt}`
 
         // Check if the AI returned raw Strudel code (common model failure)
         const strippedForCheck = stripMarkdown(raw);
-        const looksLikeRawCode = /^(stack\(|note\(|s\(|sound\(|m\(|\(\s*\(\s*\)\s*=>)/i.test(strippedForCheck.trim());
+        const looksLikeRawCode = /^(stack\(|note\(|n\(|chord\(|s\(|sound\(|m\(|\(\s*\(\s*\)\s*=>)/i.test(strippedForCheck.trim());
         if (looksLikeRawCode) {
             console.log('[API/Agent] Detected raw Strudel code, treating as single-track code output');
             const sanitizedCode = cleanStrudelCode(sanitizeGeneratedCode(strippedForCheck));

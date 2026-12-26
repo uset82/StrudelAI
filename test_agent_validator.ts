@@ -130,9 +130,25 @@ test('handles stack() with multiple voices', () => {
 console.log('\n📦 Phase 5 — validateMusicalSyntax');
 
 test('valid cello melody passes', () => {
-  const r = validateMusicalSyntax("note('c d eb f').s('cello').reverb(0.3)");
+  const r = validateMusicalSyntax("note('c d eb f').s('cello').room(0.3)");
   expect(r.valid).toBeTrue();
   expect(r.errors.length).toBe(0);
+});
+
+test('words that Strudel does not have are repaired', () => {
+  const r = validateMusicalSyntax("note('c d eb f').s('cello').bank('x').reverb(0.3).lowpass(800).volume(0.5)");
+  expect(r.valid).toBeFalse();
+  expect(r.errors[0].suggestedPatch ?? '').toBe("note('c d eb f').s('cello').room(0.3).lpf(800).gain(0.5)");
+  expect(validateMusicalSyntax("note('c4').vowel('x')").errors[0].suggestedPatch ?? '').toBe("note('c4').vowel(\"a\")");
+  expect(validateMusicalSyntax("note('c4').s('piano').fetch(1)").errors[0].suggestedPatch === undefined).toBeTrue();
+});
+
+test('changes, scales and chords pass', () => {
+  for (const code of [
+    'n("0 2 4 6").scale("C:minor").s("piano").every(4, x => x.rev())',
+    'chord("<C^7 Am7 Dm7 G7>").voicing().s("epiano").off(1/8, x => x.add(note(12)).gain(.4))',
+    's("bd(3,8), hh*8").sometimes(x => x.speed(2))',
+  ]) expect(validateMusicalSyntax(code).errors.map(e => e.message).join()).toBe('');
 });
 
 test('valid drum pattern passes', () => {
@@ -410,7 +426,7 @@ test('unavailable preview leaves syntax validation and reports the measurement s
 console.log('\n📦 Phase 12 — Full Pipeline Integration');
 
 test('valid cello melody → approved', async () => {
-  const r = await validateStrudelCode("note('c d eb f').s('cello').reverb(0.3)", {
+  const r = await validateStrudelCode("note('c d eb f').s('cello').room(0.3)", {
     userPrompt: 'C minor cello melody',
     targetKey: 'C minor',
   });
@@ -557,7 +573,7 @@ async function main() {
       }
     }],
     ['valid cello melody → approved (async)', async () => {
-      const r = await validateStrudelCode("note('c d eb f').s('cello').reverb(0.3)", {
+      const r = await validateStrudelCode("note('c d eb f').s('cello').room(0.3)", {
         userPrompt: 'C minor cello melody',
         targetKey: 'C minor',
       });

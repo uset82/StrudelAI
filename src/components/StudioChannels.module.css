@@ -848,8 +848,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 5px 8px;
+    gap: 5px;
     padding: 5px 8px;
     background: linear-gradient(180deg, #152019 0%, #101913 100%);
     color: var(--g3d-bone, #eef2eb);
@@ -857,14 +856,9 @@
     font: 11.5px var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
 }
 
+/* All keys flow on from Run and Stop, so a narrow editor needs two rows and not three. */
 .toolbarPrimary,
-.toolbarSecondary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-}
+.toolbarSecondary { display: contents; }
 
 .liveToggle {
     display: inline-flex;
@@ -1155,6 +1149,33 @@
     color: var(--g3d-rust, #f29789);
 }
 
+/* The line is thin, so the button reaches past it to a full 44 px. */
+.footerFix {
+    position: relative;
+    z-index: 20;
+    border: 1px solid var(--g3d-lichen, #223029);
+    border-radius: 6px;
+    background: var(--g3d-loam, #101814);
+    padding: 1px 8px;
+    color: var(--g3d-bone, #eef2eb);
+    font: inherit;
+}
+
+.footerFix::after {
+    content: '';
+    position: absolute;
+    inset: -20px -6px -12px;
+}
+
+.footerFix:active {
+    transform: translateY(1px);
+}
+
+.footerFix:focus-visible {
+    outline: 2px solid var(--g3d-brass, #e6a652);
+    outline-offset: 2px;
+}
+
 .footerDot {
     width: 7px;
     height: 7px;
@@ -1176,6 +1197,19 @@
 .footerMetric {
     color: var(--g3d-sage, #b9c8ba);
 }
+
+.footerMeter {
+    height: 20px;
+    padding: 0 2px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 5px;
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.footerMeter:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
 
 .footerShortcut {
     margin-left: auto;
@@ -1207,7 +1241,7 @@
     }
     .toolbarSecondary {
         display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(7, minmax(0, 1fr));
         gap: 4px;
         width: 100%;
     }
@@ -1249,6 +1283,12 @@
     .footerDivider,
     .footerShortcut {
         display: none;
+    }
+    .footerMeter {
+        min-width: 52px;
+        height: 44px;
+        padding: 0 6px;
+        border-radius: 10px;
     }
     .footerItem,
     .footerMetric {

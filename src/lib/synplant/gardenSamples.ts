@@ -56,10 +56,10 @@ export function resolveGardenSample(sound: string, sampleIndex?: number, note?: 
 async function registeredSample(sound: string, index?: number, note?: string | number): Promise<GardenSample | null> {
     const req = sampleRequest(sound, index);
     if (!req || typeof window === 'undefined') return null;
-    const { getSound, getSampleInfo } = await import('superdough');
+    const [{ getSound }, { sampleFor }] = await Promise.all([import('superdough'), import('../audio/studioSampleLoader')]);
     const data = getSound(req.id)?.data;
     if (data?.type !== 'sample' || !data.samples) return null; // Includes registered synth aliases such as bd.
-    const info = getSampleInfo({s:req.id, n:req.n, note}, data.samples);
+    const info = sampleFor({s:req.id, n:req.n, note}, data);
     return typeof info?.url === 'string' && Number.isFinite(info.playbackRate)
         ? { url: info.url, index: info.index, playbackRate: info.playbackRate } : null;
 }

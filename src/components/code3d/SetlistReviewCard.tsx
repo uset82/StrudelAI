@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import type { HostedPendingSetlistDraft, HostedSetlistCue } from '@/lib/studio/hostedLanes';
+import { tempoLabel } from '@/lib/studio/liveSetlist';
+import { controlRange } from '@/lib/studio/stripControls';
 import styles from './CodeDraftReviewCard.module.css';
 
 function describeCue(cue: HostedSetlistCue): string {
@@ -23,7 +25,9 @@ function describeCue(cue: HostedSetlistCue): string {
                 ? `${op.trackId} gain → ${op.gain.toFixed(2)}`
                 : op.type === 'set_mute'
                     ? `${op.trackId} mute ${op.muted ? 'on' : 'off'}`
-                    : `${op.trackId} solo ${op.solo ? 'on' : 'off'}`,
+                    : op.type === 'set_solo'
+                        ? `${op.trackId} solo ${op.solo ? 'on' : 'off'}`
+                        : `${op.trackId} ${controlRange(op.control).label.toLowerCase()} → ${op.value}${op.durationBars ? ` over ${op.durationBars} bars` : ''}`,
         );
         const ramps = (cue.ramps ?? []).map((r) => `${r.trackId} ramp from ${r.from.toFixed(2)} (${r.durationBars}b)`);
         return [...ops, ...ramps].join(' · ');
@@ -38,6 +42,7 @@ function describeCue(cue: HostedSetlistCue): string {
         if (cue.constraints?.sounds?.length) details.push(`sounds: ${cue.constraints.sounds.join(', ')}`);
         return details.join(' · ');
     }
+    if (cue.kind === 'tempo') return tempoLabel({ bpm: cue.bpm!, bars: cue.durationBars });
     return `Gate: ${cue.gate ?? 'stop'}`;
 }
 
@@ -81,9 +86,9 @@ export function SetlistReviewCard({
         >
             <div className={styles.header}>
                 <div>
-                    <span className={styles.badge}>Setlist proposal</span>
+                    <span>Setlist proposal</span>
                     <strong className={styles.title}>{plan.name}</strong>
-                    <span className={styles.subtitle}>
+                    <span>
                         {plan.cues.length} {plan.cues.length === 1 ? 'cue' : 'cues'}
                         {plan.bpm ? ` · ${plan.bpm} BPM` : ''}
                         {plan.endBar ? ` · ${plan.endBar} bars` : ''}
@@ -109,17 +114,18 @@ export function SetlistReviewCard({
                         Discard
                     </button>
                 </div>
+                {error && <p role="alert" className={styles.error}>{error}</p>}
             </div>
             <div className={styles.diffs}>
                 {plan.cues.map((cue) => (
                     <div key={cue.id} className={styles.section} data-setlist-cue-diff={cue.id}>
-                        <span className={styles.sectionLabel}>
+                        <span>
                             Bar {cue.bar} · {cue.kind} · {cue.label}
                         </span>
-                        <div className={styles.columns}>
+                        <div className={styles.diffGrid}>
                             <div className={styles.pane}>
-                                <span className={styles.paneTag}>Current</span>
-                                <pre className={styles.pre}>
+                                <div className={styles.paneTitle}>Current</div>
+                                <pre className={styles.code}>
                                     {cue.kind === 'score'
                                         ? (currentSource.slice(0, 260) + (currentSource.length > 260 ? '…' : ''))
                                         : cue.kind === 'slot'
@@ -128,14 +134,13 @@ export function SetlistReviewCard({
                                 </pre>
                             </div>
                             <div className={styles.pane}>
-                                <span className={styles.paneTag}>Proposed</span>
-                                <pre className={styles.pre}>{describeCue(cue)}</pre>
+                                <div className={styles.paneTitle}>Proposed</div>
+                                <pre className={styles.code}>{describeCue(cue)}</pre>
                             </div>
                         </div>
                     </div>
                 ))}
             </div>
-            {error && <p role="alert" className={styles.error}>{error}</p>}
         </section>
     );
 }

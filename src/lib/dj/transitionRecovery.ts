@@ -39,6 +39,7 @@ export type DjTransitionEditAction =
     | { kind: 'recall_hotcue'; deck: DjDeckId; slot: number }
     | { kind: 'fx_pad_toggle'; deck: DjDeckId; fx: string }
     | { kind: 'slicer_seek'; deck: DjDeckId }
+    | { kind: 'beat_jump'; deck: DjDeckId }
     | { kind: 'loop_pad'; deck: DjDeckId }
     | { kind: 'sampler_pad'; deck: DjDeckId }
     | { kind: 'cue_reference'; deck: DjDeckId }
@@ -96,6 +97,7 @@ export function getTransitionInvalidationReason(
             return `Transition cancelled: recalled Hot Cue ${action.slot + 1} on Deck ${action.deck}.`;
 
         case 'slicer_seek':
+        case 'beat_jump':
             return `Transition cancelled: beat-slice jump on Deck ${action.deck}.`;
 
         case 'loop_pad':
