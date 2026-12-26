@@ -17,7 +17,9 @@ export interface HomeWorkstationChromeProps {
     /** Opens the full studio workspace. */
     onOpenStudio: () => void;
     /** Navigates to a workspace view fragment (`#studio=arrange`, …). */
-    onOpenView: (view: 'code' | 'arrange' | 'garden') => void;
+    onOpenView: (view: 'code' | 'arrange' | 'garden' | 'hub') => void;
+    /** Optional real Studio settings popover rendered in the header. */
+    settings?: ReactNode;
     className?: string;
 }
 
@@ -29,7 +31,7 @@ export interface HomeWorkstationChromeProps {
  * vinyl sleeve is the deck's stand-in until the WebGL canvas mounts.
  */
 export function HomeWorkstationChrome({
-    deck, oled, composer, children, onOpenStudio, onOpenView, className,
+    deck, oled, composer, children, onOpenStudio, onOpenView, settings, className,
 }: HomeWorkstationChromeProps) {
     const focusComposer = () => document.getElementById('home-music-request')?.focus();
     return <div className={`${styles.chrome}${className ? ` ${className}` : ''}`}>
@@ -41,14 +43,16 @@ export function HomeWorkstationChrome({
             </span>
             <nav className={styles.links} aria-label="Home sections">
                 <button type="button" aria-current="page" onClick={focusComposer}>Studio</button>
-                <button type="button" onClick={() => onOpenView('garden')}>Explore</button>
-                <button type="button" onClick={() => onOpenView('code')}>Learn Strudel</button>
-                <button type="button" onClick={() => onOpenView('arrange')}>My Projects</button>
+                <button type="button" title="Explore Sound Garden (#studio=garden)" onClick={() => onOpenView('garden')}>Explore</button>
+                <button type="button" title="Open Strudel Code Studio (#studio=code)" onClick={() => onOpenView('code')}>Learn Strudel</button>
+                <button type="button" title="Open Project Library (#studio=hub)" onClick={() => onOpenView('hub')}>My Projects</button>
             </nav>
             <span className={styles.navEnd}>
-                <button type="button" className={styles.gear} aria-label="Studio settings" onClick={() => onOpenView('arrange')}>
-                    <Settings2 aria-hidden="true"/>
-                </button>
+                {settings ?? (
+                    <button type="button" className={styles.gear} aria-label="Studio settings" onClick={() => onOpenView('arrange')}>
+                        <Settings2 aria-hidden="true"/>
+                    </button>
+                )}
                 <button type="button" className={styles.open} aria-label="Open Studio" onClick={onOpenStudio}>Open Studio <ExternalLink aria-hidden="true"/></button>
             </span>
         </header>
