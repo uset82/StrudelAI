@@ -14,8 +14,10 @@ import {
     applyWorkstationBusParams,
     applyWorkstationStemMutes,
     buildWorkstationPlaybackCode,
+    bypassWorkstationBusForStudio,
     ensureWorkstationMasterBus,
     isWorkstationRecording,
+    silenceWorkstationBusFx,
     startWorkstationRecording,
     stopWorkstationRecording,
 } from '@/lib/audio/workstationMasterBus';
@@ -235,9 +237,20 @@ export function useWorkstationAudioController({
 
     const stop = useCallback(() => {
         playStartedAtRef.current = null;
+        silenceWorkstationBusFx();
         releasePresentationLayer();
         useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
     }, [releasePresentationLayer]);
+
+    const handoffUnmountLayer = useCallback(() => {
+        generationRef.current++;
+        cancelPendingReeval();
+        hasLayerRef.current = false;
+        useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
+        window.setTimeout(() => {
+            void updateAudioLayer('presentation', 'silence').catch(() => {});
+        }, 220);
+    }, [cancelPendingReeval]);
 
     const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string, atBarBoundary = false) => {
         try {
@@ -404,23 +417,18 @@ export function useWorkstationAudioController({
             }
             if (handoffOnUnmountRef.current) {
                 handoffOnUnmountRef.current = false;
-                generationRef.current++;
-                cancelPendingReeval();
-                hasLayerRef.current = false;
-                useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
-                window.setTimeout(() => {
-                    void updateAudioLayer('presentation', 'silence').catch(() => {});
-                }, 220);
+                handoffUnmountLayer();
             } else {
                 stop();
             }
+            bypassWorkstationBusForStudio();
             if (isWorkstationRecording()) {
                 void stopWorkstationRecording();
             }
             useWorkstationStore.getState().setIsRecording(false);
         };
     }, [
-        cancelPendingReeval, evaluateActiveWorkstation, play,
+        cancelPendingReeval, evaluateActiveWorkstation, handoffUnmountLayer, play,
         scheduleStrudelMacroReeval,
         startPlayback,
         stop,

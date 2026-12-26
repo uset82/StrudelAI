@@ -84,9 +84,9 @@ export function OledPerformanceMacros() {
         switch (id) {
             case 'dub_throw':
                 setWorkstationDelayTime(Math.min(1.2, (60 / effBpm) * 0.75));
-                store.setKnob('delay', Math.max(base.knobs.delay, 0.90));
-                store.setKnob('reverb', Math.max(base.knobs.reverb, 0.68));
-                store.setKnob('room', Math.max(base.knobs.room, 0.84));
+                store.setKnob('delay', Math.max(base.knobs.delay, 0.96));
+                store.setKnob('reverb', Math.max(base.knobs.reverb, 0.80));
+                store.setKnob('room', Math.max(base.knobs.room, 0.94));
                 break;
             case 'filter_rise':
                 setWorkstationDelayTime(null);

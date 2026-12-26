@@ -336,13 +336,13 @@
     height: 100%;
     min-height: 0;
 }
-.mixGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 6px 7px 4px; height: 100%; min-height: 0; }
+.mixGrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 4px 6px 3px; height: 100%; min-height: 0; }
 .macroBar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 4px;
-    padding: 4px 7px 6px;
+    padding: 3px 6px 5px;
     border-top: 1px solid #1f3127;
     background: linear-gradient(180deg, #0d1612, #080e0b);
 }
@@ -354,7 +354,7 @@
 }
 .macroBtn, .nudgeBtn {
     flex: 1 1 auto;
-    min-height: 26px;
+    min-height: 24px;
     padding: 0 7px;
     border: 1px solid #354c3d;
     border-radius: 5px;
@@ -392,16 +392,16 @@
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     justify-items: center;
-    gap: 3px;
+    gap: 2px;
     min-height: 0;
-    padding: 3px 2px;
+    padding: 2px 2px;
     border: 1px solid #1f2f26;
     border-radius: 3px;
     background: #101a15;
 }
 .stem[data-muted] .stemName { color: var(--grow-muted, #b9c8ba); }
-.stemName { color: var(--grow-text, #eef2eb); font: 650 17px/1.2 var(--font-ui, "Segoe UI", sans-serif); }
-.faderWell { display: flex; align-items: stretch; justify-content: center; gap: 4px; min-height: 45px; }
+.stemName { color: var(--grow-text, #eef2eb); font: 650 13px/1.15 var(--font-ui, "Segoe UI", sans-serif); }
+.faderWell { display: flex; align-items: stretch; justify-content: center; gap: 4px; min-height: 36px; }
 .channelFader { writing-mode: vertical-lr; direction: rtl; width: 44px; height: 100%; min-height: 0; accent-color: #c8af79; cursor: pointer; }
 .stemMeter { position: relative; width: 9px; background: #26352b; border-radius: 2px; overflow: hidden; }
 .stemFill {
@@ -411,8 +411,12 @@
 }
 .stemPills { display: flex; gap: 4px; }
 .stemMute, .stemSolo { flex: 1; }
+.screen:not(:popover-open):not(.compact) .stemPills button { min-height: 28px; min-width: 40px; padding: 0 7px; font-size: 12px; }
 .stemPills [aria-pressed="true"] { border-color: #c6ab78; box-shadow: inset 0 -3px #c6ab78; }
-.stemReadout { color: var(--grow-muted, #b9c8ba); font: 14px/1.2 var(--font-geist-mono), monospace; }
+.stemReadout { color: var(--grow-muted, #b9c8ba); font: 11px/1.1 var(--font-geist-mono), monospace; }
+.screen:popover-open .stemName { font-size: 17px; }
+.screen:popover-open .stemReadout { font-size: 14px; }
+.screen:popover-open .macroBtn, .screen:popover-open .nudgeBtn { min-height: 36px; font-size: 12px; }
 
 .arrange { display: grid; gap: 6px; padding: 7px; height: 100%; align-content: start; }
 .garden {
@@ -492,6 +496,20 @@
 
 @media (max-width: 560px) {
     .screen.compact { aspect-ratio: auto; height: 350px; }
+    .screen.compact:has(.pane:not([data-pane="code"])) { height: auto; min-height: 350px; }
+    .screen.compact .mixWrap { height: auto; }
+    .screen.compact .faderWell { height: 84px; min-height: 84px; }
+    .screen.compact .channelFader { height: 84px; }
+    .screen.compact .macroBar {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(44px, 1fr));
+        gap: 6px;
+        padding: 6px;
+    }
+    .screen.compact .macroLabel {
+        grid-column: 1 / -1;
+        margin: 0;
+    }
     .status { gap: 6px; padding: 4px 6px; flex-wrap: wrap; }
     .actions { width: 100%; margin: 0; }
     .actions button { flex: 1; padding: 0 5px; }

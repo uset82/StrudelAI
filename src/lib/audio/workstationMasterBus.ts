@@ -29,6 +29,7 @@ export interface WorkstationMasterBusNodes {
     delayFeedbackGain: GainNode | null;
     reverbSendGain: GainNode | null;
     reverbTone: BiquadFilterNode | null;
+    fxReturnGain: GainNode | null;
     trimGain: GainNode;
     limiter: DynamicsCompressorNode;
     analyser: AnalyserNode;
@@ -143,8 +144,13 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
     let delayFeedbackGain: GainNode | null = null;
     let reverbSendGain: GainNode | null = null;
     let reverbTone: BiquadFilterNode | null = null;
+    let fxReturnGain: GainNode | null = null;
     const initialRoom = knobToRoomSize(initialKnobs?.room ?? 0.42);
     try {
+        fxReturnGain = context.createGain();
+        fxReturnGain.gain.value = 1;
+        fxReturnGain.connect(trimGain);
+
         if (typeof context.createDelay === 'function') {
             delaySendGain = context.createGain();
             delaySendGain.gain.value = knobToDelaySend(initialKnobs?.delay ?? 0.18) * 0.72;
@@ -163,7 +169,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
             delaySendGain.connect(delayHp);
             delayHp.connect(delayNode);
             delayNode.connect(delayDamp);
-            delayDamp.connect(trimGain);
+            delayDamp.connect(fxReturnGain);
             delayDamp.connect(delayFeedbackGain);
             delayFeedbackGain.connect(delayNode);
         }
@@ -186,7 +192,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
                 reverbSendGain.connect(reverbHp);
                 reverbHp.connect(convolver);
                 convolver.connect(reverbTone);
-                reverbTone.connect(trimGain);
+                reverbTone.connect(fxReturnGain);
             }
         }
     } catch {
@@ -196,6 +202,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
         delayFeedbackGain = null;
         reverbSendGain = null;
         reverbTone = null;
+        fxReturnGain = null;
     }
 
     trimGain.connect(limiter);
@@ -219,6 +226,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
         delayFeedbackGain,
         reverbSendGain,
         reverbTone,
+        fxReturnGain,
         trimGain,
         limiter,
         analyser,
@@ -256,6 +264,7 @@ export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
     bus.filter.frequency.setTargetAtTime(knobToFilterHz(knobs.filter), now, timeConstant);
     bus.filter.Q.setTargetAtTime(knobToResonanceQ(knobs.resonance), now, timeConstant);
     bus.trimGain.gain.setTargetAtTime(knobToLevelGain(knobs.level), now, timeConstant);
+    bus.fxReturnGain?.gain.setTargetAtTime(1, now, 0.02);
     const roomSize = knobToRoomSize(knobs.room);
     if (bus.delaySendGain) {
         bus.delaySendGain.gain.setTargetAtTime(knobToDelaySend(knobs.delay) * 0.72, now, 0.02);
@@ -291,6 +300,41 @@ export function setWorkstationDelayTime(seconds: number | null): boolean {
         : Math.max(0.04, Math.min(1.4, seconds));
     bus.delayNode.delayTime.setTargetAtTime(target, bus.context.currentTime, 0.015);
     return true;
+}
+
+/**
+ * Smoothly ramp down master delay/reverb send, feedback, and wet return tails on transport Stop
+ * without creating a cold AudioContext. `applyWorkstationBusParams` restores them on Play.
+ */
+export function silenceWorkstationBusFx(): void {
+    if (typeof window === 'undefined') return;
+    const source = peekStudioMasterOutput();
+    if (!source) return;
+    const bus = attachedBuses.get(source);
+    if (!bus || bus.context.state === 'closed') return;
+    const now = bus.context.currentTime;
+    bus.delaySendGain?.gain.setTargetAtTime(0, now, 0.02);
+    bus.delayFeedbackGain?.gain.setTargetAtTime(0, now, 0.02);
+    bus.reverbSendGain?.gain.setTargetAtTime(0, now, 0.02);
+    bus.fxReturnGain?.gain.setTargetAtTime(0, now, 0.025);
+    bus.delayNode?.delayTime.setTargetAtTime(DEFAULT_DUB_DELAY_SEC, now, 0.02);
+}
+
+/**
+ * Restore unity-gain dry passthrough (keeping the -1 dBFS brickwall limiter active)
+ * when leaving Home for Studio workspaces so Home knobs never color Code/Arrange/DJ audio.
+ */
+export function bypassWorkstationBusForStudio(): void {
+    if (typeof window === 'undefined') return;
+    const source = peekStudioMasterOutput();
+    if (!source) return;
+    const bus = attachedBuses.get(source);
+    if (!bus || bus.context.state === 'closed') return;
+    const now = bus.context.currentTime;
+    bus.filter.frequency.setTargetAtTime(20000, now, 0.015);
+    bus.filter.Q.setTargetAtTime(0.7, now, 0.015);
+    bus.trimGain.gain.setTargetAtTime(1, now, 0.015);
+    silenceWorkstationBusFx();
 }
 
 /** Low-latency per-orbit Superdough gain muting/soloing for all 5 stem pads. */
