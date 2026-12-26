@@ -125,8 +125,27 @@ try {
                         const analyser = ctx.createAnalyser();
                         analyser.fftSize = 2048;
                         origConnect.call(split, analyser, index);
-                        return { analyser, samples: new Float32Array(analyser.fftSize) };
+                        const whole = ctx.createAnalyser();
+                        whole.fftSize = 32768;
+                        origConnect.call(split, whole, index);
+                        return { analyser, samples: new Float32Array(analyser.fftSize), whole, long: new Float32Array(whole.fftSize) };
                     });
+                    // The power of the next seconds, quarter by quarter without a gap.
+                    ctx.__qaPower = async seconds => {
+                        const block = ctx.sampleRate / 4, begin = ctx.currentTime;
+                        let sum = 0;
+                        for (let quarter = 1; quarter <= seconds * 4; quarter++) {
+                            while (ctx.currentTime < begin + quarter / 4) await new Promise(next => setTimeout(next, 5));
+                            const late = Math.round((ctx.currentTime - begin - quarter / 4) * ctx.sampleRate);
+                            for (const { whole, long } of channels) {
+                                whole.getFloatTimeDomainData(long);
+                                const end = long.length - late;
+                                if (end < block) throw new Error('The computer was too busy to measure the sound.');
+                                for (let i = end - block; i < end; i++) sum += long[i] ** 2;
+                            }
+                        }
+                        return sum / (seconds * ctx.sampleRate);
+                    };
                     ctx.__qaStereoRms = () => channels.map(({ analyser, samples }) => {
                         analyser.getFloatTimeDomainData(samples);
                         return Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
@@ -349,20 +368,10 @@ try {
     await pan.press('Enter');
 
     // Only the drums play. The top of the fader is 3.5 dB above 0 dB, so the level rises by a half.
-    // Average two whole bars (4 s at 120 BPM): single moments of a drum loop differ too much.
+    // Measure two whole bars (4 s at 120 BPM): single moments of a drum loop differ too much.
     const level = async () => {
         await page.waitForTimeout(350);
-        return page.evaluate(async () => {
-            const ctx = window.__qaAudioContexts.find(context => context.state === 'running');
-            const end = performance.now() + 4000;
-            let power = 0, count = 0;
-            while (performance.now() < end) {
-                const [left, right] = ctx.__qaStereoRms();
-                power += left * left + right * right; count++;
-                await new Promise(resolve => setTimeout(resolve, 20));
-            }
-            return Math.sqrt(power / count);
-        });
+        return page.evaluate(async () => Math.sqrt(await window.__qaAudioContexts.find(context => context.state === 'running').__qaPower(4)));
     };
     const volume = drums.getByRole('slider', { name: 'Drums volume' });
     await volume.press('Enter');
