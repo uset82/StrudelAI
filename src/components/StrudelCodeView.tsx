@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useState, useRef, useCallback, useMemo, type KeyboardEvent } from 'react';
-import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, Wand2, WrapText, X, Zap } from 'lucide-react';
+import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, VolumeX, Wand2, WrapText, X, Zap } from 'lucide-react';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode, subscribeScheduledHaps, type DrumSampleStatus } from '@/lib/strudel/engine';
+import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
+import { closestSound, missingSounds, noSoundCalled, type MissingSound } from '@/lib/studio/soundNames';
 import { expandStrudelCompletion, strudelCompletionRange, type StrudelCompletion } from '@/lib/strudel/editorCompletions';
 import styles from './StudioChannels.module.css';
 import '@/styles/optical-key.css';
@@ -96,6 +98,14 @@ export function StrudelCodeView({
 
     const stemSections = useMemo(() => parseCodeStemSections(editableCode), [editableCode]);
     const syntaxReport = useMemo(() => validateVibeCoderSyntax(editableCode), [editableCode]);
+    // Half a name is not a mistake yet, so look for unknown sounds once typing pauses.
+    const [checkedCode, setCheckedCode] = useState(editableCode);
+    useEffect(() => {
+        const pause = setTimeout(() => setCheckedCode(editableCode), 600);
+        return () => clearTimeout(pause);
+    }, [editableCode]);
+    const missing = useMemo(() => checkedCode === editableCode ? missingSounds(checkedCode, isRegisteredSound) : [], [checkedCode, editableCode]);
+    const replacement = missing.length ? closestSound(missing[0].name) : undefined;
     const highlightedSection = useMemo(() => {
         const targetTrack = aiDraftTrack ?? selectedTrack;
         if (!targetTrack) return null;
@@ -287,8 +297,11 @@ export function StrudelCodeView({
     const editorContentHeight = editorLineCount * 24 + 24;
     const editorContentWidthCh = Math.max(112, ...editorLines.map((line) => line.length + 20));
 
-    const highlightedCode = useMemo(() => softWrap ? '' : highlightJS(editableCode), [editableCode, softWrap]);
-    const wrappedLineHtml = useMemo(() => softWrap ? editorLines.map(line => highlightJS(line) || '\u200b') : [], [editorLines, softWrap]);
+    const markedCode = useMemo(() => markMissing(editableCode, missing), [editableCode, missing]);
+    const highlightedCode = useMemo(() => softWrap ? '' : highlightJS(markedCode), [markedCode, softWrap]);
+    const wrappedLineHtml = useMemo(() => softWrap ? markedCode.split('\n').map(line => highlightJS(line) || '\u200b') : [], [markedCode, softWrap]);
+    const useClosestSound = () => handleCodeChange(missing.filter(({ name }) => name === missing[0].name)
+        .reduceRight((code, { from, to }) => code.slice(0, from) + replacement + code.slice(to), editableCode));
 
     const copyCodeToClipboard = useCallback(async () => {
         try {
@@ -614,10 +627,18 @@ export function StrudelCodeView({
                 </div>
 
                 <div className={styles.editorFooter} role="status" aria-live="polite">
-                    <span className={styles.footerItem} data-valid={syntaxReport.valid ? 'true' : 'false'}>
-                        <CheckCircle2 size={12} aria-hidden="true" />
-                        <span>{syntaxReport.message}</span>
-                    </span>
+                    {syntaxReport.valid && missing.length > 0 ? (
+                        <span className={styles.footerItem} data-valid="false" data-missing-sound={missing[0].name}>
+                            <VolumeX size={12} aria-hidden="true" />
+                            <span>{noSoundCalled(missing[0].name)}</span>
+                            {replacement && <button type="button" className={styles.footerFix} onClick={useClosestSound}>Use {replacement}</button>}
+                        </span>
+                    ) : (
+                        <span className={styles.footerItem} data-valid={syntaxReport.valid ? 'true' : 'false'}>
+                            <CheckCircle2 size={12} aria-hidden="true" />
+                            <span>{syntaxReport.message}</span>
+                        </span>
+                    )}
                     <span className={styles.footerDivider} aria-hidden="true" />
                     <span className={styles.footerItem} data-ready={isAudioReady ? 'true' : undefined}>
                         <i className={styles.footerDot} data-ready={isAudioReady ? 'true' : undefined} />
@@ -653,6 +674,12 @@ export function StrudelCodeView({
     );
 }
 
+/** Private characters around each unknown sound, which the highlighter turns into an underline. */
+const MISSING_START = '\ue000', MISSING_END = '\ue001';
+function markMissing(code: string, missing: MissingSound[]): string {
+    return missing.reduceRight((text, { from, to }) => text.slice(0, from) + MISSING_START + text.slice(from, to) + MISSING_END + text.slice(to), code);
+}
+
 export function highlightStrudelHtml(code: string): string {
     return highlightJS(code);
 }
@@ -678,7 +705,8 @@ function highlightJS(code: string): string {
             return `<span class="strudel-token strudel-token-comment">${comment}</span>`;
         }
         if (string) {
-            return `<span class="strudel-token strudel-token-string">${string}</span>`;
+            const text = string.replaceAll(MISSING_START, '<span class="strudel-missing-sound">').replaceAll(MISSING_END, '</span>');
+            return `<span class="strudel-token strudel-token-string">${text}</span>`;
         }
         if (number) {
             return `<span class="strudel-token strudel-token-number">${number}</span>`;

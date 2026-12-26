@@ -1,6 +1,7 @@
 import { parseExpressionAt, type CallExpression, type Expression, type SpreadElement } from 'acorn';
 import { UNSAFE_CODE_PATTERN } from './codeSandbox';
 import { parseGardenEventPatch, serializeGardenEventPatch, type GardenEventPatch } from './gardenEventPatch';
+import { noSoundCalled } from './soundNames';
 import {
     everyCycle, faster, inOneCycle, multiplyCycles, NOTATION_LIMITS, NotationError, ONE_NOTE, PLAIN_NUMBER, readNotation, settle,
     sharedCycles, SILENT, takingTurns, together, tooManyNotes, type Density, type StepCheck,
@@ -231,7 +232,7 @@ const soundWords: Words = {
     hint: 'Write sounds as text, such as s("bd ~ sd ~").',
     check: ([name, index = '0', extra]) => {
         if (extra !== undefined || !/^\d{1,2}$/.test(index) || Number(index) > SAMPLE_NUMBERS[1]) return 'Write a sound as its name, or as name:number with a number from 0 to 31.';
-        return isPlayableSound(name, Number(index)) || (isPlayableSound(name) ? `“${name}” has no recording number ${index}.` : `“${name}” is not a sound the studio has.`);
+        return isPlayableSound(name, Number(index)) || (isPlayableSound(name) ? `“${name}” has no recording number ${index}.` : noSoundCalled(name));
     },
 };
 const noteWords: Words = {

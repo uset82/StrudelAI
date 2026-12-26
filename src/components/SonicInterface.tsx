@@ -51,6 +51,9 @@ import type { BrowserControlPort, BrowserPerformancePort, LiveMixOperation } fro
 import { CodeRefinementCard } from './code3d/CodeRefinementCard';
 import vibeStyles from './code3d/VibeCoderWorkspace.module.css';
 import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
+import { noSoundCalled } from '@/lib/studio/soundNames';
+import { isPlayableSound } from '@/lib/studio/strudelVocabulary';
+import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel, type IdePairApprovalHandle, type PerformerModeStatus } from './StudioPairingPanel';
@@ -3162,8 +3165,11 @@ export default function SonicInterface() {
         const { silent, standIn } = await loadScoreSounds(scores.map(({ source, bar }, i) => ({
             code: routeCodeMixerSource(source).code, from: bar - 1, to: scores[i + 1] ? scores[i + 1].bar - 1 : setup.bars,
         })), (done, total) => onStatus(`Loading ${done} of ${total} sounds`));
+        const unknown = silent.filter(name => !isPlayableSound(name) && !isRegisteredSound(name)), missing = silent.filter(name => !unknown.includes(name));
         onStatus([
-            silent.length && `No recording to play for ${silent.join(', ')}. The take goes on without ${silent.length > 1 ? 'them' : 'it'}.`,
+            ...unknown.map(noSoundCalled),
+            missing.length && `No recording to play for ${missing.join(', ')}.`,
+            silent.length && `The take goes on without ${silent.length > 1 ? 'them' : 'it'}.`,
             standIn.length && `A synth plays ${standIn.join(', ')}: the recording could not be loaded.`,
         ].filter(Boolean).join(' '));
         loadedTakeScores.current = new Set(scores.map(score => score.source));

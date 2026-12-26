@@ -242,7 +242,7 @@ export async function prepareStudioSamples(code: string): Promise<void> {
 }
 
 // The map answers unknown names with a synth until the packs arrive, so ask it which names it holds.
-const isRegistered = (name: string) => name.toLowerCase() in soundMap.get();
+export const isRegisteredSound = (name: string) => name.toLowerCase() in soundMap.get();
 
 /** Sounds whose recording can't play: a synth stands in for an instrument, any other sound stays silent. */
 export type MissingSounds = { silent: string[]; standIn: string[] };
@@ -255,12 +255,12 @@ export async function loadSounds(
     sounds: (SampleValue & { s: string })[],
     onProgress: (done: number, total: number) => void = () => {},
 ): Promise<MissingSounds> {
-    if (!sounds.every(({ s }) => isRegistered(s))) await withinTime(packs, SAMPLE_TIMEOUT_MS);
+    if (!sounds.every(({ s }) => isRegisteredSound(s))) await withinTime(packs, SAMPLE_TIMEOUT_MS);
     const ctx = getAudioContext() as AudioContext;
     const silent = new Set<string>(), standIn = new Set<string>();
     const waiting = new Map<string, { name: string; missing: Set<string>; load: () => Promise<unknown> }>();
     for (const value of sounds) {
-        const name = value.s, data = isRegistered(name) ? getSound(name).data : null;
+        const name = value.s, data = isRegisteredSound(name) ? getSound(name).data : null;
         if (!data) silent.add(name);
         else if (data.load) waiting.set([name, value.note, value.freq].join(' '), { name, missing: standIn, load: () => data.load(value) });
         else if (data.type === 'sample') {

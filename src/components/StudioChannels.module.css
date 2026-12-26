@@ -1155,6 +1155,33 @@
     color: var(--g3d-rust, #f29789);
 }
 
+/* The line is thin, so the button reaches past it to a full 44 px. */
+.footerFix {
+    position: relative;
+    z-index: 20;
+    border: 1px solid var(--g3d-lichen, #223029);
+    border-radius: 6px;
+    background: var(--g3d-loam, #101814);
+    padding: 1px 8px;
+    color: var(--g3d-bone, #eef2eb);
+    font: inherit;
+}
+
+.footerFix::after {
+    content: '';
+    position: absolute;
+    inset: -20px -6px -12px;
+}
+
+.footerFix:active {
+    transform: translateY(1px);
+}
+
+.footerFix:focus-visible {
+    outline: 2px solid var(--g3d-brass, #e6a652);
+    outline-offset: 2px;
+}
+
 .footerDot {
     width: 7px;
     height: 7px;
