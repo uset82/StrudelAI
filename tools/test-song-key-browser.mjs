@@ -1,4 +1,5 @@
 // KEY in the top bar shows the key of the notes being played, follows a key change, and can be fixed by hand.
+// The footer always shows the same one.
 //   node tools/test-song-key-browser.mjs http://127.0.0.1:3163
 import assert from 'node:assert/strict';
 import { launchGardenBrowser, loopbackOrigin } from './garden3d-browser.mjs';
@@ -20,7 +21,10 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin + '/?room=song-key-' + Date.now() + '#studio=code', { waitUntil: 'domcontentloaded' });
     const editor = page.locator('#strudel-code-editor'), shown = page.locator('[data-studio-key]');
-    const key = name => page.locator(`[data-studio-key="${name}"]`).waitFor({ timeout: 30_000 });
+    const key = async name => {
+        await page.locator(`[data-studio-key="${name}"]`).waitFor({ timeout: 30_000 });
+        assert.equal(await page.locator('.wb-status-right').textContent(), name, 'The footer shows another key than the top bar');
+    };
     await editor.fill(inF);
     const bpm = page.getByLabel('Live session tempo in beats per minute');
     await bpm.fill('200');
@@ -42,5 +46,9 @@ try {
     await key('G minor');
     const box = await menu.boundingBox();
     assert.ok(box.height >= 44, `The menu is ${box.height} px tall`);
-    console.log('KEY showed F minor, then G minor, stayed on a chosen A minor, and followed the music again.');
+
+    await page.getByRole('button', { name: 'Arrange', exact: true }).click();
+    await page.locator('.wb-status', { hasText: 'Arrangement' }).waitFor();
+    await key('G minor');
+    console.log('KEY showed F minor, then G minor, stayed on a chosen A minor, and followed the music again. The footer agreed each time.');
 } finally { await qa.close(); }

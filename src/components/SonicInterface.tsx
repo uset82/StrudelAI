@@ -4032,7 +4032,7 @@ export default function SonicInterface() {
                 {chatContents}
             </aside>}
         </div>
-        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span>{tabHidden && (playing || editorPlayback === 'playing' || arrangement.isPlaying) && <span role="status" data-live-timing-risk>Tab hidden: timing at risk</span>}<span className="wb-status-right">{isPlaylist ? arrangement.scale : state?.scale || '—'}</span></footer>
+        <footer className="wb-status"><span><i data-ready={isConnected}/>{isConnected ? 'Session connected' : 'Local session'}</span><span>{isPlaylist ? 'Arrangement' : VIEW_MODE_META[viewMode].label}</span><span>{isPlaylist ? arrangement.totalBars + ' bars' : 'Live session'}</span>{tabHidden && (playing || editorPlayback === 'playing' || arrangement.isPlaying) && <span role="status" data-live-timing-risk>Tab hidden: timing at risk</span>}<span className="wb-status-right">{activeMusicalKey}</span></footer>
         {narrow && drawer && (drawer !== 'browser' || browserVisible) && <div className="wb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) closeDrawer(); }}>
             <div ref={drawerPanel} className={'wb-drawer wb-drawer-' + drawer} role="dialog" aria-modal="true" aria-label={drawer === 'assistant' ? 'Studio assistant' : drawer === 'browser' ? 'Project browser' : 'Mixer'}>
                 {drawer === 'browser' ? browser : drawer === 'assistant' ? chatContents : <>
