@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "coverage/**",
     "scratch/**",
+    // Made by tools/prepare-voice-dsp.mjs from two packages, unchanged.
+    "public/worklets/voice/vendor/**",
     "training_data/awesome_strudel_raw/**",
     "next-env.d.ts",
   ]),
