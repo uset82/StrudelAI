@@ -38,7 +38,22 @@ export interface WorkstationMasterBusNodes {
     recordDestination: MediaStreamAudioDestinationNode | null;
 }
 
-const DEFAULT_DUB_DELAY_SEC = 0.3125;
+/** Tempo-synced dotted-eighth dub delay time in seconds, clamped to [0.08, 1.2]. */
+export function dottedEighthDelaySec(effectiveBpm = 120): number {
+    const safeBpm = Number.isFinite(effectiveBpm) && effectiveBpm > 0 ? Math.max(36, Math.min(260, effectiveBpm)) : 120;
+    return Number(Math.max(0.08, Math.min(1.2, (60 / safeBpm) * 0.75)).toFixed(4));
+}
+
+let activeTempoBpm = 90;
+let delayTimeOverrideActive = false;
+let pendingDelayRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearPendingDelayRestore(): void {
+    if (pendingDelayRestoreTimer) {
+        clearTimeout(pendingDelayRestoreTimer);
+        pendingDelayRestoreTimer = null;
+    }
+}
 
 const attachedBuses = new WeakMap<GainNode, WorkstationMasterBusNodes>();
 
@@ -155,7 +170,7 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
             delaySendGain = context.createGain();
             delaySendGain.gain.value = knobToDelaySend(initialKnobs?.delay ?? 0.18) * 0.72;
             delayNode = context.createDelay(1.5);
-            delayNode.delayTime.value = DEFAULT_DUB_DELAY_SEC;
+            delayNode.delayTime.value = dottedEighthDelaySec(activeTempoBpm);
             delayDamp = context.createBiquadFilter();
             delayDamp.type = 'lowpass';
             delayDamp.frequency.value = 1800 + initialRoom * 2800;
@@ -286,18 +301,56 @@ export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
 }
 
 /**
- * Smoothly adjust the master dub delay time on an already-active bus (e.g. 1/16 build stutter).
+ * Sync the master dub delay time to a dotted-eighth of the current effective BPM
+ * unless a momentary beat-repeat override (e.g. 1/16 Build) is currently active.
  * Never creates or resumes a cold AudioContext.
  */
-export function setWorkstationDelayTime(seconds: number | null): boolean {
+export function syncWorkstationTempo(effectiveBpm: number): void {
+    if (Number.isFinite(effectiveBpm) && effectiveBpm > 0) {
+        activeTempoBpm = Math.max(36, Math.min(260, effectiveBpm));
+    }
+    if (delayTimeOverrideActive || pendingDelayRestoreTimer) return;
+    if (typeof window === 'undefined') return;
+    const source = peekStudioMasterOutput();
+    if (!source) return;
+    const bus = attachedBuses.get(source);
+    if (!bus?.delayNode || bus.context.state === 'closed') return;
+    bus.delayNode.delayTime.setTargetAtTime(dottedEighthDelaySec(activeTempoBpm), bus.context.currentTime, 0.025);
+}
+
+/**
+ * Smoothly adjust the master dub delay time on an already-active bus (e.g. 1/16 build stutter).
+ * Passing `null` restores the tempo-synced dotted-eighth delay; when `waitForEchoFade` is true,
+ * waits for ringing echoes to decay before shifting `delayTime` so tails do not pitch-jump.
+ * Never creates or resumes a cold AudioContext.
+ */
+export function setWorkstationDelayTime(seconds: number | null, options?: { waitForEchoFade?: boolean }): boolean {
+    clearPendingDelayRestore();
+    if (seconds === null) {
+        delayTimeOverrideActive = false;
+        const applyDefault = () => {
+            pendingDelayRestoreTimer = null;
+            if (delayTimeOverrideActive || typeof window === 'undefined') return;
+            const src = peekStudioMasterOutput();
+            const activeBus = src ? attachedBuses.get(src) : undefined;
+            if (!activeBus?.delayNode || activeBus.context.state === 'closed') return;
+            activeBus.delayNode.delayTime.setTargetAtTime(dottedEighthDelaySec(activeTempoBpm), activeBus.context.currentTime, 0.03);
+        };
+        if (options?.waitForEchoFade && typeof window !== 'undefined') {
+            pendingDelayRestoreTimer = setTimeout(applyDefault, 620);
+            return true;
+        }
+        applyDefault();
+        return true;
+    }
+
+    delayTimeOverrideActive = true;
     if (typeof window === 'undefined') return false;
     const source = peekStudioMasterOutput();
     if (!source) return false;
     const bus = attachedBuses.get(source);
     if (!bus?.delayNode || bus.context.state === 'closed') return false;
-    const target = seconds === null
-        ? DEFAULT_DUB_DELAY_SEC
-        : Math.max(0.04, Math.min(1.4, seconds));
+    const target = Math.max(0.04, Math.min(1.4, seconds));
     bus.delayNode.delayTime.setTargetAtTime(target, bus.context.currentTime, 0.015);
     return true;
 }
@@ -307,6 +360,8 @@ export function setWorkstationDelayTime(seconds: number | null): boolean {
  * without creating a cold AudioContext. `applyWorkstationBusParams` restores them on Play.
  */
 export function silenceWorkstationBusFx(): void {
+    clearPendingDelayRestore();
+    delayTimeOverrideActive = false;
     if (typeof window === 'undefined') return;
     const source = peekStudioMasterOutput();
     if (!source) return;
@@ -317,7 +372,7 @@ export function silenceWorkstationBusFx(): void {
     bus.delayFeedbackGain?.gain.setTargetAtTime(0, now, 0.02);
     bus.reverbSendGain?.gain.setTargetAtTime(0, now, 0.02);
     bus.fxReturnGain?.gain.setTargetAtTime(0, now, 0.025);
-    bus.delayNode?.delayTime.setTargetAtTime(DEFAULT_DUB_DELAY_SEC, now, 0.02);
+    bus.delayNode?.delayTime.setTargetAtTime(dottedEighthDelaySec(activeTempoBpm), now, 0.02);
 }
 
 /**
@@ -337,12 +392,17 @@ export function bypassWorkstationBusForStudio(): void {
     silenceWorkstationBusFx();
 }
 
-/** Low-latency per-orbit Superdough gain muting/soloing for all 5 stem pads. */
+/**
+ * Low-latency per-orbit Superdough gain muting/soloing for all 5 stem pads.
+ * When `atAudioTime` is provided in the future, schedules the transition sample-accurately
+ * on the Web Audio clock so main-thread UI pauses never delay a 1-bar quantized mute.
+ */
 export function applyWorkstationStemMutes(
     stemMuted: WorkstationStemFlags,
     stemSolo: WorkstationStemFlags,
     stemGain: WorkstationStemGain = DEFAULT_STEM_GAIN,
     create = false,
+    atAudioTime?: number,
 ): boolean {
     if (typeof window === 'undefined') return false;
     const hasSolo = WORKSTATION_STEMS.some(stem => stemSolo[stem]);
@@ -356,9 +416,14 @@ export function applyWorkstationStemMutes(
         const audible = !stemMuted[stem] && (!hasSolo || stemSolo[stem]);
         const now = orbitGain.context.currentTime;
         const gain = audible ? stemGain[stem] : 0;
-        orbitGain.gain.cancelScheduledValues(now);
-        if (create) orbitGain.gain.setValueAtTime(gain, now);
-        else orbitGain.gain.setTargetAtTime(gain, now, 0.012);
+        if (typeof atAudioTime === 'number' && Number.isFinite(atAudioTime) && atAudioTime > now + 0.005) {
+            orbitGain.gain.cancelScheduledValues(atAudioTime);
+            orbitGain.gain.setTargetAtTime(gain, atAudioTime, 0.008);
+        } else {
+            orbitGain.gain.cancelScheduledValues(now);
+            if (create) orbitGain.gain.setValueAtTime(gain, now);
+            else orbitGain.gain.setTargetAtTime(gain, now, 0.012);
+        }
         touched = true;
     }
     return touched;

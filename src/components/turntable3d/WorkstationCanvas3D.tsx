@@ -14,6 +14,7 @@ import {
     type WorkstationKnobKey,
 } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
+import { OledPerformanceMacros } from '@/components/oled/OledPerformanceMacros';
 import { TurntableOledScreen } from '@/components/oled/TurntableOledScreen';
 import {
     OLED_HTML_HEIGHT,
@@ -118,7 +119,6 @@ function KeyboardAccessibleControls({
     const setKnob = useWorkstationStore((s) => s.setKnob);
     const pitchRatio = useWorkstationStore((s) => s.pitchRatio);
     const setPitchRatio = useWorkstationStore((s) => s.setPitchRatio);
-    const resetControls = useWorkstationStore((s) => s.resetControls);
     const overlayDragRef = useRef<
         | { kind: 'knob'; key: WorkstationKnobKey; label: string; format: (v: number) => string; startY: number; startValue: number }
         | { kind: 'pitch'; startY: number; startRatio: number }
@@ -446,19 +446,6 @@ function KeyboardAccessibleControls({
                         </label>
                     );
                 })()}
-
-                <button
-                    type="button"
-                    className={isProjectedOverlay ? styles.projectedResetBtn : styles.resetBtn}
-                    onClick={() => {
-                        resetControls();
-                        onHudChange?.({ label: 'HARDWARE', value: 'CONTROLS RESET' });
-                    }}
-                    aria-label="Reset hardware controls"
-                    title="Reset all 3D knobs and pitch fader to default"
-                >
-                    Reset
-                </button>
             </div>
         </div>
     );
@@ -512,6 +499,10 @@ export function WorkstationCanvas3D() {
         <div className={styles.fallbackShell} data-testid="workstation-3d-fallback">
             <TurntableOledScreen compact={isCompact} />
             <KeyboardAccessibleControls visibleFallback />
+            <OledPerformanceMacros
+                showReset
+                onReset={() => setActiveHud({ label: 'HARDWARE', value: 'CONTROLS RESET' })}
+            />
         </div>
     );
 
@@ -633,6 +624,10 @@ export function WorkstationCanvas3D() {
                             </div>
                         </div>
                     </div>
+                    <OledPerformanceMacros
+                        showReset
+                        onReset={() => setActiveHud({ label: 'HARDWARE', value: 'CONTROLS RESET' })}
+                    />
                 </CanvasErrorBoundary>
             ) : fallbackPanel}
         </div>

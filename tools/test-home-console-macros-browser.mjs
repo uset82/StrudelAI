@@ -446,7 +446,7 @@ try {
         masterDbfs: document.querySelector('[data-testid="oled-master-dbfs"]')?.textContent?.trim(),
         oledText: document.querySelector('[data-testid="turntable-oled"] .cm-content')?.innerText ?? '',
     })`);
-    const baselinePlayAudio = await read(`window.__qaCaptureAudio(1.1)`);
+    const baselinePlayAudio = await read(`window.__qaCaptureAudio(1.91)`);
     assert.equal(baselinePlayAudio.ok, true, 'Home playback must produce live PCM audio');
     assert.ok(baselinePlayAudio.rmsDbfs > -38, `Expected audible Home playback > -38 dBFS, got ${baselinePlayAudio.rmsDbfs}`);
     assert.ok(baselinePlayAudio.peakDbfs <= -1.0, `Expected Home peak <= -1.0 dBFS, got ${baselinePlayAudio.peakDbfs}`);
@@ -460,8 +460,8 @@ try {
 
     await click(deckButton('Play'), 'Home Play button');
     await waitFor('Home resumed playing', () => read(`${deckTransport}?.dataset.state === 'playing'`), 15_000);
-    await delay(400);
-    const resumedAudio = await read(`window.__qaCaptureAudio(0.9)`);
+    await delay(650);
+    const resumedAudio = await read(`window.__qaCaptureAudio(1.91)`);
     assert.ok(resumedAudio.rmsDbfs > -38, `Expected audible playback after Play (> -38 dBFS), got ${resumedAudio.rmsDbfs}`);
 
     // Verify Home and Code show the same tempo (126 BPM) and Strudel code.
@@ -536,7 +536,13 @@ try {
         await send('Input.insertText', { text: codeText });
         await delay(120);
         await click(`Array.from(document.querySelectorAll('[data-testid="turntable-oled"] button')).find(b => b.textContent.trim() === 'Run')`, 'OLED Run button');
-        await delay(650);
+        await delay(120);
+        await waitFor(
+            'Quantized OLED Run applied on bar boundary',
+            () => read(`!document.querySelector('[data-testid="turntable-oled"] header [role="status"]')`),
+            8_000,
+        );
+        await delay(500);
     };
 
     // 3A. Sweep LEVEL, FILTER, RESONANCE, and PITCH on the full broadband groove (1.9s = 1 full bar at 126 BPM).
@@ -623,18 +629,19 @@ try {
     console.log('✓ hardware pitch passed:', JSON.stringify(report.hardwareControls.pitch));
 
     // 3B. Sweep DELAY, REVERB, and ROOM on a sparse percussive groove so wet tails fill the silent spaces cleanly.
+    // Capture 2.15s (> 1 full bar at 126 BPM = 1.905s) so every window reliably includes at least one beat-1 snare hit.
     await runOledSource(`s("sd ~ ~ ~").gain(0.85)`);
     await read(`window.__qaSetRange('[data-knob="delay"]', 0); window.__qaSetRange('[data-knob="reverb"]', 0); window.__qaSetRange('[data-knob="room"]', 0.6); true`);
     await delay(1400); // let previous tails decay completely
-    const drySparse = await read(`window.__qaCaptureAudio(1.9)`);
+    const drySparse = await read(`window.__qaCaptureAudio(2.15)`);
 
     // DELAY: 0.0 -> 1.0 -> 0.0
     await read(`window.__qaSetRange('[data-knob="delay"]', 1)`);
-    await delay(500);
-    const delayHigh = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(2000); // > 1 full bar (1.905s) so at least one snare enters the delay tank before capture
+    const delayHigh = await read(`window.__qaCaptureAudio(2.15)`);
     await read(`window.__qaSetRange('[data-knob="delay"]', 0)`);
-    await delay(1500);
-    const delayBack = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(1600);
+    const delayBack = await read(`window.__qaCaptureAudio(2.15)`);
     assert.ok(
         delayHigh.medianFrameDbfs - drySparse.medianFrameDbfs > 4.0 || delayHigh.rmsDbfs - drySparse.rmsDbfs > 1.5,
         `DELAY 0->1 should add measurable echo tail: dry(rms=${drySparse.rmsDbfs}, med=${drySparse.medianFrameDbfs}) -> wet(rms=${delayHigh.rmsDbfs}, med=${delayHigh.medianFrameDbfs})`,
@@ -654,11 +661,11 @@ try {
 
     // REVERB: 0.0 -> 1.0 -> 0.0
     await read(`window.__qaSetRange('[data-knob="reverb"]', 1)`);
-    await delay(500);
-    const reverbHigh = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(2000); // > 1 full bar (1.905s) so at least one snare excites the convolver before capture
+    const reverbHigh = await read(`window.__qaCaptureAudio(2.15)`);
     await read(`window.__qaSetRange('[data-knob="reverb"]', 0)`);
     await delay(1900);
-    const reverbBack = await read(`window.__qaCaptureAudio(1.9)`);
+    const reverbBack = await read(`window.__qaCaptureAudio(2.15)`);
     assert.ok(
         reverbHigh.quietFloorDbfs - drySparse.quietFloorDbfs > 6.0 || reverbHigh.medianFrameDbfs - drySparse.medianFrameDbfs > 6.0,
         `REVERB 0->1 should raise wet tail floor > 6 dB: dry(p20=${drySparse.quietFloorDbfs}, med=${drySparse.medianFrameDbfs}) -> wet(p20=${reverbHigh.quietFloorDbfs}, med=${reverbHigh.medianFrameDbfs})`,
@@ -678,14 +685,14 @@ try {
 
     // ROOM: 0.0 -> 1.0 -> 0.0 (with reverb=0.75, delay=0.50 so room scales reverb size/tone and delay feedback)
     await read(`window.__qaSetRange('[data-knob="reverb"]', 0.75); window.__qaSetRange('[data-knob="delay"]', 0.50); window.__qaSetRange('[data-knob="room"]', 0); true`);
-    await delay(1400);
-    const roomLow = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(2000);
+    const roomLow = await read(`window.__qaCaptureAudio(2.15)`);
     await read(`window.__qaSetRange('[data-knob="room"]', 1)`);
-    await delay(700);
-    const roomHigh = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(2000);
+    const roomHigh = await read(`window.__qaCaptureAudio(2.15)`);
     await read(`window.__qaSetRange('[data-knob="room"]', 0)`);
-    await delay(1700);
-    const roomBack = await read(`window.__qaCaptureAudio(1.9)`);
+    await delay(2200);
+    const roomBack = await read(`window.__qaCaptureAudio(2.15)`);
     assert.ok(
         roomHigh.quietFloorDbfs - roomLow.quietFloorDbfs > 3.0 || roomHigh.highBandDbfs - roomLow.highBandDbfs > 2.5,
         `ROOM 0->1 should expand wet tail/brightness: low(p20=${roomLow.quietFloorDbfs}, high=${roomLow.highBandDbfs}) -> high(p20=${roomHigh.quietFloorDbfs}, high=${roomHigh.highBandDbfs})`,
@@ -708,36 +715,95 @@ try {
         room: report.hardwareControls.room,
     }));
 
-    // 4. Test EVERY momentary performance macro in OLED MIX tab (press-and-hold -> measure -> release -> verify return).
-    // Use a punchy broadband rhythmic groove with natural inter-beat pockets so dub/reverb/1/16 stutter tails and filter/pitch shifts are all clearly measurable.
+    // 4. Test EVERY momentary performance macro in the under-deck FX THROW row
+    // (press-and-hold -> measure -> release -> check aria-pressed at 50 ms & 300 ms -> verify return,
+    // plus slide-off release, mid-effect knob turn preservation, climbing Filter Rise, and Garden key transpose + unmovable notice).
     await runOledSource(`stack(s("bd ~ sd ~, hh ~ hh ~").gain(0.72), note("c2 ~ eb2 ~").s("sawtooth").decay(0.18).sustain(0).lpf(2000).gain(0.68), note("c4 ~ g4 ~").s("sawtooth").decay(0.18).sustain(0).lpf(4200).gain(0.56))`);
     await resetHardware();
     // Set dryish baseline so FX throws create clear contrast
     await read(`window.__qaSetRange('[data-knob="delay"]', 0.05); window.__qaSetRange('[data-knob="reverb"]', 0.05); window.__qaSetRange('[data-knob="room"]', 0.25); true`);
     await delay(1400);
 
-    await click(`Array.from(document.querySelectorAll('[data-testid="turntable-oled"] button')).find(b => b.textContent.trim() === 'Mixer')`, 'OLED Mixer tab button');
-    await waitFor('OLED MIX performance macros visible', () => read(`document.querySelectorAll('[data-macro]').length === 6`), 10_000);
-    await delay(250);
+    await waitFor('Under-deck performance macros visible', () => read(`document.querySelectorAll('[data-macro]').length === 6`), 10_000);
+    await delay(150);
 
-    const holdMacro = async (macroId, holdCaptureSec = 1.9) => {
-        const before = await read(`window.__qaCaptureAudio(1.9)`);
+    // 4A. Interaction regression checks (Points 1, 2, 3, 8):
+    // - Slide off button and release outside: must end immediately and stay off.
+    {
+        const dubBox = await read(`(() => {
+            const el = document.querySelector('[data-macro="dub_throw"]');
+            el.scrollIntoView({ block: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height };
+        })()`);
+        await send('Input.dispatchMouseEvent', { x: dubBox.x, y: dubBox.y, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+        await delay(40);
+        assert.equal(await read(`document.querySelector('[data-macro="dub_throw"]')?.getAttribute('aria-pressed')`), 'true');
+        await send('Input.dispatchMouseEvent', { x: dubBox.x, y: dubBox.y + 120, type: 'mouseMoved', button: 'left', buttons: 1 });
+        await send('Input.dispatchMouseEvent', { x: dubBox.x, y: dubBox.y + 120, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
+        await delay(50);
+        assert.equal(await read(`document.querySelector('[data-macro="dub_throw"]')?.getAttribute('aria-pressed')`), 'false', 'Slide-off release must end effect at 50 ms');
+        await delay(250);
+        assert.equal(await read(`document.querySelector('[data-macro="dub_throw"]')?.getAttribute('aria-pressed')`), 'false', 'Slide-off release must remain off at 300 ms');
+        assert.equal(await read(`Number(document.querySelector('[data-knob="delay"]')?.value).toFixed(2)`), '0.05', 'Slide-off release must restore delay knob');
+    }
+
+    // - Turning a knob while an effect runs must preserve the user's knob value after the effect ends.
+    {
+        const dubPt = await read(`(() => {
+            const r = document.querySelector('[data-macro="dub_throw"]').getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        await send('Input.dispatchMouseEvent', { ...dubPt, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+        await delay(80);
+        assert.equal(await read(`document.querySelector('[data-macro="dub_throw"]')?.getAttribute('aria-pressed')`), 'true', 'Dub Throw should be active while held');
+        // User turns both an untouched knob (filter -> 0.35) and a macro-touched knob (reverb -> 0.41) mid-effect
+        await read(`window.__qaSetRange('[data-knob="filter"]', 0.35); window.__qaSetRange('[data-knob="reverb"]', 0.41); true`);
+        await delay(260); // total hold >= 220 ms so release ends immediately
+        await send('Input.dispatchMouseEvent', { ...dubPt, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
+        await delay(60);
+        const afterTurn = await read(`({
+            pressed: document.querySelector('[data-macro="dub_throw"]')?.getAttribute('aria-pressed'),
+            delay: Number(document.querySelector('[data-knob="delay"]')?.value).toFixed(2),
+            filter: Number(document.querySelector('[data-knob="filter"]')?.value).toFixed(2),
+            reverb: Number(document.querySelector('[data-knob="reverb"]')?.value).toFixed(2),
+        })`);
+        assert.equal(afterTurn.pressed, 'false', 'Hold must end on release without re-triggering');
+        assert.equal(afterTurn.delay, '0.05', 'Untouched macro knob (delay) must restore to 0.05');
+        assert.equal(afterTurn.filter, '0.35', `User-adjusted filter knob must stay at 0.35, got ${afterTurn.filter}`);
+        assert.equal(afterTurn.reverb, '0.41', `User-adjusted reverb knob must stay at 0.41, got ${afterTurn.reverb}`);
+        // Restore dryish baseline before full acoustic macro sweep
+        await resetHardware();
+        await read(`window.__qaSetRange('[data-knob="delay"]', 0.05); window.__qaSetRange('[data-knob="reverb"]', 0.05); window.__qaSetRange('[data-knob="room"]', 0.25); true`);
+        await delay(1200);
+    }
+
+    const holdMacro = async (macroId, holdCaptureSec = 1.91) => {
+        const before = await read(`window.__qaCaptureAudio(1.91)`);
         const pt = await read(`(() => {
             const el = document.querySelector('[data-macro="${macroId}"]');
+            el.scrollIntoView({ block: 'center' });
             const r = el.getBoundingClientRect();
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`);
         await send('Input.dispatchMouseEvent', { ...pt, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
-        await delay(350); // >= 220ms hold threshold so pointerup restores immediately
+        await delay(80);
+        const earlyFilter = await read(`Number(document.querySelector('[data-knob="filter"]')?.value ?? 0)`);
+        await delay(270); // >= 220ms hold threshold so pointerup restores immediately
         const pressedState = await read(`document.querySelector('[data-macro="${macroId}"]')?.getAttribute('aria-pressed')`);
         assert.equal(pressedState, 'true', `Macro ${macroId} must show aria-pressed="true" while held`);
         const during = await read(`window.__qaCaptureAudio(${holdCaptureSec})`);
+        const lateFilter = await read(`Number(document.querySelector('[data-knob="filter"]')?.value ?? 0)`);
         await send('Input.dispatchMouseEvent', { ...pt, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
-        await delay(1600); // allow 1.85s reverb/delay tail and pitch re-eval to settle back
-        const releasedState = await read(`document.querySelector('[data-macro="${macroId}"]')?.getAttribute('aria-pressed')`);
-        assert.equal(releasedState, 'false', `Macro ${macroId} must release aria-pressed="false" on pointerup`);
-        const after = await read(`window.__qaCaptureAudio(1.9)`);
-        return { before, during, after };
+        await delay(50);
+        const at50ms = await read(`document.querySelector('[data-macro="${macroId}"]')?.getAttribute('aria-pressed')`);
+        assert.equal(at50ms, 'false', `Macro ${macroId} must be aria-pressed="false" 50 ms after letting go (no click re-trigger)`);
+        await delay(250);
+        const at300ms = await read(`document.querySelector('[data-macro="${macroId}"]')?.getAttribute('aria-pressed')`);
+        assert.equal(at300ms, 'false', `Macro ${macroId} must remain aria-pressed="false" 300 ms after letting go`);
+        await delay(1900); // allow 1.85s room convolver + tempo-synced 0.357s dotted-eighth echoes to decay
+        const after = await read(`window.__qaCaptureAudio(1.91)`);
+        return { before, during, after, earlyFilter, lateFilter };
     };
 
     // dub_throw
@@ -752,17 +818,54 @@ try {
     );
     report.performanceMacros.dub_throw = { before: dub.before.rmsDbfs, during: dub.during.rmsDbfs, after: dub.after.rmsDbfs, p20Delta: Number((dub.during.quietFloorDbfs - dub.before.quietFloorDbfs).toFixed(2)) };
 
-    // filter_rise
-    const filterRise = await holdMacro('filter_rise');
-    assert.ok(
-        filterRise.during.resBandDbfs - filterRise.before.resBandDbfs > 3.0 || filterRise.before.highBandDbfs - filterRise.during.highBandDbfs > 3.0,
-        `filter_rise must create measurable resonant filter change: before(res=${filterRise.before.resBandDbfs}, hi=${filterRise.before.highBandDbfs}) -> during(res=${filterRise.during.resBandDbfs}, hi=${filterRise.during.highBandDbfs})`,
-    );
-    assert.ok(
-        Math.abs(filterRise.after.resBandDbfs - filterRise.before.resBandDbfs) < 3.5,
-        `filter_rise must restore spectrum after release: after=${filterRise.after.resBandDbfs} vs before=${filterRise.before.resBandDbfs}`,
-    );
-    report.performanceMacros.filter_rise = { beforeResDbfs: filterRise.before.resBandDbfs, duringResDbfs: filterRise.during.resBandDbfs, afterResDbfs: filterRise.after.resBandDbfs };
+    // filter_rise (must audibly start dark and climb brighter while held, then restore on release)
+    {
+        const before = await read(`window.__qaCaptureAudio(1.9)`);
+        const pt = await read(`(() => {
+            const el = document.querySelector('[data-macro="filter_rise"]');
+            el.scrollIntoView({ block: 'center' });
+            const r = el.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        })()`);
+        await send('Input.dispatchMouseEvent', { ...pt, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
+        await delay(100); // > 5 * tau (18 ms) so lowpass settles at 0.14 before start capture
+        const earlyFilter = await read(`Number(document.querySelector('[data-knob="filter"]')?.value ?? 0)`);
+        assert.equal(await read(`document.querySelector('[data-macro="filter_rise"]')?.getAttribute('aria-pressed')`), 'true');
+        // Each 0.97 s window exceeds 1 half-bar at 126 BPM (0.9524 s), guaranteeing >= 1 beat attack at any bar phase.
+        const duringStart = await read(`window.__qaCaptureAudio(0.97)`);
+        await delay(780);
+        const duringEnd = await read(`window.__qaCaptureAudio(0.97)`);
+        const lateFilter = await read(`Number(document.querySelector('[data-knob="filter"]')?.value ?? 0)`);
+        await send('Input.dispatchMouseEvent', { ...pt, type: 'mouseReleased', button: 'left', buttons: 0, clickCount: 1 });
+        await delay(50);
+        assert.equal(await read(`document.querySelector('[data-macro="filter_rise"]')?.getAttribute('aria-pressed')`), 'false', 'filter_rise must be off 50 ms after release');
+        await delay(250);
+        assert.equal(await read(`document.querySelector('[data-macro="filter_rise"]')?.getAttribute('aria-pressed')`), 'false', 'filter_rise must stay off 300 ms after release');
+        await delay(1900);
+        const after = await read(`window.__qaCaptureAudio(1.91)`);
+
+        assert.ok(lateFilter > earlyFilter + 0.4, `filter_rise knob must climb while held: early=${earlyFilter} -> late=${lateFilter}`);
+        assert.ok(
+            before.highBandDbfs - duringStart.highBandDbfs > 6.0,
+            `filter_rise start should drop highs > 6 dB before rising: before=${before.highBandDbfs} -> start=${duringStart.highBandDbfs}`,
+        );
+        assert.ok(
+            duringEnd.highBandDbfs - duringStart.highBandDbfs > 6.0,
+            `filter_rise must audibly brighten as it climbs: start=${duringStart.highBandDbfs} -> end=${duringEnd.highBandDbfs}`,
+        );
+        assert.ok(
+            Math.abs(after.highBandDbfs - before.highBandDbfs) < 3.5,
+            `filter_rise must restore spectrum after release: after=${after.highBandDbfs} vs before=${before.highBandDbfs}`,
+        );
+        report.performanceMacros.filter_rise = {
+            earlyFilter,
+            lateFilter,
+            beforeHighDbfs: before.highBandDbfs,
+            startHighDbfs: duringStart.highBandDbfs,
+            endHighDbfs: duringEnd.highBandDbfs,
+            afterHighDbfs: after.highBandDbfs,
+        };
+    }
 
     // build_16
     const build16 = await holdMacro('build_16');
@@ -816,14 +919,13 @@ try {
     );
     report.performanceMacros.nudge_up = { beforeCps: nudgeUp.before.cps, duringCps: nudgeUp.during.cps, afterCps: nudgeUp.after.cps };
 
-    // 5. Master limiter stress test: loud overdriven mix + all 6 knobs at 1.0 + build_16 engaged -> peak MUST stay <= -1.0 dBFS.
+    // 5. Master limiter stress test: loud overdriven mix + all 6 knobs at 1.0 + dub_throw engaged -> peak MUST stay <= -1.0 dBFS.
     await runOledSource(`stack(s("bd*4, sd*2, hh*8").gain(3.0), note("c2*4").s("sawtooth").gain(3.0), note("c4 eb4 g4 bb4").s("sawtooth").gain(3.0))`);
     for (const key of ['level', 'filter', 'resonance', 'delay', 'reverb', 'room']) {
         await read(`window.__qaSetRange('[data-knob="${key}"]', 1)`);
     }
-    await click(`Array.from(document.querySelectorAll('[data-testid="turntable-oled"] button')).find(b => b.textContent.trim() === 'Mixer')`, 'Open Mixer for limiter macro');
-    await waitFor('MIX macros ready for limiter stress', () => read(`Boolean(document.querySelector('[data-macro="dub_throw"]'))`), 10_000);
-    const dubPt = await read(`(() => { const r = document.querySelector('[data-macro="dub_throw"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await waitFor('Under-deck macros ready for limiter stress', () => read(`Boolean(document.querySelector('[data-macro="dub_throw"]'))`), 10_000);
+    const dubPt = await read(`(() => { const el = document.querySelector('[data-macro="dub_throw"]'); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     await send('Input.dispatchMouseEvent', { ...dubPt, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 });
     await delay(350);
     const stressAudio = await read(`window.__qaCaptureAudio(2.0)`);
@@ -839,12 +941,54 @@ try {
     console.log('✓ performance macros passed:', JSON.stringify(report.performanceMacros));
     console.log('✓ limiter stress passed:', JSON.stringify(report.limiterStress));
 
-    // Reset and stop playback cleanly before taking layout verification screenshots.
+    // 5B. Verify OLED Garden key petal transposition on screen + clear display notice when score has unmovable pitch.
     await resetHardware();
-    await click(deckButton('Stop'), 'Stop playback before viewport screenshots');
-    await waitFor('Stopped before screenshots', () => read(`${deckTransport}?.dataset.state === 'idle'`), 10_000);
+    await click(deckButton('Stop'), 'Stop playback before Garden key check');
+    await waitFor('Stopped before Garden key check', () => read(`${deckTransport}?.dataset.state === 'idle'`), 10_000);
+    await runOledSource(`stack(\n  // drums\n  s("bd*4"),\n  // bass\n  note("c2 eb2 g2").s("sawtooth"),\n  // melody\n  n("0 2 4").scale("C4:minor").s("triangle")\n)`);
+    await click(deckButton('Stop'), 'Stop after loading Garden test score');
+    await waitFor('Stopped after Garden score load', () => read(`${deckTransport}?.dataset.state === 'idle'`), 10_000);
+    if (!await read(`Boolean(document.querySelector('[aria-label="Deck controls"]:popover-open'))`)) {
+        await click(deckButton('Deck'), 'Open Deck menu for Garden view');
+    }
+    await click(`document.querySelector('[aria-label="Deck controls"] button[aria-label="GARDEN view"]')`, 'Select GARDEN view');
+    await waitFor('OLED Garden rosette mounted', () => read(`Boolean(document.querySelector('[data-key-petal="F#"]'))`), 10_000);
+    await read(`document.querySelector('[data-key-petal="F#"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); true`);
+    await delay(150);
+    const movedGarden = await read(`({
+        oledHeader: document.querySelector('[data-testid="turntable-oled"] header')?.innerText ?? '',
+        fSharpPressed: document.querySelector('[data-key-petal="F#"]')?.getAttribute('aria-pressed'),
+        cPressed: document.querySelector('[data-key-petal="C"]')?.getAttribute('aria-pressed'),
+    })`);
+    assert.ok(movedGarden.oledHeader.includes('F# MINOR'), `Expected OLED header to show F# MINOR, got ${movedGarden.oledHeader}`);
+    assert.equal(movedGarden.fSharpPressed, 'true', 'F# petal must be active');
+    assert.equal(movedGarden.cPressed, 'false', 'C petal must not remain active');
 
-    // 6. Four target viewports (1920x1080, 1440x900, 1280x720, 390x844): nothing covered/cut off, 0 overflow, 0 cold blue.
+    // Load unmovable raw freq() score and verify petal click leaves key & code alone and shows notice on the OLED display.
+    await runOledSource(`stack(\n  // bass\n  freq("110 165 220").s("sawtooth")\n)`);
+    await click(deckButton('Stop'), 'Stop after loading unmovable freq() score');
+    await waitFor('Stopped after freq() score load', () => read(`${deckTransport}?.dataset.state === 'idle'`), 10_000);
+    if (!await read(`Boolean(document.querySelector('[aria-label="Deck controls"]:popover-open'))`)) {
+        await click(deckButton('Deck'), 'Open Deck menu for Garden unmovable check');
+    }
+    await click(`document.querySelector('[aria-label="Deck controls"] button[aria-label="GARDEN view"]')`, 'Select GARDEN view again');
+    await waitFor('OLED Garden rosette ready for unmovable check', () => read(`Boolean(document.querySelector('[data-key-petal="Bb"]'))`), 10_000);
+    await read(`document.querySelector('[data-key-petal="Bb"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); true`);
+    await delay(150);
+    const unmovableCheck = await read(`({
+        oledHeader: document.querySelector('[data-testid="turntable-oled"] header')?.innerText ?? '',
+        notice: document.querySelector('[data-testid="oled-garden-notice"]')?.textContent ?? '',
+    })`);
+    assert.ok(unmovableCheck.oledHeader.includes('F# MINOR'), `Unmovable score must keep F# MINOR key on display, got ${unmovableCheck.oledHeader}`);
+    assert.match(unmovableCheck.notice, /Kept F# minor:.*freq\(\)/i, `Expected clear OLED notice explaining unmovable freq(), got ${unmovableCheck.notice}`);
+
+    // Return OLED to clean CODE view before taking the 4 viewport screenshots.
+    await click(`Array.from(document.querySelectorAll('[data-testid="turntable-oled"] button')).find(b => b.textContent.trim() === 'Back to code')`, 'Back to code before screenshots');
+    await delay(150);
+
+    // 6. Four target viewports (1920x1080, 1440x900, 1280x720, 390x844):
+    // nothing covered/cut off, 0 overflow, 0 cold blue, every macro & Reset >= 24px high (>= 44px on mobile),
+    // and Reset grouped directly next to the deck inside the macro bar rather than stranded at the far right edge.
     for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [390, 844]]) {
         await setViewport(width, height, width < 768);
         await waitFor(`viewport ${width}x${height}`, () => read(`window.innerWidth === ${width}`));
@@ -867,12 +1011,14 @@ try {
             };
             const macros = [...document.querySelectorAll('[data-macro]')].map(el => {
                 const r = el.getBoundingClientRect();
-                return { id: el.getAttribute('data-macro'), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) };
+                return { id: el.getAttribute('data-macro'), left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height) };
             });
             return {
                 overflowPx: document.documentElement.scrollWidth - window.innerWidth,
                 coldHits: [...new Set(coldHits)].slice(0, 10),
                 oled: rectOf('[data-testid="turntable-oled"]'),
+                macroBar: rectOf('[aria-label="DJ performance FX throws and pitch nudge"]'),
+                reset: rectOf('button[aria-label="Reset hardware controls"]'),
                 send: rectOf('button[aria-label="Send"]'),
                 macros,
             };
@@ -880,12 +1026,23 @@ try {
         assert.ok(check.overflowPx <= 1, `${width}x${height}: horizontal overflow ${check.overflowPx}px`);
         assert.deepEqual(check.coldHits, [], `${width}x${height}: cold blue found: ${check.coldHits.join(', ')}`);
         assert.ok(check.oled && check.oled.width > 200 && check.oled.height > 70, `${width}x${height}: OLED missing or collapsed (${JSON.stringify(check.oled)})`);
+        assert.ok(check.macroBar && check.reset, `${width}x${height}: under-deck macro bar or Reset missing`);
         assert.ok(check.send && check.send.width >= 44 && check.send.height >= 44, `${width}x${height}: Send button < 44px`);
+        assert.equal(check.macros.length, 6, `${width}x${height}: expected 6 macro buttons`);
+        const minHeight = width < 768 ? 44 : 24;
         for (const m of check.macros) {
-            assert.ok(m.bottom <= check.oled.bottom + 2, `${width}x${height}: macro ${m.id} clipped below OLED (${m.bottom} > ${check.oled.bottom})`);
-            if (width === 390) {
-                assert.ok(m.height >= 44 && m.width >= 44, `390x844: macro ${m.id} too small (${m.width}x${m.height})`);
-            }
+            assert.ok(m.height >= minHeight && m.width >= 44, `${width}x${height}: macro ${m.id} too small (${m.width}x${m.height}, expected >= 44x${minHeight})`);
+            assert.ok(m.left >= check.macroBar.left - 1 && m.right <= check.macroBar.right + 1, `${width}x${height}: macro ${m.id} clipped horizontally`);
+        }
+        assert.ok(check.reset.height >= minHeight && check.reset.width >= 44, `${width}x${height}: Reset button too small (${check.reset.width}x${check.reset.height})`);
+        assert.ok(
+            check.reset.left >= check.macroBar.left - 1 && check.reset.right <= check.macroBar.right + 2,
+            `${width}x${height}: Reset button must sit inside the under-deck macro bar (${JSON.stringify(check.reset)} vs ${JSON.stringify(check.macroBar)})`,
+        );
+        if (width >= 1280) {
+            const barCenter = (check.macroBar.left + check.macroBar.right) / 2;
+            assert.ok(Math.abs(barCenter - width / 2) <= 24, `${width}x${height}: macro bar off-center (${barCenter} vs ${width / 2})`);
+            assert.ok(width - check.reset.right >= 160, `${width}x${height}: Reset button should sit beside deck, not stranded at right viewport edge (right=${check.reset.right})`);
         }
         const file = await shoot(`home-console-${width}x${height}.png`);
         report.viewports[`${width}x${height}`] = { ...check, file };

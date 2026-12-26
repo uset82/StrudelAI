@@ -20,6 +20,7 @@ import {
     silenceWorkstationBusFx,
     startWorkstationRecording,
     stopWorkstationRecording,
+    syncWorkstationTempo,
 } from '@/lib/audio/workstationMasterBus';
 import {
     effectiveWorkstationBpm,
@@ -53,7 +54,6 @@ export function useWorkstationAudioController({
 }: UseWorkstationAudioControllerOptions) {
     const generationRef = useRef(0);
     const hasLayerRef = useRef(false);
-    const handoffOnUnmountRef = useRef(false);
     const playStartedAtRef = useRef<number | null>(null);
     const reevalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const quantizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,10 +98,6 @@ export function useWorkstationAudioController({
             quantizeTimerRef.current = null;
             useWorkstationStore.getState().setArmedQuantizeLabel(null);
         }
-    }, []);
-
-    const prepareStudioAudioHandoff = useCallback(() => {
-        handoffOnUnmountRef.current = true;
     }, []);
 
     const loadTake = useCallback((take: WorkstationTake) => {
@@ -188,10 +184,12 @@ export function useWorkstationAudioController({
             if (!canStart()) return;
 
             const { bpm, pitchRatio, knobs, stemMuted, stemSolo, stemGain } = useWorkstationStore.getState();
+            const effBpm = effectiveWorkstationBpm(audition?.bpm ?? bpm, pitchRatio);
+            syncWorkstationTempo(effBpm);
             ensureWorkstationMasterBus(knobs);
             applyWorkstationBusParams(knobs);
             applyWorkstationStemMutes(stemMuted, stemSolo, stemGain, true);
-            setTempoBpm(effectiveWorkstationBpm(audition?.bpm ?? bpm, pitchRatio));
+            setTempoBpm(effBpm);
             hasLayerRef.current = true;
             let started = false;
             await updateAudioLayer('presentation', compiled.code, {
@@ -241,16 +239,6 @@ export function useWorkstationAudioController({
         releasePresentationLayer();
         useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
     }, [releasePresentationLayer]);
-
-    const handoffUnmountLayer = useCallback(() => {
-        generationRef.current++;
-        cancelPendingReeval();
-        hasLayerRef.current = false;
-        useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
-        window.setTimeout(() => {
-            void updateAudioLayer('presentation', 'silence').catch(() => {});
-        }, 220);
-    }, [cancelPendingReeval]);
 
     const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string, atBarBoundary = false) => {
         try {
@@ -336,13 +324,20 @@ export function useWorkstationAudioController({
                 const phase = readLiveWorkstationPhase(state.bars, effBpm, playStartedAtRef.current);
                 if (phase.msToNextBar > 35) {
                     const nextBar = (phase.bar % Math.max(1, state.bars)) + 1;
+                    const ctx = getAudioContext() as AudioContext | undefined;
+                    const atAudioTime = ctx && ctx.state === 'running'
+                        ? ctx.currentTime + phase.msToNextBar / 1000
+                        : undefined;
+                    // Schedule the actual stem gain transition on the Web Audio clock so UI stalls cannot make it late.
+                    const scheduledOnClock = atAudioTime !== undefined
+                        && applyWorkstationStemMutes(state.stemMuted, state.stemSolo, state.stemGain, false, atAudioTime);
                     state.setArmedQuantizeLabel(`ARMED · BAR ${String(nextBar).padStart(2, '0')}`);
                     if (quantizeTimerRef.current) clearTimeout(quantizeTimerRef.current);
                     quantizeTimerRef.current = setTimeout(() => {
                         quantizeTimerRef.current = null;
                         const live = useWorkstationStore.getState();
                         live.setArmedQuantizeLabel(null);
-                        if (live.isPlaying || live.isCueing) {
+                        if (!scheduledOnClock && (live.isPlaying || live.isCueing)) {
                             applyWorkstationStemMutes(live.stemMuted, live.stemSolo, live.stemGain);
                         }
                     }, phase.msToNextBar);
@@ -384,14 +379,18 @@ export function useWorkstationAudioController({
             toggleRecord,
             onBpmChange: (bpm: number) => {
                 const state = useWorkstationStore.getState();
+                const effBpm = effectiveWorkstationBpm(bpm, state.pitchRatio);
+                syncWorkstationTempo(effBpm);
                 if (state.isPlaying) {
-                    setTempoBpm(effectiveWorkstationBpm(bpm, state.pitchRatio));
+                    setTempoBpm(effBpm);
                 }
             },
             onPitchChange: (pitchRatio: number) => {
                 const state = useWorkstationStore.getState();
+                const effBpm = effectiveWorkstationBpm(state.bpm, pitchRatio);
+                syncWorkstationTempo(effBpm);
                 if (state.isPlaying) {
-                    setTempoBpm(effectiveWorkstationBpm(state.bpm, pitchRatio));
+                    setTempoBpm(effBpm);
                     scheduleStrudelMacroReeval();
                 }
             },
@@ -415,12 +414,7 @@ export function useWorkstationAudioController({
                 const clear = { drums: false, bass: false, melody: false, voice: false, fx: false };
                 applyWorkstationStemMutes(clear, clear);
             }
-            if (handoffOnUnmountRef.current) {
-                handoffOnUnmountRef.current = false;
-                handoffUnmountLayer();
-            } else {
-                stop();
-            }
+            stop();
             bypassWorkstationBusForStudio();
             if (isWorkstationRecording()) {
                 void stopWorkstationRecording();
@@ -428,7 +422,7 @@ export function useWorkstationAudioController({
             useWorkstationStore.getState().setIsRecording(false);
         };
     }, [
-        cancelPendingReeval, evaluateActiveWorkstation, handoffUnmountLayer, play,
+        cancelPendingReeval, evaluateActiveWorkstation, play,
         scheduleStrudelMacroReeval,
         startPlayback,
         stop,
@@ -436,5 +430,5 @@ export function useWorkstationAudioController({
         unlockInGesture,
     ]);
 
-    return { beginTakeCue, prepareStudioAudioHandoff, stop };
+    return { beginTakeCue, stop };
 }

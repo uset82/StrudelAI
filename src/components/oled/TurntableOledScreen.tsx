@@ -47,7 +47,7 @@ export function TurntableOledScreen({ compact = false }: { compact?: boolean }) 
     const [assist, setAssist] = useState(false);
     const issues = useMemo(() => inspectStrudel(code), [code]);
     const issue = issues[0];
-    const diagnostic = (tab === 'code' && (issue?.message || validationError)) || audioError;
+    const diagnostic = (tab === 'code' ? (issue?.message || validationError) : validationError) || audioError;
 
     useEffect(() => {
         if (!isPlaying) {
