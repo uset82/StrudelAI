@@ -18,10 +18,10 @@ export async function runScore(page, stems, bpm) {
     }, before, { timeout: 60_000 });
 }
 
-/** The next whole bars of these stems: `bar(stem, n)` gives the samples of bar n, mono. The stem `mix` is everything together, before the limiter. */
-export async function recordStems(page, stems, bars) {
-    const data = await page.evaluate(async ([orbits, bars]) => {
-        const scheduler = window.__strudelScheduler__, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Installs `qaTap` on the page: it listens to orbits and gives back what it heard, placed on the audio clock. */
+const installTap = page => page.evaluate(() => {
+    window.qaTap ??= async orbits => {
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const outputOf = orbit => orbit ? window.getStudioOrbitOutput?.(orbit) : window.getStudioAudioOutput?.();
         while (!orbits.every(outputOf)) await wait(50);
         const { context } = outputOf(orbits[0]);
@@ -34,30 +34,55 @@ export async function recordStems(page, stems, bars) {
             output.connect(node);
             return { output, node, blocks };
         });
-        // What played before is planned up to 350 ms ahead.
-        const from = Math.ceil(scheduler.now() + 0.6 * scheduler.cps), marks = [];
-        while (scheduler.now() < from + bars + 0.3) { marks.push([context.currentTime, scheduler.now()]); await wait(40); }
-        const middle = i => marks.reduce((sum, mark) => sum + mark[i], 0) / marks.length, time = middle(0), cycle = middle(1);
-        const bar = marks.reduce((sum, [t, c]) => sum + (t - time) * (c - cycle), 0) / marks.reduce((sum, [, c]) => sum + (c - cycle) ** 2, 0);
-        // Notes sound 49.5 ms after the scheduler's own position: its delay of 100 ms, less one tick.
-        const start = time + (from - cycle) * bar + 0.0495, rate = context.sampleRate, length = Math.ceil((bars + 0.1) * bar * rate);
-        return { rate, bar, from, stems: taps.map(({ output, node, blocks }) => {
+        return { context, stop: (start, seconds) => taps.map(({ output, node, blocks }) => {
             output.disconnect(node);
-            const samples = new Float32Array(length);
+            const rate = context.sampleRate, samples = new Float32Array(Math.ceil(seconds * rate));
             for (const [at, block] of blocks) {
                 const first = Math.round((at - start) * rate);
-                block.forEach((v, i) => { if (first + i >= 0 && first + i < length) samples[first + i] = v; });
+                block.forEach((v, i) => { if (first + i >= 0 && first + i < samples.length) samples[first + i] = v; });
             }
             const bytes = new Uint8Array(samples.buffer);
             let text = '';
             for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
             return btoa(text);
         }) };
+    };
+});
+const samplesOf = (stems, texts) => Object.fromEntries(stems.map((stem, i) => {
+    const raw = Buffer.from(texts[i], 'base64');
+    return [stem, new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length))];
+}));
+
+/** Everything that these stems play until the music has reached a cycle, also when the tempo changes. `from` is the audio time of the first sample. */
+export async function recordUntil(page, stems, cycle) {
+    await installTap(page);
+    const data = await page.evaluate(async ([orbits, cycle]) => {
+        const { context, stop } = await window.qaTap(orbits), from = context.currentTime + .05;
+        while (window.__strudelScheduler__.now() < cycle) await new Promise(resolve => setTimeout(resolve, 40));
+        return { rate: context.sampleRate, from, stems: stop(from, context.currentTime - from) };
+    }, [stems.map(stem => ORBITS[stem]), cycle]);
+    return { rate: data.rate, from: data.from, stems: samplesOf(stems, data.stems) };
+}
+
+/** The next whole bars of these stems: `bar(stem, n)` gives the samples of bar n, mono. The stem `mix` is everything together, before the limiter. */
+export async function recordStems(page, stems, bars) {
+    await installTap(page);
+    const data = await page.evaluate(async ([orbits, bars]) => {
+        const scheduler = window.__strudelScheduler__, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const { context, stop } = await window.qaTap(orbits);
+        // What played before is planned up to 350 ms ahead.
+        const from = Math.ceil(scheduler.now() + 0.6 * scheduler.cps), marks = [];
+        while (scheduler.now() < from + bars + 0.3) { marks.push([context.currentTime, scheduler.now()]); await wait(40); }
+        const middle = i => marks.reduce((sum, mark) => sum + mark[i], 0) / marks.length, time = middle(0), cycle = middle(1);
+        const bar = marks.reduce((sum, [t, c]) => sum + (t - time) * (c - cycle), 0) / marks.reduce((sum, [, c]) => sum + (c - cycle) ** 2, 0);
+        // Notes sound 49.5 ms after the scheduler's own position: its delay of 100 ms, less one tick.
+        const start = time + (from - cycle) * bar + 0.0495;
+        const stall = marks.reduce((most, [at], i) => i ? Math.max(most, at - marks[i - 1][0]) : most, 0);
+        return { rate: context.sampleRate, bar, from, stall, stems: stop(start, (bars + 0.1) * bar) };
     }, [stems.map(stem => ORBITS[stem]), bars]);
-    const recorded = Object.fromEntries(stems.map((stem, i) => {
-        const raw = Buffer.from(data.stems[i], 'base64');
-        return [stem, new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length))];
-    }));
+    const recorded = samplesOf(stems, data.stems);
+    // Notes come late when the page stands still for longer than it plans ahead. Then the computer was too busy for this test.
+    if (data.stall > 0.25) console.warn(`The page stood still for ${Math.round(1000 * data.stall)} ms during this recording: notes may have come late.`);
     return {
         rate: data.rate, seconds: data.bar,
         /** The bar's own number in the music, for patterns that change from bar to bar. */

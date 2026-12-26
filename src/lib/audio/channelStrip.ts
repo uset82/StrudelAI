@@ -73,10 +73,11 @@ async function measureLoop(rate: number) {
 function loopLine(context: BaseAudioContext) {
     const input = context.createDelay(1), delay = context.createDelay(4);
     void (loopMeasured ??= measureLoop(context.sampleRate).catch(() => {}));
-    return { input, delay, setTime(seconds: number, at: number) {
-        const extra = loopExtra / context.sampleRate;
+    return { input, delay, setTime(seconds: number, at: number, glides = false) {
+        const extra = loopExtra / context.sampleRate, time = Math.min(4, seconds) - extra;
         input.delayTime.value = extra;
-        delay.delayTime.setValueAtTime(Math.min(4, seconds) - extra, at);
+        if (glides) delay.delayTime.linearRampToValueAtTime(time, at);
+        else delay.delayTime.setValueAtTime(time, at);
     } };
 }
 
@@ -149,7 +150,8 @@ export class ChannelStrip {
         const now = this.context.currentTime, rate = this.context.sampleRate, fade = .002, soon = now + fade;
         const later = changes.filter(change => change.at > now);
         const running = this.loops.find(item => item.start <= now && now < item.end);
-        const kept = running && running.seconds === seconds;
+        // While the tempo glides, the same slice comes out a little shorter or longer. The one that runs stays as it is.
+        const kept = running && Math.abs(seconds / running.seconds - 1) < .1;
         const plan: Loop[] = [...(kept || !seconds ? [] : [{ at: Math.max(line, soon), seconds }]), ...later]
             .map(({ at, seconds }, i, all) => ({ start: at, end: all[i + 1]?.at ?? Infinity, seconds })).filter(item => item.seconds > 0);
         this.loops = [...(running ? [{ ...running, end: kept ? later[0]?.at ?? Infinity : seconds ? Math.max(line, soon) : soon }] : []), ...plan];
@@ -179,12 +181,15 @@ export class ChannelStrip {
     }
 }
 
-/** An echo that repeats every three quarters of a beat, a little darker and quieter each time. */
+/** An echo, a little darker and quieter each time. `follow` sets the time between repeats, now and at later moments. */
 export function createEcho(context: BaseAudioContext, to: AudioNode) {
     const { input, delay, setTime } = loopLine(context), damp = filterNode(context, 'lowpass', 2600), again = gainNode(context, .54), out = gainNode(context, .85);
     chain(input, delay, damp, again, delay);
     chain(damp, out, to);
-    return { input, out, setTime: (seconds: number) => setTime(seconds, context.currentTime) };
+    return { input, out, follow(points: readonly { time: number; seconds: number; glides: boolean }[]) {
+        delay.delayTime.cancelScheduledValues(context.currentTime);
+        for (const { time, seconds, glides } of points) setTime(seconds, time, glides);
+    } };
 }
 
 /** A short, deterministic stereo room impulse, allocated only when the return is used. */

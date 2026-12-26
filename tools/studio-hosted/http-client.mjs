@@ -458,7 +458,7 @@ export class StudioHostedHttpClient {
     }
 
     // Phase 5: Opt-in Performer mode direct timed edit / mixer move (`control` scope).
-    async perform({ label, timing, targetBar, beat, forBeats, source, edits, operations, ramps, bpm, requestId = randomUUID() } = {}) {
+    async perform({ label, timing, targetBar, beat, forBeats, source, edits, operations, ramps, bpm, bpmBars, requestId = randomUUID() } = {}) {
         if (typeof requestId !== 'string' || !REQUEST_ID_PATTERN.test(requestId)) {
             throw new StudioHostedError('invalid_request_id', 'requestId must match ^[A-Za-z0-9_-]{1,80}$.');
         }
@@ -474,6 +474,7 @@ export class StudioHostedHttpClient {
             ...(operations !== undefined ? { operations } : {}),
             ...(ramps !== undefined ? { ramps } : {}),
             ...(bpm !== undefined ? { bpm } : {}),
+            ...(bpmBars !== undefined ? { bpmBars } : {}),
         };
         const check = validateCommand(command);
         if (!check.ok) throw new StudioHostedError(check.code, check.message);

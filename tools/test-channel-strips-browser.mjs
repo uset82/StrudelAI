@@ -4,10 +4,11 @@
 //   node tools/test-channel-strips-browser.mjs http://127.0.0.1:3163
 import assert from 'node:assert/strict';
 import { launchGardenBrowser, loopbackOrigin } from './garden3d-browser.mjs';
+import { isHosted, pairPerformer } from './studio-ai-client.mjs';
 import { loudness, recordStems, runScore, spectrum } from './studio-recording.mjs';
 
 const origin = loopbackOrigin(process.argv[2] || 'http://127.0.0.1:3163');
-const hosted = (await (await fetch(origin + '/api/studio/capabilities')).json()).hostedPairing === 'enabled';
+const hosted = await isHosted(origin);
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
 const { page } = qa;
 const notes = [];
@@ -20,24 +21,7 @@ const band = (samples, rate, low, high) => {
     return db(sum / samples.length ** 2);
 };
 
-let session, calls = 0;
-async function rpc(method, params) {
-    const reply = await fetch(origin + '/api/studio/v1/mcp', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...session && { 'mcp-session-id': session } },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++calls, method, params }),
-    });
-    session = reply.headers.get('mcp-session-id') ?? session;
-    const text = await reply.text(), data = text.split(/\r?\n/).filter(line => line.startsWith('data:')).at(-1)?.slice(5) ?? text;
-    const { error, result } = JSON.parse(data);
-    if (error) throw Error(`${method}: ${error.message}`);
-    return result;
-}
-async function tool(name, args = {}) {
-    const { isError, structuredContent } = await rpc('tools/call', { name, arguments: args });
-    assert.ok(!isError, `${name}: ${JSON.stringify(structuredContent)}`);
-    return structuredContent;
-}
+let rpc, tool;
 const addCue = async ({ bar, beat = 1, track, control, from, to, bars, slice, hold = 0 }) => {
     await page.locator('[data-live-cue-bar]').fill(String(bar));
     await page.locator('[data-live-cue-beat]').fill(String(beat));
@@ -87,11 +71,7 @@ try {
     await page.locator('[data-live-start]').click();
     await page.locator('[data-live-take="running"]').waitFor({ timeout: 30_000 });
     if (hosted) {
-        await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'channel-strips-test', version: '1' } });
-        const { requestId } = await tool('hosted_pair_request', { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 5, clientLabel: 'Strip test' });
-        await page.locator(`[data-ide-pair-performer-toggle="${requestId}"]`).check({ timeout: 20_000 });
-        await page.locator(`[data-ide-pair-approve="${requestId}"]`).click();
-        assert.equal((await tool('hosted_pair_request', { requestId, waitMs: 8000 })).status, 'approved');
+        ({ rpc, tool } = await pairPerformer(page, origin, 'Strip test'));
     }
     const music = await record(['drums', 'bass', 'melody', 'voice', 'mix'], 4, 7);
     const bar = (stem, n, from = 0, share = 1) => music.bar(stem, n - 4, 1).subarray(Math.round(from * music.seconds * music.rate), Math.round((from + share) * music.seconds * music.rate));

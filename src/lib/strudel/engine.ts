@@ -22,6 +22,7 @@ import type { LiveClock } from '@/lib/studio/liveTake';
 import { readDropouts, type DropoutReading } from '@/lib/studio/takeCheck';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
+import { TempoMap, type TempoStep } from './tempoMap';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
 export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
@@ -1479,7 +1480,7 @@ export async function captureGardenPhrase(trackId: InstrumentType, bpm: number, 
     try {
         return await recordGardenPhrase(trackId, bpm, controller.signal, () => {
             const scheduler = getScheduler();
-            return mainLayerIsPAT && scheduler?.started && Math.abs(scheduler.cps - bpmToCps(bpm)) < 0.00001
+            return mainLayerIsPAT && scheduler?.started && !scheduler.tempo && Math.abs(scheduler.cps - bpmToCps(bpm)) < 0.00001
                 ? scheduler.lastEnd : null;
         }, onEvent => {
             const capture = { orbit: STUDIO_ORBITS[trackId], onEvent, cancel };
@@ -1513,10 +1514,10 @@ export function readLiveTakeClock(): LiveClock | null {
         nextPhase > 0;
     const anchorCycles = pendingCpsAnchor ? scheduler.lastEnd : scheduler.num_cycles_at_cps_change;
     const anchorSeconds = pendingCpsAnchor ? nextPhase : scheduler.seconds_at_cps_change;
-    // Invert Cyclist's onTrigger timestamp, including the latency it adds to every hap.
-    const cycle = anchorCycles +
-        (audioTime - anchorSeconds - scheduler.latency) * scheduler.cps;
-    return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / scheduler.cps,
+    // Cyclist adds its latency to every hap.
+    const planned: TempoMap = scheduler.tempo ?? TempoMap.steady(anchorCycles, anchorSeconds, scheduler.cps);
+    const map = planned.later(scheduler.latency), cycle = map.cycleAt(audioTime);
+    return { cycle, scheduledThrough:scheduler.lastEnd, audioTime, secondsPerBar:1 / map.cpsAt(cycle), map,
         alarm: (when, fn) => {
             const source = context.createBufferSource();
             source.buffer = context.createBuffer(1,1,context.sampleRate);
@@ -1530,6 +1531,27 @@ export function readLiveTakeClock(): LiveClock | null {
             };
         },
     };
+}
+
+/**
+ * Let the tempo jump and glide at cycles whose notes aren't planned yet. Every bar keeps its number.
+ * Returns where each moment on the audio clock moves to, or null when nothing plays.
+ */
+export function planTempo(steps: readonly TempoStep[]) {
+    const scheduler = getScheduler(), before = readLiveTakeClock()?.map;
+    if (!before) return null;
+    const plan = before.plan(scheduler.lastEnd, steps);
+    scheduler.tempo = plan.later(-scheduler.latency);
+    return (audioTime: number) => plan.timeAt(before.cycleAt(audioTime));
+}
+
+/** The one tempo of the studio again, from the notes that aren't planned yet. */
+export function endTempoPlan() {
+    const scheduler = getScheduler();
+    if (!scheduler?.tempo) return;
+    scheduler.tempo = null;
+    // The scheduler counts on from where it is.
+    scheduler.num_ticks_since_cps_change = 0;
 }
 
 /** Null until audio has started: asking SuperDough for its context would open one. */

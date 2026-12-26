@@ -41,12 +41,13 @@ import type { StudioDirectAck, StudioPairedTrackProposal, StudioPairingAck } fro
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeDraftReviewCard';
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
-import { LiveTake, livePlace, plannedBar, type LiveChange, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
+import { LiveTake, livePlace, plannedBar, type LiveChange, type LiveTakeSnapshot, type LiveTempo } from '@/lib/studio/liveTake';
+import { timeOf } from '@/lib/strudel/tempoMap';
 import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { buildTakeCheckReport, dropoutsBetween } from '@/lib/studio/takeCheck';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
-import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, getDrumSampleStatus, loadScoreSounds, peekStudioWorkerTicker, prepareStudioSamples, readLiveTakeClock, readStudioDropouts, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue, tempoChanges, tempoLabel } from '@/lib/studio/liveSetlist';
+import { cancelQueuedCodeCycle, endTempoPlan, getDrumSampleStatus, loadScoreSounds, peekStudioWorkerTicker, planTempo, prepareStudioSamples, readLiveTakeClock, readStudioDropouts, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort } from '@/lib/studio/browser-studio-control';
 import { cueOperations, isSwitch, movedControl, operationChanges, operationCues, operationStrips, trimRamps, withRamps, type LiveMixOperation } from '@/lib/studio/liveMixMoves';
 import { controlRange, mixTone, STRIP_CONTROL_NAMES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
@@ -328,6 +329,13 @@ const STARTER_SOURCE = `stack(
 
 type TempoFlushResult = { ok: boolean; bpm?: number; reason?: string };
 
+/** During a take the box shows the tempo as it changes. */
+function TakeTempoField({ take, ...field }: { take: LiveTake } & React.ComponentProps<typeof TempoField>) {
+    const { value, locked } = field;
+    const tempo = useSyncExternalStore(take.subscribe, () => locked ? Math.round(take.snapshot().tempo ?? value) : value, () => value);
+    return <TempoField {...field} value={tempo}/>;
+}
+
 function TempoField({
     value,
     playlist,
@@ -496,11 +504,15 @@ export default function SonicInterface() {
         } catch { /* A malformed local log cannot interrupt audio. */ }
         return new LiveTake({
             clock: readLiveTakeClock,
+            planTempo: steps => {
+                const moved = planTempo(steps);
+                if (moved) codeMixer.retime(moved);
+            },
             ticker: () => peekStudioWorkerTicker(),
             previous,
             persist: snap => writeLocal(takeStorageKey, JSON.stringify(snap)),
         });
-    }, [takeStorageKey]);
+    }, [takeStorageKey, codeMixer]);
     const archive = useMemo(() => new TakeArchive(draftRoom), [draftRoom]);
     const takeStart = useRef<TakeStart | null>(null);
     useEffect(() => {
@@ -2180,7 +2192,7 @@ export default function SonicInterface() {
             state: snap.state,
             bar: snap.bar,
             endBar: snap.endBar,
-            bpm: snap.bpm ?? readPairedDocument().bpm,
+            bpm: (['running', 'tail'].includes(snap.state) ? snap.tempo : undefined) ?? snap.bpm ?? readPairedDocument().bpm,
             phrase: snap.phrase ?? Math.floor(Math.max(0, snap.bar - 1) / 8) + 1,
             beatInBar: snap.beatInBar ?? 1,
             section: snap.section,
@@ -2331,7 +2343,7 @@ export default function SonicInterface() {
             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
             const missing = operations.find(({ trackId }) => trackId !== 'master' && !isStemPlanned(trackId));
             if (missing) throw Error(`No score of this set has a ${missing.trackId} track.`);
-            const moved: [CodeChannel, MixControl][] = [];
+            const moved: [CodeChannel, MixControl][] = [], clock = readLiveTakeClock();
             const confirmations: (() => boolean)[] = [];
             scheduledMixes.current.set(at.requestId, { operations, moved, confirmations });
             const gates: GateChanges = {};
@@ -2343,7 +2355,7 @@ export default function SonicInterface() {
                 const { channel, control, value, from, durationBars = 0 } = movedControl(op);
                 confirmations.push(codeMixer.scheduleMove(channel, control, {
                     from: durationBars ? from ?? codeMixer.valueAt(channel, control, at.audioTime) : value, to: value,
-                    start: at.audioTime, end: at.audioTime + durationBars * at.secondsPerBar, until: at.until,
+                    start: at.audioTime, end: durationBars && clock ? timeOf(clock, at.cycle + durationBars) : at.audioTime, until: at.until,
                 }, at.requestId));
                 moved.push([channel, control]);
             }
@@ -2374,14 +2386,20 @@ export default function SonicInterface() {
         const timing = {
             takeId: snapshot.takeId, afterBar: snapshot.bar, quantize: move.grid,
             ...(move.beat !== undefined ? { beat: move.beat } : {}),
-            ...(move.type !== 'edit' && move.forBeats ? { forBeats: move.forBeats } : {}),
+            ...('forBeats' in move && move.forBeats ? { forBeats: move.forBeats } : {}),
         };
         const initial = readPairedDocument();
         const currentDocument = () => readPairedDocument().id === initial.id;
         const autoAdvanceLateBar = move.targetBar === undefined && move.grid === 'next_bar';
         let receipt;
         const notices: string[] = [];
-        if (move.type === 'edit') {
+        if (move.type === 'tempo') {
+            const { bpm, bars } = move;
+            receipt = liveTake.arm({
+                requestId, timing, targetBar: move.targetBar, autoAdvanceLateBar,
+                tempo: { bpm, bars }, label: move.label ?? tempoLabel(move), changes: tempoChanges(move), prepare: () => {},
+            });
+        } else if (move.type === 'edit') {
             const snapshotSource = move.source ?? initial.source;
             if (move.source === undefined) {
                 editorDirtyDuringTakeRef.current = false;
@@ -2484,8 +2502,7 @@ export default function SonicInterface() {
             return 'Your loop is in the editor.';
         }
         if (take.state !== 'running') {
-            const cycle = Math.ceil(clock.scheduledThrough);
-            codeMixer.scheduleReturn(requestId, mix, clock.audioTime + (cycle - clock.cycle) * clock.secondsPerBar);
+            codeMixer.scheduleReturn(requestId, mix, timeOf(clock, Math.ceil(clock.scheduledThrough)));
             writeEditorSource(source, bpm);
             await handleRunCode(source, undefined, bpm, true);
             return 'Back to your loop on the next bar.';
@@ -2518,6 +2535,7 @@ export default function SonicInterface() {
         if (cue.kind === 'slot') return;
         const at = { grid: 'next_bar' as const, targetBar: cue.bar, beat: cue.beat };
         if (cue.kind === 'score') armPanelMove({ type: 'edit', ...at, label: cue.label, source: cue.source });
+        else if (cue.kind === 'tempo') armPanelMove({ type: 'tempo', ...at, label: cue.label, bpm: cue.bpm, bars: cue.bars });
         else if (cue.kind === 'ramp') armPanelMove({ type: 'ramp', ...at, forBeats: cue.forBeats, track: cue.track, control: cue.control, from: cue.from, to: cue.to, bars: cue.bars });
         else armPanelMove({ type: 'gate', ...at, forBeats: cue.forBeats, track: cue.track, control: cue.control, enabled: cue.enabled });
     };
@@ -2564,6 +2582,7 @@ export default function SonicInterface() {
             let resolvedLabel = cmd.label ?? 'AI timed cue';
             let timing = cmd.timing;
             let ops: LiveMixOperation[] = [];
+            let tempo: LiveTempo | undefined;
 
             if (cmd.setlistRequestId) {
                 const approved = approvedSetlistsRef.current.get(cmd.setlistRequestId);
@@ -2577,7 +2596,8 @@ export default function SonicInterface() {
                             const spliced = replaceCodeMixerSections(soundingCode.current || initial.source, cue.edits.map(e => ({ trackId: e.trackId, body: e.source })));
                             if (spliced.ok) resolvedSource = spliced.source;
                         }
-                    } else ops = cueOperations(cue, stemTarget);
+                    } else if (cue.kind === 'tempo') tempo = { bpm: cue.bpm!, bars: cue.durationBars };
+                    else ops = cueOperations(cue, stemTarget);
                 }
             }
             if (cmd.draftRequestId) {
@@ -2589,8 +2609,8 @@ export default function SonicInterface() {
             }
             ops = withRamps([...ops, ...cmd.operations ?? []], cmd.ramps, stemTarget);
 
-            if (!resolvedSource && ops.length === 0) return false;
-            const changes: { track: string; kind: string; value: string | number | boolean }[] = [];
+            if (!resolvedSource && !tempo && ops.length === 0) return false;
+            const changes: LiveChange[] = tempo ? tempoChanges(tempo) : [];
             if (resolvedSource) changes.push({ track: 'editor', kind: 'source', value: resolvedSource });
             changes.push(...operationChanges(ops));
 
@@ -2598,7 +2618,8 @@ export default function SonicInterface() {
                 requestId,
                 timing,
                 ...(timing.quantize === 'next_beat' ? {} : { targetBar }),
-                mixerOnly: !resolvedSource,
+                mixerOnly: !resolvedSource && !tempo,
+                tempo,
                 label: resolvedLabel,
                 changes,
                 prepare: async (at, stillArmed) => {
@@ -2695,7 +2716,9 @@ export default function SonicInterface() {
                 }
             }
             const snap = liveTake.snapshot();
-            if (cmd.bpm !== undefined && snap.state === 'running') {
+            const running = snap.state === 'running' || snap.state === 'tail';
+            // Inside a take a tempo change needs its place.
+            if (cmd.bpm !== undefined && running && (snap.state === 'tail' || (cmd.targetBar === undefined && !cmd.timing))) {
                 return { ok: false, reason: 'invalid_draft' };
             }
             if (snap.state === 'running' && (cmd.targetBar !== undefined || cmd.timing)) {
@@ -2736,7 +2759,8 @@ export default function SonicInterface() {
 
             if (snap.state === 'running' && checked.targetBar !== undefined) {
                 const currentDocument = () => readPairedDocument().id === initial.id;
-                const changes: { track: string; kind: string; value: string | number | boolean }[] = [];
+                const tempo: LiveTempo | undefined = cmd.bpm !== undefined ? { bpm: cmd.bpm, bars: cmd.bpmBars } : undefined;
+                const changes: LiveChange[] = tempo ? tempoChanges(tempo) : [];
                 if (resolvedSource) changes.push({ track: 'editor', kind: 'source', value: resolvedSource });
                 changes.push(...operationChanges(ops));
                 const receipt = liveTake.arm({
@@ -2745,8 +2769,9 @@ export default function SonicInterface() {
                         ? { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar', beat: cmd.beat, forBeats: cmd.forBeats }
                         : cmd.timing,
                     ...(cmd.targetBar || cmd.timing?.quantize !== 'next_beat' ? { targetBar: checked.targetBar } : {}),
-                    mixerOnly: !resolvedSource,
-                    label: cmd.label ?? 'AI Performer move',
+                    mixerOnly: !resolvedSource && !tempo,
+                    tempo,
+                    label: cmd.label ?? (tempo && !resolvedSource && !ops.length ? tempoLabel(tempo) : 'AI Performer move'),
                     changes,
                     prepare: async (at, stillArmed) => {
                         if (ops.length > 0) {
@@ -2864,6 +2889,8 @@ export default function SonicInterface() {
                 const moves = operationCues(cue, cueOperations(cue, track => Math.min(1, stands(track, 'volume'))), stands);
                 converted.push(...moves);
                 for (const move of moves) if (move.kind === 'ramp' && !move.forBeats) standing.set(move.track + (move.control ?? 'volume'), move.to);
+            } else if (cue.kind === 'tempo') {
+                converted.push({ id: cue.id, bar: cue.bar, beat: cue.beat, label: cue.label, kind: 'tempo', bpm: cue.bpm!, bars: cue.durationBars ?? 0 });
             } else if (cue.kind === 'slot') {
                 if (cue.trackId) {
                     converted.push({
@@ -2888,6 +2915,12 @@ export default function SonicInterface() {
             cues: converted.sort((a, b) => a.bar - b.bar),
         });
         const snap = liveTake.snapshot();
+        // The set starts in its own tempo. In a take that runs already, tempo cues change it.
+        if (draft.plan.bpm && snap.state !== 'running' && snap.state !== 'tail') {
+            setBpm(draft.plan.bpm);
+            setEditorDraftBpm(draft.plan.bpm);
+            if (editorLayer.current) lockTempoBpm(draft.plan.bpm);
+        }
         if (snap.state === 'running') {
             if (draft.plan.replacesRequestId) {
                 for (const existing of snap.cues ?? []) {
@@ -3223,6 +3256,7 @@ export default function SonicInterface() {
             },
             onTail: () => { void updateAudioLayer('code-editor', 's("~")').catch(() => {}); },
             onEnd: () => {
+                endTempoPlan();
                 const settled = codeMixer.finishMoves();
                 const finalMix = Object.fromEntries(settled.flatMap(({ channel, control, value }) =>
                     control === 'volume' && channel !== 'master' && channel !== 'reverb' ? [[channel, value]] : []));
@@ -3275,7 +3309,7 @@ export default function SonicInterface() {
             const clock = readLiveTakeClock();
             if (!clock) throw Error('The Code clock stopped before the first bar.');
             const origin = liveTake.originCycle();
-            const downbeat = clock.audioTime + (origin - clock.cycle) * clock.secondsPerBar;
+            const downbeat = timeOf(clock, origin);
             const before: TakeStart = {
                 takeId: running.takeId,
                 source: doc.source,
@@ -3458,7 +3492,7 @@ export default function SonicInterface() {
                 </div>}
             </div> </>}
         readouts={<> <div className="wb-lcd" aria-label="Playback position"><small>{songMode ? 'Bar · beat' : 'Live session'}</small><strong data-studio-position>{songMode ? String(Math.floor(beatPosition) + 1).padStart(2, '0') + ' : ' + String(currentBeat).padStart(2, '0') : playing ? 'PLAY' : (!isAudioReady && (playbackStatus === 'error' || playbackStatus === 'locked')) ? 'LOCKED' : 'IDLE'}</strong></div>
-            <TempoField key={songMode ? 'arrange' : 'live'} value={songMode ? tempo : (draftTempo ?? tempo)} playlist={songMode}
+            <TakeTempoField take={liveTake} key={songMode ? 'arrange' : 'live'} value={songMode ? tempo : (draftTempo ?? tempo)} playlist={songMode}
                 locked={!songMode && liveTakeActive}
                 flushRef={songMode ? undefined : tempoFlushRef}
                 onUncommittedChange={songMode ? undefined : setTempoUncommittedReason}

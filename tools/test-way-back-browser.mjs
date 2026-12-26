@@ -4,10 +4,11 @@
 //   node tools/test-way-back-browser.mjs http://127.0.0.1:3163
 import assert from 'node:assert/strict';
 import { launchGardenBrowser, loopbackOrigin } from './garden3d-browser.mjs';
+import { isHosted, pairPerformer } from './studio-ai-client.mjs';
 import { brightness, loudness, recordStems, runScore } from './studio-recording.mjs';
 
 const origin = loopbackOrigin(process.argv[2] || 'http://127.0.0.1:3163');
-const hosted = (await (await fetch(origin + '/api/studio/capabilities')).json()).hostedPairing === 'enabled';
+const hosted = await isHosted(origin);
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
 const { page } = qa, notes = [];
 const score = stems => `stack(\n${Object.entries(stems).map(([stem, line]) => `  // ${stem.toUpperCase()}\n  ${line}`).join(',\n')}\n)`;
@@ -15,23 +16,7 @@ const safe = { drums: 's("bd*4").gain(.7)', bass: 'note("c2*4").s("sawtooth").lp
 const broken = { drums: 's("bd*16").gain(1)', melody: 'note("[c5 cs5 d5 ds5]*4").s("sawtooth").clip(1).gain(.9)' };
 const next = { ...safe, melody: 'note("a5*4").s("triangle").clip(.9).gain(.4)', voice: 'note("c4").s("sawtooth").lpf(1500).clip(1).gain(.4)' };
 
-let session, calls = 0;
-async function rpc(method, params) {
-    const reply = await fetch(origin + '/api/studio/v1/mcp', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...session && { 'mcp-session-id': session } },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++calls, method, params }),
-    });
-    session = reply.headers.get('mcp-session-id') ?? session;
-    const text = await reply.text(), { error, result } = JSON.parse(text.split(/\r?\n/).filter(line => line.startsWith('data:')).at(-1)?.slice(5) ?? text);
-    if (error) throw Error(`${method}: ${error.message}`);
-    return result;
-}
-async function tool(name, args = {}) {
-    const { isError, structuredContent } = await rpc('tools/call', { name, arguments: args });
-    assert.ok(!isError, `${name}: ${JSON.stringify(structuredContent)}`);
-    return structuredContent;
-}
+let tool;
 const untilBar = at => page.waitForFunction(at => window.__strudelScheduler__.now() - window.getLiveTakeOrigin() > at - 1, at, { timeout: 60_000, polling: 20 });
 /** Whole bars of the take from `first` on. Bar numbers in the result are those of the take. */
 async function record(first, bars, stems = ['drums', 'bass', 'melody', 'mix']) {
@@ -108,11 +93,7 @@ try {
     assert.deepEqual(failed, [], 'Every cue is armed, also the ramp of a voice that enters on bar 13');
     assert.match(await page.locator('[data-live-safe-loop]').innerText(), /start of the take/, 'A take always has a way back');
     if (hosted) {
-        await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'way-back-test', version: '1' } });
-        const { requestId } = await tool('hosted_pair_request', { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 5, clientLabel: 'Way back' });
-        await page.locator(`[data-ide-pair-performer-toggle="${requestId}"]`).check({ timeout: 20_000 });
-        await page.locator(`[data-ide-pair-approve="${requestId}"]`).click();
-        assert.equal((await tool('hosted_pair_request', { requestId, waitMs: 8000 })).status, 'approved');
+        ({ tool } = await pairPerformer(page, origin, 'Way back'));
     }
     const music = await record(4, 4);
     // Bar 7 is still part of the mess. Now the key, while the editor has the focus.

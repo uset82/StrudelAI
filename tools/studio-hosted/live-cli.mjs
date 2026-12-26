@@ -173,6 +173,7 @@ async function main() {
             'for-beats': { type: 'string' },
             bars: { type: 'string' },
             bpm: { type: 'string' },
+            'bpm-bars': { type: 'string' },
             'tail-seconds': { type: 'string' },
             'check-take': { type: 'boolean' },
             action: { type: 'string' },
@@ -322,6 +323,7 @@ async function main() {
             ...(values['for-beats'] ? { forBeats: Number(values['for-beats']) } : {}),
             ...(source !== undefined ? { source: source.trim() } : {}),
             ...(values.bpm ? { bpm: Number(values.bpm) } : {}),
+            ...(values['bpm-bars'] ? { bpmBars: Number(values['bpm-bars']) } : {}),
             ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
         };
         if (Object.keys(args).length === 0) {
@@ -366,7 +368,7 @@ async function main() {
             '  copilot-propose --track melody (--source <code> | --source-file <path>) [--request-id <id>]\n' +
             '  setlist-propose (--plan <json> | --plan-file <path> | --args <json> | --args-file <path>) [--request-id <id>]\n' +
             '  slot-fill --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>) [--request-id <id>]\n' +
-            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-4.75>] [--for-beats <n>] [--source <code>] [--bpm <n>])\n' +
+            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-4.75>] [--for-beats <n>] [--source <code>] [--bpm <n>] [--bpm-bars <n>])\n' +
             '  take-control <start|stop|save_loop|go_back> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
             '  shutdown [--port 3859]\n',
         );

@@ -1275,7 +1275,7 @@ test('Live DJ v2: opt-in Performer mode (off by default), rate caps, tempo lock,
         assert.ok(sync1.payload.ok);
         assert.equal(sync1.payload.result.controlExpiresAt, now + 5 * 60_000);
 
-        // 3. Performer mode rate caps: max 1 score change/bar, tempo locked during running take!
+        // 3. Performer mode rate caps: max 1 score change/bar. Inside a running take a tempo change needs its place.
         const perfScore1 = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
             headers: ideHeaders,
             body: {
@@ -1303,6 +1303,11 @@ test('Live DJ v2: opt-in Performer mode (off by default), rate caps, tempo lock,
         });
         assert.equal(tempoDuringTake.status, 409, harness.name);
         assert.equal(tempoDuringTake.payload.ok === false && tempoDuringTake.payload.error.code, 'tempo_locked');
+        const tempoAtBar = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders,
+            body: { requestId: 'perf-tempo-at-bar', command: { type: 'perform', targetBar: 13, bpm: 132, bpmBars: 4 } },
+        });
+        assert.equal(tempoAtBar.status, 200, harness.name);
 
         // 4. Stop AI (`POST /owner/{id}/revoke-control`) strips `control` while keeping session alive!
         const revoked = await callJson<{ controlRevoked: true; scopes: string[] }>(handler, `/owner/${owner.sessionId}/revoke-control`, {

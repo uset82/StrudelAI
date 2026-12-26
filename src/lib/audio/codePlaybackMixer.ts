@@ -6,6 +6,7 @@ import { armMove, levelAt, planLevel, settledLevel, takeBackMoves, touch, type C
 import { ensureStudioMasterLimiter, getMeterChannels, getOutputAnalyser, getStudioMasterOutput, readStudioOrbitLevel } from './studioMeter';
 import { sampleMeterTaps } from './studioMixerLevels';
 import { playGates, type CodeMixerStrip, type Gate, type GateChanges, type GateCue } from './gateTimeline';
+import { cycleOf, timeOf, type MusicClock } from '../strudel/tempoMap';
 import type { InstrumentType } from '@/types/sonic';
 
 export type CodeMixChannel = 'master' | InstrumentType | 'reverb';
@@ -13,7 +14,7 @@ export type { CodeMixerStrip, GateChanges };
 type Strip = CodeMixerStrip;
 type Mix = Record<CodeMixChannel, Strip>;
 type StripChanges = Partial<Record<CodeMixChannel, Partial<Strip>>>;
-type Clock = () => { audioTime: number; cycle: number; secondsPerBar: number } | null;
+type Clock = () => MusicClock | null;
 type Move = { from: number; to: number; start: number; end: number; until?: number };
 
 const BEATS_PER_BAR = 4;
@@ -57,7 +58,11 @@ export class CodePlaybackMixer {
     snapshot = () => this.mix;
 
     private get now() { return this.master?.context.currentTime ?? 0; }
-    private get beat() { return (this.clock()?.secondsPerBar ?? 2) / BEATS_PER_BAR; }
+    /** How long this many beats last from a moment on. */
+    private lasts(beats: number, from = this.now) {
+        const clock = this.clock(), bars = beats / BEATS_PER_BAR;
+        return clock ? timeOf(clock, cycleOf(clock, from) + bars) - from : bars * 2;
+    }
     private stored(channel: CodeMixChannel, control: MixControl) {
         return this.mix[channel][control] ?? controlRange(control).rest;
     }
@@ -183,8 +188,7 @@ export class CodePlaybackMixer {
         const now = this.now, moves = this.moves.get(laneOf(channel, control)) ?? [], value = this.valueAt(channel, control);
         const strip = this.strips.get(channel);
         if (control === 'stutter') {
-            const beat = this.beat;
-            strip?.stutter(value * beat, value ? this.nextLine(value) : now, moves.filter(move => move.start > now).map(({ start, to }) => ({ at: start, seconds: to * beat })));
+            strip?.stutter(this.lasts(value), value ? this.nextLine(value) : now, moves.filter(move => move.start > now).map(({ start, to }) => ({ at: start, seconds: this.lasts(to, start) })));
         } else if (control === 'low' || control === 'mid' || control === 'high' || control === 'filter') strip?.program(control, value, moves);
         else if (control === 'volume' && channel !== 'reverb') {
             const output = channel === 'master' ? { node: this.master!, baseGain: this.mix.master.muted ? 0 : this.baseGain } : this.stemOutputs.get(channel)!;
@@ -199,8 +203,8 @@ export class CodePlaybackMixer {
     private nextLine(beats: number) {
         const clock = this.clock();
         if (!clock) return this.now;
-        const position = clock.cycle * BEATS_PER_BAR / beats, line = Math.ceil(position + .05);
-        return clock.audioTime + (line - position) * beats * clock.secondsPerBar / BEATS_PER_BAR;
+        const bars = beats / BEATS_PER_BAR;
+        return timeOf(clock, Math.ceil(clock.cycle / bars + .05) * bars);
     }
 
     /** The echo and the room are shared. Their sound returns before the master strip, so the master shapes it as well. */
@@ -213,7 +217,7 @@ export class CodePlaybackMixer {
         if (!from || !back) return undefined;
         let bus: AudioNode;
         if (control === 'echo') {
-            if (!this.echo) { this.echo = createEcho(context, back); this.echo.setTime(this.beat * .75); }
+            if (!this.echo) { this.echo = createEcho(context, back); this.tuneEcho(); }
             bus = this.echo.input;
         } else {
             if (!this.room) { this.room = createRoom(context, back); this.programRoom(); }
@@ -224,6 +228,32 @@ export class CodePlaybackMixer {
         from.connect(node).connect(bus);
         this.sends.set(lane, { from, node });
         return node;
+    }
+
+    /** The echo repeats every three quarters of a beat, also while the tempo changes. */
+    private tuneEcho() {
+        const { now } = this, points = this.clock()?.map?.points(now) ?? [{ time: now, cps: .25 / this.lasts(1), glides: false }];
+        this.echo?.follow(points.map(({ time, cps, glides }) => ({ time, glides, seconds: .75 / BEATS_PER_BAR / cps })));
+    }
+
+    /** The tempo plan has changed. Everything that is armed keeps its bar, and `moved` tells where each moment goes. */
+    retime(moved: (time: number) => number) {
+        this.settleGates();
+        const now = this.now;
+        for (const move of [...this.moves.values()].flat()) {
+            if (move.end <= now) continue;
+            // A ramp that has begun goes on from where it is.
+            if (move.start <= now) Object.assign(move, { from: levelAt(move.from, [move], now), start: now });
+            else move.start = moved(move.start);
+            move.end = moved(move.end);
+        }
+        for (const cue of this.gates) {
+            if (!cue.started) cue.at = moved(cue.at);
+            if (cue.until !== undefined) cue.until = moved(cue.until);
+        }
+        for (const lane of this.moves.keys()) this.program(...splitLane(lane));
+        this.scheduleGateTimeline();
+        this.tuneEcho();
     }
 
     private programRoom() {
@@ -245,7 +275,7 @@ export class CodePlaybackMixer {
         this.moves.set(lane, moves);
         this.program(channel, control);
         this.startDisplayTimer();
-        return () => !move.cancelled && context.currentTime >= start;
+        return () => !move.cancelled && context.currentTime >= move.start;
     }
 
     /** Take back one armed move of a control, or all of them, and stay where it is. */
@@ -411,7 +441,7 @@ export class CodePlaybackMixer {
             for (const control of MIX_CONTROLS) this.program(stem, control);
         }
         // The tempo may have changed since the echo was made.
-        this.echo?.setTime(this.beat * .75);
+        this.tuneEcho();
         this.scheduleGateTimeline();
     }
 

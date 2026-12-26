@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { HostedPendingSetlistDraft, HostedSetlistCue } from '@/lib/studio/hostedLanes';
+import { tempoLabel } from '@/lib/studio/liveSetlist';
 import { controlRange } from '@/lib/studio/stripControls';
 import styles from './CodeDraftReviewCard.module.css';
 
@@ -41,6 +42,7 @@ function describeCue(cue: HostedSetlistCue): string {
         if (cue.constraints?.sounds?.length) details.push(`sounds: ${cue.constraints.sounds.join(', ')}`);
         return details.join(' · ');
     }
+    if (cue.kind === 'tempo') return tempoLabel({ bpm: cue.bpm!, bars: cue.durationBars });
     return `Gate: ${cue.gate ?? 'stop'}`;
 }
 

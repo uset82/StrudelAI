@@ -132,7 +132,7 @@ test('F-004: mid-take BPM edits are refused with a message and clock drift does 
         });
         const refusal = take.requestTempoChange(128);
         assert.equal(refusal.ok, false);
-        assert.match(refusal.reason ?? '', /locked at 120 BPM/i);
+        assert.match(refusal.reason ?? '', /began at 120 BPM.*Tempo move/i);
         secondsPerBar = 240 / 128;
         take.tick();
         assert.equal(driftSeen, 120);

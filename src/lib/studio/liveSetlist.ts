@@ -1,7 +1,7 @@
 import type { InstrumentType } from '@/types/sonic';
 import { CODE_STEMS } from './codeMixerRouting';
 import type { StudioDraftReach } from './strudelDraft';
-import { livePlace } from './liveTake';
+import { livePlace, type LiveChange, type LiveTempo } from './liveTake';
 import { CODE_CHANNELS, isMixValue, MIX_CONTROLS, type CodeChannel, type MixControl } from './stripControls';
 
 export type SetlistSlotConstraints = {
@@ -66,6 +66,16 @@ export type SetlistCue = { beat?: number } & (
         id: string;
         bar: number;
         label: string;
+        kind: 'tempo';
+        bpm: number;
+        /** 0 jumps on the beat. */
+        bars: number;
+        origin?: 'user' | 'ai';
+    }
+    | {
+        id: string;
+        bar: number;
+        label: string;
         kind: 'slot';
         trackId: InstrumentType;
         fillBy?: number;
@@ -90,7 +100,15 @@ const inSteps = (value: unknown, step: number, min: number, max: number) =>
     typeof value === 'number' && Number.isInteger(value / step) && value >= min && value <= max;
 export const isCueBeat = (value: unknown) => inSteps(value, .25, 1, 4.75);
 export const isCueLength = (value: unknown) => inSteps(value, .25, .25, 64);
-export const isRampLength = (value: unknown) => inSteps(value, .0625, 0, 64);
+export const isRampLength = (value: unknown) => inSteps(value, .0625, 0, 256);
+export const isTempo = (value: unknown) => inSteps(value, 1, 40, 240);
+
+/** "Tempo to 174 BPM over 8 bars" */
+export const tempoLabel = ({ bpm, bars = 0 }: LiveTempo) => `Tempo to ${bpm} BPM${bars ? ` over ${bars} bar${bars === 1 ? '' : 's'}` : ''}`;
+/** A tempo change as it goes into the take log. */
+export const tempoChanges = ({ bpm, bars = 0 }: LiveTempo): LiveChange[] => [
+    { track: 'tempo', kind: 'bpm', value: bpm }, ...(bars ? [{ track: 'tempo', kind: 'durationBars', value: bars }] : []),
+];
 
 export type LiveSetlist = {
     bars: number;
@@ -133,6 +151,7 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
             (raw.control === 'mute' || raw.control === 'solo') &&
             typeof raw.enabled === 'boolean';
     }
+    if (raw.kind === 'tempo') return isTempo(raw.bpm) && isRampLength(raw.bars);
     if (raw.kind === 'slot') {
         return typeof raw.trackId === 'string' && VALID_STEMS.has(raw.trackId) &&
             (raw.fillBy === undefined || (typeof raw.fillBy === 'number' && Number.isInteger(raw.fillBy) && raw.fillBy >= 1 && raw.fillBy <= 4096));

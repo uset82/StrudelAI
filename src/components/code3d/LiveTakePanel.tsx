@@ -5,7 +5,7 @@ import type { InstrumentType } from '@/types/sonic';
 import { livePlace, type LiveChange, type LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { dropoutLabel } from '@/lib/studio/takeCheck';
-import { cueLength, cuePlace, isCueBeat, isRampLength, sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
+import { cueLength, cuePlace, isCueBeat, isRampLength, isTempo, sortSetlistCues, tempoLabel, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_CHANNELS, controlRange, isMixValue, mixValueHint, STRIP_CONTROL_NAMES, STRIP_CONTROLS, SLICE_NAMES, STUTTER_SLICES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
 import styles from './LiveTakePanel.module.css';
@@ -23,6 +23,7 @@ export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
     | { type: 'edit'; label: string; source?: string }
     | { type: 'gate'; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; forBeats?: number }
     | { type: 'ramp'; track: CodeChannel; control?: MixControl; from: number; to: number; bars: number; forBeats?: number }
+    | { type: 'tempo'; label?: string; bpm: number; bars: number }
 );
 export type TakeMoveOutcome = { notice?: string; targetBar?: number; beat?: number; leadBars?: number } | void;
 
@@ -34,7 +35,10 @@ const firstMoves: Record<MixControl, [from: number, to: number, bars: number, be
 };
 const moveProblem = ({ control = 'volume', from, to, bars }: { control?: MixControl; from: number; to: number; bars: number }) =>
     !isMixValue(control, from) || !isMixValue(control, to) ? mixValueHint(control)
-        : !isRampLength(bars) ? 'A ramp takes up to 64 bars. 0 moves the control at once, .25 takes one beat.' : '';
+        : !isRampLength(bars) ? 'A ramp takes up to 256 bars. 0 moves the control at once, .25 takes one beat.' : '';
+const tempoProblem = ({ bpm, bars }: { bpm: number; bars: number }) => !isTempo(bpm) ? 'Choose a whole tempo from 40 to 240 BPM.'
+    : !isRampLength(bars) ? 'The tempo glides over up to 256 bars. 0 changes it at once, .25 takes one beat.' : '';
+const describeTempo = (bpm: unknown, bars: unknown) => `to ${bpm} BPM${bars ? ` (${bars}b)` : ''}`;
 /** "bass low 1 → 0 (4b)", "drums stutter to 0.25" */
 const describeMove = (track: string, control: MixControl | undefined, from: unknown, to: unknown, bars: unknown) =>
     `${track}${control && control !== 'volume' ? ` ${controlRange(control).label.toLowerCase()}` : ''} ${bars ? `${from} → ` : 'to '}${to}${bars ? ` (${bars}b)` : ''}`;
@@ -53,6 +57,11 @@ export function readSectionsText(text: string, endBar: number) {
 
 function summarizeChanges(changes: readonly LiveChange[]): string {
     if (!changes.length) return '–';
+    const tempo = changes.filter(c => c.track === 'tempo');
+    if (tempo.length) {
+        const others = changes.filter(c => c.track !== 'tempo');
+        return describeTempo(tempo[0].value, tempo[1]?.value) + (others.length ? ', ' + summarizeChanges(others) : '');
+    }
     const gainFrom = changes.find(c => c.kind === 'gainFrom')?.value;
     const gainTo = changes.find(c => c.kind === 'gainTo')?.value;
     const tone = STRIP_CONTROL_NAMES.find(name => changes.some(c => c.kind === name + 'From'));
@@ -80,6 +89,7 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
 
 function describeSetlistCue(cue: SetlistCue): string {
     if (cue.kind === 'score') return 'score snapshot';
+    if (cue.kind === 'tempo') return describeTempo(cue.bpm, cue.bars);
     const length = 'forBeats' in cue && cue.forBeats ? ' ' + cueLength(cue.forBeats) : '';
     if (cue.kind === 'ramp') return describeMove(cue.track, cue.control, cue.from, cue.to, cue.bars) + length;
     if (cue.kind === 'slot') {
@@ -195,9 +205,12 @@ export function LiveTakePanel({
     const [from, setFrom] = useState(0.44);
     const [to, setTo] = useState(1);
     const [rampBars, setRampBars] = useState(2);
+    const [chosenBpm, setBpm] = useState<number>();
+    const bpm = chosenBpm ?? Math.round(takeBpm);
     const chooseMove = (kind: string) => {
         const [first, last, ramp, beats] = firstMoves[(kind === 'ramp' ? 'volume' : kind) as MixControl] ?? [];
         setMoveKind(kind);
+        if (kind === 'tempo') setRampBars(4);
         if (first === undefined) return;
         setFrom(first);
         setTo(last);
@@ -218,6 +231,7 @@ export function LiveTakePanel({
     }, [performer?.active]);
 
     const active = snap.state === 'running' || snap.state === 'tail';
+    const tempoNow = active ? snap.tempo ?? takeBpm : takeBpm;
     const cues = snap.cues ?? [];
     const armedCues = cues.filter(c => c.status === 'armed');
     const showCurrentLog = Boolean(snap.takeId && (active || !savedTakes.some(item => item.takeId === snap.takeId)));
@@ -311,7 +325,7 @@ export function LiveTakePanel({
         setError('');
         setNotice('');
         try {
-            const problem = move.type === 'ramp' && moveProblem(move);
+            const problem = move.type === 'ramp' ? moveProblem(move) : move.type === 'tempo' ? tempoProblem(move) : '';
             if (problem) throw Error(problem);
             const outcome = onMove(move);
             if (outcome?.notice) setNotice(outcome.notice);
@@ -355,6 +369,12 @@ export function LiveTakePanel({
     const addSetlistMixCue = () => {
         if (!checkCuePlace()) return;
         const length = forBeats ? ' ' + cueLength(forBeats) : '';
+        if (moveKind === 'tempo') {
+            const change = { bpm, bars: rampBars }, problem = tempoProblem(change);
+            if (problem) setError(problem);
+            else queueCue({ id: globalThis.crypto.randomUUID(), bar: cueBar, ...onBeat, label: label.trim() || tempoLabel(change), kind: 'tempo', ...change, origin: 'user' });
+            return;
+        }
         if (control) {
             const problem = moveProblem({ control, from, to, bars: rampBars });
             if (problem) {
@@ -429,7 +449,7 @@ export function LiveTakePanel({
         >
             <summary aria-label="Live take controls" data-live-summary>
                 <strong>Live take</strong>
-                <span className={styles.tempoBadge} data-live-take-tempo={takeBpm}>Take tempo {takeBpm} BPM</span>
+                <span className={styles.tempoBadge} data-live-take-tempo={tempoNow}>Take tempo {tempoNow} BPM</span>
                 {snap.takeId && <>
                     <span data-live-bar>Bar {snap.bar} / {snap.endBar}</span>
                     {active && <span data-live-phrase>Phrase {snap.phrase ?? Math.max(1, Math.floor(Math.max(0, snap.bar - 1) / 8) + 1)}</span>}
@@ -719,7 +739,7 @@ export function LiveTakePanel({
                             Add score cue
                         </button>
                     )}
-                    <label>
+                    {moveKind !== 'tempo' && <label>
                         Channel
                         <select id="live-take-track" name="live-take-track" data-live-track value={track} onChange={e => {
                             setTrack(e.target.value as CodeChannel);
@@ -728,7 +748,7 @@ export function LiveTakePanel({
                         }}>
                             {CODE_CHANNELS.map(id => <option key={id} value={id}>{id}</option>)}
                         </select>
-                    </label>
+                    </label>}
                     <label>
                         Mix change
                         <select id="live-take-move-kind" name="live-take-move-kind" data-live-move-kind value={moveKind}
@@ -741,9 +761,10 @@ export function LiveTakePanel({
                                 <option value="unsolo">Clear solo</option>
                             </>}
                             {STRIP_CONTROL_NAMES.map(name => <option key={name} value={name}>{STRIP_CONTROLS[name].label}</option>)}
+                            <option value="tempo">Tempo</option>
                         </select>
                     </label>
-                    <label>
+                    {moveKind !== 'tempo' && <label>
                         Length
                         <select
                             id="live-take-hold"
@@ -755,8 +776,35 @@ export function LiveTakePanel({
                             <option value={0}>Stays</option>
                             {moveLengths.map(beats => <option key={beats} value={beats}>{cueLength(beats).replace('for ', '').replace('0.5 beats', '½ beat')}, then back</option>)}
                         </select>
-                    </label>
-                    {control ? (
+                    </label>}
+                    {moveKind === 'tempo' ? (
+                        <>
+                            <label>
+                                BPM
+                                <input id="live-take-bpm" name="live-take-bpm" type="number" min={40} max={240} step={1} data-live-bpm value={bpm} onChange={e => setBpm(e.target.valueAsNumber)} />
+                            </label>
+                            <label>
+                                Over bars
+                                <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={256} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                            </label>
+                            <button
+                                type="button"
+                                {...(snap.state === 'running' ? { 'data-live-arm-mix': true } : { 'data-live-add-mix-cue': true })}
+                                className="optical-key optical-key--secondary"
+                                disabled={snap.state === 'tail'}
+                                onClick={() => {
+                                    if (snap.state !== 'running') return addSetlistMixCue();
+                                    try {
+                                        arm({ type: 'tempo', ...resolveLiveMoveTarget(), bpm, bars: rampBars });
+                                    } catch (e) {
+                                        setError(e instanceof Error ? e.message : 'Invalid cue bar.');
+                                    }
+                                }}
+                            >
+                                {snap.state === 'running' ? 'Arm tempo' : 'Add tempo cue'}
+                            </button>
+                        </>
+                    ) : control ? (
                         <>
                             {control === 'stutter' ? (
                                 <label>
@@ -777,7 +825,7 @@ export function LiveTakePanel({
                                 </label>
                                 <label>
                                     Ramp bars
-                                    <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={64} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                                    <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={256} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
                                 </label>
                             </>}
                             {snap.state === 'running' ? (

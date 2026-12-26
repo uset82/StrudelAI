@@ -127,7 +127,7 @@ export function defaultHintForHostedError(code: string): string {
         case 'mcp_session_not_found':
             return 'Re-initialize the MCP session and pair again with hosted_pair_request.';
         case 'tempo_locked':
-            return 'Tempo changes are allowed only between takes. Stop the current take first.';
+            return 'Inside a take a tempo change needs its place: add targetBar or timing, and bpmBars to let it glide. Later cues keep their bars.';
         default:
             return 'Check the request fields and studio state with hosted_help or hosted_take_status.';
     }
@@ -719,12 +719,13 @@ function validatePerformCommandForSession(
     }
     if (command.bpm !== undefined) {
         const takeState = session.snapshot.takeStatus?.state ?? session.snapshot.performance?.state;
-        if (takeState === 'running' || takeState === 'tail') {
+        const placed = command.targetBar !== undefined || command.timing !== undefined;
+        if (takeState === 'tail' || (takeState === 'running' && !placed)) {
             return {
                 ok: false,
                 error: new HostedPairingError(
                     'tempo_locked',
-                    'Performer mode can change tempo only between takes.',
+                    placed ? 'The last bars of the take are over.' : 'A tempo change inside a take needs targetBar or timing.',
                     409,
                 ),
             };
@@ -5003,7 +5004,7 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
-        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm']);
+        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm', 'bpmBars']);
         if (Object.keys(candidate).some((k) => !allowed.has(k))) {
             throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
         }
@@ -5022,10 +5023,11 @@ export class HostedPairingService {
                 ...(candidate.operations !== undefined ? { operations: candidate.operations } : {}),
                 ...(candidate.ramps !== undefined ? { ramps: candidate.ramps } : {}),
                 ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
+                ...(candidate.bpmBars !== undefined ? { bpmBars: candidate.bpmBars } : {}),
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
-            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to 4.75 in quarter steps, forBeats works with mixer moves only, and both belong to targetBar.', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to 4.75 in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
         }
         const command = parsedReq.data.command;
 

@@ -74,7 +74,7 @@ try {
         const held = [.4, .8, 1.2, 1.45, 1.8].map(second => level(steady, second - .03, second + .03));
 
         const context = new OfflineAudioContext(1, 3 * rate, rate), echo = window.createEcho(context, context.destination);
-        echo.setTime(beat * .75);
+        echo.follow([{ time: 0, seconds: beat * .75, glides: false }]);
         clicks(1)(context, echo.input);
         const tail = (await context.startRendering()).getChannelData(0);
         const peaks = [1, 2, 3, 4].map(n => {

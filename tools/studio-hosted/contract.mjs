@@ -348,6 +348,9 @@ export function validateCommand(command) {
         if (command.source === undefined && command.edits === undefined && command.operations === undefined && command.ramps === undefined && command.bpm === undefined) {
             return { ok: false, code: 'invalid_command', message: 'perform requires source, edits, operations, ramps, or bpm.' };
         }
+        if (command.bpmBars !== undefined && command.bpm === undefined) {
+            return { ok: false, code: 'invalid_command', message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.' };
+        }
         return { ok: true };
     }
     if (command.type === 'take_control') {

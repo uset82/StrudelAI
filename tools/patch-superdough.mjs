@@ -271,9 +271,40 @@ const bufferedZyklusWindowDist = [
 ].join('\n');
 const defaultZyklusWindowCrlf = defaultZyklusWindow.replace(/\n/g, '\r\n');
 const defaultZyklusWindowDistCrlf = defaultZyklusWindowDist.replace(/\n/g, '\r\n');
-for (const modulePath of [require.resolve('@strudel/core/cyclist.mjs'), require.resolve('@strudel/core')]) {
+// A tempo map (src/lib/strudel/tempoMap.ts) in `scheduler.tempo` says when each cycle sounds, so the tempo can change
+// inside a take without moving a bar. Without a map the scheduler keeps its own steady clock.
+const tempoPatches = {
+    source: [
+        ['const end = this.num_cycles_at_cps_change + num_cycles_since_cps_change;',
+            'const end = this.tempo ? this.tempo.cycleAt(phase + duration) : this.num_cycles_at_cps_change + num_cycles_since_cps_change;'],
+        ["{ _cps: this.cps, cyclist: 'cyclist' }", "{ _cps: this.tempo ? this.tempo.cpsAt(begin) : this.cps, cyclist: 'cyclist' }"],
+        ['(hap.whole.begin - this.num_cycles_at_cps_change) / this.cps + this.seconds_at_cps_change + latency;',
+            '(this.tempo ? this.tempo.timeAt(Number(hap.whole.begin)) : (hap.whole.begin - this.num_cycles_at_cps_change) / this.cps + this.seconds_at_cps_change) + latency;'],
+        ['const duration = hap.duration / this.cps;',
+            'const duration = this.tempo ? this.tempo.timeAt(Number(hap.whole.begin) + Number(hap.duration)) - this.tempo.timeAt(Number(hap.whole.begin)) : hap.duration / this.cps;'],
+        ['onTrigger?.(hap, deadline, duration, this.cps, targetTime);', 'onTrigger?.(hap, deadline, duration, this.tempo ? this.tempo.cpsAt(Number(hap.whole.begin)) : this.cps, targetTime);'],
+        ['if (hap.value.cps !== undefined && this.cps != hap.value.cps) {', 'if (!this.tempo && hap.value.cps !== undefined && this.cps != hap.value.cps) {'],
+        ['this.num_cycles_at_cps_change = 0;\n    if (!this.pattern) {', 'this.num_cycles_at_cps_change = 0;\n    this.tempo = null;\n    if (!this.pattern) {'],
+        ['const secondsSinceLastTick = this.getTime()', 'if (this.tempo) return this.tempo.cycleAt(this.getTime() - this.clock.duration);\n    const secondsSinceLastTick = this.getTime()'],
+    ],
+    dist: [
+        ['const P = this.num_cycles_at_cps_change + q;', 'const P = this.tempo ? this.tempo.cycleAt(m + y) : this.num_cycles_at_cps_change + q;'],
+        ['{ _cps: this.cps, cyclist: "cyclist" }', '{ _cps: this.tempo ? this.tempo.cpsAt(M) : this.cps, cyclist: "cyclist" }'],
+        ['const J = (T.whole.begin - this.num_cycles_at_cps_change) / this.cps + this.seconds_at_cps_change + c, Q = T.duration / this.cps, V = J - m;',
+            'const at = Number(T.whole.begin), J = (this.tempo ? this.tempo.timeAt(at) : (at - this.num_cycles_at_cps_change) / this.cps + this.seconds_at_cps_change) + c, Q = this.tempo ? this.tempo.timeAt(at + Number(T.duration)) - this.tempo.timeAt(at) : T.duration / this.cps, V = J - m;'],
+        ['n?.(T, V, Q, this.cps, J), T.value.cps !== void 0', 'n?.(T, V, Q, this.tempo ? this.tempo.cpsAt(at) : this.cps, J), !this.tempo && T.value.cps !== void 0'],
+        ['this.num_cycles_at_cps_change = 0, !this.pattern)', 'this.num_cycles_at_cps_change = 0, this.tempo = null, !this.pattern)'],
+        ['const e = this.getTime() - this.lastTick - this.clock.duration;', 'if (this.tempo) return this.tempo.cycleAt(this.getTime() - this.clock.duration);\n    const e = this.getTime() - this.lastTick - this.clock.duration;'],
+    ],
+};
+const withTempo = (text, patches, modulePath) => patches.reduce((code, [from, to]) => {
+    if (code.includes(to)) return code;
+    if (code.split(from).length !== 2) throw new Error(`${modulePath} no longer matches the tempo patch: ${from}`);
+    return code.replace(from, () => to);
+}, text);
+for (const [modulePath, tempo] of [[require.resolve('@strudel/core/cyclist.mjs'), tempoPatches.source], [require.resolve('@strudel/core'), tempoPatches.dist]]) {
     const original = readFileSync(modulePath, 'utf8');
-    const patched = original
+    const patched = withTempo(original, tempo, modulePath)
         .replace(legacyThrottledLateQuery, throttledLateQuery)
         .replace(previousThrottledLateQuery, throttledLateQuery)
         .replace('console.log(`skip query: too late`);', throttledLateQuery)

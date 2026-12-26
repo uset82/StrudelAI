@@ -4,32 +4,15 @@
 //   node tools/test-beat-moves-browser.mjs http://127.0.0.1:3163
 import assert from 'node:assert/strict';
 import { launchGardenBrowser, loopbackOrigin } from './garden3d-browser.mjs';
+import { isHosted, pairPerformer } from './studio-ai-client.mjs';
 import { loudness, recordStems, runScore } from './studio-recording.mjs';
 
 const origin = loopbackOrigin(process.argv[2] || 'http://127.0.0.1:3163');
-const hosted = (await (await fetch(origin + '/api/studio/capabilities')).json()).hostedPairing === 'enabled';
+const hosted = await isHosted(origin);
 const qa = await launchGardenBrowser({ origin, disableWebGL: true });
 const { page } = qa;
 
-/** An AI client of the studio's own MCP server. */
-let session, calls = 0;
-async function rpc(method, params) {
-    const reply = await fetch(origin + '/api/studio/v1/mcp', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...session && { 'mcp-session-id': session } },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++calls, method, params }),
-    });
-    session = reply.headers.get('mcp-session-id') ?? session;
-    const text = await reply.text(), data = text.split(/\r?\n/).filter(line => line.startsWith('data:')).at(-1)?.slice(5) ?? text;
-    const { error, result } = JSON.parse(data);
-    if (error) throw Error(`${method}: ${error.message}`);
-    return result;
-}
-async function tool(name, args = {}) {
-    const { isError, structuredContent } = await rpc('tools/call', { name, arguments: args });
-    assert.ok(!isError, `${name}: ${JSON.stringify(structuredContent)}`);
-    return structuredContent;
-}
+let tool;
 
 /** Milliseconds between the beat and the moment the level crosses the middle (in dB) between before and after. */
 function edge(recording, stem, bar, beat) {
@@ -100,12 +83,7 @@ try {
     ]);
 
     if (hosted) {
-        await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'beat-moves-test', version: '1' } });
-        const { requestId } = await tool('hosted_pair_request', { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 5, clientLabel: 'Beat test' });
-        await page.locator(`[data-ide-pair-performer-toggle="${requestId}"]`).check({ timeout: 20_000 });
-        await page.locator(`[data-ide-pair-approve="${requestId}"]`).click();
-        assert.equal((await tool('hosted_pair_request', { requestId, waitMs: 8000 })).status, 'approved');
-        await page.locator('[data-performer-banner]').waitFor({ timeout: 10_000 });
+        ({ tool } = await pairPerformer(page, origin, 'Beat test'));
     }
     await recordStems(page, ['drums'], 1);
     await page.locator('[data-live-start]').click();

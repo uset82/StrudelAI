@@ -42,6 +42,7 @@ import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM } from '../dj/beatgrid';
 export const HOSTED_CONTRACT_V12 = '1.2' as const;
 
 export const HOSTED_LANES = ['arrangement', 'ssnn', 'voice', 'mixer', 'dj'] as const;
+export const HOSTED_CUE_KINDS = ['score', 'ramp', 'mixer', 'gate', 'slot', 'tempo'] as const;
 export type HostedLane = typeof HOSTED_LANES[number];
 
 /** Path segment under /sessions/{sessionId}/. The first four are the local relay's own routes. */
@@ -227,7 +228,7 @@ export const hostedTakeStatusSchema = z.strictObject({
         label: z.string().max(160),
         targetBar: z.number().int().nonnegative(),
         beat: liveBeatSchema.optional(),
-        kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']).optional(),
+        kind: z.enum(HOSTED_CUE_KINDS).optional(),
         leadBars: z.number().int().nonnegative().optional(),
     })).max(32),
     ledgerTail: z.array(z.strictObject({
@@ -446,7 +447,7 @@ export const hostedSetlistCueSchema = z.strictObject({
     beat: liveBeatSchema.optional(),
     forBeats: liveHoldSchema.optional(),
     label: z.string().min(1).max(160),
-    kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']),
+    kind: z.enum(HOSTED_CUE_KINDS),
     source: z.string().min(1).max(32_768).optional(),
     edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
     trackId: z.enum(STUDIO_TRACKS).optional(),
@@ -456,10 +457,13 @@ export const hostedSetlistCueSchema = z.strictObject({
     operations: z.array(hostedCueMixerOpSchema).min(1).max(5).optional(),
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     gate: z.enum(['stop']).optional(),
+    bpm: z.number().int().min(40).max(240).optional(),
     fillBy: z.number().int().min(1).max(4096).optional(),
     constraints: hostedSetlistSlotConstraintsSchema.optional(),
 }).refine(cue => cue.forBeats === undefined || cue.kind === 'ramp' || cue.kind === 'mixer', {
     message: 'forBeats puts a mixer or ramp cue back. A score stays until the next score.', path: ['forBeats'],
+}).refine(cue => (cue.bpm !== undefined) === (cue.kind === 'tempo'), {
+    message: 'A tempo cue takes bpm, and only a tempo cue does. durationBars lets the tempo glide.', path: ['bpm'],
 });
 export type HostedSetlistCue = z.infer<typeof hostedSetlistCueSchema>;
 
@@ -560,6 +564,7 @@ export const hostedPerformCommandSchema = z.strictObject({
     operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     bpm: z.number().int().min(40).max(240).optional(),
+    bpmBars: liveDurationSchema.optional(),
 }).refine(
     (cmd) => cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.bpm !== undefined,
     { message: 'A perform command needs at least one of source, edits, operations, ramps, or bpm.' },
@@ -569,6 +574,9 @@ export const hostedPerformCommandSchema = z.strictObject({
 ).refine(
     (cmd) => (cmd.source === undefined && cmd.edits === undefined) || (cmd.forBeats ?? cmd.timing?.forBeats) === undefined,
     { message: 'forBeats puts mixer moves back. A score stays until the next score.', path: ['forBeats'] },
+).refine(
+    (cmd) => cmd.bpmBars === undefined || cmd.bpm !== undefined,
+    { message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.', path: ['bpmBars'] },
 );
 export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
 
