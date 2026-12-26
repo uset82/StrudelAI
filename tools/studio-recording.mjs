@@ -53,16 +53,17 @@ const samplesOf = (stems, texts) => Object.fromEntries(stems.map((stem, i) => {
     return [stem, new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length))];
 }));
 
-/** Everything that these stems play until the music has reached a cycle, also when the tempo changes. `from` is the audio time of the first sample. */
-export async function recordUntil(page, stems, cycle) {
+/** Everything that these stems play while something happens. `from` is the audio time of the first sample. */
+export async function recordWhile(page, stems, action) {
     await installTap(page);
-    const data = await page.evaluate(async ([orbits, cycle]) => {
-        const { context, stop } = await window.qaTap(orbits), from = context.currentTime + .05;
-        while (window.__strudelScheduler__.now() < cycle) await new Promise(resolve => setTimeout(resolve, 40));
-        return { rate: context.sampleRate, from, stems: stop(from, context.currentTime - from) };
-    }, [stems.map(stem => ORBITS[stem]), cycle]);
+    await page.evaluate(async orbits => { const tap = await window.qaTap(orbits); window.qaTape = { ...tap, from: tap.context.currentTime + .05 }; }, stems.map(stem => ORBITS[stem]));
+    await action();
+    const data = await page.evaluate(() => { const { context, stop, from } = window.qaTape; return { rate: context.sampleRate, from, stems: stop(from, context.currentTime - from) }; });
     return { rate: data.rate, from: data.from, stems: samplesOf(stems, data.stems) };
 }
+
+/** The same until the music has reached a cycle, also when the tempo changes. */
+export const recordUntil = (page, stems, cycle) => recordWhile(page, stems, () => page.waitForFunction(cycle => window.__strudelScheduler__.now() >= cycle, cycle, { timeout: 180_000, polling: 40 }));
 
 /** The next whole bars of these stems: `bar(stem, n)` gives the samples of bar n, mono. The stem `mix` is everything together, before the limiter. */
 export async function recordStems(page, stems, bars) {

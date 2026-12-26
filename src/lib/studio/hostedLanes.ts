@@ -180,7 +180,9 @@ export const hostedTakeStatusSchema = z.strictObject({
     endBar: z.number().int().nonnegative(),
     bpm: z.number().min(40).max(240),
     phrase: z.number().int().positive(),
-    beatInBar: z.number().int().min(1).max(4),
+    beatInBar: z.number().int().min(1).max(8),
+    /** 4/4 when it is left out. */
+    meter: z.string().regex(/^\d{1,2}\/(4|8|16)$/).optional(),
     section: z.string().max(160),
     recording: z.boolean(),
     elapsedSeconds: z.number().nonnegative(),

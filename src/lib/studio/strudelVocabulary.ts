@@ -359,6 +359,7 @@ const describeFunction = ([names, { args, many }]: readonly [string, FunctionSpe
 
 /** Everything a stem may contain, for the instructions of an assistant. */
 export const STRUDEL_GUIDE = [
+    'One cycle is one bar. It is in 4/4 unless the code begins with a line such as // METER 3/4 or // METER 7/8. Keep that line, and fill each bar with its beats.',
     'A stem is one Strudel expression. It begins with s("bd*4"), note("c2 ~ eb2 g2"), n("0 2 4").scale("C:minor"), chord("<Am7 Dm7>").voicing() or freq("220 330"), or it is silence.',
     'Combine up to eight parts: stack(a, b) together, slowcat(a, b) or cat(a, b) one per bar, fastcat(a, b) all inside one bar, randcat(a, b) one at random, arrange([4, a], [8, b]) for so many bars each, timeCat([3, a], [1, b]) by weight inside one bar. They are prefix functions, never methods.',
     'A value is a number, a text pattern such as "<400 800>*2 [1 2 3]" or "bd(3,8) hh*4 ~ cp?", or a signal such as sine.range(200, 800).slow(4). Signals from 0 to 1: sine, cosine, saw, tri, square, rand, perlin; with a 2, such as sine2, from -1 to 1; irand(8) gives whole numbers from 0 to 7, run(8) counts them in one bar.',

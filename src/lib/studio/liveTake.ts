@@ -1,3 +1,4 @@
+import { barBeats } from '../strudel/meter';
 import { cpsToBpm, cycleOf, timeOf, type MusicClock, type TempoStep } from '../strudel/tempoMap';
 
 /** Cycle numbers use Strudel's clock. Bar 1 starts at `origin` in that clock. */
@@ -20,8 +21,6 @@ export type LiveChange = { track: string; kind: string; value: string | number |
 /** `until` is the audio time at which a move with a length goes back. */
 export type LiveBoundary = { bar: number; beat?: number; cycle: number; audioTime: number; secondsPerBar: number; until?: number };
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 140);
-/** Bars and beats are counted in four. */
-export const BEATS_PER_BAR = 4;
 /** Notes are planned ahead, mixer moves are not: they need only the time to reach the audio thread. */
 const mixerLead = .03;
 
@@ -207,7 +206,7 @@ export class LiveTake {
     /** Is there still time to hear a change at this place? */
     isAhead(bar: number, beat = 1) {
         const clock = this.options.clock();
-        return Boolean(this.config && clock) && this.origin + bar - 1 + (beat - 1) / BEATS_PER_BAR > clock!.cycle;
+        return Boolean(this.config && clock) && this.origin + bar - 1 + (beat - 1) / barBeats() > clock!.cycle;
     }
 
     /** Refuse tempo mutations during an active take instead of ending the take (F-004). */
@@ -289,7 +288,7 @@ export class LiveTake {
         return {
             audioTime: timeOf(clock, cycle),
             secondsPerBar: clock.map ? 1 / clock.map.cpsAt(cycle) : clock.secondsPerBar,
-            ...(forBeats ? { until: timeOf(clock, cycle + forBeats / BEATS_PER_BAR) } : {}),
+            ...(forBeats ? { until: timeOf(clock, cycle + forBeats / barBeats()) } : {}),
         };
     }
 
@@ -380,7 +379,7 @@ export class LiveTake {
             throw Error('Choose 1–4096 bars and a tail of 0–60 seconds.');
         }
         // Capture the actual transport rate. All audio ramps and the take end share this mapping.
-        if (!Number.isFinite(config.bpm) || Math.abs(240 / clock.secondsPerBar - config.bpm) > .1) {
+        if (!Number.isFinite(config.bpm) || Math.abs(cpsToBpm(1 / clock.secondsPerBar) - config.bpm) > .1) {
             throw Error('The take tempo must match the playing Code transport.');
         }
         this.origin = Math.ceil(Math.max(clock.cycle, clock.scheduledThrough));
@@ -469,12 +468,12 @@ export class LiveTake {
         const watermark = !clock ? 0 : command.mixerOnly
             ? cycleOf(clock, clock.audioTime + mixerLead)
             : Math.max(clock.cycle, clock.scheduledThrough);
-        const placeOf = (bar: number) => this.origin + bar - 1 + (beat - 1) / BEATS_PER_BAR;
+        const placeOf = (bar: number) => this.origin + bar - 1 + (beat - 1) / barBeats();
 
         if (validBase && command.targetBar === undefined && timing.quantize === 'next_beat') {
-            const beats = Math.max(0, Math.floor((watermark - this.origin) * BEATS_PER_BAR + 1e-6) + 1);
-            targetBar = Math.floor(beats / BEATS_PER_BAR) + 1;
-            beat = beats % BEATS_PER_BAR + 1;
+            // Every bar counts its own beats, so the last beat of a 7/8 bar is a short one.
+            const into = watermark - this.origin, bars = Math.max(0, Math.floor(into + 1e-6)), next = Math.floor((into - bars) * barBeats() + 1e-6) + 1;
+            [targetBar, beat] = next < barBeats() ? [bars + 1, next + 1] : [bars + 2, 1];
         } else if (validBase && command.autoAdvanceLateBar && placeOf(targetBar) <= watermark) {
             const nextFreeBar = Math.max(targetBar + 1, Math.floor(watermark - placeOf(1)) + 2);
             if (nextFreeBar <= this.view.endBar) {
@@ -510,8 +509,9 @@ export class LiveTake {
 
         const cycle = placeOf(targetBar);
         const sameTempo = command.tempo && [...this.tempo.values()].some(step => step.cycle === cycle);
-        if (!validBase || !clock || targetBar < 1 || targetBar > this.view.endBar || cycle <= watermark) {
-            const reason = targetBar > this.view.endBar
+        const missingBeat = beat >= 1 + barBeats();
+        if (!validBase || !clock || targetBar < 1 || targetBar > this.view.endBar || cycle <= watermark || missingBeat) {
+            const reason = missingBeat ? `A bar of this take has no beat ${beat}. It counts ${barBeats()} quarter notes.` : targetBar > this.view.endBar
                 ? `Bar ${targetBar} is beyond the end of this ${this.view.endBar}-bar take.`
                 : `Too late for ${livePlace(targetBar, beat)}; that cycle was already scheduled.`;
             return this.expire(requestId, reason);
@@ -658,7 +658,7 @@ export class LiveTake {
             if (!this.tailStarted || !this.cancelEnd) this.stop();
             return;
         }
-        if (!this.tempo.size && Math.abs(240 / clock.secondsPerBar - session.bpm) > .1) {
+        if (!this.tempo.size && Math.abs(cpsToBpm(1 / clock.secondsPerBar) - session.bpm) > .1) {
             // F-004: refuse mid-take tempo changes instead of silently ending the take.
             session.onTempoDrift?.(session.bpm);
             return;
@@ -666,7 +666,7 @@ export class LiveTake {
         const elapsed = Math.max(0, clock.audioTime - this.downbeat);
         const rawBarProgress = clock.cycle - this.origin;
         const bar = Math.max(0, Math.min(session.bars, Math.floor(rawBarProgress) + 1));
-        const beatInBar = rawBarProgress < 0 ? 1 : Math.min(4, Math.floor((rawBarProgress - Math.floor(rawBarProgress)) * 4) + 1);
+        const beatInBar = rawBarProgress < 0 ? 1 : Math.min(Math.ceil(barBeats()), Math.floor((rawBarProgress - Math.floor(rawBarProgress)) * barBeats()) + 1);
         const phrase = bar <= 0 ? 1 : Math.floor((bar - 1) / 8) + 1;
         this.reconcile(clock, bar);
         const section = session.sections.filter(item => item.bar <= Math.max(1, bar)).at(-1)?.name ?? '';

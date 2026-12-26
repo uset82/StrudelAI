@@ -1,7 +1,12 @@
 export const STUDIO_TRANSPORT_ACTIONS = { start: true, stop: false } as const;
 export type StudioTransportAction = keyof typeof STUDIO_TRANSPORT_ACTIONS;
 export type StudioTransportOrigin = 'local' | 'paired';
-export type StudioTransportStartGate = { canStart: () => boolean; committed: () => void };
+export type StudioTransportStartGate = {
+    canStart: () => boolean;
+    /** Right before the first notes are planned, when nothing sounds yet. */
+    starting?: () => void;
+    committed: () => void;
+};
 
 type TransportRuntime = {
     audioUnlocked: () => boolean;

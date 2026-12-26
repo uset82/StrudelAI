@@ -1,9 +1,10 @@
+import { barBeats } from './meter';
+
 /** From `cycle` on the tempo goes to `bpm`: at once, or in a straight line over `bars`. */
 export type TempoStep = { cycle: number; bpm: number; bars?: number };
 
-const BEATS_PER_BAR = 4;
-export const bpmToCps = (bpm: number) => bpm / 60 / BEATS_PER_BAR;
-export const cpsToBpm = (cps: number) => cps * 60 * BEATS_PER_BAR;
+export const bpmToCps = (bpm: number) => bpm / 60 / barBeats();
+export const cpsToBpm = (cps: number) => cps * 60 * barBeats();
 
 /** One stretch of the map: it starts at `cycle`, which sounds at `time`, with `cps`, which changes by `slope` per cycle. */
 type Stretch = { cycle: number; time: number; cps: number; slope: number };

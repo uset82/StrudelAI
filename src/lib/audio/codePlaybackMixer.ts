@@ -6,6 +6,7 @@ import { armMove, levelAt, planLevel, settledLevel, takeBackMoves, touch, type C
 import { ensureStudioMasterLimiter, getMeterChannels, getOutputAnalyser, getStudioMasterOutput, readStudioOrbitLevel } from './studioMeter';
 import { sampleMeterTaps } from './studioMixerLevels';
 import { playGates, type CodeMixerStrip, type Gate, type GateChanges, type GateCue } from './gateTimeline';
+import { barBeats } from '../strudel/meter';
 import { cycleOf, timeOf, type MusicClock } from '../strudel/tempoMap';
 import type { InstrumentType } from '@/types/sonic';
 
@@ -17,7 +18,6 @@ type StripChanges = Partial<Record<CodeMixChannel, Partial<Strip>>>;
 type Clock = () => MusicClock | null;
 type Move = { from: number; to: number; start: number; end: number; until?: number };
 
-const BEATS_PER_BAR = 4;
 const laneOf = (channel: CodeMixChannel, control: MixControl) => `${channel}.${control}` as const;
 /** Every control that a move can reach. */
 export const MIX_LANES = CODE_CHANNELS.flatMap(channel => MIX_CONTROLS.map((control): [CodeChannel, MixControl] => [channel, control]));
@@ -60,7 +60,7 @@ export class CodePlaybackMixer {
     private get now() { return this.master?.context.currentTime ?? 0; }
     /** How long this many beats last from a moment on. */
     private lasts(beats: number, from = this.now) {
-        const clock = this.clock(), bars = beats / BEATS_PER_BAR;
+        const clock = this.clock(), bars = beats / barBeats();
         return clock ? timeOf(clock, cycleOf(clock, from) + bars) - from : bars * 2;
     }
     private stored(channel: CodeMixChannel, control: MixControl) {
@@ -203,7 +203,7 @@ export class CodePlaybackMixer {
     private nextLine(beats: number) {
         const clock = this.clock();
         if (!clock) return this.now;
-        const bars = beats / BEATS_PER_BAR;
+        const bars = beats / barBeats();
         return timeOf(clock, Math.ceil(clock.cycle / bars + .05) * bars);
     }
 
@@ -233,7 +233,7 @@ export class CodePlaybackMixer {
     /** The echo repeats every three quarters of a beat, also while the tempo changes. */
     private tuneEcho() {
         const { now } = this, points = this.clock()?.map?.points(now) ?? [{ time: now, cps: .25 / this.lasts(1), glides: false }];
-        this.echo?.follow(points.map(({ time, cps, glides }) => ({ time, glides, seconds: .75 / BEATS_PER_BAR / cps })));
+        this.echo?.follow(points.map(({ time, cps, glides }) => ({ time, glides, seconds: .75 / barBeats() / cps })));
     }
 
     /** The tempo plan has changed. Everything that is armed keeps its bar, and `moved` tells where each moment goes. */

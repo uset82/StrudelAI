@@ -1198,6 +1198,19 @@
     color: var(--g3d-sage, #b9c8ba);
 }
 
+.footerMeter {
+    height: 20px;
+    padding: 0 2px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 5px;
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.footerMeter:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
+
 .footerShortcut {
     margin-left: auto;
     color: #8fa293;
@@ -1270,6 +1283,12 @@
     .footerDivider,
     .footerShortcut {
         display: none;
+    }
+    .footerMeter {
+        min-width: 52px;
+        height: 44px;
+        padding: 0 6px;
+        border-radius: 10px;
     }
     .footerItem,
     .footerMetric {

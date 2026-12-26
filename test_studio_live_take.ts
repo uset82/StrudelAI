@@ -376,7 +376,7 @@ test('setlists keep beats and lengths, older setlists still open, and wrong plac
     const gate={label:'Cut',kind:'gate',track:'drums',control:'mute',enabled:true}, ramp={label:'Dip',kind:'ramp',track:'bass',from:1,to:.2};
     const saved=[
         {id:'late',bar:4,beat:4,forBeats:1,...gate},{id:'early',bar:4,beat:2.5,forBeats:2,...ramp,bars:0},{id:'old',bar:4,...ramp,bars:4},
-        {id:'fifth-beat',bar:4,beat:5,...gate},{id:'off-the-grid',bar:4,beat:1.1,...gate},{id:'endless',bar:4,forBeats:65,...gate},
+        {id:'ninth-beat',bar:4,beat:9,...gate},{id:'off-the-grid',bar:4,beat:1.1,...gate},{id:'endless',bar:4,forBeats:65,...gate},
         {id:'score',bar:4,forBeats:1,label:'A',kind:'score',source:'s("bd")'},
     ];
     const {cues}=parseStoredLiveSetlist(JSON.stringify({bars:16,tailSeconds:0,sectionsText:'',cues:saved}));
@@ -425,7 +425,7 @@ test('the official tool takes a bar, a beat and a length, and says no to places 
     assert.ok(ok({timing:{...timing,quantize:'next_beat',forBeats:.5},operations:mute}));
     assert.ok(ok({targetBar:60,operations:[{type:'set_gain',trackId:'bass',gain:.2}],ramps:[{trackId:'bass',from:1,durationBars:.25}]}));
     for (const wrong of [
-        {beat:4,operations:mute},{targetBar:60,beat:5,operations:mute},{targetBar:60,beat:1.1,operations:mute},{targetBar:60,forBeats:0,operations:mute},
+        {beat:4,operations:mute},{targetBar:60,beat:9,operations:mute},{targetBar:60,beat:1.1,operations:mute},{targetBar:60,forBeats:0,operations:mute},
         {targetBar:60,forBeats:1,source:'s("bd")'},{timing:{...timing,forBeats:1},source:'s("bd")'},{timing:{...timing,quantize:'next_beat',beat:2},operations:mute},
     ]) assert.ok(!ok(wrong),JSON.stringify(wrong));
     const cue={id:'c',bar:8,label:'Cut',kind:'mixer',operations:mute};

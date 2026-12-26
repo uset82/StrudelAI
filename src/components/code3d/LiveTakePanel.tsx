@@ -5,6 +5,7 @@ import type { InstrumentType } from '@/types/sonic';
 import { livePlace, type LiveChange, type LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { dropoutLabel } from '@/lib/studio/takeCheck';
+import { barBeats } from '@/lib/strudel/meter';
 import { cueLength, cuePlace, isCueBeat, isRampLength, isTempo, sortSetlistCues, tempoLabel, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_CHANNELS, controlRange, isMixValue, mixValueHint, STRIP_CONTROL_NAMES, STRIP_CONTROLS, SLICE_NAMES, STUTTER_SLICES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
@@ -28,7 +29,8 @@ export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
 );
 export type TakeMoveOutcome = { notice?: string; targetBar?: number; beat?: number; leadBars?: number } | void;
 
-const moveLengths = [.5, 1, 2, 3, 4, 8, 16];
+/** Some beats, then one, two and four bars. */
+const moveLengths = (chosen: number) => [...new Set([.5, 1, 2, 3, ...[1, 2, 4].map(bars => bars * barBeats()), ...(chosen ? [chosen] : [])])].sort((a, b) => a - b);
 /** What a move of each control starts out as: from, to, bars and length in beats. */
 const firstMoves: Record<MixControl, [from: number, to: number, bars: number, beats: number]> = {
     volume: [.44, 1, 2, 0], low: [1, 0, 0, 0], mid: [1, 0, 0, 0], high: [1, 0, 0, 0],
@@ -128,6 +130,7 @@ export function LiveTakePanel({
     onSyncEditorToLive,
     lastCheckReport,
     agentLatencyBars = 0,
+    meter = '4/4',
     timingHealth,
     pendingCopilot,
     performer,
@@ -159,6 +162,7 @@ export function LiveTakePanel({
     onSyncEditorToLive?: () => void;
     lastCheckReport?: TakeCheckReport | null;
     agentLatencyBars?: number;
+    meter?: string;
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
     performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
@@ -198,7 +202,7 @@ export function LiveTakePanel({
                 name="live-take-cue-beat"
                 type="number"
                 min={1}
-                max={4.75}
+                max={barBeats() + .75}
                 step=".25"
                 data-live-cue-beat
                 value={cueBeat}
@@ -318,7 +322,7 @@ export function LiveTakePanel({
 
     const resolveLiveMoveTarget = (): { grid: TakeGrid; targetBar?: number; beat?: number } => {
         if (gridMode === 'at_bar') {
-            if (!isCueBeat(cueBeat)) throw Error('Choose a beat from 1 to 4.75, in quarter steps.');
+            if (!isCueBeat(cueBeat, barBeats())) throw Error(`Choose a beat from 1 to ${barBeats() + .75}, in quarter steps.`);
             const minBar = Math.max(1, snap.bar + (cueBeat > (snap.beatInBar ?? 1) ? 0 : 1));
             if (!Number.isInteger(cueBar) || cueBar < minBar || cueBar > bars) {
                 throw Error(`Choose an exact cue bar between ${minBar} and ${bars}.`);
@@ -367,7 +371,7 @@ export function LiveTakePanel({
         setError('');
         setNotice('');
         const wrong = !Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars ? `Choose a cue bar between 1 and ${bars}.`
-            : !isCueBeat(cueBeat) ? 'Choose a beat from 1 to 4.75, in quarter steps.' : '';
+            : !isCueBeat(cueBeat, barBeats()) ? `Choose a beat from 1 to ${barBeats() + .75}, in quarter steps.` : '';
         if (wrong) setError(wrong);
         return !wrong;
     };
@@ -478,7 +482,7 @@ export function LiveTakePanel({
         >
             <summary aria-label="Live take controls" data-live-summary>
                 <strong>Live take</strong>
-                <span className={styles.tempoBadge} data-live-take-tempo={tempoNow}>Take tempo {tempoNow} BPM</span>
+                <span className={styles.tempoBadge} data-live-take-tempo={tempoNow}>Take tempo {tempoNow} BPM{meter === '4/4' ? '' : ` in ${meter}`}</span>
                 {snap.takeId && <>
                     <span data-live-bar>Bar {snap.bar} / {snap.endBar}</span>
                     {active && <span data-live-phrase>Phrase {snap.phrase ?? Math.max(1, Math.floor(Math.max(0, snap.bar - 1) / 8) + 1)}</span>}
@@ -813,7 +817,7 @@ export function LiveTakePanel({
                             onChange={e => setForBeats(Number(e.target.value))}
                         >
                             <option value={0}>Stays</option>
-                            {moveLengths.map(beats => <option key={beats} value={beats}>{cueLength(beats).replace('for ', '').replace('0.5 beats', '½ beat')}, then back</option>)}
+                            {moveLengths(forBeats).map(beats => <option key={beats} value={beats}>{cueLength(beats).replace('for ', '').replace('0.5 beats', '½ beat')}, then back</option>)}
                         </select>
                     </label>}
                     {moveKind === 'tempo' ? (

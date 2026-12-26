@@ -24,7 +24,7 @@ import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap,
 import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
 import { renderScore, type RehearsedPattern } from './rehearsal';
 import type { RenderedCheck } from '@/lib/studio/rehearse';
-import { TempoMap, type TempoStep } from './tempoMap';
+import { bpmToCps, cpsToBpm, TempoMap, type TempoStep } from './tempoMap';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
 export { prepareStudioSamples, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth };
@@ -50,7 +50,6 @@ export function subscribeScheduledHaps(listener: (event: ScheduledHapEvent) => v
 }
 
 const EXPR_PREFIX = 'expr:';
-const DEFAULT_BEATS_PER_CYCLE = 4;
 
 // const TRACK_DEFAULTS: Record<InstrumentType, string> = {
 //     drums: 'expr:note(m("c3 ~ c3 ~")).s("square").decay(0.05).fast(2).gain(0.8)',
@@ -294,10 +293,6 @@ function escapePattern(pattern: string) {
 
 function clampNumber(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
-}
-
-function bpmToCps(bpm: number, beatsPerCycle = DEFAULT_BEATS_PER_CYCLE) {
-    return bpm / 60 / beatsPerCycle;
 }
 
 function getScheduler() {
@@ -1565,19 +1560,30 @@ type CycleChange = {
     current: () => boolean; committed: () => void; boundary?: number; requestId?: string;
     /** Play the score from its own cycle 0 at the boundary. Later changes keep that count. */
     fromBeginning?: boolean;
+    /** Cycles per second from the boundary on, for a score with another tempo or meter. `committed` then makes it the studio's own. */
+    cps?: number;
 };
-type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean; sourceBpm?: number };
+type QueuedCodeCycle = { id: string; code: string; boundary: number; change: CycleChange; applied: boolean };
 let queuedCodeCycles: QueuedCodeCycle[] = [];
 /** The scheduler cycle that the sounding Code score counts as its cycle 0: bar 1 of a recorded take. */
 let codeCycleOrigin = 0;
 let pendingCodeCycleUpdates = 0;
 
 export function cancelQueuedCodeCycle(requestId?: string) {
-    if (!requestId) {
-        queuedCodeCycles = [];
-        return;
-    }
-    queuedCodeCycles = queuedCodeCycles.filter((item) => item.id !== requestId);
+    queuedCodeCycles = requestId ? queuedCodeCycles.filter((item) => item.id !== requestId) : [];
+    planQueuedTempo();
+}
+
+let tempoIsQueued = false;
+/**
+ * A score that brings another tempo or meter gets it exactly on its bar line. Changed in the middle of the scheduler's
+ * step instead, the first note would be placed with the old count and the new speed, many seconds away.
+ */
+function planQueuedTempo() {
+    const steps = queuedCodeCycles.flatMap(({ boundary, change, applied }) => change.cps && !applied && change.current() ? [{ cycle: boundary, bpm: cpsToBpm(change.cps) }] : []);
+    if (steps.length) planTempo(steps);
+    else if (tempoIsQueued) endTempoPlan();
+    tempoIsQueued = steps.length > 0;
 }
 
 /** Score cycles to search for sounds, from `from` up to, not including, `to`. */
@@ -1690,7 +1696,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
 
             const previous = audioLayers.get(layerId);
             const scheduler = getScheduler();
-            if (layerId === 'code-editor' && !cycleChange) queuedCodeCycles = [];
+            if (layerId === 'code-editor' && !cycleChange) cancelQueuedCodeCycle();
             if (cycleChange && layerId === 'code-editor') {
                 if (!previous || !scheduler?.started || !Number.isFinite(scheduler.lastEnd)) {
                     throw Error('The audio scheduler is not running. Run the Code mix before arming changes.');
@@ -1707,10 +1713,11 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                     id: cycleChange.requestId ?? String(boundary),
                     code,
                     boundary,
-                    change: cycleChange,
+                    change: cycleChange.cps && Math.abs(cycleChange.cps - scheduler.cps) < 0.00001 ? { ...cycleChange, cps: undefined } : cycleChange,
                     applied: false,
                 };
                 queuedCodeCycles = [...queuedCodeCycles, staged].sort((a, b) => a.boundary - b.boundary);
+                planQueuedTempo();
                 try {
                     // Batch back-to-back setlist cue armings into a single replEvaluate once the queue drains.
                     if (pendingCodeCycleUpdates === 0) {
@@ -1719,6 +1726,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                     transportStart?.committed();
                 } catch (error) {
                     queuedCodeCycles = queuedCodeCycles.filter((item) => item !== staged);
+                    planQueuedTempo();
                     throw error;
                 }
                 return;
@@ -1737,6 +1745,7 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
 
             try {
                 if (atBarBoundary) requestBarBoundaryTransition();
+                if (!scheduler?.started) transportStart?.starting?.();
                 await evaluateLayers();
                 transportStart?.committed();
             } catch (error) {
@@ -1786,14 +1795,12 @@ async function evaluateLayers() {
                 if (queuedCodeCycles.length === 1) {
                     const stage = queuedCodeCycles[0];
                     const before = sanitizeCodeForEval(code, () => {});
-                    const after = sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; });
+                    const after = sanitizeCodeForEval(stage.code, () => {});
                     return `studioCodeCycle(\n${before}\n,\n${after}\n)`;
                 }
                 if (queuedCodeCycles.length > 1) {
                     const before = sanitizeCodeForEval(code, () => {});
-                    const stages = queuedCodeCycles.map((stage) =>
-                        sanitizeCodeForEval(stage.code, bpm => { stage.sourceBpm = bpm; }),
-                    );
+                    const stages = queuedCodeCycles.map((stage) => sanitizeCodeForEval(stage.code, () => {}));
                     return `studioCodeCycleList([\n${[before, ...stages].join('\n,\n')}\n])`;
                 }
             }
@@ -1833,7 +1840,7 @@ async function evaluateLayers() {
 export function stopAudio() {
     studioUpdateGeneration++;
     globalStopGeneration++;
-    queuedCodeCycles = [];
+    cancelQueuedCodeCycle();
     codeCycleOrigin = 0;
     mainLayerIsPAT = false;
     gardenCapture?.cancel();
@@ -2026,14 +2033,19 @@ function switchCodeAtCycleList(scores: PatternQuery[], explicitStages?: QueuedCo
         const active: Array<{ stage: QueuedCodeCycle; pattern: PatternQuery }> = [];
         for (let i = 0; i < stages.length && i + 1 < patterns.length; i++) {
             const stage = stages[i];
-            if (!stage.applied && (!queuedCodeCycles.includes(stage) || !stage.change.current())) continue;
+            if (!stage.applied && (!queuedCodeCycles.includes(stage) || !stage.change.current())) {
+                // A change that is no longer wanted takes its tempo with it.
+                if (tempoIsQueued) queueMicrotask(planQueuedTempo);
+                continue;
+            }
             if (!stage.applied && endVal > stage.boundary && schedulerLastEnd >= stage.boundary) {
                 stage.applied = true;
                 queuedCodeCycles = queuedCodeCycles.filter((item) => item !== stage);
                 audioLayers.set('code-editor', stage.code);
                 codeCycleOrigin = origins[i + 1];
-                if (stage.sourceBpm) lockTempoBpm(stage.sourceBpm);
                 stage.change.committed();
+                // After this step of the scheduler the new tempo is the only one.
+                if (stage.change.cps) queueMicrotask(planQueuedTempo);
             }
             active.push({ stage, pattern: patterns[i + 1] });
         }

@@ -372,7 +372,7 @@ async function main() {
             '  copilot-propose --track melody (--source <code> | --source-file <path>) [--request-id <id>]\n' +
             '  setlist-propose (--plan <json> | --plan-file <path> | --args <json> | --args-file <path>) [--request-id <id>]\n' +
             '  slot-fill --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>) [--request-id <id>]\n' +
-            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-4.75>] [--for-beats <n>] [--source <code>] [--bpm <n>] [--bpm-bars <n>] [--rehearse|--anyway])\n' +
+            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-8.75>] [--for-beats <n>] [--source <code>] [--bpm <n>] [--bpm-bars <n>] [--rehearse|--anyway])\n' +
             '  take-control <start|stop|save_loop|go_back> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
             '  shutdown [--port 3859]\n',
         );

@@ -1,4 +1,5 @@
 import type { InstrumentType } from '@/types/sonic';
+import { barBeats } from '../strudel/meter';
 import { CODE_STEMS } from './codeMixerRouting';
 import type { StudioDraftReach } from './strudelDraft';
 import { livePlace, type LiveChange, type LiveTempo } from './liveTake';
@@ -92,13 +93,14 @@ export function cuePlace(bar: number, beat?: number) {
 
 /** "for 1 beat", "for 2 bars" */
 export function cueLength(beats: number) {
-    const [count, unit] = beats >= 4 && beats % 4 === 0 ? [beats / 4, 'bar'] : [beats, 'beat'];
+    const bars = beats / barBeats(), [count, unit] = Number.isInteger(bars) ? [bars, 'bar'] : [beats, 'beat'];
     return `for ${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
 const inSteps = (value: unknown, step: number, min: number, max: number) =>
     typeof value === 'number' && Number.isInteger(value / step) && value >= min && value <= max;
-export const isCueBeat = (value: unknown) => inSteps(value, .25, 1, 4.75);
+/** A place in the bar. The longest bar has 8 quarter notes. */
+export const isCueBeat = (value: unknown, beats = 8) => inSteps(value, .25, 1, beats + .75);
 export const isCueLength = (value: unknown) => inSteps(value, .25, .25, 64);
 export const isRampLength = (value: unknown) => inSteps(value, .0625, 0, 256);
 export const isTempo = (value: unknown) => inSteps(value, 1, 40, 240);

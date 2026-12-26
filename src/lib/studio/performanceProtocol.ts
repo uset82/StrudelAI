@@ -4,7 +4,7 @@ import { STUDIO_TRACKS } from './commands';
 
 const bar = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 /** A place inside a bar: 1 is the downbeat, 4.5 the last off-beat. Quarter steps are sixteenth notes. */
-export const liveBeatSchema = z.number().min(1).max(4.75).multipleOf(.25);
+export const liveBeatSchema = z.number().min(1).max(8.75).multipleOf(.25);
 /** How long a mixer move stays before the control goes back to where it was. */
 export const liveHoldSchema = z.number().min(.25).max(64).multipleOf(.25);
 /** Whole bars, or parts of one: .25 is one beat. */

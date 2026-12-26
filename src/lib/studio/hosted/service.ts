@@ -5032,7 +5032,7 @@ export class HostedPairingService {
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
-            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to 4.75 in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to the last beat of the bar in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
         }
         const command = parsedReq.data.command;
 

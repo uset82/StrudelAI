@@ -26,11 +26,12 @@ export function ownSoundName(file: string, taken: (name: string) => boolean): st
  * The bars a recording fills if it is a loop. Its tempo is in the file's name, or its length is whole bars at a whole number
  * of beats per minute, as music programs export loops. Anything else plays once until the musician says otherwise.
  */
-export function loopBars(seconds: number, file = ''): number | null {
+export function loopBars(seconds: number, file = '', barQuarters = 4): number | null {
+    const minute = 60 * barQuarters;
     const named = Number(/(\d{2,3}(?:\.\d+)?)[\s_-]*bpm/i.exec(file)?.[1]);
-    if (named >= 40 && named <= 240) return LOOP_BARS.find(count => Math.abs(seconds * named / 240 / count - 1) < .04) ?? null;
+    if (named >= 40 && named <= 240) return LOOP_BARS.find(count => Math.abs(seconds * named / minute / count - 1) < .04) ?? null;
     return LOOP_BARS.find(count => {
-        const bpm = 240 * count / seconds;
+        const bpm = minute * count / seconds;
         return bpm >= 70 && bpm < 180 && Math.abs(bpm - Math.round(bpm)) < .03;
     }) ?? null;
 }
@@ -80,13 +81,13 @@ export class OwnSounds {
     );
 
     /** Adds a file. `kept` is false when the browser can't store it beyond this visit. */
-    async add(file: File): Promise<{ sound: OwnSound; kept: boolean }> {
+    async add(file: File, barQuarters = 4): Promise<{ sound: OwnSound; kept: boolean }> {
         await this.restore();
         if (file.size > LARGEST_FILE) throw Error(`${file.name} is too large. Files can have up to ${LARGEST_FILE / 1e6} MB.`);
         if (this.items.length >= MOST_SOUNDS) throw Error(`There is room for ${MOST_SOUNDS} sounds. Remove one first.`);
         const { duration } = await new OfflineAudioContext(1, 1, 44_100).decodeAudioData(await file.arrayBuffer()).catch(() => { throw Error(`${file.name} is not a sound this browser can read.`); });
         if (duration > LONGEST_SECONDS) throw Error(`${file.name} is longer than ${LONGEST_SECONDS / 60} minutes. Whole tracks belong on the DJ decks.`);
-        const sound: OwnSound = { name: ownSoundName(file.name, name => name in soundMap.get()), seconds: duration, bars: loopBars(duration, file.name), addedAt: Date.now() };
+        const sound: OwnSound = { name: ownSoundName(file.name, name => name in soundMap.get()), seconds: duration, bars: loopBars(duration, file.name, barQuarters), addedAt: Date.now() };
         this.register(sound, file);
         this.changed();
         return { sound, kept: await this.keep(sound.name) };

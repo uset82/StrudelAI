@@ -17,6 +17,8 @@ interface SoundFinderProps {
     onUse: (sound: FoundSound) => void;
     /** The musician's own recordings, newest first, and what happened to the last file. */
     own: readonly OwnSound[];
+    /** Quarter notes in a bar of the code. */
+    barQuarters: number;
     ownNote: { text: string; ok: boolean } | null;
     onAddFiles: (files: File[]) => void;
     onUseOwn: (sound: OwnSound) => void;
@@ -26,7 +28,7 @@ interface SoundFinderProps {
 const isWorkedOut = ({ name, type }: FoundSound) => type === 'synth' && !name.startsWith('gm_') || /^(?:white|pink|brown|crackle|sbd)$/.test(name);
 const typeName = (type: SoundType) => type[0].toUpperCase() + type.slice(1);
 
-export default function SoundFinder({ replaces, musicPlaying, onUse, own, ownNote, onAddFiles, onUseOwn, onClose }: SoundFinderProps) {
+export default function SoundFinder({ replaces, musicPlaying, onUse, own, barQuarters, ownNote, onAddFiles, onUseOwn, onClose }: SoundFinderProps) {
     const [query, setQuery] = useState('');
     const [type, setType] = useState<SoundType | ''>('');
     const [active, setActive] = useState<{ name: string; playing: boolean } | null>(null);
@@ -108,7 +110,7 @@ export default function SoundFinder({ replaces, musicPlaying, onUse, own, ownNot
                                     <strong>{sound.name}</strong>
                                     <select value={sound.bars ?? ''} aria-label={`How ${sound.name} plays`} title={ownSoundFacts(sound)} onChange={event => void ownSounds.setBars(sound.name, Number(event.target.value) || null)}>
                                         <option value="">Plays once</option>
-                                        {LOOP_BARS.map(bars => <option key={bars} value={bars}>{bars} {bars > 1 ? 'bars' : 'bar'}, {Math.round(240 * bars / sound.seconds)} BPM</option>)}
+                                        {LOOP_BARS.map(bars => <option key={bars} value={bars}>{bars} {bars > 1 ? 'bars' : 'bar'}, {Math.round(60 * barQuarters * bars / sound.seconds)} BPM</option>)}
                                     </select>
                                 </span>
                                 <button type="button" className="optical-key optical-key--secondary" onClick={() => onUseOwn(sound)} aria-label={replaces ? `Replace ${replaces} with ${sound.name}` : `Copy a line with ${sound.name}`}>{replaces ? 'Use' : 'Copy'}</button>

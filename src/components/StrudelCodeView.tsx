@@ -7,6 +7,7 @@ import { AudioLines, CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode, subscribeScheduledHaps, type DrumSampleStatus } from '@/lib/strudel/engine';
 import { ownSoundFacts, ownSoundLine, ownSounds, type OwnSound } from '@/lib/audio/ownSounds';
+import { meterOf, METERS, quartersIn, withMeter } from '@/lib/strudel/meter';
 import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
 import type { FoundSound } from '@/lib/studio/soundFinder';
@@ -319,11 +320,12 @@ export function StrudelCodeView({
         .reduceRight((code, { from, to }) => code.slice(0, from) + replacement + code.slice(to), editableCode));
 
     const soundHere = finderHost ? soundAt(editableCode, caret) : null;
+    const meter = meterOf(editableCode), barQuarters = quartersIn(meter ?? '4/4');
     const addOwnSounds = async (files: File[]) => {
         for (const file of files) {
             setOwnNote({ text: `Reading ${file.name}…`, ok: true });
             try {
-                const { sound, kept } = await ownSounds.add(file);
+                const { sound, kept } = await ownSounds.add(file, barQuarters);
                 setOwnNote({ text: `${sound.name} is ready. ${ownSoundFacts(sound)}.${kept ? '' : ' This browser can’t store it, so it lasts until you close the page.'}`, ok: true });
             } catch (error) { setOwnNote({ text: error instanceof Error ? error.message : `${file.name} could not be read.`, ok: false }); }
         }
@@ -690,6 +692,7 @@ export function StrudelCodeView({
                         replaces={soundHere?.name ?? null}
                         musicPlaying={playing}
                         own={own}
+                        barQuarters={barQuarters}
                         ownNote={ownNote}
                         onAddFiles={files => void addOwnSounds(files)}
                         onUse={sound => void placeSound(sound)}
@@ -732,6 +735,10 @@ export function StrudelCodeView({
                             <span className={styles.footerMetric}>{Math.round(bpm)} BPM</span>
                         </>
                     )}
+                    <select className={styles.footerMeter} value={meter ?? ''} aria-label="Meter" title="Beats in a bar. BPM counts quarter notes." data-code-meter={meter ?? 'unknown'} onChange={event => handleCodeChange(withMeter(editableCode, event.target.value))}>
+                        {!meter && <option value="" disabled>Meter?</option>}
+                        {[...METERS, ...(meter && !(METERS as readonly string[]).includes(meter) ? [meter] : [])].map(each => <option key={each} value={each}>{each}</option>)}
+                    </select>
                     {musicalKey && (
                         <>
                             <span className={styles.footerDivider} aria-hidden="true" />

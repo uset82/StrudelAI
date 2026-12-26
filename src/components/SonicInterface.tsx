@@ -42,6 +42,7 @@ import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeDraftReviewCard';
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
 import { LiveTake, livePlace, plannedBar, type LiveChange, type LiveTakeSnapshot, type LiveTempo } from '@/lib/studio/liveTake';
+import { barBeats, meterOf, quartersIn, setBarBeats } from '@/lib/strudel/meter';
 import { timeOf } from '@/lib/strudel/tempoMap';
 import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { buildTakeCheckReport, dropoutsBetween } from '@/lib/studio/takeCheck';
@@ -1310,6 +1311,8 @@ export default function SonicInterface() {
         }
     }, [arrangement, songMode, isAudioReady, state?.isPlaying, updatePlaylist]);
     // The editor has its own audio layer so a stopped rack cannot silence a manual take.
+    /** The meter of the Code that plays. */
+    const codeMeter = useRef('4/4');
     const releaseEditorLayer = useCallback(() => {
         editorRequest.current++;
         if (editorLayer.current) {
@@ -1317,6 +1320,9 @@ export default function SonicInterface() {
             codeMixer.release();
             void updateAudioLayer('code-editor', 'silence').catch(() => {});
         }
+        // Everything else in the studio is in 4/4.
+        codeMeter.current = '4/4';
+        setBarBeats(4);
     }, [codeMixer]);
     const stopEditor = useCallback(() => {
         releaseEditorLayer();
@@ -1343,6 +1349,15 @@ export default function SonicInterface() {
         if (authorized && !authorized()) return 'superseded';
         if (!authorized) unlockStrudelAudioInGesture();
         const effectiveBpm = auditionBpm ?? (songMode ? arrangement.bpm : (draftTempo ?? state?.bpm ?? 120));
+        const meter = meterOf(source), inTake = ['running', 'tail'].includes(liveTake.snapshot().state);
+        if (!meter) throw new Error('Write the meter as // METER 3/4, with quarter, eighth or sixteenth notes.');
+        // A take counts every bar alike. A cue without the line belongs to the meter that plays.
+        if (inTake && !atBarBoundary && meter !== codeMeter.current) throw new Error(`This take counts in ${codeMeter.current}. Change the meter after the take.`);
+        const countIn = () => {
+            if (inTake) return;
+            codeMeter.current = meter;
+            setBarBeats(quartersIn(meter));
+        };
         const ticket = ++editorRequest.current;
         const previousLayer = editorLayer.current;
         const routing = routeCodeMixerSource(source);
@@ -1354,6 +1369,7 @@ export default function SonicInterface() {
             setEditorDivergedFromLive(false);
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
+            countIn();
             if (typeof effectiveBpm === 'number' && effectiveBpm >= 40 && effectiveBpm <= 240) {
                 lockTempoBpm(effectiveBpm);
                 if (liveTake.snapshot().state !== 'running') {
@@ -1368,7 +1384,7 @@ export default function SonicInterface() {
             await updateAudioLayer('code-editor', routing.code.trim() || 's("~")', {
                 atBarBoundary: true,
                 transportStart: { canStart: current, committed: () => {} },
-                cycleChange: { current, committed: activateMix },
+                cycleChange: { current, committed: activateMix, ...(inTake ? {} : { cps: effectiveBpm / 60 / quartersIn(meter) }) },
             });
             return current() ? 'playing' : 'superseded';
         }
@@ -1386,12 +1402,15 @@ export default function SonicInterface() {
             const unlocked = isStudioTransportAudioRunning() || (!authorized && await startSession());
             if (ticket !== editorRequest.current) return 'superseded';
             if (!unlocked) throw new Error('Audio could not start. Check your output device and run the code again.');
-            // Nothing sounds yet: the first notes are planned in this tempo, not in the one before.
-            if (!readLiveTakeClock()) lockTempoBpm(effectiveBpm);
             editorLayer.current = true;
             let committed = false;
             await updateAudioLayer('code-editor', routing.code, {
-                transportStart: { canStart: current, committed: () => { committed = true; } },
+                transportStart: {
+                    canStart: current,
+                    // The first notes are planned in this tempo and meter, not in the ones before.
+                    starting: () => { countIn(); lockTempoBpm(effectiveBpm); },
+                    committed: () => { committed = true; },
+                },
             });
             if (ticket !== editorRequest.current) return 'superseded';
             if (!committed) {
@@ -2223,6 +2242,7 @@ export default function SonicInterface() {
             bpm: (['running', 'tail'].includes(snap.state) ? snap.tempo : undefined) ?? snap.bpm ?? readPairedDocument().bpm,
             phrase: snap.phrase ?? Math.floor(Math.max(0, snap.bar - 1) / 8) + 1,
             beatInBar: snap.beatInBar ?? 1,
+            ...(codeMeter.current === '4/4' ? {} : { meter: codeMeter.current }),
             section: snap.section,
             recording: snap.recording,
             elapsedSeconds: snap.elapsedSeconds,
@@ -2320,7 +2340,7 @@ export default function SonicInterface() {
     /** Play the first bars of a score into memory and compare them with what has sounded. In a take, `bar` is where the score begins. */
     const rehearse = async (source: string, bar: number | null, requestId: string) => {
         const take = liveTake.snapshot(), sounding = editorLayer.current ? soundingCode.current : '';
-        const secondsPerBar = readLiveTakeClock()?.secondsPerBar ?? 240 / readPairedDocument().bpm;
+        const secondsPerBar = readLiveTakeClock()?.secondsPerBar ?? 60 * quartersIn(meterOf(source) ?? '4/4') / readPairedDocument().bpm;
         const report = await rehearsals.check(
             { code: routeCodeMixerSource(source).code, from: bar ? bar - 1 : 0, secondsPerBar },
             sounding && sounding !== 's("~")' ? { code: routeCodeMixerSource(sounding).code, from: take.state === 'running' ? Math.max(0, take.bar - 1) : 0, secondsPerBar } : null,
@@ -2844,7 +2864,8 @@ export default function SonicInterface() {
             };
             const ops = withRamps(cmd.operations ?? [], cmd.ramps, stemTarget);
 
-            if (cmd.bpm !== undefined && snap.state !== 'running') {
+            // A new score that follows on the bar line below brings its tempo along. Until then the old one keeps its own.
+            if (cmd.bpm !== undefined && snap.state !== 'running' && !(resolvedSource && editorLayer.current)) {
                 writeEditorSource(resolvedSource ?? previousSource, cmd.bpm);
                 setTempoBpm(cmd.bpm);
             }
@@ -3808,7 +3829,8 @@ export default function SonicInterface() {
                                     take={liveTake}
                                     archive={archive}
                                     takeBpm={readPairedDocument().bpm}
-                                    agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (240 / Math.max(40, readPairedDocument().bpm)))) : 0}
+                                    meter={meterOf(readPairedDocument().source) ?? '4/4'}
+                                    agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (60 * barBeats() / Math.max(40, readPairedDocument().bpm)))) : 0}
                                     timingHealth={liveTimingHealth}
                                     pendingCopilot={pendingCodeDraft && liveTakeState === 'running' ? {
                                         label: pendingCodeDraft.label,

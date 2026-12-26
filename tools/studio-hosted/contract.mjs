@@ -313,7 +313,7 @@ export function validateCueCommand(command) {
     if (!isPlainObject(command.timing) || typeof command.timing.takeId !== 'string' || !REQUEST_ID_PATTERN.test(command.timing.takeId)
         || !Number.isInteger(command.timing.afterBar) || command.timing.afterBar < 0
         || !['next_beat', 'next_bar', 'next_phrase'].includes(command.timing.quantize)
-        || !isStep(command.timing.beat, 1, 4.75) || !isStep(command.timing.forBeats, 0.25, 64)) {
+        || !isStep(command.timing.beat, 1, 8.75) || !isStep(command.timing.forBeats, 0.25, 64)) {
         return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize, beat?, forBeats?}.' };
     }
     if (command.setlistRequestId === undefined && command.draftRequestId === undefined) {

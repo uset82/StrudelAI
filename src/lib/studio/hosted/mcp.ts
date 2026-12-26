@@ -60,7 +60,8 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '1. **Approvals are always human.** Never click Approve, Renew, or Performer mode on behalf of the musician. Call `hosted_pair_request` with `waitMs: 25000` (counted as 1 rate-limit call) and wait for the musician to click Approve in the studio approval sheet.',
             '2. **Use long-poll, never tight loops.** Wait for bar boundaries or cue landings with `hosted_take_wait({ untilBar, untilCueId, timeoutMs: 25000 })`. Respect `pollAfterMs` on pending replies.',
             '3. **Arm >= 2 phrases (16 bars) ahead.** Agent round-trip latency can reach 6-9 s (~4-5 bars at 128 BPM). Always arm score cues, mixer ramps, and co-pilot slot fills at least 2 phrases before their target bar.',
-            '   - **Moves inside a bar.** `beat` (1 to 4.75, quarter steps) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
+            '   - **Meter.** One cycle is one bar, 4/4 unless the score begins with a line such as `// METER 3/4` (5/4, 6/8, 7/8, 9/8 and 12/8 work too); `meter` in the take status says which one counts. BPM and `beat` always count quarter notes. A take keeps the meter it started in.',
+            '   - **Moves inside a bar.** `beat` (from 1, quarter steps; up to 4.75 in 4/4) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
             '   - **Shape the sound.** `set_strip` moves one control of a stem or of `master`: `low`, `mid`, `high` (0 cuts, 1 is flat, 2 is +6 dB), `filter` (-1 dark, 0 off, 1 thin), `echo`, `reverb`, `volume` (0 to 1) and `stutter` (a slice of 1, 0.5, 0.25 or 0.125 beats). `durationBars` lets it glide. Bass swap: `{type: "set_strip", trackId: "bass", control: "low", value: 0}` on one downbeat, `value: 1` on another. Filter build: `{type: "set_strip", trackId: "master", control: "filter", from: -0.9, value: 0, durationBars: 8}`. Echo throw on the last beat: `{targetBar: 16, beat: 4, forBeats: 1, operations: [{type: "set_strip", trackId: "melody", control: "echo", value: 1}]}`. `mix.tone` in `hosted_take_status` lists every control that is away from rest.',
             '   - **Change the tempo.** A setlist cue of kind `tempo` takes `bpm` and, to glide there, `durationBars`: `{id: "up", bar: 49, kind: "tempo", label: "Up to 174", bpm: 174, durationBars: 8}`. In Performer mode: `{targetBar: 49, bpm: 174, bpmBars: 8}`. All other cues keep their bars, the echo and the stutter follow, and `bpm` in `hosted_take_status` is the tempo at that moment. A `go_back` leaves the tempo plan as it is.',
             '   - **The musician\'s own sounds.** `ownSounds` in `hosted_take_status` lists recordings they brought along, such as `my_vocal`. A loop of two bars plays in time as `s("my_loop").loopAt(2)`, cut into eighths as `s("my_loop").loopAt(2).chop(16)`.',
@@ -193,8 +194,8 @@ const MCP_FADER_OP_SCHEMAS = [
 ];
 
 const MCP_BEAT_SCHEMA = {
-    type: 'number', minimum: 1, maximum: 4.75, multipleOf: 0.25,
-    description: 'Place inside the bar: 1 is the downbeat (default), 4 the last beat, 4.5 the last off-beat.',
+    type: 'number', minimum: 1, maximum: 8.75, multipleOf: 0.25,
+    description: 'Place inside the bar in quarter notes: 1 is the downbeat (default). In 4/4, 4 is the last beat and 4.5 the last off-beat.',
 };
 const MCP_FOR_BEATS_SCHEMA = {
     type: 'number', minimum: 0.25, maximum: 64, multipleOf: 0.25,
