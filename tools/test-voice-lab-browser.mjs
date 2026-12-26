@@ -75,14 +75,16 @@ try {
     const lengths = () => lab.locator('[aria-label="Recorded clips"] span').allTextContents();
     const saved = async want => { await page.waitForFunction(w => [...document.querySelectorAll('[aria-label="Recorded clips"] span')].map(n => n.textContent.trim()).join() === w, want, { timeout: 15000 }).catch(async () => assert.equal((await lengths()).join(), want)); };
     const bring = async name => { await lab.locator('input[type=file]').setInputFiles(resolve(out, `${name}.wav`)); await button('Export WAV').waitFor(); };
-    const set = (label, value) => page.getByLabel(label, { exact: true }).evaluate((el, v) => {
+    // The key and the scale of the pitch correction are the two menus in the rack. The top bar has a Key as well.
+    const control = label => ['Key', 'Scale'].includes(label) ? page.locator('details', { hasText: 'Advanced processing' }).last().locator('select').nth(label === 'Key' ? 0 : 1) : page.getByLabel(label, { exact: true });
+    const set = (label, value) => control(label).evaluate((el, v) => {
         Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, String(v)); el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     }, value);
     const exported = async () => { const [file] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), button('Export WAV').click()]); return samplesOf(await readFile(await file.path())); };
     /** Export with these settings, then put them back. */
     const withEffects = async settings => {
         const before = {};
-        for (const [label, value] of Object.entries(settings)) { before[label] = await page.getByLabel(label, { exact: true }).inputValue(); await set(label, value); }
+        for (const [label, value] of Object.entries(settings)) { before[label] = await control(label).inputValue(); await set(label, value); }
         const result = await exported();
         for (const [label, value] of Object.entries(before)) await set(label, value);
         return result;
@@ -111,7 +113,10 @@ try {
     await page.getByText('Advanced processing').click();
     const at = 0.5 * RATE, n = 0.4 * RATE, plain = await exported(), base = pitchOf(plain.pcm, plain.rate, at);
     assert.ok(Math.abs(cents(base, HZ)) < 5, `Clean pitch ${base}`); assert.ok(Math.abs(level(plain.pcm, at, at + n) - level(Float64Array.from(voice), at, at + n)) < 0.5, 'Without effects the export is as loud as the take.');
-    const check = async (name, settings, measure) => { const file = await withEffects(settings); results[name] = measure(file.pcm, file); };
+    const check = async (name, settings, measure) => {
+        const file = await withEffects(settings);
+        try { results[name] = measure(file.pcm, file); } catch (error) { results[name] = `FAILED: ${error.message}`; problems.push(`${name}: ${error.message}`); }
+    };
     const near = (value, wanted, off, what) => { assert.ok(Math.abs(value - wanted) <= off, `${what}: ${value.toFixed(2)}, expected ${wanted} ± ${off}`); return +value.toFixed(2); };
     const above = (value, least, what) => { assert.ok(value >= least, `${what}: ${value.toFixed(2)}, expected at least ${least}`); return +value.toFixed(2); };
     await check('octave up, cents', { 'Pitch Shift': 12 }, pcm => near(cents(pitchOf(pcm, RATE, at), HZ), 1200, 12, 'Pitch Shift +12'));
@@ -147,6 +152,6 @@ try {
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(wide <= 1, `${width} px: ${wide} px too wide`);
         await page.screenshot({ path: resolve(out, `voice-${width}.png`) });
     }
-    assert.deepEqual(problems, [], 'No page errors.');
+    assert.deepEqual(problems, [], 'Every effect does what it says, and the page has no errors.');
 } finally { await browser.close(); await writeFile(resolve(out, 'results.json'), JSON.stringify({ results, problems }, null, 2)); console.log(JSON.stringify(results, null, 1)); }
 console.log('The Voice Lab works: import, edits, reload, effects, recording and five window sizes.');

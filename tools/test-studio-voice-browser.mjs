@@ -22,7 +22,7 @@ const assetName = 'voice-qa-640hz-fixture.wav';
 const testWavPath = join(profile, assetName);
 const invalidWavPath = join(profile, 'voice-qa-invalid.wav');
 const browser = spawn(chrome, [
-    '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    '--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     '--no-proxy-server', '--disable-background-networking', '--remote-debugging-port=0', '--use-fake-device-for-media-stream',
     '--window-size=1460,1100', `--user-data-dir=${profile}`, 'about:blank',
 ], { windowsHide: true, stdio: 'ignore' });
@@ -349,7 +349,7 @@ try {
     }
     await click(button('Export WAV'), 'explicitly process and export the test WAV');
     const exported = await waitFor('a real browser-produced WAV', () => read('window.qaVoiceWav ?? null'), 30000);
-    assertProcessedAudio(exported, 3.8);
+    assertProcessedAudio(exported, 3.55); // two seconds and the tail of the reverb
 
     const importPlan = visible('summary', `el.textContent.trim() === 'Import an IDE voice plan'`);
     await click(importPlan, 'open an imported Voice plan');
