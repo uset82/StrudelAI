@@ -74,6 +74,7 @@ import { useStudioGardenChat } from './StudioGardenChat';
 import { useVisualViewportCssVars } from '@/hooks/useVisualViewport';
 import { IosAudioUnlockBanner } from './IosAudioUnlockBanner';
 import { StudioTopBar, StudioKeyReadout } from './StudioTopBar';
+import { useHeardKey } from '@/hooks/useHeardKey';
 import { StudioLedMeters } from './StudioLedMeters';
 import { StudioSettingsPopover } from './StudioSettingsPopover';
 import { GardenPatchPanel } from './GardenPatchPanel';
@@ -505,6 +506,9 @@ export default function SonicInterface() {
         scope.getLiveTakeOrigin = liveTake.originCycle;
         return () => { if (scope.getLiveTakeOrigin === liveTake.originCycle) delete scope.getLiveTakeOrigin; };
     }, [liveTake]);
+    // A take counts its bars from its own start. Other music starts with the clock.
+    const heardKey = useHeardKey(useCallback(() => ['running', 'tail'].includes(liveTake.snapshot().state) ? liveTake.originCycle() : 0, [liveTake]));
+    const [chosenKey, setChosenKey] = useState<string | null>(null);
     const scheduledSources = useRef(new Map<string, { source: string; cycle: number; committed: boolean; committedAt?: number }>());
     /** Scores whose sounds were loaded before the take began. */
     const loadedTakeScores = useRef(new Set<string>());
@@ -1968,7 +1972,8 @@ export default function SonicInterface() {
             <p><code>/view code</code> opens the rack. <code>/voice list</code> lists vocal effects. <code>/mix</code> prepares a mixer draft.</p>
         </details>
     </>;
-    const activeMusicalKey = gardenView?.musicalKey ?? (songMode ? arrangement.scale : state?.scale) ?? 'C minor';
+    // The key of what is playing, unless the musician fixed one. Before any note, the session's own setting.
+    const activeMusicalKey = chosenKey ?? gardenView?.musicalKey ?? heardKey ?? (songMode ? arrangement.scale : state?.scale) ?? 'C minor';
     const writeEditorSource = (source: string, bpm?: number) => {
         const written = setEditorDraft(source, bpm);
         setCurrentCode(source);
@@ -3490,7 +3495,7 @@ export default function SonicInterface() {
                     setEditorDraftBpm(next);
                     if (editorLayer.current) lockTempoBpm(next);
                 }}/>
-            <StudioKeyReadout musicalKey={activeMusicalKey}/></>}
+            <StudioKeyReadout musicalKey={activeMusicalKey} chosen={chosenKey} onChoose={setChosenKey}/></>}
         meters={<div className="wb-master-scope" data-hint="Master stereo output">{viewMode === 'simple' ? <SpectrumAnalyzer compact analyser={analyser}/> : <StudioLedMeters active={playing} getAnalyser={getStudioMasterAnalyser} getChannels={stereoMeterChannels}/>}</div>}
         status={<div className="wb-audio-state" role="status"><i data-ready={isAudioReady}/>{starting || editorPlayback === 'starting' ? 'Starting audio' : isAudioReady ? 'Audio ready' : 'Audio idle'}</div>}
         docks={<div className="wb-dock-switches">

@@ -1418,7 +1418,7 @@ export async function initAudio() {
                           value: { ...rawVal, pan: normalizePanForSuperdough(rawPan) },
                       })
                     : hap;
-                if (scheduledHapFeed.active) scheduledHapFeed.publish(safeHap.value, time, duration);
+                if (scheduledHapFeed.active) scheduledHapFeed.publish(safeHap.value, time, duration, safeHap.whole?.begin.valueOf());
                 if (gardenCapture && isGardenRackOutput(safeHap, gardenCapture.orbit)) {
                     gardenCapture.onEvent(safeHap);
                 }

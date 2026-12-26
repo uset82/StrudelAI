@@ -12,6 +12,8 @@ export interface ScheduledHapEvent {
     orbit: number | null;
     track: StudioTrackId | null;
     gain: number;
+    /** Where the note stands in the score, in bars of the studio's clock. */
+    cycle?: number;
 }
 
 type Listener = (event: ScheduledHapEvent) => void;
@@ -67,12 +69,13 @@ export function createScheduledHapFeed() {
             listeners = [...listeners, registration];
             return () => { listeners = listeners.filter(entry => entry !== registration); };
         },
-        publish(value: Record<string, unknown>, onset: number, duration: number) {
+        publish(value: Record<string, unknown>, onset: number, duration: number, cycle?: number) {
             const snapshot = listeners;
             if (!snapshot.length) return;
             let event: ScheduledHapEvent;
             try { event = toScheduledHapEvent(value, onset, duration); }
             catch { return; }
+            if (cycle !== undefined) event.cycle = cycle;
             for (let index = 0; index < snapshot.length; index++) {
                 try { snapshot[index](event); } catch { /* A visual subscriber cannot interrupt audio. */ }
             }
