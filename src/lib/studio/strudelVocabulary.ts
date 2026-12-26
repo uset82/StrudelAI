@@ -119,8 +119,8 @@ const CONTROL_ROWS: ReadonlyArray<readonly [names: string, spec: ControlSpec]> =
     ['tremolosync tremsync', { range: [0.01, 64], then: ['tremolodepth', 'tremoloskew', 'tremolophase'] }],
     ['tremolodepth tremdepth tremoloskew tremskew tremolophase tremphase', { range: SHARE }],
     ['tremoloshape tremshape', { words: ['tri', 'square', 'sine', 'saw', 'ramp'] }],
-    // Duck another stem: 96 drums, 97 bass, 98 melody, 99 voice, 100 fx, the mixer's own outputs
-    ['duck duckorbit', { range: [96, 100], whole: true }],
+    // Duck other stems, "bass" or "bass:melody". Their outputs are 96 drums, 97 bass, 98 melody, 99 voice and 100 fx.
+    ['duck duckorbit', { range: [96, 100], whole: true, words: ['drums', 'bass', 'melody', 'voice', 'fx'], then: ['duck', 'duck', 'duck'] }],
     ['duckdepth duckonset duckons', { range: SHARE }],
     ['duckattack duckatt', { range: [0.001, 4] }],
 ];

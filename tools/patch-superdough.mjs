@@ -71,15 +71,28 @@ const djRouting = [
     '}',
 ].join('\n');
 
+// Ducking used to turn the orbit's output, the same gain a mixer fader sets, and every duck ended at full volume.
+// It gets a gain of its own. A Code stem can be named: .duck("bass") finds that stem's output.
+const separateDuck = [
+    [
+        'channelCountMode: "explicit" }), this.summingNode.connect(this.output);',
+        'channelCountMode: "explicit" }), this.duckNode = new GainNode(e, { gain: 1, channelCount: 2, channelCountMode: "explicit" }), this.summingNode.connect(this.duckNode), this.duckNode.connect(this.output);',
+    ],
+    ['this.djfNode.connect(this.output)', 'this.djfNode.connect(this.duckNode)'],
+    ['a = Math.max(o, 2e-3), d = this.output.gain;', 'a = Math.max(o, 2e-3), d = this.duckNode.gain;'],
+    ['this.output.disconnect(), this.summingNode.disconnect(),', 'this.output.disconnect(), this.duckNode.disconnect(), this.summingNode.disconnect(),'],
+    ['      const p = this.nodes[r];', '      const p = this.nodes[{ drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 }[r] ?? r];'],
+];
+
 if (!source.includes('function Je() {') || !source.includes('return gt == null && (gt = new ao(x())), gt;')) {
     throw new Error('SuperDough 1.2.6 layout differs from the studio output adapter.');
 }
 
 let next = source;
-for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, routedReset]]) {
+for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, routedReset], ...separateDuck]) {
     if (next.includes(replacement)) continue;
     if (next.split(original).length !== 2) {
-        throw new Error('SuperDough 1.2.6 layout differs from the DJ routing adapter.');
+        throw new Error('SuperDough 1.2.6 layout differs from the orbit adapter.');
     }
     next = next.replace(original, replacement);
 }
