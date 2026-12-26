@@ -1240,7 +1240,10 @@ export default function SonicInterface() {
             let active = true;
             if (!releasePlaylist.current) {
                 const loopBar = arrangement.loopEnabled ? arrangement.loopStart : 0;
-                cycleOrigin.current = getPlaylistSchedulerCycle() - Math.max(0, arrangement.currentBar - loopBar);
+                // The stored position is a moment past its beat. Resume on the beat itself, so its notes play.
+                const { beats } = arrangement.timeSignature;
+                const bar = Math.floor(Math.floor(arrangement.currentBar * beats + 1e-6) / beats * 1e5) / 1e5;
+                cycleOrigin.current = getPlaylistSchedulerCycle() - Math.max(0, bar - loopBar);
             }
             releasePlaylist.current = true;
             setTempoBpm(arrangement.bpm);

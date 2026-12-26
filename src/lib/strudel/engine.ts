@@ -1437,7 +1437,7 @@ export async function initAudio() {
         }
 
         console.log('[initAudio] REPL initialized, testing with simple sound...');
-        await replEvaluate('s("~")');
+        await replEvaluate('s("~")', false);
 
         transportAudioContext = ctx;
         isInitialized = true;
@@ -1763,8 +1763,12 @@ async function evaluateLayers() {
         }
     }
 
+    // With nothing left to play the clock stops, so the next music begins on its own first beat.
+    const playing = layerEntries.length > 0;
+    if (!playing) getScheduler()?.stop();
+
     // Use internal evaluation that bypasses the layer update loop
-    await internalEvaluate(masterCode);
+    await internalEvaluate(masterCode, playing);
 }
 
 /**
@@ -1786,7 +1790,7 @@ export function stopAudio() {
         if (scheduler) scheduler.stop();
 
         // Also explicitly evaluate silence
-        internalEvaluate('silence');
+        internalEvaluate('silence', false);
     }
 }
 
@@ -2067,7 +2071,7 @@ function prepareExpression(code: string, onTempo?: (bpm: number) => void) {
 }
 
 // INTERNAL EVALUATION (The actual heavy lifting, formerly evalStrudelCode)
-async function internalEvaluate(code: string) {
+async function internalEvaluate(code: string, start = true) {
     if (typeof window === 'undefined') return;
     if (!isInitialized) return;
 
@@ -2077,7 +2081,7 @@ async function internalEvaluate(code: string) {
 
     const flatPrepared = prepareExpression(code);
     if (!flatPrepared) {
-        return replEvaluate('s("~")');
+        return replEvaluate('s("~")', start);
     }
     const startsWithDeclaration = /^(const|let|var|function)\s/.test(flatPrepared);
 
@@ -2088,9 +2092,9 @@ async function internalEvaluate(code: string) {
     (window as Window & { __aetherLastEvaluatedCode__?: string }).__aetherLastEvaluatedCode__ = codeToEval;
     debugAudio('[AudioEngine] Evaluating Combined Stack:', codeToEval);
 
-    let result = await replEvaluate(codeToEval);
+    let result = await replEvaluate(codeToEval, start);
     if (!result && flatPrepared !== codeToEval) {
-        result = await replEvaluate(flatPrepared);
+        result = await replEvaluate(flatPrepared, start);
     }
     if (!result) {
         const error = replState?.evalError;
@@ -2101,7 +2105,7 @@ async function internalEvaluate(code: string) {
 
     // Ensure scheduler is running
     const scheduler = getScheduler();
-    if (scheduler && !scheduler.started && typeof scheduler.start === 'function') {
+    if (start && scheduler && !scheduler.started && typeof scheduler.start === 'function') {
         console.log('[AudioEngine] Starting scheduler...');
         scheduler.start();
     }
