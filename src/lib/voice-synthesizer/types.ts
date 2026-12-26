@@ -57,7 +57,7 @@ export interface VoiceClip {
 export interface VoiceEffectSettings {
     pitch: number;      // -12 to +12 semitones
     speed: number;      // 0.5x to 2.0x
-    formant: number;    // -1.0 to +1.0 (for future expansion)
+    formant: number;    // -1.0 to +1.0 corresponds to -6 .. +6 semitones
     lowCut: number;     // Hz
     highCut: number;    // Hz
     distortion: number; // 0.0 to 1.0
@@ -71,6 +71,18 @@ export interface VoiceEffectSettings {
     wetDry: number;     // 0.0 to 1.0
     gain: number;       // 0.0 to 1.5
     stereoWidth: number;// 0.0 to 1.0
+    correction: number; // 0..1 snap strength, voiced frames only
+    keyRoot: number;    // C = 0
+    keyMode: number;    // chromatic = 0, major = 1, minor = 2
+    harmony: number;    // wet harmony gain
+    harmonyInterval: number; // semitones
+    denoise: number;
+    eqHz: number;
+    eqDb: number;
+    eqQ: number;
+    compression: number;
+    deEss: number;
+    ceilingDb: number;
 }
 
 export interface VoicePreset {
@@ -109,4 +121,16 @@ export const DEFAULT_EFFECT_SETTINGS: VoiceEffectSettings = {
     wetDry: 1,
     gain: 1,
     stereoWidth: 0.5,
+    correction: 0,
+    keyRoot: 0,
+    keyMode: 0,
+    harmony: 0,
+    harmonyInterval: 7,
+    denoise: 0,
+    eqHz: 1200,
+    eqDb: 0,
+    eqQ: 1,
+    compression: 0,
+    deEss: 0,
+    ceilingDb: -1,
 };

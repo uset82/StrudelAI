@@ -77,3 +77,6 @@ scratch/
 # Large raw/intermediate 3D generator exports (>10 MB)
 NEWCHANGES/**/20261202171738_f871a9b3.glb
 NEWCHANGES/**/StrudelAI_Hunyuan_Under150MB.glb
+
+# Made from the exact voice packages in package-lock.json by tools/prepare-voice-dsp.mjs.
+/public/worklets/voice/vendor/

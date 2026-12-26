@@ -1,0 +1,14 @@
+.capture,.controls { color: #eef2eb; font: inherit; font-size: 11px; }
+.capture { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+.capture select,.controls select { background: #172019; color: #eef2eb; border: 1px solid #67724e; border-radius: 3px; padding: 3px; max-width: 180px; }
+.headphones,.meter { display: inline-flex; align-items: center; gap: 4px; }
+.headphones input,.controls input { accent-color: #b5c67b; }
+.meter { color: #d5dbc2; font-size: 10px; }
+.meter meter { width: 38px; height: 8px; }
+.advanced { background: #172019; border: 1px solid #45513e; border-radius: 4px; margin: 6px 0; }
+.advanced summary { color: #e6d8ae; padding: 6px 8px; cursor: pointer; font-size: 12px; }
+.controls { display: grid; grid-template-columns: repeat(auto-fit,minmax(120px,1fr)); gap: 8px 12px; padding: 6px 9px 9px; }
+.controls label { display: grid; gap: 4px; min-width: 0; }
+.controls label span { display: flex; justify-content: space-between; gap: 3px; }
+.controls input { width: 100%; margin: 0; }
+.controls output { color: #d0c29d; font-variant-numeric: tabular-nums; }

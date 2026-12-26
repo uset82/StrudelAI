@@ -9,7 +9,7 @@ const TESTS = `approvals-get-through-browser beat-moves-browser channel-strip-au
     code-view-height deck-jumps-browser ears-browser every-stem-sounds-browser first-beat-browser full-strudel-browser
     instruments-browser live-take-audio live-take-bar-one live-take-first-notes live-take-hidden-tab live-take-panel living-arrangement-browser meter-browser
     missing-sound-browser more-synths-browser own-sounds-browser rehearsal-browser song-key-browser sound-finder-browser
-    tempo-browser tunings-browser vowel-levels-browser way-back-browser`.split(/\s+/);
+    tempo-browser tunings-browser voice-lab-browser vowel-levels-browser way-back-browser`.split(/\s+/);
 const origin = loopbackOrigin(process.argv[2] || 'http://127.0.0.1:3163'), wanted = process.argv.slice(3);
 const waiting = TESTS.filter(name => !wanted.length || wanted.some(part => name.includes(part))), again = [], failed = [], count = waiting.length;
 

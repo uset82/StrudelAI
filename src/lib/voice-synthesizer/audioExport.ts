@@ -1,167 +1,105 @@
-import { VoiceEffectSettings } from './types';
+import { DEFAULT_EFFECT_SETTINGS, type VoiceEffectSettings } from './types';
+import { createVoiceEffects, voiceTailSeconds, type RenderAmbience } from './effectsChain';
 
-/**
- * Encodes an AudioBuffer into a standard 16-bit PCM WAV Blob.
- */
+export const VOICE_FILE_LIMIT = 256 * 1024 * 1024;
+export const VOICE_SECONDS_LIMIT = 600;
+export const VOICE_RENDER_RATE = 48_000;
+
+export function pcmWavHeader(samples: number, channels: number, rate: number) {
+    const bytes = samples * channels * 2;
+    const view = new DataView(new ArrayBuffer(44));
+    const ascii = (at: number, text: string) => { for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i)); };
+    ascii(0, 'RIFF'); view.setUint32(4, 36 + bytes, true); ascii(8, 'WAVE'); ascii(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, channels, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate * channels * 2, true);
+    view.setUint16(32, channels * 2, true); view.setUint16(34, 16, true);
+    ascii(36, 'data'); view.setUint32(40, bytes, true);
+    return view.buffer;
+}
+
+/** Encode directly into bounded chunks without a second, full-length interleaved float buffer. */
 export function audioBufferToWav(buffer: AudioBuffer): Blob {
-    const numOfChan = buffer.numberOfChannels;
-    const sampleRate = buffer.sampleRate;
-    const format = 1; // PCM
-    const bitDepth = 16;
-    
-    let result;
-    if (numOfChan === 2) {
-        result = interleave(buffer.getChannelData(0), buffer.getChannelData(1));
-    } else {
-        result = buffer.getChannelData(0);
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+    const parts: BlobPart[] = [pcmWavHeader(buffer.length, channels.length, buffer.sampleRate)];
+    for (let start = 0; start < buffer.length; start += 16384) {
+        const count = Math.min(16384, buffer.length - start);
+        const chunk = new DataView(new ArrayBuffer(count * channels.length * 2));
+        for (let i = 0; i < count; i++) {
+            for (let ch = 0; ch < channels.length; ch++) {
+                const value = Math.max(-1, Math.min(1, channels[ch][start + i]));
+                chunk.setInt16((i * channels.length + ch) * 2, Math.round(value * (value < 0 ? 32768 : 32767)), true);
+            }
+        }
+        parts.push(chunk.buffer);
     }
-    
-    const bufferLength = result.length * 2;
-    const bufferArray = new ArrayBuffer(44 + bufferLength);
-    const view = new DataView(bufferArray);
-    
-    /* RIFF identifier */
-    writeString(view, 0, 'RIFF');
-    /* file length */
-    view.setUint32(4, 36 + bufferLength, true);
-    /* RIFF type */
-    writeString(view, 8, 'WAVE');
-    /* format chunk identifier */
-    writeString(view, 12, 'fmt ');
-    /* format chunk length */
-    view.setUint32(16, 16, true);
-    /* sample format (raw) */
-    view.setUint16(20, format, true);
-    /* channel count */
-    view.setUint16(22, numOfChan, true);
-    /* sample rate */
-    view.setUint32(24, sampleRate, true);
-    /* byte rate (sample rate * block align) */
-    view.setUint32(28, sampleRate * numOfChan * (bitDepth / 8), true);
-    /* block align (channel count * bytes per sample) */
-    view.setUint16(32, numOfChan * (bitDepth / 8), true);
-    /* bits per sample */
-    view.setUint16(34, bitDepth, true);
-    /* data chunk identifier */
-    writeString(view, 36, 'data');
-    /* data chunk length */
-    view.setUint32(40, bufferLength, true);
-    
-    // Write audio samples
-    floatTo16BitPCM(view, 44, result);
-    
-    return new Blob([bufferArray], { type: 'audio/wav' });
+    return new Blob(parts, { type: 'audio/wav' });
 }
-
-function interleave(inputL: Float32Array, inputR: Float32Array): Float32Array {
-    const length = inputL.length + inputR.length;
-    const result = new Float32Array(length);
-    
-    let index = 0;
-    let inputIndex = 0;
-    
-    while (index < length) {
-        result[index++] = inputL[inputIndex];
-        result[index++] = inputR[inputIndex];
-        inputIndex++;
-    }
-    return result;
-}
-
-function floatTo16BitPCM(output: DataView, offset: number, input: Float32Array) {
-    for (let i = 0; i < input.length; i++, offset += 2) {
-        const s = Math.max(-1, Math.min(1, input[i]));
-        output.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-    }
-}
-
-function writeString(view: DataView, offset: number, string: string) {
-    for (let i = 0; i < string.length; i++) {
-        view.setUint8(offset + i, string.charCodeAt(i));
-    }
-}
-
-export const VOICE_FILE_LIMIT = 12 * 1024 * 1024;
-export const VOICE_SECONDS_LIMIT = 60;
-const VOICE_RENDER_RATE = 48_000;
 
 export async function decodeVoiceClip(blob: Blob) {
-    if (blob.size === 0 || blob.size > VOICE_FILE_LIMIT) throw new Error('Select a nonempty audio clip no larger than 12 MiB.');
+    if (blob.size === 0 || blob.size > VOICE_FILE_LIMIT) throw new Error('Select a nonempty audio clip no larger than 256 MiB.');
     const decoder = new OfflineAudioContext(1, 1, VOICE_RENDER_RATE);
     const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
     if (audio.numberOfChannels > 2 || !Number.isFinite(audio.duration) || audio.duration <= 0 || audio.duration > VOICE_SECONDS_LIMIT) {
-        throw new Error('Select a mono or stereo audio clip up to 60 seconds long.');
+        throw new Error('Select a mono or stereo audio clip up to ten minutes long.');
     }
     return audio;
 }
 
-/** Preview, export, and sample registration render the same snapshot of the clip and settings. */
-export async function renderVoiceBuffer(blob: Blob, settings: VoiceEffectSettings): Promise<AudioBuffer> {
-    const source = await decodeVoiceClip(blob);
-    const Tone = await import('tone');
-    const tail = settings.reverb > 0 || settings.delay > 0 ? 1.8 : settings.pitch ? 0.1 : 0;
-    const duration = source.duration / settings.speed + tail;
-    const context = new Tone.OfflineContext(2, duration, VOICE_RENDER_RATE);
-    const nodes: Array<{ dispose(): unknown }> = [];
+function prepareVoice(source: AudioBuffer, settings: VoiceEffectSettings, signal?: AbortSignal) {
+    if (!settings.pitch && settings.speed === 1 && !settings.formant && !settings.correction && !settings.harmony && !settings.denoise) return Promise.resolve(source);
+    return new Promise<AudioBuffer>((resolve, reject) => {
+        const worker = new Worker('/worklets/voice/render-worker.mjs', { type: 'module' });
+        const dispose = () => { signal?.removeEventListener('abort', cancel); worker.terminate(); };
+        const cancel = () => { dispose(); reject(new DOMException('Render cancelled.', 'AbortError')); };
+        if (signal?.aborted) { cancel(); return; }
+        signal?.addEventListener('abort', cancel, { once: true });
+        worker.onerror = e => { dispose(); reject(new Error(e.message || 'Vocal processor could not start.')); };
+        worker.onmessage = ({ data }: MessageEvent<{ error?: string; channels: Float32Array<ArrayBuffer>[] }>) => {
+            dispose();
+            if (data.error) { reject(new Error(data.error)); return; }
+            try {
+                const result = new AudioBuffer({ numberOfChannels: data.channels.length, length: data.channels[0].length, sampleRate: source.sampleRate });
+                data.channels.forEach((channel, i) => result.copyToChannel(channel, i));
+                resolve(result);
+            } catch (error) { reject(error); }
+        };
+        const channels = Array.from({ length: source.numberOfChannels }, (_, c) => source.getChannelData(c).slice());
+        worker.postMessage({ channels, settings, rate: source.sampleRate }, channels.map(channel => channel.buffer));
+    });
+}
+
+export interface VoiceRenderOptions { signal?: AbortSignal; ambience?: RenderAmbience }
+
+/** Preview, WAV and Strudel registration share the exact same processed samples. */
+export async function renderVoiceBuffer(input: Blob | AudioBuffer, settings: VoiceEffectSettings, options: VoiceRenderOptions = {}): Promise<AudioBuffer> {
+    const { signal, ambience } = options;
+    signal?.throwIfAborted();
+    const effects = { ...DEFAULT_EFFECT_SETTINGS, ...settings };
+    const decoded = input instanceof Blob ? await decodeVoiceClip(input) : input;
+    signal?.throwIfAborted();
+    const source = await prepareVoice(decoded, effects, signal);
+    signal?.throwIfAborted();
+    const duration = source.duration + voiceTailSeconds(effects);
+    const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(duration * source.sampleRate)), source.sampleRate);
+    const rack = await createVoiceEffects(context, effects, context.destination, ambience);
     try {
-        const player = new Tone.Player({ context, url: source, playbackRate: settings.speed });
-        const highpassFilter = new Tone.Filter({ context, frequency: settings.lowCut, type: 'highpass' });
-        const lowpassFilter = new Tone.Filter({ context, frequency: settings.highCut, type: 'lowpass' });
-        const preMix = new Tone.Gain({ context });
-        const dry = new Tone.Gain({ context, gain: 1 - settings.wetDry });
-        const wet = new Tone.Gain({ context, gain: settings.wetDry });
-        const output = new Tone.Gain({ context, gain: settings.gain });
-        const limiter = new Tone.Limiter({ context, threshold: -1 });
-        nodes.push(player, highpassFilter, lowpassFilter, preMix, dry, wet, output, limiter);
-        const pitchShift = settings.pitch ? new Tone.PitchShift({ context, pitch: settings.pitch, windowSize: 0.05 }) : null;
-        if (pitchShift) {
-            nodes.push(pitchShift);
-            player.chain(pitchShift, preMix);
-        } else player.connect(preMix);
-        preMix.chain(dry, output);
-        preMix.chain(highpassFilter, lowpassFilter);
-        const effects: Array<ToneAudioEffect> = [];
-        if (settings.distortion > 0) effects.push(new Tone.Distortion({ context, distortion: 0.4 + settings.distortion * 0.6, wet: settings.distortion }));
-        if (settings.bitcrusher > 0) {
-            const crusher = new Tone.BitCrusher({ context, bits: Math.max(3, Math.round(16 - settings.bitcrusher * 13)) });
-            crusher.wet.value = settings.bitcrusher;
-            effects.push(crusher);
-        }
-        if (settings.chorus > 0) effects.push(new Tone.Chorus({ context, frequency: 1.5, delayTime: 3.5, depth: 0.7, wet: settings.chorus }).start(0));
-        if (settings.tremolo > 0) effects.push(new Tone.Tremolo({ context, frequency: 5, depth: 0.75, wet: settings.tremolo }).start(0));
-        if (settings.delay > 0) effects.push(new Tone.FeedbackDelay({ context, delayTime: 0.25, feedback: 0.3, wet: settings.delay }));
-        const reverb = settings.reverb > 0 ? new Tone.Reverb({ context, decay: 1.5, wet: settings.reverb }) : null;
-        if (reverb) effects.push(reverb);
-        nodes.push(...effects);
-        lowpassFilter.chain(...effects, wet, output);
-        output.chain(limiter, context.destination);
-        if (reverb) await reverb.ready;
-        player.start(0);
-        const result = (await context.render()).get();
-        if (!result) throw new Error('No processed audio was rendered.');
-        return result;
-    } finally {
-        for (const node of nodes.reverse()) node.dispose();
-        context.dispose();
-    }
+        signal?.throwIfAborted();
+        const play = context.createBufferSource();
+        play.buffer = source; play.connect(rack.input);
+        rack.start(0, source.duration); play.start();
+        const rendered = await context.startRendering();
+        signal?.throwIfAborted();
+        return rendered;
+    } finally { rack.dispose(); }
 }
 
-type ToneAudioEffect = import('tone').ToneAudioNode;
-
-export async function renderProcessedAudio(blob: Blob, settings: VoiceEffectSettings): Promise<Blob> {
-    return audioBufferToWav(await renderVoiceBuffer(blob, settings));
+export async function renderProcessedAudio(input: Blob | AudioBuffer, settings: VoiceEffectSettings, options?: VoiceRenderOptions): Promise<Blob> {
+    return audioBufferToWav(await renderVoiceBuffer(input, settings, options));
 }
 
-/**
- * Triggers a browser file download.
- */
 export function downloadBlob(blob: Blob, filename: string): void {
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const a = document.createElement('a'); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
