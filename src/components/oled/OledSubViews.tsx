@@ -3,9 +3,14 @@
 import { useEffect, useRef } from 'react';
 import { ArrowUpRight, Dna } from 'lucide-react';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
+import { readWorkstationScore } from '@/lib/audio/workstationScore';
+import { applyOledGardenTimbreSeed, transposeOledScoreToKey } from '@/lib/audio/oledScoreEdits';
 import { useWorkstationStore } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
+import { OledPerformanceMacros } from './OledPerformanceMacros';
 import styles from './TurntableOledScreen.module.css';
+
+export { applyOledGardenTimbreSeed, transposeOledScoreToKey };
 
 const STEMS: Array<{ id: InstrumentType; label: string; track: InstrumentType }> = [
     { id: 'drums', label: 'Drums', track: 'drums' },
@@ -48,22 +53,25 @@ export function OledMixView() {
         return () => cancelAnimationFrame(frame);
     }, [playing]);
 
-    return <div className={styles.mixGrid} role="group" aria-label="Stem mixer">
-        {STEMS.map((stem, index) => <div key={stem.id} className={styles.stem} data-muted={stemMuted[stem.id] || undefined} data-solo={stemSolo[stem.id] || undefined}>
-            <span className={styles.stemName}>{stem.label}</span>
-            <div className={styles.faderWell}>
-                <input type="range" className={styles.channelFader} aria-label={`${stem.label} gain`} min={0} max={100}
-                    value={Math.round(stemGain[stem.id] * 100)} onChange={event => setStemGain(stem.id, Number(event.target.value) / 100)}/>
-                <span className={styles.stemMeter} aria-hidden="true"><span ref={node => { fills.current[index] = node; }} className={styles.stemFill}/></span>
-            </div>
-            <span className={styles.stemPills}>
-                <button type="button" className={styles.stemMute} aria-pressed={stemMuted[stem.id]}
-                    aria-label={`Mute ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemMute(stem.id)}>Mute</button>
-                <button type="button" className={styles.stemSolo} aria-pressed={stemSolo[stem.id]}
-                    aria-label={`Solo ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemSolo(stem.id)}>Solo</button>
-            </span>
-            <output className={styles.stemReadout}>{stemGain[stem.id] > 0 ? (20 * Math.log10(stemGain[stem.id])).toFixed(1) : '−∞'} dB</output>
-        </div>)}
+    return <div className={styles.mixWrap}>
+        <div className={styles.mixGrid} role="group" aria-label="Stem mixer">
+            {STEMS.map((stem, index) => <div key={stem.id} className={styles.stem} data-muted={stemMuted[stem.id] || undefined} data-solo={stemSolo[stem.id] || undefined}>
+                <span className={styles.stemName}>{stem.label}</span>
+                <div className={styles.faderWell}>
+                    <input type="range" className={styles.channelFader} aria-label={`${stem.label} gain`} min={0} max={100}
+                        value={Math.round(stemGain[stem.id] * 100)} onChange={event => setStemGain(stem.id, Number(event.target.value) / 100)}/>
+                    <span className={styles.stemMeter} aria-hidden="true"><span ref={node => { fills.current[index] = node; }} className={styles.stemFill}/></span>
+                </div>
+                <span className={styles.stemPills}>
+                    <button type="button" className={styles.stemMute} aria-pressed={stemMuted[stem.id]}
+                        aria-label={`Mute ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemMute(stem.id)}>Mute</button>
+                    <button type="button" className={styles.stemSolo} aria-pressed={stemSolo[stem.id]}
+                        aria-label={`Solo ${stem.id}`} onPointerDown={stop} onClick={() => toggleStemSolo(stem.id)}>Solo</button>
+                </span>
+                <output className={styles.stemReadout}>{stemGain[stem.id] > 0 ? (20 * Math.log10(stemGain[stem.id])).toFixed(1) : '−∞'} dB</output>
+            </div>)}
+        </div>
+        <OledPerformanceMacros/>
     </div>;
 }
 
@@ -93,9 +101,9 @@ export function OledArrangeView() {
 
 const GARDEN_NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
 const GARDEN_KEY_MAP: Record<string, string> = {
-    C: 'C minor', 'C#': 'D minor', D: 'D minor', Eb: 'Eb major',
-    E: 'E minor', F: 'F minor', 'F#': 'G minor', G: 'G minor',
-    Ab: 'Ab major', A: 'A minor', Bb: 'Bb major', B: 'E minor',
+    C: 'C minor', 'C#': 'D minor', D: 'D dorian', Eb: 'C minor',
+    E: 'E phrygian', F: 'F minor', 'F#': 'G minor', G: 'G minor',
+    Ab: 'F minor', A: 'A minor', Bb: 'G minor', B: 'E minor',
 };
 
 /** GARDEN: 2-column botanical harmonic rosette + 4 live timbre controls + seed presets. */
@@ -104,15 +112,33 @@ export function OledGardenView() {
     const setKnob = useWorkstationStore(state => state.setKnob);
     const code = useWorkstationStore(state => state.code);
     const setCode = useWorkstationStore(state => state.setCode);
+    const selectedStem = useWorkstationStore(state => state.selectedStem);
+    const isPlaying = useWorkstationStore(state => state.isPlaying);
+    const evaluateLiveCode = useWorkstationStore(state => state.evaluateLiveCode);
     const musicalKey = useWorkstationStore(state => state.musicalKey);
     const setMusicalKey = useWorkstationStore(state => state.setMusicalKey);
-    const seed = /s\("([^"]+)"/.exec(code)?.[1] ?? 'subsoil';
+    const parsedScore = readWorkstationScore(code);
+    const focusPattern = (selectedStem && selectedStem !== 'drums' ? parsedScore.tracks[selectedStem] : '') || parsedScore.tracks.melody || parsedScore.tracks.bass || code;
+    const seed = /\.s\(\s*["']([^"']+)["']/.exec(focusPattern)?.[1] ?? 'subsoil';
 
     const applyTimbreSeed = (synth: string) => {
-        const next = code.includes('.s("')
-            ? code.replace(/\.s\("[^"]+"\)/, `.s("${synth}")`)
-            : `${code}\n// seed: ${synth}`;
+        const next = applyOledGardenTimbreSeed(code, synth, selectedStem);
         setCode(next);
+        if (isPlaying) {
+            void evaluateLiveCode(next);
+        }
+    };
+
+    const selectRosetteNote = (note: string) => {
+        const nextKey = GARDEN_KEY_MAP[note] ?? `${note} minor`;
+        const nextCode = transposeOledScoreToKey(code, musicalKey, nextKey);
+        setMusicalKey(nextKey);
+        if (nextCode !== code) {
+            setCode(nextCode);
+            if (isPlaying) {
+                void evaluateLiveCode(nextCode);
+            }
+        }
     };
 
     return <div className={styles.garden}>
@@ -128,7 +154,7 @@ export function OledGardenView() {
                     const lx = 70 + Math.cos(ang) * 55;
                     const ly = 70 + Math.sin(ang) * 55;
                     const active = musicalKey.startsWith(note);
-                    return <g key={note} onClick={() => setMusicalKey(GARDEN_KEY_MAP[note] ?? 'C minor')} style={{ cursor: 'pointer' }}>
+                    return <g key={note} onClick={() => selectRosetteNote(note)} style={{ cursor: 'pointer' }}>
                         <path
                             d={`M 70 70 Q ${70 + Math.cos(ang + 0.22) * (reach * 0.6)} ${70 + Math.sin(ang + 0.22) * (reach * 0.6)} ${tx} ${ty}`}
                             fill="none"
