@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+
+/** SHA-256 of the official text, https://www.gnu.org/licenses/agpl-3.0.txt. */
+const AGPL_3_SHA256 = '0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0';
 
 function readPngDimensions(buffer: Buffer): { width: number; height: number } {
     const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -13,12 +17,14 @@ function readPngDimensions(buffer: Buffer): { width: number; height: number } {
     };
 }
 
-test('LICENSE file exists with the full GNU AGPL-3.0 text and matches package.json', () => {
+test('LICENSE is the official GNU AGPL-3.0 text, word for word, and matches package.json', () => {
     assert.ok(existsSync('LICENSE'), 'LICENSE file must exist at repo root');
-    const licenseText = readFileSync('LICENSE', 'utf8');
-    assert.match(licenseText, /GNU AFFERO GENERAL PUBLIC LICENSE/);
-    assert.match(licenseText, /Version 3, 19 November 2007/);
-    assert.ok(licenseText.length > 30_000, 'LICENSE must contain the full AGPL-3.0 text');
+    const licenseText = readFileSync('LICENSE', 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(
+        createHash('sha256').update(licenseText).digest('hex'),
+        AGPL_3_SHA256,
+        'LICENSE must be the unchanged text of https://www.gnu.org/licenses/agpl-3.0.txt',
+    );
 
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { license?: string };
     assert.equal(pkg.license, 'AGPL-3.0-or-later', 'package.json license must match AGPL-3.0-or-later');
