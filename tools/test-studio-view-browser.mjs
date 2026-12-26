@@ -82,7 +82,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     };
     const viewport = (width, height, mobile = false) => send('Emulation.setDeviceMetricsOverride', { width, height, mobile, deviceScaleFactor: 1 });
     const editor = 'document.getElementById("strudel-code-editor")';
-    const codeTool = label => `[...document.querySelectorAll('.wb-code .wb-segments button')].find(el => el.textContent.trim() === ${JSON.stringify(label)} && el.getClientRects().length)`;
+    const codeTool = label => `[...document.querySelectorAll('.wb-code [aria-label="Code workspace views"] button')].find(el => el.textContent.trim() === ${JSON.stringify(label)} && el.getClientRects().length)`;
     const expectCodeEditor = async () => {
         await waitFor(() => evaluate(`(() => {
             const field = ${editor}, scroll = field?.closest('.studio-scrollbar');
@@ -90,7 +90,8 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             const rect = scroll.getBoundingClientRect();
             return rect.width > 100 && rect.height >= 96 && rect.left < innerWidth && rect.top < innerHeight &&
                 field.value.split(String.fromCharCode(10)).some(line => !line.trimStart().startsWith('//') && /(?:note|sound|s|n)[(]/.test(line)) &&
-                (${codeTool('Code editor')})?.getAttribute('aria-pressed') === 'true';
+                [(${codeTool('Code editor')}), (${codeTool('Living Code')})]
+                    .some(button => button?.getAttribute('aria-pressed') === 'true');
         })()`), 'visible editable Strudel source containing a playable starting pattern');
     };
     const mode = () => evaluate('document.querySelector("header[data-transport-mode]")?.dataset.transportMode');
@@ -99,11 +100,18 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const idle = { contexts:0, resumes:0, bufferStarts:0, mediaPlay:0, mic:0, workers:0, neuralWorkers:0 };
     const intro = 'document.querySelector(\'[data-testid="studio-presentation"]\')';
     const readyAt = async (url, condition, description) => {
-        // Page.navigate changes only the fragment when returning to the same path.
-        // A second visit must hydrate a new document and reset the cold-audio counters.
-        await send('Page.navigate', { url:'about:blank' });
-        await send('Page.navigate', { url });
-        await waitFor(() => evaluate(`location.href === ${JSON.stringify(url)} && (${condition})`), description, 60000);
+        // A fragment-only visit needs a reload to reset the cold-audio counters.
+        // Keep the page on the app's origin so the request interceptor stays attached.
+        const previousLoad = await evaluate('performance.timeOrigin');
+        const navigation = await send('Page.navigate', { url });
+        assert.equal(navigation.errorText, undefined, description);
+        const atTargetUrl = `location.href === ${JSON.stringify(url)}`;
+        if (!navigation.loaderId) {
+            await waitFor(() => evaluate(atTargetUrl), 'the new fragment before reloading');
+            await send('Page.reload');
+        }
+        await waitFor(() => evaluate(`performance.timeOrigin !== ${previousLoad}
+            && ${atTargetUrl} && (${condition})`), description, 60000);
     };
     const checkHome = async () => {
         const root = new URL('/', app).href;
@@ -247,6 +255,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         await readDraft('Workspace draft', workspace);
         assert.deepEqual(await evaluate('window.qaViewActivity'), idle, 'restoring both drafts never starts audio');
         await readyAt(root + '?room=qa-other-drafts#studio=code', active('code'), 'a different room opens in Code');
+        await click(codeTool('Code editor'));
         await expectCodeEditor();
         assert.ok(await evaluate(`![${JSON.stringify(workspace)}, ${JSON.stringify(edit)}].includes((${editor}).value)`),
             'private drafts do not enter a different room');
@@ -269,6 +278,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         const resultSource = await evaluate(`${intro}.querySelector('[aria-label="Music result"] pre').textContent`);
         await click(action('Open in Studio'));
         await waitFor(() => evaluate(`(${active('code')}) && ${editor}?.value === ${JSON.stringify(resultSource)}`), 'the generated tracks open exactly in Code');
+        await click(`document.querySelector('summary[aria-label="Studio IDE pairing and mixer drafts"]')`);
         await click(action('Review tracks in rack'));
         await waitFor(() => evaluate(`(${codeTool('Channel rack')})?.getAttribute('aria-pressed') === 'true' && Boolean((${action('Apply all tracks')}))`),
             'generated source becomes a rack draft for review');
@@ -332,7 +342,8 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
         await waitFor(() => evaluate(`innerWidth === ${width} && innerHeight === ${height}`), 'desktop layout');
         const headerInfo = await evaluate(`(() => {
         const header = document.querySelector('header[data-transport-mode]');
-        const visible = el => el.getClientRects().length && el.getBoundingClientRect().width > 0;
+        const visible = el => el.getClientRects().length && el.getBoundingClientRect().width > 0
+            && getComputedStyle(el).clipPath !== 'inset(50%)';
         const controls = [...header.querySelectorAll('button,input,canvas,.wb-lcd,.wb-hint')].filter(visible);
         const tempo = [...document.querySelectorAll('input[type=number]')].filter(el => visible(el) && /tempo|bpm/i.test(el.getAttribute('aria-label') || ''));
         const clipped = controls.filter(el => {
@@ -345,23 +356,25 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
             const hit = document.elementFromPoint(box.left + box.width/2, box.top + box.height/2);
             return !hit || !(el === hit || el.contains(hit));
         });
-        const boxes = [...header.children].filter(visible).map(el => el.getBoundingClientRect());
+        const boxes = [...header.children].filter(el => visible(el) && getComputedStyle(el).position !== 'absolute')
+            .map(el => el.getBoundingClientRect()).filter(box => box.height > 0);
         const center = header.getBoundingClientRect().top + header.clientHeight/2;
-        const scope = header.querySelector('canvas');
-        const { data } = scope.getContext('2d').getImageData(0, 0, 1, scope.height);
-        const traceRows = [];
-        for (let y = 0; y < scope.height; y++) if (data[y*4 + 1] > 80) traceRows.push(y);
+        const meter = header.querySelector('[role="img"][aria-label="Master stereo level"]');
+        const channels = [...(meter?.querySelectorAll('span[aria-hidden="true"]') ?? [])];
+        const segments = channels.map(channel => [...channel.querySelectorAll('i')]);
+        const idleMeter = segments.length === 2
+            && segments.every(row => row.length === 12 && row.every(segment => segment.dataset.on !== 'true'));
         return { tempos: tempo.length, headerTempo: header.contains(tempo[0]), controls: controls.length,
             oneRow: boxes.every((box,i) => box.top < center && box.bottom > center && (!i || box.left >= boxes[i-1].right - 1)),
-            scope: [scope.clientWidth, scope.clientHeight], idleTrace: traceRows.length > 0 && traceRows.every(y => Math.abs(y - scope.height/2) <= 2),
+            meterVisible: Boolean(meter && visible(meter)), idleMeter,
             clipped: clipped.map(el => el.outerHTML.slice(0,100)), obscured: obscured.map(el => el.getAttribute('aria-label') || el.textContent) };
     })()`);
         assert.equal(headerInfo.tempos, 1);
         assert.ok(headerInfo.headerTempo && headerInfo.controls >= 7 && headerInfo.oneRow, 'Single toolbar row at ' + width);
         assert.deepEqual(headerInfo.clipped, []);
         assert.deepEqual(headerInfo.obscured, [], 'Each transport control receives pointer input at ' + width);
-        assert.deepEqual(headerInfo.scope, [120,28]);
-        assert.ok(headerInfo.idleTrace, 'The idle scope draws one centered trace');
+        assert.equal(headerInfo.meterVisible, width > 1299, 'The desktop stereo meter is shown when the header has room');
+        assert.ok(headerInfo.idleMeter, 'The two stereo meter rows remain unlit while idle');
     };
     await checkDesktopHeader(1440,900);
     await checkDesktopHeader(1280,720);
@@ -418,7 +431,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     const originalWidth = await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width');
     await evaluate(divider + '.focus()');
     await key('ArrowLeft','ArrowLeft',37);
-    assert.equal(await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width'), originalWidth + 24);
+    assert.equal(await evaluate('document.querySelector(".wb-assistant").getBoundingClientRect().width'), Math.round(originalWidth + 24));
     await key('ArrowRight','ArrowRight',39);
     await click(codeTool('Channel rack'));
     const rackMute = button('Toggle Bass rack mute');
@@ -514,6 +527,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
     await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
     await expectView('code');
+    await click(codeTool('Code editor'));
     await expectCodeEditor();
     assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Source lines scroll inside the phone editor');
     await click(codeTool('Channel rack'));
@@ -527,6 +541,7 @@ export async function checkViewLinks({ app, evaluate, click, send, waitFor }) {
     // A tab click keeps a subsequently copied URL in sync with the active workspace.
     await click(`${buttons}.find(el => el.textContent.trim() === 'Code')`);
     await expectView('code');
+    await click(codeTool('Code editor'));
     await expectCodeEditor();
     await enter('/view dj');
     await expectView('dj');
