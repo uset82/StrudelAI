@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkBeats, heardParts, scoreBenchRun, secondsTo } from './tools/live-dj-bench/score.mjs';
+import { createPairApprovalState, handleVisiblePairApproval, PERFORMER_DEFAULT_VIOLATION } from './tools/live-dj-bench/run.mjs';
 import { bpmToCps, TempoMap } from './src/lib/strudel/tempoMap';
 
 type Move = { targetBar: number; beat?: number; label: string; bpm?: number; bpmBars?: number; edits?: { trackId: string; source: string }[]; operations?: { trackId: string }[] };
@@ -61,4 +62,128 @@ test('one fault is enough to fail: a move off its beat, a missing move, a dropou
     assert.match(failures(run => { run.dropouts = 3; }), /^Dropouts 3 exceeded limit 0$/);
     assert.match(failures(run => { run.dropouts = null; }), /could not count dropouts/);
     assert.match(failures(run => { for (let bar = 17; bar <= 32; bar++) run.stemPeaks.voice[bar] = 0; }), /^voice was silent in bars 17 to 32/);
+});
+
+type FakePairCard = {
+    requestId: string;
+    visible: boolean;
+    disabled: boolean;
+    checked: boolean;
+    errorVisible: boolean;
+    checkCalls: number;
+    clickCalls: number;
+    onClick?: () => void;
+};
+
+function makeFakePairPage(card: FakePairCard) {
+    const locator = (selector: string) => ({
+        first() {
+            const isApprove = selector.startsWith('[data-ide-pair-approve');
+            const isToggle = selector.startsWith('[data-ide-pair-performer-toggle');
+            const isError = selector.startsWith('[data-ide-pair-error');
+            return {
+                async isVisible() {
+                    if (isError) return card.visible && card.errorVisible;
+                    return card.visible;
+                },
+                async isDisabled() {
+                    return isApprove ? card.disabled : false;
+                },
+                async getAttribute(name: string) {
+                    if (name === 'data-ide-pair-approve' || name === 'data-ide-pair-performer-toggle') return card.requestId;
+                    return null;
+                },
+                async isChecked() {
+                    return isToggle ? card.checked : false;
+                },
+                async check() {
+                    if (isToggle) {
+                        card.checkCalls++;
+                        card.checked = true;
+                    }
+                },
+                async click() {
+                    if (isApprove) {
+                        card.clickCalls++;
+                        card.onClick?.();
+                    }
+                },
+            };
+        },
+    });
+    return { locator };
+}
+
+test('a deliberately slow Performer approval checks the default once and raises no false alarm', async () => {
+    const card: FakePairCard = {
+        requestId: 'req-slow-1',
+        visible: true,
+        disabled: false,
+        checked: false,
+        errorVisible: false,
+        checkCalls: 0,
+        clickCalls: 0,
+        onClick() {
+            // Simulate a slow approval: the button disables and the sheet stays mounted across several poll ticks.
+            card.disabled = true;
+        },
+    };
+    const page = makeFakePairPage(card);
+    const state = createPairApprovalState();
+    const noSleep = async () => {};
+
+    // First poll: sees unticked default, ticks it, clicks Approve.
+    assert.equal(await handleVisiblePairApproval(page, 'performer', state, noSleep), true);
+    assert.equal(card.checked, true);
+    assert.equal(card.checkCalls, 1);
+    assert.equal(card.clickCalls, 1);
+
+    // Subsequent polls while the slow approval is still in flight (button disabled, checkbox ticked):
+    // must not throw a false alarm and must not click again.
+    assert.equal(await handleVisiblePairApproval(page, 'performer', state, noSleep), false);
+    assert.equal(await handleVisiblePairApproval(page, 'performer', state, noSleep), false);
+
+    // Even if a slow approval leaves the button enabled briefly before hiding, it must neither throw nor double-click.
+    card.disabled = false;
+    assert.equal(await handleVisiblePairApproval(page, 'performer', state, noSleep), false);
+    assert.equal(card.checkCalls, 1);
+    assert.equal(card.clickCalls, 1);
+
+    // If the approval fails with a visible error banner, retrying clicks Approve without raising the default alarm.
+    card.errorVisible = true;
+    assert.equal(await handleVisiblePairApproval(page, 'performer', state, noSleep), true);
+    assert.equal(card.checkCalls, 1);
+    assert.equal(card.clickCalls, 2);
+});
+
+test('a Performer mode checkbox that really is ticked at the start still raises the security violation', async () => {
+    const card: FakePairCard = {
+        requestId: 'req-preticked-1',
+        visible: true,
+        disabled: false,
+        checked: true,
+        errorVisible: false,
+        checkCalls: 0,
+        clickCalls: 0,
+    };
+    const page = makeFakePairPage(card);
+    const state = createPairApprovalState();
+    const noSleep = async () => {};
+
+    await assert.rejects(
+        () => handleVisiblePairApproval(page, 'performer', state, noSleep),
+        new RegExp(PERFORMER_DEFAULT_VIOLATION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    );
+    assert.equal(card.checkCalls, 0);
+    assert.equal(card.clickCalls, 0);
+
+    // A second distinct request that arrives pre-ticked after an earlier valid approval is still caught.
+    const secondState = createPairApprovalState();
+    const firstCard: FakePairCard = { ...card, requestId: 'req-ok-1', checked: false };
+    assert.equal(await handleVisiblePairApproval(makeFakePairPage(firstCard), 'performer', secondState, noSleep), true);
+    const secondCard: FakePairCard = { ...card, requestId: 'req-bad-2', checked: true };
+    await assert.rejects(
+        () => handleVisiblePairApproval(makeFakePairPage(secondCard), 'performer', secondState, noSleep),
+        new RegExp(PERFORMER_DEFAULT_VIOLATION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    );
 });
