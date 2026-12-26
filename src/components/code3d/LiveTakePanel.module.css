@@ -207,6 +207,11 @@
     color: var(--g3d-bone);
     font-size: .75rem;
 }
+/* Beside the code the whole panel scrolls, and its status line stays in view. */
+@media (min-width: 1100px) {
+    .panel[open] .controls { max-height: none; overflow: visible; }
+    .panel[open] summary { position: sticky; top: 0; z-index: 1; background: var(--g3d-loam); }
+}
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }
 }
