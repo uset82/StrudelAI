@@ -44,6 +44,7 @@ test('a take that did everything passes', () => {
     assert.ok(checkBeats(task, run.ledger).every(({ offMs }: { offMs: number }) => offMs <= .1));
     assert.deepEqual(heardParts(task, run.ledger, run.stemPeaks).map(({ stem, from, to }: { stem: string; from: number; to: number }) => `${stem} ${from}-${to}`),
         ['drums 1-32', 'drums 33-40', 'bass 1-40', 'melody 9-40', 'voice 17-32', 'fx 17-40']);
+    assert.deepEqual(heardParts({ bars: 8, initialSource: 'stack(\n  // DRUMS\n  s("~ ~ ~ ~").gain(0.2)\n)' }, [], {}), [], 'nobody has to hear rests');
 });
 
 test('one fault is enough to fail: a move off its beat, a missing move, a dropout, a silent part', () => {
