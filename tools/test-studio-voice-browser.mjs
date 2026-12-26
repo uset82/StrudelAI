@@ -98,7 +98,9 @@ try {
             // The Voice Lab's local workflow has no reason to send any write
             // to the web server. The consented loopback broker is checked
             // separately for its settings-only snapshot.
-            const hasAudioUpload = imported && url.origin !== broker && ['POST', 'PUT', 'PATCH'].includes(request.method);
+            // The page asks now and then whether an assistant wants to pair. That names the room and nothing else.
+            const pairingQuestion = url.origin === base.origin && url.pathname === '/api/studio/v1/owner/pair-requests' && request.postData?.length < 200;
+            const hasAudioUpload = imported && !pairingQuestion && url.origin !== broker && ['POST', 'PUT', 'PATCH'].includes(request.method);
             if (hasAudioUpload) audioUploads++;
             const permitted = (url.origin === base.origin || (pairingEnabled && url.origin === broker)) && !model && !hasAudioUpload;
             void send(permitted ? 'Fetch.continueRequest' : 'Fetch.failRequest', permitted

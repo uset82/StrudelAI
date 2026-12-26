@@ -64,6 +64,9 @@ const problems = [], results = {};
 try {
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })).newPage();
     page.on('pageerror', error => problems.push(error.message));
+    // Takes stay in the browser: nothing larger than a short question may leave the page.
+    page.on('request', sent => { const size = sent.postDataBuffer()?.length ?? 0; if (size > 1000 && !sent.url().startsWith('blob:')) problems.push(`${sent.method()} ${new URL(sent.url()).pathname} sent ${size} bytes`); });
+    page.on('websocket', socket => socket.on('framesent', ({ payload }) => { if (payload.length > 10000) problems.push(`A socket sent ${payload.length} bytes`); }));
     await page.addInitScript(() => {
         window.qaContexts = 0; window.qaTracks = [];
         const Native = window.AudioContext; window.AudioContext = class extends Native { constructor(...a) { super(...a); window.qaContexts++; } };
