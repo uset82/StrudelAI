@@ -19,6 +19,7 @@ export type LiveTiming = {
 export type LiveChange = { track: string; kind: string; value: string | number | boolean };
 /** `until` is the audio time at which a move with a length goes back. */
 export type LiveBoundary = { bar: number; beat?: number; cycle: number; audioTime: number; secondsPerBar: number; until?: number };
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 140);
 /** Bars and beats are counted in four. */
 export const BEATS_PER_BAR = 4;
 /** Notes are planned ahead, mixer moves are not: they need only the time to reach the audio thread. */
@@ -531,13 +532,13 @@ export class LiveTake {
             const prepare = command.prepare(boundary, current);
             if (prepare) {
                 void prepare.then(() => { item.ready = true; }, error => {
-                    if (current()) this.expire(requestId, String(error).slice(0, 140));
+                    if (current()) this.expire(requestId, reasonOf(error));
                 });
             } else {
                 item.ready = true;
             }
         } catch (error) {
-            return this.expire(requestId, String(error).slice(0, 140));
+            return this.expire(requestId, reasonOf(error));
         }
         return this.receipts.get(requestId)!;
     }
@@ -574,7 +575,7 @@ export class LiveTake {
                     }
                 }
             } catch (error) {
-                this.expire(id, String(error).slice(0, 140), bar);
+                this.expire(id, reasonOf(error), bar);
                 continue;
             }
             if (explicitError) {

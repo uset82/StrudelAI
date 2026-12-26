@@ -81,7 +81,8 @@ const separateDuck = [
     ['this.djfNode.connect(this.output)', 'this.djfNode.connect(this.duckNode)'],
     ['a = Math.max(o, 2e-3), d = this.output.gain;', 'a = Math.max(o, 2e-3), d = this.duckNode.gain;'],
     ['this.output.disconnect(), this.summingNode.disconnect(),', 'this.output.disconnect(), this.duckNode.disconnect(), this.summingNode.disconnect(),'],
-    ['      const p = this.nodes[r];', '      const p = this.nodes[{ drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 }[r] ?? r];'],
+    // The kick of beat one is planned before the first bass note, so it opens the bass stem itself.
+    ['      const p = this.nodes[r];', '      const stem = { drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 }[r] ?? r, p = this.nodes[stem] ?? (stem >= 96 && stem <= 100 ? this.getOrbit(stem) : null);'],
 ];
 
 // A vowel's formants are only some 8 Hz wide, so a note is up to 35 dB louder or quieter depending on whether one of its
@@ -129,11 +130,81 @@ const vowelGain = [
     '}',
 ].join('\n');
 
+// A rehearsal renders bars of music into memory, faster than real time, while the live music plays on.
+// superdough keeps its audio context, desk and voices in module variables, so each rehearsed hit borrows them for one
+// turn of the event loop. Every sound must be loaded before: then all that superdough awaits is over within that turn.
+const rehearsal = [
+    '// Aether Sonic silent rehearsal (SuperDough 1.2.6).',
+    'export async function openStudioRehearsal(orbits, seconds) {',
+    '  const { sampleRate } = x(), context = new OfflineAudioContext(2 * orbits.length, Math.ceil(seconds * sampleRate), sampleRate);',
+    '  for (const name of ["adjustLength", "createReverb", "createFeedbackDelay", "createVowelFilter"]) context[name] = AudioContext.prototype[name];',
+    '  await Promise.all(Qe.concat([Tn]).map((url) => context.audioWorklet.addModule(url)));',
+    '  const channels = new ChannelMergerNode(context, { numberOfInputs: 2 * orbits.length });',
+    '  channels.connect(context.destination);',
+    '  const desk = Object.create(ao.prototype);',
+    '  desk.audioContext = context;',
+    '  desk.nodes = {};',
+    '  desk.getOrbit = (id) => {',
+    '    if (desk.nodes[id]) return desk.nodes[id];',
+    '    const orbit = desk.nodes[id] = new co(context), at = orbits.indexOf(Number(id));',
+    '    if (at >= 0) {',
+    '      const sides = new ChannelSplitterNode(context, { numberOfOutputs: 2 });',
+    '      orbit.output.connect(sides);',
+    '      sides.connect(channels, 0, 2 * at);',
+    '      sides.connect(channels, 1, 2 * at + 1);',
+    '    }',
+    '    // Live, a duck reads the gain when it starts. Here nothing sounds yet, so it is worked out.',
+    '    let begin = 0, end = 0, low = 1;',
+    '    orbit.duck = (time, onset = 0, attack = 0.1, depth = 1) => {',
+    '      const gain = orbit.duckNode.gain, rising = time > begin && time < end;',
+    '      const now = rising ? low ** (1 - (time - begin) / (end - begin)) : time < end ? low : 1;',
+    '      gain.cancelScheduledValues(time);',
+    '      if (rising) gain.exponentialRampToValueAtTime(now, time);',
+    '      else gain.setValueAtTime(now, time);',
+    '      begin = time + onset, end = begin + Math.max(attack, 2e-3), low = D(1 - Math.sqrt(depth), 0.01, now);',
+    '      gain.exponentialRampToValueAtTime(low, begin);',
+    '      gain.exponentialRampToValueAtTime(1, end);',
+    '    };',
+    '    return orbit;',
+    '  };',
+    '  orbits.forEach(desk.getOrbit);',
+    '  const voices = new Map(), ends = new Map();',
+    '  return {',
+    '    /** Plan one hit. Call it from a task of its own, never from a live one. */',
+    '    async play(value, time, duration, cps, cycle) {',
+    '      // Live, a voice leaves this list when it ends.',
+    '      for (const [key, end] of ends) if (end < time) voices.delete(key), ends.delete(key);',
+    '      const live = [Lt, gt, lt];',
+    '      let state = "open", problem;',
+    '      Lt = context, gt = desk, lt = voices;',
+    '      try {',
+    '        Go(value, time, duration, cps, cycle).then(() => { state = "done"; }, (error) => { state = "failed", problem = error; });',
+    '        for (let turn = 0; turn < 200 && state === "open"; turn++) await null;',
+    '      } finally {',
+    '        [Lt, gt, lt] = live;',
+    '      }',
+    '      for (const key of voices.keys()) if (!ends.has(key)) ends.set(key, time + duration + (Number(value.release) || 0) + 0.5);',
+    '      if (state === "failed") throw problem;',
+    '      return state === "done";',
+    '    },',
+    '    async render() {',
+    '      const rooms = Object.values(desk.nodes).filter((orbit) => orbit.reverbNode);',
+    '      for (let wait = 0; wait < 150 && rooms.some((orbit) => !orbit.reverbNode.buffer); wait++) await new Promise((next) => setTimeout(next, 20));',
+    '      return context.startRendering();',
+    '    },',
+    '  };',
+    '}',
+].join('\n');
+
 if (!source.includes('function Je() {') || !source.includes('return gt == null && (gt = new ao(x())), gt;')) {
     throw new Error('SuperDough 1.2.6 layout differs from the studio output adapter.');
 }
 
-let next = source;
+// An earlier version of this script ducked only stems that had already played.
+let next = source.replace(
+    '      const p = this.nodes[{ drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 }[r] ?? r];',
+    separateDuck.find(([original]) => original === '      const p = this.nodes[r];')[1],
+);
 for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, routedReset], ...separateDuck, ...evenVowels]) {
     if (next.includes(replacement)) continue;
     if (next.split(original).length !== 2) {
@@ -156,7 +227,7 @@ const codeRouting = [
     'export function getCodeMixerInput() { return gt?.output?.channelMerger ?? null; }',
     'export function ensureCodeStemOutput(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.output ?? null : null; }',
 ].join('\n');
-for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain, codeInsert]) {
+for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain, codeInsert, rehearsal]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 // Chrome's 10 ms default on Windows falls silent whenever a dense score makes the audio thread miss

@@ -30,9 +30,10 @@ const describe = (music, n) => ['drums', 'bass', 'melody', 'mix'].map(stem => {
     return { stem, level, bright: level < -80 ? 0 : brightness(sound, music.rate) };
 });
 const text = sounds => sounds.map(({ stem, level, bright }) => `${stem} ${level.toFixed(1)} dB ${Math.round(bright)} Hz`).join(', ');
+// A kick on the very edge of a bar moves the brightness by a tenth. The mess is off by almost half.
 function assertSame(actual, expected, message) {
     actual.forEach(({ stem, level, bright }, i) => {
-        assert.ok(Math.abs(level - expected[i].level) < .5 && Math.abs(bright - expected[i].bright) <= .05 * expected[i].bright + 5, `${message}: ${text([{ stem, level, bright }])}, expected ${text([expected[i]])}`);
+        assert.ok(Math.abs(level - expected[i].level) < .5 && Math.abs(bright - expected[i].bright) <= .15 * expected[i].bright + 5, `${message}: ${text([{ stem, level, bright }])}, expected ${text([expected[i]])}`);
     });
 }
 const cue = (id, bar, more) => ({ id, bar, label: id, ...more });

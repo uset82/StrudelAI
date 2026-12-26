@@ -47,7 +47,7 @@ import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from 
 import { buildTakeCheckReport, dropoutsBetween } from '@/lib/studio/takeCheck';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
 import { isCheckTake, parseStoredLiveSetlist, type LiveSetlist, type SetlistCue, tempoChanges, tempoLabel } from '@/lib/studio/liveSetlist';
-import { cancelQueuedCodeCycle, endTempoPlan, getDrumSampleStatus, loadScoreSounds, peekStudioWorkerTicker, planTempo, prepareStudioSamples, readLiveTakeClock, readStudioDropouts, readStudioTimingHealth, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
+import { cancelQueuedCodeCycle, endTempoPlan, getDrumSampleStatus, loadScoreSounds, peekStudioWorkerTicker, planTempo, prepareStudioSamples, readLiveTakeClock, readStudioDropouts, readStudioTimingHealth, rehearseCode, subscribeDrumSampleStatus } from '@/lib/strudel/engine';
 import type { BrowserControlPort, BrowserPerformancePort } from '@/lib/studio/browser-studio-control';
 import { cueOperations, isSwitch, movedControl, operationChanges, operationCues, operationStrips, trimRamps, withRamps, type LiveMixOperation } from '@/lib/studio/liveMixMoves';
 import { controlRange, mixTone, STRIP_CONTROL_NAMES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
@@ -57,6 +57,8 @@ import { parseCodeStemSections } from '@/lib/studio/codeStemSections';
 import { noSoundCalled } from '@/lib/studio/soundNames';
 import { isPlayableSound } from '@/lib/studio/strudelVocabulary';
 import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
+import { Rehearsals, rehearsalSummary, stemGains, type Rehearsal } from '@/lib/studio/rehearse';
+import { inSlices } from '@/lib/strudel/rehearsal';
 import { CHANNEL_NAMES } from '@/lib/studio/defaultTracks';
 import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel, type IdePairApprovalHandle, type PerformerModeStatus } from './StudioPairingPanel';
@@ -532,6 +534,13 @@ export default function SonicInterface() {
     const scheduledSources = useRef(new Map<string, { source: string; cycle: number; committed: boolean; committedAt?: number }>());
     /** Scores whose sounds were loaded before the take began. */
     const loadedTakeScores = useRef(new Set<string>());
+    // Scores are played into memory before the crowd hears them. What the musician approved goes on without that check.
+    const [rehearsals] = useState(() => new Rehearsals({
+        render: rehearseCode, gains: () => stemGains(codeMixer.standing()),
+        known: name => isPlayableSound(name) || isRegisteredSound(name), pause: inSlices(),
+    }));
+    const [rehearsed, setRehearsed] = useState<{ requestId: string; bar: number | null; report: Rehearsal; set?: { text: string; ok: boolean } }[]>([]);
+    const unchecked = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; moved: [CodeChannel, MixControl][]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
     const liveTakeKey = useSyncExternalStore(
@@ -1297,8 +1306,9 @@ export default function SonicInterface() {
     }, [codeMixer]);
     const stopEditor = useCallback(() => {
         releaseEditorLayer();
+        rehearsals.reset();
         setEditorPlayback('idle');
-    }, [releaseEditorLayer]);
+    }, [releaseEditorLayer, rehearsals]);
     useEffect(() => releaseEditorLayer, [releaseEditorLayer]);
     useEffect(() => {
         if (state?.isPlaying || arrangement.isPlaying) stopEditor();
@@ -2218,6 +2228,9 @@ export default function SonicInterface() {
                 ...(Object.keys(tone).length ? { tone } : {}),
             },
             safeLoop: safeLoop ? { from: safeLoop.place } : null,
+            rehearsals: rehearsed.map(({ requestId, bar, report: { problems, notes, key, mix, stems } }) => ({
+                requestId, ...(bar ? { bar } : {}), problems: problems.slice(0, 24).map(({ text }) => text.slice(0, 200)), notes: notes.map(note => note.slice(0, 200)), key, mix, stems,
+            })),
             pendingDraft: pendingCodeDraft
                 ? {
                       requestId: pendingCodeDraft.requestId,
@@ -2266,7 +2279,7 @@ export default function SonicInterface() {
             })),
             levels,
         };
-    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {
@@ -2284,6 +2297,40 @@ export default function SonicInterface() {
         }
         return performPairedTransport(action, stillAuthorized);
     }, [viewMode, stopEditor, performPairedTransport, isTransportAudioUnlocked, handleRunCode]);
+    /** Play the first bars of a score into memory and compare them with what has sounded. In a take, `bar` is where the score begins. */
+    const rehearse = async (source: string, bar: number | null, requestId: string) => {
+        const take = liveTake.snapshot(), sounding = editorLayer.current ? soundingCode.current : '';
+        const secondsPerBar = readLiveTakeClock()?.secondsPerBar ?? 240 / readPairedDocument().bpm;
+        const report = await rehearsals.check(
+            { code: routeCodeMixerSource(source).code, from: bar ? bar - 1 : 0, secondsPerBar },
+            sounding && sounding !== 's("~")' ? { code: routeCodeMixerSource(sounding).code, from: take.state === 'running' ? Math.max(0, take.bar - 1) : 0, secondsPerBar } : null,
+        );
+        setRehearsed(list => [{ requestId, bar, report }, ...list.filter(item => item.requestId !== requestId)].slice(0, 4));
+        return report;
+    };
+    /** Rehearse the scores of a set in their order, each against the loudest before it. */
+    const rehearseSet = async (cues: { label: string; bar: number; source: string }[], progress: (text: string) => void) => {
+        const scores = [...(cues[0].bar > 1 ? [{ label: 'the editor', bar: 1, source: readPairedDocument().source }] : []), ...cues];
+        const found: string[] = [], loudness: number[] = [];
+        rehearsals.reset();
+        for (const [i, { label, bar, source }] of scores.entries()) {
+            progress(`Rehearsing ${i + 1} of ${scores.length}…`);
+            const { problems, mix } = await rehearse(source, bar, crypto.randomUUID());
+            rehearsals.played(routeCodeMixerSource(source).code);
+            loudness.push(Math.round(mix.loudness));
+            if (problems.length) found.push(`Bar ${bar}, ${label}: ${problems.map(({ text }) => text).join(' ')}`);
+        }
+        const text = found.join(' ') || `No problems in ${scores.length} scores, ${Math.min(...loudness)} to ${Math.max(...loudness)} LUFS.`;
+        setRehearsed(([last, ...rest]) => [{ ...last, set: { text, ok: !found.length } }, ...rest]);
+    };
+    /** Rehearse a score that is armed already. It rejects while there is still time to hold the score back. */
+    const holdBackIfBroken = async (source: string, at: { bar: number; audioTime: number; requestId: string }, stillWaiting: () => boolean) => {
+        // Notes are planned 350 ms ahead.
+        const left = (at.audioTime - (readLiveTakeClock()?.audioTime ?? at.audioTime)) * 1000 - 500;
+        if (left < 300) return;
+        const report = await Promise.race([rehearse(source, at.bar, at.requestId).catch(() => null), new Promise<null>(resolve => setTimeout(resolve, left, null))]);
+        if (report?.problems.length && stillWaiting()) throw Error(`Held back: ${report.problems[0].text}`);
+    };
     const performancePort: BrowserPerformancePort = {
         take: liveTake,
         async scheduleSource(source, at, current) {
@@ -2310,6 +2357,7 @@ export default function SonicInterface() {
                         job.committed = true;
                         job.committedAt = readLiveTakeClock()?.audioTime;
                         soundingCode.current = source;
+                        rehearsals.played(routing.code);
                         queueMicrotask(() => {
                             codeMixer.activate(routing.stems);
                             setPlayingCodeStems((prev) =>
@@ -2321,6 +2369,7 @@ export default function SonicInterface() {
                     },
                 },
             });
+            if (!unchecked.current.delete(at.requestId)) await holdBackIfBroken(source, at, () => !job.committed && current());
         },
         commitSource(source, requestId) {
             const job = scheduledSources.current.get(requestId);
@@ -2404,6 +2453,7 @@ export default function SonicInterface() {
             if (move.source === undefined) {
                 editorDirtyDuringTakeRef.current = false;
             }
+            if (move.anyway) unchecked.current.add(requestId);
             const before = soundingCode.current;
             if (move.source === undefined && before === snapshotSource) throw Error('Change a pattern in the editor before arming it.');
             const prev = readCodeMixerStack(before);
@@ -2510,6 +2560,7 @@ export default function SonicInterface() {
         const bar = liveTake.nextBar(), { id } = readPairedDocument();
         if (bar > take.endBar) throw Error('The take ends before the next bar.');
         const next = liveTake.nextScore(bar), plan = next && codeMixer.planAt(next.audioTime);
+        unchecked.current.add(requestId);
         liveTake.cancelBefore(next?.audioTime ?? Infinity, 'Dropped on the way back to the safe loop.');
         const receipt = liveTake.arm({
             requestId,
@@ -2534,7 +2585,7 @@ export default function SonicInterface() {
     const armSetlistCue = (cue: SetlistCue) => {
         if (cue.kind === 'slot') return;
         const at = { grid: 'next_bar' as const, targetBar: cue.bar, beat: cue.beat };
-        if (cue.kind === 'score') armPanelMove({ type: 'edit', ...at, label: cue.label, source: cue.source });
+        if (cue.kind === 'score') armPanelMove({ type: 'edit', ...at, label: cue.label, source: cue.source, anyway: true });
         else if (cue.kind === 'tempo') armPanelMove({ type: 'tempo', ...at, label: cue.label, bpm: cue.bpm, bars: cue.bars });
         else if (cue.kind === 'ramp') armPanelMove({ type: 'ramp', ...at, forBeats: cue.forBeats, track: cue.track, control: cue.control, from: cue.from, to: cue.to, bars: cue.bars });
         else armPanelMove({ type: 'gate', ...at, forBeats: cue.forBeats, track: cue.track, control: cue.control, enabled: cue.enabled });
@@ -2610,6 +2661,7 @@ export default function SonicInterface() {
             ops = withRamps([...ops, ...cmd.operations ?? []], cmd.ramps, stemTarget);
 
             if (!resolvedSource && !tempo && ops.length === 0) return false;
+            if (cmd.setlistRequestId) unchecked.current.add(requestId);
             const changes: LiveChange[] = tempo ? tempoChanges(tempo) : [];
             if (resolvedSource) changes.push({ track: 'editor', kind: 'source', value: resolvedSource });
             changes.push(...operationChanges(ops));
@@ -2715,6 +2767,7 @@ export default function SonicInterface() {
                     if (!v.ok) return { ok: false, reason: 'invalid_draft' };
                 }
             }
+            if (cmd.rehearse) return { ok: true };
             const snap = liveTake.snapshot();
             const running = snap.state === 'running' || snap.state === 'tail';
             // Inside a take a tempo change needs its place.
@@ -2735,6 +2788,20 @@ export default function SonicInterface() {
             const snap = liveTake.snapshot();
             const initial = readPairedDocument();
             const previousSource = initial.source;
+            let resolvedSource: string | undefined = cmd.source;
+            if (!resolvedSource && cmd.edits?.length) {
+                const spliced = replaceCodeMixerSections(soundingCode.current || previousSource, cmd.edits.map((e) => ({ trackId: e.trackId, body: e.source })));
+                if (!spliced.ok) return false;
+                resolvedSource = spliced.source;
+            }
+            if (cmd.rehearse) {
+                if (!resolvedSource) return false;
+                const running = snap.state === 'running';
+                await rehearse(resolvedSource, running ? cmd.targetBar ?? (cmd.timing ? plannedBar(cmd.timing) : snap.bar + 1) : null, requestId);
+                commandUpdateQueueRef.current.push({ requestId, status: 'completed' });
+                return true;
+            }
+            if (cmd.anyway) unchecked.current.add(requestId);
             const previousMix = structuredClone(codeMixer.snapshot());
             performerUndoRef.current = () => {
                 writeEditorSource(previousSource);
@@ -2743,13 +2810,6 @@ export default function SonicInterface() {
                     void handleRunCode(previousSource, undefined, readPairedDocument().bpm, true).catch(() => {});
                 }
             };
-
-            let resolvedSource: string | undefined = cmd.source;
-            if (!resolvedSource && cmd.edits?.length) {
-                const spliced = replaceCodeMixerSections(soundingCode.current || previousSource, cmd.edits.map((e) => ({ trackId: e.trackId, body: e.source })));
-                if (!spliced.ok) return false;
-                resolvedSource = spliced.source;
-            }
             const ops = withRamps(cmd.operations ?? [], cmd.ramps, stemTarget);
 
             if (cmd.bpm !== undefined && snap.state !== 'running') {
@@ -3247,6 +3307,8 @@ export default function SonicInterface() {
         setEditorDivergedFromLive(false);
 
         lockTempoBpm(takeBpm);
+        rehearsals.reset();
+        setRehearsed([]);
         const running = liveTake.begin({
             ...setup,
             bpm: takeBpm,
@@ -3746,6 +3808,13 @@ export default function SonicInterface() {
                                     onStart={startRecordedTake}
                                     onMove={armPanelMove}
                                     safeLoop={safeLoop?.place}
+                                    rehearsal={rehearsed[0] ? { requestId: rehearsed[0].requestId, ...(rehearsed[0].set ? { bar: null, ...rehearsed[0].set } : { bar: rehearsed[0].bar, text: rehearsalSummary(rehearsed[0].report), ok: !rehearsed[0].report.problems.length }) } : null}
+                                    onRehearse={async (bar, progress) => {
+                                        if (!isTransportAudioUnlocked() && !await startSession()) throw Error('Allow audio in this tab first.');
+                                        const cues = bar ? [] : liveSetlist.cues.flatMap(cue => cue.kind === 'score' ? [cue] : []);
+                                        if (cues.length) await rehearseSet(cues, progress);
+                                        else await rehearse(readPairedDocument().source, bar, crypto.randomUUID());
+                                    }}
                                     onSaveLoop={() => saveLoop()}
                                     onGoBack={() => goBack()}
                                     onCancelCue={id => { liveTake.cancel(id, 'Cancelled by performer.'); }}

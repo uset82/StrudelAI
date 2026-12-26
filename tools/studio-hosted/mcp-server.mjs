@@ -232,6 +232,8 @@ const INPUT_SCHEMAS = {
             ramps: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'object' } },
             bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'New tempo. Inside a take it needs targetBar or timing.' },
             bpmBars: { type: 'number', minimum: 0.0625, maximum: 256, multipleOf: 0.0625, description: 'Bars over which the tempo glides to bpm. Without it the tempo jumps.' },
+            rehearse: { type: 'boolean', const: true, description: 'Play the first four bars of source or edits into memory only. Nothing is armed or heard. The report is in rehearsals of hosted_take_status.' },
+            anyway: { type: 'boolean', const: true, description: 'Arm the score even if its rehearsal finds a problem, for a drop that should be much louder.' },
             requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
         },
         additionalProperties: false,

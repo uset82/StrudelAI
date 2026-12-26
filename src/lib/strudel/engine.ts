@@ -22,6 +22,8 @@ import type { LiveClock } from '@/lib/studio/liveTake';
 import { readDropouts, type DropoutReading } from '@/lib/studio/takeCheck';
 import { isGardenRackOutput, markGardenRack, recordGardenPhrase, type GardenHap, type ScheduledGardenHap } from '@/lib/studio/gardenPhraseCapture';
 import { soundsBetween, type SoundRequest, type SoundScore } from './scoreSounds';
+import { renderScore, type RehearsedPattern } from './rehearsal';
+import type { RenderedCheck } from '@/lib/studio/rehearse';
 import { TempoMap, type TempoStep } from './tempoMap';
 import { ensureStudioWorkerTicker, isStudioWorkerClockActive, peekStudioWorkerTicker, readStudioTimingHealth, type StudioTimingHealth } from './workerTicker';
 
@@ -1599,6 +1601,30 @@ export async function loadScoreSounds(parts: ScorePart[], onProgress?: (done: nu
     return loadSounds(sounds, onProgress);
 }
 
+/** What went wrong while a pattern was compiled, in words a musician can use. */
+function patternProblem(error: unknown): string {
+    const text = error instanceof Error ? error.message : String(error);
+    const method = /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(text)?.[1];
+    if (method) return `This pattern does not support the method ${method}().`;
+    const name = /^([A-Za-z_$][\w$]*) is not defined\b/.exec(text)?.[1];
+    return name ? `Strudel has no ${name}.` : text.split('\n')[0];
+}
+
+/** Play bars of a score into memory, without a sound. The live music goes on. */
+export async function rehearseCode({ code, from, bars, secondsPerBar }: { code: string; from: number; bars: number; secondsPerBar: number }): Promise<RenderedCheck> {
+    if (!isInitialized) throw new Error('Run the mix once before rehearsing a score.');
+    const nothing = { rate: superdough.getAudioContext().sampleRate, stems: {}, notes: [], missing: { silent: [], standIn: [] } };
+    let pattern: RehearsedPattern & SoundScore;
+    try { pattern = core.reify((await core.evaluate(prepareExpression(code, () => {}))).pattern); }
+    catch (error) { return { ...nothing, errors: [patternProblem(error)] }; }
+    const missing = await loadScoreSounds([{ code: pattern, from, to: from + bars }]);
+    const rendered = await renderScore(pattern, {
+        from, bars, secondsPerBar,
+        prepare: value => typeof value.pan === 'number' && (value.pan < 0 || value.pan > 1) ? { ...value, pan: normalizePanForSuperdough(value.pan) } : value,
+    });
+    return { ...rendered, errors: rendered.errors.map(patternProblem), missing };
+}
+
 /** Give a layer's first bars a moment to download. The rest of the phrase follows behind the music. */
 async function loadFirstSounds(layerId: string, scores: (string | SoundScore)[]) {
     const from = Math.max(0, Math.floor(getPlaylistSchedulerCycle()) - (layerId === 'code-editor' ? codeCycleOrigin : 0));
@@ -2113,8 +2139,7 @@ async function internalEvaluate(code: string, start = true) {
     }
     if (!result) {
         const error = replState?.evalError;
-        const method = error instanceof Error && /\.([A-Za-z_$][\w$]*) is not a function\b/.exec(error.message);
-        if (method) throw new Error(`This pattern does not support the method ${method[1]}().`);
+        if (error instanceof Error && error.message.includes('is not a function')) throw new Error(patternProblem(error));
         throw new Error('The studio could not play this pattern. Check the Strudel code and retry.');
     }
 

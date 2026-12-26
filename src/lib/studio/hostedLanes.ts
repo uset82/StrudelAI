@@ -170,6 +170,9 @@ export function hostedLaneSnapshotRevision(lane: HostedLane, snapshot: { revisio
 const scoreStateSchema = z.enum(['blank', 'labelled', 'unmapped']);
 export type StudioScoreState = z.infer<typeof scoreStateSchema>;
 
+const decibels = z.number().min(-120).max(60);
+/** Loudness in LUFS and the highest peak in dBFS, then the level of the lows (below 200 Hz), the mids and the highs (above 4 kHz). */
+export const soundReadingSchema = z.strictObject({ loudness: decibels, peak: decibels, low: decibels, mid: decibels, high: decibels });
 export const hostedTakeStatusSchema = z.strictObject({
     takeId: z.string().max(80),
     state: z.enum(['idle', 'running', 'tail', 'ended']),
@@ -203,6 +206,16 @@ export const hostedTakeStatusSchema = z.strictObject({
         soloed: z.array(z.enum(STUDIO_TRACKS)).max(5),
         tone: channelToneSchema.optional(),
     }).optional(),
+    /** What the last scores sounded like before anyone heard them, newest first. */
+    rehearsals: z.array(z.strictObject({
+        requestId: hostedRequestIdSchema,
+        bar: z.number().int().min(1).max(4096).optional(),
+        problems: z.array(z.string().max(200)).max(24),
+        notes: z.array(z.string().max(200)).max(12),
+        key: z.string().max(16).nullable(),
+        mix: soundReadingSchema,
+        stems: z.partialRecord(z.enum(STUDIO_TRACKS), soundReadingSchema),
+    })).max(4).optional(),
     /** The loop that go_back returns to. */
     safeLoop: z.strictObject({ from: z.string().max(80) }).nullable().optional(),
     pendingDraft: z.strictObject({
@@ -565,6 +578,10 @@ export const hostedPerformCommandSchema = z.strictObject({
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     bpm: z.number().int().min(40).max(240).optional(),
     bpmBars: liveDurationSchema.optional(),
+    /** Only play the score into memory and report what it sounds like. Nothing is armed. */
+    rehearse: z.literal(true).optional(),
+    /** Arm the score even if its rehearsal finds a problem. */
+    anyway: z.literal(true).optional(),
 }).refine(
     (cmd) => cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.bpm !== undefined,
     { message: 'A perform command needs at least one of source, edits, operations, ramps, or bpm.' },
@@ -577,6 +594,9 @@ export const hostedPerformCommandSchema = z.strictObject({
 ).refine(
     (cmd) => cmd.bpmBars === undefined || cmd.bpm !== undefined,
     { message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.', path: ['bpmBars'] },
+).refine(
+    (cmd) => !(cmd.rehearse || cmd.anyway) || cmd.source !== undefined || cmd.edits !== undefined,
+    { message: 'rehearse and anyway belong to a score. Add source or edits.', path: ['source'] },
 );
 export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
 

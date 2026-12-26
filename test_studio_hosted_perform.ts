@@ -1308,6 +1308,21 @@ test('Live DJ v2: opt-in Performer mode (off by default), rate caps, tempo lock,
             body: { requestId: 'perf-tempo-at-bar', command: { type: 'perform', targetBar: 13, bpm: 132, bpmBars: 4 } },
         });
         assert.equal(tempoAtBar.status, 200, harness.name);
+        // A rehearsal changes nothing, so it may come before or after the bar's one score change. It needs a score.
+        for (const [requestId, targetBar] of [['perf-rehearse-1', 9], ['perf-rehearse-2', 11]] as const) {
+            const rehearsal = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+                headers: ideHeaders, body: { requestId, command: { type: 'perform', targetBar, rehearse: true, source: 'stack(s("bd*4"), note("g2*4").s("triangle"))' } },
+            });
+            assert.equal(rehearsal.status, 200, harness.name);
+        }
+        const armedAnyway = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders, body: { requestId: 'perf-anyway', command: { type: 'perform', targetBar: 11, anyway: true, edits: [{ trackId: 'drums', source: 's("bd*4").gain(2)' }] } },
+        });
+        assert.equal(armedAnyway.status, 200, harness.name);
+        const nothingToRehearse = await callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders, body: { requestId: 'perf-rehearse-3', command: { type: 'perform', targetBar: 14, rehearse: true, operations: [{ type: 'set_mute', trackId: 'bass', muted: true }] } },
+        });
+        assert.equal(nothingToRehearse.status, 400, harness.name);
 
         // 4. Stop AI (`POST /owner/{id}/revoke-control`) strips `control` while keeping session alive!
         const revoked = await callJson<{ controlRevoked: true; scopes: string[] }>(handler, `/owner/${owner.sessionId}/revoke-control`, {

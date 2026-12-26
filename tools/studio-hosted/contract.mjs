@@ -351,6 +351,9 @@ export function validateCommand(command) {
         if (command.bpmBars !== undefined && command.bpm === undefined) {
             return { ok: false, code: 'invalid_command', message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.' };
         }
+        if ((command.rehearse || command.anyway) && command.source === undefined && command.edits === undefined) {
+            return { ok: false, code: 'invalid_command', message: 'rehearse and anyway belong to a score. Add source or edits.' };
+        }
         return { ok: true };
     }
     if (command.type === 'take_control') {

@@ -20,7 +20,8 @@ export type TakeSetup = {
 export type TakeGrid = 'next_beat' | 'next_bar' | 'next_phrase';
 /** `forBeats` puts the control back after that many beats. */
 export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
-    | { type: 'edit'; label: string; source?: string }
+    /** `anyway` arms the score even when its rehearsal finds a problem. */
+    | { type: 'edit'; label: string; source?: string; anyway?: boolean }
     | { type: 'gate'; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; forBeats?: number }
     | { type: 'ramp'; track: CodeChannel; control?: MixControl; from: number; to: number; bars: number; forBeats?: number }
     | { type: 'tempo'; label?: string; bpm: number; bars: number }
@@ -130,6 +131,8 @@ export function LiveTakePanel({
     timingHealth,
     pendingCopilot,
     performer,
+    rehearsal,
+    onRehearse,
     safeLoop,
     onSaveLoop,
     onGoBack,
@@ -159,6 +162,10 @@ export function LiveTakePanel({
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
     performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
+    /** What the last score sounded like before anyone heard it. */
+    rehearsal?: { requestId: string; bar: number | null; text: string; ok: boolean } | null;
+    /** Before a take (`bar` is null) it goes through the whole setlist, and `progress` tells how far it is. */
+    onRehearse(bar: number | null, progress: (text: string) => void): Promise<void>;
     /** Where the loop to come back to was saved. */
     safeLoop?: string;
     onSaveLoop(): string;
@@ -233,6 +240,12 @@ export function LiveTakePanel({
     const active = snap.state === 'running' || snap.state === 'tail';
     const tempoNow = active ? snap.tempo ?? takeBpm : takeBpm;
     const cues = snap.cues ?? [];
+    // "Armed for bar 6." no longer holds once a cue is held back.
+    const dropped = cues.filter(cue => cue.status === 'expired').length, [seenDropped, setSeenDropped] = useState(0);
+    if (dropped !== seenDropped) {
+        setSeenDropped(dropped);
+        if (notice.startsWith('Armed for')) setNotice('');
+    }
     const armedCues = cues.filter(c => c.status === 'armed');
     const showCurrentLog = Boolean(snap.takeId && (active || !savedTakes.some(item => item.takeId === snap.takeId)));
     const bars = setlist.bars;
@@ -319,6 +332,22 @@ export function LiveTakePanel({
         setError('');
         setNotice('');
         try { setNotice(await act()); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); }
+    };
+
+    const [rehearsing, setRehearsing] = useState('');
+    const rehearse = async () => {
+        setError('');
+        setRehearsing('Rehearsing…');
+        try { await onRehearse(snap.state === 'running' ? resolveLiveMoveTarget().targetBar ?? snap.bar + 1 : null, setRehearsing); }
+        catch (e) { setError(e instanceof Error ? e.message : 'The score could not be rehearsed.'); }
+        setRehearsing('');
+    };
+    const rehearsesSet = snap.state !== 'running' && setlist.cues.some(cue => cue.kind === 'score');
+    /** The musician has heard the warning and wants the score all the same, on its bar if that is still ahead. */
+    const armAnyway = ({ label, targetBar, beat, changes }: { label: string; targetBar: number; beat?: number; changes?: { track: string; kind: string; value: unknown }[] }) => {
+        const source = changes?.find(change => change.track === 'editor' && change.kind === 'source')?.value;
+        if (typeof source !== 'string') return;
+        arm({ type: 'edit', grid: 'next_bar', ...(take.isAhead(targetBar, beat) ? { targetBar, beat } : {}), label, source, anyway: true });
     };
 
     const arm = (move: TakeMove) => {
@@ -627,6 +656,16 @@ export function LiveTakePanel({
                     )}
                 </div>
 
+                <div className={styles.row}>
+                    <button type="button" data-live-rehearse className="optical-key optical-key--secondary" disabled={Boolean(rehearsing)}
+                        title={`Play the first bars of ${rehearsesSet ? 'every score in the setlist' : "the editor's score"} into memory, without a sound, and check them`} onClick={() => void rehearse()}>
+                        {rehearsing || (rehearsesSet ? 'Rehearse set' : 'Rehearse score')}
+                    </button>
+                    <span className={rehearsal && !rehearsal.ok ? styles.error : styles.loopPlace} role="status"
+                        data-live-rehearsal={rehearsal ? rehearsal.ok ? 'ok' : 'problem' : ''}>
+                        {rehearsal ? `${rehearsal.bar ? `Bar ${rehearsal.bar}: ` : ''}${rehearsal.text}` : 'Checks sounds, level and key without a sound. An armed score is always rehearsed.'}
+                    </span>
+                </div>
                 <div className={styles.row} data-live-safe-loop={safeLoop ?? ''}>
                     <button type="button" data-live-save-loop className="optical-key optical-key--secondary"
                         title="Keep what plays now, with the mixer, as the loop to come back to (Shift+F7)" onClick={() => void say(onSaveLoop)}>
@@ -992,6 +1031,17 @@ export function LiveTakePanel({
                                     )}
                                     {cue.notice && <span className={styles.notice}>{cue.notice}</span>}
                                     {cue.reason && <span className={styles.error}>{cue.reason}</span>}
+                                    {cue.status === 'expired' && cue.reason?.includes('Held back:') && snap.state === 'running' && (
+                                        <button
+                                            type="button"
+                                            data-live-arm-anyway={cue.requestId}
+                                            className={`optical-key optical-key--secondary ${styles.cueCancel}`}
+                                            aria-label={`Arm ${cue.label} anyway`}
+                                            onClick={() => armAnyway(cue)}
+                                        >
+                                            Arm anyway
+                                        </button>
+                                    )}
                                     {cue.status === 'armed' && (
                                         <button
                                             type="button"

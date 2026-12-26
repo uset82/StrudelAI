@@ -215,4 +215,5 @@
 }
 @media (max-width: 600px) {
     .panel summary, .row input, .row select { min-height: 44px; }
+    .cueCancel { min-width: 44px; min-height: 44px !important; }
 }

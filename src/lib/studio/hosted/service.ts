@@ -760,18 +760,18 @@ function validatePerformCommandForSession(
         return c.timing ? plannedBar(c.timing) : currentBar;
     };
     const barKey = resolveBar(command);
-    const hasScoreChange = Boolean(command.source || (command.edits && command.edits.length > 0));
+    // A rehearsal changes nothing, so it doesn't count.
+    const changesScore = (c: HostedPerformCommand) => !c.rehearse && Boolean(c.source || c.edits?.length);
+    const hasScoreChange = changesScore(command);
     const mixerOpsCount = (command.operations?.length ?? 0) + (command.ramps?.length ?? 0);
     let existingScoresOnBar = 0;
     let existingMixerOpsOnBar = 0;
     for (const existing of Object.values(session.commands ?? {})) {
-        if (existing.command.type !== 'perform') continue;
+        if (existing.command.type !== 'perform' || existing.command.rehearse) continue;
         if (existing.status === 'rejected' || existing.status === 'expired' || existing.status === 'cancelled') continue;
         const existingBar = existing.targetBar ?? resolveBar(existing.command);
         if (existingBar !== barKey) continue;
-        if (existing.command.source || (existing.command.edits && existing.command.edits.length > 0)) {
-            existingScoresOnBar += 1;
-        }
+        if (changesScore(existing.command)) existingScoresOnBar += 1;
         existingMixerOpsOnBar += (existing.command.operations?.length ?? 0) + (existing.command.ramps?.length ?? 0);
     }
     if (hasScoreChange && existingScoresOnBar >= 1) {
@@ -5005,7 +5005,7 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
-        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm', 'bpmBars']);
+        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm', 'bpmBars', 'rehearse', 'anyway']);
         if (Object.keys(candidate).some((k) => !allowed.has(k))) {
             throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
         }
@@ -5025,6 +5025,8 @@ export class HostedPairingService {
                 ...(candidate.ramps !== undefined ? { ramps: candidate.ramps } : {}),
                 ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
                 ...(candidate.bpmBars !== undefined ? { bpmBars: candidate.bpmBars } : {}),
+                ...(candidate.rehearse !== undefined ? { rehearse: candidate.rehearse } : {}),
+                ...(candidate.anyway !== undefined ? { anyway: candidate.anyway } : {}),
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {

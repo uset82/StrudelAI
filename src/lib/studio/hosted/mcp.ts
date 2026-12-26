@@ -63,6 +63,7 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '   - **Moves inside a bar.** `beat` (1 to 4.75, quarter steps) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
             '   - **Shape the sound.** `set_strip` moves one control of a stem or of `master`: `low`, `mid`, `high` (0 cuts, 1 is flat, 2 is +6 dB), `filter` (-1 dark, 0 off, 1 thin), `echo`, `reverb`, `volume` (0 to 1) and `stutter` (a slice of 1, 0.5, 0.25 or 0.125 beats). `durationBars` lets it glide. Bass swap: `{type: "set_strip", trackId: "bass", control: "low", value: 0}` on one downbeat, `value: 1` on another. Filter build: `{type: "set_strip", trackId: "master", control: "filter", from: -0.9, value: 0, durationBars: 8}`. Echo throw on the last beat: `{targetBar: 16, beat: 4, forBeats: 1, operations: [{type: "set_strip", trackId: "melody", control: "echo", value: 1}]}`. `mix.tone` in `hosted_take_status` lists every control that is away from rest.',
             '   - **Change the tempo.** A setlist cue of kind `tempo` takes `bpm` and, to glide there, `durationBars`: `{id: "up", bar: 49, kind: "tempo", label: "Up to 174", bpm: 174, durationBars: 8}`. In Performer mode: `{targetBar: 49, bpm: 174, bpmBars: 8}`. All other cues keep their bars, the echo and the stutter follow, and `bpm` in `hosted_take_status` is the tempo at that moment. A `go_back` leaves the tempo plan as it is.',
+            '   - **Listen before the crowd does.** `{rehearse: true, source: "…"}` plays four bars of a score into memory, about two seconds of work. Then read `rehearsals` in `hosted_take_status`: `problems`, `notes`, the `key`, and for the mix and each stem the `loudness` (LUFS), `peak` (dBFS) and the `low`, `mid` and `high` level. Fix what is off and rehearse again. Every timed score is rehearsed too: with a problem it ends as `expired` with "Held back: …". Correct it, or send it again with `anyway: true` if you meant it.',
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
             '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke). When something sounds wrong, `hosted_take_control` with `go_back` brings the safe loop back on the next bar, score and mixer; the set goes on at its next score cue. `save_loop` keeps a good moment as that loop. Until then it is the opening of the take.',
         ].join('\n'),
@@ -794,7 +795,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_take_status',
         title: 'Read live take status and meters',
         description:
-            'Read live take bar, phrase, section, next armed cues, recent ledger entries, the mix (faders, mutes, solos and every strip control away from rest) and peak/RMS meter levels (dBFS) from studioMeter. Read-only.',
+            'Read live take bar, phrase, section, next armed cues, recent ledger entries, the mix (faders, mutes, solos and every strip control away from rest) peak/RMS meter levels (dBFS), and what the last rehearsed scores sound like. Read-only.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -886,7 +887,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_perform',
         title: 'Perform a live edit or mixer move in opt-in Performer mode',
         description:
-            'Requires active opt-in Performer mode (control scope before controlExpiresAt). Schedules edits, mixer ops, or ramps on any beat, bar or phrase under guardrails (-1 dBFS limiter, <= 1 score/bar, <= 8 mixer ops/bar, gain <= 1.0). Inside a take bpm needs targetBar or timing; bpmBars lets the tempo glide.',
+            'Requires active opt-in Performer mode (control scope before controlExpiresAt). Schedules edits, mixer ops, or ramps on any beat, bar or phrase under guardrails (-1 dBFS limiter, <= 1 score/bar, <= 8 mixer ops/bar, gain <= 1.0). Inside a take bpm needs targetBar or timing; bpmBars lets the tempo glide. A timed score is rehearsed first and held back when a sound is missing, it has an error or it is 6 dB louder than anything so far.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -914,6 +915,8 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                 ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
                 bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'New tempo. Inside a take it needs targetBar or timing. Every later cue keeps its bar.' },
                 bpmBars: { ...MCP_DURATION_SCHEMA, description: 'Bars over which the tempo glides to bpm. Without it the tempo jumps on the beat.' },
+                rehearse: { type: 'boolean', const: true, description: 'Play the first four bars of source or edits into memory only. Nothing is armed or heard. The report is in rehearsals of hosted_take_status.' },
+                anyway: { type: 'boolean', const: true, description: 'Arm the score even if its rehearsal finds a problem, for a drop that should be much louder.' },
                 requestId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
             },
             additionalProperties: false,
