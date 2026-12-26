@@ -296,7 +296,8 @@ const own = <T>(record: Readonly<Record<string, T>>, name: string): T | undefine
 
 const functionsWith = (...growths: readonly string[]) => [...PATTERN_FUNCTIONS].filter(([, { growth = 'same' }]) => growths.includes(growth)).map(([name]) => name);
 /** Their values say which moment of the pattern plays. */
-const JUMPING = new Set(['early', 'late', 'off', 'iter', 'iterBack', 'repeatCycles', ...functionsWith('slower', 'gathers', 'copies', 'inside', 'outside')]);
+const JUMPING = new Set(['early', 'late', 'pressBy', 'swing', 'swingBy', 'zoom', 'off', 'iter', 'iterBack', 'repeatCycles', 'shuffle',
+    ...functionsWith('slower', 'squeezed', 'gathers', 'copies', 'inside', 'outside')]);
 const NEW_RHYTHM = new Set(functionsWith('grid', 'steps'));
 /** What brings notes from other moments. */
 const MOVING = new Set([...JUMPING, ...functionsWith('faster', 'grid', 'steps', 'pick')]);
