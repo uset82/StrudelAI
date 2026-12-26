@@ -84,12 +84,57 @@ const separateDuck = [
     ['      const p = this.nodes[r];', '      const p = this.nodes[{ drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 }[r] ?? r];'],
 ];
 
+// A vowel's formants are only some 8 Hz wide, so a note is up to 35 dB louder or quieter depending on whether one of its
+// harmonics meets a formant. Each note gets the make-up gain that brings a sawtooth of its pitch to the usual level.
+const evenVowels = [
+    ['    constructor(n, o) {\n      if (super(n), !pe[o])', '    constructor(n, o, hz) {\n      if (super(n), !pe[o])'],
+    ['return d.gain.value = 8, this.connect', 'return d.gain.value = aetherVowelGain(o, pe[o], hz), this.connect'],
+    [
+        'AudioContext.prototype.createVowelFilter = function(e) {\n    return new t(this, e);',
+        'AudioContext.prototype.createVowelFilter = function(e, hz) {\n    return new t(this, e, hz);',
+    ],
+    ['c.createVowelFilter(oe);', 'c.createVowelFilter(oe, t.note == null && t.freq == null ? 0 : et(t));'],
+];
+const vowelGain = [
+    '// Aether Sonic even vowels (SuperDough 1.2.6).',
+    'const aetherVowelGains = new Map();',
+    'function aetherVowelGain(letter, { freqs, gains, qs }, hz) {',
+    '  const key = letter + (hz > 0 ? Math.round(hz * 2) : "");',
+    '  const known = aetherVowelGains.get(key);',
+    '  if (known) return known;',
+    '  let power = 0;',
+    '  if (hz > 0) {',
+    '    // A little vibrato and detune, 13 cents either way, blurs the comb of harmonics.',
+    '    for (let step = 0; step < 16; step++) {',
+    '      const pitch = hz * 2 ** (0.13 * Math.sin(step * Math.PI / 8) / 12);',
+    '      for (let h = 1; h === 1 || h * pitch < 4500; h++) {',
+    '        let re = 0, im = 0;',
+    '        for (let i = 0; i < 5; i++) {',
+    '          const x = qs[i] * (h * pitch / freqs[i] - freqs[i] / (h * pitch)), d = 1 + x * x;',
+    '          re += gains[i] / d;',
+    '          im -= gains[i] * x / d;',
+    '        }',
+    '        power += (re * re + im * im) / (h * h) / 16;',
+    '      }',
+    '    }',
+    '    power *= 38.9;', // 8 squared, over the power of a sawtooth: the level of today, which averages -8 dB
+    '  } else {',
+    '    // Drums and noise have no pitch: only the width of the formants counts.',
+    '    for (let i = 0; i < 5; i++) power += gains[i] ** 2 * freqs[i] / qs[i] / 59.8;',
+    '  }',
+    '  const gain = 8 * Math.min(Math.max(Math.sqrt(0.158 / power), 0.05), 20);',
+    '  if (aetherVowelGains.size > 2000) aetherVowelGains.clear();',
+    '  aetherVowelGains.set(key, gain);',
+    '  return gain;',
+    '}',
+].join('\n');
+
 if (!source.includes('function Je() {') || !source.includes('return gt == null && (gt = new ao(x())), gt;')) {
     throw new Error('SuperDough 1.2.6 layout differs from the studio output adapter.');
 }
 
 let next = source;
-for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, routedReset], ...separateDuck]) {
+for (const [original, replacement] of [[oldOrbit, routedOrbit], [oldReset, routedReset], ...separateDuck, ...evenVowels]) {
     if (next.includes(replacement)) continue;
     if (next.split(original).length !== 2) {
         throw new Error('SuperDough 1.2.6 layout differs from the orbit adapter.');
@@ -109,7 +154,7 @@ const codeRouting = [
     'export function getCodeMixerInput() { return gt?.output?.channelMerger ?? null; }',
     'export function ensureCodeStemOutput(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.output ?? null : null; }',
 ].join('\n');
-for (const addition of [meters, djRouting, homeRouting, codeRouting]) {
+for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 // Chrome's 10 ms default on Windows falls silent whenever a dense score makes the audio thread miss
