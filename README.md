@@ -1,12 +1,21 @@
-# 🎵 StrudelAI - Aether Sonic Interface
-
-[Install the StrudelAI plugin for ChatGPT or Codex](https://uset82.github.io/StrudelAI/). Each musician signs in and pairs their own studio.
+# StrudelAI
 
 **AI-Powered Live Coding Music System** with Voice Control, Synplant Genetic Sound Design, and Professional DJ Tools.
 
-🌐 **Live Demo:** [https://strudelzeroai.app.canner.ca/](https://strudelzeroai.app.canner.ca/) (or mirror at [https://strudelai.netlify.app](https://strudelai.netlify.app))
+**Live:** [https://strudelai.party/](https://strudelai.party/)
 
-Built for **live coding festivals**, music producers, and creative technologists - create music layer-by-layer with natural language commands, voice control, genetic sound evolution, and AI-powered pattern generation.
+[Install the StrudelAI plugin for ChatGPT or Codex](https://uset82.github.io/StrudelAI/). Each musician signs in and pairs their own studio.
+
+**Browser music workstation** built on [Strudel](https://strudel.cc/) with:
+- **Code** (5-track live coding editor)
+- **Arrange** (timeline view)
+- **Garden** (genetic sound design)
+- **DJ** (dual-deck mixer with EQ, filter, pads)
+- **SSNN** (neural synth specimen)
+- **Voice Lab** (TTS, effects, recording)
+- **ChatGPT/Codex plugin** over MCP for AI-driven music creation (with user approval)
+
+**Status:** Beta. Built for live coding festivals, music producers, and creative technologists.
 
 ---
 
@@ -279,15 +288,50 @@ Export a fresh snapshot in Code, check its revision, and stage the IDE draft aga
 
 ## 📜 License
 
-MIT License - See [LICENSE](LICENSE) for details.
+This project is licensed under the [GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE).
+
+StrudelAI builds on [Strudel](https://strudel.cc/) (`@strudel/core` and companion packages, licensed under `AGPL-3.0-or-later`). As a derivative work, StrudelAI is distributed under the same licence.
 
 ---
 
-## 🙏 Acknowledgments
+## 🙏 Credits & Attribution
 
-- [Strudel](https://strudel.cc/) - Live coding music framework
-- [TidalCycles](https://tidalcycles.org/) - Original live coding language
-- [Synplant](https://soniccharge.com/synplant) - Inspiration for genetic sound design
-- [Google Gemini](https://ai.google.dev/) - AI language model
-- [OpenRouter](https://openrouter.ai/) - AI model gateway
-- [MusicGen / Audiocraft](https://github.com/facebookresearch/audiocraft) - Meta's AI audio generation
+### Core Framework
+- **[Strudel](https://strudel.cc/)** — Live coding music framework (`AGPL-3.0-or-later`)
+- **[TidalCycles](https://tidalcycles.org/)** — Original live coding language and community
+- **[Synplant](https://soniccharge.com/synplant)** — Inspiration for genetic sound design
+
+### Sample Libraries & Demo Recordings
+
+#### Bundled DJ Demo Tracks (`src/lib/dj/demo-tracks.json`, `public/dj-demo/README.md`)
+- **"Extended"** and **"Drama"** by **Tricks & Traps** (*Different Reality*, [OpenGameArt](https://opengameart.org/content/free-rhythm-game-music-pack-2)) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+
+#### Rock Sample Bank & Drum Breaks (`public/studio-sounds/README.md`)
+- **[Karoryfer Samples](https://shop.karoryfer.com/pages/free-samples)** — Big Rusty Drums, Growlybass, Shinyguitar — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+
+#### Orchestra Pack & SSNN Recorded Sources (`public/studio-sounds/README.md`, `public/audio/ssnn/SOURCES.md`)
+- **[Versilian Community Sample Library (VCSL)](https://github.com/sgossner/VCSL)** — Kalimba, vibraphone, and orchestral samples — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+
+#### Downloaded Instrument Soundfonts (`public/studio-sounds/README.md`)
+- **Fluid R3 GM** by Frank Wen (via [WebAudioFont](https://github.com/surikov/webaudiofontdata)) — MIT
+- **GeneralUser GS** by S. Christian Collins — [GeneralUser GS licence 2.0](https://github.com/surikov/webaudiofontdata/blob/master/sf2/GeneralUserGS_LICENSE.txt)
+- **Salamander Grand Piano** by Alexander Holm (from [dough-samples](https://github.com/felixroos/dough-samples)) — [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+#### Optional Manual DJ Download Catalog (`src/lib/dj/downloadCatalog.ts`)
+- **[BarkTunes](https://barktunes.jp/)** (Japan) — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **[Incompetech / Kevin MacLeod](https://incompetech.com/)** (United States) — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- **[OpenGameArt](https://opengameart.org/)** community artists (Fupi, mrpoly, MintoDog, Vitalezzz) — [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+
+### Voice Lab Audio DSP (`public/worklets/voice/`)
+- **RNNoise** (`@jitsi/rnnoise-wasm`, see `public/worklets/voice/RNNoise-COPYING.txt`)
+- **Signalsmith Linear & Signalsmith Stretch** — MIT (see `public/worklets/voice/Signalsmith-Linear-LICENSE.txt` and `Signalsmith-Stretch-LICENSE.txt`)
+
+### AI & Infrastructure
+- [Google Gemini](https://ai.google.dev/) — AI language model
+- [OpenRouter](https://openrouter.ai/) — AI model gateway
+- [Meta MusicGen / Audiocraft](https://github.com/facebookresearch/audiocraft) — Optional local AI audio generation server
+
+### Additional Tools
+- Next.js, React, TypeScript, Tailwind CSS
+- Tone.js, Web Audio API, Superdough
+- Three.js, React Three Fiber

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, MoreHorizontal, PanelLeft, Settings, SlidersHorizontal, MessageSquareText, RotateCcw, X } from 'lucide-react';
+import { AudioLines, Check, ExternalLink, MoreHorizontal, PanelLeft, Settings, SlidersHorizontal, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import type { StudioSettingsPopoverProps } from './studioChromeTypes';
 import styles from './StudioSettingsPopover.module.css';
 
@@ -106,6 +106,14 @@ export function StudioSettingsPopover({
                 <MessageSquareText aria-hidden="true"/>
                 {chatOpen ? 'Hide Strudel chat' : 'Show Strudel chat'}
             </button>
+            <a
+                className={styles.row}
+                href="https://github.com/uset82/StrudelAI"
+                target="_blank"
+                rel="noopener noreferrer"
+            >
+                <ExternalLink aria-hidden="true"/>Source code (AGPL-3.0)
+            </a>
             <p className={styles.note}><RotateCcw aria-hidden="true"/> Changes apply to this room.</p>
         </div>}
     </div>;
