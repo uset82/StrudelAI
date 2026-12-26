@@ -58,6 +58,7 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '1. **Approvals are always human.** Never click Approve, Renew, or Performer mode on behalf of the musician. Call `hosted_pair_request` with `waitMs: 25000` (counted as 1 rate-limit call) and wait for the musician to click Approve in the studio approval sheet.',
             '2. **Use long-poll, never tight loops.** Wait for bar boundaries or cue landings with `hosted_take_wait({ untilBar, untilCueId, timeoutMs: 25000 })`. Respect `pollAfterMs` on pending replies.',
             '3. **Arm >= 2 phrases (16 bars) ahead.** Agent round-trip latency can reach 6-9 s (~4-5 bars at 128 BPM). Always arm score cues, mixer ramps, and co-pilot slot fills at least 2 phrases before their target bar.',
+            '   - **Moves inside a bar.** `beat` (1 to 4.75, quarter steps) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
             '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke).',
         ].join('\n'),
@@ -187,13 +188,40 @@ const MCP_MIXER_OP_SCHEMA = {
     ],
 };
 
+const MCP_BEAT_SCHEMA = {
+    type: 'number', minimum: 1, maximum: 4.75, multipleOf: 0.25,
+    description: 'Place inside the bar: 1 is the downbeat (default), 4 the last beat, 4.5 the last off-beat.',
+};
+const MCP_FOR_BEATS_SCHEMA = {
+    type: 'number', minimum: 0.25, maximum: 64, multipleOf: 0.25,
+    description: 'Length in beats. The mixer controls then go back to where they were, so one command makes a one-beat drum cut. Mixer moves only.',
+};
+const MCP_LIVE_TIMING_SCHEMA = {
+    type: 'object',
+    properties: {
+        takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
+        afterBar: { type: 'integer', minimum: 0 },
+        quantize: {
+            type: 'string', enum: ['next_beat', 'next_bar', 'next_phrase'],
+            description: 'next_beat acts on the first beat that is still free. next_bar and next_phrase (8 bars) count from afterBar.',
+        },
+        beat: MCP_BEAT_SCHEMA,
+        forBeats: MCP_FOR_BEATS_SCHEMA,
+    },
+    required: ['takeId', 'afterBar', 'quantize'],
+    additionalProperties: false,
+};
+const MCP_DURATION_SCHEMA = {
+    type: 'number', minimum: 0.0625, maximum: 256, multipleOf: 0.0625,
+    description: 'Length of the ramp in bars. 0.25 is one beat.',
+};
 const MCP_LIVE_RAMP_SCHEMA = {
     type: 'object',
     description: 'Linear stem gain ramp starting from `from` over `durationBars`.',
     properties: {
         trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
         from: { type: 'number', minimum: 0, maximum: 1 },
-        durationBars: { type: 'integer', minimum: 1, maximum: 256 },
+        durationBars: MCP_DURATION_SCHEMA,
     },
     required: ['trackId', 'from', 'durationBars'],
     additionalProperties: false,
@@ -374,6 +402,8 @@ const MCP_SETLIST_PLAN_SCHEMA = {
                 properties: {
                     id: MCP_REQUEST_ID_SCHEMA,
                     bar: { type: 'integer', minimum: 1, maximum: 4096 },
+                    beat: MCP_BEAT_SCHEMA,
+                    forBeats: MCP_FOR_BEATS_SCHEMA,
                     label: { type: 'string', minLength: 1, maxLength: 160 },
                     kind: { type: 'string', enum: ['score', 'ramp', 'mixer', 'gate', 'slot'] },
                     source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
@@ -394,7 +424,7 @@ const MCP_SETLIST_PLAN_SCHEMA = {
                     trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
                     from: { type: 'number', minimum: 0, maximum: 1 },
                     to: { type: 'number', minimum: 0, maximum: 1 },
-                    durationBars: { type: 'integer', minimum: 1, maximum: 256 },
+                    durationBars: MCP_DURATION_SCHEMA,
                     operations: { type: 'array', minItems: 1, maxItems: 5, items: MCP_MIXER_OP_SCHEMA },
                     ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
                     gate: { type: 'string', enum: ['stop'] },
@@ -765,22 +795,13 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_cue_arm',
         title: 'Arm or cancel a timed live cue',
         description:
-            'Arm a bar- or phrase-quantized cue (score snapshot from an approved setlist, reviewed draft, or timed mixer/ramp move) under explicit perform scope (never control). ' +
+            'Arm a cue on a beat, bar or phrase (score snapshot from an approved setlist, reviewed draft, or timed mixer/ramp move) under explicit perform scope (never control). ' +
             'Arm at least 2 phrases (16 bars) ahead; acks transition armed (with targetBar) -> applied (with actualBar).',
         inputSchema: {
             type: 'object',
             properties: {
                 action: { type: 'string', enum: ['arm', 'cancel'], description: 'Defaults to arm.' },
-                timing: {
-                    type: 'object',
-                    properties: {
-                        takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
-                        afterBar: { type: 'integer', minimum: 0 },
-                        quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
-                    },
-                    required: ['takeId', 'afterBar', 'quantize'],
-                    additionalProperties: false,
-                },
+                timing: MCP_LIVE_TIMING_SCHEMA,
                 ramps: {
                     type: 'array',
                     minItems: 1,
@@ -841,22 +862,15 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_perform',
         title: 'Perform a live edit or mixer move in opt-in Performer mode',
         description:
-            'Requires active opt-in Performer mode (control scope before controlExpiresAt). Schedules bar- or phrase-locked edits, mixer ops, or ramps under guardrails (-1 dBFS limiter, <= 1 score/bar, <= 8 mixer ops/bar, gain <= 1.0, tempo only between takes).',
+            'Requires active opt-in Performer mode (control scope before controlExpiresAt). Schedules edits, mixer ops, or ramps on any beat, bar or phrase under guardrails (-1 dBFS limiter, <= 1 score/bar, <= 8 mixer ops/bar, gain <= 1.0, tempo only between takes).',
         inputSchema: {
             type: 'object',
             properties: {
                 label: { type: 'string', minLength: 1, maxLength: 160 },
-                timing: {
-                    type: 'object',
-                    properties: {
-                        takeId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' },
-                        afterBar: { type: 'integer', minimum: 0 },
-                        quantize: { type: 'string', enum: ['next_bar', 'next_phrase'] },
-                    },
-                    required: ['takeId', 'afterBar', 'quantize'],
-                    additionalProperties: false,
-                },
-                targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+                timing: MCP_LIVE_TIMING_SCHEMA,
+                targetBar: { type: 'integer', minimum: 1, maximum: 4096, description: 'Exact bar, instead of timing. Add beat and forBeats for a move such as "mute drums on bar 60, beat 4, for one beat".' },
+                beat: MCP_BEAT_SCHEMA,
+                forBeats: MCP_FOR_BEATS_SCHEMA,
                 source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
                 edits: {
                     type: 'array',

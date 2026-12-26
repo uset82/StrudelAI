@@ -2,10 +2,10 @@
 
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import type { InstrumentType } from '@/types/sonic';
-import type { LiveChange, LiveTake } from '@/lib/studio/liveTake';
+import { livePlace, type LiveChange, type LiveTake } from '@/lib/studio/liveTake';
 import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { dropoutLabel } from '@/lib/studio/takeCheck';
-import { sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
+import { cueLength, cuePlace, isCueBeat, isRampLength, sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
 import styles from './LiveTakePanel.module.css';
@@ -17,12 +17,17 @@ export type TakeSetup = {
     checkTake?: boolean;
     setlistCues?: SetlistCue[];
 };
-export type TakeGrid = 'next_bar' | 'next_phrase';
-export type TakeMove =
-    | { type: 'edit'; grid: TakeGrid; label: string; targetBar?: number; source?: string }
-    | { type: 'gate'; grid: TakeGrid; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; targetBar?: number }
-    | { type: 'ramp'; grid: TakeGrid; track: InstrumentType; from: number; to: number; bars: number; targetBar?: number };
-export type TakeMoveOutcome = { notice?: string; targetBar?: number; leadBars?: number } | void;
+export type TakeGrid = 'next_beat' | 'next_bar' | 'next_phrase';
+/** `forBeats` puts the control back after that many beats. */
+export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
+    | { type: 'edit'; label: string; source?: string }
+    | { type: 'gate'; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; forBeats?: number }
+    | { type: 'ramp'; track: InstrumentType; from: number; to: number; bars: number; forBeats?: number }
+);
+export type TakeMoveOutcome = { notice?: string; targetBar?: number; beat?: number; leadBars?: number } | void;
+
+const moveLengths = [.5, 1, 2, 3, 4, 8, 16];
+const rampHint = 'Use gains from 0 to 1 and a ramp of up to 64 bars. 0 moves the fader at once, .25 takes one beat.';
 
 export function readSectionsText(text: string, endBar: number) {
     const result = text.split('\n').filter(line => line.trim()).map(line => {
@@ -41,8 +46,10 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
     const gainFrom = changes.find(c => c.kind === 'gainFrom')?.value;
     const gainTo = changes.find(c => c.kind === 'gainTo')?.value;
     const dur = changes.find(c => c.kind === 'durationBars')?.value;
+    const beats = changes.find(c => c.kind === 'forBeats')?.value;
+    const length = typeof beats === 'number' ? ' ' + cueLength(beats) : '';
     if (gainFrom !== undefined && gainTo !== undefined) {
-        return `${gainFrom} → ${gainTo}${dur ? ` (${dur}b)` : ''}`;
+        return `${dur ? `${gainFrom} → ` : ''}${gainTo}${dur ? ` (${dur}b)` : ''}${length}`;
     }
     const finalGain = changes.find(c => c.kind === 'finalGain');
     if (finalGain) {
@@ -53,12 +60,13 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
         const tracks = changes.filter(c => c.kind === 'pattern').map(c => c.track);
         return tracks.length ? `code (${tracks.join(', ')})` : 'score snapshot';
     }
-    return changes.map(c => `${c.track} ${c.kind}=${String(c.value)}`).join(', ');
+    return changes.filter(c => c.kind !== 'forBeats').map(c => `${c.track} ${c.kind}=${String(c.value)}`).join(', ') + length;
 }
 
 function describeSetlistCue(cue: SetlistCue): string {
     if (cue.kind === 'score') return 'score snapshot';
-    if (cue.kind === 'ramp') return `${cue.track} ${cue.from} → ${cue.to} (${cue.bars}b)`;
+    const length = 'forBeats' in cue && cue.forBeats ? ' ' + cueLength(cue.forBeats) : '';
+    if (cue.kind === 'ramp') return `${cue.track} ${cue.bars ? `${cue.from} → ` : 'to '}${cue.to}${cue.bars ? ` (${cue.bars}b)` : ''}${length}`;
     if (cue.kind === 'slot') {
         const parts = [`co-pilot slot (${cue.trackId})`];
         if (cue.fillBy) parts.push(`fill by bar ${cue.fillBy}`);
@@ -66,7 +74,7 @@ function describeSetlistCue(cue: SetlistCue): string {
         if (cue.filledSource) parts.push('filled');
         return parts.join(' · ');
     }
-    return `${cue.track} ${cue.control} ${cue.enabled ? 'on' : 'off'}`;
+    return `${cue.track} ${cue.control} ${cue.enabled ? 'on' : 'off'}${length}`;
 }
 
 function formatRemainingTime(expiresAt: number | null, nowMs: number): string {
@@ -139,6 +147,26 @@ export function LiveTakePanel({
     const selected = savedTakes.find(item => item.takeId === savedId) ?? savedTakes[0];
     const [gridMode, setGridMode] = useState<TakeGrid | 'at_bar'>('next_bar');
     const [cueBar, setCueBar] = useState(9);
+    const [cueBeat, setCueBeat] = useState(1);
+    const [forBeats, setForBeats] = useState(0);
+    const onBeat = cueBeat === 1 ? {} : { beat: cueBeat };
+    const held = forBeats ? { forBeats } : {};
+    const beatInput = (
+        <label>
+            Beat
+            <input
+                id="live-take-cue-beat"
+                name="live-take-cue-beat"
+                type="number"
+                min={1}
+                max={4.75}
+                step=".25"
+                data-live-cue-beat
+                value={cueBeat}
+                onChange={e => setCueBeat(e.target.valueAsNumber)}
+            />
+        </label>
+    );
     const [track, setTrack] = useState<InstrumentType>('bass');
     const [moveKind, setMoveKind] = useState('ramp');
     const [from, setFrom] = useState(0.44);
@@ -229,13 +257,14 @@ export function LiveTakePanel({
         take.stop();
     };
 
-    const resolveLiveMoveTarget = (): { grid: TakeGrid; targetBar?: number } => {
+    const resolveLiveMoveTarget = (): { grid: TakeGrid; targetBar?: number; beat?: number } => {
         if (gridMode === 'at_bar') {
-            const minBar = Math.max(1, snap.bar + 1);
+            if (!isCueBeat(cueBeat)) throw Error('Choose a beat from 1 to 4.75, in quarter steps.');
+            const minBar = Math.max(1, snap.bar + (cueBeat > (snap.beatInBar ?? 1) ? 0 : 1));
             if (!Number.isInteger(cueBar) || cueBar < minBar || cueBar > bars) {
                 throw Error(`Choose an exact cue bar between ${minBar} and ${bars}.`);
             }
-            return { grid: 'next_bar', targetBar: cueBar };
+            return { grid: 'next_bar', targetBar: cueBar, ...onBeat };
         }
         return { grid: gridMode };
     };
@@ -245,23 +274,32 @@ export function LiveTakePanel({
         setNotice('');
         try {
             if (move.type === 'ramp' && (![move.from, move.to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
-                || !Number.isInteger(move.bars) || move.bars < 1 || move.bars > 64)) {
-                throw Error('Use gains from 0 to 1 and a ramp of 1–64 bars.');
+                || !isRampLength(move.bars))) {
+                throw Error(rampHint);
             }
             const outcome = onMove(move);
             if (outcome?.notice) setNotice(outcome.notice);
-            else if (outcome?.targetBar) setNotice(`Armed for bar ${outcome.targetBar}.`);
+            else if (outcome?.targetBar) setNotice(`Armed for ${livePlace(outcome.targetBar, outcome.beat)}.`);
             if (move.type === 'edit') setLabel('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not arm the change.'); }
     };
 
-    const addSetlistScoreCue = () => {
+    const checkCuePlace = () => {
         setError('');
         setNotice('');
-        if (!Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars) {
-            setError(`Choose a cue bar between 1 and ${bars}.`);
-            return;
-        }
+        const wrong = !Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars ? `Choose a cue bar between 1 and ${bars}.`
+            : !isCueBeat(cueBeat) ? 'Choose a beat from 1 to 4.75, in quarter steps.' : '';
+        if (wrong) setError(wrong);
+        return !wrong;
+    };
+    const queueCue = (cue: SetlistCue) => {
+        updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
+        setLabel('');
+        setNotice(`Queued "${cue.label}" for ${livePlace(cue.bar, cue.beat)}.`);
+    };
+
+    const addSetlistScoreCue = () => {
+        if (!checkCuePlace()) return;
         if (!currentEditorSource.trim()) {
             setError('Enter Strudel code in the editor before capturing a score cue.');
             return;
@@ -269,33 +307,29 @@ export function LiveTakePanel({
         const cue: SetlistCue = {
             id: globalThis.crypto.randomUUID(),
             bar: cueBar,
-            label: label.trim() || `Score @ bar ${cueBar}`,
+            ...onBeat,
+            label: label.trim() || `Score @ ${livePlace(cueBar, cueBeat)}`,
             kind: 'score',
             source: currentEditorSource,
             origin: 'user',
         };
-        updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
-        setLabel('');
-        setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+        queueCue(cue);
     };
 
     const addSetlistMixCue = () => {
-        setError('');
-        setNotice('');
-        if (!Number.isInteger(cueBar) || cueBar < 1 || cueBar > bars) {
-            setError(`Choose a cue bar between 1 and ${bars}.`);
-            return;
-        }
+        if (!checkCuePlace()) return;
+        const length = forBeats ? ' ' + cueLength(forBeats) : '';
         if (moveKind === 'ramp') {
-            if (![from, to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
-                || !Number.isInteger(rampBars) || rampBars < 1 || rampBars > 64) {
-                setError('Use gains from 0 to 1 and a ramp of 1–64 bars.');
+            if (![from, to].every(x => Number.isFinite(x) && x >= 0 && x <= 1) || !isRampLength(rampBars)) {
+                setError(rampHint);
                 return;
             }
             const cue: SetlistCue = {
                 id: globalThis.crypto.randomUUID(),
                 bar: cueBar,
-                label: label.trim() || `${track} ${from}→${to} (${rampBars}b)`,
+                ...onBeat,
+                ...held,
+                label: label.trim() || (rampBars ? `${track} ${from}→${to} (${rampBars}b)` : `${track} to ${to}`) + length,
                 kind: 'ramp',
                 track,
                 from,
@@ -303,9 +337,7 @@ export function LiveTakePanel({
                 bars: rampBars,
                 origin: 'user',
             };
-            updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
-            setLabel('');
-            setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+            queueCue(cue);
             return;
         }
         const control = moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo';
@@ -313,16 +345,16 @@ export function LiveTakePanel({
         const cue: SetlistCue = {
             id: globalThis.crypto.randomUUID(),
             bar: cueBar,
-            label: label.trim() || `${track} ${control} ${enabled ? 'on' : 'off'}`,
+            ...onBeat,
+            ...held,
+            label: label.trim() || `${track} ${control} ${enabled ? 'on' : 'off'}${length}`,
             kind: 'gate',
             track,
             control,
             enabled,
             origin: 'user',
         };
-        updateSetlist({ cues: sortSetlistCues([...setlist.cues, cue]) });
-        setLabel('');
-        setNotice(`Queued "${cue.label}" for bar ${cue.bar}.`);
+        queueCue(cue);
     };
 
     const removeSetlistCue = (id: string) => {
@@ -395,7 +427,7 @@ export function LiveTakePanel({
                 )}
                 {snap.next && (
                     <span data-live-next>
-                        Armed · {snap.next.label} · bar {snap.next.targetBar}
+                        Armed · {snap.next.label} · {livePlace(snap.next.targetBar, snap.next.beat)}
                         {typeof snap.beatsToNextCue === 'number' && active ? ` · in ${snap.beatsToNextCue} beats` : ''}
                     </span>
                 )}
@@ -554,25 +586,29 @@ export function LiveTakePanel({
                                         }
                                     }}
                                 >
+                                    <option value="next_beat">Next beat</option>
                                     <option value="next_bar">Next bar</option>
                                     <option value="next_phrase">Next 8-bar phrase</option>
                                     <option value="at_bar">At bar</option>
                                 </select>
                             </label>
                             {gridMode === 'at_bar' && (
-                                <label>
-                                    Cue bar
-                                    <input
-                                        id="live-take-cue-bar"
-                                        name="live-take-cue-bar"
-                                        type="number"
-                                        min={Math.max(1, snap.bar + 1)}
-                                        max={bars}
-                                        data-live-cue-bar
-                                        value={cueBar}
-                                        onChange={e => setCueBar(e.target.valueAsNumber)}
-                                    />
-                                </label>
+                                <>
+                                    <label>
+                                        Cue bar
+                                        <input
+                                            id="live-take-cue-bar"
+                                            name="live-take-cue-bar"
+                                            type="number"
+                                            min={Math.max(1, snap.bar)}
+                                            max={bars}
+                                            data-live-cue-bar
+                                            value={cueBar}
+                                            onChange={e => setCueBar(e.target.valueAsNumber)}
+                                        />
+                                    </label>
+                                    {beatInput}
+                                </>
                             )}
                         </>
                     ) : (
@@ -591,6 +627,7 @@ export function LiveTakePanel({
                             />
                         </label>
                     )}
+                    {snap.state !== 'running' && beatInput}
                     <label>
                         Edit label
                         <input
@@ -647,6 +684,19 @@ export function LiveTakePanel({
                             <option value="unsolo">Clear solo</option>
                         </select>
                     </label>
+                    <label>
+                        Length
+                        <select
+                            id="live-take-hold"
+                            name="live-take-hold"
+                            data-live-hold
+                            value={forBeats}
+                            onChange={e => setForBeats(Number(e.target.value))}
+                        >
+                            <option value={0}>Stays</option>
+                            {moveLengths.map(beats => <option key={beats} value={beats}>{cueLength(beats).replace('for ', '').replace('0.5 beats', '½ beat')}, then back</option>)}
+                        </select>
+                    </label>
                     {moveKind === 'ramp' ? (
                         <>
                             <label>
@@ -659,7 +709,7 @@ export function LiveTakePanel({
                             </label>
                             <label>
                                 Ramp bars
-                                <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={1} max={64} data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                                <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={64} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
                             </label>
                             {snap.state === 'running' ? (
                                 <button
@@ -669,7 +719,7 @@ export function LiveTakePanel({
                                     onClick={() => {
                                         try {
                                             const target = resolveLiveMoveTarget();
-                                            arm({ type: 'ramp', ...target, track, from, to, bars: rampBars });
+                                            arm({ type: 'ramp', ...target, ...held, track, from, to, bars: rampBars });
                                         } catch (e) {
                                             setError(e instanceof Error ? e.message : 'Invalid cue bar.');
                                         }
@@ -700,6 +750,7 @@ export function LiveTakePanel({
                                     arm({
                                         type: 'gate',
                                         ...target,
+                                        ...held,
                                         track,
                                         control: moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo',
                                         enabled: moveKind === 'mute' || moveKind === 'solo',
@@ -773,7 +824,7 @@ export function LiveTakePanel({
                         <ul className={styles.cueList}>
                             {setlist.cues.map(cue => (
                                 <li key={cue.id} className={styles.cueItem} data-live-setlist-cue={cue.id}>
-                                    <strong>Bar {cue.bar}</strong>
+                                    <strong>{cuePlace(cue.bar, cue.beat)}</strong>
                                     <span>{cue.label}</span>
                                     <span>{describeSetlistCue(cue)}</span>
                                     {cue.origin === 'ai' && <span className={styles.cueStatus}>AI approved</span>}
@@ -809,7 +860,7 @@ export function LiveTakePanel({
                         <ul className={styles.cueList}>
                             {cues.map(cue => (
                                 <li key={cue.requestId} className={styles.cueItem} data-status={cue.status} data-live-cue-item={cue.requestId}>
-                                    <strong>Bar {cue.targetBar}</strong>
+                                    <strong>{cuePlace(cue.targetBar, cue.beat)}</strong>
                                     <span>{cue.label}</span>
                                     <span className={styles.cueStatus}>{cue.status}</span>
                                     {typeof cue.lateMs === 'number' && cue.lateMs > 0 && (
@@ -861,6 +912,7 @@ export function LiveTakePanel({
                                     label: entry.label,
                                     plannedBar: entry.plannedBar ?? entry.bar,
                                     targetBar: entry.bar,
+                                    beat: entry.beat,
                                     actualBar: entry.bar,
                                     lateMs: entry.lateMs,
                                     leadBars: 0,
@@ -870,7 +922,7 @@ export function LiveTakePanel({
                                     notice: undefined,
                                 }))).map(row => (
                                     <tr key={row.requestId} data-live-ledger-row={row.status}>
-                                        <td>{row.actualBar ?? row.targetBar}</td>
+                                        <td>{cuePlace(row.actualBar ?? row.targetBar, row.beat).replace('Bar ', '')}</td>
                                         <td>{row.label}</td>
                                         <td>
                                             {row.plannedBar} → {row.actualBar ?? '–'}

@@ -1,6 +1,7 @@
 import type { InstrumentType } from '@/types/sonic';
 import { CODE_STEMS } from './codeMixerRouting';
 import type { StudioDraftReach } from './strudelDraft';
+import { livePlace } from './liveTake';
 
 export type SetlistSlotConstraints = {
     key?: string;
@@ -24,7 +25,8 @@ export function brokenSlotLimit({ loudness, notesPerBar, sounds }: StudioDraftRe
     return null;
 }
 
-export type SetlistCue =
+/** `beat` is the place inside the bar (1 when left out). `forBeats` puts the control back after that many beats. */
+export type SetlistCue = { beat?: number } & (
     | {
         id: string;
         bar: number;
@@ -41,7 +43,9 @@ export type SetlistCue =
         track: InstrumentType;
         from: number;
         to: number;
+        /** 0 moves the fader at once. */
         bars: number;
+        forBeats?: number;
         origin?: 'user' | 'ai';
     }
     | {
@@ -52,6 +56,7 @@ export type SetlistCue =
         track: InstrumentType;
         control: 'mute' | 'solo';
         enabled: boolean;
+        forBeats?: number;
         origin?: 'user' | 'ai';
     }
     | {
@@ -64,7 +69,25 @@ export type SetlistCue =
         constraints?: SetlistSlotConstraints;
         filledSource?: string;
         origin?: 'user' | 'ai';
-    };
+    }
+);
+
+/** "Bar 60, beat 4" */
+export function cuePlace(bar: number, beat?: number) {
+    return livePlace(bar, beat).replace('bar', 'Bar');
+}
+
+/** "for 1 beat", "for 2 bars" */
+export function cueLength(beats: number) {
+    const [count, unit] = beats >= 4 && beats % 4 === 0 ? [beats / 4, 'bar'] : [beats, 'beat'];
+    return `for ${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+const inSteps = (value: unknown, step: number, min: number, max: number) =>
+    typeof value === 'number' && Number.isInteger(value / step) && value >= min && value <= max;
+export const isCueBeat = (value: unknown) => inSteps(value, .25, 1, 4.75);
+export const isCueLength = (value: unknown) => inSteps(value, .25, .25, 64);
+export const isRampLength = (value: unknown) => inSteps(value, .0625, 0, 64);
 
 export type LiveSetlist = {
     bars: number;
@@ -91,6 +114,8 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
     if (typeof raw.id !== 'string' || !raw.id.trim()) return false;
     if (typeof raw.bar !== 'number' || !Number.isInteger(raw.bar) || raw.bar < 1 || raw.bar > 4096) return false;
     if (typeof raw.label !== 'string' || !raw.label.trim()) return false;
+    if (raw.beat !== undefined && !isCueBeat(raw.beat)) return false;
+    if (raw.forBeats !== undefined && !(isCueLength(raw.forBeats) && (raw.kind === 'ramp' || raw.kind === 'gate'))) return false;
     if (raw.kind === 'score') {
         return typeof raw.source === 'string' && raw.source.trim().length > 0;
     }
@@ -98,7 +123,7 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
         return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&
             typeof raw.from === 'number' && Number.isFinite(raw.from) && raw.from >= 0 && raw.from <= 1 &&
             typeof raw.to === 'number' && Number.isFinite(raw.to) && raw.to >= 0 && raw.to <= 1 &&
-            typeof raw.bars === 'number' && Number.isInteger(raw.bars) && raw.bars >= 1 && raw.bars <= 64;
+            isRampLength(raw.bars);
     }
     if (raw.kind === 'gate') {
         return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&
@@ -113,7 +138,7 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
 }
 
 export function sortSetlistCues(cues: readonly SetlistCue[]): SetlistCue[] {
-    return [...cues].sort((a, b) => a.bar - b.bar || a.id.localeCompare(b.id));
+    return [...cues].sort((a, b) => a.bar - b.bar || (a.beat ?? 1) - (b.beat ?? 1) || a.id.localeCompare(b.id));
 }
 
 export function parseStoredLiveSetlist(raw: string | null): LiveSetlist {

@@ -3,7 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { LiveTake, type LiveTakeCommand, type LiveTakeSnapshot } from './src/lib/studio/liveTake';
-import { isCheckTake, parseStoredLiveSetlist, sortSetlistCues } from './src/lib/studio/liveSetlist';
+import { cueLength, cuePlace, isCheckTake, parseStoredLiveSetlist, sortSetlistCues } from './src/lib/studio/liveSetlist';
+import { playGates, type GateCue } from './src/lib/audio/gateTimeline';
+import { hostedPerformCommandSchema, hostedSetlistCueSchema } from './src/lib/studio/hostedLanes';
 import { extractCodeMixerTracks, replaceCodeMixerSection } from './src/lib/studio/codeMixerRouting';
 import { validatePerformerCode, validateSlotFillSource } from './src/lib/studio/liveSlotValidator';
 
@@ -306,4 +308,95 @@ test('Live DJ v2: validateSlotFillSource & validatePerformerCode enforce Strudel
     const badSyntax = validatePerformerCode('s("bd*4").bank("RolandTR909")');
     assert.equal(badSyntax.ok, false);
     if (!badSyntax.ok) assert.equal(badSyntax.code, 'invalid_draft');
+});
+
+test('a move can sit on any beat, for a length, and the nearest one is announced first', () => {
+    const f=fixture();
+    try {
+        f.advance(22.35);
+        let boundary: unknown;
+        const cut=f.cue('cut',1);
+        cut.timing={...cut.timing,beat:4,forBeats:1};
+        cut.prepare=at=>{boundary=at;};
+        // Bar 2 begins at 24 s and lasts 2 s, so beat 4 is at 25.5 s and one beat takes half a second.
+        assert.deepEqual([f.take.arm(cut).targetBar,f.take.arm(cut).beat],[2,4]);
+        assert.deepEqual(boundary,{bar:2,beat:4,cycle:12.75,audioTime:25.5,secondsPerBar:2,until:26});
+        const early=f.cue('early',1);
+        early.timing={...early.timing,beat:2.5};
+        f.take.arm(early);
+        assert.deepEqual([f.take.snapshot().next?.requestId,f.take.snapshot().next?.beat],['early',2.5]);
+        f.advance(24.9);
+        assert.deepEqual(f.take.snapshot().ledger.map(x=>[x.requestId,x.bar,x.beat,x.seconds]),[['early',2,2.5,2.75]]);
+        assert.ok(f.take.isAhead(2,4) && !f.take.isAhead(2,2.5));
+        const late=f.cue('late',1);
+        late.timing={...late.timing,beat:2};
+        assert.match(f.take.arm(late).reason!,/bar 2, beat 2/);
+        const shifted=f.take.arm({...f.cue('shifted',1),timing:{...f.cue('x',1).timing,beat:2},autoAdvanceLateBar:true});
+        assert.deepEqual([shifted.status,shifted.targetBar,shifted.beat,shifted.notice],['armed',3,2,'Too late for bar 2, beat 2, armed for bar 3.']);
+    } finally {f.take.dispose();}
+});
+
+test('"next beat" takes the first free beat, which comes sooner for the mixer than for notes', () => {
+    const f=fixture();
+    try {
+        f.advance(22.35);
+        const arm=(id:string,mixerOnly:boolean)=>{
+            const cue=f.cue(id,1);
+            const {status,targetBar,beat=1}=f.take.arm({...cue,mixerOnly,timing:{...cue.timing,quantize:'next_beat'}});
+            return [status,targetBar,beat];
+        };
+        // Beat 2 of bar 1 is at 22.5 s. Its notes are already planned, a fader can still move.
+        assert.deepEqual(arm('fader',true),['armed',1,2]);
+        assert.deepEqual(arm('notes',false),['armed',1,3]);
+        f.advance(23.95);
+        assert.deepEqual(arm('over-the-bar',true),['armed',2,1]);
+    } finally {f.take.dispose();}
+});
+
+test('a mute with a length puts back what it changed, unless something else moved the control since', () => {
+    const strip={volume:1,muted:false,solo:false};
+    const strips={drums:strip,bass:strip,melody:strip,voice:strip,fx:strip};
+    const cut:GateCue={id:'cut',at:10,until:12,changes:{drums:{muted:true}},cancelled:false};
+    const muted=(gates:GateCue[],at:number)=>playGates(strips,gates,at).strips.drums.muted;
+    assert.deepEqual([9.9,10,11.9,12].map(at=>muted([cut],at)),[false,true,true,false]);
+    // A mute that should stay, made during the cut, stays after it.
+    const stay:GateCue={id:'stay',at:11,changes:{drums:{muted:true}},cancelled:false};
+    assert.deepEqual([10.5,12,20].map(at=>muted([cut,stay],at)),[true,true,true]);
+    // Cuts that follow each other without a gap: the second begins as the first ends.
+    const again:GateCue={...cut,id:'again',at:12,until:13};
+    assert.deepEqual([11,12,12.9,13].map(at=>muted([cut,again],at)),[true,true,true,false]);
+    // A cut that has begun remembers what to put back, also after the strips were saved with the mute in them.
+    const {strips:held,back}=playGates(strips,[cut],10);
+    const running:GateCue={...cut,started:true,back:back.get(cut)};
+    assert.deepEqual([held.drums.muted,playGates(held,[running],12).strips.drums.muted],[true,false]);
+    assert.equal(strips.drums.muted,false);
+});
+
+test('setlists keep beats and lengths, older setlists still open, and wrong places are left out', () => {
+    const gate={label:'Cut',kind:'gate',track:'drums',control:'mute',enabled:true}, ramp={label:'Dip',kind:'ramp',track:'bass',from:1,to:.2};
+    const saved=[
+        {id:'late',bar:4,beat:4,forBeats:1,...gate},{id:'early',bar:4,beat:2.5,forBeats:2,...ramp,bars:0},{id:'old',bar:4,...ramp,bars:4},
+        {id:'fifth-beat',bar:4,beat:5,...gate},{id:'off-the-grid',bar:4,beat:1.1,...gate},{id:'endless',bar:4,forBeats:65,...gate},
+        {id:'score',bar:4,forBeats:1,label:'A',kind:'score',source:'s("bd")'},
+    ];
+    const {cues}=parseStoredLiveSetlist(JSON.stringify({bars:16,tailSeconds:0,sectionsText:'',cues:saved}));
+    assert.deepEqual(cues.map(cue=>cue.id),['old','early','late']);
+    assert.deepEqual([cuePlace(60,4),cuePlace(60),cueLength(1),cueLength(.5),cueLength(8)],['Bar 60, beat 4','Bar 60','for 1 beat','for 0.5 beats','for 2 bars']);
+});
+
+test('the official tool takes a bar, a beat and a length, and says no to places that make no sense', () => {
+    const mute=[{type:'set_mute',trackId:'drums',muted:true}];
+    const ok=(command:object)=>hostedPerformCommandSchema.safeParse({type:'perform',...command}).success;
+    const timing={takeId:'take-1',afterBar:59,quantize:'next_bar'};
+    assert.ok(ok({targetBar:60,beat:4,forBeats:1,operations:mute}));
+    assert.ok(ok({timing:{...timing,beat:4,forBeats:1},operations:mute}));
+    assert.ok(ok({timing:{...timing,quantize:'next_beat',forBeats:.5},operations:mute}));
+    assert.ok(ok({targetBar:60,operations:[{type:'set_gain',trackId:'bass',gain:.2}],ramps:[{trackId:'bass',from:1,durationBars:.25}]}));
+    for (const wrong of [
+        {beat:4,operations:mute},{targetBar:60,beat:5,operations:mute},{targetBar:60,beat:1.1,operations:mute},{targetBar:60,forBeats:0,operations:mute},
+        {targetBar:60,forBeats:1,source:'s("bd")'},{timing:{...timing,forBeats:1},source:'s("bd")'},{timing:{...timing,quantize:'next_beat',beat:2},operations:mute},
+    ]) assert.ok(!ok(wrong),JSON.stringify(wrong));
+    const cue={id:'c',bar:8,label:'Cut',kind:'mixer',operations:mute};
+    assert.ok(hostedSetlistCueSchema.safeParse({...cue,beat:4,forBeats:1}).success);
+    assert.ok(!hostedSetlistCueSchema.safeParse({id:'c',bar:8,label:'A',kind:'score',source:'s("bd")',forBeats:1}).success);
 });

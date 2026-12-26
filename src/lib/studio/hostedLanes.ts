@@ -12,7 +12,7 @@ import {
     hostedSyncSchema,
     hostedTransportCommandSchema,
 } from './hosted/types';
-import { liveCommandSchema, liveRampSchema, liveTakeSnapshotSchema, liveTimingSchema } from './performanceProtocol';
+import { liveBeatSchema, liveCommandSchema, liveDurationSchema, liveHoldSchema, liveRampSchema, liveTakeSnapshotSchema, liveTimingSchema } from './performanceProtocol';
 import { editorSnapshotSchema } from './editorBridge';
 import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
@@ -222,6 +222,7 @@ export const hostedTakeStatusSchema = z.strictObject({
         requestId: hostedRequestIdSchema,
         label: z.string().max(160),
         targetBar: z.number().int().nonnegative(),
+        beat: liveBeatSchema.optional(),
         kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']).optional(),
         leadBars: z.number().int().nonnegative().optional(),
     })).max(32),
@@ -230,6 +231,7 @@ export const hostedTakeStatusSchema = z.strictObject({
         label: z.string().max(160),
         plannedBar: z.number().int().nonnegative().optional(),
         bar: z.number().int().nonnegative(),
+        beat: liveBeatSchema.optional(),
         lateMs: z.number().int().nonnegative().optional(),
         seconds: z.number().nonnegative(),
         status: z.enum(['applied', 'expired', 'cancelled']).optional(),
@@ -426,6 +428,8 @@ export type HostedSetlistSlotConstraints = z.infer<typeof hostedSetlistSlotConst
 export const hostedSetlistCueSchema = z.strictObject({
     id: hostedRequestIdSchema,
     bar: z.number().int().min(1).max(4096),
+    beat: liveBeatSchema.optional(),
+    forBeats: liveHoldSchema.optional(),
     label: z.string().min(1).max(160),
     kind: z.enum(['score', 'ramp', 'mixer', 'gate', 'slot']),
     source: z.string().min(1).max(32_768).optional(),
@@ -433,12 +437,14 @@ export const hostedSetlistCueSchema = z.strictObject({
     trackId: z.enum(STUDIO_TRACKS).optional(),
     from: z.number().min(0).max(1).optional(),
     to: z.number().min(0).max(1).optional(),
-    durationBars: z.number().int().min(1).max(256).optional(),
+    durationBars: liveDurationSchema.optional(),
     operations: z.array(hostedCueMixerOpSchema).min(1).max(5).optional(),
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
     gate: z.enum(['stop']).optional(),
     fillBy: z.number().int().min(1).max(4096).optional(),
     constraints: hostedSetlistSlotConstraintsSchema.optional(),
+}).refine(cue => cue.forBeats === undefined || cue.kind === 'ramp' || cue.kind === 'mixer', {
+    message: 'forBeats puts a mixer or ramp cue back. A score stays until the next score.', path: ['forBeats'],
 });
 export type HostedSetlistCue = z.infer<typeof hostedSetlistCueSchema>;
 
@@ -532,6 +538,8 @@ export const hostedPerformCommandSchema = z.strictObject({
     label: z.string().min(1).max(160).optional(),
     timing: liveTimingSchema.optional(),
     targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    forBeats: liveHoldSchema.optional(),
     source: z.string().min(1).max(32_768).optional(),
     edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
     operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
@@ -540,6 +548,12 @@ export const hostedPerformCommandSchema = z.strictObject({
 }).refine(
     (cmd) => cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.bpm !== undefined,
     { message: 'A perform command needs at least one of source, edits, operations, ramps, or bpm.' },
+).refine(
+    (cmd) => cmd.targetBar !== undefined || (cmd.beat === undefined && cmd.forBeats === undefined),
+    { message: 'beat and forBeats belong to targetBar. With timing, put them inside timing.', path: ['targetBar'] },
+).refine(
+    (cmd) => (cmd.source === undefined && cmd.edits === undefined) || (cmd.forBeats ?? cmd.timing?.forBeats) === undefined,
+    { message: 'forBeats puts mixer moves back. A score stays until the next score.', path: ['forBeats'] },
 );
 export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
 

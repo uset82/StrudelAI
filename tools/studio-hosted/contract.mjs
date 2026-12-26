@@ -291,6 +291,11 @@ export function validateSetlistRequest(request) {
     return { ok: true };
 }
 
+/** Beats and lengths move in quarter steps. Leaving them out is fine. */
+function isStep(value, min, max) {
+    return value === undefined || (typeof value === 'number' && Number.isInteger(value * 4) && value >= min && value <= max);
+}
+
 export function validateCueCommand(command) {
     if (!isPlainObject(command) || command.type !== 'cue') {
         return { ok: false, code: 'invalid_command', message: "command must be {type:'cue', ...}." };
@@ -306,8 +311,9 @@ export function validateCueCommand(command) {
     }
     if (!isPlainObject(command.timing) || typeof command.timing.takeId !== 'string' || !REQUEST_ID_PATTERN.test(command.timing.takeId)
         || !Number.isInteger(command.timing.afterBar) || command.timing.afterBar < 0
-        || !['next_bar', 'next_phrase'].includes(command.timing.quantize)) {
-        return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize}.' };
+        || !['next_beat', 'next_bar', 'next_phrase'].includes(command.timing.quantize)
+        || !isStep(command.timing.beat, 1, 4.75) || !isStep(command.timing.forBeats, 0.25, 64)) {
+        return { ok: false, code: 'invalid_command', message: 'arm cue requires timing {takeId, afterBar, quantize, beat?, forBeats?}.' };
     }
     if (command.setlistRequestId === undefined && command.draftRequestId === undefined) {
         return { ok: false, code: 'invalid_command', message: 'arm cue requires setlistRequestId or draftRequestId.' };

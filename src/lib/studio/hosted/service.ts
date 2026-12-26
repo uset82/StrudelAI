@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { LiveCommandOptions } from '../performanceProtocol';
+import { plannedBar } from '../liveTake';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import { checkCodeScore } from '../codeMixerRouting';
@@ -754,12 +755,7 @@ function validatePerformCommandForSession(
     const currentBar = session.snapshot.takeStatus?.bar ?? session.snapshot.performance?.bar ?? 0;
     const resolveBar = (c: HostedPerformCommand): number => {
         if (c.targetBar !== undefined) return c.targetBar;
-        if (c.timing) {
-            return c.timing.quantize === 'next_phrase'
-                ? Math.ceil(c.timing.afterBar / 8) * 8 + 1
-                : c.timing.afterBar + 1;
-        }
-        return currentBar;
+        return c.timing ? plannedBar(c.timing) : currentBar;
     };
     const barKey = resolveBar(command);
     const hasScoreChange = Boolean(command.source || (command.edits && command.edits.length > 0));
@@ -5007,7 +5003,7 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
-        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'source', 'edits', 'operations', 'ramps', 'bpm']);
+        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm']);
         if (Object.keys(candidate).some((k) => !allowed.has(k))) {
             throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
         }
@@ -5019,6 +5015,8 @@ export class HostedPairingService {
                 ...(candidate.label !== undefined ? { label: candidate.label } : {}),
                 ...(candidate.timing !== undefined ? { timing: candidate.timing } : {}),
                 ...(candidate.targetBar !== undefined ? { targetBar: candidate.targetBar } : {}),
+                ...(candidate.beat !== undefined ? { beat: candidate.beat } : {}),
+                ...(candidate.forBeats !== undefined ? { forBeats: candidate.forBeats } : {}),
                 ...(candidate.source !== undefined ? { source: candidate.source } : {}),
                 ...(candidate.edits !== undefined ? { edits: candidate.edits } : {}),
                 ...(candidate.operations !== undefined ? { operations: candidate.operations } : {}),
@@ -5027,7 +5025,7 @@ export class HostedPairingService {
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
-            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm.', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to 4.75 in quarter steps, forBeats works with mixer moves only, and both belong to targetBar.', 400);
         }
         const command = parsedReq.data.command;
 

@@ -41,7 +41,7 @@ import type { StudioDirectAck, StudioPairedTrackProposal, StudioPairingAck } fro
 import type { StudioTransportAction } from '@/lib/studio/browser-transport';
 import { CodeDraftReviewCard, type PendingCodeDraftReview } from './code3d/CodeDraftReviewCard';
 import { SetlistReviewCard } from './code3d/SetlistReviewCard';
-import { LiveTake, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
+import { LiveTake, livePlace, plannedBar, type LiveChange, type LiveTakeSnapshot } from '@/lib/studio/liveTake';
 import { TakeArchive, type TakeCheckReport, type TakeLog, type TakeStart } from '@/lib/studio/takeArchive';
 import { buildTakeCheckReport, dropoutsBetween } from '@/lib/studio/takeCheck';
 import { LiveTakePanel, readSectionsText, type TakeMove, type TakeMoveOutcome, type TakeSetup } from './code3d/LiveTakePanel';
@@ -219,6 +219,9 @@ function writeLocal(key: string, value: string | null) {
     try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }
     catch { /* Drafts are still held in memory when browser storage is unavailable. */ }
 }
+
+/** The score in the editor opens the take, so a score cue on the first downbeat has nothing to change. */
+const opensTake = (cue: SetlistCue) => cue.bar <= 1 && (cue.beat ?? 1) === 1;
 
 function takeLog(snapshot: LiveTakeSnapshot, start: TakeStart | null, checkReport?: TakeCheckReport | null): TakeLog {
     return {
@@ -2221,6 +2224,7 @@ export default function SonicInterface() {
                     requestId: c.requestId,
                     label: c.label,
                     targetBar: c.targetBar,
+                    ...(c.beat !== undefined ? { beat: c.beat } : {}),
                     leadBars: c.leadBars,
                 })),
             ledgerTail: snap.ledger.slice(-12).map(entry => ({
@@ -2228,6 +2232,7 @@ export default function SonicInterface() {
                 label: entry.label,
                 ...(entry.plannedBar !== undefined ? { plannedBar: entry.plannedBar } : {}),
                 bar: entry.bar,
+                ...(entry.beat !== undefined ? { beat: entry.beat } : {}),
                 ...(typeof entry.lateMs === 'number' ? { lateMs: entry.lateMs } : {}),
                 seconds: entry.seconds,
                 status: 'applied' as const,
@@ -2256,9 +2261,10 @@ export default function SonicInterface() {
         take: liveTake,
         async scheduleSource(source, at, current) {
             if (!editorLayer.current || !current()) throw Error('The Code mix is no longer playing.');
+            if (at.until !== undefined) throw Error('A length works with mixer moves. A score stays until the next score.');
             for (const existing of scheduledSources.current.values()) {
                 if (!existing.committed && existing.cycle === at.cycle) {
-                    throw Error(`Another editor change is already armed for bar ${at.bar}.`);
+                    throw Error(`Another editor change is already armed for ${livePlace(at.bar, at.beat)}.`);
                 }
             }
             const routing = routeCodeMixerSource(source);
@@ -2315,13 +2321,13 @@ export default function SonicInterface() {
             for (const op of operations) {
                 if (op.type === 'set_gain') {
                     const start = op.durationBars ? op.from ?? codeMixer.gainAt(op.trackId) : op.gain;
-                    confirmations.push(codeMixer.scheduleGainRamp(op.trackId, start, op.gain, at.audioTime, at.audioTime + (op.durationBars ?? 0) * at.secondsPerBar, at.requestId));
+                    confirmations.push(codeMixer.scheduleGainRamp(op.trackId, start, op.gain, at.audioTime, at.audioTime + (op.durationBars ?? 0) * at.secondsPerBar, at.requestId, at.until));
                     ramps.push(op.trackId);
                 } else {
                     gates[op.trackId] = { ...gates[op.trackId], ...(op.type === 'set_mute' ? { muted: op.muted } : { solo: op.solo }) };
                 }
             }
-            if (Object.keys(gates).length) confirmations.push(codeMixer.scheduleGates(at.requestId, gates, at.audioTime));
+            if (Object.keys(gates).length) confirmations.push(codeMixer.scheduleGates(at.requestId, gates, at.audioTime, at.until));
         },
         commitMix(_operations, requestId) {
             const reservation = scheduledMixes.current.get(requestId);
@@ -2340,7 +2346,11 @@ export default function SonicInterface() {
     const armPanelMove = (move: TakeMove): TakeMoveOutcome => {
         const snapshot = liveTake.snapshot();
         const requestId = crypto.randomUUID();
-        const timing = { takeId: snapshot.takeId, afterBar: snapshot.bar, quantize: move.grid };
+        const timing = {
+            takeId: snapshot.takeId, afterBar: snapshot.bar, quantize: move.grid,
+            ...(move.beat !== undefined ? { beat: move.beat } : {}),
+            ...(move.type !== 'edit' && move.forBeats ? { forBeats: move.forBeats } : {}),
+        };
         const initial = readPairedDocument();
         const currentDocument = () => readPairedDocument().id === initial.id;
         const autoAdvanceLateBar = move.targetBar === undefined && move.grid === 'next_bar';
@@ -2376,7 +2386,7 @@ export default function SonicInterface() {
             });
         } else {
             if (!readCodeMixerStack(soundingCode.current)?.parts.some(part => part.stem === move.track)) throw Error('This track needs a routed Code pattern.');
-            const plannedTargetBar = move.targetBar ?? (move.grid === 'next_bar' ? snapshot.bar + 1 : Math.ceil(snapshot.bar / 8) * 8 + 1);
+            const plannedTargetBar = move.targetBar ?? plannedBar(timing);
             let effectiveBars = move.type === 'ramp' ? move.bars : 0;
             if (move.type === 'ramp' && snapshot.endBar > 0) {
                 const remainingBars = Math.max(1, snapshot.endBar - Math.min(plannedTargetBar, snapshot.endBar) + 1);
@@ -2389,18 +2399,21 @@ export default function SonicInterface() {
                 ? [{ type: 'set_gain', trackId: move.track, gain: move.to, from: move.from, durationBars: effectiveBars }]
                 : [move.control === 'mute' ? { type: 'set_mute', trackId: move.track, muted: move.enabled }
                     : { type: 'set_solo', trackId: move.track, solo: move.enabled }];
-            const changes = move.type === 'ramp' ? [
+            const changes: LiveChange[] = move.type === 'ramp' ? [
                 { track: move.track, kind: 'gainFrom', value: move.from },
                 { track: move.track, kind: 'gainTo', value: move.to },
                 { track: move.track, kind: 'durationBars', value: effectiveBars },
                 { track: move.track, kind: 'finalValue', value: move.to },
             ] : [{ track: move.track, kind: move.control, value: move.enabled }];
-            const label = move.track + ' ' + (move.type === 'ramp' ? 'fader ramp' : move.control + (move.enabled ? ' on' : ' off'));
+            if (move.forBeats) changes.push({ track: move.track, kind: 'forBeats', value: move.forBeats });
+            const label = move.track + ' ' + (move.type === 'ramp' ? 'fader ramp' : move.control + (move.enabled ? ' on' : ' off'))
+                + (move.forBeats ? ` for ${move.forBeats} beat${move.forBeats === 1 ? '' : 's'}` : '');
             receipt = liveTake.arm({
                 requestId,
                 timing,
                 targetBar: move.targetBar,
                 autoAdvanceLateBar,
+                mixerOnly: true,
                 label,
                 changes,
                 prepare: (at, stillArmed) => {
@@ -2422,8 +2435,18 @@ export default function SonicInterface() {
         return {
             notice: notices.length ? notices.join(' ') : undefined,
             targetBar: receipt.targetBar,
+            beat: receipt.beat,
             leadBars: receipt.leadBars,
         };
+    };
+
+    /** Slots wait until the co-pilot fills them. */
+    const armSetlistCue = (cue: SetlistCue) => {
+        if (cue.kind === 'slot') return;
+        const at = { grid: 'next_bar' as const, targetBar: cue.bar, beat: cue.beat };
+        if (cue.kind === 'score') armPanelMove({ type: 'edit', ...at, label: cue.label, source: cue.source });
+        else if (cue.kind === 'ramp') armPanelMove({ type: 'ramp', ...at, forBeats: cue.forBeats, track: cue.track, from: cue.from, to: cue.to, bars: cue.bars });
+        else armPanelMove({ type: 'gate', ...at, forBeats: cue.forBeats, track: cue.track, control: cue.control, enabled: cue.enabled });
     };
 
     // Phase 4: Execute approved timed AI cues (`perform` scope, never `control`) strictly from approved setlists or reviewed drafts.
@@ -2437,25 +2460,20 @@ export default function SonicInterface() {
             if (!editorLayer.current || !isTransportAudioUnlocked()) {
                 return { ok: false, reason: 'user_action_required' };
             }
-            let preferredBar: number | undefined;
             if (cmd.setlistRequestId) {
                 const approved = approvedSetlistsRef.current.get(cmd.setlistRequestId);
                 if (!approved) return { ok: false, reason: 'setlist_not_approved' };
                 if (cmd.cueId) {
                     const found = approved.cues.find(c => c.id === cmd.cueId);
                     if (!found) return { ok: false, reason: 'setlist_not_approved' };
-                    if (found.bar <= snap.bar) return { ok: false, reason: 'cue_already_fired' };
-                    preferredBar = found.bar;
+                    if (!liveTake.isAhead(found.bar, found.beat)) return { ok: false, reason: 'cue_already_fired' };
+                    return { ok: true, targetBar: found.bar };
                 }
             }
             if (cmd.draftRequestId && !reviewedDraftsRef.current.has(cmd.draftRequestId)) {
                 return { ok: false, reason: 'draft_not_approved' };
             }
-            const baseBar = Math.max(snap.bar, cmd.timing.afterBar);
-            const targetBar = preferredBar
-                ?? (cmd.timing.quantize === 'next_bar' ? baseBar + 1 : Math.ceil(baseBar / 8) * 8 + 1);
-            if (targetBar <= snap.bar) return { ok: false, reason: 'cue_already_fired' };
-            return { ok: true, targetBar };
+            return { ok: true, targetBar: plannedBar(cmd.timing, snap.bar) };
         },
         execute(cmd, requestId) {
             if (cmd.action === 'cancel') {
@@ -2470,12 +2488,14 @@ export default function SonicInterface() {
             const currentDocument = () => readPairedDocument().id === initial.id;
             let resolvedSource: string | undefined;
             let resolvedLabel = cmd.label ?? 'AI timed cue';
+            let timing = cmd.timing;
             const ops: LiveMixOperation[] = [];
 
             if (cmd.setlistRequestId) {
                 const approved = approvedSetlistsRef.current.get(cmd.setlistRequestId);
                 const cue = cmd.cueId ? approved?.cues.find(c => c.id === cmd.cueId) : undefined;
                 if (cue) {
+                    timing = { takeId: cmd.timing.takeId, afterBar: cmd.timing.afterBar, quantize: 'next_bar', beat: cue.beat, forBeats: cue.forBeats };
                     resolvedLabel = cmd.label ?? cue.label;
                     if (cue.kind === 'score') {
                         if (cue.source) resolvedSource = cue.source;
@@ -2529,8 +2549,9 @@ export default function SonicInterface() {
 
             const receipt = liveTake.arm({
                 requestId,
-                timing: cmd.timing,
-                targetBar,
+                timing,
+                ...(timing.quantize === 'next_beat' ? {} : { targetBar }),
+                mixerOnly: !resolvedSource,
                 label: resolvedLabel,
                 changes,
                 prepare: async (at, stillArmed) => {
@@ -2636,11 +2657,9 @@ export default function SonicInterface() {
                 return { ok: false, reason: 'invalid_draft' };
             }
             if (snap.state === 'running' && (cmd.targetBar !== undefined || cmd.timing)) {
-                const targetBar = cmd.targetBar
-                    ?? (cmd.timing?.quantize === 'next_bar'
-                        ? Math.max(snap.bar, cmd.timing.afterBar) + 1
-                        : Math.ceil(Math.max(snap.bar, cmd.timing?.afterBar ?? snap.bar) / 8) * 8 + 1);
-                if (targetBar <= snap.bar) return { ok: false, reason: 'late' };
+                const targetBar = cmd.targetBar ?? plannedBar(cmd.timing!, snap.bar);
+                const onNextBeat = cmd.targetBar === undefined && cmd.timing!.quantize === 'next_beat';
+                if (!onNextBeat && !liveTake.isAhead(targetBar, cmd.targetBar ? cmd.beat : cmd.timing!.beat)) return { ok: false, reason: 'late' };
                 return { ok: true, targetBar };
             }
             return { ok: true };
@@ -2694,8 +2713,11 @@ export default function SonicInterface() {
                 }
                 const receipt = liveTake.arm({
                     requestId,
-                    timing: cmd.timing ?? { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar' },
-                    targetBar: checked.targetBar,
+                    timing: cmd.targetBar || !cmd.timing
+                        ? { takeId: snap.takeId, afterBar: snap.bar, quantize: 'next_bar', beat: cmd.beat, forBeats: cmd.forBeats }
+                        : cmd.timing,
+                    ...(cmd.targetBar || cmd.timing?.quantize !== 'next_beat' ? { targetBar: checked.targetBar } : {}),
+                    mixerOnly: !resolvedSource,
                     label: cmd.label ?? 'AI Performer move',
                     changes,
                     prepare: async (at, stillArmed) => {
@@ -2802,6 +2824,11 @@ export default function SonicInterface() {
         let runningSource = readPairedDocument().source;
         const converted: SetlistCue[] = [];
         for (const cue of draft.plan.cues) {
+            const place = {
+                bar: cue.bar,
+                ...(cue.beat !== undefined ? { beat: cue.beat } : {}),
+                ...(cue.forBeats !== undefined ? { forBeats: cue.forBeats } : {}),
+            };
             if (cue.kind === 'score') {
                 let nextSource = cue.source;
                 if (!nextSource && cue.edits?.length) {
@@ -2814,13 +2841,13 @@ export default function SonicInterface() {
                 }
                 if (nextSource) {
                     runningSource = nextSource;
-                    converted.push({ id: cue.id, bar: cue.bar, label: cue.label, kind: 'score', source: nextSource });
+                    converted.push({ id: cue.id, bar: cue.bar, beat: cue.beat, label: cue.label, kind: 'score', source: nextSource });
                 }
             } else if (cue.kind === 'ramp') {
                 if (cue.trackId && cue.to !== undefined) {
                     converted.push({
                         id: cue.id,
-                        bar: cue.bar,
+                        ...place,
                         label: cue.label,
                         kind: 'ramp',
                         track: cue.trackId,
@@ -2832,11 +2859,13 @@ export default function SonicInterface() {
             } else if (cue.kind === 'mixer') {
                 for (const op of cue.operations ?? []) {
                     if (op.type === 'set_mute') {
-                        converted.push({ id: `${cue.id}-${op.trackId}-mute`, bar: cue.bar, label: cue.label, kind: 'gate', track: op.trackId, control: 'mute', enabled: op.muted });
+                        converted.push({ id: `${cue.id}-${op.trackId}-mute`, label: cue.label, kind: 'gate', track: op.trackId, control: 'mute', enabled: op.muted, ...place });
                     } else if (op.type === 'set_solo') {
-                        converted.push({ id: `${cue.id}-${op.trackId}-solo`, bar: cue.bar, label: cue.label, kind: 'gate', track: op.trackId, control: 'solo', enabled: op.solo });
+                        converted.push({ id: `${cue.id}-${op.trackId}-solo`, label: cue.label, kind: 'gate', track: op.trackId, control: 'solo', enabled: op.solo, ...place });
                     } else {
-                        converted.push({ id: `${cue.id}-${op.trackId}-gain`, bar: cue.bar, label: cue.label, kind: 'ramp', track: op.trackId, from: codeMixer.targetStrip(op.trackId).volume, to: op.gain, bars: 1 });
+                        // Without a ramp for this track the fader moves at once, as it does with hosted_perform.
+                        const ramp = cue.ramps?.find(item => item.trackId === op.trackId);
+                        converted.push({ id: `${cue.id}-${op.trackId}-gain`, label: cue.label, kind: 'ramp', track: op.trackId, from: ramp?.from ?? op.gain, to: op.gain, bars: ramp?.durationBars ?? 0, ...place });
                     }
                 }
             } else if (cue.kind === 'slot') {
@@ -2872,16 +2901,9 @@ export default function SonicInterface() {
                 }
             }
             for (const cue of converted) {
-                if (cue.bar <= snap.bar) continue;
-                if (cue.kind === 'slot') continue;
+                if (!liveTake.isAhead(cue.bar, cue.beat)) continue;
                 try {
-                    if (cue.kind === 'score') {
-                        armPanelMove({ type: 'edit', grid: 'next_bar', label: cue.label, targetBar: cue.bar, source: cue.source });
-                    } else if (cue.kind === 'ramp') {
-                        armPanelMove({ type: 'ramp', grid: 'next_bar', track: cue.track, from: cue.from, to: cue.to, bars: cue.bars, targetBar: cue.bar });
-                    } else {
-                        armPanelMove({ type: 'gate', grid: 'next_bar', track: cue.track, control: cue.control, enabled: cue.enabled, targetBar: cue.bar });
-                    }
+                    armSetlistCue(cue);
                 } catch {
                     // Individual cue errors surface in the per-cue status list.
                 }
@@ -3159,7 +3181,7 @@ export default function SonicInterface() {
         // Have every recording ready before bar 1: a sound that is still downloading skips its first hits.
         const scores = [
             { source: doc.source, bar: 1 },
-            ...(setup.setlistCues ?? []).flatMap(cue => cue.kind === 'score' && cue.bar > 1 ? [cue] : []).sort((a, b) => a.bar - b.bar),
+            ...(setup.setlistCues ?? []).flatMap(cue => cue.kind === 'score' && !opensTake(cue) ? [cue] : []).sort((a, b) => a.bar - b.bar),
         ];
         await prepareStudioSamples(scores.map(score => score.source).join('\n'));
         const { silent, standIn } = await loadScoreSounds(scores.map(({ source, bar }, i) => ({
@@ -3324,16 +3346,9 @@ export default function SonicInterface() {
             // F-012: arm pre-built setlist cues on the audio clock.
             if (setup.setlistCues?.length) {
                 for (const cue of setup.setlistCues) {
-                    if (cue.bar <= 1 && cue.kind === 'score') continue;
-                    if (cue.kind === 'slot') continue;
+                    if (cue.kind === 'score' && opensTake(cue)) continue;
                     try {
-                        if (cue.kind === 'score') {
-                            armPanelMove({ type: 'edit', grid: 'next_bar', label: cue.label, targetBar: cue.bar, source: cue.source });
-                        } else if (cue.kind === 'ramp') {
-                            armPanelMove({ type: 'ramp', grid: 'next_bar', track: cue.track, from: cue.from, to: cue.to, bars: cue.bars, targetBar: cue.bar });
-                        } else {
-                            armPanelMove({ type: 'gate', grid: 'next_bar', track: cue.track, control: cue.control, enabled: cue.enabled, targetBar: cue.bar });
-                        }
+                        armSetlistCue(cue);
                     } catch {
                         // Individual invalid/late setlist cues surface in the per-cue status list without aborting the take.
                     }
