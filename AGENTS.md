@@ -6,6 +6,16 @@
 - The main generation path is `/api/agent`, shared with the socket runtime through `src/lib/music-agent`.
 - Strudel output must be valid, track-separated, genre-aware music that users can actually listen to.
 
+## One Folder (user rule, 26 December 2026)
+
+- `D:\Proyectos\StrudelAI-main\StrudelAI-main` is the only StrudelAI folder on this computer. Every agent works there.
+- Never create a worktree, clone or copy, in any place and for any reason, tests included.
+- One agent at a time. The folder is free when it is on `main`, has no changes except the untracked handoff zip, and nobody has an open `task_claim` for it in `../.delegator`.
+- Claim the folder, then make a branch from the newest `origin/main`.
+- When you finish: commit, push the branch, open the pull request, stop your dev server, switch back to `main`, and report that the folder is free.
+- Never run `git reset --hard`, `git clean` or `git stash`, and never switch branches while another agent holds the folder.
+- Test output goes to `scratch/`. Delete large output when the task is done.
+
 ## API Contract
 
 - Keep `/api/agent` request fields stable: `prompt`, `currentCode`, `currentState`, `frequencyData`.
@@ -89,7 +99,7 @@ Each generated track goes through a 7-step pipeline:
 - Shared Workstation Store: `src/store/useWorkstationStore.ts` (Zustand v5) synchronizes 3D GLB hardware controls, the embedded CodeMirror OLED monitor, and the real Strudel + Web Audio engine (`src/lib/audio/workstationMasterBus.ts` + `src/lib/audio/studioMeter.ts`).
 - Modular 3D Model: `public/models/StrudelAI.glb` (generated deterministically by `tools/blender/build_strudel_turntable.py` using Blender 4.5) must expose all 21 independently named, pivot-centered nodes (`Chassis`, `OLED_Frame`, `OLED_Display`, `Platter`, `Vinyl_Record`, `Strobe_LED_Ring`, `Center_Weight`, `Tonearm`, `Knob_Level`, `Knob_Filter`, `Knob_Resonance`, `Knob_Delay`, `Knob_Reverb`, `Knob_Room`, `Pitch_Fader`, `Pad_Drums`, `Pad_Bass`, `Pad_Melody`, `Pad_Voice`, `Pad_FX`, `Brass_Feet`) verified by `test_turntable_glb_contract.ts`.
 
-### Multi-Agent File Ownership (Preserve Peer Edits — Never Reset/Checkout/Stash)
+### Multi-Agent File Ownership (Preserve Peer Edits — Never Reset/Clean/Stash)
 
 - **Antigravity (`AG`):** `mainidea.md`, `skills.md`, `rules.md`, `taskplan.md`, `AGENTS.md`, `docs/STUDIO_3D_WORKSTATION_AGENT_PROMPTS.md`, `docs/design/turntable-3d/*`, `tools/blender/*`, `public/models/StrudelAI.glb`, `src/store/useWorkstationStore.ts`, `src/components/turntable3d/*`, `src/lib/audio/workstationMasterBus.ts`, `src/components/SonicInterface.tsx` (Home 3D workstation mounting), `test_turntable_glb_contract.ts`, `tools/test-3d-workstation-browser.mjs`.
 - **ZCode (`ZC`):** `src/components/oled/*`, `src/components/HomeWorkstationChrome.*`, `src/components/HomeRequestPanel.*`, `src/components/StudioChatDock.*`, `src/components/ArrangeChatCard.module.css`, `src/components/SynplantGarden.tsx` (visual polish), `src/components/workstation.css` (Home/Chat/Grow variables), `test_zcode_3d_oled_and_grow_ui.ts`.
