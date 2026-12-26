@@ -26,9 +26,27 @@ try {
     await page.waitForFunction(() => window.__gardenQaPcm?.recordingReady?.());
     await lab.getByRole('button', { name: 'Mute Drums', exact: true }).click();
 
+    /** Wait until the bass stem actually sounds before capturing a window, so a slow dev compile never starts in silence. */
+    async function waitForBass(label, timeoutMs = 15_000) {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+            await page.evaluate(() => window.__gardenQaPcm.start());
+            await page.waitForTimeout(200);
+            const [pcm] = await page.evaluate(() => window.__gardenQaPcm.stop());
+            const samples = pcm?.chunks?.flatMap(([left]) => left) ?? [];
+            if (samples.length) {
+                let sum = 0;
+                for (let i = 0; i < samples.length; i++) sum += samples[i] ** 2;
+                const rmsDbfs = 10 * Math.log10(sum / samples.length + 1e-12);
+                if (rmsDbfs > -50) return;
+            }
+        }
+        throw new Error(`Timed out after ${timeoutMs} ms waiting for the bass to sound (${label}).`);
+    }
+
     /** The loudest and the quietest 20 ms of two seconds, in dBFS. The recording must cover several kicks. */
-    async function listen() {
-        await page.waitForTimeout(800);
+    async function listen(settleMs = 800) {
+        await page.waitForTimeout(settleMs);
         await page.evaluate(() => window.__gardenQaPcm.start());
         await page.waitForTimeout(2000);
         const [pcm] = await page.evaluate(() => window.__gardenQaPcm.stop());
@@ -45,7 +63,8 @@ try {
     }
     const show = level => `${level.loud.toFixed(1)} dBFS at its loudest, ${(level.loud - level.quiet).toFixed(1)} dB of pumping`;
 
-    const full = await listen();
+    await waitForBass('initial mix');
+    const full = await listen(400);
     assert.ok(full.loud - full.quiet > 6, `The bass must pump: ${show(full)}`);
     await fader.fill('0.5');
     const half = await listen();
@@ -57,7 +76,8 @@ try {
     await fader.fill('1');
     await page.locator('#strudel-code-editor').fill(score('"bass"'));
     await page.getByRole('button', { name: /^(Update|Run) mix$/ }).click();
-    const named = await listen();
+    await waitForBass('named duck target');
+    const named = await listen(400);
     assert.ok(named.loud - named.quiet > 6, `.duck("bass") must duck the bass: ${show(named)}`);
     console.log(`By name:       ${show(named)}`);
 } finally { await qa.close(); }

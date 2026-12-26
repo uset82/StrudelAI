@@ -78,6 +78,7 @@ async function waitFor(check, label, timeout = 30000) {
 }
 
 let socket;
+let requestBrowserClose;
 try {
     const port = await waitFor(
         () => readFile(join(profile, 'DevToolsActivePort'), 'utf8').then((value) => value.split('\n')[0]).catch(() => null),
@@ -134,13 +135,13 @@ try {
         }
         pending.clear();
     });
-    async function send(method, params = {}) {
+    async function send(method, params = {}, timeoutMs = 45_000) {
         const id = ++commandId;
         const message = await new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
                 pending.delete(id);
-                reject(new Error(`Chromium did not respond to ${method} within 45 seconds.`));
-            }, 45_000);
+                reject(new Error(`Chromium did not respond to ${method} within ${Math.round(timeoutMs / 1000)} seconds.`));
+            }, timeoutMs);
             pending.set(id, { timeout, resolve, reject });
             try { socket.send(JSON.stringify({ id, method, params })); }
             catch (error) { clearTimeout(timeout); pending.delete(id); reject(error); }
@@ -186,6 +187,7 @@ try {
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mousePressed' });
         await send('Input.dispatchMouseEvent', { ...point, button: 'left', clickCount: 1, type: 'mouseReleased' });
     }
+    requestBrowserClose = () => send('Browser.close', {}, 2_000);
     await send('Page.enable');
     if (performQa) await send('Network.enable');
     if (networkIsolated) await send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }] });
@@ -694,15 +696,24 @@ try {
     }
     }
 } finally {
-    socket?.close();
     if (joinedTransport || multiPatch || viewLinks) {
         if (browser.exitCode === null && browser.signalCode === null) {
             const stopped = new Promise(done => browser.once('exit', done));
-            browser.kill();
-            await Promise.race([stopped, delay(2_000)]);
+            if (socket?.readyState === WebSocket.OPEN) {
+                await requestBrowserClose?.().catch(() => {});
+                await Promise.race([stopped, delay(2_000, undefined, { ref: false })]);
+            }
+            if (browser.exitCode === null && browser.signalCode === null) {
+                browser.kill();
+                await Promise.race([stopped, delay(2_000, undefined, { ref: false })]);
+            }
         }
+        socket?.close();
         if (dirname(resolve(profile)) === resolve(tmpdir()) && basename(profile).startsWith('aether-browser-')) {
             await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch(() => {});
         }
-    } else browser.kill();
+    } else {
+        socket?.close();
+        browser.kill();
+    }
 }
