@@ -132,6 +132,9 @@ const proc = spawn(findBrowserExecutable(), [
     '--no-default-browser-check',
     '--window-size=1440,900',
     '--autoplay-policy=no-user-gesture-required',
+    // No sound card, so the test is silent. (--mute-audio would make the browser treat the hidden tab
+    // as not playing and run it at the lowest priority, which a listener's tab never gets.)
+    '--disable-audio-output',
     `--user-data-dir=${profileDir}`,
     targetUrl,
 ], { stdio: 'ignore' });
