@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EditorView } from '@codemirror/view';
 import { HomeVoiceControls } from '@/components/HomeVoiceControls';
-import { useWorkstationStore, type OledTab } from '@/store/useWorkstationStore';
+import { effectiveWorkstationBpm, useWorkstationStore, type OledTab } from '@/store/useWorkstationStore';
 import { OledCodeMirrorEditor, runOledCode } from './OledCodeMirrorEditor';
 import { OledCodeAssistant } from './OledCodeAssistant';
 import { inspectStrudel } from './strudelCodeAssist';
+import { readLiveWorkstationPhase } from '@/lib/audio/barBeatPhase';
 import { OledArrangeView, OledGardenView, OledMixView } from './OledSubViews';
 import { OledSpectrumAndMeters } from './OledSpectrumAndMeters';
 import styles from './TurntableOledScreen.module.css';
@@ -23,10 +24,15 @@ const swallow = (event: { stopPropagation(): void }) => event.stopPropagation();
 /** Interactive glass display for the projected hardware and compact layouts. */
 export function TurntableOledScreen({ compact = false }: { compact?: boolean }) {
     const bpm = useWorkstationStore(state => state.bpm);
+    const bars = useWorkstationStore(state => state.bars);
+    const pitchRatio = useWorkstationStore(state => state.pitchRatio);
     const musicalKey = useWorkstationStore(state => state.musicalKey);
     const tab = useWorkstationStore(state => state.oledTab);
     const isPlaying = useWorkstationStore(state => state.isPlaying);
     const isCueing = useWorkstationStore(state => state.isCueing);
+    const quantizeMode = useWorkstationStore(state => state.quantizeMode);
+    const armedQuantizeLabel = useWorkstationStore(state => state.armedQuantizeLabel);
+    const setQuantizeMode = useWorkstationStore(state => state.setQuantizeMode);
     const validationError = useWorkstationStore(state => state.validationError);
     const audioError = useWorkstationStore(state => state.audioError);
     const selected = useWorkstationStore(state => state.selectedStem);
@@ -35,11 +41,30 @@ export function TurntableOledScreen({ compact = false }: { compact?: boolean }) 
     const editor = useRef<EditorView | null>(null);
     const screen = useRef<HTMLElement>(null);
     const expandButton = useRef<HTMLButtonElement>(null);
+    const playStartedAtRef = useRef<number | null>(null);
+    const [phaseLabel, setPhaseLabel] = useState('01 : 01');
     const [expanded, setExpanded] = useState(false);
     const [assist, setAssist] = useState(false);
     const issues = useMemo(() => inspectStrudel(code), [code]);
     const issue = issues[0];
-    const diagnostic = (tab === 'code' && (issue?.message || validationError)) || audioError;
+    const diagnostic = (tab === 'code' ? (issue?.message || validationError) : validationError) || audioError;
+
+    useEffect(() => {
+        if (!isPlaying) {
+            playStartedAtRef.current = null;
+            return;
+        }
+        if (playStartedAtRef.current === null && typeof performance !== 'undefined') {
+            playStartedAtRef.current = performance.now();
+        }
+        const updatePhase = () => {
+            const effBpm = effectiveWorkstationBpm(bpm, pitchRatio);
+            setPhaseLabel(readLiveWorkstationPhase(bars, effBpm, playStartedAtRef.current).label);
+        };
+        updatePhase();
+        const timer = window.setInterval(updatePhase, 120);
+        return () => window.clearInterval(timer);
+    }, [bars, bpm, isPlaying, pitchRatio]);
 
     // Keep the same editor, selection and history when the browser promotes the screen to its top layer.
     const expand = () => {
@@ -65,6 +90,36 @@ export function TurntableOledScreen({ compact = false }: { compact?: boolean }) 
         el.addEventListener('toggle', changed);
         return () => el.removeEventListener('toggle', changed);
     }, []);
+    useEffect(() => {
+        if (!expanded) return;
+        const el = screen.current;
+        if (!el) return;
+        const root = el.closest('[data-testid="studio-presentation"]') ?? document.body;
+        const touched: HTMLElement[] = [];
+        let branch: HTMLElement | null = el;
+        while (branch && branch !== root) {
+            const parentEl: HTMLElement | null = branch.parentElement;
+            if (!parentEl) break;
+            for (const sibling of Array.from(parentEl.children)) {
+                if (
+                    sibling !== branch &&
+                    sibling instanceof HTMLElement &&
+                    sibling.tagName !== 'LINK' &&
+                    sibling.tagName !== 'STYLE' &&
+                    !sibling.inert
+                ) {
+                    sibling.inert = true;
+                    touched.push(sibling);
+                }
+            }
+            branch = parentEl;
+        }
+        return () => {
+            for (const node of touched) {
+                node.inert = false;
+            }
+        };
+    }, [expanded]);
     const returnToCode = () => {
         setTab('code');
         requestAnimationFrame(() => { editor.current?.requestMeasure(); editor.current?.focus(); });
@@ -85,6 +140,19 @@ export function TurntableOledScreen({ compact = false }: { compact?: boolean }) 
         <header className={styles.status}>
             <span className={styles.liveChip} data-live={isPlaying || undefined}>{isPlaying ? '● LIVE' : isCueing ? '● CUEING' : '● STANDBY'}</span>
             <span className={styles.statusValue}>{bpm} BPM</span>
+            <span className={styles.phaseChip} data-live={isPlaying || undefined} data-testid="oled-bar-beat" aria-label="Bar and beat phase">{isPlaying ? phaseLabel : '01 : 01'}</span>
+            <button
+                type="button"
+                className={styles.quantizeBtn}
+                data-live={isPlaying && quantizeMode === '1bar' ? 'true' : undefined}
+                aria-pressed={quantizeMode === '1bar'}
+                aria-label="Quantize launches to 1 bar"
+                title="Quantize stem mutes and live drops to the next 1-bar downbeat"
+                onClick={() => setQuantizeMode(quantizeMode === '1bar' ? 'off' : '1bar')}
+            >
+                Q: {quantizeMode === '1bar' ? '1 BAR' : 'OFF'}
+            </button>
+            {armedQuantizeLabel && <span className={styles.armedBadge} role="status">{armedQuantizeLabel}</span>}
             <span className={styles.statusValue}>{musicalKey.toUpperCase()}</span>
             <span className={styles.statusLabel}>{VIEW_LABELS[tab]}{tab === 'code' && selected ? ' · ' + selected : ''}</span>
             <span className={styles.actions}>

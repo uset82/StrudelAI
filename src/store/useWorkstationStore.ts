@@ -3,6 +3,7 @@ import type { InstrumentType } from '@/types/sonic';
 import { hasStemPattern, printWorkstationScore, readWorkstationScore, SCORE_STEMS, silentTracks } from '@/lib/audio/workstationScore';
 
 export type OledTab = 'code' | 'mix' | 'arrange' | 'garden';
+export type WorkstationQuantizeMode = 'off' | '1bar';
 
 export type WorkstationKnobKey =
     | 'level'
@@ -165,6 +166,8 @@ export interface WorkstationStoreState {
     activeTakeLabel: string;
     lastThought: string | null;
     lastNotice: string | null;
+    quantizeMode: WorkstationQuantizeMode;
+    armedQuantizeLabel: string | null;
     transportBridge: WorkstationTransportBridge | null;
 
     // Actions (shared contract across Antigravity 3D, ZCode OLED, and DeepSeek AI)
@@ -196,6 +199,8 @@ export interface WorkstationStoreState {
     setValidationError: (error: string | null) => void;
     setAudioError: (error: string | null) => void;
     setAudioDebugLine: (line: string | null) => void;
+    setQuantizeMode: (mode: WorkstationQuantizeMode) => void;
+    setArmedQuantizeLabel: (label: string | null) => void;
     applyGeneratedTake: (payload: {
         id?: string;
         label?: string;
@@ -246,6 +251,8 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     activeTakeLabel: '90 BPM Boom-Bap Starter',
     lastThought: null,
     lastNotice: null,
+    quantizeMode: 'off',
+    armedQuantizeLabel: null,
     transportBridge: null,
 
     setOledTab: (oledTab) => set({ oledTab }),
@@ -484,6 +491,8 @@ export const useWorkstationStore = create<WorkstationStoreState>((set, get) => (
     setValidationError: (validationError) => set({ validationError }),
     setAudioError: (audioError) => set({ audioError }),
     setAudioDebugLine: (audioDebugLine) => set({ audioDebugLine }),
+    setQuantizeMode: (quantizeMode) => set({ quantizeMode, ...(quantizeMode === 'off' ? { armedQuantizeLabel: null } : {}) }),
+    setArmedQuantizeLabel: (armedQuantizeLabel) => set({ armedQuantizeLabel }),
 
     applyGeneratedTake: (payload) => set((state) => {
         const parsed = payload.tracks

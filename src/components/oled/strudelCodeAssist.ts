@@ -1,14 +1,33 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
-import { strudelCompletionRange } from '@/lib/strudel/editorCompletions';
+import { strudelCompletionRange, type StrudelCompletion } from '@/lib/strudel/editorCompletions';
 import { HOME_VOICE_SAMPLE, useHomeVoiceSession } from '@/lib/studio/homeVoiceSession';
+import { STUDIO_FUNCTION_NAMES, isOwnSound, isPlayableSound } from '@/lib/studio/strudelVocabulary';
+
+const ALLOWED_FUNCTIONS = new Set<string>(STUDIO_FUNCTION_NAMES);
+const NOTE_LITERAL = /^[a-g][#b]?[0-8]$/i;
+
+function isAllowedCompletion(option: StrudelCompletion, voiceSample?: string): boolean {
+    if (option.type === 'function' || option.type === 'method') {
+        return ALLOWED_FUNCTIONS.has(option.label);
+    }
+    if (option.detail === 'Note') {
+        return NOTE_LITERAL.test(option.label);
+    }
+    if (voiceSample && option.label === voiceSample) {
+        return true;
+    }
+    return isPlayableSound(option.label) || isOwnSound(option.label);
+}
 
 export function strudelCompletions(context: CompletionContext) {
-    const range = strudelCompletionRange(context.state.doc.toString(), context.pos, context.explicit,
-        useHomeVoiceSession.getState().take ? HOME_VOICE_SAMPLE : undefined);
+    const voiceSample = useHomeVoiceSession.getState().take ? HOME_VOICE_SAMPLE : undefined;
+    const range = strudelCompletionRange(context.state.doc.toString(), context.pos, context.explicit, voiceSample);
     if (!range) return null;
+    const filtered = range.options.filter(option => isAllowedCompletion(option, voiceSample));
+    if (!filtered.length) return null;
     const hasArguments = /^\s*\(/.test(context.state.sliceDoc(range.to));
-    const options = range.options.map(option => option.template && !hasArguments ? snippetCompletion(option.template, option) : option);
+    const options = filtered.map(option => option.template && !hasArguments ? snippetCompletion(option.template, option) : option);
     return { from: range.from, to: range.to, options };
 }
 

@@ -39,6 +39,7 @@ export function OledSpectrumAndMeters() {
         let frame = 0;
         let peakHold = 0;
         let peakSettled = 0;
+        let lastA11yUpdate = 0;
         const freq = new Uint8Array(1024);
         const time = new Uint8Array(512);
         const peak = new Uint8Array(512);
@@ -83,7 +84,17 @@ export function OledSpectrumAndMeters() {
                     peakSettled = now;
                 }
                 if (peakRef.current) peakRef.current.style.left = `${Math.min(99, peakHold * 100).toFixed(1)}%`;
-                if (readout.current) readout.current.value = master > 0.0001 ? `${(20 * Math.log10(master)).toFixed(1)}` : '-inf';
+                if (readout.current && now - lastA11yUpdate >= 220) {
+                    lastA11yUpdate = now;
+                    const formatted = master > 0.0001 ? `${(20 * Math.log10(master)).toFixed(1)}` : '-inf';
+                    if (readout.current.value !== formatted) {
+                        readout.current.value = formatted;
+                        readout.current.setAttribute(
+                            'aria-valuetext',
+                            formatted === '-inf' ? 'Silent (-inf dBFS)' : `${formatted} dBFS`,
+                        );
+                    }
+                }
             }
             frame = requestAnimationFrame(tick);
         };
@@ -91,8 +102,8 @@ export function OledSpectrumAndMeters() {
         return () => cancelAnimationFrame(frame);
     }, []);
 
-    return <div className={styles.meters} aria-hidden="true">
-        <div className={styles.meterCard}>
+    return <div className={styles.meters}>
+        <div className={styles.meterCard} aria-hidden="true">
             <div className={styles.meterHeading}>
                 <span>SPECTRUM (16-BAND)</span>
             </div>
@@ -113,7 +124,7 @@ export function OledSpectrumAndMeters() {
             </div>
         </div>
 
-        <div className={styles.outputBlock}>
+        <div className={styles.outputBlock} aria-hidden="true">
             <span className={styles.outputHeading}>OUTPUT (L/R)</span>
             {(['L', 'R'] as const).map((side, index) => <div key={side} className={styles.lrRow}>
                 <i className={styles.lrSide}>{side}</i>
@@ -124,13 +135,13 @@ export function OledSpectrumAndMeters() {
         </div>
 
         <div className={styles.master}>
-            <span className={styles.masterLabel}>MASTER</span>
-            <span className={styles.masterTrack}>
+            <span className={styles.masterLabel} aria-hidden="true">MASTER</span>
+            <span className={styles.masterTrack} aria-hidden="true">
                 {Array.from({ length: SEGMENTS }, (_, index) =>
                     <span key={index} ref={node => { masterRefs.current[index] = node; }} className={styles.segment}/>)}
                 <span ref={peakRef} className={styles.peak}/>
             </span>
-            <output ref={readout} className={styles.headroom}>-inf</output>
+            <output ref={readout} className={styles.headroom} aria-label="Master output level dBFS" data-testid="oled-master-dbfs">-inf</output>
         </div>
     </div>;
 }

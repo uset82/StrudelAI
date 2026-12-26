@@ -56,10 +56,12 @@ export function HomeRequestPanel({
     }, [messages]);
 
     const submit = () => {
-        if ((busy && !chatTransport(draft)) || !draft.trim()) return;
-        lastPrompt.current = draft;
-        onSubmitRequest(draft);
+        const currentText = draft.trim() ? draft : (field.current?.value ?? '');
+        if ((busy && !chatTransport(currentText)) || !currentText.trim()) return;
+        lastPrompt.current = currentText;
+        onSubmitRequest(currentText);
         onDraftChange('');
+        if (field.current && field.current.value) field.current.value = '';
     };
     const onSubmit = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); submit(); };
     const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -131,7 +133,12 @@ export function HomeRequestPanel({
         <form className={styles.composer} onSubmit={onSubmit}>
             <label htmlFor={inputId}>Music request</label>
             <span className={styles.sparkle} aria-hidden="true"><Sparkles /></span>
-            <textarea id={inputId} ref={field} value={draft} onChange={event => onDraftChange(event.target.value)}
+            <textarea id={inputId} ref={field} value={draft}
+                onChange={event => onDraftChange(event.target.value)}
+                onInput={event => {
+                    const next = event.currentTarget.value;
+                    if (next !== draft) onDraftChange(next);
+                }}
                 onKeyDown={onComposerKeyDown} rows={3} placeholder="Ask for a track, a code edit, or an explanation…"
                 aria-describedby={`${inputId}-hint`} autoComplete="off" spellCheck={false}/>
             <button type="button" className={styles.mic} aria-label="Dictate the request" title="Voice input lives in the chat dock"

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
 import { inspectStrudel, strudelCompletions } from './src/components/oled/strudelCodeAssist';
+import { STUDIO_FUNCTION_NAMES, isPlayableSound } from './src/lib/studio/strudelVocabulary';
 
 test('OLED completion distinguishes samples, notes, modifiers and pattern constructors', () => {
     const labels = (doc: string) => strudelCompletions(new CompletionContext(EditorState.create({ doc }), doc.length, true))?.options.map(option => option.label);
@@ -10,6 +11,20 @@ test('OLED completion distinguishes samples, notes, modifiers and pattern constr
     assert.ok(labels('note("c')?.includes('c4'));
     assert.ok(labels('s("bd").')?.includes('gain'));
     assert.ok(labels('st')?.includes('stack'));
+});
+
+test('OLED completions only offer names from strudelVocabulary.ts', () => {
+    const allowedFunctions = new Set<string>(STUDIO_FUNCTION_NAMES);
+    const complete = (doc: string) => strudelCompletions(new CompletionContext(EditorState.create({ doc }), doc.length, true))?.options ?? [];
+    for (const option of complete('')) {
+        assert.ok(allowedFunctions.has(option.label), `Unexpected pattern completion outside strudelVocabulary: ${option.label}`);
+    }
+    for (const option of complete('s("bd").')) {
+        assert.ok(allowedFunctions.has(option.label), `Unexpected modifier completion outside strudelVocabulary: ${option.label}`);
+    }
+    for (const option of complete('s("')) {
+        assert.ok(isPlayableSound(option.label), `Unexpected sound completion outside strudelVocabulary: ${option.label}`);
+    }
 });
 
 test('quick fixes repair only the indicated range', () => {

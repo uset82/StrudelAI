@@ -1,11 +1,21 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Dna } from 'lucide-react';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
+import { readWorkstationScore } from '@/lib/audio/workstationScore';
+import {
+    applyOledGardenTimbreSeed,
+    resolveOledGardenKey,
+    rootSemitoneOfKey,
+    transposeOledScoreToKey,
+    tryTransposeOledScoreToKey,
+} from '@/lib/audio/oledScoreEdits';
 import { useWorkstationStore } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
 import styles from './TurntableOledScreen.module.css';
+
+export { applyOledGardenTimbreSeed, resolveOledGardenKey, transposeOledScoreToKey, tryTransposeOledScoreToKey };
 
 const STEMS: Array<{ id: InstrumentType; label: string; track: InstrumentType }> = [
     { id: 'drums', label: 'Drums', track: 'drums' },
@@ -92,10 +102,10 @@ export function OledArrangeView() {
 }
 
 const GARDEN_NOTES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] as const;
-const GARDEN_KEY_MAP: Record<string, string> = {
-    C: 'C minor', 'C#': 'D minor', D: 'D minor', Eb: 'Eb major',
-    E: 'E minor', F: 'F minor', 'F#': 'G minor', G: 'G minor',
-    Ab: 'Ab major', A: 'A minor', Bb: 'Bb major', B: 'E minor',
+const GARDEN_KEY_MAP: Record<(typeof GARDEN_NOTES)[number], string> = {
+    C: 'C minor', 'C#': 'C# minor', D: 'D minor', Eb: 'Eb minor',
+    E: 'E minor', F: 'F minor', 'F#': 'F# minor', G: 'G minor',
+    Ab: 'Ab minor', A: 'A minor', Bb: 'Bb minor', B: 'B minor',
 };
 
 /** GARDEN: 2-column botanical harmonic rosette + 4 live timbre controls + seed presets. */
@@ -104,20 +114,51 @@ export function OledGardenView() {
     const setKnob = useWorkstationStore(state => state.setKnob);
     const code = useWorkstationStore(state => state.code);
     const setCode = useWorkstationStore(state => state.setCode);
+    const selectedStem = useWorkstationStore(state => state.selectedStem);
+    const isPlaying = useWorkstationStore(state => state.isPlaying);
+    const evaluateLiveCode = useWorkstationStore(state => state.evaluateLiveCode);
     const musicalKey = useWorkstationStore(state => state.musicalKey);
     const setMusicalKey = useWorkstationStore(state => state.setMusicalKey);
-    const seed = /s\("([^"]+)"/.exec(code)?.[1] ?? 'subsoil';
+    const setValidationError = useWorkstationStore(state => state.setValidationError);
+    const [keyNotice, setKeyNotice] = useState<string | null>(null);
+    const parsedScore = readWorkstationScore(code);
+    const focusPattern = (selectedStem && selectedStem !== 'drums' ? parsedScore.tracks[selectedStem] : '') || parsedScore.tracks.melody || parsedScore.tracks.bass || code;
+    const seed = /\.s\(\s*["']([^"']+)["']/.exec(focusPattern)?.[1] ?? 'subsoil';
+    const activeRootSemitone = rootSemitoneOfKey(musicalKey);
 
     const applyTimbreSeed = (synth: string) => {
-        const next = code.includes('.s("')
-            ? code.replace(/\.s\("[^"]+"\)/, `.s("${synth}")`)
-            : `${code}\n// seed: ${synth}`;
+        const next = applyOledGardenTimbreSeed(code, synth, selectedStem);
+        setKeyNotice(null);
         setCode(next);
+        if (isPlaying) {
+            void evaluateLiveCode(next);
+        }
+    };
+
+    const selectRosetteNote = (note: (typeof GARDEN_NOTES)[number]) => {
+        const defaultRoot = GARDEN_KEY_MAP[note].split(' ')[0];
+        const nextKey = resolveOledGardenKey(defaultRoot, musicalKey, code);
+        const result = tryTransposeOledScoreToKey(code, musicalKey, nextKey);
+        if (!result.ok) {
+            const msg = `Kept ${musicalKey}: ${result.reason}`;
+            setKeyNotice(msg);
+            setValidationError(msg);
+            return;
+        }
+        setKeyNotice(null);
+        setValidationError(null);
+        setMusicalKey(nextKey);
+        if (result.code !== code) {
+            setCode(result.code);
+            if (isPlaying) {
+                void evaluateLiveCode(result.code);
+            }
+        }
     };
 
     return <div className={styles.garden}>
-        <div className={styles.gardenRosette} aria-hidden="true">
-            <svg viewBox="0 0 140 140" className={styles.gardenSvg}>
+        <div className={styles.gardenRosette}>
+            <svg viewBox="0 0 140 140" className={styles.gardenSvg} role="group" aria-label="Musical key selector">
                 <circle cx="70" cy="70" r="62" fill="#070f0b" stroke="#294033" strokeWidth="1.5"/>
                 <circle cx="70" cy="70" r="46" fill="none" stroke="#1b2c22" strokeWidth="1" strokeDasharray="2 2"/>
                 {GARDEN_NOTES.map((note, idx) => {
@@ -127,8 +168,17 @@ export function OledGardenView() {
                     const ty = 70 + Math.sin(ang) * reach;
                     const lx = 70 + Math.cos(ang) * 55;
                     const ly = 70 + Math.sin(ang) * 55;
-                    const active = musicalKey.startsWith(note);
-                    return <g key={note} onClick={() => setMusicalKey(GARDEN_KEY_MAP[note] ?? 'C minor')} style={{ cursor: 'pointer' }}>
+                    const active = rootSemitoneOfKey(note) === activeRootSemitone;
+                    return <g key={note} role="button" tabIndex={0} aria-label={`Transpose key to ${note}`}
+                        aria-pressed={active} data-key-petal={note}
+                        onClick={() => selectRosetteNote(note)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault();
+                                selectRosetteNote(note);
+                            }
+                        }}
+                        style={{ cursor: 'pointer' }}>
                         <path
                             d={`M 70 70 Q ${70 + Math.cos(ang + 0.22) * (reach * 0.6)} ${70 + Math.sin(ang + 0.22) * (reach * 0.6)} ${tx} ${ty}`}
                             fill="none"
@@ -168,6 +218,7 @@ export function OledGardenView() {
                         {timbre}
                     </button>)}
             </div>
+            {keyNotice && <p className={styles.gardenNotice} role="status" data-testid="oled-garden-notice">{keyNotice}</p>}
         </div>
     </div>;
 }

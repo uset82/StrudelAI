@@ -7,12 +7,14 @@ import * as THREE from 'three';
 import { GROW } from '@/lib/studio/growThemeTokens';
 import { hasStemPattern } from '@/lib/audio/workstationScore';
 import {
+    DEFAULT_WORKSTATION_KNOBS,
     knobToFilterHz,
     knobToLevelGain,
     useWorkstationStore,
     type WorkstationKnobKey,
 } from '@/store/useWorkstationStore';
 import type { InstrumentType } from '@/types/sonic';
+import { OledPerformanceMacros } from '@/components/oled/OledPerformanceMacros';
 import { TurntableOledScreen } from '@/components/oled/TurntableOledScreen';
 import {
     OLED_HTML_HEIGHT,
@@ -20,6 +22,7 @@ import {
     TurntableRig3D,
     type HardwareHudStatus,
     type OledCss3dTransform,
+    type ProjectedHardwareControls,
 } from './TurntableRig3D';
 import '@/styles/optical-key.css';
 import styles from './WorkstationCanvas3D.module.css';
@@ -95,7 +98,17 @@ const ACCESSIBLE_KNOBS: Array<{
     { key: 'room', label: 'ROOM', format: (v) => `${Math.round(v * 100)}%` },
 ];
 
-function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallback?: boolean }) {
+function KeyboardAccessibleControls({
+    visibleFallback = false,
+    projected = null,
+    onHudChange,
+    onPadPress,
+}: {
+    visibleFallback?: boolean;
+    projected?: ProjectedHardwareControls | null;
+    onHudChange?: (hud: HardwareHudStatus | null) => void;
+    onPadPress?: (stem: InstrumentType) => void;
+}) {
     const stemMuted = useWorkstationStore((s) => s.stemMuted);
     const launchStem = useWorkstationStore((s) => s.launchStem);
     const toggleStemSolo = useWorkstationStore((s) => s.toggleStemSolo);
@@ -106,30 +119,85 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
     const setKnob = useWorkstationStore((s) => s.setKnob);
     const pitchRatio = useWorkstationStore((s) => s.pitchRatio);
     const setPitchRatio = useWorkstationStore((s) => s.setPitchRatio);
-    const resetControls = useWorkstationStore((s) => s.resetControls);
+    const overlayDragRef = useRef<
+        | { kind: 'knob'; key: WorkstationKnobKey; label: string; format: (v: number) => string; startY: number; startValue: number }
+        | { kind: 'pitch'; startY: number; startRatio: number }
+        | null
+    >(null);
+
+    const isProjectedOverlay = Boolean(projected) && !visibleFallback;
 
     return (
         <div
-            className={visibleFallback ? styles.knobGroup : styles.srOnlyHardware}
+            className={
+                visibleFallback
+                    ? styles.knobGroup
+                    : isProjectedOverlay
+                      ? styles.projectedHardwareOverlay
+                      : styles.srOnlyHardware
+            }
             role="group"
             aria-label="3D workstation hardware controls"
             data-testid="workstation-hardware-strip"
         >
-            <div className={styles.padGroup} role="group" aria-label="Stem performance pads">
+            <div className={isProjectedOverlay ? styles.projectedLayer : styles.padGroup} role="group" aria-label="Stem performance pads">
                 {ACCESSIBLE_PADS.map((pad) => {
                     const active = isPlaying && hasStemPattern(tracks[pad.stem]) && !stemMuted[pad.stem]
                         && (!Object.values(stemSolo).some(Boolean) || stemSolo[pad.stem]);
+                    const pos = isProjectedOverlay ? projected?.pads[pad.stem] : undefined;
                     return (
                         <button
                             key={pad.stem}
                             type="button"
-                            className={`${styles.padBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}`}
+                            className={
+                                isProjectedOverlay
+                                    ? styles.projectedPadTarget
+                                    : `${styles.padBtn} optical-key optical-key--tab${active ? ' optical-key--alive' : ''}`
+                            }
+                            style={pos ? { left: `${pos.leftPct}%`, top: `${pos.topPct}%` } : undefined}
                             data-pad-stem={pad.stem}
+                            data-stem-state={active ? 'playing' : 'muted'}
                             aria-pressed={active}
                             aria-label={pad.stem === 'voice' ? 'Voice recorder' : `${active ? 'Mute' : 'Launch'} ${pad.label}`}
-                            onClick={event => {
-                                if (event.shiftKey) toggleStemSolo(pad.stem);
-                                else void launchStem(pad.stem);
+                            title={
+                                pad.stem === 'voice'
+                                    ? 'Record or toggle live microphone vocal loop'
+                                    : active
+                                      ? `${pad.label} stem is currently playing. Activate to mute, or Shift+Click to solo.`
+                                      : `${pad.label} stem is currently muted or idle. Activate to launch.`
+                            }
+                            onPointerEnter={
+                                isProjectedOverlay
+                                    ? () =>
+                                          onHudChange?.({
+                                              label: pad.label,
+                                              value: `${pad.stem === 'voice' ? 'Voice recorder' : active ? 'Mute' : 'Launch'} · Shift+Click Solo`,
+                                          })
+                                    : undefined
+                            }
+                            onPointerLeave={isProjectedOverlay ? () => onHudChange?.(null) : undefined}
+                            onContextMenu={(event) => {
+                                if (!isProjectedOverlay) return;
+                                event.preventDefault();
+                                onPadPress?.(pad.stem);
+                                const willSolo = !useWorkstationStore.getState().stemSolo[pad.stem];
+                                toggleStemSolo(pad.stem);
+                                onHudChange?.({ label: pad.label, value: willSolo ? 'SOLOED ●' : 'UNSOLOED' });
+                            }}
+                            onClick={(event) => {
+                                onPadPress?.(pad.stem);
+                                if (event.shiftKey) {
+                                    const willSolo = !useWorkstationStore.getState().stemSolo[pad.stem];
+                                    toggleStemSolo(pad.stem);
+                                    onHudChange?.({ label: pad.label, value: willSolo ? 'SOLOED ●' : 'UNSOLOED' });
+                                } else {
+                                    void launchStem(pad.stem);
+                                    const nextMuted = useWorkstationStore.getState().stemMuted[pad.stem];
+                                    onHudChange?.({
+                                        label: pad.label,
+                                        value: pad.stem === 'voice' ? 'VOICE' : nextMuted ? 'MUTED' : 'LAUNCH',
+                                    });
+                                }
                             }}
                         >
                             {pad.label}
@@ -138,49 +206,246 @@ function KeyboardAccessibleControls({ visibleFallback = false }: { visibleFallba
                 })}
             </div>
 
-            <div className={styles.knobGroup}>
-                {ACCESSIBLE_KNOBS.map((knob) => (
-                    <label key={knob.key} className={styles.knobControl}>
-                        <span>
-                            {knob.label} <strong>{knob.format(knobs[knob.key])}</strong>
-                        </span>
+            <div className={isProjectedOverlay ? styles.projectedLayer : styles.knobGroup}>
+                {ACCESSIBLE_KNOBS.map((knob) => {
+                    const pos = isProjectedOverlay ? projected?.knobs[knob.key] : undefined;
+                    const formatted = knob.format(knobs[knob.key]);
+                    const inputNode = (
                         <input
+                            key={knob.key}
                             type="range"
                             min={0}
                             max={1}
                             step={0.01}
                             value={knobs[knob.key]}
                             aria-label={`${knob.label} knob`}
+                            aria-valuetext={formatted}
+                            title={`${knob.label}: ${formatted} · Drag vertically, scroll, or fill`}
                             data-knob={knob.key}
-                            onChange={(e) => setKnob(knob.key, Number(e.target.value))}
+                            className={isProjectedOverlay ? styles.projectedKnobTarget : undefined}
+                            style={pos ? { left: `${pos.leftPct}%`, top: `${pos.topPct}%` } : undefined}
+                            onChange={(e) => {
+                                const next = Number(e.target.value);
+                                setKnob(knob.key, next);
+                                onHudChange?.({ label: knob.label, value: knob.format(next) });
+                            }}
+                            onPointerEnter={
+                                isProjectedOverlay
+                                    ? () => onHudChange?.({ label: knob.label, value: `${formatted} · Drag / Scroll` })
+                                    : undefined
+                            }
+                            onPointerLeave={
+                                isProjectedOverlay
+                                    ? () => {
+                                          if (!overlayDragRef.current) onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onPointerDown={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (e.button !== 0) return;
+                                          e.preventDefault();
+                                          e.currentTarget.focus({ preventScroll: true });
+                                          e.currentTarget.setPointerCapture(e.pointerId);
+                                          overlayDragRef.current = {
+                                              kind: 'knob',
+                                              key: knob.key,
+                                              label: knob.label,
+                                              format: knob.format,
+                                              startY: e.clientY,
+                                              startValue: knobs[knob.key],
+                                          };
+                                          onHudChange?.({ label: knob.label, value: formatted });
+                                      }
+                                    : undefined
+                            }
+                            onPointerMove={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          const drag = overlayDragRef.current;
+                                          if (!drag || drag.kind !== 'knob' || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                                          const dy = drag.startY - e.clientY;
+                                          const sensitivity = e.shiftKey ? 0.0012 : 0.0052;
+                                          const next = Math.max(0, Math.min(1, drag.startValue + dy * sensitivity));
+                                          setKnob(knob.key, next);
+                                          onHudChange?.({ label: knob.label, value: knob.format(next) });
+                                      }
+                                    : undefined
+                            }
+                            onPointerUp={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                                              e.currentTarget.releasePointerCapture(e.pointerId);
+                                          }
+                                          overlayDragRef.current = null;
+                                          onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onPointerCancel={
+                                isProjectedOverlay
+                                    ? () => {
+                                          overlayDragRef.current = null;
+                                          onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onWheel={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (!e.deltaY) return;
+                                          e.preventDefault();
+                                          const dir = e.deltaY < 0 ? 1 : -1;
+                                          const next = Math.max(0, Math.min(1, knobs[knob.key] + dir * 0.03));
+                                          setKnob(knob.key, next);
+                                          onHudChange?.({ label: knob.label, value: knob.format(next) });
+                                      }
+                                    : undefined
+                            }
+                            onDoubleClick={
+                                isProjectedOverlay
+                                    ? () => {
+                                          const def = DEFAULT_WORKSTATION_KNOBS[knob.key];
+                                          setKnob(knob.key, def);
+                                          onHudChange?.({ label: knob.label, value: knob.format(def) });
+                                      }
+                                    : undefined
+                            }
                         />
-                    </label>
-                ))}
+                    );
+                    if (isProjectedOverlay) return inputNode;
+                    return (
+                        <label key={knob.key} className={styles.knobControl}>
+                            <span>
+                                {knob.label} <strong>{formatted}</strong>
+                            </span>
+                            {inputNode}
+                        </label>
+                    );
+                })}
 
-                <label className={styles.knobControl}>
-                    <span>
-                        PITCH <strong>{pitchRatio >= 0 ? '+' : ''}{(pitchRatio * 100).toFixed(1)}%</strong>
-                    </span>
-                    <input
-                        type="range"
-                        min={-0.08}
-                        max={0.08}
-                        step={0.005}
-                        value={pitchRatio}
-                        aria-label="PITCH fader"
-                        data-control="pitch-fader"
-                        onChange={(e) => setPitchRatio(Number(e.target.value))}
-                    />
-                </label>
-
-                <button
-                    type="button"
-                    className={styles.resetBtn}
-                    onClick={resetControls}
-                    aria-label="Reset hardware controls"
-                >
-                    Reset
-                </button>
+                {(() => {
+                    const pitchFormatted = `${pitchRatio >= 0 ? '+' : ''}${(pitchRatio * 100).toFixed(1)}%`;
+                    const pitchPos = isProjectedOverlay ? projected?.pitch : undefined;
+                    const pitchInput = (
+                        <input
+                            type="range"
+                            min={-0.08}
+                            max={0.08}
+                            step={0.005}
+                            value={pitchRatio}
+                            aria-label="PITCH fader"
+                            aria-valuetext={pitchFormatted}
+                            title={`PITCH: ${pitchFormatted} · Drag vertically or double-click to reset`}
+                            data-control="pitch-fader"
+                            className={isProjectedOverlay ? styles.projectedPitchTarget : undefined}
+                            style={pitchPos ? { left: `${pitchPos.leftPct}%`, top: `${pitchPos.topPct}%` } : undefined}
+                            onChange={(e) => {
+                                const next = Number(e.target.value);
+                                setPitchRatio(next);
+                                onHudChange?.({
+                                    label: 'PITCH',
+                                    value: `${next >= 0 ? '+' : ''}${(next * 100).toFixed(1)}%`,
+                                });
+                            }}
+                            onPointerEnter={
+                                isProjectedOverlay
+                                    ? () => onHudChange?.({ label: 'PITCH', value: `${pitchFormatted} · Drag / Dbl-Click Reset` })
+                                    : undefined
+                            }
+                            onPointerLeave={
+                                isProjectedOverlay
+                                    ? () => {
+                                          if (!overlayDragRef.current) onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onPointerDown={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (e.button !== 0) return;
+                                          e.preventDefault();
+                                          e.currentTarget.focus({ preventScroll: true });
+                                          e.currentTarget.setPointerCapture(e.pointerId);
+                                          overlayDragRef.current = {
+                                              kind: 'pitch',
+                                              startY: e.clientY,
+                                              startRatio: pitchRatio,
+                                          };
+                                          onHudChange?.({ label: 'PITCH', value: pitchFormatted });
+                                      }
+                                    : undefined
+                            }
+                            onPointerMove={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          const drag = overlayDragRef.current;
+                                          if (!drag || drag.kind !== 'pitch' || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                                          const dy = drag.startY - e.clientY;
+                                          const sensitivity = e.shiftKey ? 0.00025 : 0.00095;
+                                          const next = Math.max(-0.08, Math.min(0.08, drag.startRatio + dy * sensitivity));
+                                          setPitchRatio(next);
+                                          const snapped = Math.abs(next) < 0.004 ? 0 : next;
+                                          onHudChange?.({
+                                              label: 'PITCH',
+                                              value: `${snapped >= 0 ? '+' : ''}${(snapped * 100).toFixed(1)}%`,
+                                          });
+                                      }
+                                    : undefined
+                            }
+                            onPointerUp={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                                              e.currentTarget.releasePointerCapture(e.pointerId);
+                                          }
+                                          overlayDragRef.current = null;
+                                          onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onPointerCancel={
+                                isProjectedOverlay
+                                    ? () => {
+                                          overlayDragRef.current = null;
+                                          onHudChange?.(null);
+                                      }
+                                    : undefined
+                            }
+                            onWheel={
+                                isProjectedOverlay
+                                    ? (e) => {
+                                          if (!e.deltaY) return;
+                                          e.preventDefault();
+                                          const dir = e.deltaY < 0 ? 1 : -1;
+                                          const next = Math.max(-0.08, Math.min(0.08, pitchRatio + dir * 0.005));
+                                          setPitchRatio(next);
+                                          onHudChange?.({ label: 'PITCH', value: `${next >= 0 ? '+' : ''}${(next * 100).toFixed(1)}%` });
+                                      }
+                                    : undefined
+                            }
+                            onDoubleClick={
+                                isProjectedOverlay
+                                    ? () => {
+                                          setPitchRatio(0);
+                                          onHudChange?.({ label: 'PITCH', value: '+0.0%' });
+                                      }
+                                    : undefined
+                            }
+                        />
+                    );
+                    if (isProjectedOverlay) return pitchInput;
+                    return (
+                        <label className={styles.knobControl}>
+                            <span>
+                                PITCH <strong>{pitchFormatted}</strong>
+                            </span>
+                            {pitchInput}
+                        </label>
+                    );
+                })()}
             </div>
         </div>
     );
@@ -200,6 +465,8 @@ export function WorkstationCanvas3D() {
         typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false,
     );
     const [activeHud, setActiveHud] = useState<HardwareHudStatus | null>(null);
+    const [projectedControls, setProjectedControls] = useState<ProjectedHardwareControls | null>(null);
+    const pressPadRef = useRef<((stem: InstrumentType) => void) | null>(null);
     const oledViewportRef = useRef<HTMLDivElement>(null);
     const oledPlaneRef = useRef<HTMLDivElement>(null);
     const renderedGlass = useRef<{ plane: HTMLDivElement; transform: string } | null>(null);
@@ -232,6 +499,10 @@ export function WorkstationCanvas3D() {
         <div className={styles.fallbackShell} data-testid="workstation-3d-fallback">
             <TurntableOledScreen compact={isCompact} />
             <KeyboardAccessibleControls visibleFallback />
+            <OledPerformanceMacros
+                showReset
+                onReset={() => setActiveHud({ label: 'HARDWARE', value: 'CONTROLS RESET' })}
+            />
         </div>
     );
 
@@ -319,11 +590,21 @@ export function WorkstationCanvas3D() {
                             <Suspense fallback={null}>
                                 <TurntableRig3D
                                     onOledTransform={applyOledTransform}
+                                    onHardwareProjection={setProjectedControls}
                                     onHudChange={setActiveHud}
+                                    pressPadRef={pressPadRef}
                                     reducedMotion={reducedMotion}
                                 />
                             </Suspense>
                         </Canvas>
+
+                        {!isCompact && projectedControls && (
+                            <KeyboardAccessibleControls
+                                projected={projectedControls}
+                                onHudChange={setActiveHud}
+                                onPadPress={(stem) => pressPadRef.current?.(stem)}
+                            />
+                        )}
 
                         {activeHud && (
                             <div className={styles.liveControlHud} role="status" aria-live="polite">
@@ -333,7 +614,7 @@ export function WorkstationCanvas3D() {
                         )}
                     </div>
 
-                    <KeyboardAccessibleControls />
+                    {(isCompact || !projectedControls) && <KeyboardAccessibleControls />}
                     <div ref={oledViewportRef} className={styles.oledCss3dViewport}>
                         <div ref={oledPlaneRef} className={styles.oledCss3dPlane}>
                             <div className={styles.oledHtmlWrapper}
@@ -343,6 +624,10 @@ export function WorkstationCanvas3D() {
                             </div>
                         </div>
                     </div>
+                    <OledPerformanceMacros
+                        showReset
+                        onReset={() => setActiveHud({ label: 'HARDWARE', value: 'CONTROLS RESET' })}
+                    />
                 </CanvasErrorBoundary>
             ) : fallbackPanel}
         </div>
