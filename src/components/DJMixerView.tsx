@@ -5,14 +5,14 @@ import '../styles/optical-key.css';
 import './instruments.css';
 
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Crosshair, Disc3, Gauge, ListMusic, Pause, Play, Radio, RotateCcw, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
+import { Activity, ChevronsLeft, ChevronsRight, Crosshair, Disc3, Gauge, ListMusic, Pause, Play, Radio, RotateCcw, SlidersHorizontal, Sparkles, Zap } from 'lucide-react';
 import { AudioDeck, type DeckLoop } from '@/lib/dj/audio-deck';
 import { TurntableScratchController } from '@/lib/dj/turntableScratchEngine';
 import { createDjDeckFxChain, type DjDeckFxChain } from '@/lib/dj/deckFxChain';
 import { openDjTabAudioStream, supportsDjTabAudioCapture, type DjTabAudioSession } from '@/lib/dj/tabAudioCapture';
 import { djFilterSweep, renderDjPreviewWav, type DjPreListenResult, type DjSmartTransitionStyle } from '@/lib/dj/preListenRender';
 import { createDjSplitCueRouter } from '@/lib/dj/splitCueOutput';
-import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
+import { DJ_GRID_MAX_BPM, DJ_GRID_MIN_BPM, keepBeat, nearestBeat, parseDjBeatgrid, planDjPhaseAlignment, type DjBeatgrid } from '@/lib/dj/beatgrid';
 import demoTracks from '@/lib/dj/demo-tracks.json';
 import { getDjDownload } from '@/lib/dj/downloadCatalog';
 import { DJ_FILE_ACCEPT, DJ_FILE_DECODE_SAMPLE_RATE, djPcmBytes, djWaveformPeaks, hasDjAudioFileSignature, validateDjDecodedAudio, validateDjLocalFile, type DjFileOrigin } from '@/lib/dj/media';
@@ -135,6 +135,8 @@ type DjAudio = {
 const INITIAL_PCM_LEVEL = { a: SILENCE_FLOOR_DBFS, b: SILENCE_FLOOR_DBFS, master: SILENCE_FLOOR_DBFS };
 
 const PAD_LOOP_BEATS = [1, 2, 4, 8] as const;
+const JUMP_BEATS = [1, 2, 4, 8, 16, 32] as const;
+interface BeatJump { ready: boolean; snap: boolean; beats: number; onSnap: () => void; onBeats: (beats: number) => void; onJump: (beats: number) => void }
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const clampIndex = (i: number, length: number) => Math.max(0, Math.min(i, Math.max(0, length - 1)));
@@ -380,6 +382,9 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
     const [pitchPlayCentsB, setPitchPlayCentsB] = useState(0);
     const [hotcuesA, setHotcuesA] = useState<Array<number | null>>([null, null, null, null]);
     const [hotcuesB, setHotcuesB] = useState<Array<number | null>>([null, null, null, null]);
+    /** Hot cues are set on the beat, and jumps keep the count. */
+    const [snap, setSnap] = useState<Record<DeckId, boolean>>({ A: true, B: true });
+    const [jumpBeats, setJumpBeats] = useState<Record<DeckId, number>>({ A: 4, B: 4 });
     const [editReview, setEditReview] = useState<DeckReview | null>(null);
     const sourceGeneration = useRef(0);
     const [sourceReview, setSourceReview] = useState<{ plan: DjSourceLoopPlan; stamp: string; generation: number; title: string } | null>(null);
@@ -1643,7 +1648,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         });
     }, []);
 
-    const handlePadPress = useCallback((deck: DeckId, padIndex: number, requestedMode?: PadMode) => {
+    /** `padIndex` counts beats, forward or back, when the mode is a jump. */
+    const handlePadPress = useCallback((deck: DeckId, padIndex: number, requestedMode?: PadMode | 'jump') => {
         cancelPendingDemo('Set load cancelled after a performance pad action. Your deck selections are unchanged.');
         const mode = requestedMode ?? (deck === 'A' ? padModeA : padModeB);
         const isShift = !requestedMode && (deck === 'A' ? shiftA : shiftB);
@@ -1681,6 +1687,36 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
             }
             return audioDeck;
         };
+
+        const setLoopAfter = (jumped: { loop: DeckLoop }) => rememberLoop(deck, jumped.loop.enabled ? jumped.loop : null);
+        /** Play on from there at once. With Snap, a track that already plays keeps its count. */
+        const jumpTo = (audioDeck: AudioDeck, sec: number) => {
+            const beats = audioDeck.isPlaying() && snap[deck] && item.kind === 'uploaded' ? item.bpm : null;
+            const jumped = audioDeck.jump(position => beats ? keepBeat(beats, position, sec) : sec);
+            if (jumped) setLoopAfter(jumped);
+            else audioDeck.seek(sec);
+            audioDeck.play();
+            if (audioDeck.isPlaying()) setPlaying(true);
+            return jumped?.offsetSec ?? sec;
+        };
+
+        if (mode === 'jump') {
+            if (item.kind !== 'uploaded' || item.bpm === null) return;
+            const seconds = padIndex * 60 / item.bpm;
+            maybeInvalidateTransition({ kind: 'beat_jump', deck });
+            cancelScheduledSeekOnly();
+            void prepareRecording().then((audioDeck) => {
+                if (!audioDeck) return;
+                const jumped = audioDeck.jump(position => position + seconds, { moveLoop: true });
+                if (!jumped) {
+                    setBeatMatchStatus(`Deck ${deck} has no ${Math.abs(padIndex)} beats ${padIndex > 0 ? 'left' : 'before this point'}.`);
+                    return;
+                }
+                setLoopAfter(jumped);
+                markCueEvent({ type: 'pad', deck, assetId: item.id, value: padIndex, padMode: 'jump', label: 'beat_jump', trackOffsetSeconds: jumped.offsetSec });
+            }).catch(() => setBeatMatchStatus('Could not access the deck audio for this jump.'));
+            return;
+        }
 
         if (mode === 'sampler') {
             maybeInvalidateTransition({ kind: 'sampler_pad', deck });
@@ -1738,7 +1774,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
 
             void prepareRecording().then((audioDeck) => {
                 if (!audioDeck) return;
-                const now = audioDeck.getCurrentTimeSec();
+                const heard = audioDeck.getCurrentTimeSec();
+                const now = grid && snap[deck] ? Math.min(nearestBeat(grid.bpm, grid.downbeatSec, heard), audioDeck.getDurationSec()) : heard;
 
                 if (cue == null) {
                     if (deck === 'A') {
@@ -1759,10 +1796,8 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 }
 
                 if (!isShift) {
-                    audioDeck.seek(cue);
-                    audioDeck.play();
-                    if (audioDeck.isPlaying()) setPlaying(true);
-                    markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'hotcue', padIndex, label: 'recall', trackOffsetSeconds: cue });
+                    const at = jumpTo(audioDeck, cue);
+                    markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'hotcue', padIndex, label: 'recall', trackOffsetSeconds: at });
                 }
             }).catch(() => setBeatMatchStatus('Could not access the deck audio for this cue.'));
 
@@ -1838,11 +1873,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                 const beatsFromDownbeat = (t - grid.downbeatSec) / beatLenSec;
                 const bar = Math.max(0, Math.floor(beatsFromDownbeat / 4));
                 const barStart = grid.downbeatSec + bar * 4 * beatLenSec;
-                const target = barStart + clamp(padIndex, 0, 3) * beatLenSec;
-
-                audioDeck.seek(target);
-                audioDeck.play();
-                if (audioDeck.isPlaying()) setPlaying(true);
+                const target = jumpTo(audioDeck, barStart + clamp(padIndex, 0, 3) * beatLenSec);
                 markCueEvent({ type: 'pad', deck, assetId: item.id, padMode: 'slicer', padIndex, label: 'slice', trackOffsetSeconds: target });
             }).catch(() => setBeatMatchStatus('Could not access the deck audio for this slice.'));
         }
@@ -1868,9 +1899,19 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
         releasePadLoop,
         shiftA,
         shiftB,
+        snap,
         tabLabelA,
         tabLabelB,
     ]);
+    const beatJump = (deck: DeckId): BeatJump => {
+        const item = deck === 'A' ? deckAItem : deckBItem;
+        return {
+            ready: item.kind === 'uploaded' && item.bpm !== null, snap: snap[deck], beats: jumpBeats[deck],
+            onSnap: () => setSnap(now => ({ ...now, [deck]: !now[deck] })),
+            onBeats: beats => setJumpBeats(now => ({ ...now, [deck]: beats })),
+            onJump: beats => handlePadPress(deck, beats, 'jump'),
+        };
+    };
 
     const handlePadRelease = useCallback((deck: DeckId, padIndex: number) => {
         const mode = deck === 'A' ? padModeA : padModeB;
@@ -3195,6 +3236,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         isCueActive={cueDeck === 'A'}
                         onToggleCue={() => toggleReference('A')}
                         onPadPress={(i) => handlePadPress('A', i)}
+                        jump={beatJump('A')}
                         onPadRelease={(i) => handlePadRelease('A', i)}
                     />
 
@@ -3478,6 +3520,7 @@ export function DJMixerView({ bpm = 120, active = true, ownsClock = false, trans
                         isCueActive={cueDeck === 'B'}
                         onToggleCue={() => toggleReference('B')}
                         onPadPress={(i) => handlePadPress('B', i)}
+                        jump={beatJump('B')}
                         onPadRelease={(i) => handlePadRelease('B', i)}
                     />
                 </div>
@@ -3704,6 +3747,7 @@ function DeckPanel({
     onToggleCue,
     onPadPress,
     onPadRelease,
+    jump,
 }: {
     deckId: DeckId;
     panelId: string;
@@ -3746,6 +3790,7 @@ function DeckPanel({
     onToggleCue: () => void;
     onPadPress: (i: number) => void;
     onPadRelease: (i: number) => void;
+    jump: BeatJump;
 }) {
     const tempoPercent = Math.round((speed - 1) * 100);
     const tempoKnob = clamp((speed - 0.5) / 1.5, 0, 1);
@@ -3917,6 +3962,17 @@ function DeckPanel({
                         >
                             Shift
                         </button>}
+                        {isUploaded && <button
+                            type="button"
+                            onClick={jump.onSnap}
+                            className={`optical-key optical-key--fit ${padStyles.modeKey}`}
+                            aria-label={`${deckId} snap`}
+                            aria-pressed={jump.snap}
+                            disabled={!jump.ready}
+                            title={jump.ready ? 'Hot cues sit on the beat, and jumps stay in time' : 'Set BPM in the beatgrid to use Snap.'}
+                        >
+                            Snap
+                        </button>}
                     </div>
                 </div>
 
@@ -4002,6 +4058,17 @@ function DeckPanel({
                         );
                     })}
                 </div>
+                {isUploaded && <div className={padStyles.jump} role="group" aria-label={`Deck ${deckId} beat jump`} title={jump.ready ? undefined : 'Set BPM in the beatgrid to jump by beats.'}>
+                    {([-1, 1] as const).map(direction => (
+                        <button key={direction} type="button" className="optical-key optical-key--secondary" disabled={!jump.ready} onClick={() => jump.onJump(direction * jump.beats)}
+                            style={{ order: direction }} aria-label={`Deck ${deckId} jump ${direction < 0 ? 'back' : 'ahead'} ${jump.beats} ${jump.beats > 1 ? 'beats' : 'beat'}`}>
+                            {direction < 0 ? <ChevronsLeft size={15} aria-hidden="true" /> : <ChevronsRight size={15} aria-hidden="true" />}
+                        </button>
+                    ))}
+                    <select value={jump.beats} disabled={!jump.ready} aria-label={`Deck ${deckId} jump length`} onChange={event => jump.onBeats(Number(event.target.value))}>
+                        {JUMP_BEATS.map(beats => <option key={beats} value={beats}>{beats} {beats > 1 ? 'beats' : 'beat'}</option>)}
+                    </select>
+                </div>}
             </div>
         </div>
     );

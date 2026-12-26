@@ -247,6 +247,35 @@ export class AudioDeck {
         return true;
     }
 
+    /**
+     * Jump without losing time: the new place starts on the audio clock at the moment the old one stops.
+     * `target` gets the track position of that moment and gives the new one. A running loop moves along or is left
+     * when the jump leads out of it. Null when the jump, or the moved loop, would leave the track.
+     */
+    jump(target: (positionSec: number) => number, { moveLoop = false } = {}): { offsetSec: number; loop: DeckLoop } | null {
+        this.cancelScheduledSeek();
+        const buf = this.buffer;
+        if (!buf || this.isScratching()) return null;
+        // The sound card is fed one buffer ahead: a cut inside that buffer would come too late.
+        const sounding = this.isActivelySounding(), when = this.ctx.currentTime + Math.max(0.012, (this.ctx.baseLatency || 0) + 0.005);
+        const from = this.positionAt(sounding ? when : this.ctx.currentTime), offsetSec = target(from);
+        if (!(offsetSec >= 0 && offsetSec < buf.duration)) return null;
+        let loop = this.loop;
+        if (loop.enabled && moveLoop) {
+            loop = { enabled: true, startSec: loop.startSec + offsetSec - from, endSec: loop.endSec + offsetSec - from };
+            if (loop.startSec < 0 || loop.endSec > buf.duration) return null;
+        } else if (loop.enabled && (offsetSec < loop.startSec || offsetSec >= loop.endSec)) loop = { ...loop, enabled: false };
+        this.loop = loop;
+        if (!sounding) this.seek(offsetSec);
+        else {
+            const replacement = this.startSource(when, offsetSec);
+            if (!replacement) return null;
+            this.pendingSeek = { source: replacement, when, offset: offsetSec };
+            this.source!.stop(when);
+        }
+        return { offsetSec, loop };
+    }
+
     /** Manual edits cancel a pending phase jump without changing the current position. */
     cancelScheduledSeek() {
         this.promoteScheduledSeek();

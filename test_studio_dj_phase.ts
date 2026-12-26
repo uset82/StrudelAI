@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AudioDeck } from './src/lib/dj/audio-deck';
-import { parseDjBeatgrid, planDjPhaseAlignment, type DjPhaseTimeline } from './src/lib/dj/beatgrid';
+import { keepBeat, nearestBeat, parseDjBeatgrid, planDjPhaseAlignment, type DjPhaseTimeline } from './src/lib/dj/beatgrid';
 
 const near = (actual: number, expected: number, tolerance = 1e-8) => {
     assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} != ${expected}`);
@@ -141,4 +141,47 @@ test('prepared source and fade can share one future clock instant; Stop disarms 
     clock.currentTime = 20;
     assert.equal(deck.isPlaying(), false);
     assert.equal(ended(), 0);
+});
+
+test('a jump keeps the count: pressed late or early, it lands just as far from the cue', () => {
+    near(keepBeat(120, 10.02, 40), 40.02);
+    near(keepBeat(120, 9.98, 40), 39.98);
+    // A cue between two beats stays the nearest place on the count.
+    near(keepBeat(120, 10, 40.2), 40);
+    near(keepBeat(120, 10, 40.3), 40.5);
+    near(keepBeat(120, 9.9, 0), .4, 1e-9);
+    near(nearestBeat(120, .14, 10.2), 10.14);
+    near(nearestBeat(120, .14, .02), .14);
+    near(nearestBeat(120, 1.4, .02), .4);
+});
+
+test('hot cues in any order, beat jumps and moved loops never lose the beat', () => {
+    const { deck, clock, sources } = fixture();
+    const phase = () => (deck.getCurrentTimeSec() * 2 + 1e-9) % 1, counted = () => (clock.currentTime * 2 + 1e-9) % 1;
+    for (const [at, cue] of [[12.31, 40], [12.95, 8], [13.02, 63.5], [14.777, 8], [15.5, 20]]) {
+        clock.currentTime = at;
+        assert.ok(deck.jump(position => keepBeat(120, position, cue)));
+        const started = sources.at(-1)!.starts[0], stopped = sources.at(-2)!.stops.at(-1);
+        assert.equal(started[0], stopped, 'The new place starts when the old one stops');
+        assert.ok(Math.abs(started[1] - cue) <= .25 + 1e-9);
+        clock.currentTime = at + .1;
+        near(phase(), counted(), 1e-6);
+    }
+    // 16 beats ahead at 120 BPM are 8 seconds, and a running loop moves along.
+    deck.setLoop({ enabled: true, startSec: 20, endSec: 22 });
+    clock.currentTime = 16.1;
+    const before = deck.getCurrentTimeSec(), moved = deck.jump(position => position + 8, { moveLoop: true });
+    assert.deepEqual(moved?.loop, { enabled: true, startSec: 28, endSec: 30 });
+    clock.currentTime = 16.2;
+    near(deck.getCurrentTimeSec(), before + 8.1, 1e-6);
+    // A cue outside the loop leaves it. A jump past the end does nothing.
+    assert.equal(deck.jump(() => 50)?.loop.enabled, false);
+    clock.currentTime = 16.3;
+    const here = deck.getCurrentTimeSec();
+    assert.equal(deck.jump(position => position + 60), null);
+    near(deck.getCurrentTimeSec(), here, 1e-6);
+    // A deck that stands still starts exactly on its cue.
+    deck.pause();
+    assert.equal(deck.jump(() => 33.3)?.offsetSec, 33.3);
+    near(deck.getCurrentTimeSec(), 33.3);
 });
