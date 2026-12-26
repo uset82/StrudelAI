@@ -29,6 +29,7 @@
   - `npm run test:music-quality`
   - `npm run lint`
   - `npm run build`
+- For changes to takes, the mixer, the tempo, sounds or the hosted AI tools, run every browser test, not only the one that fits the change: `npm run test:browser -- http://127.0.0.1:<port>`. They are hidden and muted, take about six minutes, and need a server with `AETHER_HOSTED_PAIRING=1`.
 - Add or update tests for new genre traits, contextual edits, repair behavior, sanitizer behavior, and regression prompts.
 - If a generated example sounds subjectively bad during manual listening, record it as a negative example before changing generator behavior.
 

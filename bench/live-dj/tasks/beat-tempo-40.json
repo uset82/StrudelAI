@@ -1,0 +1,95 @@
+{
+  "id": "beat-tempo-40",
+  "name": "Moves on a beat, tempo changes and real instruments (40 bars)",
+  "mode": "performer",
+  "performerMinutes": 10,
+  "bars": 40,
+  "bpm": 120,
+  "key": "D minor",
+  "tailSeconds": 1,
+  "maxLateQueries": 4,
+  "sectionsText": "1 Intro\n9 Band\n17 Lift\n25 Slow\n33 Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").gain(0.7),\n  // BASS\n  note(\"d2 ~ a2 d2\").s(\"double_bass\").gain(0.8),\n  // MELODY\n  silence,\n  // VOICE\n  silence,\n  // FX\n  silence\n)",
+  "performerMoves": [
+    {
+      "waitUntilBar": 5,
+      "targetBar": 8,
+      "beat": 4,
+      "forBeats": 1,
+      "label": "One-beat drum cut",
+      "operations": [{ "type": "set_mute", "trackId": "drums", "muted": true }]
+    },
+    {
+      "waitUntilBar": 5,
+      "targetBar": 9,
+      "label": "Piano joins",
+      "edits": [
+        { "trackId": "melody", "source": "note(\"<[d4,f4,a4] [bb3,d4,f4] [c4,f4,a4] [c4,e4,g4]>\").struct(\"x ~ x ~ ~ x ~ x\").s(\"piano\").gain(0.5)" }
+      ]
+    },
+    {
+      "waitUntilBar": 9,
+      "targetBar": 11,
+      "label": "Glide to 150 BPM",
+      "bpm": 150,
+      "bpmBars": 4
+    },
+    {
+      "waitUntilBar": 12,
+      "targetBar": 16,
+      "beat": 3,
+      "forBeats": 2,
+      "label": "Two-beat bass kill",
+      "operations": [{ "type": "set_strip", "trackId": "bass", "control": "low", "value": 0 }]
+    },
+    {
+      "waitUntilBar": 13,
+      "targetBar": 17,
+      "label": "Flute and strings join",
+      "edits": [
+        { "trackId": "voice", "source": "note(\"<[a5@3 g5 f5@2 e5 d5] [f5@4 d5@4] [g5@3 f5 e5@2 d5 c5] [e5@6 ~ ~]>\").s(\"flute\").room(0.3).gain(0.8)" },
+        { "trackId": "fx", "source": "note(\"<[d3,a3] [bb2,f3] [f3,c4] [c3,g3]>\").s(\"strings\").attack(0.2).release(0.3).gain(0.4)" }
+      ]
+    },
+    {
+      "waitUntilBar": 21,
+      "targetBar": 24,
+      "beat": 4,
+      "forBeats": 1,
+      "label": "Echo throw",
+      "operations": [{ "type": "set_strip", "trackId": "voice", "control": "echo", "value": 0.8 }]
+    },
+    {
+      "waitUntilBar": 21,
+      "targetBar": 25,
+      "label": "Drop to 96 BPM",
+      "bpm": 96
+    },
+    {
+      "waitUntilBar": 29,
+      "targetBar": 32,
+      "beat": 2.5,
+      "forBeats": 1.5,
+      "label": "Drum cut off the beat",
+      "operations": [{ "type": "set_mute", "trackId": "drums", "muted": true }]
+    },
+    {
+      "waitUntilBar": 30,
+      "targetBar": 33,
+      "label": "Outro",
+      "edits": [
+        { "trackId": "drums", "source": "s(\"RolandTR909_bd ~ ~ ~\").gain(0.6)" },
+        { "trackId": "voice", "source": "silence" }
+      ]
+    }
+  ],
+  "acceptance": {
+    "minAppliedOnBar": 9,
+    "plannedCues": 9,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0,
+    "maxDropouts": 0,
+    "maxOffBeatMs": 5,
+    "minStemPeakDbfs": -50
+  }
+}

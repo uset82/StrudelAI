@@ -225,13 +225,9 @@ async function run() {
         }
         report.steps.push({ step: 'recovery_checked', lateRejectionObserved: report.lateRejectionObserved });
     } else if (task.mode === 'performer') {
-        for (const move of task.performerMoves ?? []) {
-            await waitForBar(move.waitUntilBar);
-            const res = await callTool('hosted_perform', {
-                label: move.label,
-                targetBar: move.targetBar,
-                edits: move.edits,
-            });
+        for (const { waitUntilBar, ...move } of task.performerMoves ?? []) {
+            await waitForBar(waitUntilBar);
+            const res = await callTool('hosted_perform', move);
             if (res.isError) throw new Error(`hosted_perform "${move.label}" failed: ${JSON.stringify(res.data)}`);
             report.steps.push({ step: 'perform_sent', label: move.label, targetBar: move.targetBar });
         }

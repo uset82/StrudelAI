@@ -100,6 +100,26 @@ function resolveTaskFile(taskArg) {
     throw new Error(`Task not found: ${taskArg}`);
 }
 
+/** Notes the loudest sample of every stem in every bar, behind its channel strip and fader, and counts dropouts from here on. */
+const watchSound = (page) => page.evaluate((orbits) => {
+    const underruns = () => window.getAudioContext?.().playbackStats?.underrunEvents ?? null;
+    const before = underruns(), peaks = {}, taps = {}, samples = new Float32Array(2048);
+    window.__benchSound = () => ({ stemPeaks: peaks, dropouts: before === null ? null : underruns() - before });
+    setInterval(() => {
+        const bar = Math.floor(window.__strudelScheduler__.now() - window.getLiveTakeOrigin() + 1);
+        for (const [stem, orbit] of Object.entries(orbits)) {
+            const output = window.getStudioOrbitOutput(orbit);
+            if (!output) continue;
+            if (taps[stem]?.output !== output) {
+                taps[stem] = { output, tap: new AnalyserNode(output.context, { fftSize: samples.length }) };
+                output.connect(taps[stem].tap);
+            }
+            taps[stem].tap.getFloatTimeDomainData(samples);
+            (peaks[stem] ??= {})[bar] = samples.reduce((most, v) => Math.max(most, Math.abs(v)), peaks[stem][bar] ?? 0);
+        }
+    }, 40);
+}, { drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 });
+
 async function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
 }
@@ -271,6 +291,7 @@ async function main() {
                             takeStarted = true;
                             await page.waitForFunction(() => document.querySelector('[data-live-take]')?.getAttribute('data-live-take') === 'running', { timeout: 15_000 }).catch(() => {});
                             lateWarningsAtTakeStart = await page.evaluate(() => Number(globalThis.__aetherLateQueryWarnings || 0)).catch(() => 0);
+                            await watchSound(page);
                             if (task.hideStudioTab && rawCdpPort) {
                                 await browser.close();
                                 browser = null;
@@ -297,6 +318,7 @@ async function main() {
                             takeStarted = true;
                             await page.waitForFunction(() => document.querySelector('[data-live-take]')?.getAttribute('data-live-take') === 'running', { timeout: 15_000 }).catch(() => {});
                             lateWarningsAtTakeStart = await page.evaluate(() => Number(globalThis.__aetherLateQueryWarnings || 0)).catch(() => 0);
+                            await watchSound(page);
                         }
                     }
                 }
@@ -383,6 +405,7 @@ async function main() {
                 takeSnap,
                 lateQueriesTotal: Number(globalThis.__aetherLateQueryWarnings || 0),
                 lateQuerySlicesTotal: Number(globalThis.__aetherLateQueryTotal || 0),
+                ...globalThis.__benchSound?.(),
             };
         })()`;
         const finalData = rawCdp ? await rawCdp.evalJs(readFinalExpr) : await page.evaluate(readFinalExpr);
@@ -414,6 +437,8 @@ async function main() {
             hiddenVerified,
             maxPeakDbfs: effectiveMaxPeak,
             meanRmsDbfs: effectiveMeanRms,
+            dropouts: finalData.dropouts ?? null,
+            stemPeaks: finalData.stemPeaks ?? {},
             stopAiKeptPlaying,
             interventions,
             agentReport,
