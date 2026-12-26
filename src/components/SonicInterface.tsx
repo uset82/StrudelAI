@@ -29,8 +29,8 @@ import { SpectrumAnalyzer } from './SpectrumAnalyzer';
 import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
-import { CodePlaybackMixer, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
-import { CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource } from '@/lib/studio/codeMixerRouting';
+import { CodePlaybackMixer, MIX_LANES, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
+import { CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource, scoreStems } from '@/lib/studio/codeMixerRouting';
 import { spliceHostedRange, toHostedDiagnostics, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedSetlistPlan, type HostedTakeStatus } from '@/lib/studio/hostedLanes';
 import type { BrowserCuePort, BrowserPerformerPort, BrowserSlotFillPort, BrowserTakeControlPort } from '@/lib/studio/browser-perform';
 import { validatePerformerCode, validateSlotFillSource } from '@/lib/studio/liveSlotValidator';
@@ -539,6 +539,8 @@ export default function SonicInterface() {
     const [idePairBusyId, setIdePairBusyId] = useState<string | null>(null);
     const [performerStatus, setPerformerStatus] = useState<PerformerModeStatus | null>(null);
     const performerUndoRef = useRef<(() => void) | null>(null);
+    /** A score and a mix that are known to work. F7 brings them back when something goes wrong on stage. */
+    const [safeLoop, setSafeLoop] = useState<{ source: string; bpm: number; mix: ReturnType<CodePlaybackMixer['snapshot']>; place: string; byHand: boolean } | null>(null);
     const takeStartMixSnapshotRef = useRef<ReturnType<CodePlaybackMixer['snapshot']> | null>(null);
     const lastTakeModifiedFadersRef = useRef(false);
     const approvedSetlistIdRef = useRef<string | null>(null);
@@ -1665,6 +1667,15 @@ export default function SonicInterface() {
             if (presentation) return;
             if (event.defaultPrevented || event.repeat || event.isComposing) return;
             const target = event.target instanceof HTMLElement ? event.target : null;
+            // This key works while typing too: in a broken mix there is no time to leave the editor first.
+            if (event.key === 'F7' && !event.ctrlKey && !event.metaKey && !event.altKey && (viewMode === 'simple' || editorLayer.current)) {
+                event.preventDefault();
+                try {
+                    if (event.shiftKey) setHint({ text: saveLoop(), shortcut: 'Shift+F7' });
+                    else void goBack().then(text => setHint({ text, shortcut: 'F7' }), error => setHint({ text: String(error?.message ?? error), shortcut: 'F7' }));
+                } catch (error) { setHint({ text: error instanceof Error ? error.message : 'The loop could not be saved.', shortcut: 'Shift+F7' }); }
+                return;
+            }
             if (target?.closest('[data-ssnn-menus]')) return;
             if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), #strudel-code-editor, [role="textbox"], [role="slider"]')) return;
             if (event.code === 'Space' && toolsPopoverRef.current?.contains(target)) return;
@@ -2194,6 +2205,7 @@ export default function SonicInterface() {
                 soloed: CODE_STEMS.filter((s) => mixSnap[s].solo),
                 ...(Object.keys(tone).length ? { tone } : {}),
             },
+            safeLoop: safeLoop ? { from: safeLoop.place } : null,
             pendingDraft: pendingCodeDraft
                 ? {
                       requestId: pendingCodeDraft.requestId,
@@ -2242,7 +2254,7 @@ export default function SonicInterface() {
             })),
             levels,
         };
-    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {
@@ -2317,6 +2329,8 @@ export default function SonicInterface() {
         },
         scheduleMix(operations, at, current) {
             if (!current() || !editorLayer.current) throw Error('The Code mix is no longer playing.');
+            const missing = operations.find(({ trackId }) => trackId !== 'master' && !isStemPlanned(trackId));
+            if (missing) throw Error(`No score of this set has a ${missing.trackId} track.`);
             const moved: [CodeChannel, MixControl][] = [];
             const confirmations: (() => boolean)[] = [];
             scheduledMixes.current.set(at.requestId, { operations, moved, confirmations });
@@ -2349,6 +2363,11 @@ export default function SonicInterface() {
             scheduledMixes.current.delete(requestId);
         },
     };
+    /** Is this track in the score that plays, or in one that is planned? */
+    const isStemPlanned = (stem: InstrumentType) => scoreStems(soundingCode.current).includes(stem) ||
+        liveSetlist.cues.some(cue => cue.kind === 'score' ? scoreStems(cue.source).includes(stem) : cue.kind === 'slot' && cue.trackId === stem) ||
+        (liveTake.snapshot().cues ?? []).some(cue => cue.status === 'armed' &&
+            (cue.changes ?? []).some(({ kind, value }) => kind === 'source' && scoreStems(String(value)).includes(stem)));
     const armPanelMove = (move: TakeMove): TakeMoveOutcome => {
         const snapshot = liveTake.snapshot();
         const requestId = crypto.randomUUID();
@@ -2391,7 +2410,6 @@ export default function SonicInterface() {
                 cancel: () => performancePort.cancel?.(requestId),
             });
         } else {
-            if (move.track !== 'master' && !readCodeMixerStack(soundingCode.current)?.parts.some(part => part.stem === move.track)) throw Error('This track needs a routed Code pattern.');
             const plannedTargetBar = move.targetBar ?? plannedBar(timing);
             let effectiveBars = move.type === 'ramp' ? move.bars : 0;
             if (move.type === 'ramp' && snapshot.endBar > 0) {
@@ -2445,6 +2463,54 @@ export default function SonicInterface() {
             beat: receipt.beat,
             leadBars: receipt.leadBars,
         };
+    };
+
+    /** Keep what plays now, with the mixer, as the loop to come back to. */
+    const saveLoop = (byAi = false) => {
+        const { source: written, bpm } = readPairedDocument(), take = liveTake.snapshot();
+        const source = editorLayer.current && soundingCode.current ? soundingCode.current : written;
+        if (!source.trim() || ['silence', 's("~")'].includes(source.trim())) throw Error('Play a score first, then save it as your loop.');
+        const place = (take.state === 'running' ? `bar ${Math.max(1, take.bar)}` : 'before the take') + (byAi ? ', saved by the AI' : '');
+        setSafeLoop({ source, bpm, mix: codeMixer.standing(), place, byHand: true });
+        return `Loop saved (${place}).`;
+    };
+    /** Bring the saved loop back on the next bar, score and mixer. What was armed before the next score is dropped, and from there the plan goes on. */
+    const goBack = async (requestId: string = crypto.randomUUID()) => {
+        if (!safeLoop) throw Error('Save a loop first.');
+        const { source, bpm, mix, place } = safeLoop, take = liveTake.snapshot(), clock = readLiveTakeClock();
+        if (!editorLayer.current || !clock) {
+            writeEditorSource(source, bpm);
+            codeMixer.restore(mix);
+            return 'Your loop is in the editor.';
+        }
+        if (take.state !== 'running') {
+            const cycle = Math.ceil(clock.scheduledThrough);
+            codeMixer.scheduleReturn(requestId, mix, clock.audioTime + (cycle - clock.cycle) * clock.secondsPerBar);
+            writeEditorSource(source, bpm);
+            await handleRunCode(source, undefined, bpm, true);
+            return 'Back to your loop on the next bar.';
+        }
+        const bar = liveTake.nextBar(), { id } = readPairedDocument();
+        if (bar > take.endBar) throw Error('The take ends before the next bar.');
+        const next = liveTake.nextScore(bar), plan = next && codeMixer.planAt(next.audioTime);
+        liveTake.cancelBefore(next?.audioTime ?? Infinity, 'Dropped on the way back to the safe loop.');
+        const receipt = liveTake.arm({
+            requestId,
+            timing: { takeId: take.takeId, afterBar: take.bar, quantize: 'next_bar' },
+            targetBar: bar,
+            autoAdvanceLateBar: true,
+            label: `Back to the loop (${place})`,
+            changes: [...mixChanges(codeMixer.snapshot(), mix), { track: 'editor', kind: 'source', value: source }],
+            prepare: (at, stillArmed) => {
+                scheduledMixes.current.set(requestId, { operations: [], moved: MIX_LANES, confirmations: [] });
+                codeMixer.scheduleReturn(requestId, mix, at.audioTime, plan);
+                return performancePort.scheduleSource(source, { ...at, requestId }, () => readPairedDocument().id === id && stillArmed());
+            },
+            applied: () => performancePort.commitMix([], requestId) && performancePort.commitSource(source, requestId),
+            cancel: () => performancePort.cancel?.(requestId),
+        });
+        if (receipt.status !== 'armed') throw Error(receipt.reason ?? 'The loop could not be brought back.');
+        return `Back to your loop on bar ${receipt.targetBar}.` + (next ? ` The set goes on at bar ${next.bar}.` : '');
     };
 
     /** Slots wait until the co-pilot fills them. */
@@ -2726,13 +2792,23 @@ export default function SonicInterface() {
             if (performerStatus.controlExpiresAt && performerStatus.controlExpiresAt <= Date.now()) {
                 return { ok: false, reason: 'control_expired' };
             }
-            if (cmd.action === 'stop') return { ok: true };
+            if (cmd.action === 'go_back' && liveTake.snapshot().state === 'running') return { ok: true, targetBar: liveTake.nextBar() };
+            if (cmd.action !== 'start') return { ok: true };
             if (!isTransportAudioUnlocked()) return { ok: false, reason: 'user_action_required' };
             return { ok: true };
         },
-        async execute(cmd) {
+        async execute(cmd, requestId) {
             const checked = takeControlPort.check(cmd);
             if (!checked.ok) return false;
+            if (cmd.action === 'save_loop') {
+                saveLoop(true);
+                return true;
+            }
+            if (cmd.action === 'go_back') {
+                await goBack(requestId);
+                if (liveTake.receipt(requestId)) armedCommandCueRef.current.add(requestId);
+                return true;
+            }
             if (cmd.action === 'stop') {
                 liveTake.stop();
                 return true;
@@ -3235,6 +3311,8 @@ export default function SonicInterface() {
             soundingCode.current = doc.source;
             codeMixer.activate(routing.stems);
             setPlayingCodeStems(routing.stems);
+            // Until someone saves a loop, the way back leads to the opening.
+            setSafeLoop(loop => loop?.byHand ? loop : { source: doc.source, bpm: takeBpm, mix: codeMixer.snapshot(), place: 'start of the take', byHand: false });
             // F-012: arm pre-built setlist cues on the audio clock.
             if (setup.setlistCues?.length) {
                 for (const cue of setup.setlistCues) {
@@ -3633,6 +3711,9 @@ export default function SonicInterface() {
                                     masterRecording={masterRecording}
                                     onStart={startRecordedTake}
                                     onMove={armPanelMove}
+                                    safeLoop={safeLoop?.place}
+                                    onSaveLoop={() => saveLoop()}
+                                    onGoBack={() => goBack()}
                                     onCancelCue={id => { liveTake.cancel(id, 'Cancelled by performer.'); }}
                                     onClearCues={() => { liveTake.cancelAll('Cleared by performer.'); }}
                                     onExport={exportRecordedTake}

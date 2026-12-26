@@ -5,8 +5,8 @@ import test from 'node:test';
 import { LiveTake, type LiveTakeCommand, type LiveTakeSnapshot } from './src/lib/studio/liveTake';
 import { cueLength, cuePlace, isCheckTake, parseStoredLiveSetlist, sortSetlistCues } from './src/lib/studio/liveSetlist';
 import { playGates, type GateCue } from './src/lib/audio/gateTimeline';
-import { hostedPerformCommandSchema, hostedSetlistCueSchema } from './src/lib/studio/hostedLanes';
-import { extractCodeMixerTracks, replaceCodeMixerSection } from './src/lib/studio/codeMixerRouting';
+import { expectsCommandUpdate, hostedPerformCommandSchema, hostedSetlistCueSchema, hostedTakeControlCommandSchema, TAKE_CONTROLS } from './src/lib/studio/hostedLanes';
+import { extractCodeMixerTracks, replaceCodeMixerSection, scoreStems } from './src/lib/studio/codeMixerRouting';
 import { validatePerformerCode, validateSlotFillSource } from './src/lib/studio/liveSlotValidator';
 
 function fixture() {
@@ -382,6 +382,38 @@ test('setlists keep beats and lengths, older setlists still open, and wrong plac
     const {cues}=parseStoredLiveSetlist(JSON.stringify({bars:16,tailSeconds:0,sectionsText:'',cues:saved}));
     assert.deepEqual(cues.map(cue=>cue.id),['old','early','late']);
     assert.deepEqual([cuePlace(60,4),cuePlace(60),cueLength(1),cueLength(.5),cueLength(8)],['Bar 60, beat 4','Bar 60','for 1 beat','for 0.5 beats','for 2 bars']);
+});
+
+test('the way back finds the next free bar, drops what came before the next score and keeps the rest of the set',()=>{
+    const f=fixture(), {take}=f;
+    try {
+        const at=(id:string,targetBar:number,kind:string,mixerOnly=true)=>take.arm({...f.cue(id,1),targetBar,mixerOnly,changes:[{track:'bass',kind,value:'x'}]});
+        f.advance(22.5);
+        at('ramp',3,'gainTo'); at('mess',4,'source',false); at('later',9,'lowTo'); at('drop',9,'source',false); at('end',13,'gainTo');
+        // Bar 1 plays. Its last notes are planned .2 s ahead, so in the last moments of a bar the next one is already taken.
+        assert.equal(take.nextBar(),2);
+        f.advance(23.9);
+        assert.equal(take.nextBar(),3);
+        assert.equal(take.nextScore(2)?.bar,4);
+        const next=take.nextScore(4)!;
+        assert.equal(next.bar,9);
+        take.cancelBefore(next.audioTime,'Back to the loop.');
+        assert.deepEqual(['ramp','mess','later','drop','end'].map(id=>take.receipt(id)?.status),['expired','expired','armed','armed','armed']);
+        assert.equal(take.receipt('mess')?.reason,'Back to the loop.');
+        take.cancelBefore(Infinity,'Back to the loop.');
+        assert.equal(take.nextScore(0),undefined);
+    } finally {take.dispose();}
+});
+
+test('a set knows which tracks its scores have',()=>{
+    assert.deepEqual(scoreStems('stack(\n  // DRUMS\n  s("bd*4"),\n  // VOICE\n  note("c4")\n)'),['drums','voice']);
+    assert.deepEqual(scoreStems('s("bd*4")'),[]);
+});
+
+test('only the way back reports the bar where it landed',()=>{
+    const command=(action:string)=>hostedTakeControlCommandSchema.parse({type:'take_control',action});
+    assert.deepEqual(TAKE_CONTROLS.map(action=>expectsCommandUpdate(command(action))),[false,false,false,true]);
+    assert.ok(!hostedTakeControlCommandSchema.safeParse({type:'take_control',action:'panic'}).success);
 });
 
 test('the official tool takes a bar, a beat and a length, and says no to places that make no sense', () => {

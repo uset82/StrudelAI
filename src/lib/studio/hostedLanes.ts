@@ -202,6 +202,8 @@ export const hostedTakeStatusSchema = z.strictObject({
         soloed: z.array(z.enum(STUDIO_TRACKS)).max(5),
         tone: channelToneSchema.optional(),
     }).optional(),
+    /** The loop that go_back returns to. */
+    safeLoop: z.strictObject({ from: z.string().max(80) }).nullable().optional(),
     pendingDraft: z.strictObject({
         requestId: hostedRequestIdSchema,
         status: z.string().max(40),
@@ -570,10 +572,11 @@ export const hostedPerformCommandSchema = z.strictObject({
 );
 export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
 
-/** Live DJ v2 Phase 5: Performer mode take start/stop control (opt-in control scope only). */
+/** Live DJ v2 Phase 5: start or stop a take, or keep a safe loop and go back to it (opt-in control scope only). */
+export const TAKE_CONTROLS = ['start', 'stop', 'save_loop', 'go_back'] as const;
 export const hostedTakeControlCommandSchema = z.strictObject({
     type: z.literal('take_control'),
-    action: z.enum(['start', 'stop']),
+    action: z.enum(TAKE_CONTROLS),
     bars: z.number().int().min(1).max(4096).optional(),
     tailSeconds: z.number().min(0).max(60).optional(),
     bpm: z.number().int().min(40).max(240).optional(),
@@ -665,6 +668,7 @@ export const hostedCommandReceiptSchemaV12 = z.strictObject({
 export function expectsCommandUpdate(command: HostedCommandV12) {
     return (command.type === 'dj' && command.action === 'perform_transition')
         || (command.type === 'cue' && command.action === 'arm')
+        || (command.type === 'take_control' && command.action === 'go_back')
         || command.type === 'slot_fill'
         || command.type === 'perform';
 }

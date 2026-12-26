@@ -69,6 +69,18 @@ export function extractCodeMixerTracks(source: string): Record<InstrumentType, s
     return empty;
 }
 
+const stemsOf = new Map<string, readonly InstrumentType[]>();
+/** The labelled tracks of a score. Remembered, because a set asks about the same scores for each of its moves. */
+export function scoreStems(source: string): readonly InstrumentType[] {
+    let stems = stemsOf.get(source);
+    if (!stems) {
+        stems = readCodeMixerStack(source)?.parts.map(part => part.stem) ?? [];
+        if (stemsOf.size >= 64) stemsOf.clear();
+        stemsOf.set(source, stems);
+    }
+    return stems;
+}
+
 export type ReplaceCodeSectionResult =
     | { ok: true; source: string; normalizedBody: string; before: string }
     | { ok: false; reason: string; diagnostics?: StudioDraftDiagnostic[] };

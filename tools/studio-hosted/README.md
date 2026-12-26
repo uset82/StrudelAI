@@ -73,7 +73,7 @@ Envelope: `{ok:true,result}` / `{ok:false,error:{code,message}}`.
 | IDE | `POST /pair/request` | — | IDE-initiated pairing → `{requestId, phrase, scopes, expiresAt, status:'pending'}` (browser approves by phrase; no secret crosses chat) |
 | IDE | `POST /pair/redeem {code}` | — | Single-use 5-min code → `{sessionId, token, scopes, expiresAt}`; replay → `invalid_pair_code` |
 | IDE | `GET /sessions/{id}/project` | `read` | `{revision, tracks, editor?, performance?, takeStatus?, arrangement?, ssnn?, voice?, mixer?, dj?}` — **track values are plain text**; shared lanes appear only while the browser shares them |
-| IDE | `GET /sessions/{id}/take-status` | `read` | `{takeId, state, bar, endBar, bpm, phrase, beatInBar, section, recording, elapsedSeconds, mix, nextCues, ledgerTail, levels}`. `mix.tone` lists the strip controls away from rest |
+| IDE | `GET /sessions/{id}/take-status` | `read` | `{takeId, state, bar, endBar, bpm, phrase, beatInBar, section, recording, elapsedSeconds, mix, nextCues, ledgerTail, levels}`. `mix.tone` lists the strip controls away from rest, `safeLoop.from` tells where the loop was saved that `go_back` returns to |
 | IDE | `POST /sessions/{id}/drafts` | `draft` | `{requestId, trackId, baseRevision, source}` → receipt `pending` |
 | IDE | `POST /sessions/{id}/setlist-drafts` | `draft` | `{requestId, plan}` → full setlist (scores, ramps, mixer moves, bars) for one-click musician approval in Code view |
 | IDE | `GET /sessions/{id}/requests/{requestId}` | `draft` | Receipt (unknown → `request_not_found`) |

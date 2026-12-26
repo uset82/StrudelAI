@@ -16,6 +16,7 @@ export type BrowserCueCommand = HostedCueCommand;
 export type BrowserSlotFillCommand = HostedSlotFillCommand;
 export type BrowserPerformerCommand = HostedPerformCommand;
 export type BrowserTakeControlCommand = HostedTakeControlCommand;
+type TakeAction = `take_${HostedTakeControlCommand['action']}`;
 /** Local-only lifetime check for an asynchronous hardware scheduler. */
 export type ApprovedBrowserDjCommand = BrowserDjCommand & { canSchedule?: () => boolean };
 export type DjDenial = 'not_shared' | 'user_action_required' | 'plan_not_ready' | 'deck_not_playing';
@@ -32,7 +33,7 @@ export type BrowserPerformAck = Readonly<
 
 export type BrowserPerformActivity = {
     requestId: string;
-    action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' | 'slot_fill' | 'perform' | 'take_start' | 'take_stop';
+    action: BrowserPerformAction | 'dj_play' | 'dj_stop' | 'dj_transition' | 'cue_arm' | 'cue_cancel' | 'slot_fill' | 'perform' | TakeAction;
 } & (
     { status: 'executed' }
     | { status: 'rejected'; reason: RelayRejection | 'unconfirmed' | 'disconnected' | 'execution_failed' }
@@ -45,7 +46,7 @@ type Parsed = { requestId: string; ttlMs: number } & (
     | { action: 'cue_arm' | 'cue_cancel'; cue: BrowserCueCommand; dj?: undefined; slotFill?: undefined; performer?: undefined; takeControl?: undefined }
     | { action: 'slot_fill'; slotFill: BrowserSlotFillCommand; dj?: undefined; cue?: undefined; performer?: undefined; takeControl?: undefined }
     | { action: 'perform'; performer: BrowserPerformerCommand; dj?: undefined; cue?: undefined; slotFill?: undefined; takeControl?: undefined }
-    | { action: 'take_start' | 'take_stop'; takeControl: BrowserTakeControlCommand; dj?: undefined; cue?: undefined; slotFill?: undefined; performer?: undefined }
+    | { action: TakeAction; takeControl: BrowserTakeControlCommand; dj?: undefined; cue?: undefined; slotFill?: undefined; performer?: undefined }
 );
 type Delivery = Parsed & { expiresAt: number; ack: BrowserPerformAck };
 
@@ -97,7 +98,7 @@ function readDelivery(value: unknown): Parsed | undefined {
         return {
             requestId,
             ttlMs,
-            action: parsedTake.data.action === 'start' ? 'take_start' : 'take_stop',
+            action: `take_${parsedTake.data.action}`,
             takeControl: parsedTake.data,
         };
     }
@@ -128,7 +129,8 @@ export type BrowserPerformerPort = {
 };
 
 export type BrowserTakeControlPort = {
-    check(command: BrowserTakeControlCommand): { ok: true } | { ok: false; reason: PerformerDenial };
+    /** With a bar, the command takes effect there and reports back. */
+    check(command: BrowserTakeControlCommand): { ok: true; targetBar?: number } | { ok: false; reason: PerformerDenial };
     execute(command: BrowserTakeControlCommand, requestId: string, expiresAt: number): boolean | Promise<boolean>;
 };
 
@@ -228,7 +230,7 @@ export function createBrowserPerformSession({ allowed, isAudioUnlocked, execute,
             const checked = takeControl.check(delivery.takeControl);
             if (!checked.ok) return Object.freeze({ requestId, status: 'rejected', reason: checked.reason });
             if (expiresAt - at <= BROWSER_PERFORM_ACK_SLACK_MS) return Object.freeze({ requestId, status: 'rejected', reason: 'late' });
-            return Object.freeze({ requestId, status: 'scheduled' });
+            return Object.freeze(checked.targetBar !== undefined ? { requestId, status: 'armed', targetBar: checked.targetBar } : { requestId, status: 'scheduled' });
         }
         const reason = denied(delivery);
         if (reason) return Object.freeze({ requestId, status: 'rejected', reason });

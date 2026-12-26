@@ -1,5 +1,5 @@
 // Records what each stem of the Code studio really plays, for tests that listen.
-export const ORBITS = { drums: 96, bass: 97, melody: 98, voice: 99, fx: 100 };
+export const ORBITS = { drums: 96, bass: 97, melody: 98, voice: 99, fx: 100, mix: 0 };
 
 /** Puts a score into the editor and starts it, or swaps it into the running one. Resolves once it plays. */
 export async function runScore(page, stems, bpm) {
@@ -18,17 +18,18 @@ export async function runScore(page, stems, bpm) {
     }, before, { timeout: 60_000 });
 }
 
-/** The next whole bars of these stems: `bar(stem, n)` gives the samples of bar n, mono. */
+/** The next whole bars of these stems: `bar(stem, n)` gives the samples of bar n, mono. The stem `mix` is everything together, before the limiter. */
 export async function recordStems(page, stems, bars) {
     const data = await page.evaluate(async ([orbits, bars]) => {
         const scheduler = window.__strudelScheduler__, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-        while (!orbits.every(orbit => window.getStudioOrbitOutput?.(orbit))) await wait(50);
-        const { context } = window.getStudioOrbitOutput(orbits[0]);
+        const outputOf = orbit => orbit ? window.getStudioOrbitOutput?.(orbit) : window.getStudioAudioOutput?.();
+        while (!orbits.every(outputOf)) await wait(50);
+        const { context } = outputOf(orbits[0]);
         window.qaRecorder ??= context.audioWorklet.addModule(URL.createObjectURL(new Blob([`registerProcessor('qa-recorder', class extends AudioWorkletProcessor {
             process([[left, right]]) { if (left) this.port.postMessage([currentTime, left.map((v, i) => (v + (right ?? left)[i]) / 2)]); return true; } })`], { type: 'text/javascript' })));
         await window.qaRecorder;
         const taps = orbits.map(orbit => {
-            const output = window.getStudioOrbitOutput(orbit), node = new AudioWorkletNode(context, 'qa-recorder'), blocks = [];
+            const output = outputOf(orbit), node = new AudioWorkletNode(context, 'qa-recorder'), blocks = [];
             node.port.onmessage = ({ data }) => blocks.push(data);
             output.connect(node);
             return { output, node, blocks };

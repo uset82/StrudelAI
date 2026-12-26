@@ -36,6 +36,7 @@ export const OPEN_STATUSES = Object.freeze(['pending', 'staged', 'armed', 'appli
 export const SCOPES = Object.freeze(['read', 'draft', 'perform']);
 
 export const TRANSPORT_ACTIONS = Object.freeze(['start', 'stop']);
+export const TAKE_CONTROLS = Object.freeze(['start', 'stop', 'save_loop', 'go_back']);
 
 /**
  * v1.2 + Phase 4 command statuses.
@@ -350,8 +351,8 @@ export function validateCommand(command) {
         return { ok: true };
     }
     if (command.type === 'take_control') {
-        if (command.action !== 'start' && command.action !== 'stop') {
-            return { ok: false, code: 'invalid_command', message: "take_control requires action 'start' or 'stop'." };
+        if (!TAKE_CONTROLS.includes(command.action)) {
+            return { ok: false, code: 'invalid_command', message: `take_control requires one of these actions: ${TAKE_CONTROLS.join(', ')}.` };
         }
         return { ok: true };
     }

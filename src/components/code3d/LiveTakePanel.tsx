@@ -120,6 +120,9 @@ export function LiveTakePanel({
     timingHealth,
     pendingCopilot,
     performer,
+    safeLoop,
+    onSaveLoop,
+    onGoBack,
     onStart,
     onMove,
     onCancelCue,
@@ -146,6 +149,10 @@ export function LiveTakePanel({
     timingHealth?: { pageVisible: boolean; workerClockActive: boolean; lateQueriesLastSec: number; timingRisk: boolean };
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
     performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
+    /** Where the loop to come back to was saved. */
+    safeLoop?: string;
+    onSaveLoop(): string;
+    onGoBack(): Promise<string>;
     onStart(config: TakeSetup, onStatus: (text: string) => void): Promise<void>;
     onMove(move: TakeMove): TakeMoveOutcome;
     onCancelCue(requestId: string): void;
@@ -292,6 +299,12 @@ export function LiveTakePanel({
             return { grid: 'next_bar', targetBar: cueBar, ...onBeat };
         }
         return { grid: gridMode };
+    };
+
+    const say = async (act: () => string | Promise<string>) => {
+        setError('');
+        setNotice('');
+        try { setNotice(await act()); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); }
     };
 
     const arm = (move: TakeMove) => {
@@ -592,6 +605,18 @@ export function LiveTakePanel({
                             Download take log
                         </button>
                     )}
+                </div>
+
+                <div className={styles.row} data-live-safe-loop={safeLoop ?? ''}>
+                    <button type="button" data-live-save-loop className="optical-key optical-key--secondary"
+                        title="Keep what plays now, with the mixer, as the loop to come back to (Shift+F7)" onClick={() => void say(onSaveLoop)}>
+                        Save loop
+                    </button>
+                    <button type="button" data-live-go-back className="optical-key optical-key--secondary" disabled={!safeLoop}
+                        title="Bring the saved loop back on the next bar, score and mixer (F7)" onClick={() => void say(onGoBack)}>
+                        Back to loop
+                    </button>
+                    <span className={styles.loopPlace}>{safeLoop ? `Safe loop: ${safeLoop}. F7 brings it back on the next bar.` : 'Shift+F7 saves what plays now as your safe loop.'}</span>
                 </div>
 
                 <div className={styles.row} data-live-cue-controls>

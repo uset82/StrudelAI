@@ -5089,7 +5089,7 @@ export class HostedPairingService {
         return outcome.value;
     }
 
-    /** Phase 5: Remote MCP `hosted_take_control` (opt-in `control` scope) — start or stop a live take. */
+    /** Phase 5: Remote MCP `hosted_take_control` (opt-in `control` scope) — start or stop a live take, or go back to the safe loop. */
     async mcpSubmitTakeControl(
         rawMcpSessionId: unknown,
         rawArgs: unknown,
@@ -5103,7 +5103,7 @@ export class HostedPairingService {
         const mcpStore = this.ensureMcpStore();
 
         if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
-            throw new HostedPairingError('invalid_input', 'hosted_take_control requires action ("start" or "stop").', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires action ("start", "stop", "save_loop" or "go_back").', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
         const allowed = new Set(['requestId', 'action', 'bars', 'tailSeconds', 'bpm', 'checkTake', 'sections']);
@@ -5124,7 +5124,7 @@ export class HostedPairingService {
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'take_control') {
-            throw new HostedPairingError('invalid_input', 'hosted_take_control requires valid action ("start" or "stop").', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_take_control requires a valid action ("start", "stop", "save_loop" or "go_back").', 400);
         }
         const command = parsedReq.data.command;
 

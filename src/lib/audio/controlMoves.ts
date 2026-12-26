@@ -8,7 +8,7 @@ export type ControlMove = {
     returns?: boolean;
 };
 /** Two moves may touch, but not share more than this. */
-const touch = .0005;
+export const touch = .0005;
 
 /** Where the control stands at `now`, when it stood at `value` before its moves. */
 export function levelAt(value: number, moves: readonly ControlMove[], now: number) {
@@ -62,6 +62,15 @@ export function takeBackMoves(value: number, moves: readonly ControlMove[], now:
     const next = id !== undefined && back ? back.to : levelAt(value, moves, now);
     for (const move of mine) if (now < move.start) move.cancelled = true;
     return { value: next, moves: moves.filter(move => !mine.includes(move)) };
+}
+
+/** Where the armed moves will have a control at `at`, and the ramp it is in then. What is only held for a while is let go. */
+export function planLevel(value: number, moves: readonly ControlMove[], at: number): { value: number; to?: number; end?: number } {
+    const before = at - touch;
+    const held = moves.find(back => back.returns && before < back.start && moves.some(move => move.id === back.id && !move.returns && move.start <= before));
+    if (held) return { value: held.to };
+    const ramp = moves.find(move => move.start <= before && at + touch < move.end);
+    return { value: levelAt(value, moves, ramp ? at : before), ...(ramp ? { to: ramp.to, end: ramp.end } : {}) };
 }
 
 /** Where everything that has begun will end, so a control is never stranded halfway. Nothing has begun: undefined. */

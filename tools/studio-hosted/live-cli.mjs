@@ -9,7 +9,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { API_PREFIX, validateBaseUrl } from './contract.mjs';
+import { API_PREFIX, TAKE_CONTROLS, validateBaseUrl } from './contract.mjs';
 import { runHostedDoctor } from './doctor.mjs';
 
 const DEFAULT_BRIDGE_PORT = 3859;
@@ -334,9 +334,9 @@ async function main() {
 
     if (cmd === 'take-control') {
         const rawArgs = (await readJsonOption(values)) ?? {};
-        const action = values.action || (positionals[1] === 'start' || positionals[1] === 'stop' ? positionals[1] : rawArgs.action);
-        if (action !== 'start' && action !== 'stop') {
-            throw new Error('take-control requires --action start|stop (or positional start|stop)');
+        const action = values.action || (TAKE_CONTROLS.includes(positionals[1]) ? positionals[1] : rawArgs.action);
+        if (!TAKE_CONTROLS.includes(action)) {
+            throw new Error(`take-control requires one of these actions: ${TAKE_CONTROLS.join(', ')}`);
         }
         const args = {
             ...rawArgs,
@@ -367,7 +367,7 @@ async function main() {
             '  setlist-propose (--plan <json> | --plan-file <path> | --args <json> | --args-file <path>) [--request-id <id>]\n' +
             '  slot-fill --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>) [--request-id <id>]\n' +
             '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-4.75>] [--for-beats <n>] [--source <code>] [--bpm <n>])\n' +
-            '  take-control <start|stop> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
+            '  take-control <start|stop|save_loop|go_back> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
             '  shutdown [--port 3859]\n',
         );
         return;

@@ -48,7 +48,7 @@ const addCue = async ({ bar, beat = 1, track, control, from, to, bars, slice, ho
     await page.locator('[data-live-hold]').selectOption(String(hold));
     await page.locator('[data-live-add-mix-cue]').click();
 };
-/** What reaches the speakers, before the limiter, beside the stems. */
+/** These stems from a bar of the take on. */
 const record = async (stems, first, bars) => {
     await page.waitForFunction(at => window.__strudelScheduler__.now() - window.getLiveTakeOrigin() > at, first - 1.45, { timeout: 60_000, polling: 20 });
     const start = await page.evaluate(() => window.getLiveTakeOrigin());
@@ -84,13 +84,6 @@ try {
     await addCue({ bar: 9, beat: 3, track: 'master', control: 'low', from: 1, to: 0, bars: 0, hold: 2 });
     notes.push('setlist: ' + (await page.locator('[data-live-setlist-cue]').evaluateAll(rows => rows.map(row => row.innerText.split('\n')[0].trim()))).join(' | '));
 
-    // A second recorder on the sum of everything, before the limiter, listens to the echo and the master.
-    await recordStems(page, ['drums'], 1);
-    await page.evaluate(() => {
-        const output = window.getStudioAudioOutput(), node = new AudioWorkletNode(output.context, 'qa-recorder'), blocks = window.qaMaster = [];
-        node.port.onmessage = ({ data }) => blocks.push(data);
-        output.connect(node);
-    });
     await page.locator('[data-live-start]').click();
     await page.locator('[data-live-take="running"]').waitFor({ timeout: 30_000 });
     if (hosted) {
@@ -100,29 +93,9 @@ try {
         await page.locator(`[data-ide-pair-approve="${requestId}"]`).click();
         assert.equal((await tool('hosted_pair_request', { requestId, waitMs: 8000 })).status, 'approved');
     }
-    const takeStart = await page.evaluate(() => window.getLiveTakeOrigin());
-    const music = await record(['drums', 'bass', 'melody', 'voice'], 4, 7);
+    const music = await record(['drums', 'bass', 'melody', 'voice', 'mix'], 4, 7);
     const bar = (stem, n, from = 0, share = 1) => music.bar(stem, n - 4, 1).subarray(Math.round(from * music.seconds * music.rate), Math.round((from + share) * music.seconds * music.rate));
 
-    // The sum, cut into bars of the take on the same clock.
-    const sumBar = async (first, bars) => {
-        const packed = await page.evaluate(async ([cycle, bars]) => {
-            const scheduler = window.__strudelScheduler__, { context } = window.getStudioAudioOutput(), marks = [];
-            for (let i = 0; i < 12; i++) { marks.push([context.currentTime, scheduler.now()]); await new Promise(resolve => setTimeout(resolve, 25)); }
-            const [time, at] = [0, 1].map(k => marks.reduce((sum, mark) => sum + mark[k], 0) / marks.length), seconds = 1 / scheduler.cps;
-            const start = time + (cycle - at) * seconds + .0495, rate = context.sampleRate, samples = new Float32Array(Math.round(bars * seconds * rate));
-            for (const [t, block] of window.qaMaster) {
-                const from = Math.round((t - start) * rate);
-                if (from > -128 && from < samples.length) block.forEach((v, i) => { if (samples[from + i] !== undefined) samples[from + i] = v; });
-            }
-            const bytes = new Uint8Array(samples.buffer);
-            let text = '';
-            for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
-            return btoa(text);
-        }, [takeStart + first - 1, bars]);
-        const raw = Buffer.from(packed, 'base64');
-        return new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
-    };
     const { rate, seconds } = music;
 
     // 1. Bass swap: the low end is gone in bars 5 and 6 and back in bar 7. The mids stay.
@@ -135,8 +108,7 @@ try {
     notes.push(`filter build 2-8 kHz, bars 4 to 9: ${highs.map(v => v.toFixed(1)).join(', ')} dB`);
     assert.ok(highs[1] < highs[0] - 25 && highs[2] > highs[1] + 3 && highs[3] > highs[2] + 3 && Math.abs(highs[5] - highs[0]) < 1, 'the filter opens over four bars');
     // 3. Echo throw: the melody rests on beat 4. In bar 6 that rest is full of echo, in bar 5 it is empty.
-    const beat4 = async n => band((await sumBar(n, 1)).subarray(Math.round(.76 * seconds * rate), Math.round(.99 * seconds * rate)), rate, 760, 810);
-    const dry = await beat4(5), wet = await beat4(6);
+    const beat4 = n => band(bar('mix', n, .76, .23), rate, 760, 810), dry = beat4(5), wet = beat4(6);
     notes.push(`g5 in the rest after it: ${dry.toFixed(1)} dB without, ${wet.toFixed(1)} dB with the echo throw`);
     assert.ok(wet > dry + 15, 'the thrown beat rings on in the rest');
     // 4. Stutter: four copies of the first quarter of the beat, on the grid.
@@ -146,8 +118,7 @@ try {
     assert.ok([1, 2, 3].every(k => Math.abs(hit(k) - hit(0)) < 1.5) && hit(1) > plain + 6, 'the first slice repeats three times');
     assert.ok(Math.abs(loudness(bar('drums', 9)) - loudness(bar('drums', 7))) < .3, 'the drums play on as before');
     // 5. Master: the whole mix loses its low end for two beats.
-    const nine = await sumBar(9, 1), half = nine.length >> 1;
-    const full = band(nine.subarray(0, half), rate, 30, 90), cut = band(nine.subarray(half), rate, 30, 90);
+    const full = band(bar('mix', 9, 0, .5), rate, 30, 90), cut = band(bar('mix', 9, .5, .5), rate, 30, 90);
     notes.push(`the mix at 30-90 Hz in bar 9: ${full.toFixed(1)} dB, then ${cut.toFixed(1)} dB for two beats`);
     assert.ok(cut < full - 25, 'the master cuts the low end of everything');
 

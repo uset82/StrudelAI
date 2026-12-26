@@ -257,6 +257,28 @@ export class LiveTake {
         return this.pending.has(requestId) ? this.expire(requestId, reason) : this.receipt(requestId);
     }
 
+    /** The first bar whose downbeat can still be changed. */
+    nextBar() {
+        const clock = this.options.clock();
+        return clock && this.config ? Math.floor(Math.max(clock.cycle, clock.scheduledThrough) - this.origin) + 2 : this.view.bar + 1;
+    }
+
+    /** Where the first armed change of the score after a bar will sound. */
+    nextScore(afterBar: number) {
+        return [...this.pending.values()]
+            .filter(({ command, boundary }) => boundary.bar > afterBar && command.changes.some(change => change.kind === 'source'))
+            .sort((a, b) => a.boundary.cycle - b.boundary.cycle)[0]?.boundary;
+    }
+
+    /** Take back everything that is armed before a moment. A score whose first notes are already planned still plays. */
+    cancelBefore(audioTime: number, reason: string) {
+        this.reconcileNow();
+        const planned = this.options.clock()?.scheduledThrough ?? 0;
+        for (const [id, { command, boundary }] of [...this.pending]) {
+            if (boundary.audioTime < audioTime - .0005 && (command.mixerOnly || boundary.cycle > planned)) this.expire(id, reason);
+        }
+    }
+
     /** Cancel every currently armed cue (F-011 Clear cues). */
     cancelAll(reason = 'Cleared by performer.') {
         this.reconcileNow();

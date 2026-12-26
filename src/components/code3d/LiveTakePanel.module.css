@@ -39,6 +39,7 @@
 .row input[type=number] { width: 4.8rem; }
 .row button { min-height: 2.35rem; padding: .3rem .65rem; }
 .panel :focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 1px; }
+.loopPlace { align-self: center; color: var(--g3d-sage); }
 .error { color: var(--g3d-rust, #e07a5f); margin: .2rem 0 0; }
 .notice { color: var(--g3d-brass); margin: .2rem 0 0; }
 .cueBlock {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { armMove, levelAt, settledLevel, takeBackMoves, type ControlMove } from './src/lib/audio/controlMoves';
+import { armMove, levelAt, planLevel, settledLevel, takeBackMoves, type ControlMove } from './src/lib/audio/controlMoves';
 import { cueOperations, operationChanges, operationCues, operationStrips, trimRamps, withRamps, type LiveMixOperation } from './src/lib/studio/liveMixMoves';
 import { hostedPerformCommandSchema, hostedSetlistCueSchema, hostedTakeStatusSchema, type HostedSetlistCue } from './src/lib/studio/hostedLanes';
 import { parseStoredLiveSetlist } from './src/lib/studio/liveSetlist';
@@ -46,6 +46,19 @@ test('a move that is taken back leaves the control where it is, or lets go of it
     assert.equal(settledLevel(build, 1), 1);
     assert.equal(settledLevel(arm(1, [{ id: 'cut', from: 0, to: 0, start: 2, end: 2, until: 6 }]), 3), 1);
     assert.equal(settledLevel(arm(1, [{ id: 'later', from: 0, to: 0, start: 9, end: 9 }]), 3), undefined);
+});
+
+test('a plan that is interrupted knows where it would have been', () => {
+    const moves = arm(1, [
+        { id: 'rise', from: .2, to: 1, start: 10, end: 20 }, { id: 'cut', from: 0, to: 0, start: 30, end: 30, until: 32 }, { id: 'last', from: .5, to: .5, start: 40, end: 40 },
+    ]);
+    const round = ({ value, ...rest }: ReturnType<typeof planLevel>) => ({ value: Number(value.toFixed(3)), ...rest });
+    assert.deepEqual(round(planLevel(1, moves, 5)), { value: 1 });
+    assert.deepEqual(round(planLevel(1, moves, 15)), { value: .6, to: 1, end: 20 }, 'in the middle of a ramp it goes on to the end');
+    assert.deepEqual(round(planLevel(1, moves, 25)), { value: 1 });
+    assert.deepEqual(round(planLevel(1, moves, 31)), { value: 1 }, 'what is only held for a while is let go');
+    assert.deepEqual(round(planLevel(1, moves, 40)), { value: 1 }, 'a move at that very moment comes on top');
+    assert.deepEqual(round(planLevel(1, moves, 41)), { value: .5 });
 });
 
 const swap: LiveMixOperation = { type: 'set_strip', trackId: 'bass', control: 'low', value: 0 };

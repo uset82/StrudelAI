@@ -62,7 +62,7 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '   - **Moves inside a bar.** `beat` (1 to 4.75, quarter steps) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
             '   - **Shape the sound.** `set_strip` moves one control of a stem or of `master`: `low`, `mid`, `high` (0 cuts, 1 is flat, 2 is +6 dB), `filter` (-1 dark, 0 off, 1 thin), `echo`, `reverb`, `volume` (0 to 1) and `stutter` (a slice of 1, 0.5, 0.25 or 0.125 beats). `durationBars` lets it glide. Bass swap: `{type: "set_strip", trackId: "bass", control: "low", value: 0}` on one downbeat, `value: 1` on another. Filter build: `{type: "set_strip", trackId: "master", control: "filter", from: -0.9, value: 0, durationBars: 8}`. Echo throw on the last beat: `{targetBar: 16, beat: 4, forBeats: 1, operations: [{type: "set_strip", trackId: "melody", control: "echo", value: 1}]}`. `mix.tone` in `hosted_take_status` lists every control that is away from rest.',
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
-            '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke).',
+            '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke). When something sounds wrong, `hosted_take_control` with `go_back` brings the safe loop back on the next bar, score and mixer; the set goes on at its next score cue. `save_loop` keeps a good moment as that loop. Until then it is the opening of the take.',
         ].join('\n'),
     },
     {
@@ -918,13 +918,13 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
     },
     {
         name: 'hosted_take_control',
-        title: 'Start or stop a live take in opt-in Performer mode',
+        title: 'Start or stop a live take, or go back to the safe loop',
         description:
-            'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock.',
+            'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock. save_loop keeps what plays now, with the mixer, as the safe loop. go_back brings it back on the next bar when something went wrong.',
         inputSchema: {
             type: 'object',
             properties: {
-                action: { type: 'string', enum: ['start', 'stop'] },
+                action: { type: 'string', enum: ['start', 'stop', 'save_loop', 'go_back'] },
                 bars: { type: 'integer', minimum: 1, maximum: 4096 },
                 tailSeconds: { type: 'number', minimum: 0, maximum: 60 },
                 bpm: { type: 'integer', minimum: 40, maximum: 240 },

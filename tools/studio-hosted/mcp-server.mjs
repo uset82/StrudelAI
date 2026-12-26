@@ -238,7 +238,7 @@ const INPUT_SCHEMAS = {
     hosted_take_control: {
         type: 'object',
         properties: {
-            action: { type: 'string', enum: ['start', 'stop'] },
+            action: { type: 'string', enum: ['start', 'stop', 'save_loop', 'go_back'] },
             bars: { type: 'integer', minimum: 1, maximum: 4096 },
             tailSeconds: { type: 'number', minimum: 0, maximum: 60 },
             bpm: { type: 'integer', minimum: 40, maximum: 240 },
@@ -395,8 +395,8 @@ const TOOLS = [
     },
     {
         name: 'hosted_take_control',
-        title: 'Start or stop a live take in opt-in Performer mode',
-        description: 'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock.',
+        title: 'Start or stop a live take, or go back to the safe loop',
+        description: 'Requires active opt-in Performer mode (control scope). Starts or stops a live take on the studio clock. save_loop keeps what plays now, with the mixer, as the safe loop. go_back brings it back on the next bar when something went wrong.',
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
     {

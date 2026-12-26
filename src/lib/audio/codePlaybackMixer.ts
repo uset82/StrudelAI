@@ -1,8 +1,8 @@
 import { ensureCodeStemGate, ensureCodeStemInsert, ensureCodeStemOutput, getCodeMixerInput } from 'superdough';
 import { CODE_ORBITS, CODE_STEMS } from '../studio/codeMixerRouting';
-import { controlRange, isMixValue, MIX_CONTROLS, type CodeChannel, type MixControl } from '../studio/stripControls';
+import { CODE_CHANNELS, controlRange, isMixValue, MIX_CONTROLS, type CodeChannel, type MixControl } from '../studio/stripControls';
 import { ChannelStrip, createEcho, createRoom, letGoOf, programParam, switchLead, switchTime } from './channelStrip';
-import { armMove, levelAt, settledLevel, takeBackMoves, type ControlMove } from './controlMoves';
+import { armMove, levelAt, planLevel, settledLevel, takeBackMoves, touch, type ControlMove } from './controlMoves';
 import { ensureStudioMasterLimiter, getMeterChannels, getOutputAnalyser, getStudioMasterOutput, readStudioOrbitLevel } from './studioMeter';
 import { sampleMeterTaps } from './studioMixerLevels';
 import { playGates, type CodeMixerStrip, type Gate, type GateChanges, type GateCue } from './gateTimeline';
@@ -18,10 +18,19 @@ type Move = { from: number; to: number; start: number; end: number; until?: numb
 
 const BEATS_PER_BAR = 4;
 const laneOf = (channel: CodeMixChannel, control: MixControl) => `${channel}.${control}` as const;
+/** Every control that a move can reach. */
+export const MIX_LANES = CODE_CHANNELS.flatMap(channel => MIX_CONTROLS.map((control): [CodeChannel, MixControl] => [channel, control]));
 const splitLane = (lane: string) => lane.split('.') as [CodeMixChannel, MixControl];
 /** How much of the whole mix goes into the room is the Reverb fader, so the master has no second control for it. */
 const homeOf = (channel: CodeMixChannel, control: MixControl): [CodeMixChannel, MixControl] =>
     channel === 'master' && control === 'reverb' ? ['reverb', 'volume'] : [channel, control];
+
+const isGateKey = (key: string): key is keyof Gate => key === 'muted' || key === 'solo';
+/** The mutes and solos that lead from one state of the mixer to another. */
+const gatesBetween = (from: Mix, to: Mix): GateChanges => Object.fromEntries(CODE_STEMS.flatMap(stem => {
+    const changed = (['muted', 'solo'] as const).filter(key => from[stem][key] !== to[stem][key]);
+    return changed.length ? [[stem, Object.fromEntries(changed.map(key => [key, to[stem][key]]))]] : [];
+}));
 
 export class CodePlaybackMixer {
     private mix = Object.fromEntries(['master', ...CODE_STEMS, 'reverb'].map(channel =>
@@ -90,7 +99,6 @@ export class CodePlaybackMixer {
         if (until !== undefined && !(until > at)) throw Error('A gate has to end after it starts.');
         for (const [name, change] of Object.entries(changes)) {
             const stem = name as InstrumentType;
-            if (!this.stemOutputs.has(stem)) throw Error('This track is not routed to the Code mixer.');
             if (this.gates.some(cue => Math.abs(cue.at - at) < .0001 && Object.keys(change).some(key =>
                 key in (cue.changes[stem] ?? {})))) throw Error('Another change to that control is armed at this boundary.');
         }
@@ -105,11 +113,13 @@ export class CodePlaybackMixer {
 
     cancelGates(id: string) {
         this.settleGates();
-        const cue = this.gates.find(item => item.id === id);
-        if (!cue) return;
-        cue.cancelled = true;
-        this.letGo(cue);
-        this.gates = this.gates.filter(item => item !== cue);
+        const mine = this.gates.filter(item => item.id === id);
+        if (!mine.length) return;
+        for (const cue of mine) {
+            cue.cancelled = true;
+            this.letGo(cue);
+        }
+        this.gates = this.gates.filter(item => !mine.includes(item));
         this.scheduleGateTimeline();
     }
 
@@ -224,7 +234,8 @@ export class CodePlaybackMixer {
     scheduleMove(toChannel: CodeChannel, ofControl: MixControl, { from, to, start, end, until }: Move, id: string = globalThis.crypto.randomUUID()) {
         const [channel, control] = homeOf(toChannel, ofControl);
         const context = this.master?.context;
-        if (!context || context.state !== 'running' || !this.isRouted(channel)) throw Error('The requested stem is not routed to a running Code mixer.');
+        // A stem that isn't in the score yet takes its moves along when it enters.
+        if (!context || context.state !== 'running') throw Error('The Code mixer is not running.');
         const now = context.currentTime;
         if (![from, to, start, end].every(Number.isFinite) || !isMixValue(control, from) || !isMixValue(control, to) || end < start || start < now)
             throw Error('Invalid control value or a musical boundary in the past.');
@@ -250,15 +261,67 @@ export class CodePlaybackMixer {
         this.listeners.forEach(notify => notify());
     }
 
+    /** The mixer as it stands once what is under way has ended. Moves that are armed for later don't count. */
+    standing(): Mix {
+        this.settleGates();
+        const mix = structuredClone(this.mix);
+        for (const cue of this.gates) for (const [stem, change] of Object.entries(cue.back ?? {})) Object.assign(mix[stem as InstrumentType], change);
+        for (const [lane, list] of this.moves) {
+            const [channel, control] = splitLane(lane), value = settledLevel(list.map(move => ({ ...move })), this.now);
+            if (value !== undefined) mix[channel][control] = value;
+        }
+        return mix;
+    }
+
+    /** Where the armed moves will have brought everything by `at`. */
+    planAt(at: number) {
+        const { strips, back } = playGates(this.mix, this.gates, at - touch);
+        const mix = structuredClone(strips);
+        for (const held of back.values()) for (const [stem, change] of Object.entries(held)) Object.assign(mix[stem as InstrumentType], change);
+        return { at, mix, controls: MIX_LANES.map(([ofChannel, ofControl]) => {
+            const [channel, control] = homeOf(ofChannel, ofControl);
+            return planLevel(this.stored(channel, control), this.moves.get(laneOf(channel, control)) ?? [], at);
+        }) };
+    }
+
+    /**
+     * From `at` on everything stands as it did in `earlier`. What was armed before is dropped. With a `plan`, that holds
+     * until the moment of the plan: there each control continues as if nothing had happened.
+     */
+    scheduleReturn(id: string, earlier: Mix, at: number, plan?: ReturnType<CodePlaybackMixer['planAt']>) {
+        const goesOn = (time: number) => plan !== undefined && time >= plan.at - touch;
+        this.settleGates();
+        for (const cue of [...this.gates]) if (!goesOn(cue.at)) this.cancelGates(cue.id);
+        // Someone who muted the whole mix in a hurry shouldn't hear it again before the loop is back.
+        if (this.mix.master.muted && !earlier.master.muted) this.set('master', { volume: 0, muted: false });
+        MIX_LANES.forEach(([ofChannel, ofControl], i) => {
+            const [channel, control] = homeOf(ofChannel, ofControl), lane = laneOf(channel, control);
+            for (const move of this.moves.get(lane) ?? []) if (!goesOn(move.start)) this.cancelMoves(channel, control, move.id);
+            const safe = earlier[channel][control] ?? controlRange(control).rest;
+            if (this.valueAt(channel, control) !== safe) this.scheduleMove(ofChannel, ofControl, { from: safe, to: safe, start: at, end: at }, id);
+            if (!plan || this.moves.get(lane)?.some(move => Math.abs(move.start - plan.at) < touch)) return;
+            const { value, to = value, end = plan.at } = plan.controls[i];
+            if (value !== safe || to !== safe) this.scheduleMove(ofChannel, ofControl, { from: value, to, start: plan.at, end }, id);
+        });
+        const back = gatesBetween(this.mix, earlier);
+        if (Object.keys(back).length) this.scheduleGates(id, back, at);
+        if (!plan) return;
+        const onwards = gatesBetween(earlier, plan.mix);
+        // A switch that the plan makes at that very moment has the last word.
+        for (const cue of this.gates) if (Math.abs(cue.at - plan.at) < touch) for (const [stem, change] of Object.entries(cue.changes)) {
+            for (const key of Object.keys(change)) if (isGateKey(key)) delete onwards[stem as InstrumentType]?.[key];
+        }
+        if (Object.values(onwards).some(change => Object.keys(change).length)) this.scheduleGates(id, onwards, plan.at);
+    }
+
     /**
      * Complete every move that has begun at its target, so a take ending mid-ramp never strands a control halfway (F-005).
      * Moves that haven't begun are cancelled. Returns where each moved control ended.
      */
-    finishMoves(only?: CodeMixChannel): { channel: CodeMixChannel; control: MixControl; value: number }[] {
+    finishMoves(): { channel: CodeMixChannel; control: MixControl; value: number }[] {
         const finished: { channel: CodeMixChannel; control: MixControl; value: number }[] = [];
         for (const [lane, list] of [...this.moves]) {
             const [channel, control] = splitLane(lane);
-            if (only && channel !== only) continue;
             const value = settledLevel(list, this.now);
             this.moves.delete(lane);
             if (value !== undefined) {
@@ -335,9 +398,7 @@ export class CodePlaybackMixer {
             if (sum) this.strips.set('master', new ChannelStrip(master.context, sum, master));
             for (const control of MIX_CONTROLS) this.program('master', control);
         }
-        for (const stem of this.stemOutputs.keys()) {
-            if (!stems.includes(stem)) this.releaseStem(stem);
-        }
+        // A stem that isn't in the new score keeps its strip: its last notes still sound when this is called.
         this.stems = stems;
         for (const stem of stems) {
             if (this.stemOutputs.has(stem)) continue;
@@ -387,9 +448,6 @@ export class CodePlaybackMixer {
     }
 
     private releaseStem(stem: InstrumentType) {
-        this.settleGates();
-        for (const cue of this.gates.filter(cue => cue.changes[stem])) this.cancelGates(cue.id);
-        this.finishMoves(stem);
         this.releaseChannel(stem);
         const output = this.stemOutputs.get(stem);
         if (output && output.node.context.state !== 'closed') {
