@@ -1,13 +1,24 @@
+/* A proposal keeps to its column, however long a line of code is, and a long one scrolls inside the card. */
 .card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: .45rem;
-    padding: .55rem .8rem;
+    min-height: 9rem;
+    max-height: 40vh;
+    overflow: auto;
+    padding: 0 .8rem .55rem;
     background: var(--g3d-loam);
     border-bottom: 1px solid var(--g3d-brass);
     color: var(--g3d-bone);
     font-size: .8rem;
 }
 .header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-block: .55rem .3rem;
+    background: var(--g3d-loam);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -21,9 +32,15 @@
     font-weight: 600;
     color: var(--g3d-brass);
 }
+.diffs, .section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .45rem;
+}
+.diffs .code { max-height: none; }
 .diffGrid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: .45rem;
 }
 .pane {
@@ -57,6 +74,7 @@
     gap: .45rem;
 }
 .error {
+    flex: 1 0 100%;
     margin: 0;
     color: var(--g3d-rust, #e07a5f);
 }
