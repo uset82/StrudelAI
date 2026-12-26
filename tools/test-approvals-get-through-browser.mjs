@@ -1,5 +1,6 @@
 // What a musician decides about an AI's setlist has to reach the AI: also when "Approve" is clicked the moment the card
-// appears, and when the network loses the answer to the approval. It needs a server with AETHER_HOSTED_PAIRING=1.
+// appears, when the network loses the answer to the approval, and when a long setlist arrives beside the open take panel
+// of a running take. It needs a server with AETHER_HOSTED_PAIRING=1.
 //   node tools/test-approvals-get-through-browser.mjs http://127.0.0.1:3163
 import assert from 'node:assert/strict';
 import { launchGardenBrowser, loopbackOrigin } from './garden3d-browser.mjs';
@@ -25,7 +26,7 @@ try {
             await page.waitForTimeout(300);
         }
     };
-    const refused = [];
+    const refused = [], rooms = [];
     page.on('response', reply => { if (reply.status() === 409) refused.push(reply.url().split('/').at(-1)); });
 
     // One click, in the same moment in which the card appears.
@@ -58,6 +59,46 @@ try {
     assert.equal(quick, 'applied');
     assert.deepEqual([lost, after, arrives], [1, 'applied', true]);
     assert.deepEqual(refused, [], 'The server refuses nothing');
+
+    // A long setlist in a running take: the mouse reaches the buttons, and its wheel shows every cue.
+    await page.locator('[data-setlist-discard]').click();
+    if (!await page.locator('[data-live-start]').isVisible()) await page.locator('[data-live-summary]').click();
+    await page.locator('[data-live-start]').click();
+    await page.locator('[data-live-take="running"]').waitFor({ timeout: 20_000 });
+    const line = 'note("c2 e2 g2 b2 c3 e3 g3 b3").s("sawtooth").lpf(sine.range(300, 2400).slow(8)).room(0.3).gain(0.4)';
+    const long = await tool('hosted_setlist_propose', { plan: { version: 1, name: 'Long', cues: [40, 48, 56, 64, 72].map(bar => (
+        { id: `part-${bar}`, bar, kind: 'score', label: `Part ${bar}`, edits: ['bass', 'melody', 'fx'].map(trackId => ({ trackId, source: line })) })) } });
+    const card = page.locator(`[data-setlist-review="${long.requestId}"]`);
+    await card.waitFor({ timeout: 20_000 });
+    /** Is the middle of an element what a mouse would hit there? */
+    const reachable = selector => page.evaluate(what => {
+        const element = document.querySelector(what), { x, y, width, height } = element.getBoundingClientRect();
+        return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }, selector);
+    for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 720], [1024, 768], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(400);
+        const box = await card.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height - 20);
+        await page.mouse.wheel(0, -9000);
+        await page.waitForTimeout(150);
+        const seen = { approve: await reachable('[data-setlist-approve]'), discard: await reachable('[data-setlist-discard]') };
+        if (width >= 1100) Object.assign(seen, { stop: await reachable('[data-live-stop]'), run: await reachable('[data-code-run-mix]') });
+        await page.mouse.wheel(0, 9000);
+        await page.waitForTimeout(150);
+        Object.assign(seen, { toTheEnd: await page.evaluate(() => {
+            const code = [...document.querySelectorAll('[data-setlist-cue-diff="part-72"] pre')].at(-1), { x, bottom } = code.getBoundingClientRect();
+            return code.contains(document.elementFromPoint(x + 20, bottom - 8));
+        }), approveThen: await reachable('[data-setlist-approve]'), inColumn: await card.evaluate(element => element.scrollWidth <= element.clientWidth) });
+        console.log(`  ${width} x ${height}: card ${Math.round(box.width)} x ${Math.round(box.height)}, ${Object.entries(seen).map(([what, ok]) => `${what} ${ok ? 'yes' : 'NO'}`).join(', ')}`);
+        rooms.push([width, seen]);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('[data-setlist-approve]').click({ timeout: 5000 });
+    const longHeard = await heard(long.requestId);
+    console.log(`  approved beside the take panel: the AI reads "${longHeard}"`);
+    for (const [width, seen] of rooms) assert.ok(Object.values(seen).every(Boolean), `${width} px wide: ${JSON.stringify(seen)}`);
+    assert.equal(longHeard, 'applied');
     console.log('Approvals get through: pass');
 } finally {
     await qa.close();
