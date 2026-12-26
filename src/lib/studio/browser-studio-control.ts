@@ -8,14 +8,13 @@ import type { CodeMixerStrip } from '../audio/codePlaybackMixer';
 import type { StudioTrack, StudioProject } from './commands';
 import type { StudioMixerSnapshot } from './mixerPlan';
 import type { StudioDirectAck, StudioPairedMixerEdit, StudioPairedTrackProposal } from './browser-pairing-types';
+import type { LiveMixOperation } from './liveMixMoves';
+import { CODE_CHANNELS, mixTone, type CodeChannel } from './stripControls';
 
 type Tracks = StudioProject['tracks'];
 type StripChanges = Partial<Record<StudioTrack, Partial<CodeMixerStrip>>>;
 type Document = { id: string; source: string; bpm: number; rackPlaying?: boolean };
-export type LiveMixOperation =
-    | { type: 'set_gain'; trackId: StudioTrack; gain: number; from?: number; durationBars?: number }
-    | { type: 'set_mute'; trackId: StudioTrack; muted: boolean }
-    | { type: 'set_solo'; trackId: StudioTrack; solo: boolean };
+export type { LiveMixOperation };
 type CueBoundary = LiveBoundary & { requestId: string };
 export type BrowserPerformancePort = {
     take: LiveTake;
@@ -29,7 +28,7 @@ export type BrowserControlPort = {
     performance?: BrowserPerformancePort;
     read(): Document;
     write(source: string, current: () => boolean): void;
-    targetStrip(track: StudioTrack): CodeMixerStrip;
+    targetStrip(track: CodeChannel): CodeMixerStrip;
     effectiveStrip(track: StudioTrack): CodeMixerStrip;
     setStrips(changes: StripChanges): void;
 };
@@ -136,7 +135,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
     };
     const readMixer = (score: Score) => {
         const mixer = port();
-        const key = JSON.stringify([mixer.read().bpm, score.routedTrackIds, ...CODE_STEMS.map(stem => mixer.targetStrip(stem))]);
+        const key = JSON.stringify([mixer.read().bpm, score.routedTrackIds, ...CODE_CHANNELS.map(channel => mixer.targetStrip(channel))]);
         if (key !== lastMix) { mixerRevision++; lastMix = key; }
         return mixer;
     };
@@ -152,12 +151,13 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
             }
             return [id, {gain: target.volume, muted: target.muted, solo: target.solo, fx: neutralFx}];
         })) as StudioMixerSnapshot['tracks'];
+        const tone = mixTone(channel => mixer.targetStrip(channel));
         const take = port().performance?.take.snapshot();
         return {
             ...(take ? { performance: sharedLiveTake(take) } : {}),
             project: { revision: scoreRevision, tracks: score.tracks, scoreState: score.scoreState },
             mixer: { revision: mixerRevision, bpm: port().read().bpm, tracks, routedTrackIds: score.routedTrackIds,
-                ...(Object.keys(effective).length ? {effective} : {}) },
+                ...(Object.keys(effective).length ? {effective} : {}), ...(Object.keys(tone).length ? {tone} : {}) },
         };
     };
 
@@ -212,6 +212,7 @@ export function createBrowserStudioControl(port: () => BrowserControlPort) {
                     const changes = operations.flatMap((op): Array<{track:string;kind:string;value:number|boolean}> => {
                         if (op.type === 'set_mute') return [{track: op.trackId, kind: 'mute', value: op.muted}];
                         if (op.type === 'set_solo') return [{track: op.trackId, kind: 'solo', value: op.solo}];
+                        if (op.type !== 'set_gain') return [];
                         return [
                             ...(op.from !== undefined ? [{track: op.trackId, kind: 'from', value: op.from},
                                 {track: op.trackId, kind: 'durationBars', value: op.durationBars!}] : []),

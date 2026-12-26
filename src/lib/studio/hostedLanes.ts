@@ -14,7 +14,8 @@ import {
 } from './hosted/types';
 import { liveBeatSchema, liveCommandSchema, liveDurationSchema, liveHoldSchema, liveRampSchema, liveTakeSnapshotSchema, liveTimingSchema } from './performanceProtocol';
 import { editorSnapshotSchema } from './editorBridge';
-import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
+import { channelToneSchema, mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
+import { CODE_CHANNELS, isMixValue, MIX_CONTROLS, mixValueHint } from './stripControls';
 import { ssnnPresetPlanSchema, ssnnSnapshotSchema } from './ssnnPlan';
 import type { StudioDraftDiagnostic } from './strudelDraft';
 import { voicePresetPlanSchema, voiceSnapshotSchema } from './voicePlan';
@@ -199,6 +200,7 @@ export const hostedTakeStatusSchema = z.strictObject({
         }),
         muted: z.array(z.enum(STUDIO_TRACKS)).max(5),
         soloed: z.array(z.enum(STUDIO_TRACKS)).max(5),
+        tone: channelToneSchema.optional(),
     }).optional(),
     pendingDraft: z.strictObject({
         requestId: hostedRequestIdSchema,
@@ -413,6 +415,17 @@ export const hostedCueMixerOpSchema = z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('set_gain'), trackId: z.enum(STUDIO_TRACKS), gain: z.number().min(0).max(1) }),
     z.strictObject({ type: z.literal('set_mute'), trackId: z.enum(STUDIO_TRACKS), muted: z.boolean() }),
     z.strictObject({ type: z.literal('set_solo'), trackId: z.enum(STUDIO_TRACKS), solo: z.boolean() }),
+    z.strictObject({
+        type: z.literal('set_strip'), trackId: z.enum(CODE_CHANNELS), control: z.enum(MIX_CONTROLS), value: z.number(),
+        from: z.number().optional(), durationBars: liveDurationSchema.optional(),
+    }).superRefine((op, context) => {
+        for (const key of ['value', 'from'] as const) {
+            if (op[key] !== undefined && !isMixValue(op.control, op[key])) context.addIssue({ code: 'custom', message: mixValueHint(op.control), path: [key] });
+        }
+        if (op.control === 'stutter' && op.durationBars !== undefined) {
+            context.addIssue({ code: 'custom', message: 'A stutter starts at once. Use forBeats for its length.', path: ['durationBars'] });
+        }
+    }),
 ]);
 export type HostedCueMixerOp = z.infer<typeof hostedCueMixerOpSchema>;
 

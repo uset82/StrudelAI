@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import type { HostedPendingSetlistDraft, HostedSetlistCue } from '@/lib/studio/hostedLanes';
+import { controlRange } from '@/lib/studio/stripControls';
 import styles from './CodeDraftReviewCard.module.css';
 
 function describeCue(cue: HostedSetlistCue): string {
@@ -23,7 +24,9 @@ function describeCue(cue: HostedSetlistCue): string {
                 ? `${op.trackId} gain → ${op.gain.toFixed(2)}`
                 : op.type === 'set_mute'
                     ? `${op.trackId} mute ${op.muted ? 'on' : 'off'}`
-                    : `${op.trackId} solo ${op.solo ? 'on' : 'off'}`,
+                    : op.type === 'set_solo'
+                        ? `${op.trackId} solo ${op.solo ? 'on' : 'off'}`
+                        : `${op.trackId} ${controlRange(op.control).label.toLowerCase()} → ${op.value}${op.durationBars ? ` over ${op.durationBars} bars` : ''}`,
         );
         const ramps = (cue.ramps ?? []).map((r) => `${r.trackId} ramp from ${r.from.toFixed(2)} (${r.durationBars}b)`);
         return [...ops, ...ramps].join(' · ');

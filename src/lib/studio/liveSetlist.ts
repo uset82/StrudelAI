@@ -2,6 +2,7 @@ import type { InstrumentType } from '@/types/sonic';
 import { CODE_STEMS } from './codeMixerRouting';
 import type { StudioDraftReach } from './strudelDraft';
 import { livePlace } from './liveTake';
+import { CODE_CHANNELS, isMixValue, MIX_CONTROLS, type CodeChannel, type MixControl } from './stripControls';
 
 export type SetlistSlotConstraints = {
     key?: string;
@@ -40,10 +41,12 @@ export type SetlistCue = { beat?: number } & (
         bar: number;
         label: string;
         kind: 'ramp';
-        track: InstrumentType;
+        track: CodeChannel;
+        /** The fader when left out. */
+        control?: MixControl;
         from: number;
         to: number;
-        /** 0 moves the fader at once. */
+        /** 0 moves the control at once. */
         bars: number;
         forBeats?: number;
         origin?: 'user' | 'ai';
@@ -120,10 +123,10 @@ export function isValidSetlistCue(value: unknown): value is SetlistCue {
         return typeof raw.source === 'string' && raw.source.trim().length > 0;
     }
     if (raw.kind === 'ramp') {
-        return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&
-            typeof raw.from === 'number' && Number.isFinite(raw.from) && raw.from >= 0 && raw.from <= 1 &&
-            typeof raw.to === 'number' && Number.isFinite(raw.to) && raw.to >= 0 && raw.to <= 1 &&
-            isRampLength(raw.bars);
+        const control = (raw.control ?? 'volume') as MixControl;
+        return (CODE_CHANNELS as unknown[]).includes(raw.track) && MIX_CONTROLS.includes(control) &&
+            isMixValue(control, raw.from) && isMixValue(control, raw.to) &&
+            (control === 'stutter' ? raw.bars === 0 : isRampLength(raw.bars));
     }
     if (raw.kind === 'gate') {
         return typeof raw.track === 'string' && VALID_STEMS.has(raw.track) &&

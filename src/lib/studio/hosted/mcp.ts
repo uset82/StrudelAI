@@ -8,6 +8,7 @@ import {
     type HostedDiagnostic,
 } from '../hostedLanes';
 import { SOUND_TYPES } from '../soundFinder';
+import { CODE_CHANNELS, MIX_CONTROLS } from '../stripControls';
 import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import { defaultHintForHostedError, type HostedCallContext, type HostedPairingService } from './service';
 import { HostedPairingError } from './types';
@@ -59,6 +60,7 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '2. **Use long-poll, never tight loops.** Wait for bar boundaries or cue landings with `hosted_take_wait({ untilBar, untilCueId, timeoutMs: 25000 })`. Respect `pollAfterMs` on pending replies.',
             '3. **Arm >= 2 phrases (16 bars) ahead.** Agent round-trip latency can reach 6-9 s (~4-5 bars at 128 BPM). Always arm score cues, mixer ramps, and co-pilot slot fills at least 2 phrases before their target bar.',
             '   - **Moves inside a bar.** `beat` (1 to 4.75, quarter steps) picks the place and `forBeats` the length, after which mixer controls go back by themselves. A one-beat drum cut before the drop: `{targetBar: 60, beat: 4, forBeats: 1, operations: [{type: "set_mute", trackId: "drums", muted: true}]}`. Setlist cues take the same two fields. `quantize: "next_beat"` acts as soon as possible.',
+            '   - **Shape the sound.** `set_strip` moves one control of a stem or of `master`: `low`, `mid`, `high` (0 cuts, 1 is flat, 2 is +6 dB), `filter` (-1 dark, 0 off, 1 thin), `echo`, `reverb`, `volume` (0 to 1) and `stutter` (a slice of 1, 0.5, 0.25 or 0.125 beats). `durationBars` lets it glide. Bass swap: `{type: "set_strip", trackId: "bass", control: "low", value: 0}` on one downbeat, `value: 1` on another. Filter build: `{type: "set_strip", trackId: "master", control: "filter", from: -0.9, value: 0, durationBars: 8}`. Echo throw on the last beat: `{targetBar: 16, beat: 4, forBeats: 1, operations: [{type: "set_strip", trackId: "melody", control: "echo", value: 1}]}`. `mix.tone` in `hosted_take_status` lists every control that is away from rest.',
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
             '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke).',
         ].join('\n'),
@@ -152,41 +154,38 @@ export interface HostedMcpToolDefinition {
 
 const MCP_REQUEST_ID_SCHEMA = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' };
 
-const MCP_MIXER_OP_SCHEMA = {
-    description: 'Timed mixer operation: set_gain, set_mute, or set_solo.',
-    oneOf: [
-        {
-            type: 'object',
-            properties: {
-                type: { type: 'string', const: 'set_gain' },
-                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                gain: { type: 'number', minimum: 0, maximum: 1 },
-            },
-            required: ['type', 'trackId', 'gain'],
-            additionalProperties: false,
+const MCP_FADER_OP_SCHEMAS = [
+    {
+        type: 'object',
+        properties: {
+            type: { type: 'string', const: 'set_gain' },
+            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+            gain: { type: 'number', minimum: 0, maximum: 1 },
         },
-        {
-            type: 'object',
-            properties: {
-                type: { type: 'string', const: 'set_mute' },
-                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                muted: { type: 'boolean' },
-            },
-            required: ['type', 'trackId', 'muted'],
-            additionalProperties: false,
+        required: ['type', 'trackId', 'gain'],
+        additionalProperties: false,
+    },
+    {
+        type: 'object',
+        properties: {
+            type: { type: 'string', const: 'set_mute' },
+            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+            muted: { type: 'boolean' },
         },
-        {
-            type: 'object',
-            properties: {
-                type: { type: 'string', const: 'set_solo' },
-                trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
-                solo: { type: 'boolean' },
-            },
-            required: ['type', 'trackId', 'solo'],
-            additionalProperties: false,
+        required: ['type', 'trackId', 'muted'],
+        additionalProperties: false,
+    },
+    {
+        type: 'object',
+        properties: {
+            type: { type: 'string', const: 'set_solo' },
+            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+            solo: { type: 'boolean' },
         },
-    ],
-};
+        required: ['type', 'trackId', 'solo'],
+        additionalProperties: false,
+    },
+];
 
 const MCP_BEAT_SCHEMA = {
     type: 'number', minimum: 1, maximum: 4.75, multipleOf: 0.25,
@@ -214,6 +213,28 @@ const MCP_LIVE_TIMING_SCHEMA = {
 const MCP_DURATION_SCHEMA = {
     type: 'number', minimum: 0.0625, maximum: 256, multipleOf: 0.0625,
     description: 'Length of the ramp in bars. 0.25 is one beat.',
+};
+const MCP_MIXER_OP_SCHEMA = {
+    description: 'Timed mixer operation: set_gain, set_mute, set_solo, or set_strip for the EQ, filter, echo, reverb and stutter of a stem or of the master.',
+    oneOf: [
+        ...MCP_FADER_OP_SCHEMAS,
+        {
+            type: 'object',
+            properties: {
+                type: { type: 'string', const: 'set_strip' },
+                trackId: { type: 'string', enum: [...CODE_CHANNELS], description: 'A stem, or master for the whole mix.' },
+                control: { type: 'string', enum: [...MIX_CONTROLS] },
+                value: {
+                    type: 'number', minimum: -1, maximum: 2,
+                    description: 'low, mid, high: 0 cuts the band, 1 is flat, 2 is +6 dB. filter: -1 dark, 0 off, 1 thin. echo, reverb, volume: 0 to 1. stutter: the slice in beats (1, 0.5, 0.25 or 0.125), 0 for none.',
+                },
+                from: { type: 'number', minimum: -1, maximum: 2, description: 'Where a ramp starts. Left out, it starts where the control stands.' },
+                durationBars: MCP_DURATION_SCHEMA,
+            },
+            required: ['type', 'trackId', 'control', 'value'],
+            additionalProperties: false,
+        },
+    ],
 };
 const MCP_LIVE_RAMP_SCHEMA = {
     type: 'object',
@@ -350,7 +371,7 @@ const MCP_LANE_PLAN_SCHEMA = {
                                 required: ['type', 'scale'],
                                 additionalProperties: false,
                             },
-                            ...MCP_MIXER_OP_SCHEMA.oneOf,
+                            ...MCP_FADER_OP_SCHEMAS,
                             {
                                 type: 'object',
                                 properties: {
@@ -770,7 +791,7 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         name: 'hosted_take_status',
         title: 'Read live take status and meters',
         description:
-            'Read live take bar, phrase, section, next armed cues, recent ledger entries, and peak/RMS meter levels (dBFS) from studioMeter. Read-only.',
+            'Read live take bar, phrase, section, next armed cues, recent ledger entries, the mix (faders, mutes, solos and every strip control away from rest) and peak/RMS meter levels (dBFS) from studioMeter. Read-only.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, openWorldHint: false },
     },

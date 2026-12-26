@@ -1,7 +1,9 @@
+import type { StripTone } from '../studio/stripControls';
 import type { InstrumentType } from '@/types/sonic';
 
 /** A mute or a solo on any beat, and what it puts back when it has a length. No audio code, so it can be tested alone. */
-export type CodeMixerStrip = { volume: number; muted: boolean; solo: boolean };
+/** A tone control that isn't listed stands at rest. */
+export type CodeMixerStrip = { volume: number; muted: boolean; solo: boolean } & Partial<StripTone>;
 export type Gate = Pick<CodeMixerStrip, 'muted' | 'solo'>;
 export type GateChanges = Partial<Record<InstrumentType, Partial<Gate>>>;
 export type GateCue = {

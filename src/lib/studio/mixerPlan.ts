@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { InstrumentType, SonicSessionState, TrackState } from '../../types/sonic';
+import { CODE_CHANNELS, isMixValue, MIX_CONTROLS } from './stripControls';
 
 const trackId = z.enum(['drums', 'bass', 'melody', 'voice', 'fx']);
 const effect = z.enum(['lpf', 'reverb', 'delay', 'distortion', 'speed', 'pitch']);
@@ -41,6 +42,10 @@ const mixerLevelsSchema = z.strictObject({
     tracks: z.strictObject({ drums: level.optional(), bass: level.optional(), melody: level.optional(), voice: level.optional(), fx: level.optional() }).optional(),
 });
 const effectiveStrip = z.strictObject({gain: unit, muted: z.boolean(), solo: z.boolean()});
+/** The Code mixer's channel strips: every control that was moved away from rest. */
+export const channelToneSchema = z.partialRecord(z.enum(CODE_CHANNELS), z.partialRecord(z.enum(MIX_CONTROLS), z.number())
+    .refine(strip => MIX_CONTROLS.every(control => strip[control] === undefined || isMixValue(control, strip[control])), 'This control has no such value.'));
+
 export const mixerSnapshotSchema = z.strictObject({
     revision, bpm,
     // Only the paired Code editor knows which of the five strips have routed audio.
@@ -52,6 +57,7 @@ export const mixerSnapshotSchema = z.strictObject({
     // During quantized automation, tracks contains the revisioned settings and effective follows the audio clock.
     effective: z.partialRecord(trackId, effectiveStrip).optional(),
     levels: mixerLevelsSchema.optional(),
+    tone: channelToneSchema.optional(),
 });
 export type StudioMixerSnapshot = z.infer<typeof mixerSnapshotSchema>;
 

@@ -536,7 +536,8 @@ export class LiveTake {
             // Small tick-quantization jitter (<= 120 ms) on the planned bar counts as on-time (lateMs: 0).
             const lateMs = (computedBar > item.boundary.bar || rawLateMs > 120) ? rawLateMs : 0;
             const actualBar = lateMs > 0 ? computedBar : item.boundary.bar;
-            const seconds = Math.max(0, (lateMs > 0 ? commitTime : item.boundary.audioTime) - this.downbeat);
+            // The log reads 13.5, not 13.499999999999996.
+            const seconds = Number(Math.max(0, (lateMs > 0 ? commitTime : item.boundary.audioTime) - this.downbeat).toFixed(4));
             const prev = this.receipts.get(id);
             this.receipts.set(id, {
                 ...prev,

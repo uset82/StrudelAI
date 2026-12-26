@@ -7,7 +7,7 @@ import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { dropoutLabel } from '@/lib/studio/takeCheck';
 import { cueLength, cuePlace, isCueBeat, isRampLength, sortSetlistCues, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
-import { CODE_STEMS } from '@/lib/studio/codeMixerRouting';
+import { CODE_CHANNELS, controlRange, isMixValue, mixValueHint, STRIP_CONTROL_NAMES, STRIP_CONTROLS, SLICE_NAMES, STUTTER_SLICES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
 import styles from './LiveTakePanel.module.css';
 
 export type TakeSetup = {
@@ -22,12 +22,22 @@ export type TakeGrid = 'next_beat' | 'next_bar' | 'next_phrase';
 export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
     | { type: 'edit'; label: string; source?: string }
     | { type: 'gate'; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; forBeats?: number }
-    | { type: 'ramp'; track: InstrumentType; from: number; to: number; bars: number; forBeats?: number }
+    | { type: 'ramp'; track: CodeChannel; control?: MixControl; from: number; to: number; bars: number; forBeats?: number }
 );
 export type TakeMoveOutcome = { notice?: string; targetBar?: number; beat?: number; leadBars?: number } | void;
 
 const moveLengths = [.5, 1, 2, 3, 4, 8, 16];
-const rampHint = 'Use gains from 0 to 1 and a ramp of up to 64 bars. 0 moves the fader at once, .25 takes one beat.';
+/** What a move of each control starts out as: from, to, bars and length in beats. */
+const firstMoves: Record<MixControl, [from: number, to: number, bars: number, beats: number]> = {
+    volume: [.44, 1, 2, 0], low: [1, 0, 0, 0], mid: [1, 0, 0, 0], high: [1, 0, 0, 0],
+    filter: [0, -.8, 4, 0], echo: [0, 1, 0, 1], reverb: [0, .5, 0, 0], stutter: [0, .25, 0, 1],
+};
+const moveProblem = ({ control = 'volume', from, to, bars }: { control?: MixControl; from: number; to: number; bars: number }) =>
+    !isMixValue(control, from) || !isMixValue(control, to) ? mixValueHint(control)
+        : !isRampLength(bars) ? 'A ramp takes up to 64 bars. 0 moves the control at once, .25 takes one beat.' : '';
+/** "bass low 1 → 0 (4b)", "drums stutter to 0.25" */
+const describeMove = (track: string, control: MixControl | undefined, from: unknown, to: unknown, bars: unknown) =>
+    `${track}${control && control !== 'volume' ? ` ${controlRange(control).label.toLowerCase()}` : ''} ${bars ? `${from} → ` : 'to '}${to}${bars ? ` (${bars}b)` : ''}`;
 
 export function readSectionsText(text: string, endBar: number) {
     const result = text.split('\n').filter(line => line.trim()).map(line => {
@@ -45,11 +55,16 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
     if (!changes.length) return '–';
     const gainFrom = changes.find(c => c.kind === 'gainFrom')?.value;
     const gainTo = changes.find(c => c.kind === 'gainTo')?.value;
+    const tone = STRIP_CONTROL_NAMES.find(name => changes.some(c => c.kind === name + 'From'));
     const dur = changes.find(c => c.kind === 'durationBars')?.value;
     const beats = changes.find(c => c.kind === 'forBeats')?.value;
     const length = typeof beats === 'number' ? ' ' + cueLength(beats) : '';
     if (gainFrom !== undefined && gainTo !== undefined) {
         return `${dur ? `${gainFrom} → ` : ''}${gainTo}${dur ? ` (${dur}b)` : ''}${length}`;
+    }
+    if (tone) {
+        const value = (kind: string) => changes.find(c => c.kind === tone + kind)?.value;
+        return describeMove(changes[0].track, tone, value('From'), value('To'), dur) + length;
     }
     const finalGain = changes.find(c => c.kind === 'finalGain');
     if (finalGain) {
@@ -66,7 +81,7 @@ function summarizeChanges(changes: readonly LiveChange[]): string {
 function describeSetlistCue(cue: SetlistCue): string {
     if (cue.kind === 'score') return 'score snapshot';
     const length = 'forBeats' in cue && cue.forBeats ? ' ' + cueLength(cue.forBeats) : '';
-    if (cue.kind === 'ramp') return `${cue.track} ${cue.bars ? `${cue.from} → ` : 'to '}${cue.to}${cue.bars ? ` (${cue.bars}b)` : ''}${length}`;
+    if (cue.kind === 'ramp') return describeMove(cue.track, cue.control, cue.from, cue.to, cue.bars) + length;
     if (cue.kind === 'slot') {
         const parts = [`co-pilot slot (${cue.trackId})`];
         if (cue.fillBy) parts.push(`fill by bar ${cue.fillBy}`);
@@ -167,11 +182,21 @@ export function LiveTakePanel({
             />
         </label>
     );
-    const [track, setTrack] = useState<InstrumentType>('bass');
+    const [track, setTrack] = useState<CodeChannel>('bass');
     const [moveKind, setMoveKind] = useState('ramp');
+    const control: MixControl | null = moveKind === 'ramp' ? 'volume' : STRIP_CONTROL_NAMES.find(name => name === moveKind) ?? null;
     const [from, setFrom] = useState(0.44);
     const [to, setTo] = useState(1);
     const [rampBars, setRampBars] = useState(2);
+    const chooseMove = (kind: string) => {
+        const [first, last, ramp, beats] = firstMoves[(kind === 'ramp' ? 'volume' : kind) as MixControl] ?? [];
+        setMoveKind(kind);
+        if (first === undefined) return;
+        setFrom(first);
+        setTo(last);
+        setRampBars(ramp);
+        setForBeats(beats);
+    };
     const [label, setLabel] = useState('');
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -273,10 +298,8 @@ export function LiveTakePanel({
         setError('');
         setNotice('');
         try {
-            if (move.type === 'ramp' && (![move.from, move.to].every(x => Number.isFinite(x) && x >= 0 && x <= 1)
-                || !isRampLength(move.bars))) {
-                throw Error(rampHint);
-            }
+            const problem = move.type === 'ramp' && moveProblem(move);
+            if (problem) throw Error(problem);
             const outcome = onMove(move);
             if (outcome?.notice) setNotice(outcome.notice);
             else if (outcome?.targetBar) setNotice(`Armed for ${livePlace(outcome.targetBar, outcome.beat)}.`);
@@ -319,9 +342,10 @@ export function LiveTakePanel({
     const addSetlistMixCue = () => {
         if (!checkCuePlace()) return;
         const length = forBeats ? ' ' + cueLength(forBeats) : '';
-        if (moveKind === 'ramp') {
-            if (![from, to].every(x => Number.isFinite(x) && x >= 0 && x <= 1) || !isRampLength(rampBars)) {
-                setError(rampHint);
+        if (control) {
+            const problem = moveProblem({ control, from, to, bars: rampBars });
+            if (problem) {
+                setError(problem);
                 return;
             }
             const cue: SetlistCue = {
@@ -329,9 +353,10 @@ export function LiveTakePanel({
                 bar: cueBar,
                 ...onBeat,
                 ...held,
-                label: label.trim() || (rampBars ? `${track} ${from}→${to} (${rampBars}b)` : `${track} to ${to}`) + length,
+                label: label.trim() || describeMove(track, control, from, to, rampBars).replace(' → ', '→') + length,
                 kind: 'ramp',
                 track,
+                ...(control === 'volume' ? {} : { control }),
                 from,
                 to,
                 bars: rampBars,
@@ -340,17 +365,18 @@ export function LiveTakePanel({
             queueCue(cue);
             return;
         }
-        const control = moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo';
+        if (track === 'master') return;
+        const gate = moveKind === 'mute' || moveKind === 'unmute' ? 'mute' : 'solo';
         const enabled = moveKind === 'mute' || moveKind === 'solo';
         const cue: SetlistCue = {
             id: globalThis.crypto.randomUUID(),
             bar: cueBar,
             ...onBeat,
             ...held,
-            label: label.trim() || `${track} ${control} ${enabled ? 'on' : 'off'}${length}`,
+            label: label.trim() || `${track} ${gate} ${enabled ? 'on' : 'off'}${length}`,
             kind: 'gate',
             track,
-            control,
+            control: gate,
             enabled,
             origin: 'user',
         };
@@ -669,19 +695,27 @@ export function LiveTakePanel({
                         </button>
                     )}
                     <label>
-                        Fader
-                        <select id="live-take-track" name="live-take-track" data-live-track value={track} onChange={e => setTrack(e.target.value as InstrumentType)}>
-                            {CODE_STEMS.map(id => <option key={id} value={id}>{id}</option>)}
+                        Channel
+                        <select id="live-take-track" name="live-take-track" data-live-track value={track} onChange={e => {
+                            setTrack(e.target.value as CodeChannel);
+                            // The master has a fader and tone controls, but no mute or solo.
+                            if (e.target.value === 'master' && !control) chooseMove('ramp');
+                        }}>
+                            {CODE_CHANNELS.map(id => <option key={id} value={id}>{id}</option>)}
                         </select>
                     </label>
                     <label>
                         Mix change
-                        <select id="live-take-move-kind" name="live-take-move-kind" data-live-move-kind value={moveKind} onChange={e => setMoveKind(e.target.value)}>
+                        <select id="live-take-move-kind" name="live-take-move-kind" data-live-move-kind value={moveKind}
+                            title={control && control !== 'volume' ? STRIP_CONTROLS[control].hint : undefined} onChange={e => chooseMove(e.target.value)}>
                             <option value="ramp">Fader ramp</option>
-                            <option value="mute">Mute</option>
-                            <option value="unmute">Unmute</option>
-                            <option value="solo">Solo</option>
-                            <option value="unsolo">Clear solo</option>
+                            {track !== 'master' && <>
+                                <option value="mute">Mute</option>
+                                <option value="unmute">Unmute</option>
+                                <option value="solo">Solo</option>
+                                <option value="unsolo">Clear solo</option>
+                            </>}
+                            {STRIP_CONTROL_NAMES.map(name => <option key={name} value={name}>{STRIP_CONTROLS[name].label}</option>)}
                         </select>
                     </label>
                     <label>
@@ -697,20 +731,30 @@ export function LiveTakePanel({
                             {moveLengths.map(beats => <option key={beats} value={beats}>{cueLength(beats).replace('for ', '').replace('0.5 beats', '½ beat')}, then back</option>)}
                         </select>
                     </label>
-                    {moveKind === 'ramp' ? (
+                    {control ? (
                         <>
-                            <label>
-                                From
-                                <input id="live-take-from" name="live-take-from" type="number" min={0} max={1} step=".01" data-live-from value={from} onChange={e => setFrom(e.target.valueAsNumber)} />
-                            </label>
-                            <label>
-                                To
-                                <input id="live-take-to" name="live-take-to" type="number" min={0} max={1} step=".01" data-live-to value={to} onChange={e => setTo(e.target.valueAsNumber)} />
-                            </label>
-                            <label>
-                                Ramp bars
-                                <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={64} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
-                            </label>
+                            {control === 'stutter' ? (
+                                <label>
+                                    Slice
+                                    <select id="live-take-slice" name="live-take-slice" data-live-slice value={to} onChange={e => setTo(Number(e.target.value))}>
+                                        {STUTTER_SLICES.map(beats => <option key={beats} value={beats}>{SLICE_NAMES[beats]} beat</option>)}
+                                        <option value={0}>Off</option>
+                                    </select>
+                                </label>
+                            ) : <>
+                                <label>
+                                    From
+                                    <input id="live-take-from" name="live-take-from" type="number" min={controlRange(control).min} max={controlRange(control).max} step=".01" data-live-from value={from} onChange={e => setFrom(e.target.valueAsNumber)} />
+                                </label>
+                                <label>
+                                    To
+                                    <input id="live-take-to" name="live-take-to" type="number" min={controlRange(control).min} max={controlRange(control).max} step=".01" data-live-to value={to} onChange={e => setTo(e.target.valueAsNumber)} />
+                                </label>
+                                <label>
+                                    Ramp bars
+                                    <input id="live-take-ramp-bars" name="live-take-ramp-bars" type="number" min={0} max={64} step=".25" data-live-ramp-bars value={rampBars} onChange={e => setRampBars(e.target.valueAsNumber)} />
+                                </label>
+                            </>}
                             {snap.state === 'running' ? (
                                 <button
                                     type="button"
@@ -719,13 +763,13 @@ export function LiveTakePanel({
                                     onClick={() => {
                                         try {
                                             const target = resolveLiveMoveTarget();
-                                            arm({ type: 'ramp', ...target, ...held, track, from, to, bars: rampBars });
+                                            arm({ type: 'ramp', ...target, ...held, track, ...(control === 'volume' ? {} : { control }), from, to, bars: rampBars });
                                         } catch (e) {
                                             setError(e instanceof Error ? e.message : 'Invalid cue bar.');
                                         }
                                     }}
                                 >
-                                    Arm fader ramp
+                                    Arm {control === 'volume' ? 'fader ramp' : STRIP_CONTROLS[control].label.toLowerCase()}
                                 </button>
                             ) : (
                                 <button
@@ -735,7 +779,7 @@ export function LiveTakePanel({
                                     disabled={active}
                                     onClick={addSetlistMixCue}
                                 >
-                                    Add ramp cue
+                                    Add {control === 'volume' ? 'ramp' : STRIP_CONTROLS[control].label.toLowerCase()} cue
                                 </button>
                             )}
                         </>
@@ -745,6 +789,7 @@ export function LiveTakePanel({
                             data-live-arm-mix
                             className="optical-key optical-key--secondary"
                             onClick={() => {
+                                if (track === 'master') return;
                                 try {
                                     const target = resolveLiveMoveTarget();
                                     arm({

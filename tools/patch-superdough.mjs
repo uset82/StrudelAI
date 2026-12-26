@@ -147,6 +147,8 @@ if (next.includes(legacyMeters)) {
 // Every send and effect returns through the orbit sum. Gate it separately from the output fader.
 const codeGate = 'export function ensureCodeStemGate(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.summingNode ?? null : null; }';
 if (!next.includes(codeGate)) next = `${next.trimEnd()}\n\n${codeGate}\n`;
+// The channel strip (EQ, filter, stutter) goes between a stem's duck and its fader.
+const codeInsert = 'export function ensureCodeStemInsert(id) { const orbit = id >= 96 && id <= 100 ? gt?.getOrbit(id) : null; return orbit ? { from: orbit.duckNode, to: orbit.output } : null; }';
 // Set Home mixer levels before its first note creates an orbit.
 const homeRouting = 'export function ensureWorkstationOrbitOutput(id) { return id >= 11 && id <= 15 ? gt?.getOrbit(id)?.output ?? null : null; }';
 // Code uses dedicated stem gains. The stereo sum is the dry signal before master gain.
@@ -154,7 +156,7 @@ const codeRouting = [
     'export function getCodeMixerInput() { return gt?.output?.channelMerger ?? null; }',
     'export function ensureCodeStemOutput(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.output ?? null : null; }',
 ].join('\n');
-for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain]) {
+for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain, codeInsert]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 // Chrome's 10 ms default on Windows falls silent whenever a dense score makes the audio thread miss

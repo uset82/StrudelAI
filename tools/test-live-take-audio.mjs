@@ -12,7 +12,7 @@ const bundle = await build({
     plugins:[{name:'synthetic-stem-input',setup(b){
         b.onResolve({filter:/^(superdough|\.\/studioMeter)$/},args=>({path:args.path,namespace:'audio-fixture'}));
         b.onLoad({filter:/.*/,namespace:'audio-fixture'},({path})=>({contents:path==='superdough'
-            ? 'export const ensureCodeStemOutput = id => window.inputs[id]; export const ensureCodeStemGate = id => window.gates[id]; export const getCodeMixerInput = () => null'
+            ? 'export const ensureCodeStemOutput = id => window.inputs[id]; export const ensureCodeStemGate = id => window.gates[id]; export const ensureCodeStemInsert = id => ({ from: window.gates[id], to: window.inputs[id] }); export const getCodeMixerInput = () => null'
             : 'export const getStudioMasterOutput = () => window.master; export const ensureStudioMasterLimiter = master => master; export const getMeterChannels = () => null; export const getOutputAnalyser = () => null; export const readStudioOrbitLevel = () => null'}));
     }}],
 });
@@ -75,7 +75,7 @@ try {
         bass.start(origin); hats.start(origin);bass.stop(origin+takeLength);hats.stop(origin+takeLength);
         await new Promise(done=>setTimeout(done,450));
         const cmd={requestId:'bass-rise',label:'Bass',timing:{takeId:snap.takeId,afterBar:1,quantize:'next_bar'},
-            changes:[{kind:'gain',track:'bass',value:.76}],prepare:at=>{mixer.scheduleGainRamp('bass',.12,.76,at.audioTime,at.audioTime+2);}};
+            changes:[{kind:'gain',track:'bass',value:.76}],prepare:at=>{mixer.scheduleMove('bass','volume',{from:.12,to:.76,start:at.audioTime,end:at.audioTime+2});}};
         const ack=take.arm(cmd);
         // No controls or fader writes from here, including when the gain passes 0.44.
         await finished;
@@ -220,10 +220,10 @@ try {
         mixer.activate(['bass']);
         mixer.set('bass', { volume: 0.2 });
         const startAt = ctx.currentTime + 0.05;
-        mixer.scheduleGainRamp('bass', 0.2, 0.96, startAt, startAt + 4, 'mid-ramp-1');
+        mixer.scheduleMove('bass', 'volume', { from: 0.2, to: 0.96, start: startAt, end: startAt + 4 }, 'mid-ramp-1');
         await new Promise(r => setTimeout(r, 350));
         const midGain = mixer.gainAt('bass');
-        const finalMix = mixer.finishAllGainRamps();
+        const finalMix = Object.fromEntries(mixer.finishMoves().map(({ channel, value }) => [channel, value]));
         const afterFinish = mixer.gainAt('bass');
         mixer.release();
         const afterRelease = mixer.gainAt('bass');
@@ -231,7 +231,7 @@ try {
         return { midGain, finalMix, afterFinish, afterRelease };
     });
     assert.ok(midRampEnd.midGain > 0.2 && midRampEnd.midGain < 0.9, 'Expected interpolated gain mid-ramp: ' + midRampEnd.midGain);
-    assert.equal(midRampEnd.finalMix.bass, 0.96, 'F-005: finishAllGainRamps must return final target');
+    assert.equal(midRampEnd.finalMix.bass, 0.96, 'F-005: finishMoves must return the final target');
     assert.equal(midRampEnd.afterFinish, 0.96, 'F-005: fader must land on target 0.96');
     assert.equal(midRampEnd.afterRelease, 0.96, 'F-005: release must preserve completed target');
 

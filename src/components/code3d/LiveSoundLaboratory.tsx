@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
     Activity,
     AudioLines,
@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { readStudioStemLevel } from '@/lib/audio/studioMeter';
 import type { CodeMixChannel, CodeMixerStrip, CodePlaybackMixer } from '@/lib/audio/codePlaybackMixer';
+import { CODE_CHANNELS, movedTone, type CodeChannel } from '@/lib/studio/stripControls';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
+import { ChannelTone, gainToDbLabel } from './ChannelTone';
 import { BotanicalSpectrumCanvas, StereoOscilloscopeCanvas } from './AudioTelemetryCanvases';
 import styles from './LiveSoundLaboratory.module.css';
 
@@ -50,12 +52,7 @@ const LAB_CHANNELS: LabChannelDef[] = [
     { id: 'reverb', label: 'Reverb', Icon: Waves },
 ];
 
-function gainToDbLabel(gain: number): string {
-    if (gain <= 0.001) return '-∞dB';
-    const db = 20 * Math.log10(gain);
-    const formatted = `${db >= 0 ? '+' : ''}${db.toFixed(1)}`;
-    return Math.abs(db) >= 10 ? `${formatted}dB` : `${formatted} dB`;
-}
+const nameOf = (id: CodeMixChannel) => LAB_CHANNELS.find(channel => channel.id === id)!.label;
 
 export function LiveSoundLaboratory({
     analyser,
@@ -73,6 +70,11 @@ export function LiveSoundLaboratory({
 }: LiveSoundLaboratoryProps) {
     const meterFills = useRef<Record<string, HTMLSpanElement | null>>({});
     const mix = useSyncExternalStore(mixer.subscribe, mixer.snapshot, mixer.snapshot);
+    const [view, setView] = useState<'levels' | 'tone'>('levels');
+    const [onMaster, setOnMaster] = useState(false);
+    const toneChannel: CodeChannel = onMaster ? 'master' : selectedTrack;
+    // The master's reverb is the Reverb fader: how much of the whole mix goes into the room.
+    const toneOf = (channel: CodeChannel) => channel === 'master' ? { ...mix.master, reverb: mix.reverb.volume } : mix[channel];
     const setStrip = (channel: CodeMixChannel, changes: Partial<CodeMixerStrip>) => {
         if (onSetStrip) onSetStrip(channel, changes);
         else mixer.set(channel, changes);
@@ -162,8 +164,28 @@ export function LiveSoundLaboratory({
                     <div className={styles.cardHeading}>
                         <SlidersHorizontal aria-hidden="true" />
                         <span>Mixer</span>
+                        <div className={styles.views} role="group" aria-label="Mixer view">
+                            {(['levels', 'tone'] as const).map(name => (
+                                <button key={name} type="button" className="optical-key optical-key--tab" data-lab-view={name}
+                                    aria-pressed={view === name} onClick={() => setView(name)}>{name === 'levels' ? 'Levels' : 'Tone'}</button>
+                            ))}
+                        </div>
+                        {view === 'tone' && (
+                            <select aria-label="Channel to shape" data-lab-tone-channel value={toneChannel} onChange={event => {
+                                const next = event.target.value as CodeChannel;
+                                setOnMaster(next === 'master');
+                                if (next !== 'master') onSelectTrack(next);
+                            }}>
+                                {CODE_CHANNELS.map(id => <option key={id} value={id}>{nameOf(id)}</option>)}
+                            </select>
+                        )}
                     </div>
-                    <div className={styles.mixerBank} role="group" aria-label="Studio channel mixer">
+                    {view === 'tone' ? (
+                        <ChannelTone label={nameOf(toneChannel)} strip={toneOf(toneChannel)}
+                            enabled={toneChannel === 'master' || Boolean(codeStems?.includes(toneChannel))}
+                            onSet={(control, value) => toneChannel === 'master' && control === 'reverb'
+                                ? setStrip('reverb', { volume: value }) : setStrip(toneChannel, { [control]: value })}/>
+                    ) : <div className={styles.mixerBank} role="group" aria-label="Studio channel mixer">
                         {LAB_CHANNELS.map((ch) => {
                             const Icon = ch.Icon;
                             const stem = ch.id === 'master' || ch.id === 'reverb' ? null : ch.id;
@@ -174,6 +196,7 @@ export function LiveSoundLaboratory({
                             const value = roleState?.volume ?? 1;
                             const isMuted = Boolean(roleState?.muted);
                             const isSolo = Boolean(roleState?.solo);
+                            const isShaped = ch.id !== 'reverb' && Object.keys(movedTone(mix[ch.id])).length > 0;
 
                             return (
                                 <div
@@ -182,6 +205,7 @@ export function LiveSoundLaboratory({
                                     data-lab-channel={ch.id}
                                     title={enabled ? undefined : 'No separate stem in this source. Use the Master fader.'}
                                     data-selected={enabled && isPrimaryTrack ? 'true' : undefined}
+                                    data-shaped={isShaped || undefined}
                                 >
                                     {stem ? <button type="button"
                                         className={styles.stripHead}
@@ -253,7 +277,7 @@ export function LiveSoundLaboratory({
                                 </div>
                             );
                         })}
-                    </div>
+                    </div>}
                 </div>
             </div>
         </section>
