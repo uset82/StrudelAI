@@ -1,10 +1,10 @@
 import type { ArrangementState, AutomationParameter, Lane, LaneAutomation } from '@/types/sonic';
+import { routeArrangementOrbit } from 'superdough';
+import { sampleMeterTaps } from './studioMixerLevels';
 import {
     getMeterChannels,
-    getStudioMasterAnalyser,
-    getStudioOrbitOutput,
-    peekStudioMasterOutput,
-    readStudioOrbitLevel,
+    getOutputAnalyser,
+    getStudioMasterOutput,
     STUDIO_ORBITS,
 } from './studioMeter';
 
@@ -85,6 +85,14 @@ export function getArrangementLaneOrbit(lane: Pick<Lane, 'id' | 'type'>, laneInd
         if (laneIndex < 5) return STUDIO_ORBITS[lane.type];
     }
     return Math.min(63, 20 + Math.max(0, laneIndex));
+}
+
+export function getLiveArrangementOrbit(laneIndex: number): number {
+    return 128 + laneIndex;
+}
+
+export function isAutomationSend(lane: Lane): boolean {
+    return lane.type === 'fx' && !lane.clips.length && !!lane.automation;
 }
 
 export function dbToGain(db: number): number {
@@ -175,7 +183,7 @@ export interface MasterConsoleSettings {
     mono: boolean;
 }
 
-const masterState: MasterConsoleSettings = {
+let masterState: Readonly<MasterConsoleSettings> = {
     gainDb: 0,
     trimDb: 0,
     pan: 0,
@@ -186,45 +194,96 @@ const masterState: MasterConsoleSettings = {
 let fftScratch: Float32Array<ArrayBuffer> | null = null;
 let timeScratch: Float32Array<ArrayBuffer> | null = null;
 
-export function getMasterConsoleSettings(): MasterConsoleSettings {
-    return { ...masterState };
+const masterListeners = new Set<() => void>();
+
+export function getMasterConsoleSettings(): Readonly<MasterConsoleSettings> {
+    return masterState;
 }
 
-export function updateMasterConsoleSettings(partial: Partial<MasterConsoleSettings>): MasterConsoleSettings {
-    Object.assign(masterState, partial);
+export function subscribeMasterConsoleSettings(listener: () => void) {
+    masterListeners.add(listener);
+    return () => { masterListeners.delete(listener); };
+}
+
+export function updateMasterConsoleSettings(partial: Partial<MasterConsoleSettings>) {
+    masterState = { ...masterState, ...partial };
     applyLiveMasterGain();
-    return { ...masterState };
+    for (const listener of masterListeners) listener();
+    return masterState;
 }
 
-/** Apply master console gain directly to Superdough's master GainNode if already running (zero cold AudioContext). */
-export function applyLiveMasterGain(): void {
-    const masterOut = peekStudioMasterOutput();
-    if (!masterOut || masterOut.context.state === 'closed') return;
-    const targetGain = masterState.muted ? 0 : Math.min(2.0, dbToGain(masterState.gainDb + masterState.trimDb));
-    try {
-        masterOut.gain.setTargetAtTime(targetGain, masterOut.context.currentTime, 0.015);
-    } catch {
-        masterOut.gain.value = targetGain;
+interface ConsoleChannel {
+    pan: StereoPannerNode;
+    output: GainNode;
+}
+
+interface ConsoleBus extends ConsoleChannel {
+    studio: GainNode;
+    sum: GainNode;
+    lanes: Map<number, ConsoleChannel>;
+}
+
+let consoleBus: ConsoleBus | null = null;
+
+function makeChannel(destination: AudioNode): ConsoleChannel {
+    const context = destination.context;
+    const pan = context.createStereoPanner();
+    // Explicit stereo also upmixes the mono monitor sum to identical L/R at center.
+    pan.channelCountMode = 'explicit';
+    const output = context.createGain();
+    pan.connect(output);
+    output.connect(destination);
+    return { pan, output };
+}
+
+function smooth(param: AudioParam, value: number, now: number) {
+    param.setTargetAtTime(value, now, 0.012);
+}
+
+function applyLiveMasterGain(): void {
+    if (!consoleBus || consoleBus.studio.context.state === 'closed') return;
+    const { sum, pan, output } = consoleBus;
+    const now = sum.context.currentTime;
+    sum.channelCount = masterState.mono ? 1 : 2;
+    smooth(pan.pan, masterState.pan, now);
+    smooth(output.gain, masterState.muted ? 0 : dbToGain(masterState.gainDb) * dbToGain(masterState.trimDb), now);
+}
+
+/** Called by the unlocked SONG transport, including when its mixer is hidden. */
+export function syncLiveArrangementMix(arrangement: ArrangementState): void {
+    const studio = getStudioMasterOutput();
+    if (!studio || studio.context.state === 'closed') return;
+    if (!consoleBus || consoleBus.studio !== studio) {
+        const master = makeChannel(studio);
+        const sum = studio.context.createGain();
+        sum.channelCountMode = 'explicit';
+        sum.connect(master.pan);
+        consoleBus = { ...master, studio, sum, lanes: new Map() };
     }
-}
-
-/** Apply zipper-free live volume/mute/solo changes onto active Superdough orbit outputs during SONG playback. */
-export function syncLiveArrangementOrbitGains(arrangement: ArrangementState): void {
-    const allLanes = arrangement.groups.flatMap((g) => g.lanes.map((lane) => ({ lane, group: g })));
-    const anySolo = allLanes.some(({ lane, group }) => lane.solo || group.solo);
+    const bus = consoleBus;
+    const now = studio.context.currentTime;
+    const allLanes = arrangement.groups.flatMap(group => group.lanes.map(lane => ({ lane, group })));
+    const soloGroup = arrangement.groups.some(group => group.solo);
+    const soloLane = allLanes.some(({ lane }) => lane.solo && !isAutomationSend(lane));
+    const used = new Set<number>();
     allLanes.forEach(({ lane, group }, index) => {
-        const orbit = getArrangementLaneOrbit(lane, index);
-        const node = getStudioOrbitOutput(orbit);
-        if (!node || node.context.state !== 'running') return;
-        const silenced = lane.muted || group.muted || (anySolo && !lane.solo && !group.solo);
-        const trimLin = dbToGain(lane.trimDb ?? 0);
-        const target = silenced ? 0 : Math.min(2.0, Math.max(0, lane.volume * group.volume * trimLin));
-        try {
-            node.gain.setTargetAtTime(target, node.context.currentTime, 0.015);
-        } catch {
-            node.gain.value = target;
+        if (!lane.clips.length) return;
+        const orbit = getLiveArrangementOrbit(index);
+        used.add(orbit);
+        let channel = bus.lanes.get(orbit);
+        if (!channel) {
+            channel = makeChannel(bus.sum);
+            bus.lanes.set(orbit, channel);
         }
+        routeArrangementOrbit(orbit, channel.pan);
+        const silenced = lane.muted || group.muted || (soloGroup && !group.solo) || (soloLane && !lane.solo && !group.solo);
+        smooth(channel.pan.pan, lane.pan, now);
+        smooth(channel.output.gain, silenced ? 0 : lane.volume * group.volume * dbToGain(lane.trimDb ?? 0), now);
     });
+    for (const [orbit, channel] of bus.lanes) {
+        if (!used.has(orbit)) smooth(channel.output.gain, 0, now);
+    }
+    applyLiveMasterGain();
 }
 
 export interface LiveLaneMeterReading {
@@ -240,9 +299,10 @@ function dbfsToMeterNorm(dbfs: number): number {
 }
 
 /** Real post-effects orbit meter for a SONG lane. Returns null when audio is idle or orbit is uninitialized. */
-export function readArrangementLaneLevel(lane: Pick<Lane, 'id' | 'type'>, laneIndex: number): LiveLaneMeterReading | null {
-    const orbit = getArrangementLaneOrbit(lane, laneIndex);
-    const sample = readStudioOrbitLevel(orbit);
+export function readArrangementLaneLevel(_lane: Pick<Lane, 'id' | 'type'>, laneIndex: number): LiveLaneMeterReading | null {
+    const channel = consoleBus?.lanes.get(getLiveArrangementOrbit(laneIndex));
+    if (!channel || channel.output.context.state !== 'running') return null;
+    const sample = sampleMeterTaps(getMeterChannels(getOutputAnalyser(channel.output)));
     if (!sample) return null;
     return {
         rms: dbfsToMeterNorm(sample.rmsDbfs),
@@ -281,8 +341,8 @@ function readChannelDbfs(analyser: AnalyserNode): { rmsDbfs: number; peakDbfs: n
 
 /** Read real stereo L/R levels and 16-band logarithmic FFT spectrum from the master bus analyser. */
 export function readArrangementMasterTelemetry(): LiveMasterTelemetry | null {
-    const master = getStudioMasterAnalyser();
-    if (!master || master.context.state !== 'running') return null;
+    if (!consoleBus || consoleBus.output.context.state !== 'running') return null;
+    const master = getOutputAnalyser(consoleBus.output);
 
     const channels = getMeterChannels(master);
     const left = readChannelDbfs(channels[0] ?? master);

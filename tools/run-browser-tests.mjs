@@ -7,7 +7,7 @@ import { loopbackOrigin } from './garden3d-browser.mjs';
 
 const TESTS = `approvals-get-through-browser beat-moves-browser channel-strip-audio channel-strips-browser code-duck-browser
     code-view-height deck-jumps-browser ears-browser every-stem-sounds-browser first-beat-browser full-strudel-browser
-    instruments-browser live-take-audio live-take-bar-one live-take-first-notes live-take-hidden-tab live-take-panel meter-browser
+    instruments-browser live-take-audio live-take-bar-one live-take-first-notes live-take-hidden-tab live-take-panel living-arrangement-browser meter-browser
     missing-sound-browser more-synths-browser own-sounds-browser rehearsal-browser song-key-browser sound-finder-browser
     tempo-browser tunings-browser vowel-levels-browser way-back-browser`.split(/\s+/);
 const origin = loopbackOrigin(process.argv[2] || 'http://127.0.0.1:3163'), wanted = process.argv.slice(3);

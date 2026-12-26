@@ -16,7 +16,7 @@ const otherEdits = [
     op('add_lane', { laneId: id, laneType: z.enum(['synth', 'drums', 'bass', 'melody', 'fx', 'voice', 'audio']), name, beforeLaneId: id.optional() }),
     op('reorder_lane', { laneId: id, beforeLaneId: id.optional() }),
     op('transform_clip_source', { clipId: id, operation: z.enum(['half_time', 'double_time']) }),
-    op('edit_lane', { laneId: id, name: name.optional(), volume: z.number().min(0).max(1).optional(),
+    op('edit_lane', { laneId: id, name: name.optional(), volume: z.number().min(0).max(1.5).optional(),
         pan: z.number().min(-1).max(1).optional(), muted: z.boolean().optional(), solo: z.boolean().optional() }),
     op('move_clip', { clipId: id, startBar: bar, laneId: id.optional() }),
     op('resize_clip', { clipId: id, lengthBars: duration, startBar: bar.optional() }),

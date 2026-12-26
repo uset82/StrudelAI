@@ -47,18 +47,15 @@
     filter: blur(1.15px) saturate(1.13);
     pointer-events: none; z-index: 1;
 }
-.wb-botanical[data-workspace="arrangement"] .wb-browser {
-    overflow: hidden;
+.wb-botanical[data-workspace="arrangement"] .wb-assistant:not([style]) {
+    width: clamp(300px, 20.5vw, 390px) !important;
 }
-.wb-botanical[data-workspace="arrangement"] .wb-browser::after {
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    height: min(36%, 248px);
-    background: url('/garden/arrange-sprout-corner.webp') left bottom / contain no-repeat;
-    mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.85) 28%, #000 100%);
-    filter: saturate(1.06) drop-shadow(0 0 14px rgba(126, 224, 88, 0.16));
-    opacity: 0.94;
+.wb-botanical[data-workspace="arrangement"] .wb-tools {
+    border-color: var(--studio-border);
+    background: var(--studio-well);
+}
+.wb-botanical[data-workspace="arrangement"] .wb-tools summary {
+    color: var(--studio-muted);
 }
 .wb-botanical .wb-transport-controls button.wb-record {
     color: #e4754a;

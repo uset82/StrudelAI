@@ -227,7 +227,19 @@ const codeRouting = [
     'export function getCodeMixerInput() { return gt?.output?.channelMerger ?? null; }',
     'export function ensureCodeStemOutput(id) { return id >= 96 && id <= 100 ? gt?.getOrbit(id)?.output ?? null : null; }',
 ].join('\n');
-for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain, codeInsert, rehearsal]) {
+// The SONG mixer owns a separate set of orbits so its controls cannot alter PAT or DJ playback.
+const arrangementRouting = [
+    'const arrangementOrbitDestinations = new WeakMap();',
+    'export function routeArrangementOrbit(id, target) {',
+    '  if (!gt || !Number.isInteger(id) || id < 128 || target.context !== gt.audioContext) return;',
+    '  const source = gt.getOrbit(id).output;',
+    '  if (arrangementOrbitDestinations.get(source) === target) return;',
+    '  source.disconnect();',
+    '  source.connect(target);',
+    '  arrangementOrbitDestinations.set(source, target);',
+    '}',
+].join('\n');
+for (const addition of [meters, djRouting, homeRouting, codeRouting, vowelGain, codeInsert, rehearsal, arrangementRouting]) {
     if (!next.includes(addition)) next = `${next.trimEnd()}\n\n${addition}\n`;
 }
 // Chrome's 10 ms default on Windows falls silent whenever a dense score makes the audio thread miss

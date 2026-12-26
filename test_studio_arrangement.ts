@@ -29,7 +29,11 @@ test('built-in clips and bounded lane changes preview the exact UI command witho
     assert.deepEqual(edit.next, apply(clip.next, command).arrangement);
     assert.equal(lane(clip.next, 'lane-fx'), lane(edit.next, 'lane-fx'));
     assert.equal(edit.next.currentBar, state.currentBar);
-    for (const bad of [{ volume: 1.1 }, { pan: -2 }, { path: 'no' }]) {
+    for (const volume of [0, 1, 1.5]) {
+        const adjusted = apply(state, { ...command, volume });
+        assert.equal(lane(adjusted.arrangement, command.laneId).volume, volume);
+    }
+    for (const bad of [{ volume: 1.51 }, { volume: -0.01 }, { pan: -2 }, { path: 'no' }]) {
         assert.equal(previewArrangementPlan(state, 3, { ...plan, command: { ...command, ...bad } }).ok, false);
     }
 });
