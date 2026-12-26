@@ -98,14 +98,14 @@ export function createStudioPairingHttpServer(origins: string | readonly string[
             const token = readBearer(request);
             let result;
             if (method === 'POST' && path === '/v1/pair/start') {
-                result = broker.consent(await readJson(request));
+                result = broker.consent(await readJson(request), origin);
             } else if (method === 'POST' && path === '/v1/pair/redeem') {
                 result = broker.redeem(await readJson(request));
             } else if (method === 'POST' && owner?.[2] === 'sync') {
-                result = broker.sync(owner[1], token, await readJson(request));
+                result = broker.sync(owner[1], token, await readJson(request), origin);
             } else if (method === 'POST' && owner?.[2] === 'revoke') {
                 request.resume();
-                result = broker.revoke(owner[1], token);
+                result = broker.revoke(owner[1], token, origin);
             } else {
                 const agent = path.match(AGENT_PATH);
                 if (method === 'GET' && agent?.[2] === 'project') result = broker.inspect(agent[1], token);

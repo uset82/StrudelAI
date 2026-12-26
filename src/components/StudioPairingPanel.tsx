@@ -693,7 +693,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                             Date.now() < Math.min(session.expiresAt, expiresAt);
                         const outcome = stillAuthorized() ? await currentProps.current.editorBridge.execute(command, {
                             sessionId: session.sessionId, shareEditor: session.shareEditor, allowEdit: session.allowEdit,
-                            allowPerform: session.allowPerform, stillAuthorized,
+                            allowPerform: session.allowPerform, stillAuthorized, expiresAt: Math.min(session.expiresAt, expiresAt),
                         }) : editorError('browser_timeout', 'The editor command expired before this tab could run it.');
                         if (!isCurrent()) return;
                         ack = { requestId, status: outcome.ok ? 'done' : 'rejected', result: outcome };

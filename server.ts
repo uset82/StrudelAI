@@ -1,6 +1,5 @@
-import { config } from 'dotenv';
-config({ path: '.env.local' });
-config({ path: '.env' }); // fallback
+// Must stay first: loads .env before any module reads process.env at module scope.
+import './src/server/loadEnv';
 import { createServer } from 'http';
 import { parse } from 'url';
 import next from 'next';
