@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { getAudioContext } from '@strudel/webaudio';
+import { readLiveWorkstationPhase } from '@/lib/audio/barBeatPhase';
 import { readWorkstationScore } from '@/lib/audio/workstationScore';
 import { unlockStrudelAudioInGesture } from '@/lib/audio/mobileAudioUnlock';
 import {
@@ -50,7 +51,10 @@ export function useWorkstationAudioController({
 }: UseWorkstationAudioControllerOptions) {
     const generationRef = useRef(0);
     const hasLayerRef = useRef(false);
+    const handoffOnUnmountRef = useRef(false);
+    const playStartedAtRef = useRef<number | null>(null);
     const reevalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const quantizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     // Keep volatile props in refs so the transport bridge effect never tears down
     // active playback when `unlock` or `result` identity updates on re-render.
@@ -87,6 +91,15 @@ export function useWorkstationAudioController({
             clearTimeout(reevalTimerRef.current);
             reevalTimerRef.current = null;
         }
+        if (quantizeTimerRef.current) {
+            clearTimeout(quantizeTimerRef.current);
+            quantizeTimerRef.current = null;
+            useWorkstationStore.getState().setArmedQuantizeLabel(null);
+        }
+    }, []);
+
+    const prepareStudioAudioHandoff = useCallback(() => {
+        handoffOnUnmountRef.current = true;
     }, []);
 
     const loadTake = useCallback((take: WorkstationTake) => {
@@ -126,7 +139,13 @@ export function useWorkstationAudioController({
     }, [cancelPendingReeval]);
 
     const evaluateActiveWorkstation = useCallback(
-        async (id: number, audioReady?: Promise<boolean>, overrideCode?: string, audition?: { bpm?: number; current: () => boolean }): Promise<boolean | undefined> => {
+        async (
+            id: number,
+            audioReady?: Promise<boolean>,
+            overrideCode?: string,
+            audition?: { bpm?: number; current: () => boolean },
+            atBarBoundary = false,
+        ): Promise<boolean | undefined> => {
             const canStart = () => id === generationRef.current && (!audition || audition.current());
             if (audioReady) {
                 const unlocked = await audioReady;
@@ -138,6 +157,8 @@ export function useWorkstationAudioController({
             const store = useWorkstationStore.getState();
             const score = overrideCode !== undefined && overrideCode !== store.appliedCode
                 ? readWorkstationScore(overrideCode) : store;
+            const attachedBus = ensureWorkstationMasterBus(store.knobs);
+            const useBusFxSends = Boolean(attachedBus?.delaySendGain);
             const compiled = buildWorkstationPlaybackCode({
                 code: overrideCode ?? store.appliedCode,
                 customCode: score.customCode,
@@ -147,6 +168,7 @@ export function useWorkstationAudioController({
                 pitchRatio: store.pitchRatio,
                 stemMuted: store.stemMuted,
                 stemSolo: store.stemSolo,
+                useBusFxSends,
             });
 
             if (!compiled.ok) {
@@ -170,27 +192,33 @@ export function useWorkstationAudioController({
             setTempoBpm(effectiveWorkstationBpm(audition?.bpm ?? bpm, pitchRatio));
             hasLayerRef.current = true;
             let started = false;
-            await updateAudioLayer('presentation', compiled.code, { transportStart: {
-                canStart,
-                committed: () => {
-                    if (!canStart()) return;
-                    const current = useWorkstationStore.getState();
-                    started = true;
-                    if (overrideCode !== undefined && !audition) {
-                        useWorkstationStore.setState({
-                            appliedCode: overrideCode, tracks: score.tracks, customCode: score.customCode,
-                        });
-                    }
-                    applyWorkstationStemMutes(current.stemMuted, current.stemSolo, current.stemGain);
-                    const ctx = getAudioContext() as AudioContext | undefined;
-                    const rateKhz = ctx ? Math.round((ctx.sampleRate || 44100) / 100) / 10 : 48;
-                    current.setIsPlaying(true);
-                    current.setCueingStem(null);
-                    current.setAudioError(null);
-                    current.setAudioDebugLine(`Audio ${ctx?.state ?? 'running'} · ${rateKhz} kHz`);
-                    onAudioErrorRef.current?.('');
+            await updateAudioLayer('presentation', compiled.code, {
+                atBarBoundary,
+                transportStart: {
+                    canStart,
+                    committed: () => {
+                        if (!canStart()) return;
+                        const current = useWorkstationStore.getState();
+                        started = true;
+                        if (playStartedAtRef.current === null && typeof performance !== 'undefined') {
+                            playStartedAtRef.current = performance.now();
+                        }
+                        if (overrideCode !== undefined && !audition) {
+                            useWorkstationStore.setState({
+                                appliedCode: overrideCode, tracks: score.tracks, customCode: score.customCode,
+                            });
+                        }
+                        applyWorkstationStemMutes(current.stemMuted, current.stemSolo, current.stemGain);
+                        const ctx = getAudioContext() as AudioContext | undefined;
+                        const rateKhz = ctx ? Math.round((ctx.sampleRate || 44100) / 100) / 10 : 48;
+                        current.setIsPlaying(true);
+                        current.setCueingStem(null);
+                        current.setAudioError(null);
+                        current.setAudioDebugLine(`Audio ${ctx?.state ?? 'running'} · ${rateKhz} kHz`);
+                        onAudioErrorRef.current?.('');
+                    },
                 },
-            }});
+            });
             return started;
         },
         [],
@@ -202,17 +230,18 @@ export function useWorkstationAudioController({
         cancelPendingReeval();
         reevalTimerRef.current = setTimeout(() => {
             void evaluateActiveWorkstation(++generationRef.current).catch(() => {});
-        }, 140);
+        }, 90);
     }, [cancelPendingReeval, evaluateActiveWorkstation]);
 
     const stop = useCallback(() => {
+        playStartedAtRef.current = null;
         releasePresentationLayer();
-        useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null });
+        useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
     }, [releasePresentationLayer]);
 
-    const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string) => {
+    const startPlayback = useCallback(async (id: number, audioReady?: Promise<boolean>, overrideCode?: string, atBarBoundary = false) => {
         try {
-            await evaluateActiveWorkstation(id, audioReady, overrideCode);
+            await evaluateActiveWorkstation(id, audioReady, overrideCode, undefined, atBarBoundary);
         } catch (problem) {
             if (id !== generationRef.current) return;
             // updateAudioLayer restores the last committed layer on evaluation failure.
@@ -277,11 +306,37 @@ export function useWorkstationAudioController({
 
     // Mount bridge ONCE for the lifetime of Home (never resets when unlock/result update)
     useEffect(() => {
-        const updateMix = () => {
+        const updateMixImmediate = () => {
             const state = useWorkstationStore.getState();
             if (state.isPlaying || state.isCueing) {
                 applyWorkstationStemMutes(state.stemMuted, state.stemSolo, state.stemGain);
             }
+        };
+        const updateMixQuantizable = () => {
+            const state = useWorkstationStore.getState();
+            if (!state.isPlaying) {
+                updateMixImmediate();
+                return;
+            }
+            if (state.quantizeMode === '1bar') {
+                const effBpm = effectiveWorkstationBpm(state.bpm, state.pitchRatio);
+                const phase = readLiveWorkstationPhase(state.bars, effBpm, playStartedAtRef.current);
+                if (phase.msToNextBar > 35) {
+                    const nextBar = (phase.bar % Math.max(1, state.bars)) + 1;
+                    state.setArmedQuantizeLabel(`ARMED · BAR ${String(nextBar).padStart(2, '0')}`);
+                    if (quantizeTimerRef.current) clearTimeout(quantizeTimerRef.current);
+                    quantizeTimerRef.current = setTimeout(() => {
+                        quantizeTimerRef.current = null;
+                        const live = useWorkstationStore.getState();
+                        live.setArmedQuantizeLabel(null);
+                        if (live.isPlaying || live.isCueing) {
+                            applyWorkstationStemMutes(live.stemMuted, live.stemSolo, live.stemGain);
+                        }
+                    }, phase.msToNextBar);
+                    return;
+                }
+            }
+            updateMixImmediate();
         };
         useWorkstationStore.getState().registerTransportBridge({
             play,
@@ -292,9 +347,22 @@ export function useWorkstationAudioController({
                 unlockStrudelAudioInGesture({ previewStem: state.isPlaying ? undefined : previewStem });
             },
             evaluateCode: async (code: string) => {
-                const { isPlaying } = useWorkstationStore.getState();
+                const state = useWorkstationStore.getState();
+                const shouldQuantize = state.isPlaying && state.quantizeMode === '1bar';
                 cancelPendingReeval();
-                await startPlayback(++generationRef.current, isPlaying ? undefined : unlockInGesture(), code);
+                if (shouldQuantize) {
+                    const effBpm = effectiveWorkstationBpm(state.bpm, state.pitchRatio);
+                    const phase = readLiveWorkstationPhase(state.bars, effBpm, playStartedAtRef.current);
+                    if (phase.msToNextBar > 35) {
+                        const nextBar = (phase.bar % Math.max(1, state.bars)) + 1;
+                        state.setArmedQuantizeLabel(`DROP · BAR ${String(nextBar).padStart(2, '0')}`);
+                        quantizeTimerRef.current = setTimeout(() => {
+                            quantizeTimerRef.current = null;
+                            useWorkstationStore.getState().setArmedQuantizeLabel(null);
+                        }, phase.msToNextBar);
+                    }
+                }
+                await startPlayback(++generationRef.current, state.isPlaying ? undefined : unlockInGesture(), code, shouldQuantize);
             },
             auditionCode: async (code, bpm, current) => {
                 cancelPendingReeval();
@@ -317,15 +385,15 @@ export function useWorkstationAudioController({
             onKnobChange: (knob: WorkstationKnobKey) => {
                 const state = useWorkstationStore.getState();
                 if (!state.isPlaying) return;
-                if (knob === 'level' || knob === 'filter' || knob === 'resonance') {
-                    applyWorkstationBusParams(state.knobs);
-                } else {
+                const handled = applyWorkstationBusParams(state.knobs);
+                const hasSendBuses = Boolean(ensureWorkstationMasterBus(state.knobs)?.delaySendGain);
+                if ((knob === 'delay' || knob === 'reverb' || knob === 'room') && (!handled || !hasSendBuses)) {
                     scheduleStrudelMacroReeval();
                 }
             },
-            onStemMuteChange: updateMix,
-            onStemSoloChange: updateMix,
-            onStemGainChange: updateMix,
+            onStemMuteChange: updateMixQuantizable,
+            onStemSoloChange: updateMixQuantizable,
+            onStemGainChange: updateMixImmediate,
         });
 
         return () => {
@@ -334,7 +402,18 @@ export function useWorkstationAudioController({
                 const clear = { drums: false, bass: false, melody: false, voice: false, fx: false };
                 applyWorkstationStemMutes(clear, clear);
             }
-            stop();
+            if (handoffOnUnmountRef.current) {
+                handoffOnUnmountRef.current = false;
+                generationRef.current++;
+                cancelPendingReeval();
+                hasLayerRef.current = false;
+                useWorkstationStore.setState({ isPlaying: false, isCueing: false, cueingStem: null, armedQuantizeLabel: null });
+                window.setTimeout(() => {
+                    void updateAudioLayer('presentation', 'silence').catch(() => {});
+                }, 220);
+            } else {
+                stop();
+            }
             if (isWorkstationRecording()) {
                 void stopWorkstationRecording();
             }
@@ -349,5 +428,5 @@ export function useWorkstationAudioController({
         unlockInGesture,
     ]);
 
-    return { beginTakeCue, stop };
+    return { beginTakeCue, prepareStudioAudioHandoff, stop };
 }

@@ -23,6 +23,12 @@ export interface WorkstationMasterBusNodes {
     context: AudioContext;
     source: GainNode;
     filter: BiquadFilterNode;
+    delaySendGain: GainNode | null;
+    delayNode: DelayNode | null;
+    delayDamp: BiquadFilterNode | null;
+    delayFeedbackGain: GainNode | null;
+    reverbSendGain: GainNode | null;
+    reverbTone: BiquadFilterNode | null;
     trimGain: GainNode;
     limiter: DynamicsCompressorNode;
     analyser: AnalyserNode;
@@ -30,6 +36,8 @@ export interface WorkstationMasterBusNodes {
     rightAnalyser: AnalyserNode;
     recordDestination: MediaStreamAudioDestinationNode | null;
 }
+
+const DEFAULT_DUB_DELAY_SEC = 0.3125;
 
 const attachedBuses = new WeakMap<GainNode, WorkstationMasterBusNodes>();
 
@@ -44,6 +52,26 @@ function createPostAnalyser(context: AudioContext): AnalyserNode {
     analyser.minDecibels = -90;
     analyser.maxDecibels = 0;
     return analyser;
+}
+
+/** Deterministic warm stereo room impulse response (zero Math.random, repeatable across renders). */
+function createDeterministicRoomImpulse(context: AudioContext, durationSec = 1.85): AudioBuffer | null {
+    if (typeof context.createBuffer !== 'function') return null;
+    const rate = context.sampleRate || 48000;
+    const length = Math.max(1, Math.floor(rate * durationSec));
+    const buffer = context.createBuffer(2, length, rate);
+    for (let ch = 0; ch < 2; ch += 1) {
+        const data = buffer.getChannelData(ch);
+        let seed = ch === 0 ? 0x9e3779b9 : 0x85ebca6b;
+        for (let i = 0; i < length; i += 1) {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            const white = (seed / 0x80000000) - 1;
+            const t = i / length;
+            const envelope = Math.pow(1 - t, 2.65) * (i < 96 ? i / 96 : 1);
+            data[i] = white * envelope * 0.48;
+        }
+    }
+    return buffer;
 }
 
 /**
@@ -106,6 +134,70 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
 
     source.connect(filter);
     filter.connect(trimGain);
+
+    // Parallel zipper-free Stereo Dub Delay + deterministic Convolver Room Reverb sends.
+    // Both wet returns sum into trimGain BEFORE limiter -> brickwall so peaks stay <= -1.0 dBFS.
+    let delaySendGain: GainNode | null = null;
+    let delayNode: DelayNode | null = null;
+    let delayDamp: BiquadFilterNode | null = null;
+    let delayFeedbackGain: GainNode | null = null;
+    let reverbSendGain: GainNode | null = null;
+    let reverbTone: BiquadFilterNode | null = null;
+    const initialRoom = knobToRoomSize(initialKnobs?.room ?? 0.42);
+    try {
+        if (typeof context.createDelay === 'function') {
+            delaySendGain = context.createGain();
+            delaySendGain.gain.value = knobToDelaySend(initialKnobs?.delay ?? 0.18) * 0.72;
+            delayNode = context.createDelay(1.5);
+            delayNode.delayTime.value = DEFAULT_DUB_DELAY_SEC;
+            delayDamp = context.createBiquadFilter();
+            delayDamp.type = 'lowpass';
+            delayDamp.frequency.value = 1800 + initialRoom * 2800;
+            const delayHp = context.createBiquadFilter();
+            delayHp.type = 'highpass';
+            delayHp.frequency.value = 150;
+            delayFeedbackGain = context.createGain();
+            delayFeedbackGain.gain.value = Math.min(0.68, 0.14 + initialRoom * 0.52);
+
+            filter.connect(delaySendGain);
+            delaySendGain.connect(delayHp);
+            delayHp.connect(delayNode);
+            delayNode.connect(delayDamp);
+            delayDamp.connect(trimGain);
+            delayDamp.connect(delayFeedbackGain);
+            delayFeedbackGain.connect(delayNode);
+        }
+        if (typeof context.createConvolver === 'function') {
+            const impulse = createDeterministicRoomImpulse(context, 1.85);
+            if (impulse) {
+                reverbSendGain = context.createGain();
+                const roomScale = 0.28 + initialRoom * 0.92;
+                reverbSendGain.gain.value = knobToReverbSend(initialKnobs?.reverb ?? 0.24) * 0.78 * roomScale;
+                const reverbHp = context.createBiquadFilter();
+                reverbHp.type = 'highpass';
+                reverbHp.frequency.value = 140;
+                const convolver = context.createConvolver();
+                convolver.buffer = impulse;
+                reverbTone = context.createBiquadFilter();
+                reverbTone.type = 'lowpass';
+                reverbTone.frequency.value = 1200 + initialRoom * 6800;
+
+                filter.connect(reverbSendGain);
+                reverbSendGain.connect(reverbHp);
+                reverbHp.connect(convolver);
+                convolver.connect(reverbTone);
+                reverbTone.connect(trimGain);
+            }
+        }
+    } catch {
+        delaySendGain = null;
+        delayNode = null;
+        delayDamp = null;
+        delayFeedbackGain = null;
+        reverbSendGain = null;
+        reverbTone = null;
+    }
+
     trimGain.connect(limiter);
     limiter.connect(brickwall);
     brickwall.connect(context.destination);
@@ -121,6 +213,12 @@ export function ensureWorkstationMasterBus(initialKnobs?: WorkstationKnobs): Wor
         context,
         source,
         filter,
+        delaySendGain,
+        delayNode,
+        delayDamp,
+        delayFeedbackGain,
+        reverbSendGain,
+        reverbTone,
         trimGain,
         limiter,
         analyser,
@@ -149,7 +247,7 @@ export function getWorkstationStereoAnalysers(): readonly [AnalyserNode, Analyse
     return bus ? [bus.leftAnalyser, bus.rightAnalyser] : null;
 }
 
-/** Zipper-free Web Audio master parameter update (LEVEL, FILTER, RESONANCE). */
+/** Zipper-free Web Audio master parameter update (LEVEL, FILTER, RESONANCE, DELAY, REVERB, ROOM). */
 export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
     const bus = ensureWorkstationMasterBus(knobs);
     if (!bus) return false;
@@ -158,6 +256,40 @@ export function applyWorkstationBusParams(knobs: WorkstationKnobs): boolean {
     bus.filter.frequency.setTargetAtTime(knobToFilterHz(knobs.filter), now, timeConstant);
     bus.filter.Q.setTargetAtTime(knobToResonanceQ(knobs.resonance), now, timeConstant);
     bus.trimGain.gain.setTargetAtTime(knobToLevelGain(knobs.level), now, timeConstant);
+    const roomSize = knobToRoomSize(knobs.room);
+    if (bus.delaySendGain) {
+        bus.delaySendGain.gain.setTargetAtTime(knobToDelaySend(knobs.delay) * 0.72, now, 0.02);
+    }
+    if (bus.delayFeedbackGain) {
+        bus.delayFeedbackGain.gain.setTargetAtTime(Math.min(0.68, 0.14 + roomSize * 0.52), now, 0.025);
+    }
+    if (bus.delayDamp) {
+        bus.delayDamp.frequency.setTargetAtTime(1800 + roomSize * 2800, now, 0.025);
+    }
+    if (bus.reverbSendGain) {
+        const roomScale = 0.28 + roomSize * 0.92;
+        bus.reverbSendGain.gain.setTargetAtTime(knobToReverbSend(knobs.reverb) * 0.78 * roomScale, now, 0.025);
+    }
+    if (bus.reverbTone) {
+        bus.reverbTone.frequency.setTargetAtTime(1200 + roomSize * 6800, now, 0.025);
+    }
+    return true;
+}
+
+/**
+ * Smoothly adjust the master dub delay time on an already-active bus (e.g. 1/16 build stutter).
+ * Never creates or resumes a cold AudioContext.
+ */
+export function setWorkstationDelayTime(seconds: number | null): boolean {
+    if (typeof window === 'undefined') return false;
+    const source = peekStudioMasterOutput();
+    if (!source) return false;
+    const bus = attachedBuses.get(source);
+    if (!bus?.delayNode || bus.context.state === 'closed') return false;
+    const target = seconds === null
+        ? DEFAULT_DUB_DELAY_SEC
+        : Math.max(0.04, Math.min(1.4, seconds));
+    bus.delayNode.delayTime.setTargetAtTime(target, bus.context.currentTime, 0.015);
     return true;
 }
 
@@ -219,17 +351,19 @@ function isSilentStem(code: string | undefined): boolean {
     return !trimmed || trimmed === 'silence' || trimmed === 's("~")';
 }
 
-function appendGlobalFxTail(expr: string, knobs: WorkstationKnobs, pitchRatio: number): string {
+function appendGlobalFxTail(expr: string, knobs: WorkstationKnobs, pitchRatio: number, useBusFxSends = false): string {
     const chains: string[] = [];
-    const delayMix = knobToDelaySend(knobs.delay);
-    const reverbMix = knobToReverbSend(knobs.reverb);
-    const roomSize = knobToRoomSize(knobs.room);
+    if (!useBusFxSends) {
+        const delayMix = knobToDelaySend(knobs.delay);
+        const reverbMix = knobToReverbSend(knobs.reverb);
+        const roomSize = knobToRoomSize(knobs.room);
 
-    if (delayMix >= 0.02) {
-        chains.push(`.delay(${delayMix.toFixed(2)}).delaytime(0.25).delayfeedback(0.32)`);
-    }
-    if (reverbMix >= 0.02) {
-        chains.push(`.room(${reverbMix.toFixed(2)}).size(${roomSize.toFixed(2)})`);
+        if (delayMix >= 0.02) {
+            chains.push(`.delay(${delayMix.toFixed(2)}).delaytime(0.25).delayfeedback(0.32)`);
+        }
+        if (reverbMix >= 0.02) {
+            chains.push(`.room(${reverbMix.toFixed(2)}).size(${roomSize.toFixed(2)})`);
+        }
     }
     if (Math.abs(pitchRatio) >= 0.005) {
         chains.push(`.speed(${(1 + pitchRatio).toFixed(3)})`);
@@ -252,8 +386,9 @@ export function buildWorkstationPlaybackCode(params: {
     pitchRatio: number;
     stemMuted: WorkstationStemFlags;
     stemSolo: WorkstationStemFlags;
+    useBusFxSends?: boolean;
 }): { ok: true; code: string } | { ok: false; error: string } {
-    const { code, tracks, useTracks, knobs, pitchRatio } = params;
+    const { code, tracks, useTracks, knobs, pitchRatio, useBusFxSends = false } = params;
     if (useTracks) {
         const layers: string[] = [];
         if (params.customCode && !isSilentStem(params.customCode)) {
@@ -274,13 +409,13 @@ export function buildWorkstationPlaybackCode(params: {
             return { ok: true, code: 'silence' };
         }
         const stacked = layers.length === 1 ? layers[0] : `stack(\n  ${layers.join(',\n  ')}\n)`;
-        return { ok: true, code: appendGlobalFxTail(stacked, knobs, pitchRatio) };
+        return { ok: true, code: appendGlobalFxTail(stacked, knobs, pitchRatio, useBusFxSends) };
     }
 
     const guard = checkWorkstationCodeSandbox(code);
     if (!guard.ok) return guard;
     const clean = code.trim().replace(/^expr:\s*/, '').replace(/;+$/, '');
-    return { ok: true, code: appendGlobalFxTail(clean, knobs, pitchRatio) };
+    return { ok: true, code: appendGlobalFxTail(clean, knobs, pitchRatio, useBusFxSends) };
 }
 
 // ---------------------------------------------------------------------------
