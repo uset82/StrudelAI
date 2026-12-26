@@ -1,5 +1,6 @@
 import * as core from '@strudel/core';
 import { m } from '@strudel/mini';
+import '../strudel/acidEnvelope';
 import '../strudel/harmony';
 import { rampSignals } from '../strudel/signals';
 import { transformGardenHit } from './gardenEventPatch';

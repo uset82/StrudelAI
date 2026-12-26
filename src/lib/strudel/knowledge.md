@@ -173,7 +173,7 @@ note("c3 e3").sub(2)                     // Subtract from pattern
 
 ### Advanced Synthesis
 ```javascript
-.acidenv(0.8)              // Acid-style envelope (TB-303 style)
+.acidenv(0.8)              // Acid-style envelope (TB-303 style): .lpf(100).lpenv(7.2).lpdecay(.12).lpsustain(.2)
 .detune(rand)              // Random detuning
 .att(0.4)                  // Attack time
 .duckdepth(0.8)            // Ducking depth

@@ -20,6 +20,12 @@ Run `python scripts/package-studio-samples.py` with ffmpeg on PATH to rebuild, o
 
 [WebAudioFont](https://github.com/surikov/webaudiofontdata) converted the first two. Run `node tools/measure-instruments.mjs` to measure their tuning and loudness again.
 
+## Drum breaks
+
+`breaks-v1` holds four loops of two bars. They are original patterns, played by `node tools/render-breaks.mjs` on the kick, snare and hi-hat of `rock-v1`, so they are CC0 like those recordings. No existing record was sampled.
+
+The wavetables (`wt_…`) and console sounds (`z_…`) have no files: the browser works them out.
+
 ## Audition
 
 For manual audition, paste one of the expressions exported by `STUDIO_SOUND_DEMOS` into the studio code editor and select Run.

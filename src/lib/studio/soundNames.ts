@@ -1,5 +1,7 @@
 import { INSTRUMENT_NAMES, INSTRUMENTS } from '@/lib/audio/instrumentCatalog';
+import { BREAKS, CONSOLE_SYNTHS } from '@/lib/audio/moreSoundCatalog';
 import { PACK_SOUNDS } from '@/lib/audio/soundPackCatalog';
+import { WAVETABLES } from '@/lib/audio/wavetables';
 import { isPlayableSound } from './strudelVocabulary';
 
 /** What people and AIs often write, and the studio's name for it. */
@@ -9,11 +11,13 @@ const HABITS: Record<string, string> = {
     sub: 'sine', subbass: 'sine', bass: 'electric_bass', upright: 'upright_bass', pad: 'gm_pad_warm', warmpad: 'gm_pad_warm', lead: 'supersaw',
     pluck: 'triangle', bell: 'tubular_bells', bells: 'tubular_bells', vocal: 'choir', vocals: 'choir', vox: 'choir', string: 'strings',
     superpiano: 'piano', arpy: 'kalimba', casio: 'epiano', jvbass: 'synth_bass', wurlitzer: 'epiano', wurli: 'epiano', hammond: 'organ',
+    amen: 'break_jungle', amencutup: 'break_jungle', breaks: 'break_jungle', breakbeat: 'break_big', drumbreak: 'break_funk', chiptune: 'z_square', nes: 'z_square',
+    wavetable: 'wt_basic', growl: 'wt_growl', reese: 'supersaw', acid: 'sawtooth',
 };
 /** Names to suggest, the everyday ones first. */
 const EVERYDAY = [
     ...INSTRUMENT_NAMES, ...'kick snare clap hihat hat bd sd cp hh oh rim ride crash cymbal tom cowbell clave shaker perc'.split(' '),
-    ...'sine square triangle sawtooth supersaw pulse pink white brown crackle'.split(' '),
+    ...'sine square triangle sawtooth supersaw pulse pink white brown crackle'.split(' '), ...Object.keys(WAVETABLES), ...CONSOLE_SYNTHS, ...Object.keys(BREAKS),
 ];
 /** The parts of a drum machine by their everyday names. */
 const PARTS: Record<string, string> = {

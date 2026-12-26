@@ -2,6 +2,7 @@ import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, 
 import { isInstrument } from './instrumentCatalog';
 import { readTuning, takeFor, takesOf, type Take } from './packInstruments';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
+import { BREAKS, breakUrl, type BreakId } from './moreSoundCatalog';
 import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, browserUrl, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
@@ -111,6 +112,7 @@ export function registerStudioSounds() {
             (time: number, value: SampleValue, onended: () => void) => onTriggerSample(time, value, onended, bank, sampleUrl),
             { type: 'sample', samples: bank, tag: sound.label });
     }
+    for (const name of Object.keys(BREAKS) as BreakId[]) registerBank(name, [breakUrl(name)]);
 }
 
 /** Studio banks look up each file through sampleUrl, so a failed download can be tried again. */

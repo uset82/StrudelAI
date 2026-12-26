@@ -311,5 +311,5 @@ test('the guide for assistants names every function', () => {
         ...ARITHMETIC.slice(0, 3), ...VALUE_FUNCTIONS.filter(name => name === 'range' || name === 'floor')];
     const words = new Set(STRUDEL_GUIDE.match(/\w+/g));
     assert.deepEqual(names.filter(name => !words.has(name)), []);
-    assert.ok(STRUDEL_GUIDE.length < 6000, `${STRUDEL_GUIDE.length} characters`);
+    assert.ok(STRUDEL_GUIDE.length < 7500, `${STRUDEL_GUIDE.length} characters`);
 });

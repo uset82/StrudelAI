@@ -11,8 +11,10 @@ import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter'
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
 import { registerInstruments } from '@/lib/audio/instruments';
+import { registerConsoleSynths, registerWavetables } from '@/lib/audio/moreSynths';
 import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime, type MissingSounds } from '@/lib/audio/studioSampleLoader';
 import { strudelDraftPattern } from '@/lib/studio/strudelDraftRuntime';
+import '@/lib/strudel/acidEnvelope';
 import { rampSignals } from '@/lib/strudel/signals';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
 import type { StudioTransportStartGate } from '@/lib/studio/browser-transport';
@@ -1237,6 +1239,8 @@ async function ensureSynths(ctx?: AudioContext) {
         safeAlias('sine', 'sin');
 
         registerInstruments();
+        registerWavetables();
+        registerConsoleSynths();
         registerStudioSounds();
         registerGitHubDrumSounds();
 
@@ -1346,14 +1350,6 @@ export async function initAudio() {
         if (!window.m && mini.m) {
             // @ts-expect-error - polyfill for m
             window.m = mini.m;
-        }
-
-        // Older Strudel builds don't ship .acidenv; provide a safe no-op so AI-suggested chains don't crash.
-        if (core.Pattern && !core.Pattern.prototype.acidenv) {
-            console.warn('[initAudio] Polyfilling Pattern.prototype.acidenv as no-op');
-            core.Pattern.prototype.acidenv = function () {
-                return this;
-            };
         }
 
         console.log('[initAudio] Libraries loaded');

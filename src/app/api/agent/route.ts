@@ -20,6 +20,8 @@ import {
     getTemplateForPrompt,
 } from '@/lib/music/genreTemplates';
 import { INSTRUMENT_NAMES } from '@/lib/audio/instrumentCatalog';
+import { BREAKS } from '@/lib/audio/moreSoundCatalog';
+import { WAVETABLES } from '@/lib/audio/wavetables';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply } from '@/lib/music/musicIntent';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
@@ -501,6 +503,10 @@ You are performing at a LIVE CODING FESTIVAL. Your goal is to BUILD UP a track l
   - Techno kit (909): RolandTR909_bd, RolandTR909_sd, RolandTR909_cp, RolandTR909_hh, RolandTR909_oh, RolandTR909_rd, RolandTR909_rim
   - Classic kit (808): RolandTR808_bd, RolandTR808_sd, RolandTR808_cp, RolandTR808_hh, RolandTR808_oh, RolandTR808_cb, RolandTR808_perc
 - Tonal synth waveforms: square, triangle, sawtooth, sine, supersaw
+- Moving synths, from .wt(0) to .wt(1): ${Object.keys(WAVETABLES).join(', ')}, for example note("c2*4").s("wt_growl").wt(sine.slow(4))
+- Acid bass: note("c2 c3 c2 eb2").s("sawtooth").acidenv(0.8).lpq(12)
+- Chiptune: z_square, z_triangle, z_sawtooth, z_noise
+- Drum breaks of two bars: ${Object.keys(BREAKS).join(', ')}, for example s("break_jungle").splice(16, "0 1 2 5 4 3 6 7")
 - Noise: pink (use for texture/FX, not primary drums)
 - Recorded instruments, for example note(m("c4 e4 g4")).s("piano"): ${INSTRUMENT_NAMES.join(', ')}
 

@@ -1,7 +1,9 @@
 import { resolveGitHubDrumSample } from '../audio/githubDrumCatalog';
 import { isInstrument } from '../audio/instrumentCatalog';
+import { BREAKS, CONSOLE_SYNTHS, isBreak } from '../audio/moreSoundCatalog';
 import { packSoundTakes } from '../audio/soundPackCatalog';
 import { isStudioSoundId, STUDIO_SOUNDS } from '../audio/studioSoundCatalog';
+import { WAVETABLES } from '../audio/wavetables';
 
 /**
  * Every Strudel word that may appear in music written by an assistant, with the values it takes.
@@ -25,6 +27,7 @@ export interface ControlSpec {
 }
 
 export const VOWELS = ['a', 'e', 'i', 'o', 'u', 'ae', 'aa', 'oe', 'ue', 'y', 'uh', 'un', 'en', 'an', 'on'] as const;
+const WARPS = ('asym mirror bendp bendm bendmp sync quant fold pwm orbit spin chaos primes binary brownian reciprocal wormhole logistic sigmoid fractal flip').split(' ');
 const SECONDS: NumberRange = [0, 16];
 const SHARE: NumberRange = [0, 1];
 const HERTZ: NumberRange = [20, 20000];
@@ -81,6 +84,23 @@ const CONTROL_ROWS: ReadonlyArray<readonly [names: string, spec: ControlSpec]> =
     ['pwsweep', { range: SHARE }],
     ['noise', { range: SHARE }],
     ['density', { range: SHARE }],
+    // Wavetable synths: a place in the table, and the way each wave is bent
+    ['wt wavetablePosition warp wavetableWarp', { range: SHARE }],
+    ['wtenv warpenv', { range: [-1, 1] }],
+    ['wtattack wtatt wtdecay wtdec wtrelease wtrel warpattack warpatt warpdecay warpdec warprelease warprel', { range: SECONDS }],
+    ['wtsustain wtsus warpsustain warpsus wtdepth warpdepth wtskew warpskew wtphaserand', { range: SHARE }],
+    ['wtrate warprate', { range: [0, 40] }],
+    ['wtsync warpsync', { range: [0, 64] }],
+    ['wtshape warpshape', { words: ['tri', 'sine', 'ramp', 'saw', 'square'] }],
+    ['warpmode', { words: WARPS }],
+    // Console synths. Slides and jumps are in Hz, one unit of a slide is 500 Hz a second.
+    ['slide deltaSlide', { range: [-50, 50] }],
+    ['pitchJump', { range: [-4000, 4000] }],
+    ['pitchJumpTime lfo', { range: [0, 4] }],
+    ['curve', { range: [0, 3] }],
+    ['zrand zcrush zdelay', { range: SHARE }],
+    ['znoise', { range: [0, 20] }],
+    ['zmod', { range: [0, 1000] }],
     // Recordings
     ['speed', { range: [-8, 8] }],
     ['begin end loopBegin loopb loopEnd loope', { range: SHARE }],
@@ -228,6 +248,8 @@ const FUNCTION_ROWS: ReadonlyArray<readonly [names: string, spec: FunctionSpec]>
     ['shuffle', { args: [count] }],
     ['scramble', { args: [count], growth: 'gathers' }],
     ['arp', { args: [{ kind: 'number', range: [0, 31], whole: true }], growth: 'pick' }],
+    // A filter that snaps open on each note
+    ['acidenv', { args: [chance], sounds: true }],
     // Chance
     ['degradeBy undegradeBy', { args: [chance] }],
     ['degrade undegrade', { args: [] }],
@@ -344,18 +366,20 @@ export const STRUDEL_GUIDE = [
     `Time, rhythm and variation, where change is a function such as x => x.fast(2): ${FUNCTION_ROWS.map(describeFunction).join(', ')}.`,
     `Harmony: ${HARMONY_ROWS.map(describeFunction).join(', ')}. A scale is a root and a name joined by colons, such as "C:minor", "F#3:major:pentatonic" or "D:dorian".`,
     'Calculate on a sound with .add(note(12)), .sub(note(12)) or .mul(gain(0.5)), and on numbers with .add(7), .range(200, 800), .round(), .floor() or .ceil().',
+    `Synths: sine, triangle, sawtooth, square, pulse, supersaw, noise from pink, white, brown and crackle. .acidenv(0.8) on a sawtooth makes an acid bass. Wavetables, where .wt(sine.slow(4)) moves from the first sound to the last: ${Object.entries(WAVETABLES).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Sounds of old consoles: ${CONSOLE_SYNTHS.join(', ')}.`,
+    `Drum breaks of two bars: ${Object.entries(BREAKS).map(([name, { about }]) => `${name} (${about})`).join(', ')}. Loop one with s("break_jungle").loopAt(2), or play its sixteen eighth notes in any order with s("break_jungle").splice(16, "0 1 2 5 4 3 6 7").`,
     'Limits per stem: 4096 characters, 128 notes in one bar, and gain × velocity × postgain up to 3. There is no JavaScript besides these functions, no .bank(), .orbit(), samples() or tempo call.',
 ].join('\n');
 
 // ---- Sounds ----
 
-const SYNTHS = new Set(['sine', 'square', 'triangle', 'sawtooth', 'supersaw', 'pulse', 'pink', 'white', 'brown', 'crackle', 'sbd', 'tri', 'saw']);
+const SYNTHS = new Set(['sine', 'square', 'triangle', 'sawtooth', 'supersaw', 'pulse', 'pink', 'white', 'brown', 'crackle', 'sbd', 'tri', 'saw', ...CONSOLE_SYNTHS, ...Object.keys(WAVETABLES)]);
 const STUDIO_DRUMS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc))$/i;
 
 /** Whether the studio can play `s("name")`, and that recording of it. Extra numbers wrap around, except in the studio's own kits. */
 export function isPlayableSound(name: string, index = 0): boolean {
     if (isStudioSoundId(name)) return index < STUDIO_SOUNDS[name].variants;
-    return SYNTHS.has(name.toLowerCase()) || STUDIO_DRUMS.test(name) || isInstrument(name)
+    return SYNTHS.has(name.toLowerCase()) || STUDIO_DRUMS.test(name) || isInstrument(name) || isBreak(name)
         || packSoundTakes(name) !== undefined || resolveGitHubDrumSample(name) !== null;
 }
 
