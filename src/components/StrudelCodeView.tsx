@@ -1,15 +1,20 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { createPortal } from 'react-dom';
 import { useEffect, useState, useRef, useCallback, useMemo, type KeyboardEvent } from 'react';
-import { CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, VolumeX, Wand2, WrapText, X, Zap } from 'lucide-react';
+import { AudioLines, CheckCircle2, Clipboard, Copy, Play, Sparkles, Square, Undo2, VolumeX, Wand2, WrapText, X, Zap } from 'lucide-react';
 import type { InstrumentType, SonicSessionState } from '@/types/sonic';
 import { formatStrudelDisplayCode, subscribeScheduledHaps, type DrumSampleStatus } from '@/lib/strudel/engine';
 import { isRegisteredSound } from '@/lib/audio/studioSampleLoader';
 import { parseCodeStemSections, validateVibeCoderSyntax } from '@/lib/studio/codeStemSections';
-import { closestSound, missingSounds, noSoundCalled, type MissingSound } from '@/lib/studio/soundNames';
+import type { FoundSound } from '@/lib/studio/soundFinder';
+import { closestSound, missingSounds, noSoundCalled, soundAt, type MissingSound } from '@/lib/studio/soundNames';
 import { expandStrudelCompletion, strudelCompletionRange, type StrudelCompletion } from '@/lib/strudel/editorCompletions';
 import styles from './StudioChannels.module.css';
 import '@/styles/optical-key.css';
+
+const SoundFinder = dynamic(() => import('./SoundFinder'), { ssr: false });
 
 export interface CodeDraftTab {
     id: string;
@@ -84,6 +89,10 @@ export function StrudelCodeView({
     const completionRequest = useRef<AbortController | null>(null);
     const autoRunTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const allowTabExit = useRef(false);
+    /** Where the sound finder is open: beside the code, so the code stays in view. */
+    const [finderHost, setFinderHost] = useState<Element | null>(null);
+    const [caret, setCaret] = useState(0);
+    const soundsKey = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         const list = listRef.current;
@@ -303,6 +312,18 @@ export function StrudelCodeView({
     const useClosestSound = () => handleCodeChange(missing.filter(({ name }) => name === missing[0].name)
         .reduceRight((code, { from, to }) => code.slice(0, from) + replacement + code.slice(to), editableCode));
 
+    const soundHere = finderHost ? soundAt(editableCode, caret) : null;
+    const placeSound = async (sound: FoundSound) => {
+        if (soundHere) {
+            handleCodeChange(editableCode.slice(0, soundHere.from) + sound.name + editableCode.slice(soundHere.to));
+            setCaret(soundHere.from);
+            return;
+        }
+        const { soundExample } = await import('@/lib/studio/soundFinder');
+        await navigator.clipboard.writeText(soundExample(sound)).then(() => setCopyFeedback('Copied!'), () => setCopyFeedback('Not copied'));
+        setTimeout(() => setCopyFeedback(null), 2000);
+    };
+
     const copyCodeToClipboard = useCallback(async () => {
         try {
             await navigator.clipboard.writeText(editableCode || '');
@@ -432,6 +453,22 @@ export function StrudelCodeView({
                     </div>
 
                     <div className={styles.toolbarSecondary}>
+                        <button
+                            ref={soundsKey}
+                            type="button"
+                            data-code-sounds="true"
+                            className="optical-key optical-key--secondary"
+                            onClick={event => {
+                                setCaret(textareaRef.current?.selectionStart ?? 0);
+                                setFinderHost(finderHost ? null : event.currentTarget.closest('[data-code-split]') ?? document.body);
+                            }}
+                            aria-expanded={finderHost !== null}
+                            aria-label="Find a sound"
+                            title="Search, preview and use any sound"
+                        >
+                            <AudioLines size={13} aria-hidden="true" />
+                            <span className={styles.toolbarBtnLabel}>Sounds</span>
+                        </button>
                         <label className={styles.liveToggle} title="Auto-run while typing">
                             <input id="code-live-typing" name="code-live-typing" type="checkbox" aria-label="Live typing" checked={liveCoding} onChange={(event) => {
                                 if (autoRunTimeoutRef.current) clearTimeout(autoRunTimeoutRef.current);
@@ -602,6 +639,7 @@ export function StrudelCodeView({
                                 onBlur={dismissCompletion}
                                 onSelect={event => {
                                     const field = event.currentTarget;
+                                    setCaret(field.selectionStart);
                                     if (activeMenu && (field.selectionStart !== activeMenu.caret || field.selectionEnd !== activeMenu.caret)) dismissCompletion();
                                 }}
                                 onChange={event => {
@@ -624,6 +662,12 @@ export function StrudelCodeView({
                             onMouseDown={event => event.preventDefault()} onClick={() => acceptCompletion(index)}
                         ><strong>{option.label}</strong><small>{option.detail}</small></button>)}
                     </div>}
+                    {finderHost && createPortal(<SoundFinder
+                        replaces={soundHere?.name ?? null}
+                        musicPlaying={playing}
+                        onUse={sound => void placeSound(sound)}
+                        onClose={() => { setFinderHost(null); soundsKey.current?.focus(); }}
+                    />, finderHost)}
                 </div>
 
                 <div className={styles.editorFooter} role="status" aria-live="polite">

@@ -3785,7 +3785,7 @@ export default function SonicInterface() {
                                 )}
                                 <div className={vibeStyles.stageArea}>
                                     <div
-                                        className={vibeStyles.splitGrid}
+                                        className={vibeStyles.splitGrid} data-code-split="true"
                                         data-mode={codeTab}
                                         hidden={codeTab !== 'living' && codeTab !== 'source'}
                                     >

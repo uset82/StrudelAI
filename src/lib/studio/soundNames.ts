@@ -15,7 +15,7 @@ const HABITS: Record<string, string> = {
     wavetable: 'wt_basic', growl: 'wt_growl', reese: 'supersaw', acid: 'sawtooth',
 };
 /** Names to suggest, the everyday ones first. */
-const EVERYDAY = [
+export const EVERYDAY = [
     ...INSTRUMENT_NAMES, ...'kick snare clap hihat hat bd sd cp hh oh rim ride crash cymbal tom cowbell clave shaker perc'.split(' '),
     ...'sine square triangle sawtooth supersaw pulse pink white brown crackle'.split(' '), ...Object.keys(WAVETABLES), ...CONSOLE_SYNTHS, ...Object.keys(BREAKS),
 ];
@@ -77,21 +77,28 @@ export function noSoundCalled(name: string): string {
 
 export type MissingSound = { name: string; from: number; to: number };
 
-/** Sound names in the code that nothing can play, with their place in it. `known` can add sounds that only the running studio knows. */
-export function missingSounds(code: string, known: (name: string) => boolean = () => false): MissingSound[] {
-    // A score that brings its own samples also brings its own names.
-    if (/\b(?:samples|registerSound|soundAlias|aliasBank)\s*\(/.test(code)) return [];
-    const missing: MissingSound[] = [];
+/** Every sound name in the code, with its place in it. */
+function* namedSounds(code: string): Generator<MissingSound> {
     // Comments and other texts match first, so what they say is never taken for a sound.
     for (const match of code.matchAll(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b(?:s|sound)\s*\(\s*(["'`])((?:\\.|(?!\1)[\s\S])*)\1|(["'`])(?:\\.|(?!\3)[\s\S])*\3/g)) {
         const [whole, , text] = match;
         if (text === undefined || text.includes('${')) continue;
         const start = match.index + whole.length - 1 - text.length;
         for (const word of text.matchAll(/[a-z]\w*/gi)) {
-            const [name] = word, before = text[word.index - 1];
-            if (/\w/.test(before ?? '') || isPlayableSound(name) || known(name)) continue;
-            missing.push({ name, from: start + word.index, to: start + word.index + name.length });
+            if (!/\w/.test(text[word.index - 1] ?? '')) yield { name: word[0], from: start + word.index, to: start + word.index + word[0].length };
         }
     }
-    return missing;
+}
+
+/** The sound name under the cursor. */
+export function soundAt(code: string, caret: number): MissingSound | null {
+    for (const sound of namedSounds(code)) if (caret >= sound.from && caret <= sound.to) return sound;
+    return null;
+}
+
+/** Sound names in the code that nothing can play, with their place in it. `known` can add sounds that only the running studio knows. */
+export function missingSounds(code: string, known: (name: string) => boolean = () => false): MissingSound[] {
+    // A score that brings its own samples also brings its own names.
+    if (/\b(?:samples|registerSound|soundAlias|aliasBank)\s*\(/.test(code)) return [];
+    return [...namedSounds(code)].filter(({ name }) => !isPlayableSound(name) && !known(name));
 }

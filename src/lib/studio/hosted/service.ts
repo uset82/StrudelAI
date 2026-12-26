@@ -33,6 +33,7 @@ import {
     type HostedTakeStatus,
 } from '../hostedLanes';
 import { validateStrudelDraft } from '../strudelDraft';
+import { findSounds, noteName, SOUND_TYPES, soundExample, type SoundType } from '../soundFinder';
 import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import {
     isHostedSessionExpired,
@@ -5189,6 +5190,21 @@ export class HostedPairingService {
         return outcome.value;
     }
 
+    /** Remote MCP `hosted_sound_search`. It says nothing about the project, so it works before pairing too. */
+    async mcpSoundSearch(rawMcpSessionId: unknown, args: Record<string, unknown>, context?: HostedCallContext) {
+        await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        const { query = '', type, limit = 12 } = args;
+        if (typeof query !== 'string' || query.length > 80) throw new HostedPairingError('invalid_input', 'query is a text of up to 80 characters.', 400);
+        if (type !== undefined && !SOUND_TYPES.includes(type as SoundType)) throw new HostedPairingError('invalid_input', `type is one of ${SOUND_TYPES.join(', ')}.`, 400);
+        if (!Number.isInteger(limit) || Number(limit) < 1 || Number(limit) > 40) throw new HostedPairingError('invalid_input', 'limit is a whole number from 1 to 40.', 400);
+        const sounds = findSounds(query, { type: type as SoundType | undefined, limit: Number(limit) }).map(sound => ({
+            name: sound.name, type: sound.type, about: sound.about,
+            ...sound.range && { range: sound.range.map(noteName).join(' to ') },
+            example: soundExample(sound),
+        }));
+        return { sounds, ...!sounds.length && { hint: `Nothing matches. Try one plain word, or a type: ${SOUND_TYPES.join(', ')}.` } };
+    }
+
     /** Phase 6: Remote MCP `hosted_help` — returns server version, tools with scopes, limits, poll defaults, and pairing state. */
     async mcpHelp(rawMcpSessionId: unknown, context?: HostedCallContext) {
         const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
@@ -5230,6 +5246,7 @@ export class HostedPairingService {
             prompts: ['perform_setlist', 'copilot_answer'],
             tools: [
                 { name: 'hosted_help', scopes: [] },
+                { name: 'hosted_sound_search', scopes: [] },
                 { name: 'hosted_pair_request', scopes: [] },
                 { name: 'hosted_pair_redeem', scopes: [] },
                 { name: 'hosted_project_read', scopes: ['read'] },

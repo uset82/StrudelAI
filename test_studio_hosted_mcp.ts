@@ -37,6 +37,7 @@ import {
     hostedPendingRangeDraftSchema,
 } from './src/lib/studio/hostedLanes';
 import { mixerSnapshotSchema } from './src/lib/studio/mixerPlan';
+import { checkCodeScore } from './src/lib/studio/codeMixerRouting';
 import { ssnnSnapshotSchema } from './src/lib/studio/ssnnPlan';
 import { voiceSnapshotSchema } from './src/lib/studio/voicePlan';
 
@@ -110,7 +111,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
             assert.equal(mcpDbRows.rows.length, 1);
             assert.equal(JSON.stringify(mcpDbRows.rows).includes(transport.sessionId!), false);
 
-            // tools/list returns the 22 expected tools (v1/v1.1 + v1.2 + Live DJ v1 + v2 tools).
+            // tools/list returns the 23 expected tools (v1/v1.1 + v1.2 + Live DJ v1 + v2 tools).
             const { tools } = await client.listTools();
             assert.deepEqual(
                 tools.map((t) => t.name),
@@ -136,6 +137,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_slot_fill',
                     'hosted_perform',
                     'hosted_take_control',
+                    'hosted_sound_search',
                     'hosted_help',
                 ],
             );
@@ -443,10 +445,10 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 22);
+                assert.equal((await unpaired.client.listTools()).tools.length, 23);
                 // F-023: Unpaired MCP session outlives a 5-min pair request and expires at 15 min.
                 now += 5 * 60_000;
-                assert.equal((await unpaired.client.listTools()).tools.length, 22);
+                assert.equal((await unpaired.client.listTools()).tools.length, 23);
                 now += 10 * 60_000; // reaches 15-min unpairedMcpTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -2112,6 +2114,20 @@ test('DJB-003 / DJB-004 / DJB-005: hosted_help tool parity, explicit MCP JSON sc
         assert.equal(helpOut.isError, false);
         const helpTools = (helpOut.structuredContent as { tools: Array<{ name: string }> }).tools.map((t) => t.name).sort();
         assert.deepEqual(helpTools, listedNames, 'hosted_help tool catalog must match tools/list exactly');
+
+        // An AI that takes its sounds from the search writes five stems without inventing a name.
+        const search = async (args: Record<string, unknown>) => client.callTool({ name: 'hosted_sound_search', arguments: args });
+        const wishes = { drums: 'jungle break', bass: 'dark synth bass', melody: 'japanese', voice: 'coro', fx: 'riser' };
+        const stems = await Promise.all(Object.entries(wishes).map(async ([stem, query]) => {
+            const found = await search({ query, limit: 3 });
+            assert.equal(found.isError, false);
+            const { sounds } = found.structuredContent as { sounds: Array<{ name: string; example: string }> };
+            assert.ok(sounds.length > 0, query);
+            return `  // ${stem.toUpperCase()}\n  ${sounds[0].example}`;
+        }));
+        assert.deepEqual(checkCodeScore(`stack(\n${stems.join(',\n')}\n)`), []);
+        assert.equal((await search({ type: 'kazoo' })).isError, true);
+        assert.equal((await search({ query: 'x'.repeat(81) })).isError, true);
 
         // DJB-004: Complex object inputs must publish explicit schemas, not bare { type: "object" }.
         const byName = new Map(listed.map((t) => [t.name, t.inputSchema as { properties?: Record<string, Record<string, unknown>> }]));

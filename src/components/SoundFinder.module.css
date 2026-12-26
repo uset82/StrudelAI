@@ -1,0 +1,50 @@
+/* A drawer beside the code, over the tree: smoked olive glass, light from the upper left. */
+.finder {
+    position: absolute;
+    z-index: 28;
+    inset: 0 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: clamp(340px, 46%, 460px);
+    max-width: 100%;
+    padding: 10px 14px;
+    border-inline-start: 1px solid var(--g3d-seam);
+    background: var(--g3d-subsoil);
+    box-shadow: var(--g3d-shadow-raised);
+    color: var(--g3d-sage);
+    font: 500 12px/1.35 var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
+}
+.header, .search, .output { display: flex; align-items: center; gap: 8px; }
+.header { justify-content: space-between; }
+.header h2 { margin: 0; color: var(--g3d-bone); font-size: 15px; font-weight: 600; }
+.search input, .search select {
+    min-width: 0;
+    height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--g3d-seam);
+    border-radius: 7px;
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    font: inherit;
+    font-size: 13px;
+}
+.search input { flex: 1; }
+.search input::placeholder { color: var(--g3d-sage); }
+.search select { flex: 0 1 124px; }
+.search input:focus-visible, .search select:focus-visible { outline: 2px solid var(--g3d-brass); outline-offset: 2px; }
+.output { justify-content: space-between; min-height: 20px; }
+.message { margin: 0; color: var(--g3d-rust); }
+.results { flex: 1; min-height: 0; margin: 0 -14px; padding: 0 14px; overflow-y: auto; overscroll-behavior: contain; list-style: none; border-block: 1px solid var(--g3d-seam); }
+.results li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; }
+.results li + li { border-top: 1px solid color-mix(in oklab, var(--g3d-seam) 55%, transparent); }
+.results li:first-child:last-child.none { display: block; padding: 14px 0; }
+.about { display: grid; gap: 1px; }
+.about strong { overflow: hidden; color: var(--g3d-bone); font: 600 12.5px/1.35 var(--font-geist-mono), ui-monospace, monospace; text-overflow: ellipsis; }
+.about small { overflow: hidden; font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.facts { display: flex; gap: 10px; font-family: var(--font-geist-mono), ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+@media (max-width: 639px) {
+    .finder { position: fixed; z-index: 90; inset: 0; width: auto; border: 0; }
+}
+.hint { margin: 0; }
+.hint strong { color: var(--g3d-bone); font-weight: 600; }

@@ -848,8 +848,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 5px 8px;
+    gap: 5px;
     padding: 5px 8px;
     background: linear-gradient(180deg, #152019 0%, #101913 100%);
     color: var(--g3d-bone, #eef2eb);
@@ -857,14 +856,9 @@
     font: 11.5px var(--g3d-font, var(--font-geist-sans), "Segoe UI", sans-serif);
 }
 
+/* All keys flow on from Run and Stop, so a narrow editor needs two rows and not three. */
 .toolbarPrimary,
-.toolbarSecondary {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-}
+.toolbarSecondary { display: contents; }
 
 .liveToggle {
     display: inline-flex;
@@ -1234,7 +1228,7 @@
     }
     .toolbarSecondary {
         display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(7, minmax(0, 1fr));
         gap: 4px;
         width: 100%;
     }

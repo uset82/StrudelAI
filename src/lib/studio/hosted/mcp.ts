@@ -7,6 +7,7 @@ import {
     HOSTED_RANGE_TEXT_MAX,
     type HostedDiagnostic,
 } from '../hostedLanes';
+import { SOUND_TYPES } from '../soundFinder';
 import { STRUDEL_GUIDE } from '../strudelVocabulary';
 import { defaultHintForHostedError, type HostedCallContext, type HostedPairingService } from './service';
 import { HostedPairingError } from './types';
@@ -21,8 +22,8 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
 
 const DEFAULT_MCP_PROTOCOL_VERSION = '2025-03-26';
 
-const STEM_SOURCE = 'One Strudel expression for the track. hosted_help lists every function, control and limit as strudelGuide.';
-const SCORE_SOURCE = 'A whole score: stack( with each stem under its own // DRUMS, // BASS, // MELODY, // VOICE or // FX line, then ). Every stem follows the strudelGuide in hosted_help.';
+const STEM_SOURCE = 'One Strudel expression for the track. hosted_help lists every function, control and limit as strudelGuide, and hosted_sound_search finds every sound.';
+const SCORE_SOURCE = 'A whole score: stack( with each stem under its own // DRUMS, // BASS, // MELODY, // VOICE or // FX line, then ). Every stem follows the strudelGuide in hosted_help and names only sounds that hosted_sound_search finds.';
 
 export const HOSTED_MCP_SERVER_INFO = Object.freeze({
     name: 'strudel-studio-hosted',
@@ -32,6 +33,7 @@ export const HOSTED_MCP_SERVER_INFO = Object.freeze({
 export const HOSTED_MCP_INSTRUCTIONS =
     'Pair first with hosted_pair_request (supports waitMs <= 25000 long-poll, no secret crosses chat) or hosted_pair_redeem; the client token never leaves the server. ' +
     'Use hosted_help for server capabilities, tools, scopes, pollAfterMs defaults and the Strudel you can write, and read studio://playbook before performing live. ' +
+    'Never guess a sound name: hosted_sound_search finds them by name, type or mood, with their range and an example. ' +
     'Default mode is review-gated (setlists, pre-approved co-pilot slots via hosted_slot_fill, or reviewed drafts). ' +
     'Opt-in Performer mode (control scope with performerMinutes 5-60) requires the musician to explicitly toggle it on in the browser approval sheet; the musician can click Stop AI or press Esc at any time. ' +
     'Use hosted_take_wait instead of tight polling loops, arm cues at least 2 phrases (16 bars) ahead, and keep the studio window visible.';
@@ -913,6 +915,22 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         annotations: { readOnlyHint: false, openWorldHint: false },
     },
     {
+        name: 'hosted_sound_search',
+        title: 'Find a sound',
+        description:
+            'Search the 1,000 sounds the studio can play: instruments, synths, drum machines, percussion, breaks and effects. Search by name, type or mood, such as "warm pad", "808 kick", "japanese" or "bajo". Returns exact names for s("..."), what they are, the notes they play well and a line that plays them. Works before or after pairing. Read-only.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                query: { type: 'string', maxLength: 80, description: 'What to look for. Leave it out to list the everyday sounds of a type.' },
+                type: { type: 'string', enum: [...SOUND_TYPES] },
+                limit: { type: 'integer', minimum: 1, maximum: 40, description: 'How many sounds to return. 12 by default.' },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
         name: 'hosted_help',
         title: 'Inspect hosted studio MCP version, tools, scopes, limits, and pairing state',
         description:
@@ -1117,6 +1135,8 @@ async function dispatchHostedMcpTool(
             return (await service.mcpSubmitPerform(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
         case 'hosted_take_control':
             return (await service.mcpSubmitTakeControl(mcpSessionId, args, context)) as unknown as Record<string, unknown>;
+        case 'hosted_sound_search':
+            return (await service.mcpSoundSearch(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
         case 'hosted_help':
             return (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
         default:

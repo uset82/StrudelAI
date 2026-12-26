@@ -131,6 +131,7 @@
 }
 
 .splitGrid {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1.08fr) minmax(290px, 0.92fr);
     flex: 1 1 0%;
