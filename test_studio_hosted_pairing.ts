@@ -1534,6 +1534,7 @@ interface SpawnedCliServer {
         storePath: string;
         temporaryStore: boolean;
     };
+    firstStdoutLine: string;
     getStderr(): string;
     stop(): Promise<void>;
 }
@@ -1544,48 +1545,70 @@ async function spawnHostedCliServer(extraArgs: string[] = []): Promise<SpawnedCl
         cwd: process.cwd(),
         stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const closed = new Promise<void>((resolve) => child.once('close', () => resolve()));
+    const stopChild = async () => {
+        if (child.exitCode === null && child.signalCode === null && !child.killed) child.kill();
+        const escalation = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        }, 3_000).unref();
+        try {
+            await closed;
+        } finally {
+            clearTimeout(escalation);
+        }
+    };
 
     let stdoutBuf = '';
     let stderrBuf = '';
-    child.stderr.on('data', (chunk: Buffer) => {
-        stderrBuf += chunk.toString('utf8');
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderrBuf += chunk;
     });
 
-    const ready = await new Promise<SpawnedCliServer['ready']>((resolveReady, rejectReady) => {
-        const timer = setTimeout(() => {
-            child.kill();
-            rejectReady(new Error(`Timed out waiting for hosted CLI server readiness. stderr=${stderrBuf}`));
-        }, 10_000);
+    let firstStdoutLine = '';
+    let ready: SpawnedCliServer['ready'];
+    try {
+        ready = await new Promise<SpawnedCliServer['ready']>((resolveReady, rejectReady) => {
+            const timer = setTimeout(() => {
+                rejectReady(new Error(`Timed out waiting for hosted CLI server readiness. stderr=${stderrBuf}`));
+            }, 10_000);
 
-        child.once('error', (err) => {
-            clearTimeout(timer);
-            rejectReady(err);
-        });
-        child.once('exit', (code) => {
-            clearTimeout(timer);
-            rejectReady(new Error(`Hosted CLI server exited early with code ${code}. stderr=${stderrBuf}`));
-        });
-        child.stdout.on('data', (chunk: Buffer) => {
-            stdoutBuf += chunk.toString('utf8');
-            let newline = stdoutBuf.indexOf('\n');
-            while (newline !== -1) {
-                const line = stdoutBuf.slice(0, newline).trim();
-                stdoutBuf = stdoutBuf.slice(newline + 1);
-                if (line.startsWith('{"ready":true,')) {
-                    clearTimeout(timer);
-                    resolveReady(JSON.parse(line) as SpawnedCliServer['ready']);
-                    return;
+            child.once('error', (err) => {
+                clearTimeout(timer);
+                rejectReady(err);
+            });
+            child.once('exit', (code, signal) => {
+                clearTimeout(timer);
+                rejectReady(new Error(`Hosted CLI server exited before readiness (${signal ?? code}). stderr=${stderrBuf}`));
+            });
+            child.stdout.setEncoding('utf8').on('data', function readReady(chunk: string) {
+                stdoutBuf += chunk;
+                const newline = stdoutBuf.indexOf('\n');
+                if (newline === -1) return;
+                child.stdout.off('data', readReady);
+                clearTimeout(timer);
+                firstStdoutLine = stdoutBuf.slice(0, newline).replace(/\r$/, '');
+                try {
+                    const frame = JSON.parse(firstStdoutLine) as SpawnedCliServer['ready'];
+                    if (frame?.ready !== true || typeof frame.url !== 'string' || typeof frame.storePath !== 'string') {
+                        throw new Error('Invalid readiness frame.');
+                    }
+                    resolveReady(frame);
+                } catch {
+                    rejectReady(
+                        new Error(
+                            `Hosted CLI --json stdout did not start with a valid JSON readiness line. First line: ${JSON.stringify(firstStdoutLine)}`,
+                        ),
+                    );
                 }
-                newline = stdoutBuf.indexOf('\n');
-            }
+            });
         });
-    });
+    } catch (error) {
+        await stopChild();
+        throw error;
+    }
 
     const stop = async () => {
-        if (child.exitCode === null && !child.killed) {
-            child.kill();
-            await once(child, 'exit');
-        }
+        await stopChild();
         if (ready.temporaryStore) {
             await rm(dirname(ready.storePath), { recursive: true, force: true }).catch(() => {});
         }
@@ -1593,10 +1616,25 @@ async function spawnHostedCliServer(extraArgs: string[] = []): Promise<SpawnedCl
 
     return {
         ready,
+        firstStdoutLine,
         getStderr: () => stderrBuf,
         stop,
     };
 }
+
+test('hosted CLI server --json prints valid readiness JSON on the very first stdout line with nothing before it', async () => {
+    const cli = await spawnHostedCliServer();
+    try {
+        assert.ok(cli.firstStdoutLine.startsWith('{'), `First stdout line must begin with JSON object: ${cli.firstStdoutLine}`);
+        const parsed = JSON.parse(cli.firstStdoutLine) as Record<string, unknown>;
+        assert.equal(parsed.ready, true);
+        assert.equal(parsed.prefix, PREFIX);
+        assert.equal(typeof parsed.url, 'string');
+        assert.equal(typeof parsed.storePath, 'string');
+    } finally {
+        await cli.stop();
+    }
+});
 
 test('real localhost CLI server with temporary storage demonstrates pairing, read, draft submission, browser staging confirmation, and revocation', async () => {
     const cli = await spawnHostedCliServer(['--audit']);

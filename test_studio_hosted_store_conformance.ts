@@ -17,8 +17,6 @@ import {
 const execFileAsync = promisify(execFile);
 
 function createFileStoreConformanceHarness(workerScriptPath: string): () => Promise<HostedStoreConformanceHarness> {
-    const tsxCliPath = join(process.cwd(), 'node_modules', 'tsx', 'dist', 'cli.mjs');
-
     return async () => {
         const dir = await mkdtemp(join(tmpdir(), 'strudel-store-conformance-'));
         const filePath = join(dir, 'hosted-pairing-store.json');
@@ -29,8 +27,9 @@ function createFileStoreConformanceHarness(workerScriptPath: string): () => Prom
                 // Synchronize both child processes to attempt redeem at the exact same wall-clock millisecond.
                 const startAtMs = Date.now() + 250;
                 const runWorker = async (): Promise<TwoProcessRedeemOutcome> => {
-                    const { stdout } = await execFileAsync(process.execPath, [tsxCliPath, workerScriptPath], {
+                    const { stdout } = await execFileAsync(process.execPath, ['--import', 'tsx', workerScriptPath], {
                         cwd: process.cwd(),
+                        timeout: 15_000,
                         env: {
                             ...process.env,
                             CONFORMANCE_STORE_PATH: filePath,
@@ -39,9 +38,7 @@ function createFileStoreConformanceHarness(workerScriptPath: string): () => Prom
                             CONFORMANCE_START_AT_MS: String(startAtMs),
                         },
                     });
-                    // The worker's final line is its response. Strudel may log during module initialization.
-                    const response = stdout.trim().split(/\r?\n/).at(-1) ?? '';
-                    return JSON.parse(response) as TwoProcessRedeemOutcome;
+                    return JSON.parse(stdout) as TwoProcessRedeemOutcome;
                 };
 
                 const [outcomeA, outcomeB] = await Promise.all([runWorker(), runWorker()]);
@@ -68,10 +65,12 @@ function createFileStoreConformanceHarness(workerScriptPath: string): () => Prom
 test('FileHostedPairingStore passes full reusable runHostedStoreConformance suite (including real two-process redeem race and corrupt-file fail-closed)', async () => {
     const helperDir = await mkdtemp(join(tmpdir(), 'strudel-conformance-worker-'));
     const hostedIndexPath = join(process.cwd(), 'src', 'lib', 'studio', 'hosted', 'index.ts').replace(/\\/g, '/');
+    const stdioPath = join(process.cwd(), 'tools', 'studio-stdio.ts').replace(/\\/g, '/');
     const workerScriptPath = join(helperDir, 'redeem-worker.ts');
 
     const workerSource = `
-import { FileHostedPairingStore, HostedPairingError, HostedPairingService } from '${hostedIndexPath}';
+import ${JSON.stringify(stdioPath)};
+import { FileHostedPairingStore, HostedPairingError, HostedPairingService } from ${JSON.stringify(hostedIndexPath)};
 
 async function main() {
     const filePath = process.env.CONFORMANCE_STORE_PATH!;

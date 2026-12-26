@@ -26,7 +26,37 @@ const installTap = page => page.evaluate(() => {
         while (!orbits.every(outputOf)) await wait(50);
         const { context } = outputOf(orbits[0]);
         window.qaRecorder ??= context.audioWorklet.addModule(URL.createObjectURL(new Blob([`registerProcessor('qa-recorder', class extends AudioWorkletProcessor {
-            process([[left, right]]) { if (left) this.port.postMessage([currentTime, left.map((v, i) => (v + (right ?? left)[i]) / 2)]); return true; } })`], { type: 'text/javascript' })));
+            constructor() {
+                super();
+                this.stopped = false;
+                this.buf = new Float32Array(2048);
+                this.offset = 0;
+                this.startTime = 0;
+                this.port.onmessage = () => {
+                    if (this.offset > 0) {
+                        const tail = this.buf.slice(0, this.offset);
+                        this.port.postMessage([this.startTime, tail], [tail.buffer]);
+                        this.offset = 0;
+                    }
+                    this.stopped = true;
+                };
+            }
+            process([[left, right]]) {
+                if (this.stopped) return false;
+                if (left) {
+                    if (this.offset === 0) this.startTime = currentTime;
+                    const r = right ?? left;
+                    for (let i = 0; i < left.length; i++) this.buf[this.offset++] = (left[i] + r[i]) * 0.5;
+                    if (this.offset >= this.buf.length) {
+                        const out = this.buf;
+                        this.port.postMessage([this.startTime, out], [out.buffer]);
+                        this.buf = new Float32Array(2048);
+                        this.offset = 0;
+                    }
+                }
+                return true;
+            }
+        })`], { type: 'text/javascript' })));
         await window.qaRecorder;
         const taps = orbits.map(orbit => {
             const output = outputOf(orbit), node = new AudioWorkletNode(context, 'qa-recorder'), blocks = [];
@@ -36,10 +66,15 @@ const installTap = page => page.evaluate(() => {
         });
         return { context, stop: (start, seconds) => taps.map(({ output, node, blocks }) => {
             output.disconnect(node);
+            node.port.postMessage('stop');
             const rate = context.sampleRate, samples = new Float32Array(Math.ceil(seconds * rate));
             for (const [at, block] of blocks) {
                 const first = Math.round((at - start) * rate);
-                block.forEach((v, i) => { if (first + i >= 0 && first + i < samples.length) samples[first + i] = v; });
+                if (first + block.length <= 0 || first >= samples.length) continue;
+                const srcStart = first < 0 ? -first : 0;
+                const dstStart = first < 0 ? 0 : first;
+                const len = Math.min(block.length - srcStart, samples.length - dstStart);
+                if (len > 0) samples.set(block.subarray(srcStart, srcStart + len), dstStart);
             }
             const bytes = new Uint8Array(samples.buffer);
             let text = '';
