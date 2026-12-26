@@ -23,3 +23,9 @@ Run `python scripts/package-studio-samples.py` with ffmpeg on PATH to rebuild, o
 ## Audition
 
 For manual audition, paste one of the expressions exported by `STUDIO_SOUND_DEMOS` into the studio code editor and select Run.
+
+## Orchestra pack
+
+[VCSL](https://github.com/sgossner/VCSL) by Versilian Studios, CC0: percussion, winds, harps, organs, pianos and mallets, listed in `src/lib/audio/soundPackCatalog.ts`.
+
+`src/lib/audio/packTuning.ts` holds the real note, level and start of every pitched recording, because the file names are an octave low and the levels differ by up to 75 dB. Run `node tools/measure-pack-instruments.mjs` to measure them again. Chrome refuses GitHub's answer for paths with a comma in them, so those files come through jsDelivr.

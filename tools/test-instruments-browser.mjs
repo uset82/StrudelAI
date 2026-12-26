@@ -27,13 +27,20 @@ await page.route(/webaudiofontdata\/sound\//, async route => {
     const instrument = [VIOLIN, CELLO, FLUTE].find(({ file }) => route.request().url().includes('/' + file));
     return route.fulfill({ body: font(instrument), contentType: 'application/javascript', headers: { 'access-control-allow-origin': '*' } });
 });
-await page.route(/(vcsl|tidal-drum-machines)\.json/, route => route.abort());
+// A pack kalimba: the file called C3 really plays C4, eight cents high. The other one starts with a tenth of a second of silence.
+const PACK = { _base: 'https://pack.test/', kalimba5: { C3: 'low.wav', F4: 'high.wav' }, kalimba2: { C3: 'none.wav', 'C#4': 'late.wav' } };
+const MBIRA = { low: 400, high: 450, late: 480 };
+await page.route(/tidal-drum-machines\.json/, route => route.abort());
+await page.route(/vcsl\.json/, route => route.fulfill({ json: PACK, headers: { 'access-control-allow-origin': '*' } }));
+await page.route(/pack\.test\//, route => route.fulfill({
+    body: Buffer.from(recording(MBIRA[/(\w+)\.wav/.exec(route.request().url())[1]]), 'base64'), contentType: 'audio/wav', headers: { 'access-control-allow-origin': '*' },
+}));
 try {
     await page.addInitScript(() => {
         window.qaPlayed = [];
         const start = AudioBufferSourceNode.prototype.start;
         AudioBufferSourceNode.prototype.start = function (...when) {
-            if (this.buffer) window.qaPlayed.push({ ms: Math.round(this.buffer.duration * 1000), rate: +this.playbackRate.value.toFixed(4), loop: this.loop });
+            if (this.buffer) window.qaPlayed.push({ ms: Math.round(this.buffer.duration * 1000), rate: +this.playbackRate.value.toFixed(4), loop: this.loop, from: when[1] ?? 0 });
             return start.apply(this, when);
         };
         const sound = OscillatorNode.prototype.start;
@@ -77,5 +84,13 @@ try {
     answer = Promise.resolve(true);
     await recorded(FLUTE.low, 1);
     assert.ok(asked > before, 'The failed download was tried again');
-    console.log('Instruments: right recording, right speed; a synth covers for a slow or failed download.');
+
+    // Pack instruments play the written note, whatever their files are called, and skip the silence before the sound.
+    await run('note("c4 e5").s("kalimba5").gain(.2)');
+    await recorded(MBIRA.low, 2 ** (-0.08 / 12));
+    await recorded(MBIRA.high, 2 ** ((76 - 77.05) / 12));
+    await run('note("c#5").s("kalimba2").gain(.2)');
+    const late = await recorded(MBIRA.late, 2 ** (-0.1 / 12));
+    assert.ok(late.from > 0, 'It starts where the sound starts');
+    console.log('Instruments: right recording, right speed; a synth covers for a slow or failed download; pack instruments are in tune.');
 } finally { await qa.close(); }

@@ -19,7 +19,11 @@ export const DOUGH_SAMPLES_BASE =
 const ROCK_LOCAL_BASE = '/studio-sounds/rock-v1/';
 
 const tdm = (rel: string) => TIDAL_DRUM_MACHINES_BASE + encodeURI(rel);
-const vcsl = (rel: string) => VCSL_BASE + rel;
+/** Chrome and Edge refuse GitHub's answer for a path with a comma in it. jsDelivr serves the same files. */
+export const browserUrl = (url: string) => /,|%2C/i.test(url)
+    ? url.replace(/^https:\/\/raw\.githubusercontent\.com\/([^/]+\/[^/]+)\/([^/]+)\//, 'https://cdn.jsdelivr.net/gh/$1@$2/') : url;
+
+const vcsl = (rel: string) => browserUrl(VCSL_BASE + rel);
 const localRock = (rel: string) => ROCK_LOCAL_BASE + rel;
 
 export type DrumVoiceSlot = 'bd' | 'sd' | 'cp' | 'hh' | 'oh' | 'rim' | 'lt' | 'mt' | 'ht' | 'cb' | 'rd' | 'perc';

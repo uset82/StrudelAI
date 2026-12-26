@@ -1,7 +1,8 @@
 import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, processSampleMap, registerSound, soundMap } from 'superdough';
 import { isInstrument } from './instrumentCatalog';
+import { readTuning, takeFor, takesOf, type Take } from './packInstruments';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
-import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
+import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, browserUrl, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
 type SampleBank = string[] | Record<string, string[]>;
 type SampleValue = Record<string, unknown>;
@@ -119,12 +120,41 @@ function registerBank(token: string, bank: SampleBank) {
     registerSound(token, trigger, { type: 'sample', samples: bank, tag: token });
 }
 
+/** Play each recording of a measured instrument on the written note, as loud as the others and without the silence before it. */
+function registerTuned(token: string, bank: SampleBank, takes: Take[]) {
+    const trigger = async (time: number, value: SampleValue, onended: () => void) => {
+        const { url, shift, gain, begin } = takeFor(takes, value);
+        const level = (getAudioContext() as AudioContext).createGain();
+        level.gain.value = gain;
+        // SuperDough takes a single recording to be a C2, MIDI note 36.
+        const sound = await onTriggerSample(time, { ...value, n: 0, freq: undefined, note: 36 + shift, begin: value.begin ?? begin },
+            () => { level.disconnect(); onended(); }, [url], sampleUrl);
+        if (!sound) return;
+        sound.node.connect(level);
+        return { ...sound, node: level };
+    };
+    registerSound(token, trigger, { type: 'sample', samples: bank, tag: token, takes });
+}
+
+/** The file a sound plays for this value, and how fast. */
+export function sampleFor(value: SampleValue, data: { samples: SampleBank; takes?: Take[] }): { url: string; index: number; playbackRate: number } {
+    if (!data.takes) return getSampleInfo(value, data.samples);
+    const { url, shift } = takeFor(data.takes, value);
+    return { url, index: 0, playbackRate: 2 ** (shift / 12) };
+}
+
 async function registerPack(url: string) {
-    const response = await fetch(url);
+    const [response, { PACK_TUNING }] = await Promise.all([fetch(url), import('./packTuning')]);
     if (!response.ok) throw new Error(`The sound pack answered ${response.status}.`);
-    const pack = await response.json();
-    // Where a pack also has a marimba, the plain name keeps the studio's tuned one.
-    processSampleMap(pack, (token: string, bank: SampleBank) => registerBank(isInstrument(token) ? 'vcsl_' + token : token, bank), pack._base);
+    const pack = await response.json(), tuning = readTuning(PACK_TUNING);
+    processSampleMap(pack, (token: string, files: SampleBank) => {
+        const bank = Array.isArray(files) ? files.map(browserUrl)
+            : Object.fromEntries(Object.entries(files).map(([note, urls]) => [note, urls.map(browserUrl)]));
+        // Where a pack also has a marimba, the plain name keeps the studio's own.
+        const name = isInstrument(token) ? 'vcsl_' + token : token, takes = takesOf(bank, tuning.get(token));
+        if (takes) registerTuned(name, bank, takes);
+        else registerBank(name, bank);
+    }, pack._base);
 }
 
 let packs: Promise<unknown> | null = null;
@@ -234,7 +264,7 @@ export async function loadSounds(
         if (!data) silent.add(name);
         else if (data.load) waiting.set([name, value.note, value.freq].join(' '), { name, missing: standIn, load: () => data.load(value) });
         else if (data.type === 'sample') {
-            const { url } = getSampleInfo(value, data.samples);
+            const { url } = sampleFor(value, data);
             waiting.set(url, { name, missing: silent, load: () => prewarmFile(url, name, ctx, null) });
         }
     }
