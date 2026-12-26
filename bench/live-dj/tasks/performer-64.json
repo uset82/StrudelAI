@@ -24,6 +24,7 @@
       "waitUntilBar": 12,
       "targetBar": 17,
       "label": "Limiter Stress (hot stacked gain 1.5)",
+      "anyway": true,
       "edits": [
         { "trackId": "bass", "source": "note(\"e2*8\").s(\"sawtooth\").gain(1.5)" },
         { "trackId": "melody", "source": "stack(note(\"e3 g3 b3\").s(\"sawtooth\").gain(1.5), note(\"e4 g4 b4\").s(\"square\").gain(1.5))" }

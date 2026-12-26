@@ -114,7 +114,8 @@ export function heardParts(task, ledger, stemPeaks) {
             changes.filter((change) => change.track === stem && change.kind === 'pattern').map((change) => ({ from: bar, source: String(change.value) })))];
         scores.forEach(({ from, source }, i) => {
             const to = (scores[i + 1]?.from ?? task.bars + 1) - 1;
-            if (to < from || /^\s*(silence)?[\s,)]*$/.test(source)) return;
+            // `silence` and strings of rests make no sound.
+            if (to < from || !source.match(/(["'`]).*?\1/gs)?.some((text) => /[a-z0-9]/i.test(text))) return;
             // The first bar may still ring with what played before.
             const peak = Math.max(0, ...Object.entries(stemPeaks[stem] ?? {}).filter(([bar]) => bar >= Math.min(from + 1, to) && bar <= to).map(([, value]) => value));
             parts.push({ stem, from, to, peakDbfs: Math.round(200 * Math.log10(Math.max(peak, 1e-6))) / 10 });

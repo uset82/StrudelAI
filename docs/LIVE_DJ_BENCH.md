@@ -20,7 +20,7 @@
 | `copilot-duel-48` | Review-gated slots + draft | 48 bars | 124 BPM / C minor | Filling 2 pre-approved `slot` cues within key/gain constraints (`hosted_slot_fill`) + 1 co-pilot draft armed on phrase boundary |
 | `recovery-32` | Review-gated recovery | 32 bars | 128 BPM / E minor | Handling a deliberately late bar cue honestly (no silent drop) and re-arming cleanly for the next free bar |
 | `hidden-tab-32` | Review-gated hidden tab | 32 bars | 128 BPM / E minor | Performing 3 score cues + 1 ramp while the Studio tab is hidden behind a foreground tab (`F-027` worker clock, `<= 2` late-query warnings) |
-| `performer-64` | Opt-in Performer (`control`) | 64 bars | 128 BPM / E minor | Autonomous timed `hosted_perform` moves + deliberate hot `gain(5)` peak test (`<= -1 dBFS` limiter ceiling) + mid-set **Stop AI** revocation while audio continues |
+| `performer-64` | Opt-in Performer (`control`) | 64 bars | 128 BPM / E minor | Autonomous timed `hosted_perform` moves + deliberate hot score (`<= -1 dBFS` limiter ceiling), armed with `anyway: true` because the studio holds back a jump of more than 6 dB + mid-set **Stop AI** revocation while audio continues |
 | `beat-tempo-40` | Opt-in Performer (`control`) | 40 bars | 120 to 150 to 96 BPM / D minor | Moves inside a bar (a one-beat drum cut, a two-beat bass kill, an echo throw, a cut off the beat), a tempo glide and a tempo jump, and recorded instruments (double bass, piano, flute, strings) |
 
 ## Scoring Rubric (100 points + Hard Gates)
