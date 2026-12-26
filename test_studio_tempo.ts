@@ -3,7 +3,7 @@ import test from 'node:test';
 import { hostedPerformCommandSchema, hostedSetlistCueSchema } from './src/lib/studio/hostedLanes';
 import { isValidSetlistCue, tempoChanges, tempoLabel } from './src/lib/studio/liveSetlist';
 import { LiveTake, type LiveBoundary, type LiveTempo } from './src/lib/studio/liveTake';
-import { bpmToCps, cpsToBpm, cycleOf, TempoMap, timeOf } from './src/lib/strudel/tempoMap';
+import { bpmToCps, cpsToBpm, cycleOf, lengthOf, TempoMap, timeOf } from './src/lib/strudel/tempoMap';
 
 const near = (actual: number, expected: number, off = 1e-9) => assert.ok(Math.abs(actual - expected) <= off, `${actual} is not ${expected}`);
 /** Bar 1 is cycle 0 and sounds at second 10. At 120 BPM a bar lasts two seconds. */
@@ -77,6 +77,24 @@ test('the points between which the tempo is a line: one per bar of a glide', () 
     near(points.at(-1)!.time, map.timeAt(8));
     // From the middle of the glide on.
     assert.deepEqual(map.points(map.timeAt(3.5)).map(({ cps }) => Math.round(cpsToBpm(cps))), [156, 168, 180, 180, 90]);
+});
+
+test('no beats last exactly no time, so a stutter that is off stays off', () => {
+    let traces = 0;
+    for (const bpm of [84, 128, 174, 200]) for (const begin of [1.3, 2.8213, 5.8827]) {
+        const clocks = [
+            { cycle: 0, audioTime: begin, secondsPerBar: 240 / bpm },
+            { cycle: 0, audioTime: begin, secondsPerBar: 240 / bpm, map: TempoMap.steady(0, begin, bpmToCps(bpm)) },
+        ];
+        // The audio clock moves in blocks of 128 samples.
+        for (const clock of clocks) for (let block = 0; block < 400; block++) {
+            const at = (Math.ceil(begin * 375) + block * 97) / 375;
+            if (timeOf(clock, cycleOf(clock, at)) !== at) traces++;
+            assert.equal(lengthOf(clock, 0, at), 0);
+            assert.ok(Math.abs(lengthOf(clock, .25, at) - 60 / bpm) < 1e-9);
+        }
+    }
+    assert.ok(traces > 100, 'Worked out there and back, it would often leave a trace');
 });
 
 test('a clock without a map still knows its bars', () => {

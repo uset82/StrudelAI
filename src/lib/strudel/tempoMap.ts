@@ -94,3 +94,5 @@ export const timeOf = ({ map, audioTime, cycle, secondsPerBar }: MusicClock, at:
 /** The cycle that is heard at an audio time. */
 export const cycleOf = ({ map, audioTime, cycle, secondsPerBar }: MusicClock, at: number) =>
     map ? map.cycleAt(at) : cycle + (at - audioTime) / secondsPerBar;
+/** How long this many cycles last from an audio time on. None last exactly 0: there and back, rounding would leave a trace. */
+export const lengthOf = (clock: MusicClock, cycles: number, from: number) => cycles ? timeOf(clock, cycleOf(clock, from) + cycles) - from : 0;

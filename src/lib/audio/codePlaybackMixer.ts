@@ -7,7 +7,7 @@ import { ensureStudioMasterLimiter, getMeterChannels, getOutputAnalyser, getStud
 import { sampleMeterTaps } from './studioMixerLevels';
 import { playGates, type CodeMixerStrip, type Gate, type GateChanges, type GateCue } from './gateTimeline';
 import { barBeats } from '../strudel/meter';
-import { cycleOf, timeOf, type MusicClock } from '../strudel/tempoMap';
+import { lengthOf, timeOf, type MusicClock } from '../strudel/tempoMap';
 import type { InstrumentType } from '@/types/sonic';
 
 export type CodeMixChannel = 'master' | InstrumentType | 'reverb';
@@ -61,7 +61,7 @@ export class CodePlaybackMixer {
     /** How long this many beats last from a moment on. */
     private lasts(beats: number, from = this.now) {
         const clock = this.clock(), bars = beats / barBeats();
-        return clock ? timeOf(clock, cycleOf(clock, from) + bars) - from : bars * 2;
+        return clock ? lengthOf(clock, bars, from) : bars * 2;
     }
     private stored(channel: CodeMixChannel, control: MixControl) {
         return this.mix[channel][control] ?? controlRange(control).rest;
