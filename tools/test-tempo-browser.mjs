@@ -175,6 +175,7 @@ try {
 
         // A whole set for the next take: approving it sets the opening tempo and adds its tempo cue.
         await page.locator('[data-live-take="ended"]').waitFor({ timeout: 30_000 });
+        while ((await tool('hosted_take_status')).state === 'running') await page.waitForTimeout(200);
         const { requestId } = await tool('hosted_setlist_propose', { plan: { version: 1, name: 'Up', bpm: 100, endBar: 12, cues: [
             { id: 'up', bar: 5, kind: 'tempo', label: 'Up to 140', bpm: 140, durationBars: 4 },
         ] } });

@@ -578,7 +578,9 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     const nextExternal = externalQueue.shift()!;
                     reviewedAcks.current.set(nextExternal.requestId, nextExternal);
                 }
-                const reviewed = reviewedAcks.current.values().next().value;
+                const decided = reviewedAcks.current.values().next().value;
+                // The server hears that a proposal arrived before it hears what the musician decided, however quick the click.
+                const reviewed = decided && ack?.requestId !== decided.requestId ? decided : undefined;
                 const outgoing = reviewed ?? ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
                 const wireAck = outgoing && ('result' in outgoing
                     ? (session.relay.prefix ? undefined : outgoing)
@@ -655,7 +657,6 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 if (reviewed) {
                     reviewedAcks.current.delete(reviewed.requestId);
                     directResults.set(reviewed.requestId, reviewed);
-                    if (ack?.requestId === reviewed.requestId) ack = undefined;
                 } else ack = undefined;
                 setPaired(result.paired === true);
                 wasPaired ||= result.paired === true;

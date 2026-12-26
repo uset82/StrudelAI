@@ -1684,13 +1684,17 @@ test('Phase 4 & 5 Remote MCP: hosted_pair_request (no control, zero secrets), ho
                         body: JSON.stringify({ snapshot: snapWithTake, ack: { requestId: 'setlist-sunrise', status: 'staged' } }),
                     }),
                 );
-                await makeRoute().handleRequest(
-                    new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
-                        method: 'POST',
-                        headers: ownerHeaders,
-                        body: JSON.stringify({ snapshot: snapWithTake, ack: { requestId: 'setlist-sunrise', status: 'applied' } }),
-                    }),
-                );
+                // The browser sends its approval again when the answer to the first one got lost.
+                for (const time of ['first', 'second']) {
+                    const approval = await makeRoute().handleRequest(
+                        new Request(`https://strudelai.netlify.app${PREFIX}/owner/${owner.sessionId}/sync`, {
+                            method: 'POST',
+                            headers: ownerHeaders,
+                            body: JSON.stringify({ snapshot: snapWithTake, ack: { requestId: 'setlist-sunrise', status: 'applied' } }),
+                        }),
+                    );
+                    assert.equal(approval.status, 200, `${backend.name}: ${time} approval`);
+                }
 
                 // Now hosted_cue_arm succeeds under perform scope -> browser acks armed (targetBar: 33) -> applied (actualBar: 33).
                 const armOut = await client.callTool({

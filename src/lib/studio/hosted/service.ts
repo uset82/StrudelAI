@@ -2258,7 +2258,9 @@ export class HostedPairingService {
                 ackTarget && ackTarget.status === 'armed' && (ack?.status === 'applied' || ack?.status === 'expired'),
             );
             const timedStatus = ack?.status === 'armed' || ack?.status === 'expired' || ack?.targetBar !== undefined || ack?.actualBar !== undefined;
-            if (ack && ((!timed && timedStatus) || !ackTarget?.delivered ||
+            // Sent again, because the answer to the first one got lost. It changes nothing.
+            const repeated = Boolean(ackTarget?.delivered && ackTarget.status === ack?.status);
+            if (ack && !repeated && ((!timed && timedStatus) || !ackTarget?.delivered ||
                 (!completingReview && !completingArmed && !['pending', 'expired', ack.status].includes(ackTarget.status)) ||
                 (ack.status === 'applied' && !completingReview && !completingArmed && (!ackTarget.direct || !session.scopes.includes('control'))))) {
                 return preserveSweep({
