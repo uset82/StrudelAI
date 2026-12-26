@@ -6,6 +6,7 @@ import { adviceFor, STUDIO_FUNCTION_NAMES } from './strudelVocabulary';
 
 export const EDITOR_SOURCE_LIMIT = 32_768;
 export const EDITOR_DIFF_LIMIT = EDITOR_SOURCE_LIMIT * 4 + 512;
+export const EDITOR_COMMAND_TTL_MS = 10_000;
 const sourceSchema = z.string().max(EDITOR_SOURCE_LIMIT);
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const revisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -103,6 +104,7 @@ export function editorError(code: EditorErrorCode, message: string = EDITOR_ERRO
 }
 
 export function editorTargetError(snapshot: EditorSnapshot, command: EditorCommand) {
+    // Stop always works, also when the editor is hidden or the text was edited.
     if (command.action === 'stop') return null;
     if (!snapshot.visible) return editorError('editor_not_visible');
     if (command.room !== snapshot.room || command.documentId !== snapshot.documentId) return editorError('document_changed');
@@ -120,6 +122,7 @@ export function checkEditorUndo(snapshot: EditorUndoEntry, lastEdit?: EditorUndo
 
 type ApprovalBinding = {
     sessionId: string;
+    room: string;
     documentId: string;
     expectedRevision: number;
     sourceHash: string;
@@ -127,7 +130,7 @@ type ApprovalBinding = {
 };
 
 export function approvalIdFor<T>(binding: ApprovalBinding, digest: (text: string) => T): T {
-    return digest(JSON.stringify([binding.sessionId, binding.documentId, binding.expectedRevision, binding.sourceHash, binding.newSourceHash]));
+    return digest(JSON.stringify([binding.sessionId, binding.room, binding.documentId, binding.expectedRevision, binding.sourceHash, binding.newSourceHash]));
 }
 
 export async function editorSourceHash(source: string): Promise<string> {

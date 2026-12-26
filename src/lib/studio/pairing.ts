@@ -9,7 +9,7 @@ import { mixerPlanSchema, mixerSnapshotSchema } from './mixerPlan';
 import { gardenComparisonSnapshotSchema, gardenVariationReceiptSchema, gardenVariationRequestSchema, type GardenVariationReceipt } from './gardenPaired';
 import type { StudioPairingPending } from './browser-pairing-types';
 import {
-    approvalIdFor, checkAssistantEdit, editorCommandResultSchema, editorCommandSchema, editorError, editorSnapshotSchema,
+    EDITOR_COMMAND_TTL_MS, approvalIdFor, checkAssistantEdit, editorCommandResultSchema, editorCommandSchema, editorError, editorSnapshotSchema,
     editorTargetError, lineDiff, normalizeEditorSource, type EditorCommand, type EditorCommandResult, type EditorFailure, type EditorSnapshot,
 } from './editorBridge';
 
@@ -98,6 +98,7 @@ type SessionPlanInput = {
 const SNAPSHOT_LABELS: Record<SnapshotLane, string> = { arrangement: 'arrangement', ssnn: 'SSNN', voice: 'Voice Lab', mixer: 'mixer', garden: 'Grow' };
 type PairingSession = {
     owner: Buffer;
+    ownerOrigin?: string;
     client?: Buffer;
     code?: Buffer;
     pairExpiresAt: number;
@@ -274,8 +275,16 @@ export class StudioPairingBroker {
         return session;
     }
 
-    /** Call only in response to browser consent with the selected scopes. */
-    consent(raw: unknown) {
+    private authorizeOwner(sessionId: string, token: unknown, origin?: string) {
+        const session = this.authorize(sessionId, token, true);
+        if (session.ownerOrigin !== origin) {
+            throw new StudioPairingError('invalid_origin', 'Reconnect from the local Studio origin that created this pairing.', 403);
+        }
+        return session;
+    }
+
+    /** HTTP callers provide the exact allowlisted Origin from the consent request. */
+    consent(raw: unknown, ownerOrigin?: string) {
         const now = this.sweep();
         const { scopes, snapshot } = checkInput(consentSchema, raw);
         checkEditorSnapshot(snapshot.editor);
@@ -287,7 +296,7 @@ export class StudioPairingBroker {
         const expiresAt = now + this.sessionTtlMs;
         const pairExpiresAt = Math.min(now + this.pairTtlMs, expiresAt);
         this.sessions.set(sessionId, {
-            owner: hash(ownerToken), code: hash(code), pairExpiresAt, expiresAt, lastBrowserSyncAt: now, scopes,
+            owner: hash(ownerToken), ownerOrigin, code: hash(code), pairExpiresAt, expiresAt, lastBrowserSyncAt: now, scopes,
             snapshot: copySnapshot(snapshot), requests: new Map(),
             seenSnapshots: snapshotFingerprints(snapshot),
             seenEditorDocuments: editor ? new Map([[editorFingerprintKey(editor), { revision: editor.revision, digest: editor.sourceHash }]]) : new Map(),
@@ -324,6 +333,8 @@ export class StudioPairingBroker {
         const input = checkInput(editorRequestSchema, raw);
         const { command, requestId } = input;
         assertScope(session, editorScope(command));
+        // Successful apply and undo receipts include the full resulting source.
+        if (command.action === 'apply' || command.action === 'undo') assertScope(session, 'read');
         const previous = session.requests.get(requestId);
         if (previous) {
             if (!isEditorCommand(previous.draft) || JSON.stringify(previous.draft.command) !== JSON.stringify(command)) {
@@ -349,7 +360,7 @@ export class StudioPairingBroker {
             }
         }
         return this.enqueue(session, {
-            ...input, kind: 'editor_command', expiresAt: Math.min(this.now() + 10_000, session.expiresAt),
+            ...input, kind: 'editor_command', expiresAt: Math.min(this.now() + EDITOR_COMMAND_TTL_MS, this.requestExpiry(session)),
         });
     }
 
@@ -482,8 +493,8 @@ export class StudioPairingBroker {
         };
     }
 
-    sync(sessionId: string, token: unknown, raw: unknown) {
-        const session = this.authorize(sessionId, token, true);
+    sync(sessionId: string, token: unknown, raw: unknown, origin?: string) {
+        const session = this.authorizeOwner(sessionId, token, origin);
         const { snapshot, ack } = checkInput(syncSchema, raw);
         if (snapshot.revision < session.snapshot.revision ||
             (snapshot.revision === session.snapshot.revision && STUDIO_TRACKS.some((role) => snapshot.tracks[role] !== session.snapshot.tracks[role]))) {
@@ -592,8 +603,10 @@ export class StudioPairingBroker {
 
     private validEditorAck(command: EditorCommand, result: EditorCommandResult) {
         if (!result.ok) return true;
-        if (command.action === 'run') return result.status === 'running' && result.playback.runningRevision === command.expectedRevision;
-        if (command.action === 'stop') return result.status === 'stopped';
+        if (command.action === 'run') return result.status === 'running' && result.playback.editor === 'playing' &&
+            result.playback.audioUnlocked && result.playback.runningRevision === command.expectedRevision;
+        if (command.action === 'stop') return result.status === 'stopped' && result.playback.editor === 'idle' &&
+            result.playback.runningRevision === null;
         if (!('source' in result) || result.status !== (command.action === 'apply' ? 'applied' : 'undone')) return false;
         return result.room === command.room && result.revision === command.expectedRevision + 1 &&
             (command.documentId === 'live' ? result.documentId !== 'live' : result.documentId === command.documentId) &&
@@ -601,8 +614,8 @@ export class StudioPairingBroker {
             (command.action !== 'apply' || result.sourceHash === command.newSourceHash);
     }
 
-    revoke(sessionId: string, token: unknown) {
-        const session = this.authorize(sessionId, token, true);
+    revoke(sessionId: string, token: unknown, origin?: string) {
+        const session = this.authorizeOwner(sessionId, token, origin);
         this.remove(sessionId, session, 'pairing_revoked', this.now());
         return { revoked: true };
     }

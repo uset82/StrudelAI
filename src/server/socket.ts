@@ -66,8 +66,6 @@ export function setupSocket(io: Server<ClientToServerEvents, ServerToClientEvent
     const sessionFilePath = path.join(process.cwd(), 'live-session.json');
 
     io.on('connection', (socket) => {
-        console.log('Client connected:', socket.id);
-
         const rawRoom =
             (typeof socket.handshake.query.room === 'string' && socket.handshake.query.room) ||
             (typeof socket.handshake.query.roomId === 'string' && socket.handshake.query.roomId) ||
@@ -84,9 +82,8 @@ export function setupSocket(io: Server<ClientToServerEvents, ServerToClientEvent
             try {
                 const fileContent = fs.readFileSync(sessionFilePath, 'utf-8');
                 initialState = hydrateSessionState(JSON.parse(fileContent));
-                console.log(`[Room:${sessionId}] Loaded initial state from live-session.json`);
-            } catch (err) {
-                console.warn(`[Room:${sessionId}] Could not load live-session.json, using default state:`, err);
+            } catch {
+                console.warn('[Studio] Using the default room state.');
             }
 
             sessions.set(sessionId, initialState);
@@ -97,35 +94,24 @@ export function setupSocket(io: Server<ClientToServerEvents, ServerToClientEvent
         socket.emit('sonic:state', sessions.get(sessionId)!);
 
         socket.on('sonic:command', async (text) => {
-            console.log(`[${sessionId}] 🎤 Received Command: "${text}"`);
-
             try {
                 const currentState = sessions.get(sessionId)!;
                 const agent = agents.get(sessionId)!;
 
-                console.log(`[${sessionId}] Current BPM: ${currentState.bpm}`);
-                console.log(`[${sessionId}] Current state tracks:`, JSON.stringify(currentState.tracks, null, 2));
-
                 // Process with Agent
                 const result = await agent.processMessage(text, currentState);
-
-                console.log(`[${sessionId}] 🤖 AI Response: "${result.response}"`);
-                console.log(`[${sessionId}] New BPM: ${result.newState.bpm}`);
-                console.log(`[${sessionId}] New state tracks:`, JSON.stringify(result.newState.tracks, null, 2));
 
                 // Update state
                 if (result.newState) {
                     sessions.set(sessionId, result.newState);
                     io.to(sessionId).emit('sonic:state', result.newState);
-                    console.log(`[${sessionId}] 📤 Sent new state to client`);
                 }
 
                 // Send AI response
                 if (result.response) {
                     io.to(sessionId).emit('sonic:message', result.response);
                 }
-            } catch (error) {
-                console.error('Error processing command:', error);
+            } catch {
                 socket.emit('sonic:error', 'Failed to process command.');
             }
         });
@@ -143,12 +129,10 @@ export function setupSocket(io: Server<ClientToServerEvents, ServerToClientEvent
                 session.isPlaying = !session.isPlaying;
                 sessions.set(sessionId, session);
                 io.to(sessionId).emit('sonic:state', session);
-                console.log(`[${sessionId}] Playback toggled: ${session.isPlaying}`);
             }
         });
 
         socket.on('disconnect', () => {
-            console.log('Client disconnected:', socket.id);
             const room = socket.data.sessionId || sessionId;
             // Wait a tick so socket.io updates room membership.
             setTimeout(() => {
@@ -156,15 +140,12 @@ export function setupSocket(io: Server<ClientToServerEvents, ServerToClientEvent
                 if (size <= 0) {
                     sessions.delete(room);
                     agents.delete(room);
-                    console.log(`[Room:${room}] Cleaned up (no clients remaining)`);
                 }
             }, 0);
         });
     });
 
     // DIRECT LINK: Watch for changes in live-session.json
-    console.log(`[DirectLink] Watching: ${sessionFilePath}`);
-
     try {
         fs.watch(sessionFilePath, (eventType: string) => {
             if (eventType === 'change') {
