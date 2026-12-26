@@ -31,7 +31,7 @@
     {
       "name": "Knob_Arrange_Skirt",
       "category": "hard_surface",
-      "dimensionsM": [0.026, 0.026, 0.008],
+      "dimensionsM": [0.026, 0.026, 0.005],
       "pivotM": [-0.042, 0.032, 0.012],
       "parent": "Arrange_Console_Plinth",
       "gapMm": 0.0,
@@ -45,8 +45,8 @@
     {
       "name": "Knob_Arrange_Brass",
       "category": "hard_surface",
-      "dimensionsM": [0.022, 0.022, 0.014],
-      "pivotM": [-0.042, 0.032, 0.014],
+      "dimensionsM": [0.0224, 0.0224, 0.0065],
+      "pivotM": [-0.042, 0.032, 0.017],
       "parent": "Knob_Arrange_Skirt",
       "gapMm": 0.0,
       "anymachine": {
@@ -58,9 +58,9 @@
       },
       "material": {
         "name": "Mat_CNC_Brass",
-        "hex": "#e6a652",
-        "metallic": 1.0,
-        "roughness": 0.28
+        "hex": "#e3ad5f",
+        "metallic": 0.96,
+        "roughness": 0.34
       }
     },
     {
@@ -80,8 +80,8 @@
     {
       "name": "Fader_Cap_Brass",
       "category": "hard_surface",
-      "dimensionsM": [0.022, 0.034, 0.013],
-      "pivotM": [0.036, 0.0, 0.015],
+      "dimensionsM": [0.026, 0.020, 0.008],
+      "pivotM": [0.036, 0.0, 0.016],
       "parent": "Fader_Slot_Bezel",
       "gapMm": 0.0,
       "anymachine": {
@@ -92,10 +92,10 @@
         "defaultValue": 0.72
       },
       "material": {
-        "name": "Mat_CNC_Brass",
-        "hex": "#e6a652",
-        "metallic": 1.0,
-        "roughness": 0.28
+        "name": "Mat_Fader_Brass",
+        "hex": "#d99c48",
+        "metallic": 0.94,
+        "roughness": 0.32
       }
     },
     {
@@ -130,7 +130,7 @@
   ],
   "renders": [
     { "output": "public/models/arrange/knob-brass.webp", "width": 256, "height": 256, "subject": "Knob_Arrange_Brass" },
-    { "output": "public/models/arrange/fader-cap-brass.webp", "width": 192, "height": 256, "subject": "Fader_Cap_Brass" },
+    { "output": "public/models/arrange/fader-cap-brass.webp", "width": 256, "height": 208, "subject": "Fader_Cap_Brass" },
     { "output": "public/garden/arrange-sprout-corner.webp", "width": 512, "height": 512, "subject": "Botanical_Sprout_Vignette" },
     { "output": "public/garden/arrange-vine-top.webp", "width": 512, "height": 160, "subject": "Botanical_Vine_Tendril" }
   ]
