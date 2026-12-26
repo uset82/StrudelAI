@@ -3151,10 +3151,13 @@ export default function SonicInterface() {
             ...(setup.setlistCues ?? []).flatMap(cue => cue.kind === 'score' && cue.bar > 1 ? [cue] : []).sort((a, b) => a.bar - b.bar),
         ];
         await prepareStudioSamples(scores.map(score => score.source).join('\n'));
-        const silent = await loadScoreSounds(scores.map(({ source, bar }, i) => ({
+        const { silent, standIn } = await loadScoreSounds(scores.map(({ source, bar }, i) => ({
             code: routeCodeMixerSource(source).code, from: bar - 1, to: scores[i + 1] ? scores[i + 1].bar - 1 : setup.bars,
         })), (done, total) => onStatus(`Loading ${done} of ${total} sounds`));
-        onStatus(silent.length ? `No recording to play for ${silent.join(', ')}. The take goes on without ${silent.length > 1 ? 'them' : 'it'}.` : '');
+        onStatus([
+            silent.length && `No recording to play for ${silent.join(', ')}. The take goes on without ${silent.length > 1 ? 'them' : 'it'}.`,
+            standIn.length && `A synth plays ${standIn.join(', ')}: the recording could not be loaded.`,
+        ].filter(Boolean).join(' '));
         loadedTakeScores.current = new Set(scores.map(score => score.source));
         // F-033: Apply explicit setlist startMix, or restore faders modified by ramps in a previous take.
         const mixResetControls: { track: string; kind: string; value: number }[] = [];

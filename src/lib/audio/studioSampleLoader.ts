@@ -1,4 +1,5 @@
-import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, processSampleMap, registerSound } from 'superdough';
+import { getAudioContext, getSampleInfo, getSound, loadBuffer, onTriggerSample, processSampleMap, registerSound, soundMap } from 'superdough';
+import { isInstrument } from './instrumentCatalog';
 import { STUDIO_SAMPLE_BASE_URL, STUDIO_SAMPLE_MANIFEST, STUDIO_SOUNDS, isStudioSoundId, type StudioSoundId } from './studioSoundCatalog';
 import { DOUGH_SAMPLES_BASE, GITHUB_DRUM_KITS, getAllCuratedDrumSampleBanks } from './githubDrumCatalog';
 
@@ -122,7 +123,8 @@ async function registerPack(url: string) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`The sound pack answered ${response.status}.`);
     const pack = await response.json();
-    processSampleMap(pack, registerBank, pack._base);
+    // Where a pack also has a marimba, the plain name keeps the studio's tuned one.
+    processSampleMap(pack, (token: string, bank: SampleBank) => registerBank(isInstrument(token) ? 'vcsl_' + token : token, bank), pack._base);
 }
 
 let packs: Promise<unknown> | null = null;
@@ -209,31 +211,41 @@ export async function prepareStudioSamples(code: string): Promise<void> {
     }));
 }
 
+// The map answers unknown names with a synth until the packs arrive, so ask it which names it holds.
+const isRegistered = (name: string) => name.toLowerCase() in soundMap.get();
+
+/** Sounds whose recording can't play: a synth stands in for an instrument, any other sound stays silent. */
+export type MissingSounds = { silent: string[]; standIn: string[] };
+
 /**
  * Download and decode the recording behind each of these sounds. SuperDough skips a hit whose file is
- * still on its way, so this runs before the first one is due. Returns the names that will stay silent.
+ * still on its way, so this runs before the first one is due.
  */
 export async function loadSounds(
     sounds: (SampleValue & { s: string })[],
     onProgress: (done: number, total: number) => void = () => {},
-): Promise<string[]> {
-    await withinTime(packs, SAMPLE_TIMEOUT_MS);
+): Promise<MissingSounds> {
+    if (!sounds.every(({ s }) => isRegistered(s))) await withinTime(packs, SAMPLE_TIMEOUT_MS);
     const ctx = getAudioContext() as AudioContext;
-    const silent = new Set<string>();
-    const waiting = new Map<string, string>();
+    const silent = new Set<string>(), standIn = new Set<string>();
+    const waiting = new Map<string, { name: string; missing: Set<string>; load: () => Promise<unknown> }>();
     for (const value of sounds) {
-        const sound = getSound(value.s);
-        if (!sound) silent.add(value.s);
-        else if (sound.data?.type === 'sample') waiting.set(getSampleInfo(value, sound.data.samples).url, value.s);
+        const name = value.s, data = isRegistered(name) ? getSound(name).data : null;
+        if (!data) silent.add(name);
+        else if (data.load) waiting.set([name, value.note, value.freq].join(' '), { name, missing: standIn, load: () => data.load(value) });
+        else if (data.type === 'sample') {
+            const { url } = getSampleInfo(value, data.samples);
+            waiting.set(url, { name, missing: silent, load: () => prewarmFile(url, name, ctx, null) });
+        }
     }
     const total = waiting.size;
     let done = 0;
-    const loads = [...waiting].map(([path, name]) => prewarmFile(path, name, ctx, null)
-        .then(() => { waiting.delete(path); }, () => {})
+    const loads = [...waiting].map(([key, { load }]) => load()
+        .then(() => { waiting.delete(key); }, () => {})
         .then(() => onProgress(++done, total)));
     await withinTime(Promise.all(loads), SCORE_TIMEOUT_MS);
-    for (const name of waiting.values()) silent.add(name);
-    return [...silent];
+    for (const { name, missing } of waiting.values()) missing.add(name);
+    return { silent: [...silent], standIn: [...standIn] };
 }
 
 /** Wait for work that may go on after the time is up. */

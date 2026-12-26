@@ -13,6 +13,7 @@ import {
 } from './genreTemplates';
 import type { MusicIntent } from './musicIntent';
 import { parseDrumRateEdit } from './stemRate';
+import { isInstrument } from '@/lib/audio/instrumentCatalog';
 import { isStudioSoundId, STUDIO_SOUNDS, studioSoundIdsInCode } from '@/lib/audio/studioSoundCatalog';
 
 export type TrackValidationIssue = {
@@ -38,7 +39,7 @@ const UNSUPPORTED_METHODS = [
 ];
 const UNSAFE_TIME_FACTORS = /\.(?:fast|slow)\(\s*(?!0\.5\s*\)|1\s*\)|2\s*\)|4\s*\)|8\s*\)|16\s*\))(-?\d+(?:\.\d+)?)\s*\)/i;
 const KNOWN_SAMPLE_TOKEN = /^(?:~|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat)$/i;
-const KNOWN_SYNTH_TOKEN = /^(?:sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
+const KNOWN_SYNTH_TOKEN = /^(?:sine|square|triangle|sawtooth|supersaw|pink|white)$/i;
 
 function hasSalsaPercussion(drums: string) {
     return /\b(?:vcsl_(?:wood|conga|bongo|cabasa|rim)|(?:rolandtr(?:808|909)_)?(?:rim|cb)|clave|cowbell|shaker)\b/i.test(drums);
@@ -90,7 +91,7 @@ function sampleTokensLookKnown(value: string) {
             const [name, index] = token.split(':');
             if (isStudioSoundId(name) && (index === undefined || (/^[0-9]+$/.test(index) && Number(index) < STUDIO_SOUNDS[name].variants))) continue;
             if (resolveGitHubDrumSample(name) !== null && (index === undefined || /^[0-9]+$/.test(index))) continue;
-            if (KNOWN_SYNTH_TOKEN.test(token)) continue;
+            if (KNOWN_SYNTH_TOKEN.test(token) || isInstrument(name)) continue;
             if (!KNOWN_SAMPLE_TOKEN.test(token)) return false;
         }
     }

@@ -1,3 +1,4 @@
+import { isInstrument } from "../audio/instrumentCatalog";
 import { isStudioSoundId, STUDIO_SOUNDS } from "../audio/studioSoundCatalog";
 import { resolveGitHubDrumSample } from "../audio/githubDrumCatalog";
 import { parseGardenEventPatch, serializeGardenEventPatch, type GardenEventPatch } from "./gardenEventPatch";
@@ -58,7 +59,7 @@ export interface StudioDraftRuntime<T> {
     gardenEvent?: (pattern: T, patch: GardenEventPatch) => T;
 }
 
-const BUILT_IN_SOUNDS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|sine|square|triangle|sawtooth|supersaw|pink|white|piano)$/i;
+const BUILT_IN_SOUNDS = /^(?:bd|sd|sn|cp|hh|oh|rd|rim|crash|cr|cymbal|ride|tom|cb|cowbell|clave|perc|shaker|tamb|kick|snare|clap|hat|hihat|RolandTR(?:808|909)_(?:bd|sd|cp|hh|oh|rd|rim|cb|perc)|sine|square|triangle|sawtooth|supersaw|pink|white)$/i;
 const NUMBER_TOKEN = /^-?(?:\d+(?:\.\d+)?|\.\d+)/;
 const MINI_ATOM = /^[a-zA-Z0-9_~#:-]+/;
 
@@ -78,7 +79,7 @@ function checkAtom(atom: string, kind: MiniKind): boolean {
     if (extra !== undefined || index !== undefined && (!/^\d{1,2}$/.test(index) || Number(index) > 31)) return false;
     if (isStudioSoundId(sound)) return index === undefined || Number(index) < STUDIO_SOUNDS[sound].variants;
     if (resolveGitHubDrumSample(sound) !== null) return true;
-    return BUILT_IN_SOUNDS.test(sound);
+    return isInstrument(sound) || BUILT_IN_SOUNDS.test(sound);
 }
 
 /** Accept only notes, sample aliases, rests, groups and bounded scalar rhythms. */

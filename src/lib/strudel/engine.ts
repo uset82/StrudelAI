@@ -10,7 +10,8 @@ import { workletUrl as supradoughWorkletUrl } from 'supradough';
 import { getStudioMasterAnalyser, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { compileAutomationPattern, dbToGain, getArrangementLaneOrbit } from '@/lib/audio/arrangementAudioBus';
 import { InstrumentType, SonicSessionState, ArrangementState, Lane, Clip, LaneGroup } from '@/types/sonic';
-import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime } from '@/lib/audio/studioSampleLoader';
+import { registerInstruments } from '@/lib/audio/instruments';
+import { loadSounds, prepareStudioSamples, probeGitHubDrumSamples, registerGitHubDrumSounds, registerStudioSounds, withinTime, type MissingSounds } from '@/lib/audio/studioSampleLoader';
 import { interpretStrudelDraft } from '@/lib/studio/strudelDraft';
 import { applyStudioGardenEvent, applyStudioSineRange } from '@/lib/studio/strudelDraftSignal';
 import { STUDIO_TRACKS } from '@/lib/studio/commands';
@@ -1085,6 +1086,7 @@ async function ensureSynths(ctx?: AudioContext) {
             }
         };
 
+        // Until its recording arrives, each instrument plays on one of these synths.
         // Keyboards, Piano, and Tonal Keys
         safeAlias('triangle', 'piano');
         safeAlias('triangle', 'grand_piano');
@@ -1222,6 +1224,7 @@ async function ensureSynths(ctx?: AudioContext) {
         safeAlias('triangle', 'tri');
         safeAlias('sine', 'sin');
 
+        registerInstruments();
         registerStudioSounds();
         registerGitHubDrumSounds();
 
@@ -1546,29 +1549,38 @@ export function cancelQueuedCodeCycle(requestId?: string) {
 }
 
 /** Score cycles to search for sounds, from `from` up to, not including, `to`. */
-export type ScorePart = { code: string; from: number; to: number };
+export type ScorePart = { code: string | SoundScore; from: number; to: number };
 const MAX_SEARCH_CYCLES = 128;
 const FIRST_SOUNDS_MS = 1_500;
+const PHRASE_SEARCH_DELAY_MS = 300;
+const PHRASE_CYCLES = 64;
+const phraseSearches = new Map<string, symbol>();
 
-/** Load every recording these scores will play, so no first hit is skipped. Returns the sounds that stay silent. */
-export async function loadScoreSounds(parts: ScorePart[], onProgress?: (done: number, total: number) => void): Promise<string[]> {
-    if (!isInitialized) return [];
+/** Load every recording these scores will play, so no first hit is skipped. */
+export async function loadScoreSounds(parts: ScorePart[], onProgress?: (done: number, total: number) => void): Promise<MissingSounds> {
+    if (!isInitialized) return { silent: [], standIn: [] };
     const sounds: SoundRequest[] = [];
     for (const { code, from, to } of parts) {
         try {
-            const { pattern } = await core.evaluate(prepareExpression(code, () => {}));
-            sounds.push(...await soundsBetween(core.reify(pattern) as SoundScore, from, Math.min(to, from + MAX_SEARCH_CYCLES)));
+            const score = typeof code === 'string' ? core.reify((await core.evaluate(prepareExpression(code, () => {}))).pattern) as SoundScore : code;
+            sounds.push(...await soundsBetween(score, from, Math.min(to, from + MAX_SEARCH_CYCLES)));
         } catch { /* Playing or arming this score reports what is wrong with it. */ }
     }
     return loadSounds(sounds, onProgress);
 }
 
-/** Give a score's first bars a moment to download. The rest of the phrase follows behind the music. */
-async function loadFirstSounds(code: string) {
-    const from = Math.max(0, Math.floor(getPlaylistSchedulerCycle()) - codeCycleOrigin);
-    const first = loadScoreSounds([{ code, from, to: from + 2 }]);
-    void first.then(() => loadScoreSounds([{ code, from: from + 2, to: from + 16 }])).catch(() => {});
-    await withinTime(first, FIRST_SOUNDS_MS);
+/** Give a layer's first bars a moment to download. The rest of the phrase follows behind the music. */
+async function loadFirstSounds(layerId: string, scores: (string | SoundScore)[]) {
+    const from = Math.max(0, Math.floor(getPlaylistSchedulerCycle()) - (layerId === 'code-editor' ? codeCycleOrigin : 0));
+    const load = (start: number, end: number) => loadScoreSounds(scores.map(code => ({ code, from: start, to: end })));
+    const first = load(from, from + 2), search = Symbol(layerId);
+    // A fader drag updates its layer many times a second. Only the last update searches the whole phrase.
+    phraseSearches.set(layerId, search);
+    void first.then(() => setTimeout(() => {
+        if (phraseSearches.get(layerId) === search) void load(from + 2, from + PHRASE_CYCLES).catch(() => {});
+    }, PHRASE_SEARCH_DELAY_MS), () => {});
+    // An update to music that is already playing doesn't wait. Run mix does, because it is a deliberate start.
+    if (layerId === 'code-editor' || !audioLayers.has(layerId)) await withinTime(first, FIRST_SOUNDS_MS);
 }
 
 /**
@@ -1601,7 +1613,9 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
             await initAudio();
         }
         await prepareStudioSamples(code);
-        if (layerId === 'code-editor' && !cycleChange) await loadFirstSounds(code);
+        if (!cycleChange && code.trim() && code !== 'silence') {
+            await loadFirstSounds(layerId, [code, ...(draftSlots?.values() ?? []) as Iterable<PatternQuery & SoundScore>]);
+        }
 
         const isCodeCycleChange = Boolean(cycleChange && layerId === 'code-editor');
         if (isCodeCycleChange) pendingCodeCycleUpdates += 1;

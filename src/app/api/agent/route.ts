@@ -19,6 +19,7 @@ import {
     buildTemplateGrounding,
     getTemplateForPrompt,
 } from '@/lib/music/genreTemplates';
+import { INSTRUMENT_NAMES } from '@/lib/audio/instrumentCatalog';
 import { MusicContext, MusicIntent, buildMusicContext, routeMusicIntent, isPureChatGreeting, getMultilingualChatReply } from '@/lib/music/musicIntent';
 import { formatTrainingExamplesForPrompt } from '@/lib/music/trainingCorpus';
 import { validateGeneratedTracks } from '@/lib/music/strudelValidation';
@@ -501,7 +502,7 @@ You are performing at a LIVE CODING FESTIVAL. Your goal is to BUILD UP a track l
   - Classic kit (808): RolandTR808_bd, RolandTR808_sd, RolandTR808_cp, RolandTR808_hh, RolandTR808_oh, RolandTR808_cb, RolandTR808_perc
 - Tonal synth waveforms: square, triangle, sawtooth, sine, supersaw
 - Noise: pink (use for texture/FX, not primary drums)
-- Piano sample: note(m("c4 e4 g4")).s("piano")
+- Recorded instruments, for example note(m("c4 e4 g4")).s("piano"): ${INSTRUMENT_NAMES.join(', ')}
 
 ## SOUND DESIGN REFERENCE
 

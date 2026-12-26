@@ -10,4 +10,16 @@ The browser files are 44.1 kHz PCM WAV. A fixed level trim per instrument preser
 
 Run `python scripts/package-studio-samples.py` with ffmpeg on PATH to rebuild, or add `--verify` to verify the existing pack without downloading. The app serves these files from the same origin. It fetches a bank only when playback uses it.
 
+## Instruments downloaded while you play
+
+`src/lib/audio/instrumentCatalog.ts` lists these. The browser fetches a recording the first time a score uses it, and a synth covers until it arrives.
+
+- **Fluid R3 GM** by Frank Wen, [MIT licence](https://github.com/Truly-Free-Inc/hub-studio/releases/tag/pack-fluidr3-gm-v3.1): almost every `gm_…` instrument and its everyday name.
+- **GeneralUser GS** by S. Christian Collins, [GeneralUser GS licence 2.0](https://github.com/surikov/webaudiofontdata/blob/master/sf2/GeneralUserGS_LICENSE.txt): `gm_tremolo_strings`, `gm_synth_strings_2` and `gm_tinkle_bell`.
+- **Salamander Grand Piano** by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/): `piano`, from [dough-samples](https://github.com/felixroos/dough-samples).
+
+[WebAudioFont](https://github.com/surikov/webaudiofontdata) converted the first two. Run `node tools/measure-instruments.mjs` to measure their tuning and loudness again.
+
+## Audition
+
 For manual audition, paste one of the expressions exported by `STUDIO_SOUND_DEMOS` into the studio code editor and select Run.
