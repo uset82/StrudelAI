@@ -26,6 +26,8 @@ const JUMP = 6;
 const LIMITER_PEAK = 5;
 /** Below this, a stem isn't heard at all. */
 const INAUDIBLE = -55;
+/** A stem this far below the mix was hardly heard, so making it audible is no jump. */
+const BURIED = 20;
 export const REHEARSED_BARS = 4;
 
 const amount = (value: number) => String(Math.round(Math.abs(value) * 10) / 10);
@@ -82,7 +84,10 @@ export function judgeRehearsal(
     const readings = Object.entries(next.stems) as [InstrumentType, SoundReading][];
     if (heard && heard.mix.loudness > INAUDIBLE) {
         const change = next.mix.loudness - heard.mix.loudness;
-        const jumps = readings.filter(([stem, now]) => now.loudness > next.mix.loudness - 12 && now.loudness - (heard.stems[stem]?.loudness ?? Infinity) >= JUMP);
+        const jumps = readings.filter(([stem, now]) => {
+            const before = heard.stems[stem]?.loudness ?? -Infinity;
+            return now.loudness > next.mix.loudness - 12 && before > heard.mix.loudness - BURIED && now.loudness - before >= JUMP;
+        });
         const loudest = jumps.map(([stem, now]) => `${stem} ${amount(now.loudness - heard.stems[stem]!.loudness)} dB`);
         if (change >= JUMP) problems.push({ kind: 'level', text: `${amount(change)} dB louder than anything so far (${next.mix.loudness} LUFS)${loudest.length ? `: ${names(loudest)}` : ''}.` });
         else if (jumps.length) problems.push({ kind: 'level', trackId: jumps[0][0], text: `Louder than anything so far: ${names(loudest)}.` });

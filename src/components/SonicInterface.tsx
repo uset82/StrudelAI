@@ -30,7 +30,7 @@ import { StrudelCodeView, type CodeDraftTab } from './StrudelCodeView';
 import { LivingCodePane } from './code3d/LivingCodePane';
 import { LiveSoundLaboratory } from './code3d/LiveSoundLaboratory';
 import { CodePlaybackMixer, MIX_LANES, type CodeMixChannel, type CodeMixerStrip, type GateChanges } from '@/lib/audio/codePlaybackMixer';
-import { CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource, scoreStems } from '@/lib/studio/codeMixerRouting';
+import { CODE_ORBITS, CODE_STEMS, extractCodeMixerTracks, readCodeMixerStack, replaceCodeMixerSection, replaceCodeMixerSections, routeCodeMixerSource, scoreStems } from '@/lib/studio/codeMixerRouting';
 import { spliceHostedRange, toHostedDiagnostics, type HostedCommandUpdate, type HostedPendingSetlistDraft, type HostedSetlistPlan, type HostedTakeStatus } from '@/lib/studio/hostedLanes';
 import type { BrowserCuePort, BrowserPerformerPort, BrowserSlotFillPort, BrowserTakeControlPort } from '@/lib/studio/browser-perform';
 import { validatePerformerCode, validateSlotFillSource } from '@/lib/studio/liveSlotValidator';
@@ -66,7 +66,8 @@ import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
-import { getMeterChannels, getStudioMasterAnalyser, readStudioStemLevel, readStudioMixerLevels } from '@/lib/audio/studioMeter';
+import { StudioEars } from '@/lib/audio/ears';
+import { getMeterChannels, getStudioMasterAnalyser, getStudioOrbitOutput, peekStudioMasterOutput, readStudioStemLevel, readStudioMixerLevels, STUDIO_ORBITS } from '@/lib/audio/studioMeter';
 import { readArrangementLaneLevel, syncLiveArrangementOrbitGains } from '@/lib/audio/arrangementAudioBus';
 import { ARRANGE_QUICK_SUGGESTIONS } from '@/lib/studio/arrangeChatPlan';
 import { ArrangementConsoleMixer } from './arrange/ArrangementConsoleMixer';
@@ -539,6 +540,16 @@ export default function SonicInterface() {
         render: rehearseCode, gains: () => stemGains(codeMixer.standing()),
         known: name => isPlayableSound(name) || isRegisteredSound(name), pause: inSlices(),
     }));
+    // The AI's ears. They listen only while a paired AI reads the take status.
+    const [ears] = useState(() => new StudioEars(() => {
+        const orbits = editorLayer.current ? CODE_ORBITS : STUDIO_ORBITS, { volume, muted } = codeMixer.snapshot().master;
+        return {
+            mix: peekStudioMasterOutput(), master: !editorLayer.current ? 1 : muted ? 0 : volume,
+            stems: Object.fromEntries(CODE_STEMS.map(stem => [stem, getStudioOrbitOutput(orbits[stem])])),
+        };
+    }));
+    useEffect(() => () => ears.stop(), [ears]);
+    const dropoutsBefore = useRef<ReturnType<typeof readStudioDropouts>>(null);
     const [rehearsed, setRehearsed] = useState<{ requestId: string; bar: number | null; report: Rehearsal; set?: { text: string; ok: boolean } }[]>([]);
     const unchecked = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; moved: [CodeChannel, MixControl][]; confirmations: (() => boolean)[] }>());
@@ -559,6 +570,8 @@ export default function SonicInterface() {
     const pairApprovalRef = useRef<IdePairApprovalHandle | null>(null);
     const [idePairBusyId, setIdePairBusyId] = useState<string | null>(null);
     const [performerStatus, setPerformerStatus] = useState<PerformerModeStatus | null>(null);
+    const performerActive = useRef(false);
+    useEffect(() => { performerActive.current = Boolean(performerStatus?.active); }, [performerStatus]);
     const performerUndoRef = useRef<(() => void) | null>(null);
     /** A score and a mix that are known to work. F7 brings them back when something goes wrong on stage. */
     const [safeLoop, setSafeLoop] = useState<{ source: string; bpm: number; mix: ReturnType<CodePlaybackMixer['snapshot']>; place: string; byHand: boolean } | null>(null);
@@ -2192,6 +2205,8 @@ export default function SonicInterface() {
                 startBlockedReason = 'Enter a Code score before recording.';
             }
         }
+        const heard = ears.read(), dropoutsNow = readStudioDropouts();
+        dropoutsBefore.current ??= dropoutsNow;
         const mixSnap = codeMixer.snapshot();
         const tone = mixTone(channel => channel === 'master' ? { ...mixSnap.master, reverb: mixSnap.reverb.volume } : mixSnap[channel]);
         const nextPhraseBar = Math.ceil(Math.max(1, snap.bar) / 8) * 8 + 1;
@@ -2228,6 +2243,7 @@ export default function SonicInterface() {
                 ...(Object.keys(tone).length ? { tone } : {}),
             },
             safeLoop: safeLoop ? { from: safeLoop.place } : null,
+            hearing: heard ? { ...heard, key: heardKey, dropouts: dropoutsBetween(dropoutsBefore.current, dropoutsNow).dropouts } : null,
             rehearsals: rehearsed.map(({ requestId, bar, report: { problems, notes, key, mix, stems } }) => ({
                 requestId, ...(bar ? { bar } : {}), problems: problems.slice(0, 24).map(({ text }) => text.slice(0, 200)), notes: notes.map(note => note.slice(0, 200)), key, mix, stems,
             })),
@@ -2279,7 +2295,7 @@ export default function SonicInterface() {
             })),
             levels,
         };
-    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed]);
+    }, [liveTake, analyser, codeMixer, tempoUncommittedReason, liveSetlist, pendingCodeDraft, performerStatus, safeLoop, rehearsed, ears, heardKey]);
 
     // F-009: Pairing and remote transport never stop an already-running Code editor mix unexpectedly.
     const performPairedCodeTransport = useCallback((action: StudioTransportAction, stillAuthorized: () => boolean) => {
@@ -2801,7 +2817,19 @@ export default function SonicInterface() {
                 commandUpdateQueueRef.current.push({ requestId, status: 'completed' });
                 return true;
             }
-            if (cmd.anyway) unchecked.current.add(requestId);
+            const armed = snap.state === 'running' && checked.targetBar !== undefined;
+            if (cmd.anyway && armed) unchecked.current.add(requestId);
+            if (resolvedSource && !armed && !cmd.anyway && editorLayer.current) {
+                // Without a bar to wait for, the score would sound at once. It is rehearsed first.
+                const report = await rehearse(resolvedSource, null, requestId).catch(() => null);
+                const reason = report?.problems.length ? `Held back: ${report.problems[0].text}`
+                    : !performerActive.current ? 'Performer mode was stopped.'
+                    : readPairedDocument().source !== previousSource || liveTake.snapshot().state !== snap.state ? 'The studio changed while the score was rehearsed.' : '';
+                if (reason) {
+                    commandUpdateQueueRef.current.push({ requestId, status: 'expired', reason: reason.slice(0, 120) });
+                    return true;
+                }
+            }
             const previousMix = structuredClone(codeMixer.snapshot());
             performerUndoRef.current = () => {
                 writeEditorSource(previousSource);
@@ -2817,7 +2845,7 @@ export default function SonicInterface() {
                 setTempoBpm(cmd.bpm);
             }
 
-            if (snap.state === 'running' && checked.targetBar !== undefined) {
+            if (armed) {
                 const currentDocument = () => readPairedDocument().id === initial.id;
                 const tempo: LiveTempo | undefined = cmd.bpm !== undefined ? { bpm: cmd.bpm, bars: cmd.bpmBars } : undefined;
                 const changes: LiveChange[] = tempo ? tempoChanges(tempo) : [];
@@ -2867,6 +2895,7 @@ export default function SonicInterface() {
                 codeMixer.updateStrips(operationStrips(ops));
                 liveTake.confirmNow(cmd.label ?? 'AI Performer mix', operationChanges(ops).map(change => ({ ...change, kind: change.kind.replace(/To$/, '') })));
             }
+            commandUpdateQueueRef.current.push({ requestId, status: 'completed' });
             return true;
         },
     };

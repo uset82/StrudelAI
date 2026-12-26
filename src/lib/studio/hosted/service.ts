@@ -2281,7 +2281,9 @@ export class HostedPairingService {
                         ((commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired') &&
                             commandUpdateTarget.reason === commandUpdate.reason));
                 const validTransition =
-                    (effectiveStatus === 'scheduled' && (commandUpdate.status === 'completed' || commandUpdate.status === 'cancelled')) ||
+                    (effectiveStatus === 'scheduled' && (commandUpdate.status === 'completed' || commandUpdate.status === 'cancelled' ||
+                        // A score that would play at once was rehearsed and held back.
+                        (commandUpdate.status === 'expired' && commandUpdateTarget?.command.type === 'perform'))) ||
                     (effectiveStatus === 'armed' && (commandUpdate.status === 'applied' || commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired'));
                 const canApplyUpdate =
                     session.scopes.includes('perform') &&

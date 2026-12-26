@@ -47,6 +47,7 @@ test('a jump in level is a problem, of the mix or of a stem people hear', () => 
     assert.deepEqual(judge(levels(-13, { drums: -17, bass: -21, melody: -15 })).problems, [{ kind: 'level', trackId: 'melody', text: 'Louder than anything so far: melody 7 dB.' }]);
     assert.deepEqual(judge(levels(-15, { drums: -17, fx: -30 })).problems, [], 'a soft effect may rise, it stays in the background');
     assert.deepEqual(judge(levels(-14, { drums: -17, voice: -16 })).problems, [], 'a new stem has nothing to be compared with');
+    assert.deepEqual(judge(levels(-14, { drums: -17, fx: -20 })).problems, [], 'a stem nobody could hear is brought into the mix');
     assert.deepEqual(judge(levels(-26, { drums: -26 })), { problems: [], notes: ['11 dB quieter than the loudest part so far.'] });
     assert.deepEqual(judge(levels(-15.4)).notes, ['As loud as the loudest part so far.']);
     // Without anything to compare with, only the limiter counts.

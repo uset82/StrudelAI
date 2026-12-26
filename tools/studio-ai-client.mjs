@@ -34,7 +34,7 @@ export async function pairPerformer(page, origin, name) {
         async outcome(requestId) {
             for (let i = 0; ; i++) {
                 const receipt = await tool('hosted_command_status', { requestId });
-                if (['applied', 'expired', 'rejected', 'cancelled'].includes(receipt.status) || i > 40) return receipt;
+                if (['applied', 'completed', 'expired', 'rejected', 'cancelled'].includes(receipt.status) || i > 40) return receipt;
                 await page.waitForTimeout(500);
             }
         } };

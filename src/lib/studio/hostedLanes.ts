@@ -206,6 +206,17 @@ export const hostedTakeStatusSchema = z.strictObject({
         soloed: z.array(z.enum(STUDIO_TRACKS)).max(5),
         tone: channelToneSchema.optional(),
     }).optional(),
+    /** What the last seconds really sound like, after the faders and the tone controls and before the limiter. */
+    hearing: z.strictObject({
+        seconds: z.number().min(0).max(60),
+        key: z.string().max(16).nullable(),
+        mix: soundReadingSchema,
+        /** `clear`: in how much of its playing time the rest of the mix doesn't cover the stem, in percent. */
+        stems: z.partialRecord(z.enum(STUDIO_TRACKS), soundReadingSchema.extend({ clear: z.number().int().min(0).max(100) })),
+        /** Breaks in the speakers' sound since the AI began to listen, or null when the browser doesn't count them. */
+        dropouts: z.number().int().nonnegative().nullable(),
+        notes: z.array(z.string().max(200)).max(12),
+    }).nullable().optional(),
     /** What the last scores sounded like before anyone heard them, newest first. */
     rehearsals: z.array(z.strictObject({
         requestId: hostedRequestIdSchema,
