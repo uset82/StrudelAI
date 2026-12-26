@@ -239,6 +239,14 @@
     gap: 10px;
 }
 
+/* While a proposal waits for an answer, Run and Stop stay in view below it. On a small screen the take panel makes room. */
+@media (min-width: 1100px) {
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > .stageArea { min-height: 9.5rem; }
+}
+@media (max-width: 1099px) {
+    .shell:has(> [data-setlist-review], > [data-code-draft-review]) > [data-live-take] > :not(summary) { max-height: 9rem; }
+}
+
 /*
  * Desktop: the open take panel stands beside the code, in the place of the tree, and scrolls on its own.
  * Stacked above the code it left two and a half lines of the score visible during a take.
@@ -247,7 +255,7 @@
     .shell:has(> [data-live-take][open]) {
         display: grid;
         grid-template-columns: minmax(0, 1fr) clamp(300px, 42%, 440px);
-        grid-template-rows: repeat(4, auto) minmax(0, 1fr) auto;
+        grid-template-rows: repeat(4, auto) 1fr auto;
     }
 
     .shell:has(> [data-live-take][open]) > * {

@@ -92,6 +92,7 @@ export function CodeDraftReviewCard({
                         Discard
                     </button>
                 </div>
+                {error && <p role="alert" className={styles.error}>{error}</p>}
             </div>
             {review.sections.map((section) => (
                 <div key={section.trackId} className={styles.diffGrid} data-code-draft-section={section.trackId}>
@@ -105,7 +106,6 @@ export function CodeDraftReviewCard({
                     </div>
                 </div>
             ))}
-            {error && <p role="alert" className={styles.error}>{error}</p>}
         </section>
     );
 }
