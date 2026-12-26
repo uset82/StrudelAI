@@ -12,7 +12,7 @@
  * Usage: node scratch_grow_harness.mjs [outDir]
  */
 import { build } from 'esbuild';
-import { mkdir, writeFile, cp, readdir, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, cp, readFile } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 

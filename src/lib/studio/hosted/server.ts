@@ -5,10 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { FileHostedPairingStore } from './fileStore';
-import { createHostedPairingHttpServer, FixedWindowRateLimiter } from './http';
-import { HostedPairingService } from './service';
-import { HOSTED_PAIRING_DEFAULTS, STUDIO_HOSTED_API_PREFIX, type HostedPairingAuditEvent } from './types';
+import type { HostedPairingService } from './service';
+import type { HostedPairingAuditEvent } from './types';
 
 export const DEFAULT_HOSTED_LOCAL_HOST = '127.0.0.1';
 export const DEFAULT_HOSTED_LOCAL_PORT = 43762;
@@ -158,6 +156,17 @@ export async function startHostedLocalServer(
     const storePath = options.storePath ? resolve(options.storePath) : join(tempDir!, 'hosted-pairing-store.json');
 
     try {
+        const [
+            { FileHostedPairingStore },
+            { createHostedPairingHttpServer, FixedWindowRateLimiter },
+            { HostedPairingService },
+            { HOSTED_PAIRING_DEFAULTS, STUDIO_HOSTED_API_PREFIX },
+        ] = await Promise.all([
+            import('./fileStore'),
+            import('./http'),
+            import('./service'),
+            import('./types'),
+        ]);
         const store = new FileHostedPairingStore({ filePath: storePath });
         const service = new HostedPairingService({
             store,
@@ -269,6 +278,8 @@ async function runCli(): Promise<void> {
 
     let running: RunningHostedLocalServer;
     try {
+        // Install the protocol stdout guard before loading Strudel dependencies.
+        if (parsed.json) await import('../../../../tools/studio-stdio');
         running = await startHostedLocalServer({
             host: parsed.host,
             port: parsed.port,

@@ -8,7 +8,7 @@
  *   blender_parts    validate parts.json before geometry
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { applyStyle, inspectAsset, listPresets, resolveArtifact, runBuild } from './blender.js'
 import { validatePartsSpec } from './spec.js'
