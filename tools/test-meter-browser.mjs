@@ -110,7 +110,7 @@ try {
             const { rate, stems } = await recordWhile(page, ['drums'], async () => {
                 const receipt = await outcome((await tool('hosted_perform', { label, ...command })).requestId);
                 assert.equal(receipt.status, 'completed', JSON.stringify(receipt));
-                await page.waitForTimeout(9000 * after);
+                await page.waitForTimeout(2500 + 8000 * after);
             });
             const at = clicks(stems.drums, rate), gaps = at.slice(1).map((time, i) => time - at[i]), change = gaps.findIndex(gap => Math.abs(gap - after) < .004);
             const off = Math.max(...gaps.map((gap, i) => Math.abs(gap - (i < change ? before : after)))) * 1000;
@@ -120,6 +120,9 @@ try {
         await perform('An AI goes to 5/4 at 120 BPM', { source: score(click('c6 c5 c5 c6 c5'), '// METER 5/4\n'), bpm: 120 }, 1 / 3, .5);
         await told('5/4');
         await measure('Its 5/4', 120, 5, [0, 1, 2, 3, 4]);
+        // It can go on: outside a take, too, one new score per bar is allowed.
+        await perform('The AI slows down to 100 BPM in 4/4', { source: score(click('c6 c5 c5 c5')), bpm: 100 }, .5, .6);
+        await told(undefined);
     }
     // The rest of the studio stays in 4/4.
     await page.locator('[data-code-stop]').click();

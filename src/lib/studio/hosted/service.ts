@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { LiveCommandOptions } from '../performanceProtocol';
+import { quartersIn } from '../../strudel/meter';
 import { plannedBar } from '../liveTake';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
@@ -754,36 +755,45 @@ function validatePerformCommandForSession(
         };
     }
 
-    const currentBar = session.snapshot.takeStatus?.bar ?? session.snapshot.performance?.bar ?? 0;
-    const resolveBar = (c: HostedPerformCommand): number => {
-        if (c.targetBar !== undefined) return c.targetBar;
-        return c.timing ? plannedBar(c.timing) : currentBar;
+    const take = session.snapshot.takeStatus, running = (take?.state ?? session.snapshot.performance?.state) === 'running';
+    const currentBar = take?.bar ?? session.snapshot.performance?.bar ?? 0;
+    const barMs = 60_000 * quartersIn(take?.meter ?? '4/4') / (take?.bpm ?? 120);
+    // Every take numbers its bars from 1. What was sent well before this one began belongs to other bars.
+    const takeBegan = take ? session.lastBrowserSyncAt - take.elapsedSeconds * 1000 - 4 * barMs : 0;
+    const placeOf = (c: HostedPerformCommand) => c.targetBar ?? (c.timing ? plannedBar(c.timing) : undefined);
+    const bar = running ? placeOf(command) ?? currentBar : undefined;
+    /** A move with a place counts on its bar of the take, any other one for as long as a bar lasts. */
+    const countsNow = (existing: StoredHostedPerformCommand, perform: HostedPerformCommand) => {
+        const place = running ? existing.targetBar ?? placeOf(perform) : undefined;
+        if (place !== undefined) return place === bar && existing.createdAt >= takeBegan;
+        return existing.createdAt > now - barMs && (bar === undefined || bar === currentBar);
     };
-    const barKey = resolveBar(command);
     // A rehearsal changes nothing, so it doesn't count.
     const changesScore = (c: HostedPerformCommand) => !c.rehearse && Boolean(c.source || c.edits?.length);
     const hasScoreChange = changesScore(command);
     const mixerOpsCount = (command.operations?.length ?? 0) + (command.ramps?.length ?? 0);
     let existingScoresOnBar = 0;
     let existingMixerOpsOnBar = 0;
+    let newest = 0;
     for (const existing of Object.values(session.commands ?? {})) {
         if (existing.command.type !== 'perform' || existing.command.rehearse) continue;
         if (existing.status === 'rejected' || existing.status === 'expired' || existing.status === 'cancelled') continue;
-        const existingBar = existing.targetBar ?? resolveBar(existing.command);
-        if (existingBar !== barKey) continue;
+        if (!countsNow(existing, existing.command)) continue;
+        newest = Math.max(newest, existing.createdAt);
         if (changesScore(existing.command)) existingScoresOnBar += 1;
         existingMixerOpsOnBar += (existing.command.operations?.length ?? 0) + (existing.command.ramps?.length ?? 0);
     }
+    const retryAfterMs = bar === undefined ? Math.max(250, Math.ceil(newest + barMs - now)) : 1500;
     if (hasScoreChange && existingScoresOnBar >= 1) {
         return {
             ok: false,
             error: new HostedPairingError(
                 'rate_cap_exceeded',
-                `Performer mode allows at most 1 score change per bar (bar ${barKey} already has one).`,
+                `Performer mode allows at most 1 score change per bar (${bar === undefined ? 'the last one is less than a bar old' : `bar ${bar} already has one`}).`,
                 429,
                 undefined,
                 defaultHintForHostedError('rate_cap_exceeded'),
-                1500,
+                retryAfterMs,
             ),
         };
     }
@@ -792,11 +802,11 @@ function validatePerformCommandForSession(
             ok: false,
             error: new HostedPairingError(
                 'rate_cap_exceeded',
-                `Performer mode allows at most 8 mixer operations per bar (bar ${barKey} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
+                `Performer mode allows at most 8 mixer operations per bar (${bar === undefined ? 'this bar' : `bar ${bar}`} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
                 429,
                 undefined,
                 defaultHintForHostedError('rate_cap_exceeded'),
-                1500,
+                retryAfterMs,
             ),
         };
     }

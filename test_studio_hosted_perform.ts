@@ -1324,6 +1324,39 @@ test('Live DJ v2: opt-in Performer mode (off by default), rate caps, tempo lock,
         });
         assert.equal(nothingToRehearse.status, 400, harness.name);
 
+        // 3b. The limits count per bar, not per pairing: an AI can go on playing.
+        const send = (requestId: string, command: object) => callJson<HostedCommandReceipt>(handler, `/sessions/${owner.sessionId}/commands`, {
+            headers: ideHeaders, body: { requestId, command: { type: 'perform', ...command } },
+        });
+        const sync = async (takeStatus: object) => assert.ok((await callJson<HostedSyncResult>(handler, `/owner/${owner.sessionId}/sync`, {
+            headers: ownerHeaders, body: { snapshot: { ...runningTakeSnap, takeStatus: { ...runningTakeSnap.takeStatus, ...takeStatus } } },
+        })).payload.ok, harness.name);
+        const refused = async (requestId: string, command: object, longest: number) => {
+            const { status, payload } = await send(requestId, command);
+            assert.equal(status, 429, `${harness.name} ${requestId}`);
+            assert.ok(!payload.ok && payload.error.code === 'rate_cap_exceeded' && payload.error.retryAfterMs! > 0 && payload.error.retryAfterMs! <= longest, `${requestId}: ${JSON.stringify(payload)}`);
+        };
+        const score = { source: 's("bd*4")' }, moves = (count: number) => ({ operations: Array.from({ length: count }, (_, i) => ({ type: 'set_gain', trackId: 'bass', gain: i / 10 })) });
+        // At 128 BPM a bar lasts 1.875 seconds. Moves without a bar of their own count for that long.
+        assert.equal((await send('perf-now-1', moves(8))).status, 200, harness.name);
+        await refused('perf-now-2', moves(1), 1500);
+        now += 1900;
+        assert.equal((await send('perf-now-3', moves(8))).status, 200, harness.name);
+        // Between takes there are no bar numbers.
+        await sync({ state: 'ended', bar: 64, elapsedSeconds: 120 });
+        now += 1900;
+        for (const round of [1, 2, 3]) {
+            assert.equal((await send(`perf-free-${round}`, score)).status, 200, `${harness.name} round ${round}`);
+            now += 900;
+            await refused(`perf-free-${round}-too-soon`, score, 976);
+            now += 1000;
+        }
+        // The next take begins at bar 1 again, and bar 9 is free.
+        now += 10_000;
+        await sync({ takeId: 'take-perf-2', bar: 1, elapsedSeconds: 1 });
+        assert.equal((await send('perf-second-take', { ...score, targetBar: 9 })).status, 200, harness.name);
+        await refused('perf-second-take-again', { ...score, targetBar: 9 }, 1500);
+
         // 4. Stop AI (`POST /owner/{id}/revoke-control`) strips `control` while keeping session alive!
         const revoked = await callJson<{ controlRevoked: true; scopes: string[] }>(handler, `/owner/${owner.sessionId}/revoke-control`, {
             headers: ownerHeaders,
