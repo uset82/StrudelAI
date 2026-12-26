@@ -124,6 +124,64 @@ async function sleep(ms) {
     return new Promise((r) => setTimeout(r, ms));
 }
 
+export const PERFORMER_DEFAULT_VIOLATION = 'SECURITY VIOLATION: Performer mode toggle must be unticked by default.';
+
+export function createPairApprovalState() {
+    return {
+        checkedPerformerDefaults: new Set(),
+        submittedPairRequests: new Set(),
+    };
+}
+
+/**
+ * Approves a visible IDE pairing card at most once per request id, checking that the Performer
+ * mode checkbox starts unticked strictly once before touching it. A slow approval keeps the card
+ * visible while the request is in flight and must not raise a false alarm or double-click Approve.
+ */
+export async function handleVisiblePairApproval(page, mode, state, sleepFn = sleep) {
+    const approveBtn = page.locator('[data-ide-pair-approve]').first();
+    if (!(await approveBtn.isVisible().catch(() => false))) return false;
+
+    const rawApproveId = await approveBtn.getAttribute('data-ide-pair-approve').catch(() => null);
+    const safeId = rawApproveId && /^[A-Za-z0-9_.:-]+$/.test(rawApproveId) ? rawApproveId : null;
+    const perfToggle = safeId
+        ? page.locator(`[data-ide-pair-performer-toggle="${safeId}"]`).first()
+        : page.locator('[data-ide-pair-performer-toggle]').first();
+    const rawToggleId = rawApproveId || (await perfToggle.getAttribute('data-ide-pair-performer-toggle').catch(() => null));
+    const requestKey = rawToggleId || '__default__';
+
+    if (!state.checkedPerformerDefaults.has(requestKey)) {
+        const shouldCheckDefault = mode === 'performer' || (await perfToggle.isVisible().catch(() => false));
+        if (shouldCheckDefault) {
+            const initiallyChecked = await perfToggle.isChecked();
+            if (initiallyChecked) {
+                throw new Error(PERFORMER_DEFAULT_VIOLATION);
+            }
+            state.checkedPerformerDefaults.add(requestKey);
+        }
+    }
+
+    if (await approveBtn.isDisabled().catch(() => false)) {
+        return false;
+    }
+
+    const errorBanner = safeId
+        ? page.locator(`[data-ide-pair-error="${safeId}"]`).first()
+        : page.locator('[data-ide-pair-error]').first();
+    const hasRetryableError = await errorBanner.isVisible().catch(() => false);
+    if (state.submittedPairRequests.has(requestKey) && !hasRetryableError) {
+        return false;
+    }
+
+    if (mode === 'performer' && !(await perfToggle.isChecked().catch(() => false))) {
+        await perfToggle.check();
+    }
+    state.submittedPairRequests.add(requestKey);
+    await approveBtn.click();
+    await sleepFn(400);
+    return true;
+}
+
 async function main() {
     const opts = parseArgs(process.argv.slice(2));
     const loopback = isLoopbackTarget(opts.target);
@@ -179,6 +237,7 @@ async function main() {
                 '--no-default-browser-check',
                 '--window-size=1440,900',
                 '--autoplay-policy=no-user-gesture-required',
+                ...(!opts.human && !opts.headed ? ['--disable-audio-output'] : []),
                 `--user-data-dir=${rawProfileDir}`,
                 url,
             ], { stdio: 'ignore' });
@@ -189,7 +248,10 @@ async function main() {
             browser = await chromium.launch({
                 ...(process.env.AETHER_QA_BROWSER ? { executablePath: process.env.AETHER_QA_BROWSER } : { channel: 'msedge' }),
                 headless: !launchHeaded,
-                args: ['--autoplay-policy=no-user-gesture-required'],
+                args: [
+                    '--autoplay-policy=no-user-gesture-required',
+                    ...(!opts.human && !opts.headed ? ['--disable-audio-output'] : []),
+                ],
             });
             const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
             page = await context.newPage();
@@ -257,25 +319,15 @@ async function main() {
         let lateWarningsAtTakeStart = 0;
         let lastSeenLateWarnings = 0;
         const lateWarningEvents = [];
+        const pairApprovalState = createPairApprovalState();
 
         // Test musician loop (localhost auto-approve only) or observer loop (--human).
         const takeDeadline = Date.now() + Math.max(90_000, Math.ceil((task.bars * 240 / actualBpm) * 1000) + 60_000);
         while (Date.now() < takeDeadline) {
             if (autoApprove && loopback && !detachedForHidden) {
                 // 1. Approve IDE pairing sheet at app root.
-                const approveBtn = page.locator('[data-ide-pair-approve]').first();
-                if (await approveBtn.isVisible().catch(() => false)) {
-                    if (task.mode === 'performer') {
-                        const perfToggle = page.locator('[data-ide-pair-performer-toggle]').first();
-                        const initiallyChecked = await perfToggle.isChecked();
-                        if (initiallyChecked) {
-                            throw new Error('SECURITY VIOLATION: Performer mode toggle must be unticked by default.');
-                        }
-                        await perfToggle.check();
-                    }
-                    await approveBtn.click();
+                if (await handleVisiblePairApproval(page, task.mode, pairApprovalState)) {
                     interventions++;
-                    await sleep(400);
                 }
 
                 // 2. Approve setlist proposals.
@@ -467,7 +519,9 @@ async function main() {
     }
 }
 
-main().catch((err) => {
-    console.error(`[bench:live-dj] ${err?.message ?? err}`);
-    process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    main().catch((err) => {
+        console.error(`[bench:live-dj] ${err?.message ?? err}`);
+        process.exit(1);
+    });
+}
