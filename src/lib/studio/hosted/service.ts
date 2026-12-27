@@ -5,6 +5,7 @@ import { plannedBar } from '../liveTake';
 import { z } from 'zod';
 import { STUDIO_TRACKS } from '../commands';
 import { checkCodeScore } from '../codeMixerRouting';
+import { DJ_MACROS } from '../djMacros';
 import { brokenSlotLimit } from '../liveSetlist';
 import {
     HOSTED_LANES,
@@ -29,6 +30,8 @@ import {
     type HostedPendingRangeDraft,
     type HostedPendingSetlistDraft,
     type HostedPerformCommand,
+    type HostedPerformMove,
+    type HostedRehearseCommand,
     type HostedSetlistPlan,
     type HostedSlotFillCommand,
     type HostedTakeControlCommand,
@@ -93,7 +96,25 @@ function commandAuditAction(command: HostedCommandV12): HostedPairingAuditEvent[
     if (command.type === 'slot_fill') return 'slot_fill';
     if (command.type === 'perform') return 'perform';
     if (command.type === 'take_control') return 'take_control';
+    if (command.type === 'rehearse') return 'rehearse';
     return command.action;
+}
+
+const sessionCrowdRequests = new Map<string, NonNullable<HostedTakeStatus['crowdRequest']>>();
+
+export function setHostedSessionCrowdRequest(
+    sessionId: string,
+    crowdRequest: NonNullable<HostedTakeStatus['crowdRequest']> | null,
+): void {
+    if (!crowdRequest) {
+        sessionCrowdRequests.delete(sessionId);
+        return;
+    }
+    if (sessionCrowdRequests.size >= 256 && !sessionCrowdRequests.has(sessionId)) {
+        const oldestKey = sessionCrowdRequests.keys().next().value;
+        if (oldestKey) sessionCrowdRequests.delete(oldestKey);
+    }
+    sessionCrowdRequests.set(sessionId, structuredClone(crowdRequest));
 }
 
 export function defaultHintForHostedError(code: string): string {
@@ -519,6 +540,14 @@ function validateSetlistPlanForSession(
     return { ok: true };
 }
 
+function attachActiveCrowdRequest(sessionId: string, status: HostedTakeStatus): HostedTakeStatus {
+    const activeCurveball = sessionCrowdRequests.get(sessionId);
+    if (activeCurveball && status.state === 'running' && status.bar >= activeCurveball.injectedAtBar) {
+        return { ...status, crowdRequest: structuredClone(activeCurveball) };
+    }
+    return status;
+}
+
 function buildTakeStatusSnapshot(session: StoredHostedSession, now = Date.now()): HostedTakeStatus {
     const activeControl = hasActiveControl(session, now);
     const performerInfo = {
@@ -529,7 +558,7 @@ function buildTakeStatusSnapshot(session: StoredHostedSession, now = Date.now())
     if (session.snapshot.takeStatus) {
         const cloned = structuredClone(session.snapshot.takeStatus);
         if (!cloned.performer) cloned.performer = performerInfo;
-        return cloned;
+        return attachActiveCrowdRequest(session.sessionId, cloned);
     }
     const perf = session.snapshot.performance;
     const mixerLevels = session.snapshot.mixer?.levels;
@@ -700,6 +729,58 @@ function validateSlotFillCommandForSession(
     return { ok: true };
 }
 
+function validateRehearseCommandForSession(
+    command: HostedRehearseCommand,
+    session: StoredHostedSession,
+): { ok: true } | { ok: false; error: HostedPairingError; auditEvent?: 'scope_rejected' } {
+    if (!session.scopes.includes('read') && !session.scopes.includes('draft')) {
+        return { ok: false, error: insufficientScopeError('read'), auditEvent: 'scope_rejected' };
+    }
+    const collectedDiagnostics: HostedDiagnostic[] = [];
+    if (command.edits) {
+        for (const edit of command.edits) {
+            const checked = validateStrudelDraft(edit.source);
+            if (!checked.ok) {
+                collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: edit.trackId, diagnostics: checked.diagnostics }]));
+            }
+        }
+    }
+    if (command.source) {
+        collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(command.source)));
+    }
+    if (command.sections) {
+        for (const section of command.sections) {
+            collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(section.source)));
+        }
+    }
+    if (collectedDiagnostics.length > 0) {
+        return {
+            ok: false,
+            error: new HostedPairingError(
+                'invalid_draft',
+                'The score submitted to hosted_rehearse did not pass Studio syntax and safety validation.',
+                422,
+                collectedDiagnostics.slice(0, 10),
+            ),
+        };
+    }
+    return { ok: true };
+}
+
+type PerformSubMove = Pick<
+    HostedPerformMove,
+    'targetBar' | 'timing' | 'source' | 'edits' | 'operations' | 'ramps' | 'macro' | 'bpm' | 'bpmBars'
+> & { rehearse?: true };
+
+function performSubMovesOf(command: HostedPerformCommand): readonly PerformSubMove[] {
+    return command.moves && command.moves.length > 0 ? command.moves : [command];
+}
+
+function mixerOpsCountOfMove(move: PerformSubMove): number {
+    const macroOps = move.macro ? DJ_MACROS[move.macro].operations.length : 0;
+    return (move.operations?.length ?? 0) + (move.ramps?.length ?? 0) + macroOps;
+}
+
 function validatePerformCommandForSession(
     command: HostedPerformCommand,
     session: StoredHostedSession,
@@ -719,30 +800,35 @@ function validatePerformCommandForSession(
             auditEvent: 'scope_rejected',
         };
     }
-    if (command.bpm !== undefined) {
-        const takeState = session.snapshot.takeStatus?.state ?? session.snapshot.performance?.state;
-        const placed = command.targetBar !== undefined || command.timing !== undefined;
-        if (takeState === 'tail' || (takeState === 'running' && !placed)) {
-            return {
-                ok: false,
-                error: new HostedPairingError(
-                    'tempo_locked',
-                    placed ? 'The last bars of the take are over.' : 'A tempo change inside a take needs targetBar or timing.',
-                    409,
-                ),
-            };
-        }
-    }
-    const collectedDiagnostics: HostedDiagnostic[] = [];
-    if (command.edits) {
-        for (const edit of command.edits) {
-            const checked = validateStrudelDraft(edit.source);
-            if (!checked.ok) {
-                collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: edit.trackId, diagnostics: checked.diagnostics }]));
+    const subMoves = performSubMovesOf(command);
+    const takeState = session.snapshot.takeStatus?.state ?? session.snapshot.performance?.state;
+    for (const sub of subMoves) {
+        if (sub.bpm !== undefined) {
+            const placed = sub.targetBar !== undefined || sub.timing !== undefined;
+            if (takeState === 'tail' || (takeState === 'running' && !placed)) {
+                return {
+                    ok: false,
+                    error: new HostedPairingError(
+                        'tempo_locked',
+                        placed ? 'The last bars of the take are over.' : 'A tempo change inside a take needs targetBar or timing.',
+                        409,
+                    ),
+                };
             }
         }
     }
-    if (command.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(command.source)));
+    const collectedDiagnostics: HostedDiagnostic[] = [];
+    for (const sub of subMoves) {
+        if (sub.edits) {
+            for (const edit of sub.edits) {
+                const checked = validateStrudelDraft(edit.source);
+                if (!checked.ok) {
+                    collectedDiagnostics.push(...toHostedDiagnostics([{ trackId: edit.trackId, diagnostics: checked.diagnostics }]));
+                }
+            }
+        }
+        if (sub.source) collectedDiagnostics.push(...toHostedDiagnostics(checkCodeScore(sub.source)));
+    }
     if (collectedDiagnostics.length > 0) {
         return {
             ok: false,
@@ -760,55 +846,74 @@ function validatePerformCommandForSession(
     const barMs = 60_000 * quartersIn(take?.meter ?? '4/4') / (take?.bpm ?? 120);
     // Every take numbers its bars from 1. What was sent well before this one began belongs to other bars.
     const takeBegan = take ? session.lastBrowserSyncAt - take.elapsedSeconds * 1000 - 4 * barMs : 0;
-    const placeOf = (c: HostedPerformCommand) => c.targetBar ?? (c.timing ? plannedBar(c.timing) : undefined);
-    const bar = running ? placeOf(command) ?? currentBar : undefined;
-    /** A move with a place counts on its bar of the take, any other one for as long as a bar lasts. */
-    const countsNow = (existing: StoredHostedPerformCommand, perform: HostedPerformCommand) => {
-        const place = running ? existing.targetBar ?? placeOf(perform) : undefined;
-        if (place !== undefined) return place === bar && existing.createdAt >= takeBegan;
-        return existing.createdAt > now - barMs && (bar === undefined || bar === currentBar);
-    };
-    // A rehearsal changes nothing, so it doesn't count.
-    const changesScore = (c: HostedPerformCommand) => !c.rehearse && Boolean(c.source || c.edits?.length);
-    const hasScoreChange = changesScore(command);
-    const mixerOpsCount = (command.operations?.length ?? 0) + (command.ramps?.length ?? 0);
-    let existingScoresOnBar = 0;
-    let existingMixerOpsOnBar = 0;
+    const placeOfMove = (m: PerformSubMove) => m.targetBar ?? (m.timing ? plannedBar(m.timing) : undefined);
+    const changesScore = (m: PerformSubMove) => !m.rehearse && Boolean(m.source || m.edits?.length);
+
+    // Accumulate per-bar counts from active prior perform commands in this session, then test every sub-move in the batch.
+    const scoresByBucket = new Map<string, number>();
+    const mixerOpsByBucket = new Map<string, number>();
     let newest = 0;
+    const bucketForBar = (targetBar: number | undefined) => (targetBar !== undefined ? `bar:${targetBar}` : 'untimed');
+
     for (const existing of Object.values(session.commands ?? {})) {
         if (existing.command.type !== 'perform' || existing.command.rehearse) continue;
         if (existing.status === 'rejected' || existing.status === 'expired' || existing.status === 'cancelled') continue;
-        if (!countsNow(existing, existing.command)) continue;
-        newest = Math.max(newest, existing.createdAt);
-        if (changesScore(existing.command)) existingScoresOnBar += 1;
-        existingMixerOpsOnBar += (existing.command.operations?.length ?? 0) + (existing.command.ramps?.length ?? 0);
+        for (const priorSub of performSubMovesOf(existing.command)) {
+            const place = running
+                ? (existing.command.moves ? placeOfMove(priorSub) : existing.targetBar ?? placeOfMove(priorSub))
+                : undefined;
+            if (place !== undefined) {
+                if (existing.createdAt < takeBegan) continue;
+                const key = bucketForBar(place);
+                newest = Math.max(newest, existing.createdAt);
+                if (changesScore(priorSub)) scoresByBucket.set(key, (scoresByBucket.get(key) ?? 0) + 1);
+                mixerOpsByBucket.set(key, (mixerOpsByBucket.get(key) ?? 0) + mixerOpsCountOfMove(priorSub));
+            } else if (existing.createdAt > now - barMs) {
+                const key = running ? bucketForBar(currentBar) : 'untimed';
+                newest = Math.max(newest, existing.createdAt);
+                if (changesScore(priorSub)) scoresByBucket.set(key, (scoresByBucket.get(key) ?? 0) + 1);
+                mixerOpsByBucket.set(key, (mixerOpsByBucket.get(key) ?? 0) + mixerOpsCountOfMove(priorSub));
+            }
+        }
     }
-    const retryAfterMs = bar === undefined ? Math.max(250, Math.ceil(newest + barMs - now)) : 1500;
-    if (hasScoreChange && existingScoresOnBar >= 1) {
-        return {
-            ok: false,
-            error: new HostedPairingError(
-                'rate_cap_exceeded',
-                `Performer mode allows at most 1 score change per bar (${bar === undefined ? 'the last one is less than a bar old' : `bar ${bar} already has one`}).`,
-                429,
-                undefined,
-                defaultHintForHostedError('rate_cap_exceeded'),
-                retryAfterMs,
-            ),
-        };
-    }
-    if (mixerOpsCount > 0 && existingMixerOpsOnBar + mixerOpsCount > 8) {
-        return {
-            ok: false,
-            error: new HostedPairingError(
-                'rate_cap_exceeded',
-                `Performer mode allows at most 8 mixer operations per bar (${bar === undefined ? 'this bar' : `bar ${bar}`} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
-                429,
-                undefined,
-                defaultHintForHostedError('rate_cap_exceeded'),
-                retryAfterMs,
-            ),
-        };
+
+    for (const sub of subMoves) {
+        if (sub.rehearse) continue;
+        const bar = running ? placeOfMove(sub) ?? currentBar : undefined;
+        const key = bucketForBar(bar);
+        const existingScoresOnBar = scoresByBucket.get(key) ?? 0;
+        const existingMixerOpsOnBar = mixerOpsByBucket.get(key) ?? 0;
+        const hasScoreChange = changesScore(sub);
+        const mixerOpsCount = mixerOpsCountOfMove(sub);
+        const retryAfterMs = bar === undefined ? Math.max(250, Math.ceil(newest + barMs - now)) : 1500;
+        if (hasScoreChange && existingScoresOnBar >= 1) {
+            return {
+                ok: false,
+                error: new HostedPairingError(
+                    'rate_cap_exceeded',
+                    `Performer mode allows at most 1 score change per bar (${bar === undefined ? 'the last one is less than a bar old' : `bar ${bar} already has one`}).`,
+                    429,
+                    undefined,
+                    defaultHintForHostedError('rate_cap_exceeded'),
+                    retryAfterMs,
+                ),
+            };
+        }
+        if (mixerOpsCount > 0 && existingMixerOpsOnBar + mixerOpsCount > 8) {
+            return {
+                ok: false,
+                error: new HostedPairingError(
+                    'rate_cap_exceeded',
+                    `Performer mode allows at most 8 mixer operations per bar (${bar === undefined ? 'this bar' : `bar ${bar}`} would reach ${existingMixerOpsOnBar + mixerOpsCount}).`,
+                    429,
+                    undefined,
+                    defaultHintForHostedError('rate_cap_exceeded'),
+                    retryAfterMs,
+                ),
+            };
+        }
+        if (hasScoreChange) scoresByBucket.set(key, existingScoresOnBar + 1);
+        if (mixerOpsCount > 0) mixerOpsByBucket.set(key, existingMixerOpsOnBar + mixerOpsCount);
     }
     return { ok: true };
 }
@@ -863,6 +968,49 @@ export class HostedPairingService {
     private readonly maxCommandsPerSession: number;
     private readonly rateLimiter?: HostedRateLimiter;
     private readonly onEvent?: (event: HostedPairingAuditEvent) => void;
+    private readonly roomPresence = new Map<string, number>();
+
+    private recordRoomPresence(room: string | undefined, now: number): void {
+        if (this.roomPresence.size >= 512) {
+            for (const [k, ts] of this.roomPresence) {
+                if (now - ts >= this.browserLeaseMs) this.roomPresence.delete(k);
+            }
+            if (this.roomPresence.size >= 512) {
+                const firstKey = this.roomPresence.keys().next().value;
+                if (firstKey) this.roomPresence.delete(firstKey);
+            }
+        }
+        this.roomPresence.set('__any__', now);
+        if (room) this.roomPresence.set(room, now);
+    }
+
+    private readRoomPresence(
+        room: string | undefined,
+        now: number,
+        pairingSession?: Pick<StoredHostedSession, 'lastBrowserSyncAt' | 'expiresAt' | 'clientTokenHash' | 'pairExpiresAt'> | null,
+    ): { browserConnected: boolean; lastBrowserSyncAgoMs: number | null } {
+        if (pairingSession) {
+            const connected = !isHostedSessionExpired(pairingSession, now, this.browserLeaseMs);
+            return {
+                browserConnected: connected,
+                lastBrowserSyncAgoMs: connected ? Math.max(0, now - pairingSession.lastBrowserSyncAt) : null,
+            };
+        }
+        const key = room ?? '__any__';
+        const lastSeen = this.roomPresence.get(key);
+        const connected = lastSeen !== undefined && now - lastSeen < this.browserLeaseMs;
+        return {
+            browserConnected: connected,
+            lastBrowserSyncAgoMs: connected && lastSeen !== undefined ? Math.max(0, now - lastSeen) : null,
+        };
+    }
+
+    setSessionCrowdRequest(
+        sessionId: string,
+        crowdRequest: NonNullable<HostedTakeStatus['crowdRequest']> | null,
+    ): void {
+        setHostedSessionCrowdRequest(sessionId, crowdRequest);
+    }
 
     constructor(options: HostedPairingServiceOptions) {
         this.store = options.store;
@@ -987,6 +1135,7 @@ export class HostedPairingService {
             browserLeaseMs: this.browserLeaseMs,
             maxActiveSessions: this.maxActiveSessions,
         });
+        this.recordRoomPresence(projectId, now);
 
         this.emit({ event: 'pair_started', at: now, sessionId, projectId });
         return { sessionId, ownerToken, code, expiresAt, pairExpiresAt };
@@ -1948,8 +2097,21 @@ export class HostedPairingService {
                 };
             }
             const input = parsed.data;
+            const isRehearse = input.command.type === 'rehearse';
             const needsControl = input.command.type === 'perform' || input.command.type === 'take_control';
-            if (!needsControl && !session.scopes.includes('perform')) {
+            if (isRehearse) {
+                if (!session.scopes.includes('read') && !session.scopes.includes('draft')) {
+                    return {
+                        kind: 'noop',
+                        result: {
+                            ok: false,
+                            error: insufficientScopeError('read'),
+                            auditEvent: 'scope_rejected',
+                            projectId: session.projectId,
+                        },
+                    };
+                }
+            } else if (!needsControl && !session.scopes.includes('perform')) {
                 return {
                     kind: 'noop',
                     result: {
@@ -2013,6 +2175,16 @@ export class HostedPairingService {
                         ok: false,
                         error: tcCheck.error,
                         auditEvent: tcCheck.auditEvent,
+                        projectId: session.projectId,
+                    });
+                }
+            } else if (input.command.type === 'rehearse') {
+                const rehCheck = validateRehearseCommandForSession(input.command, session);
+                if (!rehCheck.ok) {
+                    return preserveSweep({
+                        ok: false,
+                        error: rehCheck.error,
+                        auditEvent: rehCheck.auditEvent,
                         projectId: session.projectId,
                     });
                 }
@@ -2192,7 +2364,7 @@ export class HostedPairingService {
                     },
                 };
             }
-            const { snapshot, ack, commandAck, commandUpdate } = parsed.data;
+            const { snapshot, ack, commandAck, commandAcks, commandUpdate, commandUpdates, maxCommands } = parsed.data;
             const sweptDrafts = sweepRequestExpiries(session, currentNow);
             const sweptCommands = sweepCommandExpiries(session, currentNow);
             const swept = sweptDrafts || sweptCommands;
@@ -2269,36 +2441,48 @@ export class HostedPairingService {
                 });
             }
 
-            const commandAckTarget = commandAck ? getOwnEntry(session.commands, commandAck.requestId) : undefined;
-            const willAcceptCommandAck = Boolean(
-                commandAck &&
-                    session.scopes.includes('perform') &&
-                    commandAckTarget &&
-                    commandAckTarget.delivered &&
-                    commandAckTarget.status === 'pending' &&
-                    commandAckTarget.expiresAt > currentNow,
-            );
+            const incomingAcks = commandAcks ?? (commandAck ? [commandAck] : []);
+            const incomingUpdates = commandUpdates ?? (commandUpdate ? [commandUpdate] : []);
+            const canAckCommandEntry = (entry: StoredHostedPerformCommand | undefined) => {
+                if (!entry) return false;
+                if (entry.command.type === 'rehearse') {
+                    return session.scopes.includes('read') || session.scopes.includes('draft');
+                }
+                return session.scopes.includes('perform') || hasActiveControl(session, currentNow);
+            };
 
-            const commandUpdateTarget = commandUpdate ? getOwnEntry(session.commands, commandUpdate.requestId) : undefined;
-            if (commandUpdate) {
-                const effectiveStatus =
-                    willAcceptCommandAck && commandAck && commandAck.requestId === commandUpdate.requestId
-                        ? commandAck.status
-                        : commandUpdateTarget?.status;
+            const pendingAckMap = new Map<string, typeof incomingAcks[number]>();
+            for (const item of incomingAcks) {
+                const target = getOwnEntry(session.commands, item.requestId);
+                if (
+                    canAckCommandEntry(target) &&
+                    target &&
+                    target.delivered &&
+                    target.status === 'pending' &&
+                    target.expiresAt > currentNow
+                ) {
+                    pendingAckMap.set(item.requestId, item);
+                }
+            }
+
+            for (const upd of incomingUpdates) {
+                const commandUpdateTarget = getOwnEntry(session.commands, upd.requestId);
+                const acceptedPendingAck = pendingAckMap.get(upd.requestId);
+                const effectiveStatus = acceptedPendingAck ? acceptedPendingAck.status : commandUpdateTarget?.status;
                 const isIdempotentReplay =
                     commandUpdateTarget !== undefined &&
-                    effectiveStatus === commandUpdate.status &&
-                    (commandUpdate.status === 'completed' ||
-                        (commandUpdate.status === 'applied' && commandUpdateTarget.actualBar === commandUpdate.actualBar) ||
-                        ((commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired') &&
-                            commandUpdateTarget.reason === commandUpdate.reason));
+                    effectiveStatus === upd.status &&
+                    (upd.status === 'completed' ||
+                        (upd.status === 'applied' && commandUpdateTarget.actualBar === upd.actualBar) ||
+                        ((upd.status === 'cancelled' || upd.status === 'expired') &&
+                            commandUpdateTarget.reason === upd.reason));
                 const validTransition =
-                    (effectiveStatus === 'scheduled' && (commandUpdate.status === 'completed' || commandUpdate.status === 'cancelled' ||
-                        // A score that would play at once was rehearsed and held back.
-                        (commandUpdate.status === 'expired' && commandUpdateTarget?.command.type === 'perform'))) ||
-                    (effectiveStatus === 'armed' && (commandUpdate.status === 'applied' || commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired'));
+                    (effectiveStatus === 'scheduled' && (upd.status === 'completed' || upd.status === 'cancelled' ||
+                        // A score that would play at once or an in-memory rehearsal was held back / failed.
+                        (upd.status === 'expired' && (commandUpdateTarget?.command.type === 'perform' || commandUpdateTarget?.command.type === 'rehearse')))) ||
+                    (effectiveStatus === 'armed' && (upd.status === 'applied' || upd.status === 'cancelled' || upd.status === 'expired'));
                 const canApplyUpdate =
-                    session.scopes.includes('perform') &&
+                    canAckCommandEntry(commandUpdateTarget) &&
                     commandUpdateTarget !== undefined &&
                     commandUpdateTarget.delivered &&
                     expectsCommandUpdate(commandUpdateTarget.command) &&
@@ -2326,6 +2510,7 @@ export class HostedPairingService {
             }
 
             let commandAckResult: HostedCommandAckResult | undefined;
+            let commandAckResults: HostedCommandAckResult[] | undefined;
             let commandAckAudit:
                 | {
                       requestId: string;
@@ -2334,27 +2519,37 @@ export class HostedPairingService {
                       commandAction?: HostedPairingAuditEvent['commandAction'];
                   }
                 | undefined;
-            if (commandAck) {
-                if (willAcceptCommandAck && commandAckTarget) {
-                    commandAckTarget.status = commandAck.status;
-                    commandAckTarget.targetBar = commandAck.status === 'armed' ? commandAck.targetBar : undefined;
-                    commandAckTarget.reason = commandAck.reason;
-                    commandAckTarget.updatedAt = currentNow;
-                    commandAckResult = { requestId: commandAck.requestId, accepted: true };
-                    commandAckAudit = {
-                        requestId: commandAck.requestId,
-                        status: commandAck.status,
-                        accepted: true,
-                        commandAction: commandAuditAction(commandAckTarget.command),
-                    };
-                } else {
-                    commandAckResult = { requestId: commandAck.requestId, accepted: false };
-                    commandAckAudit = {
-                        requestId: commandAck.requestId,
-                        status: commandAck.status,
-                        accepted: false,
-                        commandAction: commandAckTarget ? commandAuditAction(commandAckTarget.command) : undefined,
-                    };
+            if (incomingAcks.length > 0) {
+                const ackResults: HostedCommandAckResult[] = [];
+                for (const item of incomingAcks) {
+                    const target = getOwnEntry(session.commands, item.requestId);
+                    const willAccept = pendingAckMap.has(item.requestId) && target !== undefined && target.status === 'pending';
+                    if (willAccept && target) {
+                        target.status = item.status;
+                        target.targetBar = item.status === 'armed' ? item.targetBar : undefined;
+                        target.reason = item.reason;
+                        target.updatedAt = currentNow;
+                        ackResults.push({ requestId: item.requestId, accepted: true });
+                        commandAckAudit ??= {
+                            requestId: item.requestId,
+                            status: item.status,
+                            accepted: true,
+                            commandAction: commandAuditAction(target.command),
+                        };
+                    } else {
+                        ackResults.push({ requestId: item.requestId, accepted: false });
+                        commandAckAudit ??= {
+                            requestId: item.requestId,
+                            status: item.status,
+                            accepted: false,
+                            commandAction: target ? commandAuditAction(target.command) : undefined,
+                        };
+                    }
+                }
+                if (commandAck) commandAckResult = ackResults[0];
+                if (commandAcks) {
+                    commandAckResults = ackResults;
+                    commandAckResult ??= ackResults[0];
                 }
             }
 
@@ -2365,27 +2560,26 @@ export class HostedPairingService {
                       commandAction: HostedPairingAuditEvent['commandAction'];
                   }
                 | undefined;
-            if (
-                commandUpdate &&
-                commandUpdateTarget &&
-                (commandUpdateTarget.status === 'scheduled' || commandUpdateTarget.status === 'armed')
-            ) {
-                commandUpdateTarget.status = commandUpdate.status;
-                if (commandUpdate.status === 'applied') {
-                    commandUpdateTarget.actualBar = commandUpdate.actualBar;
-                    commandUpdateTarget.lateMs = commandUpdate.lateMs;
-                    commandUpdateTarget.reason = undefined;
-                } else if (commandUpdate.status === 'cancelled' || commandUpdate.status === 'expired') {
-                    commandUpdateTarget.reason = commandUpdate.reason;
-                } else {
-                    commandUpdateTarget.reason = undefined;
+            for (const upd of incomingUpdates) {
+                const target = getOwnEntry(session.commands, upd.requestId);
+                if (target && (target.status === 'scheduled' || target.status === 'armed')) {
+                    target.status = upd.status;
+                    if (upd.status === 'applied') {
+                        target.actualBar = upd.actualBar;
+                        target.lateMs = upd.lateMs;
+                        target.reason = undefined;
+                    } else if (upd.status === 'cancelled' || upd.status === 'expired') {
+                        target.reason = upd.reason;
+                    } else {
+                        target.reason = undefined;
+                    }
+                    target.updatedAt = currentNow;
+                    commandUpdateAudit ??= {
+                        requestId: upd.requestId,
+                        status: upd.status,
+                        commandAction: commandAuditAction(target.command),
+                    };
                 }
-                commandUpdateTarget.updatedAt = currentNow;
-                commandUpdateAudit = {
-                    requestId: commandUpdate.requestId,
-                    status: commandUpdate.status,
-                    commandAction: commandAuditAction(commandUpdateTarget.command),
-                };
             }
 
             // Phase 5: Enforce Performer mode `controlExpiresAt` server-side on sync.
@@ -2483,29 +2677,48 @@ export class HostedPairingService {
             }
 
             let deliveredCommand: HostedDeliveredCommand | null = null;
+            let deliveredCommands: HostedDeliveredCommand[] | undefined;
             let deliveredCommandAudit: { requestId: string; commandAction: HostedPairingAuditEvent['commandAction'] } | undefined;
-            const canDeliverCommands = session.scopes.includes('perform') || hasActiveControl(session, currentNow);
-            if (canDeliverCommands && session.commands) {
-                const nextCommand = Object.values(session.commands)
-                    .filter((entry) => entry.status === 'pending' && entry.expiresAt > currentNow)
-                    .sort((a, b) => a.createdAt - b.createdAt)[0];
-                if (nextCommand) {
-                    nextCommand.delivered = true;
-                    nextCommand.updatedAt = currentNow;
-                    deliveredCommand = {
-                        requestId: nextCommand.requestId,
-                        command: structuredClone(nextCommand.command),
-                        ttlMs: Math.max(0, nextCommand.expiresAt - currentNow),
-                    };
+            const activeControl = hasActiveControl(session, currentNow);
+            const canDeliverPerform = session.scopes.includes('perform') || activeControl;
+            const canDeliverRehearse = session.scopes.includes('read') || session.scopes.includes('draft');
+            const isCommandDeliverable = (entry: StoredHostedPerformCommand) => {
+                if (entry.status !== 'pending' || entry.expiresAt <= currentNow) return false;
+                if (entry.command.type === 'rehearse') return canDeliverRehearse;
+                if (entry.command.type === 'perform' || entry.command.type === 'take_control') return activeControl;
+                return session.scopes.includes('perform');
+            };
+            const batchCap = maxCommands !== undefined ? Math.min(8, Math.max(1, maxCommands)) : 1;
+            if ((canDeliverPerform || canDeliverRehearse) && session.commands) {
+                const eligible = Object.values(session.commands)
+                    .filter(isCommandDeliverable)
+                    .sort((a, b) => a.createdAt - b.createdAt)
+                    .slice(0, batchCap);
+                if (eligible.length > 0) {
+                    const mapped: HostedDeliveredCommand[] = [];
+                    for (const item of eligible) {
+                        item.delivered = true;
+                        item.updatedAt = currentNow;
+                        mapped.push({
+                            requestId: item.requestId,
+                            command: structuredClone(item.command),
+                            ttlMs: Math.max(0, item.expiresAt - currentNow),
+                        });
+                    }
+                    deliveredCommand = mapped[0] ?? null;
+                    if (maxCommands !== undefined && maxCommands > 1) {
+                        deliveredCommands = mapped;
+                    }
                     deliveredCommandAudit = {
-                        requestId: nextCommand.requestId,
-                        commandAction: commandAuditAction(nextCommand.command),
+                        requestId: eligible[0].requestId,
+                        commandAction: commandAuditAction(eligible[0].command),
                     };
+                } else if (maxCommands !== undefined && maxCommands > 1 && canDeliverPerform) {
+                    deliveredCommands = [];
                 }
             }
 
-            const includeCommandField = canDeliverCommands || commandAckResult !== undefined;
-            const activeControl = hasActiveControl(session, currentNow);
+            const includeCommandField = canDeliverPerform || deliveredCommand !== null || commandAckResult !== undefined;
             const value: HostedSyncResult = {
                 paired,
                 pending: pendingItem,
@@ -2513,7 +2726,9 @@ export class HostedPairingService {
                 ...(activeControl && session.controlExpiresAt !== undefined ? { controlExpiresAt: session.controlExpiresAt, scopes: effectiveSessionScopes(session, currentNow) } : {}),
                 ...(pendingItem && pending?.direct && activeControl ? { direct: true as const } : {}),
                 ...(includeCommandField ? { command: deliveredCommand } : {}),
+                ...(deliveredCommands !== undefined ? { commands: deliveredCommands } : {}),
                 ...(commandAckResult ? { commandAckResult } : {}),
+                ...(commandAckResults ? { commandAckResults } : {}),
             };
 
             return {
@@ -2544,6 +2759,7 @@ export class HostedPairingService {
             }
             throw outcome.error;
         }
+        this.recordRoomPresence(outcome.projectId, now);
 
         if (outcome.ackAudit) {
             this.emit({
@@ -5019,7 +5235,11 @@ export class HostedPairingService {
             throw new HostedPairingError('invalid_input', 'hosted_perform requires valid edit/mixer fields.', 400);
         }
         const candidate = rawArgs as Record<string, unknown>;
-        const allowed = new Set(['requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats', 'source', 'edits', 'operations', 'ramps', 'bpm', 'bpmBars', 'rehearse', 'anyway']);
+        const allowed = new Set([
+            'requestId', 'label', 'timing', 'targetBar', 'beat', 'forBeats',
+            'source', 'edits', 'operations', 'ramps', 'macro', 'moves',
+            'bpm', 'bpmBars', 'rehearse', 'anyway',
+        ]);
         if (Object.keys(candidate).some((k) => !allowed.has(k))) {
             throw new HostedPairingError('invalid_input', 'hosted_perform has unexpected fields.', 400);
         }
@@ -5037,6 +5257,8 @@ export class HostedPairingService {
                 ...(candidate.edits !== undefined ? { edits: candidate.edits } : {}),
                 ...(candidate.operations !== undefined ? { operations: candidate.operations } : {}),
                 ...(candidate.ramps !== undefined ? { ramps: candidate.ramps } : {}),
+                ...(candidate.macro !== undefined ? { macro: candidate.macro } : {}),
+                ...(candidate.moves !== undefined ? { moves: candidate.moves } : {}),
                 ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
                 ...(candidate.bpmBars !== undefined ? { bpmBars: candidate.bpmBars } : {}),
                 ...(candidate.rehearse !== undefined ? { rehearse: candidate.rehearse } : {}),
@@ -5044,7 +5266,7 @@ export class HostedPairingService {
             },
         });
         if (!parsedReq.success || parsedReq.data.command.type !== 'perform') {
-            throw new HostedPairingError('invalid_input', 'hosted_perform requires at least one of source, edits, operations, ramps, or bpm. beat runs from 1 to the last beat of the bar in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
+            throw new HostedPairingError('invalid_input', 'hosted_perform requires moves[] or at least one of source, edits, operations, ramps, macro, or bpm. beat runs from 1 to the last beat of the bar in quarter steps, forBeats works with mixer moves only, and both belong to targetBar. bpmBars needs bpm.', 400);
         }
         const command = parsedReq.data.command;
 
@@ -5207,6 +5429,144 @@ export class HostedPairingService {
         return outcome.value;
     }
 
+    /** v1.3: Remote MCP `hosted_rehearse` (`read` or `draft` scope) — silent in-memory score or multi-section setlist rehearsal before or during a take. */
+    async mcpRehearse(
+        rawMcpSessionId: unknown,
+        rawArgs: unknown,
+        context?: HostedCallContext,
+    ): Promise<Record<string, unknown>> {
+        const { mcpSessionHash, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
+        if (!pairingSession) {
+            throw new HostedPairingError('not_paired', 'Pair first with hosted_pair_request or hosted_pair_redeem.', 401);
+        }
+        await this.enforceRateLimit('agent_read', context, now);
+        const mcpStore = this.ensureMcpStore();
+
+        if (!rawArgs || typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+            throw new HostedPairingError('invalid_input', 'hosted_rehearse requires source, edits, or sections.', 400);
+        }
+        const candidate = rawArgs as Record<string, unknown>;
+        const allowed = new Set(['requestId', 'bar', 'bpm', 'source', 'edits', 'sections', 'waitMs']);
+        if (Object.keys(candidate).some((k) => !allowed.has(k))) {
+            throw new HostedPairingError('invalid_input', 'hosted_rehearse has unexpected fields.', 400);
+        }
+        if (
+            candidate.waitMs !== undefined &&
+            (!Number.isInteger(candidate.waitMs) || Number(candidate.waitMs) < 0 || Number(candidate.waitMs) > 25_000)
+        ) {
+            throw new HostedPairingError('invalid_input', 'waitMs must be an integer between 0 and 25000.', 400);
+        }
+        const waitMs = candidate.waitMs !== undefined ? Number(candidate.waitMs) : 12_000;
+        const requestId = candidate.requestId !== undefined ? parseInput(hostedRequestIdSchema, candidate.requestId) : randomUUID();
+        const parsedReq = hostedCommandRequestSchemaV12.safeParse({
+            requestId,
+            command: {
+                type: 'rehearse',
+                ...(candidate.bar !== undefined ? { bar: candidate.bar } : {}),
+                ...(candidate.bpm !== undefined ? { bpm: candidate.bpm } : {}),
+                ...(candidate.source !== undefined ? { source: candidate.source } : {}),
+                ...(candidate.edits !== undefined ? { edits: candidate.edits } : {}),
+                ...(candidate.sections !== undefined ? { sections: candidate.sections } : {}),
+            },
+        });
+        if (!parsedReq.success || parsedReq.data.command.type !== 'rehearse') {
+            throw new HostedPairingError('invalid_input', 'hosted_rehearse requires exactly one of source, edits, or sections.', 400);
+        }
+        const command = parsedReq.data.command;
+
+        type Outcome =
+            | { ok: true; deduplicated: boolean; projectId: string; value: HostedCommandReceipt }
+            | { ok: false; error: HostedPairingError; auditEvent?: 'auth_rejected' | 'scope_rejected'; projectId?: string };
+
+        const outcome = await this.store.updateSession<Outcome>(pairingSession.sessionId, (session) => {
+            const currentNow = this.now();
+            if (!session || isHostedSessionExpired(session, currentNow, this.browserLeaseMs) || !verifyHexDigest(session.mcpSessionHash, mcpSessionHash)) {
+                return {
+                    kind: session && isHostedSessionExpired(session, currentNow, this.browserLeaseMs) ? 'delete' : 'noop',
+                    result: { ok: false, error: unauthorizedError(), auditEvent: 'auth_rejected' },
+                };
+            }
+            const swept = sweepCommandExpiries(session, currentNow);
+            const preserveSweep = (result: Outcome): HostedStoreMutationResult<Outcome> =>
+                swept ? { kind: 'commit', session, result } : { kind: 'noop', result };
+            const commands = session.commands ?? {};
+            const existing = getOwnEntry(commands, requestId);
+            if (existing) {
+                if (JSON.stringify(existing.command) !== JSON.stringify(command)) {
+                    return preserveSweep({ ok: false, error: new HostedPairingError('request_conflict', 'The request ID was already used for a different command.', 409) });
+                }
+                return preserveSweep({ ok: true, deduplicated: true, projectId: session.projectId, value: projectCommandReceipt(existing, currentNow) });
+            }
+            const check = validateRehearseCommandForSession(command, session);
+            if (!check.ok) return preserveSweep({ ok: false, error: check.error, auditEvent: check.auditEvent, projectId: session.projectId });
+            if (Object.keys(commands).length >= this.maxCommandsPerSession) {
+                return preserveSweep({ ok: false, error: new HostedPairingError('session_limit', `This pairing reached its ${this.maxCommandsPerSession}-command limit.`, 429) });
+            }
+            const record: StoredHostedPerformCommand = {
+                requestId,
+                command: structuredClone(command),
+                delivered: false,
+                status: 'pending',
+                expiresAt: Math.min(currentNow + Math.max(this.performCommandTtlMs, 25_000), session.expiresAt),
+                createdAt: currentNow,
+                updatedAt: currentNow,
+            };
+            session.commands = { ...commands, [record.requestId]: record };
+            return { kind: 'commit', session, result: { ok: true, deduplicated: false, projectId: session.projectId, value: projectCommandReceipt(record, currentNow) } };
+        });
+
+        if (!outcome.ok) {
+            if (outcome.error.code === 'unauthorized') await mcpStore.deleteMcpSession(mcpSessionHash);
+            if (outcome.auditEvent) {
+                this.emit({ event: outcome.auditEvent, at: now, sessionId: pairingSession.sessionId, projectId: outcome.projectId, errorCode: outcome.error.code });
+            }
+            throw outcome.error;
+        }
+        this.emit({
+            event: outcome.deduplicated ? 'command_deduplicated' : 'command_submitted',
+            at: now,
+            sessionId: pairingSession.sessionId,
+            projectId: outcome.projectId,
+            requestId: outcome.value.requestId,
+            status: outcome.value.status,
+            commandAction: 'rehearse',
+        });
+
+        if (waitMs <= 0) {
+            return { ...outcome.value };
+        }
+        const deadline = Date.now() + waitMs;
+        let latestReceipt = outcome.value;
+        while (Date.now() < deadline) {
+            const latestSession = await this.store.getSession(pairingSession.sessionId);
+            const tNow = this.now();
+            if (!latestSession || isHostedSessionExpired(latestSession, tNow, this.browserLeaseMs)) break;
+            const foundRehearsal = latestSession.snapshot.takeStatus?.rehearsals?.find((r) => r.requestId === requestId);
+            const cmdEntry = getOwnEntry(latestSession.commands, requestId);
+            if (cmdEntry) latestReceipt = projectCommandReceipt(cmdEntry, tNow);
+            if (foundRehearsal) {
+                return {
+                    ...latestReceipt,
+                    status: 'completed',
+                    rehearsal: structuredClone(foundRehearsal),
+                };
+            }
+            if (latestReceipt.status === 'rejected' || latestReceipt.status === 'expired' || latestReceipt.status === 'cancelled') {
+                return { ...latestReceipt };
+            }
+            if (latestReceipt.status === 'completed') {
+                return { ...latestReceipt };
+            }
+            await sleepMs(Math.min(120, Math.max(25, deadline - Date.now())));
+        }
+        const finalSession = await this.store.getSession(pairingSession.sessionId);
+        const finalRehearsal = finalSession?.snapshot.takeStatus?.rehearsals?.find((r) => r.requestId === requestId);
+        return {
+            ...latestReceipt,
+            ...(finalRehearsal ? { status: 'completed', rehearsal: structuredClone(finalRehearsal) } : {}),
+        };
+    }
+
     /** Remote MCP `hosted_sound_search`. It says nothing about the project, so it works before pairing too. */
     async mcpSoundSearch(rawMcpSessionId: unknown, args: Record<string, unknown>, context?: HostedCallContext) {
         await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
@@ -5235,6 +5595,7 @@ export class HostedPairingService {
         const { mcpSession, pairingSession, now } = await this.resolveMcpSession(rawMcpSessionId, context, 'tool');
         const activeScopes = pairingSession ? effectiveSessionScopes(pairingSession, now) : [];
         const controlActive = pairingSession ? hasActiveControl(pairingSession, now) : false;
+        const presence = this.readRoomPresence(mcpSession.idePairRequest?.room, now, pairingSession);
         return {
             serverVersion: '0.3.0',
             pairing: {
@@ -5244,6 +5605,8 @@ export class HostedPairingService {
                 expiresAt: pairingSession?.expiresAt ?? null,
                 controlActive,
                 controlExpiresAt: controlActive ? (pairingSession?.controlExpiresAt ?? null) : null,
+                browserConnected: presence.browserConnected,
+                lastBrowserSyncAgoMs: presence.lastBrowserSyncAgoMs,
                 pendingPairRequest: mcpSession.idePairRequest
                     ? {
                           requestId: mcpSession.idePairRequest.requestId,
@@ -5294,6 +5657,7 @@ export class HostedPairingService {
                 { name: 'hosted_slot_fill', scopes: ['perform'] },
                 { name: 'hosted_perform', scopes: ['control'] },
                 { name: 'hosted_take_control', scopes: ['control'] },
+                { name: 'hosted_rehearse', scopes: ['read'] },
             ],
         };
     }
@@ -5484,6 +5848,7 @@ export class HostedPairingService {
         if (pairingSession) {
             const scopes = effectiveSessionScopes(pairingSession, now);
             const controlActive = hasActiveControl(pairingSession, now);
+            const presence = this.readRoomPresence(mcpSession.idePairRequest?.room, now, pairingSession);
             return {
                 requestId: mcpSession.idePairRequest?.requestId ?? 'paired',
                 phrase: mcpSession.idePairRequest?.phrase ?? 'connected',
@@ -5492,6 +5857,8 @@ export class HostedPairingService {
                 status: 'approved',
                 sessionId: pairingSession.sessionId,
                 sessionExpiresAt: pairingSession.expiresAt,
+                browserConnected: presence.browserConnected,
+                lastBrowserSyncAgoMs: presence.lastBrowserSyncAgoMs,
                 ...(controlActive && pairingSession.controlExpiresAt ? { controlExpiresAt: pairingSession.controlExpiresAt } : {}),
             };
         }
@@ -5509,6 +5876,7 @@ export class HostedPairingService {
                 if (linked && !isHostedSessionExpired(linked, currentNow, this.browserLeaseMs)) {
                     const scopes = effectiveSessionScopes(linked, currentNow);
                     const controlActive = hasActiveControl(linked, currentNow);
+                    const presence = this.readRoomPresence(latestMcp.idePairRequest?.room, currentNow, linked);
                     return {
                         requestId: latestMcp.idePairRequest?.requestId ?? targetRequestId,
                         phrase: latestMcp.idePairRequest?.phrase ?? 'connected',
@@ -5517,6 +5885,8 @@ export class HostedPairingService {
                         status: 'approved',
                         sessionId: linked.sessionId,
                         sessionExpiresAt: linked.expiresAt,
+                        browserConnected: presence.browserConnected,
+                        lastBrowserSyncAgoMs: presence.lastBrowserSyncAgoMs,
                         ...(controlActive && linked.controlExpiresAt ? { controlExpiresAt: linked.controlExpiresAt } : {}),
                     };
                 }
@@ -5548,13 +5918,17 @@ export class HostedPairingService {
                     status: 'expired',
                 };
             }
+            const presence = this.readRoomPresence(req.room, currentNow, null);
             return {
                 requestId: req.requestId,
                 phrase: req.phrase,
                 scopes: [...req.requestedScopes],
                 ...(req.performerMinutes !== undefined ? { performerMinutes: req.performerMinutes } : {}),
+                ...(req.room ? { room: req.room } : {}),
                 expiresAt: reqExpiresAt,
                 status: req.status,
+                browserConnected: presence.browserConnected,
+                lastBrowserSyncAgoMs: presence.lastBrowserSyncAgoMs,
                 ...(req.status === 'pending' ? { pollAfterMs: 2500 } : {}),
             };
         };
@@ -5613,6 +5987,7 @@ export class HostedPairingService {
         });
 
         this.emit({ event: 'pair_requested', at: now, requestId });
+        const initialPresence = this.readRoomPresence(parsed.data.room, now, null);
         const created: HostedPairRequestResult = {
             requestId,
             phrase,
@@ -5622,6 +5997,8 @@ export class HostedPairingService {
             expiresAt: pairExpiresAt,
             status: 'pending',
             pollAfterMs: 2500,
+            browserConnected: initialPresence.browserConnected,
+            lastBrowserSyncAgoMs: initialPresence.lastBrowserSyncAgoMs,
         };
         return waitForResolution(requestId, created);
     }
@@ -5675,6 +6052,7 @@ export class HostedPairingService {
         });
 
         this.emit({ event: 'pair_requested', at: now, requestId });
+        const httpPresence = this.readRoomPresence(parsed.data.room, now, null);
         return {
             requestId,
             phrase,
@@ -5684,6 +6062,8 @@ export class HostedPairingService {
             expiresAt: pairExpiresAt,
             status: 'pending',
             pollAfterMs: 2500,
+            browserConnected: httpPresence.browserConnected,
+            lastBrowserSyncAgoMs: httpPresence.lastBrowserSyncAgoMs,
             claimToken,
         };
     }
@@ -5802,6 +6182,7 @@ export class HostedPairingService {
             }
             requestedRoom = parsedRoom.data;
         }
+        this.recordRoomPresence(requestedRoom, now);
         if (!this.store.listPendingMcpPairRequests) {
             return { requests: [] };
         }

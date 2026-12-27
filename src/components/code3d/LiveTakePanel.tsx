@@ -6,9 +6,12 @@ import { livePlace, type LiveChange, type LiveTake } from '@/lib/studio/liveTake
 import type { TakeArchive, TakeCheckReport } from '@/lib/studio/takeArchive';
 import { dropoutLabel } from '@/lib/studio/takeCheck';
 import { barBeats } from '@/lib/strudel/meter';
-import { cueLength, cuePlace, isCueBeat, isRampLength, isTempo, sortSetlistCues, tempoLabel, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
+import { cueLength, cuePlace, isCueBeat, isRampLength, isTempo, parseImportedSetlistJson, sortSetlistCues, tempoLabel, type LiveSetlist, type SetlistCue } from '@/lib/studio/liveSetlist';
 import { triggerFileDownload } from '@/lib/arrangement/arrangementExport';
 import { CODE_CHANNELS, controlRange, isMixValue, mixValueHint, STRIP_CONTROL_NAMES, STRIP_CONTROLS, SLICE_NAMES, STUTTER_SLICES, type CodeChannel, type MixControl } from '@/lib/studio/stripControls';
+import { DJ_MACRO_IDS, DJ_MACROS, resolveDjMacroPlacement, type DjMacroId } from '@/lib/studio/djMacros';
+import { operationCues } from '@/lib/studio/liveMixMoves';
+import type { SetRehearsalSection } from '@/lib/studio/rehearse';
 import styles from './LiveTakePanel.module.css';
 
 export type TakeSetup = {
@@ -16,6 +19,7 @@ export type TakeSetup = {
     tailSeconds: number;
     sections: { bar: number; name: string }[];
     checkTake?: boolean;
+    recordShowcaseVideo?: boolean;
     setlistCues?: SetlistCue[];
 };
 export type TakeGrid = 'next_beat' | 'next_bar' | 'next_phrase';
@@ -26,6 +30,7 @@ export type TakeMove = { grid: TakeGrid; targetBar?: number; beat?: number } & (
     | { type: 'gate'; track: InstrumentType; control: 'mute' | 'solo'; enabled: boolean; forBeats?: number }
     | { type: 'ramp'; track: CodeChannel; control?: MixControl; from: number; to: number; bars: number; forBeats?: number }
     | { type: 'tempo'; label?: string; bpm: number; bars: number }
+    | { type: 'macro'; macroId: DjMacroId }
 );
 export type TakeMoveOutcome = { notice?: string; targetBar?: number; beat?: number; leadBars?: number } | void;
 
@@ -113,6 +118,20 @@ function formatRemainingTime(expiresAt: number | null, nowMs: number): string {
     return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function formatByteSize(bytes?: number): string {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} B`;
+}
+
+function formatDurationClock(sec?: number): string {
+    if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return '';
+    const total = Math.round(sec);
+    const m = Math.floor(total / 60);
+    return `${m}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export function LiveTakePanel({
     take,
     archive,
@@ -124,10 +143,13 @@ export function LiveTakePanel({
     onSetlistChange,
     autoDownloadMasters,
     onAutoDownloadMastersChange,
+    recordShowcaseVideo = false,
+    onRecordShowcaseVideoChange,
     resetMixerAfterTake = true,
     onResetMixerAfterTakeChange,
     editorDivergedFromLive = false,
     onSyncEditorToLive,
+    onRestoreEditorSource,
     lastCheckReport,
     agentLatencyBars = 0,
     meter = '4/4',
@@ -156,10 +178,13 @@ export function LiveTakePanel({
     onSetlistChange: (next: LiveSetlist) => void;
     autoDownloadMasters: boolean;
     onAutoDownloadMastersChange: (enabled: boolean) => void;
+    recordShowcaseVideo?: boolean;
+    onRecordShowcaseVideoChange?: (enabled: boolean) => void;
     resetMixerAfterTake?: boolean;
     onResetMixerAfterTakeChange?: (enabled: boolean) => void;
     editorDivergedFromLive?: boolean;
     onSyncEditorToLive?: () => void;
+    onRestoreEditorSource?: (source: string, bpm?: number) => void;
     lastCheckReport?: TakeCheckReport | null;
     agentLatencyBars?: number;
     meter?: string;
@@ -167,7 +192,7 @@ export function LiveTakePanel({
     pendingCopilot?: { label: string; nextPhraseBar: number; onArmNextPhrase: () => void } | null;
     performer?: { active: boolean; clientLabel: string; controlExpiresAt: number | null; onStopAi: () => void } | null;
     /** What the last score sounded like before anyone heard it. */
-    rehearsal?: { requestId: string; bar: number | null; text: string; ok: boolean } | null;
+    rehearsal?: { requestId: string; bar: number | null; text: string; ok: boolean; sections?: SetRehearsalSection[] } | null;
     /** Before a take (`bar` is null) it goes through the whole setlist, and `progress` tells how far it is. */
     onRehearse(bar: number | null, progress: (text: string) => void): Promise<void>;
     /** Where the loop to come back to was saved. */
@@ -233,6 +258,8 @@ export function LiveTakePanel({
     const [notice, setNotice] = useState('');
     const [starting, setStarting] = useState(false);
     const [confirmStop, setConfirmStop] = useState(false);
+    const [importOpen, setImportOpen] = useState(false);
+    const [importJsonText, setImportJsonText] = useState('');
 
     useEffect(() => {
         if (!performer?.active) return;
@@ -273,14 +300,84 @@ export function LiveTakePanel({
         onSetlistChange({ ...setlist, ...patch });
     };
 
-    const downloadSaved = async (audio: boolean) => {
+    const downloadSaved = async (kind: 'master' | 'log' | 'wav' | 'video') => {
         if (!selected) return;
         try {
             const files = await archive.get(selected.takeId);
-            if (audio && files.audio) triggerFileDownload(files.audio, files.filename);
-            else if (!audio) triggerFileDownload(JSON.stringify(files.log, null, 2), 'take-' + selected.takeId.slice(0, 8) + '-ledger.json', 'application/json');
+            if (kind === 'master' && files.audio) triggerFileDownload(files.audio, files.filename);
+            else if (kind === 'wav' && files.wavAudio && files.wavFilename) triggerFileDownload(files.wavAudio, files.wavFilename);
+            else if (kind === 'video' && files.videoBlob && files.videoFilename) triggerFileDownload(files.videoBlob, files.videoFilename);
+            else if (kind === 'log') triggerFileDownload(JSON.stringify(files.log, null, 2), 'take-' + selected.takeId.slice(0, 8) + '-ledger.json', 'application/json');
             setError('');
         } catch (e) { setError(e instanceof Error ? e.message : 'Could not read the saved take.'); }
+    };
+
+    const exportSetlistJson = () => {
+        const payload = {
+            version: 1,
+            bpm: Math.round(takeBpm),
+            bars: setlist.bars,
+            tailSeconds: setlist.tailSeconds,
+            sectionsText: setlist.sectionsText,
+            ...(setlist.openingSource ? { openingSource: setlist.openingSource } : {}),
+            ...(setlist.startMix ? { startMix: setlist.startMix } : {}),
+            cues: setlist.cues,
+        };
+        triggerFileDownload(JSON.stringify(payload, null, 2), 'strudelai-live-setlist.json', 'application/json');
+        setNotice(`Exported setlist (${setlist.cues.length} cues).`);
+    };
+
+    const applyImportedSetlist = () => {
+        setError('');
+        setNotice('');
+        const parsed = parseImportedSetlistJson(importJsonText, currentEditorSource);
+        if (!parsed.ok) {
+            setError(parsed.error);
+            return;
+        }
+        const { bpm: importedBpm, ...rest } = parsed.setlist;
+        onSetlistChange({
+            ...setlist,
+            ...rest,
+        });
+        if (rest.openingSource && onRestoreEditorSource) {
+            onRestoreEditorSource(rest.openingSource, importedBpm);
+        } else if (importedBpm !== undefined && onRestoreEditorSource) {
+            onRestoreEditorSource(currentEditorSource, importedBpm);
+        }
+        setImportJsonText('');
+        setImportOpen(false);
+        setNotice(`Imported setlist with ${rest.cues.length} cues.`);
+    };
+
+    const triggerDjMacro = (macroId: DjMacroId) => {
+        setError('');
+        setNotice('');
+        if (snap.state === 'running') {
+            arm({ type: 'macro', grid: 'next_bar', macroId });
+            return;
+        }
+        if (!checkCuePlace()) return;
+        const resolved = resolveDjMacroPlacement(macroId, {
+            barBeatsCount: barBeats(),
+            targetBar: cueBar,
+            ...(cueBeat !== 1 ? { beat: cueBeat } : {}),
+        });
+        const generated = operationCues(
+            {
+                id: `macro-${macroId}-${globalThis.crypto.randomUUID().slice(0, 6)}`,
+                bar: resolved.targetBar,
+                ...(resolved.beat !== 1 ? { beat: resolved.beat } : {}),
+                ...(resolved.forBeats ? { forBeats: resolved.forBeats } : {}),
+                label: resolved.spec.label,
+                kind: 'mixer',
+                operations: resolved.operations,
+            },
+            resolved.operations,
+            (_ch, ctrl) => controlRange(ctrl).rest,
+        );
+        updateSetlist({ cues: sortSetlistCues([...setlist.cues, ...generated]) });
+        setNotice(`Queued "${resolved.spec.shortLabel}" for ${livePlace(resolved.targetBar, resolved.beat)}.`);
     };
 
     const start = async () => {
@@ -301,6 +398,7 @@ export function LiveTakePanel({
                 tailSeconds: tail,
                 sections: readSectionsText(sections, bars),
                 checkTake: Boolean(setlist.checkTake),
+                recordShowcaseVideo,
                 setlistCues: setlist.cues,
             }, setNotice);
         } catch (e) {
@@ -594,6 +692,20 @@ export function LiveTakePanel({
                         />
                         <span>Auto-download masters</span>
                     </label>
+                    {onRecordShowcaseVideoChange && (
+                        <label className={styles.checkLabel}>
+                            <input
+                                id="live-take-record-video"
+                                name="live-take-record-video"
+                                type="checkbox"
+                                data-live-record-video
+                                checked={recordShowcaseVideo}
+                                disabled={active || starting}
+                                onChange={e => onRecordShowcaseVideoChange(e.target.checked)}
+                            />
+                            <span>Record showcase video (with audio)</span>
+                        </label>
+                    )}
                     {onResetMixerAfterTakeChange && (
                         <label className={styles.checkLabel}>
                             <input
@@ -670,6 +782,32 @@ export function LiveTakePanel({
                         {rehearsal ? `${rehearsal.bar ? `Bar ${rehearsal.bar}: ` : ''}${rehearsal.text}` : 'Checks sounds, level and key without a sound. An armed score is always rehearsed.'}
                     </span>
                 </div>
+                {rehearsal?.sections && rehearsal.sections.length > 1 && (
+                    <table className={styles.ledgerTable} data-live-rehearsal-table aria-label="Per-section rehearsal gain staging">
+                        <thead>
+                            <tr>
+                                <th>Bar</th>
+                                <th>Section / Cue</th>
+                                <th>Loudness</th>
+                                <th>Step</th>
+                                <th>Peak</th>
+                                <th>Key</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rehearsal.sections.map((sec) => (
+                                <tr key={`${sec.bar}-${sec.label}`}>
+                                    <td>{sec.bar}</td>
+                                    <td>{sec.label}</td>
+                                    <td>{sec.loudness} LUFS</td>
+                                    <td>{sec.deltaLufs === null ? '–' : `${sec.deltaLufs >= 0 ? '+' : ''}${sec.deltaLufs} dB`}</td>
+                                    <td>{sec.peak} dBFS</td>
+                                    <td>{sec.key ?? '–'}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
                 <div className={styles.row} data-live-safe-loop={safeLoop ?? ''}>
                     <button type="button" data-live-save-loop className="optical-key optical-key--secondary"
                         title="Keep what plays now, with the mixer, as the loop to come back to (Shift+F7)" onClick={() => void say(onSaveLoop)}>
@@ -679,7 +817,104 @@ export function LiveTakePanel({
                         title="Bring the saved loop back on the next bar, score and mixer (F7)" onClick={() => void say(onGoBack)}>
                         Back to loop
                     </button>
-                    <span className={styles.loopPlace}>{safeLoop ? `Safe loop: ${safeLoop}. F7 brings it back on the next bar.` : 'Shift+F7 saves what plays now as your safe loop.'}</span>
+                    {!active && (
+                        <>
+                            <button
+                                type="button"
+                                data-live-lock-opening
+                                className="optical-key optical-key--secondary"
+                                disabled={!currentEditorSource.trim() && !setlist.openingSource}
+                                title="Lock the current editor score as Bar 1 so staging later score cues never overwrites the intro"
+                                onClick={() => {
+                                    if (setlist.openingSource) {
+                                        updateSetlist({ openingSource: undefined });
+                                        setNotice('Unlocked Bar 1 opening score.');
+                                    } else {
+                                        updateSetlist({ openingSource: currentEditorSource });
+                                        setNotice('Locked current editor score as Bar 1 opening.');
+                                    }
+                                }}
+                            >
+                                {setlist.openingSource ? 'Unlock Bar 1 score' : 'Lock Bar 1 score'}
+                            </button>
+                            {setlist.openingSource && onRestoreEditorSource && (
+                                <button
+                                    type="button"
+                                    data-live-restore-opening
+                                    className="optical-key optical-key--secondary"
+                                    onClick={() => {
+                                        onRestoreEditorSource(setlist.openingSource!);
+                                        setNotice('Restored Bar 1 opening score to editor.');
+                                    }}
+                                >
+                                    Restore Bar 1 score
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                data-live-import-setlist-toggle
+                                className="optical-key optical-key--secondary"
+                                onClick={() => setImportOpen(prev => !prev)}
+                            >
+                                {importOpen ? 'Close setlist import' : 'Import setlist JSON'}
+                            </button>
+                            {setlist.cues.length > 0 && (
+                                <button
+                                    type="button"
+                                    data-live-export-setlist
+                                    className="optical-key optical-key--secondary"
+                                    onClick={exportSetlistJson}
+                                >
+                                    Export setlist JSON
+                                </button>
+                            )}
+                        </>
+                    )}
+                    <span className={styles.loopPlace}>{safeLoop ? `Safe loop: ${safeLoop}. F7 brings it back on the next bar.` : setlist.openingSource ? 'Bar 1 score locked for take start.' : 'Shift+F7 saves what plays now as your safe loop.'}</span>
+                </div>
+                {!active && importOpen && (
+                    <div className={styles.importBox} data-live-import-setlist-box>
+                        <label htmlFor="live-take-import-json">Paste Live Setlist or MCP Setlist Plan JSON</label>
+                        <textarea
+                            id="live-take-import-json"
+                            data-live-import-setlist-input
+                            className={styles.importTextarea}
+                            placeholder='{"version":1,"bars":64,"cues":[...]}'
+                            value={importJsonText}
+                            onChange={e => setImportJsonText(e.target.value)}
+                        />
+                        <div className={styles.row}>
+                            <button
+                                type="button"
+                                data-live-import-setlist-apply
+                                className="optical-key optical-key--commit"
+                                disabled={!importJsonText.trim()}
+                                onClick={applyImportedSetlist}
+                            >
+                                Load setlist JSON
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                <div className={styles.macroStrip} role="group" aria-label="Live DJ performance macros" data-live-macros>
+                    <span className={styles.macroTitle}>DJ Macros</span>
+                    {DJ_MACRO_IDS.map((macroId) => {
+                        const spec = DJ_MACROS[macroId];
+                        return (
+                            <button
+                                key={macroId}
+                                type="button"
+                                data-live-macro={macroId}
+                                className={`optical-key optical-key--secondary ${styles.macroPad}`}
+                                disabled={snap.state === 'tail'}
+                                title={spec.description}
+                                onClick={() => triggerDjMacro(macroId)}
+                            >
+                                {spec.shortLabel}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 <div className={styles.row} data-live-cue-controls>
@@ -1114,19 +1349,37 @@ export function LiveTakePanel({
                         <label>
                             Saved take
                             <select id="live-take-saved" name="live-take-saved" aria-label="Saved take" value={selected.takeId} onChange={event => setSavedId(event.target.value)}>
-                                {savedTakes.map(item => (
-                                    <option value={item.takeId} key={item.takeId}>
-                                        {new Date(item.savedAt).toLocaleString()} · {item.takeId.slice(0, 8)}
-                                    </option>
-                                ))}
+                                {savedTakes.map(item => {
+                                    const durLabel = formatDurationClock(item.durationSec);
+                                    const sizeLabel = formatByteSize(item.wavBytes ?? item.audioBytes);
+                                    const parts = [
+                                        new Date(item.savedAt).toLocaleString(),
+                                        ...(durLabel ? [durLabel] : []),
+                                        ...(sizeLabel ? [`${sizeLabel}${item.wavFilename ? ' WAV' : ''}${item.videoFilename ? ' + Video' : ''}`] : []),
+                                        `#${item.takeId.slice(0, 8)}`,
+                                    ];
+                                    return (
+                                        <option value={item.takeId} key={item.takeId}>
+                                            {parts.join(' · ')}
+                                        </option>
+                                    );
+                                })}
                             </select>
                         </label>
-                        <button type="button" data-live-download-log className="optical-key optical-key--secondary" onClick={() => void downloadSaved(false)}>
+                        <button type="button" data-live-download-log className="optical-key optical-key--secondary" onClick={() => void downloadSaved('log')}>
                             {showCurrentLog ? 'Download saved log' : 'Download take log'}
                         </button>
-                        <button type="button" data-live-download-master className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved(true)}>
+                        <button type="button" data-live-download-master className="optical-key optical-key--secondary" disabled={!selected.filename} onClick={() => void downloadSaved('master')}>
                             Download master
                         </button>
+                        <button type="button" data-live-download-wav className="optical-key optical-key--secondary" disabled={!selected.wavFilename} onClick={() => void downloadSaved('wav')}>
+                            Download WAV master
+                        </button>
+                        {selected.videoFilename && (
+                            <button type="button" data-live-download-video className="optical-key optical-key--secondary" onClick={() => void downloadSaved('video')}>
+                                Download video (with audio)
+                            </button>
+                        )}
                         {!selected.filename && <span>The audio is unavailable for this take.</span>}
                         {archive.isTemporary(selected.takeId) && (
                             <p role="status">Browser storage is unavailable. Download this take before closing the tab.</p>

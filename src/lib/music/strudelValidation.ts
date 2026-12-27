@@ -448,10 +448,11 @@ function validateTrackRoles(tracks: TrackMap, prompt?: string): TrackValidationI
 
 export function validateGeneratedTracks(
     tracks: TrackMap,
-    prompt: string,
+    prompt = '',
     currentCode?: string,
     intent?: MusicIntent,
 ): ValidationResult {
+    const safePrompt = String(prompt ?? '');
     const issues: TrackValidationIssue[] = [];
 
     for (const [rawTrackId, value] of Object.entries(tracks)) {
@@ -463,13 +464,13 @@ export function validateGeneratedTracks(
     }
 
     if (intent) {
-        issues.push(...validateIntentRequirements(tracks, prompt, intent));
+        issues.push(...validateIntentRequirements(tracks, safePrompt, intent));
     } else {
-        const template = getTemplateForPrompt(prompt, currentCode);
-        issues.push(...validateTemplateRequirements(tracks, template, prompt));
+        const template = getTemplateForPrompt(safePrompt, currentCode);
+        issues.push(...validateTemplateRequirements(tracks, template, safePrompt));
     }
 
-    issues.push(...validateTrackRoles(tracks, prompt));
+    issues.push(...validateTrackRoles(tracks, safePrompt));
 
     return {
         valid: issues.length === 0,

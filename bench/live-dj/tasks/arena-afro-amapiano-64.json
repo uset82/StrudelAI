@@ -1,0 +1,122 @@
+{
+  "id": "arena-afro-amapiano-64",
+  "name": "Creative Arena: Sunset Log-Drum & Soulful Rhodes (64-bar Afro Amapiano)",
+  "rubric": "arena-v2",
+  "mode": "performer",
+  "performerMinutes": 15,
+  "rehearseBeforeStart": true,
+  "bars": 64,
+  "bpm": 112,
+  "key": "G minor",
+  "tailSeconds": 2,
+  "maxLateQueries": 4,
+  "creativePrompt": "Perform a 64-bar Afro Amapiano sunset groove in G minor at 112 BPM. Layer hypnotic shakers and woodblocks with warm Rhodes chords, drop a syncopated sub log-drum bassline at Bar 25 after a dub echo throw and bass cut, weave in kalimba & vocal oohs, and glide smoothly into a warm percussive outro.",
+  "sectionsText": "1 Shaker & Rhodes Sunset\n9 Percussion Pocket\n17 Kalimba & Vocal Swell\n25 Log-Drum Peak Groove\n41 Soulful Lounge Strip\n49 Sunset Reprise\n57 Shaker Outro",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR808_bd ~ ~ ~, shaker*8, ~ woodblock ~ ~]\").duck(\"bass\").gain(0.66),\n  // BASS\n  note(\"g1 ~ ~ d2 eb2 ~ ~ d2\").s(\"sine\").lpf(260).gain(0.52),\n  // MELODY\n  note(\"<[g3 bb3 d4 f4] [eb3 g3 bb3 d4]>\").s(\"epiano\").lpf(1700).room(0.35).gain(0.38),\n  // VOICE\n  silence,\n  // FX\n  s(\"agogo*4\").gain(0.18).room(0.4)\n)",
+  "performerMoves": [
+    {
+      "waitUntilBar": 2,
+      "label": "Percussion Pocket & Kalimba Build",
+      "moves": [
+        {
+          "targetBar": 9,
+          "label": "Afro Shaker & Rim Pocket",
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR808_bd ~ RolandTR808_bd ~, shaker*8, ~ rim ~ woodblock]\").duck(\"bass\").gain(0.68)" },
+            { "trackId": "melody", "source": "note(\"g4 bb4 d5 f5 d5 bb4 a4 g4\").s(\"epiano\").lpf(2000).room(0.38).gain(0.38)" }
+          ]
+        },
+        {
+          "targetBar": 17,
+          "label": "Kalimba & Vocal Oohs Swell",
+          "macro": "bass_swap_cut",
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[shaker*8, ~ rim ~ woodblock]\").gain(0.52)" },
+            { "trackId": "melody", "source": "note(\"d4 g4 bb4 d5 c5 bb4 a4 g4\").s(\"kalimba\").delay(0.28).room(0.42).gain(0.4)" },
+            { "trackId": "voice", "source": "note(\"<g4 bb4 d5 f5>\").s(\"gm_voice_oohs\").room(0.55).gain(0.3)" }
+          ]
+        },
+        {
+          "targetBar": 21,
+          "macro": "master_lpf_riser_4b"
+        },
+        {
+          "targetBar": 24,
+          "macro": "dub_echo_throw"
+        },
+        {
+          "targetBar": 24,
+          "macro": "pre_drop_cut_1b"
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 12,
+      "label": "Log-Drum Drop",
+      "moves": [
+        {
+          "targetBar": 25,
+          "label": "Syncopated Log-Drum Drop",
+          "macro": "bass_sub_slam",
+          "anyway": true,
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR808_bd ~ RolandTR808_bd ~, shaker*8, ~ rim ~ RolandTR808_cp, agogo*4]\").duck(\"bass\").gain(0.72)" },
+            { "trackId": "bass", "source": "note(\"g1 g2 ~ bb1 c2 ~ d2 bb1\").s(\"synth_bass\").lpf(520).release(0.18).gain(0.66)" },
+            { "trackId": "melody", "source": "note(\"g4 bb4 d5 g5 f5 d5 c5 bb4\").s(\"marimba\").room(0.35).gain(0.42)" },
+            { "trackId": "voice", "source": "note(\"<[g4 d5] [eb4 bb4] [f4 c5] [d4 a4]>\").s(\"choir\").room(0.5).gain(0.3)" }
+          ]
+        },
+        {
+          "targetBar": 40,
+          "macro": "drum_stutter_fill_2b"
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 28,
+      "label": "Lounge Strip & Sunset Reprise",
+      "moves": [
+        {
+          "targetBar": 41,
+          "label": "Soulful Rhodes Lounge",
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[shaker*8, ~ woodblock ~ ~]\").gain(0.46)" },
+            { "trackId": "bass", "source": "note(\"g1 ~ ~ ~ eb1 ~ ~ ~\").s(\"sine\").lpf(220).gain(0.46)" },
+            { "trackId": "melody", "source": "note(\"<[g3 bb3 d4 f4] [c4 eb4 g4 bb4]>\").s(\"epiano\").room(0.48).delay(0.3).gain(0.38)" }
+          ]
+        },
+        {
+          "targetBar": 49,
+          "label": "Sunset Log-Drum Reprise",
+          "anyway": true,
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR808_bd ~ RolandTR808_bd ~, shaker*8, ~ rim ~ RolandTR808_cp]\").duck(\"bass\").gain(0.7)" },
+            { "trackId": "bass", "source": "note(\"g1 g2 ~ bb1 c2 ~ d2 g1\").s(\"synth_bass\").lpf(480).gain(0.62)" },
+            { "trackId": "melody", "source": "note(\"d4 g4 bb4 d5 f5 d5 bb4 g4\").s(\"kalimba\").room(0.4).gain(0.4)" }
+          ]
+        },
+        {
+          "targetBar": 57,
+          "label": "Shaker & Kalimba Outro",
+          "ramps": [
+            { "trackId": "melody", "from": 0.85, "durationBars": 6 }
+          ],
+          "operations": [
+            { "type": "set_gain", "trackId": "melody", "gain": 0.22 }
+          ],
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[shaker*8, agogo*2]\").gain(0.52)" },
+            { "trackId": "voice", "source": "silence" }
+          ]
+        }
+      ]
+    }
+  ],
+  "acceptance": {
+    "minAppliedOnBar": 9,
+    "plannedCues": 9,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0,
+    "minActiveStems": 4
+  }
+}

@@ -208,12 +208,59 @@
     color: var(--g3d-bone);
     font-size: .75rem;
 }
+.macroStrip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    padding: .35rem .5rem;
+    border-radius: 5px;
+    background: var(--g3d-subsoil);
+    border: 1px solid color-mix(in srgb, var(--g3d-lichen) 60%, transparent);
+}
+.macroTitle {
+    font-size: .72rem;
+    font-weight: 600;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--g3d-sage);
+    margin-right: .25rem;
+}
+.macroPad {
+    min-height: 2.25rem;
+    padding: .25rem .6rem;
+    font-size: .75rem;
+    font-variant-numeric: tabular-nums;
+}
+.importBox {
+    display: grid;
+    gap: .4rem;
+    padding: .45rem .6rem;
+    border-radius: 5px;
+    background: var(--g3d-subsoil);
+    border: 1px solid var(--g3d-lichen);
+}
+.importTextarea {
+    width: 100%;
+    max-width: none !important;
+    min-height: 5.5rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: .74rem;
+    background: var(--g3d-loam);
+    color: var(--g3d-bone);
+    border: 1px solid var(--g3d-lichen);
+    border-radius: 4px;
+    padding: .4rem;
+}
 /* Beside the code the whole panel scrolls, and its status line stays in view. */
 @media (min-width: 1100px) {
     .panel[open] .controls { max-height: none; overflow: visible; }
     .panel[open] summary { position: sticky; top: 0; z-index: 1; background: var(--g3d-loam); }
 }
 @media (max-width: 600px) {
-    .panel summary, .row input, .row select { min-height: 44px; }
+    .panel summary, .row input, .row select, .macroPad { min-height: 44px; }
     .cueCancel { min-width: 44px; min-height: 44px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .macroPad, .stopAiBtn, .copilotChip { transition: none !important; }
 }

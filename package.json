@@ -20,6 +20,7 @@
     "studio:hosted-doctor": "node tools/studio-hosted/doctor.mjs",
     "studio:live": "node tools/studio-hosted/live-cli.mjs",
     "bench:live-dj": "node tools/live-dj-bench/run.mjs",
+    "bench:live-dj:compare": "node tools/live-dj-bench/compare-runs.mjs",
     "test:browser": "node tools/run-browser-tests.mjs",
     "studio:plugin:preflight": "tsx StrudelAI-Sites-Plugin-Integration/preflight-production-pairing.ts",
     "studio:plugin:verify": "node StrudelAI-Sites-Plugin-Integration/verify-production-sign-in.mjs",

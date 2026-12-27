@@ -154,6 +154,10 @@ export interface HostedPairRequestResult {
     performerMinutes?: number;
     controlExpiresAt?: number | null;
     room?: string;
+    /** Privacy-safe boolean indicating whether an active studio browser tab is open and syncing in the target room. */
+    browserConnected?: boolean;
+    /** Milliseconds elapsed since the last browser tab heartbeat in the target room, or null when disconnected. */
+    lastBrowserSyncAgoMs?: number | null;
     /** Returned ONLY on HTTP/stdio POST /pair/request so the client holds it in memory for claiming; never returned by MCP tools. */
     claimToken?: string;
     sessionId?: string;
@@ -255,7 +259,9 @@ export interface HostedSyncResult {
     /** Explicit control request for this browser session. Ordinary draft deliveries omit this. */
     direct?: true;
     command?: HostedDeliveredCommand | null;
+    commands?: HostedDeliveredCommand[];
     commandAckResult?: HostedCommandAckResult;
+    commandAckResults?: HostedCommandAckResult[];
 }
 
 export interface HostedRevokeResult {
@@ -370,7 +376,7 @@ export interface HostedPairingAuditEvent {
     requestId?: string;
     lane?: HostedLane;
     status?: HostedDraftStatus | HostedCommandStatus;
-    commandAction?: HostedTransportAction | 'play' | 'perform_transition' | 'arm' | 'cancel' | 'slot_fill' | 'perform' | 'take_control';
+    commandAction?: HostedTransportAction | 'play' | 'perform_transition' | 'arm' | 'cancel' | 'slot_fill' | 'perform' | 'take_control' | 'rehearse';
     accepted?: boolean;
     errorCode?: string;
 }

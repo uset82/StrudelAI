@@ -2,10 +2,25 @@ import type { InstrumentType } from '@/types/sonic';
 import { earGain, gatedLoudness, toReading, type SoundReading } from './loudness';
 
 /** How a stem comes through. `clear` is the share of its playing time, in percent, in which the rest of the mix doesn't cover it. */
-export type HeardStem = SoundReading & { clear: number };
-export type Hearing = { seconds: number; mix: SoundReading; stems: Partial<Record<InstrumentType, HeardStem>>; notes: string[] };
+export type HeardStem = SoundReading & {
+    clear: number;
+    /** 95th-to-10th percentile ~21 ms envelope swing in dB during active moments (e.g. 4–9 dB for sidechained bass). */
+    pumpingDb?: number;
+    /** Peak minus RMS crest factor in dB. */
+    crestFactorDb?: number;
+};
+export type Hearing = {
+    seconds: number;
+    mix: SoundReading & { crestFactorDb?: number };
+    stems: Partial<Record<InstrumentType, HeardStem>>;
+    notes: string[];
+    /** True when drums and bass simultaneously saturate 40–140 Hz sub-lows without sidechain ducking or EQ separation. */
+    lowEndClash?: boolean;
+    /** Actionable FOH sound-engineering diagnostics (sidechain pocket, sub-bass mud, crest compression). */
+    fohHints?: string[];
+};
 /** What one source did in a tenth of a second: its highest sample, the power of its lows, mids and highs, and of each octave as the ear weighs it. */
-export type Moment = { peak: number; areas: number[]; octaves: number[] };
+export type Moment = { peak: number; areas: number[]; octaves: number[]; subEnvelopes?: number[]; rmsPower?: number };
 type Stems<T> = Partial<Record<InstrumentType, T>>;
 
 export const TICK = .1, SPECTRUM = 4096;
@@ -42,6 +57,11 @@ function placesOf(rate: number) {
 export function momentOf(sides: readonly { spectrum: Float32Array; samples: Float32Array }[], rate: number, gain = 1): Moment {
     const { octave, area, ear } = placesOf(rate), octaves = new Array<number>(OCTAVES).fill(0), areas = [0, 0, 0], scale = 2 * gain * gain / BLACKMAN;
     let peak = 0;
+    const subWindows = 4;
+    const subSums = new Array<number>(subWindows).fill(0);
+    const subCounts = new Array<number>(subWindows).fill(0);
+    let totalSq = 0;
+    let totalSamples = 0;
     for (const { spectrum, samples } of sides) {
         for (let i = 1; i < spectrum.length; i++) {
             if (!(spectrum[i] > -120)) continue;
@@ -49,9 +69,39 @@ export function momentOf(sides: readonly { spectrum: Float32Array; samples: Floa
             areas[area[i]] += power / sides.length;
             octaves[octave[i]] += power * ear[i];
         }
-        for (let i = 0; i < samples.length; i++) { const size = samples[i] < 0 ? -samples[i] : samples[i]; if (size > peak) peak = size; }
+        const winLen = Math.max(1, Math.floor(samples.length / subWindows));
+        for (let i = 0; i < samples.length; i++) {
+            const v = samples[i] * gain;
+            const size = v < 0 ? -v : v;
+            if (size > peak) peak = size;
+            const sq = v * v;
+            totalSq += sq;
+            totalSamples++;
+            const wIdx = Math.min(subWindows - 1, Math.floor(i / winLen));
+            subSums[wIdx] += sq;
+            subCounts[wIdx]++;
+        }
     }
-    return { peak: peak * gain, areas, octaves };
+    const subEnvelopes = subSums.map((s, idx) => Math.sqrt(s / Math.max(1, subCounts[idx])));
+    const rmsPower = totalSamples > 0 ? totalSq / totalSamples : 0;
+    return { peak, areas, octaves, subEnvelopes, rmsPower };
+}
+
+function computeCrestFactorDb(list: readonly Moment[], maxPeak: number): number | undefined {
+    if (!(maxPeak > 1e-6) || list.length === 0) return undefined;
+    const meanPower = list.reduce((s, m) => s + (m.rmsPower ?? 0), 0) / list.length;
+    if (!(meanPower > 1e-12)) return undefined;
+    const rms = Math.sqrt(meanPower);
+    return Math.round(Math.max(0, 20 * Math.log10(maxPeak / rms)) * 10) / 10;
+}
+
+function computePumpingDb(envelopes: readonly number[]): number | undefined {
+    const active = envelopes.filter((v) => v > 1e-5).sort((a, b) => a - b);
+    if (active.length < 8) return undefined;
+    const p95 = active[Math.min(active.length - 1, Math.floor(active.length * 0.95))];
+    const p10 = active[Math.max(0, Math.floor(active.length * 0.1))];
+    if (!(p95 > 1e-5)) return undefined;
+    return Math.round(Math.max(0, 20 * Math.log10(p95 / Math.max(p10, p95 * 1e-2))) * 10) / 10;
 }
 
 /** Listens to the last seconds of a mix, stem by stem. */
@@ -80,23 +130,72 @@ export class Ears {
             if (heard.loudness <= -70) continue;
             const cover: Stems<number> = {};
             let plays = 0, clear = 0;
+            const activeMoments: Moment[] = [];
+            const activeSubEnvelopes: number[] = [];
             moments.forEach(({ stems }, at) => {
                 if (power[at] <= loudest * REST) return;
                 plays++;
+                activeMoments.push(own[at]);
+                if (own[at].subEnvelopes) activeSubEnvelopes.push(...own[at].subEnvelopes!);
                 const { octaves } = own[at], others = names.filter(other => other !== name && stems[other]);
                 const free = octaves.some((value, i) => value >= typical * TOO_SOFT && value >= COVERED_BY * total(others.map(other => stems[other]!.octaves[i])));
                 if (free) { clear++; return; }
                 const strongest = octaves.indexOf(Math.max(...octaves));
                 for (const other of others) cover[other] = (cover[other] ?? 0) + stems[other]!.octaves[strongest];
             });
-            stems[name] = { ...heard, clear: Math.round(100 * clear / plays) };
+            const stemMaxPeak = Math.max(0, ...activeMoments.map((m) => m.peak));
+            const pumpingDb = computePumpingDb(activeSubEnvelopes);
+            const crestFactorDb = computeCrestFactorDb(activeMoments, stemMaxPeak);
+            stems[name] = {
+                ...heard,
+                clear: Math.round(100 * clear / plays),
+                ...(pumpingDb !== undefined ? { pumpingDb } : {}),
+                ...(crestFactorDb !== undefined ? { crestFactorDb } : {}),
+            };
             // Effects and textures are meant to stay behind the rest.
             if (name !== 'fx' && stems[name].clear < HARD_TO_HEAR && names.length > 1) {
                 const [by] = (Object.entries(cover) as [InstrumentType, number][]).sort((a, b) => b[1] - a[1])[0] ?? [];
                 notes.push(`${name} is hard to hear: ${100 - stems[name].clear}% of the time it is covered${by ? `, mostly by ${by}` : ''}.`);
             }
         }
-        return { seconds: Math.round(moments.length * TICK), mix: reading(moments.map(({ mix }) => mix)), stems, notes };
+
+        const fohHints: string[] = [];
+        let lowEndClash = false;
+        if (stems.drums && stems.bass) {
+            let kickTicks = 0;
+            let clashTicks = 0;
+            for (const { stems: s } of moments) {
+                const dLow = s.drums?.areas[0] ?? 0;
+                const bLow = s.bass?.areas[0] ?? 0;
+                if (dLow > 1e-4) {
+                    kickTicks++;
+                    // Both drums and bass push strong <200 Hz energy in the exact same 100 ms window
+                    if (bLow > dLow * 0.45) clashTicks++;
+                }
+            }
+            const bassPumping = stems.bass.pumpingDb ?? 0;
+            if (kickTicks >= 4 && clashTicks / kickTicks >= 0.6 && bassPumping < 2.5) {
+                lowEndClash = true;
+                fohHints.push('drums and bass clash in the sub lows (40-140 Hz); add .duck("bass") on the kick or trim bass low EQ.');
+            }
+        }
+
+        const mixMoments = moments.map(({ mix }) => mix);
+        const mixReading = reading(mixMoments);
+        const mixMaxPeak = Math.max(0, ...mixMoments.map((m) => m.peak));
+        const mixCrest = computeCrestFactorDb(mixMoments, mixMaxPeak);
+        if (mixCrest !== undefined && mixCrest < 4.5 && mixReading.loudness > -14) {
+            fohHints.push(`Master dynamics are heavily compressed (crest factor ${mixCrest} dB); lower dense stem gains for cleaner punch.`);
+        }
+
+        return {
+            seconds: Math.round(moments.length * TICK),
+            mix: { ...mixReading, ...(mixCrest !== undefined ? { crestFactorDb: mixCrest } : {}) },
+            stems,
+            notes,
+            lowEndClash,
+            ...(fohHints.length > 0 ? { fohHints } : {}),
+        };
     }
 }
 

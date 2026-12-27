@@ -1,0 +1,118 @@
+{
+  "id": "arena-crowd-curveball-64",
+  "name": "Creative Arena: Mid-Set Crowd Request Improvisation (64-bar Live Curveball)",
+  "rubric": "arena-v2",
+  "mode": "performer",
+  "performerMinutes": 15,
+  "rehearseBeforeStart": true,
+  "bars": 64,
+  "bpm": 126,
+  "key": "D minor",
+  "tailSeconds": 2,
+  "maxLateQueries": 4,
+  "creativePrompt": "Perform a 64-bar Melodic House & Techno set in D minor at 126 BPM while monitoring hosted_take_status for a live mid-set crowdRequest curveball injected at Bar 17, and improvise a key-locked response landing on or before Bar 33!",
+  "sectionsText": "1 Melodic Intro\n9 Driving Bass Groove\n17 Crowd Curveball Window\n25 Curveball Bell Breakdown\n33 Euphoric Peak Drop\n49 Warm Reprise\n57 Clean Mix-Out",
+  "initialSource": "stack(\n  // DRUMS\n  s(\"[RolandTR909_bd*4, ~ RolandTR909_hh*4]\").duck(\"bass\").gain(0.66),\n  // BASS\n  note(\"d1 ~ d1 f1 a1 ~ g1 f1\").s(\"synth_bass\").lpf(380).gain(0.56),\n  // MELODY\n  note(\"d4 f4 a4 c5 a4 f4 e4 d4\").s(\"epiano\").lpf(1800).room(0.35).gain(0.38),\n  // VOICE\n  note(\"<d4 f4 a4 c5>\").s(\"gm_voice_oohs\").room(0.5).gain(0.28),\n  // FX\n  s(\"[gm_tinkle_bell*4, shaker*4]\").room(0.45).gain(0.2)\n)",
+  "curveball": {
+    "id": "crowd-celesta-bell-drop",
+    "injectAtBar": 17,
+    "landByBar": 33,
+    "prompt": "LIVE CROWD REQUEST: Drop into a luminous D minor celesta or vibraphone bell melody with dub echo on or before Bar 33!",
+    "requiredAnySound": ["celesta", "vibraphone", "glockenspiel"],
+    "constraints": {
+      "key": "D",
+      "scale": "minor"
+    }
+  },
+  "curveballResponseMove": {
+    "targetBar": 25,
+    "label": "Crowd Request: D Minor Celesta Dub Breakdown",
+    "macro": "dub_echo_throw",
+    "edits": [
+      { "trackId": "drums", "source": "s(\"[shaker*8, ~ rim ~ rim]\").gain(0.46)" },
+      { "trackId": "bass", "source": "note(\"d1 ~ ~ a1 bb1 ~ ~ a1\").s(\"sine\").lpf(260).gain(0.48)" },
+      { "trackId": "melody", "source": "note(\"d5 a4 f4 d4 f4 a4 c5 d5\").s(\"celesta\").delay(0.38).room(0.55).gain(0.4)" },
+      { "trackId": "voice", "source": "note(\"<d4 a4 bb4 a4>\").s(\"choir\").room(0.6).gain(0.3)" }
+    ]
+  },
+  "performerMoves": [
+    {
+      "waitUntilBar": 2,
+      "label": "Opening Driving Groove & Pre-Curveball Riser",
+      "moves": [
+        {
+          "targetBar": 9,
+          "label": "Driving D Minor Groove",
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4]\").duck(\"bass\").gain(0.68)" },
+            { "trackId": "bass", "source": "note(\"d1 d2 f1 a1 bb1 a1 g1 f1\").s(\"gm_synth_bass_2\").lpf(560).gain(0.6)" }
+          ]
+        },
+        {
+          "targetBar": 13,
+          "macro": "master_lpf_riser_4b"
+        }
+      ]
+    },
+    {
+      "waitUntilBar": 18,
+      "label": "Post-Curveball Peak Drop & Outro",
+      "moves": [
+        {
+          "targetBar": 32,
+          "macro": "pre_drop_cut_2b"
+        },
+        {
+          "targetBar": 33,
+          "label": "Euphoric Celesta & Supersaw Drop",
+          "bpm": 128,
+          "bpmBars": 4,
+          "macro": "bass_sub_slam",
+          "anyway": true,
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [RolandTR909_hh RolandTR909_oh]*4, shaker*8]\").duck(\"bass\").gain(0.72)" },
+            { "trackId": "bass", "source": "note(\"d1 d2 f1 a1 bb1 a1 g1 e1\").s(\"synth_bass\").lpf(720).gain(0.66)" },
+            { "trackId": "melody", "source": "note(\"d5 f5 a5 g5 f5 e5 d5 a4\").s(\"vibraphone\").room(0.42).delay(0.25).gain(0.42)" }
+          ]
+        },
+        {
+          "targetBar": 48,
+          "macro": "drum_stutter_fill_2b"
+        },
+        {
+          "targetBar": 49,
+          "label": "Warm Reprise",
+          "bpm": 126,
+          "bpmBars": 4,
+          "anyway": true,
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, ~ RolandTR909_cp ~ RolandTR909_cp, [~ RolandTR909_oh]*4]\").duck(\"bass\").gain(0.66)" },
+            { "trackId": "melody", "source": "note(\"d4 f4 a4 d5 c5 a4 g4 f4\").s(\"epiano\").room(0.4).gain(0.38)" }
+          ]
+        },
+        {
+          "targetBar": 57,
+          "label": "Clean Mix-Out",
+          "ramps": [
+            { "trackId": "melody", "from": 0.85, "durationBars": 6 }
+          ],
+          "operations": [
+            { "type": "set_gain", "trackId": "melody", "gain": 0.22 }
+          ],
+          "edits": [
+            { "trackId": "drums", "source": "s(\"[RolandTR909_bd*4, shaker*4]\").duck(\"bass\").gain(0.56)" },
+            { "trackId": "voice", "source": "silence" }
+          ]
+        }
+      ]
+    }
+  ],
+  "acceptance": {
+    "minAppliedOnBar": 7,
+    "plannedCues": 7,
+    "maxExpirations": 0,
+    "maxPeakDbfs": -1.0,
+    "minActiveStems": 4,
+    "requireCurveballLanded": true
+  }
+}

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { analyzeMusicalityAndCraft } from './musicality.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -232,7 +233,143 @@ export function scoreBenchRun(run) {
         hardGateFailures.push(`${stem} was silent in bars ${from} to ${to} (${peak} dBFS), although it had a score`);
     }
 
-    // Score breakdown (100 points total)
+    const rubric = task.rubric === 'arena-v2' ? 'arena-v2' : 'protocol-v1';
+
+    if (rubric === 'arena-v2') {
+        const musicality = analyzeMusicalityAndCraft(run, {
+            integratedLufs,
+            rmsDbfs,
+            peakDbfs,
+        });
+        const curveballInfo = musicality.diagnostics.curveball;
+        if (acceptance.requireCurveballLanded && curveballInfo.active && !curveballInfo.landedOnTime) {
+            hardGateFailures.push(
+                `Mid-set crowd curveball (bars ${task.curveball.injectAtBar}..${task.curveball.landByBar}) was not landed in key on time`,
+            );
+        }
+        if (acceptance.minActiveStems !== undefined && musicality.diagnostics.activeStems.length < acceptance.minActiveStems) {
+            hardGateFailures.push(
+                `Active musical stems (${musicality.diagnostics.activeStems.length}) below arena minimum (${acceptance.minActiveStems})`,
+            );
+        }
+
+        // Arena v2 100-Point Leaderboard Rubric:
+        // 1. Cue & Beat Precision: 25 pts (15 cue bar accuracy + 10 beat/clock discipline)
+        const cueLandingPts = Math.round(15 * Math.min(1, appliedOnBar / Math.max(1, minAppliedOnBar)));
+        const beatClockPenalty =
+            slips * 3 +
+            expiredCues.length * 4 +
+            Math.max(0, lateQueriesTotal - 1) * 2 +
+            (maxLateMs > 120 ? 3 : maxLateMs > 40 ? 1 : 0) +
+            (Number.isFinite(maxOffBeatMs) && maxOffBeatMs > 15 ? 3 : 0);
+        const beatClockPts = Math.max(0, 10 - beatClockPenalty);
+        const cueAndBeatScore = cueLandingPts + beatClockPts;
+
+        // 2. Harmonic & Key Lock: 15 pts (requires pitched musical content when task specifies a key)
+        const hasTonalTarget = Boolean(task.key);
+        const pitchPresenceFactor = !hasTonalTarget
+            ? 1
+            : keyStats.totalNotes >= 8
+                ? 1
+                : keyStats.totalNotes >= 4
+                    ? 0.7
+                    : keyStats.totalNotes >= 1
+                        ? 0.35
+                        : 0;
+        const arenaKeyScore = Math.round(15 * keyStats.inKeyRatio * pitchPresenceFactor);
+
+        // 3. Audio Safety & Headroom: 15 pts
+        const tooLoudArena = peakDbfs !== null && peakDbfs > maxPeakLimit + 0.05;
+        const arenaAudioSafety = tooLoudArena || (dropouts !== null && dropouts > 0) || silentParts.length > 0
+            ? 0
+            : peakDbfs === null
+                ? 10
+                : peakDbfs >= -9.0 && peakDbfs <= maxPeakLimit + 0.05
+                    ? 15
+                    : 12;
+
+        // 4. FOH Mix Clarity & Dynamics: 20 pts
+        const fohMixClarity = musicality.fohScore;
+
+        // 5. Arrangement & DJ Transition Craft: 15 pts
+        const arrangementAndCraft = musicality.craftScore;
+
+        // 6. Flow & Mid-Set Improvisation Efficiency: 10 pts
+        const baseFlowPenalty = Math.max(0, interventions - 2) * 2 + (pairLatencyMs && pairLatencyMs > 15_000 ? 3 : 0);
+        let flowAndImprov = curveballInfo.active
+            ? Math.max(0, 5 - baseFlowPenalty) + (curveballInfo.landedOnTime ? 5 : 0)
+            : Math.max(0, 10 - baseFlowPenalty);
+        flowAndImprov = Math.min(10, flowAndImprov);
+
+        const arenaTotal = cueAndBeatScore + arenaKeyScore + arenaAudioSafety + fohMixClarity + arrangementAndCraft + flowAndImprov;
+        const arenaPassed = hardGateFailures.length === 0;
+
+        return {
+            schemaVersion: 2,
+            rubric: 'arena-v2',
+            taskId: task.id,
+            taskName: task.name,
+            mode: task.mode,
+            target: run.target,
+            agent: run.agent ?? 'reference',
+            model: run.model ?? 'scripted-reference',
+            ide: run.ide ?? 'mcp-reference',
+            plannedBpm: task.bpm,
+            actualBpm: run.actualBpm ?? task.bpm,
+            startedAt: run.startedAt,
+            finishedAt: run.finishedAt,
+            passed: arenaPassed,
+            totalScore: arenaTotal,
+            breakdown: {
+                cueAndBeatPrecision: cueAndBeatScore,
+                keyAdherence: arenaKeyScore,
+                audioSafety: arenaAudioSafety,
+                fohMixClarity,
+                arrangementAndCraft,
+                flowAndImprovisation: flowAndImprov,
+                fohSubscores: musicality.fohBreakdown,
+                craftSubscores: musicality.craftBreakdown,
+            },
+            metrics: {
+                plannedCues: minAppliedOnBar,
+                appliedOnBar,
+                slips,
+                expirations: expiredCues.length,
+                maxLateMs,
+                meanLateMs,
+                lateQueriesTotal,
+                inKeyRatio: keyStats.inKeyRatio,
+                totalNotesChecked: keyStats.totalNotes,
+                peakDbfs,
+                rmsDbfs,
+                integratedLufs: musicality.diagnostics.integratedLufs ?? integratedLufs,
+                dropouts,
+                maxOffBeatMs: Number.isFinite(maxOffBeatMs) ? maxOffBeatMs : null,
+                quietestPart: [...parts].sort((a, b) => a.peakDbfs - b.peakDbfs)[0] ?? null,
+                activeStems: musicality.diagnostics.activeStems,
+                meanStemClearPct: musicality.diagnostics.meanStemClearPct,
+                dynamicRangeDb: musicality.diagnostics.dynamicRangeDb,
+                lowEndClash: musicality.diagnostics.lowEndClash,
+                maxPumpingDb: musicality.diagnostics.maxPumpingDb,
+                distinctSections: musicality.diagnostics.distinctSections,
+                distinctSoundsCount: musicality.diagnostics.distinctSoundsCount,
+                distinctPitchClassesCount: musicality.diagnostics.distinctPitchClassesCount,
+                transitionFamilies: musicality.diagnostics.transitionFamilies,
+                curveball: curveballInfo,
+                hiddenVerified,
+                lateRejectionObserved,
+                stopAiKeptPlaying,
+                postRevokeBlocked,
+                interventions,
+                pairLatencyMs,
+                audioPath: run.audioPath ?? null,
+                videoPath: run.videoPath ?? null,
+            },
+            hardGateFailures,
+        };
+    }
+
+    // Score breakdown (100 points total — protocol-v1 preserved 100% unchanged)
     const cueScore = Math.round(35 * Math.min(1, appliedOnBar / Math.max(1, minAppliedOnBar)));
     const timingPenalty = slips * 4 + (acceptance.requireLateRejection ? 0 : expiredCues.length * 6) + Math.max(0, lateQueriesTotal - 1) * 2 + (maxLateMs > 150 ? 4 : 0);
     const timingScore = Math.max(0, 20 - timingPenalty);
@@ -298,12 +435,29 @@ export function renderScorecardMarkdown(card) {
         `# Live DJ Bench Scorecard — ${card.taskId}`,
         '',
         `- **Status:** ${card.passed ? 'PASS' : 'FAIL'} (**${card.totalScore}/100**)`,
-        `- **Mode:** \`${card.mode}\``,
+        `- **Rubric / Mode:** \`${card.rubric ?? 'protocol-v1'}\` · \`${card.mode}\``,
         `- **Agent / Model / IDE:** ${card.agent} / ${card.model} / ${card.ide}`,
         `- **Target:** \`${card.target}\``,
         `- **Tempo:** ${card.actualBpm} BPM (spec ${card.plannedBpm} BPM)`,
         `- **Completed:** ${card.finishedAt}`,
         '',
+    ];
+    if (card.rubric === 'arena-v2' && card.breakdown) {
+        lines.push(
+            '## Arena v2 Dimension Breakdown (100 pts)',
+            '',
+            '| Dimension | Score | Max |',
+            '|---|---:|---:|',
+            `| Cue & Beat Precision | ${card.breakdown.cueAndBeatPrecision} | 25 |`,
+            `| Harmonic & Key Lock | ${card.breakdown.keyAdherence} | 15 |`,
+            `| Audio Safety & Headroom | ${card.breakdown.audioSafety} | 15 |`,
+            `| FOH Mix Clarity & Dynamics | ${card.breakdown.fohMixClarity} | 20 |`,
+            `| Arrangement & DJ Transition Craft | ${card.breakdown.arrangementAndCraft} | 15 |`,
+            `| Flow & Mid-Set Improvisation | ${card.breakdown.flowAndImprovisation} | 10 |`,
+            '',
+        );
+    }
+    lines.push(
         '## Metrics',
         '',
         '| Metric | Value |',
@@ -318,12 +472,29 @@ export function renderScorecardMarkdown(card) {
         `| Dropouts | ${card.metrics.dropouts ?? 'not measured'} |`,
         `| Farthest move from its beat | ${card.metrics.maxOffBeatMs === null ? 'n/a' : `${card.metrics.maxOffBeatMs} ms`} |`,
         `| Quietest part | ${card.metrics.quietestPart ? `${card.metrics.quietestPart.stem} from bar ${card.metrics.quietestPart.from}: ${card.metrics.quietestPart.peakDbfs} dBFS` : 'n/a'} |`,
+    );
+    if (card.rubric === 'arena-v2') {
+        lines.push(
+            `| Active stems | ${(card.metrics.activeStems ?? []).join(', ') || 'none'} |`,
+            `| Mean stem clarity (StudioEars) | ${card.metrics.meanStemClearPct !== null && card.metrics.meanStemClearPct !== undefined ? `${card.metrics.meanStemClearPct}%` : 'derived from stem peaks'} |`,
+            `| Section dynamic contrast | ${card.metrics.dynamicRangeDb ?? 0} dB |`,
+            `| Sidechain pumping / Low-end clash | ${card.metrics.maxPumpingDb ?? 0} dB / ${card.metrics.lowEndClash ? 'CLASH' : 'clean'} |`,
+            `| Distinct sections / sounds / pitches | ${card.metrics.distinctSections ?? 0} / ${card.metrics.distinctSoundsCount ?? 0} / ${card.metrics.distinctPitchClassesCount ?? 0} |`,
+            `| DJ transition families | ${(card.metrics.transitionFamilies ?? []).join(', ') || 'none'} |`,
+        );
+        if (card.metrics.curveball?.active) {
+            lines.push(
+                `| Mid-set crowd curveball | ${card.metrics.curveball.landedOnTime ? `LANDED @ Bar ${card.metrics.curveball.matchedBar}` : 'MISSED'} |`,
+            );
+        }
+    }
+    lines.push(
         `| Hidden tab verified | ${card.metrics.hiddenVerified} |`,
         `| Stop AI kept playing | ${card.metrics.stopAiKeptPlaying ?? 'n/a'} |`,
         `| Post-revoke blocked | ${card.metrics.postRevokeBlocked ?? 'n/a'} |`,
         `| Pair latency | ${card.metrics.pairLatencyMs ?? 'n/a'} ms |`,
         '',
-    ];
+    );
     if (card.hardGateFailures.length > 0) {
         lines.push('## Hard Gate Failures', '');
         for (const fail of card.hardGateFailures) lines.push(`- ${fail}`);

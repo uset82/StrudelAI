@@ -316,3 +316,48 @@ Tracks sequential execution of the `#studio=arrange` Living Arrangement Studio u
 - [x] **A8.25** Write `test_living_arrangement_studio.ts` covering commands, orbit compilation, automation DSP, AI v2 patches, export/WAV encoding, and zero cold-blue CSS assertions.
 - [x] **A8.26** Write and run Playwright E2E + audio + 5-viewport visual QA suite (`tools/test-living-arrangement-browser.mjs`) at `1672×941`, `1920×1080`, `1440×900`, `1280×720`, and `390×844` verifying real audible PCM output, live meters, clip/automation/mixer/AI chat workflows, and zero console errors.
 - [x] **A8.27** Run full regression (`npx tsc --noEmit`, `npm run test:studio`, `npm run test:music-quality`, `npx tsx test_agent_validator.ts`, `npm run lint`), mark all verified boxes `[x]`, and deliver final visual walkthrough.
+
+
+---
+
+# Zero-Friction Live DJ Booth & Multi-AI Live DJ Arena Benchmark (`DJ3.01–DJ3.28`)
+
+## Phase DJ3.1 — Core Bug Fixes & Frame-0 Key Accuracy
+- [x] **DJ3.01** Claim `D:\Proyectos\StrudelAI-main\StrudelAI-main` in `../.delegator` and create branch `agy/live-dj-arena-v3` from newest `origin/main`.
+- [x] **DJ3.02** Fix undefined `prompt` crash in `detectSpecificSong`, `detectArtistOrConcept`, `getTemplateForPrompt` (`src/lib/music/genreTemplates.ts`), and `validateGeneratedTracks` (`src/lib/music/strudelValidation.ts`).
+- [x] **DJ3.03** Add regression unit tests in `test_music_quality.ts` covering prompt-less `validateGeneratedTracks(tracks)` across 5-stem live DJ scores.
+- [x] **DJ3.04** Seed initial `musicalKey` in `src/components/SonicInterface.tsx` via `detectScoreMusicalKey` (`src/lib/studio/songKey.ts`) and `seedHeardKey` (`src/hooks/useHeardKey.ts`) so Frame-0 displays the true key immediately.
+
+## Phase DJ3.2 — Lossless Stereo WAV + Built-In Synchronized Audio+Video Showcase Recorder
+- [x] **DJ3.05** Extend `TakeStart`, `TakeLog`, `TakeSummary`, and `TakeFiles` in `src/lib/studio/takeArchive.ts` with `startedAtMs`, `downbeatAtMs`, `endedAtMs`, `audioBytes`, `wavAudio`, and `videoBlob`.
+- [x] **DJ3.06** Build `src/lib/studio/showcaseVideoRecorder.ts` with post-gesture `AudioWorklet` stereo PCM `.wav` capture + `1280×720 @ 30 fps` Visualizer & HUD Canvas + `MediaStreamAudioDestinationNode` Audio+Video muxer (`.mp4` H.264/AAC preferred, `.webm` VP9/Opus fallback).
+- [x] **DJ3.07** Wire lossless `.wav` + optional `[ ] Record showcase video (with audio)` into `startMasterRecorder` / `startRecordedTake` in `src/components/SonicInterface.tsx`, preserving `0` cold `AudioContext`s and `0` cold `Worker`s.
+- [x] **DJ3.08** Update `Saved take` UI in `src/components/code3d/LiveTakePanel.tsx` with formatted duration + byte size + `#shortId` and explicit `Download WAV master`, `Download video (with audio)`, `Download WebM audio`, and `Download take log` controls.
+- [x] **DJ3.09** Extend and pass `tools/test-live-take-archive.mjs` asserting lossless WAV header/PCM integrity and non-silent stereo audio inside recorded showcase video blobs.
+
+## Phase DJ3.3 — Zero-Friction Live Improvisation & Batch MCP v1.3
+- [x] **DJ3.10** Create `src/lib/studio/djMacros.ts` implementing 7 beat-quantized live DJ macros (`pre_drop_cut_1b`, `pre_drop_cut_2b`, `dub_echo_throw`, `bass_swap_cut`, `bass_sub_slam`, `master_lpf_riser_4b`, `drum_stutter_fill_2b`).
+- [x] **DJ3.11** Add Bar-1 Opening Score Lock (`data-live-lock-opening`), 1-click Setlist JSON Import/Export (`data-live-import-setlist`, `data-live-export-setlist`), and 7 smoked-glass DJ Macro Pads (`strudel-optical-button`, zero cold blue) to `src/components/code3d/LiveTakePanel.tsx`.
+- [x] **DJ3.12** Extend `hostedPerformCommandSchema` (`src/lib/studio/hostedLanes.ts`) and `hosted_perform` (`src/lib/studio/hosted/mcp.ts`) to accept batched `moves[]` (up to 16 timed bar/beat moves per call) and `macro` shortcuts.
+- [x] **DJ3.13** Upgrade `/owner/{id}/sync` (`src/lib/studio/hosted/service.ts`) and `src/lib/studio/browser-perform.ts` to deliver & acknowledge up to `8` queued commands per sync cycle while preserving v1.1/v1.2 single-command backwards compatibility.
+- [x] **DJ3.14** Add read/draft-scoped `hosted_rehearse` MCP tool and expose privacy-safe `browserConnected` + `lastBrowserSyncAgoMs` room presence in `hosted_pair_request` and `hosted_help`, plus CLI subcommands (`rehearse`, `macro`, `batch-perform`) in `tools/studio-hosted/live-cli.mjs`.
+- [x] **DJ3.15** Add contract & integration tests in `test_studio_hosted_mcp.ts` covering batch `moves[]`, multi-command sync, `hosted_rehearse`, and `browserConnected`.
+
+## Phase DJ3.4 — FOH Sound Engineer Ears v2 & Structured Section Rehearsals
+- [x] **DJ3.16** Extend `src/lib/audio/ears.ts` with ~21 ms envelope tracking for `pumpingDb`, `lowEndClash` (`40–140 Hz` kick+bass overlap warning), `crestFactorDb`, and `fohHints`.
+- [x] **DJ3.17** Extend `src/lib/studio/rehearse.ts` and `src/components/code3d/LiveTakePanel.tsx` (`data-live-rehearsal-table`) to return and render per-section rehearsal rows (`bar`, `label`, `loudness`, `deltaLufs`, `peak`, `key`, `stemLufs`, `problems`).
+- [x] **DJ3.18** Add deterministic DSP unit tests in `test_studio_ears_and_rehearsal.ts` verifying `pumpingDb`, `lowEndClash`, and `buildSetRehearsalSection`.
+
+## Phase DJ3.5 — StrudelAI Live DJ Arena Benchmark v2 (Multi-Model × Multi-IDE)
+- [x] **DJ3.19** Build `tools/live-dj-bench/musicality.mjs` computing objective FOH Mix Clarity (`20 pts`) and Arrangement & DJ Craft (`15 pts`) scores plus mid-set `curveball` response evaluation.
+- [x] **DJ3.20** Upgrade `tools/live-dj-bench/score.mjs` with `rubric: "arena-v2"` (preserving `"protocol-v1"` 100% unchanged for the 7 existing tasks) and per-dimension scorecards.
+- [x] **DJ3.21** Upgrade `tools/live-dj-bench/run.mjs` and `tools/live-dj-bench/reference-agent.mjs` with mid-set `crowdRequest` prompt injection, automatic `master.wav` + optional `showcase` video archiving, `look_at_audio.py` spectrogram/waveform generation, and `--model` / `--ide` metadata tags.
+- [x] **DJ3.22** Author the 4 Season-1 Creative Arena tasks in `bench/live-dj/tasks/`: `arena-festive-deep-house-64.json`, `arena-berlin-acid-64.json`, `arena-afro-amapiano-64.json`, and `arena-crowd-curveball-64.json`.
+- [x] **DJ3.23** Build `tools/live-dj-bench/compare-runs.mjs` (`npm run bench:live-dj:compare`) to generate side-by-side `(Model × IDE)` comparison tables and update `docs/LIVE_DJ_BENCH.md`.
+- [x] **DJ3.24** Add unit tests (`test_live_dj_arena_scorer.ts`) proving a monotonous 1-note sine loop scores `< 55/100` on `arena-v2` while a multi-section, sidechained, FOH-balanced Deep House set scores `>= 90/100`.
+
+## Phase DJ3.6 — Full Regression, Live Benchmark Proof & Clean Hand-Off
+- [x] **DJ3.25** Pass static, unit, and production build checks (`npx tsc --noEmit`, `npm run lint`, `npm run test:studio`, `npm run test:studio-hosted`, `npm run test:studio-hosted-pairing`, `npm run test:music-quality`, `npx tsx test_agent_validator.ts`, and `npm run build`).
+- [x] **DJ3.26** Pass all 30 browser tests (`npm run test:browser`, 30/30 PASS, 0 failed) plus `tools/test-live-take-archive.mjs` and 5-viewport/cold-load checks (`0` cold `AudioContext`s, `0` cold `Worker`s, `0` cold-blue styles).
+- [x] **DJ3.27** Execute and pass end-to-end `bench:live-dj` runs across `protocol-v1` (`sunrise-64` **100/100**) and `arena-v2` (`arena-crowd-curveball-64` **100/100**, `arena-festive-deep-house-64` **98/100**) with verified `48 kHz` Stereo WAV (`-12.0 LUFS`, `-2.6 dBTP`) and `1280×720` H.264 + `48 kHz` Stereo AAC showcase `.mp4`.
+- [x] **DJ3.28** Clean temporary `scratch/` outputs, commit & push `agy/live-dj-arena-v3`, open Pull Request, switch back to `main`, release `../.delegator` claim, and publish final `walkthrough.md`.

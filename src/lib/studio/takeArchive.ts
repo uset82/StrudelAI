@@ -22,11 +22,35 @@ export type TakeStart = {
     takeId: string; source: string; bpm: number; bars: number; tailSeconds: number;
     sections: {bar: number; name: string}[]; mixer: Record<CodeMixChannel, CodeMixerStrip>;
     downbeatOffsetSeconds: number;
+    startedAtMs?: number;
+    downbeatAtMs?: number;
+    endedAtMs?: number;
     finalMix?: Partial<Record<InstrumentType, number>>;
 };
 export type TakeLog = LiveTakeSnapshot & { version: 1; start?: TakeStart; checkReport?: TakeCheckReport };
-type TakeFiles = { log: TakeLog; audio: Blob | null; filename: string };
-type TakeSummary = { room: string; takeId: string; savedAt: number; filename: string };
+export type TakeExtraMedia = {
+    audioBytes?: number;
+    durationSec?: number;
+    wavAudio?: Blob | null;
+    wavFilename?: string;
+    wavBytes?: number;
+    videoBlob?: Blob | null;
+    videoFilename?: string;
+    videoBytes?: number;
+};
+export type TakeFiles = { log: TakeLog; audio: Blob | null; filename: string } & TakeExtraMedia;
+export type TakeSummary = {
+    room: string;
+    takeId: string;
+    savedAt: number;
+    filename: string;
+    audioBytes?: number;
+    durationSec?: number;
+    wavFilename?: string;
+    wavBytes?: number;
+    videoFilename?: string;
+    videoBytes?: number;
+};
 
 const directory = 'takes';
 const files = 'files';
@@ -88,11 +112,33 @@ export class TakeArchive {
             await this.save(previous, null, '');
         }
     }
-    async save(log: TakeLog, audio: Blob | null, filename: string) {
+    async save(log: TakeLog, audio: Blob | null, filename: string, extras: TakeExtraMedia = {}) {
         const id = log.takeId;
         const key = [this.room,id];
-        const summary: TakeSummary = { room:this.room, takeId:id, savedAt:Date.now(), filename };
-        const data: TakeFiles = { log, audio, filename };
+        const audioBytes = extras.audioBytes ?? (audio ? audio.size : undefined);
+        const wavBytes = extras.wavBytes ?? (extras.wavAudio ? extras.wavAudio.size : undefined);
+        const videoBytes = extras.videoBytes ?? (extras.videoBlob ? extras.videoBlob.size : undefined);
+        const durationSec = extras.durationSec ?? (log.elapsedSeconds > 0 ? Math.round(log.elapsedSeconds * 10) / 10 : undefined);
+        const summary: TakeSummary = {
+            room:this.room,
+            takeId:id,
+            savedAt:Date.now(),
+            filename,
+            ...(audioBytes !== undefined ? { audioBytes } : {}),
+            ...(durationSec !== undefined ? { durationSec } : {}),
+            ...(extras.wavFilename ? { wavFilename: extras.wavFilename, ...(wavBytes !== undefined ? { wavBytes } : {}) } : {}),
+            ...(extras.videoFilename ? { videoFilename: extras.videoFilename, ...(videoBytes !== undefined ? { videoBytes } : {}) } : {}),
+        };
+        const data: TakeFiles = {
+            log,
+            audio,
+            filename,
+            ...extras,
+            ...(audioBytes !== undefined ? { audioBytes } : {}),
+            ...(wavBytes !== undefined ? { wavBytes } : {}),
+            ...(videoBytes !== undefined ? { videoBytes } : {}),
+            ...(durationSec !== undefined ? { durationSec } : {}),
+        };
         try {
             const db = await database();
             await new Promise<void>((resolve, reject) => {

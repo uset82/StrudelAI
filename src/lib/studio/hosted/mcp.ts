@@ -1,4 +1,5 @@
 import { STUDIO_TRACKS } from '../commands';
+import { DJ_MACRO_IDS } from '../djMacros';
 import {
     HOSTED_CUE_KINDS,
     HOSTED_LANES,
@@ -65,8 +66,8 @@ export const HOSTED_MCP_RESOURCES: readonly HostedMcpResourceDefinition[] = Obje
             '   - **Shape the sound.** `set_strip` moves one control of a stem or of `master`: `low`, `mid`, `high` (0 cuts, 1 is flat, 2 is +6 dB), `filter` (-1 dark, 0 off, 1 thin), `echo`, `reverb`, `volume` (0 to 1) and `stutter` (a slice of 1, 0.5, 0.25 or 0.125 beats). `durationBars` lets it glide. Bass swap: `{type: "set_strip", trackId: "bass", control: "low", value: 0}` on one downbeat, `value: 1` on another. Filter build: `{type: "set_strip", trackId: "master", control: "filter", from: -0.9, value: 0, durationBars: 8}`. Echo throw on the last beat: `{targetBar: 16, beat: 4, forBeats: 1, operations: [{type: "set_strip", trackId: "melody", control: "echo", value: 1}]}`. `mix.tone` in `hosted_take_status` lists every control that is away from rest.',
             '   - **Change the tempo.** A setlist cue of kind `tempo` takes `bpm` and, to glide there, `durationBars`: `{id: "up", bar: 49, kind: "tempo", label: "Up to 174", bpm: 174, durationBars: 8}`. In Performer mode: `{targetBar: 49, bpm: 174, bpmBars: 8}`. All other cues keep their bars, the echo and the stutter follow, and `bpm` in `hosted_take_status` is the tempo at that moment. A `go_back` leaves the tempo plan as it is.',
             '   - **The musician\'s own sounds.** `ownSounds` in `hosted_take_status` lists recordings they brought along, such as `my_vocal`. A loop of two bars plays in time as `s("my_loop").loopAt(2)`, cut into eighths as `s("my_loop").loopAt(2).chop(16)`.',
-            '   - **Listen while you play.** `hearing` in `hosted_take_status` is what the last 8 seconds really sound like, after the faders and tone controls: `loudness` (LUFS), `peak` (dBFS, before the limiter at -1), the `low`, `mid` and `high` level, the `key`, and `dropouts` in the speakers. `clear` says in how much of its playing time a stem is not covered by the rest: parts of a balanced mix are above 40, and below 25 a stem is hard to hear. `notes` name that stem and what covers it. Raise its gain, cut the lows or mids of what covers it, or move it to another octave, and read `hearing` again 8 seconds later.',
-            '   - **Listen before the crowd does.** `{rehearse: true, source: "…"}` plays four bars of a score into memory, about two seconds of work. Then read `rehearsals` in `hosted_take_status`: `problems`, `notes`, the `key`, and for the mix and each stem the `loudness` (LUFS), `peak` (dBFS) and the `low`, `mid` and `high` level. Fix what is off and rehearse again. Every timed score is rehearsed too: with a problem it ends as `expired` with "Held back: …". Correct it, or send it again with `anyway: true` if you meant it.',
+            '   - **Listen while you play.** `hearing` in `hosted_take_status` is what the last 8 seconds really sound like, after the faders and tone controls: `loudness` (LUFS), `peak` (dBFS, before the limiter at -1), `crestFactorDb`, the `low`, `mid` and `high` level, the `key`, `dropouts` in the speakers, `pumpingDb` (sidechain envelope groove on bass/melody), and `lowEndClash` (simultaneous 40-140 Hz sub overlap between drums and bass). `clear` says in how much of its playing time a stem is not covered by the rest: parts of a balanced mix are above 40, and below 25 a stem is hard to hear. `notes` name that stem and what covers it.',
+            '   - **Listen before the crowd does (`hosted_rehearse`).** Call `hosted_rehearse({ source })` or `hosted_rehearse({ sections: [...] })` with only `read` or `draft` scope—even before Performer mode or Start! It plays four bars into memory (~2s) with zero speaker sound and returns `loudness` (LUFS), `peak` (dBFS), `key`, per-stem levels, and delta-LUFS jumps across sections. In Performer mode, `hosted_perform` also supports `macro` shortcuts (`pre_drop_cut_1b`, `pre_drop_cut_2b`, `dub_echo_throw`, `bass_swap_cut`, `bass_sub_slam`, `drum_stutter_fill_2b`, `master_lpf_riser_4b`) and batched `moves: [...]` (up to 16 timed bar/beat moves in one round-trip).',
             '4. **Keep the studio window visible (F-036 + F-027).** Check `hosted_take_status` for `pageVisible`, `workerClockActive`, `lateQueriesLastSec`, and `timingRisk`. Although the dedicated worker clock keeps Strudel running in hidden tabs, keeping the studio visible avoids OS/browser audio throttling.',
             '5. **Review-gated vs Performer mode.** By default, stage full setlists (`hosted_setlist_propose`) including optional pre-approved co-pilot `slot` cues filled via `hosted_slot_fill`, or stage track drafts (`hosted_draft_propose`). Opt-in Performer mode (`hosted_perform`, `hosted_take_control`) activates only when the musician explicitly enables the toggle for 5-60 min and obeys guardrails (-1 dBFS master limiter, Strudel validation, <= 1 score/bar, <= 8 mixer ops/bar, stem gain <= 1.0, instant Stop AI / Esc revoke). When something sounds wrong, `hosted_take_control` with `go_back` brings the safe loop back on the next bar, score and mixer; the set goes on at its next score cue. `save_loop` keeps a good moment as that loop. Until then it is the opening of the take.',
         ].join('\n'),
@@ -251,6 +252,40 @@ const MCP_LIVE_RAMP_SCHEMA = {
         durationBars: MCP_DURATION_SCHEMA,
     },
     required: ['trackId', 'from', 'durationBars'],
+    additionalProperties: false,
+};
+
+const MCP_PERFORM_MOVE_SCHEMA = {
+    type: 'object',
+    description: 'One timed Performer move inside moves[] (requires targetBar or timing).',
+    properties: {
+        label: { type: 'string', minLength: 1, maxLength: 160 },
+        timing: MCP_LIVE_TIMING_SCHEMA,
+        targetBar: { type: 'integer', minimum: 1, maximum: 4096 },
+        beat: MCP_BEAT_SCHEMA,
+        forBeats: MCP_FOR_BEATS_SCHEMA,
+        source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
+        edits: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 5,
+            items: {
+                type: 'object',
+                properties: {
+                    trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                    source: { type: 'string', minLength: 1, maxLength: 4096, description: STEM_SOURCE },
+                },
+                required: ['trackId', 'source'],
+                additionalProperties: false,
+            },
+        },
+        operations: { type: 'array', minItems: 1, maxItems: 8, items: MCP_MIXER_OP_SCHEMA },
+        ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
+        macro: { type: 'string', enum: [...DJ_MACRO_IDS], description: 'Quantized DJ macro shortcut (expands to beat-placed mixer ops + forBeats auto-restore).' },
+        bpm: { type: 'integer', minimum: 40, maximum: 240 },
+        bpmBars: MCP_DURATION_SCHEMA,
+        anyway: { type: 'boolean', const: true },
+    },
     additionalProperties: false,
 };
 
@@ -916,6 +951,18 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
                 },
                 operations: { type: 'array', minItems: 1, maxItems: 8, items: MCP_MIXER_OP_SCHEMA },
                 ramps: { type: 'array', minItems: 1, maxItems: 5, items: MCP_LIVE_RAMP_SCHEMA },
+                macro: {
+                    type: 'string',
+                    enum: [...DJ_MACRO_IDS],
+                    description: 'Quantized live DJ macro shortcut (pre_drop_cut_1b, pre_drop_cut_2b, dub_echo_throw, bass_swap_cut, bass_sub_slam, drum_stutter_fill_2b, master_lpf_riser_4b).',
+                },
+                moves: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 16,
+                    items: MCP_PERFORM_MOVE_SCHEMA,
+                    description: 'Batch up to 16 timed bar/beat moves (e.g. filter riser + echo throw + 2-beat cut + drop score) in one single round-trip.',
+                },
                 bpm: { type: 'integer', minimum: 40, maximum: 240, description: 'New tempo. Inside a take it needs targetBar or timing. Every later cue keeps its bar.' },
                 bpmBars: { ...MCP_DURATION_SCHEMA, description: 'Bars over which the tempo glides to bpm. Without it the tempo jumps on the beat.' },
                 rehearse: { type: 'boolean', const: true, description: 'Play the first four bars of source or edits into memory only. Nothing is armed or heard. The report is in rehearsals of hosted_take_status.' },
@@ -983,6 +1030,54 @@ export const HOSTED_MCP_TOOLS: readonly HostedMcpToolDefinition[] = Object.freez
         inputSchema: {
             type: 'object',
             properties: { style: { type: 'string', maxLength: 80, description: 'A genre or a musician, such as "bossa nova", "cumbia" or "Hans Zimmer".' } },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+        name: 'hosted_rehearse',
+        title: 'Silently rehearse a score or multi-section setlist into memory',
+        description:
+            'Plays four bars of a score (or 1-16 setlist sections) into memory in the paired browser with zero audible speaker output and zero track edits (read or draft scope; works before Performer mode and before Start). Waits up to waitMs (default 12000) and returns loudness (LUFS), peak (dBFS), key, per-stem levels, problems, and delta-LUFS jumps across sections.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
+                edits: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 5,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            trackId: { type: 'string', enum: [...STUDIO_TRACKS] },
+                            source: { type: 'string', minLength: 1, maxLength: 4096, description: STEM_SOURCE },
+                        },
+                        required: ['trackId', 'source'],
+                        additionalProperties: false,
+                    },
+                },
+                sections: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 16,
+                    items: {
+                        type: 'object',
+                        properties: {
+                            bar: { type: 'integer', minimum: 1, maximum: 4096 },
+                            label: { type: 'string', minLength: 1, maxLength: 160 },
+                            source: { type: 'string', minLength: 1, maxLength: 32768, description: SCORE_SOURCE },
+                        },
+                        required: ['bar', 'source'],
+                        additionalProperties: false,
+                    },
+                    description: 'Ordered setlist score sections to rehearse sequentially for gain-staging and delta-LUFS checks.',
+                },
+                bar: { type: 'integer', minimum: 1, maximum: 4096 },
+                bpm: { type: 'integer', minimum: 40, maximum: 240 },
+                waitMs: { type: 'integer', minimum: 0, maximum: 25000, description: 'Long-poll wait for rehearsal report in ms (default 12000, max 25000; 0 returns pending receipt).' },
+                requestId: MCP_REQUEST_ID_SCHEMA,
+            },
             additionalProperties: false,
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1196,6 +1291,8 @@ async function dispatchHostedMcpTool(
             return (await service.mcpSoundSearch(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
         case 'hosted_style_guide':
             return (await service.mcpStyleGuide(mcpSessionId, args as Record<string, unknown>, context)) as unknown as Record<string, unknown>;
+        case 'hosted_rehearse':
+            return await service.mcpRehearse(mcpSessionId, args, context);
         case 'hosted_help':
             return (await service.mcpHelp(mcpSessionId, context)) as unknown as Record<string, unknown>;
         default:

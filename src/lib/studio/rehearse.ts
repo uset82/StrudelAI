@@ -108,6 +108,48 @@ export function rehearsalSummary({ stems, mix, key, problems, notes }: Rehearsal
     return [`No problems. ${Math.round(mix.loudness)} LUFS (${levels.join(', ')})${key ? `, ${key}` : ''}.`, ...notes].join(' ');
 }
 
+export type SetRehearsalSection = {
+    bar: number;
+    label: string;
+    loudness: number;
+    peak: number;
+    deltaLufs: number | null;
+    key: string | null;
+    stemLufs: Partial<Record<InstrumentType, number>>;
+    problems: string[];
+    notes: string[];
+};
+
+export function buildSetRehearsalSection(
+    bar: number,
+    label: string,
+    report: Rehearsal,
+    previousLoudness: number | null,
+): SetRehearsalSection {
+    const loudness = Math.round(report.mix.loudness * 10) / 10;
+    const peak = Math.round(report.mix.peak * 10) / 10;
+    const deltaLufs = previousLoudness === null || !Number.isFinite(previousLoudness) || !Number.isFinite(loudness)
+        ? null
+        : Math.round((loudness - previousLoudness) * 10) / 10;
+    const stemLufs: Partial<Record<InstrumentType, number>> = {};
+    for (const [stem, reading] of Object.entries(report.stems) as [InstrumentType, SoundReading][]) {
+        if (reading && Number.isFinite(reading.loudness) && reading.loudness > INAUDIBLE) {
+            stemLufs[stem] = Math.round(reading.loudness * 10) / 10;
+        }
+    }
+    return {
+        bar,
+        label,
+        loudness,
+        peak,
+        deltaLufs,
+        key: report.key,
+        stemLufs,
+        problems: report.problems.map((p) => p.text),
+        notes: [...report.notes],
+    };
+}
+
 export type RenderedCheck = RenderedScore & { missing: MissingSounds };
 type Place = { code: string; from: number; secondsPerBar: number };
 type Options = {
