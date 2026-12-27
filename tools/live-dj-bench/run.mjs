@@ -2,8 +2,8 @@
 // Live DJ Bench Runner: drives the Studio browser and an external MCP agent for a standard task,
 // enforces localhost-only auto-approve guardrails, collects metrics, and writes scorecards.
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -73,14 +73,31 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
 
 function parseArgs(argv) {
-    const out = { target: 'http://127.0.0.1:3172', task: 'sunrise-64', agent: 'reference', headed: false, human: false, updateLeaderboard: false, bpm: null, outDir: null };
+    const out = {
+        target: 'http://127.0.0.1:3172',
+        task: 'sunrise-64',
+        agent: 'reference',
+        model: null,
+        ide: null,
+        headed: false,
+        human: false,
+        saveWav: false,
+        recordVideo: false,
+        updateLeaderboard: false,
+        bpm: null,
+        outDir: null,
+    };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--target') out.target = argv[++i];
         else if (a === '--task') out.task = argv[++i];
         else if (a === '--agent') out.agent = argv[++i];
+        else if (a === '--model') out.model = argv[++i];
+        else if (a === '--ide') out.ide = argv[++i];
         else if (a === '--headed') out.headed = true;
         else if (a === '--human') out.human = true;
+        else if (a === '--save-wav') out.saveWav = true;
+        else if (a === '--record-video') out.recordVideo = true;
         else if (a === '--update-leaderboard') out.updateLeaderboard = true;
         else if (a === '--bpm') out.bpm = Number(argv[++i]);
         else if (a === '--out-dir') out.outDir = argv[++i];
@@ -278,6 +295,12 @@ async function main() {
         if (!(await checkTakeBox.isChecked())) await checkTakeBox.check();
         const autoDlBox = page.locator('[data-live-auto-download]');
         if (await autoDlBox.isChecked()) await autoDlBox.uncheck();
+        const videoBox = page.locator('[data-live-record-video]');
+        if (await videoBox.isVisible().catch(() => false)) {
+            if (opts.recordVideo && !(await videoBox.isChecked())) await videoBox.check();
+            else if (!opts.recordVideo && (await videoBox.isChecked())) await videoBox.uncheck();
+        }
+        await page.evaluate(() => { delete globalThis.__aetherCrowdRequest; }).catch(() => {});
 
         // Unlock Web Audio + Worker clock cleanly on user click via Run mix.
         await page.locator('[data-code-run-mix]').click();
@@ -289,6 +312,9 @@ async function main() {
             BENCH_TARGET_URL: opts.target,
             BENCH_TASK_FILE: taskPath,
             BENCH_RESULT_FILE: agentResultFile,
+            BENCH_ROOM: room,
+            ...(opts.model ? { BENCH_MODEL: opts.model } : {}),
+            ...(opts.ide ? { BENCH_IDE: opts.ide } : {}),
         };
         if (opts.agent === 'reference') {
             agentProc = spawn(process.execPath, [join(__dirname, 'reference-agent.mjs')], {
@@ -314,6 +340,7 @@ async function main() {
         const rmsSamples = [];
         let stopAiTriggered = false;
         let stopAiKeptPlaying = undefined;
+        let curveballInjected = false;
         let takeStarted = false;
         let copilotArmed = false;
         let lateWarningsAtTakeStart = 0;
@@ -418,6 +445,25 @@ async function main() {
                 hiddenVerified = true;
             }
 
+            // Inject mid-set Crowd Curveball into the venue booth monitor so hosted_take_status surfaces crowdRequest.
+            if (
+                task.curveball &&
+                !curveballInjected &&
+                !detachedForHidden &&
+                liveProbe?.state === 'running' &&
+                liveProbe.bar >= Number(task.curveball.injectAtBar ?? 17)
+            ) {
+                const payload = {
+                    id: task.curveball.id ?? 'crowd-curveball-1',
+                    injectedAtBar: Number(task.curveball.injectAtBar ?? 17),
+                    landByBar: Number(task.curveball.landByBar ?? 33),
+                    prompt: String(task.curveball.prompt ?? ''),
+                    ...(task.curveball.constraints ? { constraints: task.curveball.constraints } : {}),
+                };
+                await page.evaluate((req) => { globalThis.__aetherCrowdRequest = req; }, payload).catch(() => {});
+                curveballInjected = true;
+            }
+
             // Trigger Stop AI mid-set for performer-64.
             if (autoApprove && loopback && !detachedForHidden && task.mode === 'performer' && task.stopAiAtBar && !stopAiTriggered && liveProbe?.state === 'running' && liveProbe.bar >= task.stopAiAtBar) {
                 const stopAiBtn = page.locator('[data-performer-stop-ai]');
@@ -463,6 +509,54 @@ async function main() {
         const finalData = rawCdp ? await rawCdp.evalJs(readFinalExpr) : await page.evaluate(readFinalExpr);
         const lateWarningsDuringTake = Math.max(0, Number(finalData.lateQueriesTotal || 0) - lateWarningsAtTakeStart);
 
+        let savedAudioPath = null;
+        let savedVideoPath = null;
+        const shouldArchiveMedia = !detachedForHidden && (opts.saveWav || opts.recordVideo || task.rubric === 'arena-v2');
+        if (shouldArchiveMedia && takeStarted) {
+            try {
+                const wavBtn = page.locator('[data-live-download-wav]');
+                await page.waitForFunction(() => {
+                    const btn = document.querySelector('[data-live-download-wav]');
+                    return Boolean(btn && !btn.hasAttribute('disabled'));
+                }, { timeout: 12_000 });
+                const [wavDl] = await Promise.all([
+                    page.waitForEvent('download', { timeout: 20_000 }),
+                    wavBtn.click(),
+                ]);
+                const wavTmp = await wavDl.path();
+                if (wavTmp) {
+                    savedAudioPath = join(outDir, 'master.wav');
+                    copyFileSync(wavTmp, savedAudioPath);
+                    const lookScript = join(REPO_ROOT, '.agents', 'skills', 'audio-listening', 'scripts', 'look_at_audio.py');
+                    if (existsSync(lookScript)) {
+                        try {
+                            execFileSync('python', [lookScript, savedAudioPath, '--outdir', outDir, '--json'], {
+                                timeout: 25_000,
+                                stdio: 'ignore',
+                            });
+                        } catch { /* optional spectrogram render */ }
+                    }
+                }
+                if (opts.recordVideo) {
+                    const videoBtn = page.locator('[data-live-download-video]');
+                    if (await videoBtn.isVisible().catch(() => false)) {
+                        const [vidDl] = await Promise.all([
+                            page.waitForEvent('download', { timeout: 20_000 }),
+                            videoBtn.click(),
+                        ]);
+                        const vidTmp = await vidDl.path();
+                        const ext = vidDl.suggestedFilename().endsWith('.mp4') ? 'mp4' : 'webm';
+                        if (vidTmp) {
+                            savedVideoPath = join(outDir, `showcase.${ext}`);
+                            copyFileSync(vidTmp, savedVideoPath);
+                        }
+                    }
+                }
+            } catch {
+                // Media archiving is best-effort if the tab closed early.
+            }
+        }
+
         let agentReport = null;
         if (existsSync(agentResultFile)) {
             agentReport = JSON.parse(readFileSync(agentResultFile, 'utf8'));
@@ -476,8 +570,8 @@ async function main() {
             task,
             target: opts.target,
             agent: agentReport?.agent ?? opts.agent,
-            model: agentReport?.model ?? 'unknown',
-            ide: agentReport?.ide ?? 'unknown',
+            model: opts.model ?? agentReport?.model ?? 'unknown',
+            ide: opts.ide ?? agentReport?.ide ?? 'unknown',
             actualBpm,
             startedAt,
             finishedAt: new Date().toISOString(),
@@ -491,6 +585,9 @@ async function main() {
             meanRmsDbfs: effectiveMeanRms,
             dropouts: finalData.dropouts ?? null,
             stemPeaks: finalData.stemPeaks ?? {},
+            hearingSnapshots: agentReport?.hearingSnapshots ?? [],
+            ...(savedAudioPath ? { audioPath: savedAudioPath } : {}),
+            ...(savedVideoPath ? { videoPath: savedVideoPath } : {}),
             stopAiKeptPlaying,
             interventions,
             agentReport,

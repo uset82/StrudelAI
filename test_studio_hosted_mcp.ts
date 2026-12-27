@@ -139,6 +139,7 @@ test('official MCP SDK Client over Streamable HTTP initializes, lists 7 tools, r
                     'hosted_take_control',
                     'hosted_sound_search',
                     'hosted_style_guide',
+                    'hosted_rehearse',
                     'hosted_help',
                 ],
             );
@@ -446,10 +447,10 @@ test('hosted MCP lifecycle & security across File & PGlite: serverless stateless
             const unpaired = makeSdkClient('203.0.113.81');
             await unpaired.client.connect(unpaired.transport);
             try {
-                assert.equal((await unpaired.client.listTools()).tools.length, 24);
+                assert.equal((await unpaired.client.listTools()).tools.length, 25);
                 // F-023: Unpaired MCP session outlives a 5-min pair request and expires at 15 min.
                 now += 5 * 60_000;
-                assert.equal((await unpaired.client.listTools()).tools.length, 24);
+                assert.equal((await unpaired.client.listTools()).tools.length, 25);
                 now += 10 * 60_000; // reaches 15-min unpairedMcpTtlMs expiry while still unpaired!
                 await assert.rejects(
                     () => unpaired.client.listTools(),
@@ -2161,6 +2162,14 @@ test('DJB-003 / DJB-004 / DJB-005: hosted_help tool parity, explicit MCP JSON sc
             hasStructuredSchema((byName.get('hosted_perform')?.properties?.ramps as { items?: Record<string, unknown> } | undefined)?.items),
             'hosted_perform.ramps[]',
         );
+        assert.ok(
+            hasStructuredSchema((byName.get('hosted_perform')?.properties?.moves as { items?: Record<string, unknown> } | undefined)?.items),
+            'hosted_perform.moves[]',
+        );
+        assert.ok(
+            hasStructuredSchema((byName.get('hosted_rehearse')?.properties?.sections as { items?: Record<string, unknown> } | undefined)?.items),
+            'hosted_rehearse.sections[]',
+        );
 
         // DJB-005: Room-scoped pair requests are only visible to owners polling the matching room.
         const scopedReq = await client.callTool({
@@ -2192,6 +2201,297 @@ test('DJB-003 / DJB-004 / DJB-005: hosted_help tool parity, explicit MCP JSON sc
         assert.equal(matched.length, 1);
         assert.equal(matched[0].requestId, 'room-scoped-1');
         assert.equal(matched[0].room, 'dj-room-alpha');
+
+        // v1.3 Room Presence: after polling dj-room-alpha, browserConnected is true for dj-room-alpha and false for an unpolled room.
+        const presenceAlpha = await client.callTool({
+            name: 'hosted_pair_request',
+            arguments: { requestId: 'room-scoped-1', room: 'dj-room-alpha' },
+        });
+        assert.equal(presenceAlpha.isError, false);
+        assert.equal((presenceAlpha.structuredContent as { browserConnected?: boolean }).browserConnected, true);
+        assert.equal(typeof (presenceAlpha.structuredContent as { lastBrowserSyncAgoMs?: number }).lastBrowserSyncAgoMs, 'number');
+
+        const presenceUnopened = await client.callTool({
+            name: 'hosted_pair_request',
+            arguments: { clientLabel: 'Antigravity', room: 'dj-room-unopened', requestId: 'room-scoped-2' },
+        });
+        assert.equal(presenceUnopened.isError, false);
+        assert.equal((presenceUnopened.structuredContent as { browserConnected?: boolean }).browserConnected, false);
+        assert.equal((presenceUnopened.structuredContent as { lastBrowserSyncAgoMs?: number | null }).lastBrowserSyncAgoMs, null);
+    } finally {
+        await client.close();
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test('v1.3 Live DJ Zero-Friction MCP: pre-take hosted_rehearse (read scope), batched hosted_perform moves[] + macro shortcuts, and multi-command owner sync (maxCommands=8)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'strudel-mcp-v13-'));
+    const store = new FileHostedPairingStore({ filePath: join(dir, 'hosted-store.json') });
+    let now = Date.UTC(2026, 11, 27, 9, 0, 0);
+    const route = createHostedPairingNextRoute({
+        getEnv: () => ({
+            NODE_ENV: 'production',
+            NETLIFY: 'true',
+            [HOSTED_PAIRING_ENABLED_ENV]: '1',
+            [HOSTED_PAIRING_ORIGINS_ENV]: PROD_ORIGIN,
+            [HOSTED_PAIRING_RATE_KEY_SECRET_ENV]: TEST_RATE_SECRET,
+        }),
+        createDurableStore: () => store,
+        createRateLimiter: () => new FixedWindowRateLimiter(),
+        now: () => now,
+    });
+
+    const ownerJson = async <T>(path: string, body: unknown, token?: string) => {
+        const res = await route.handleRequest(
+            new Request(`https://strudelai.netlify.app${PREFIX}${path}`, {
+                method: 'POST',
+                headers: {
+                    Origin: PROD_ORIGIN,
+                    'Content-Type': 'application/json',
+                    [NETLIFY_CLIENT_IP_HEADER]: '198.51.100.42',
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                },
+                body: JSON.stringify(body),
+            }),
+        );
+        return { status: res.status, payload: (await res.json()) as { ok: true; result: T } };
+    };
+
+    const transport = new StreamableHTTPClientTransport(
+        new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+        {
+            fetch: async (input, init) => {
+                const url = typeof input === 'string' ? input : input.toString();
+                const headers = new Headers(init?.headers);
+                headers.set(NETLIFY_CLIENT_IP_HEADER, '203.0.113.42');
+                return await route.handleRequest(new Request(url, { ...init, headers }));
+            },
+        },
+    );
+    const client = new Client({ name: 'v13-batch-dj-client', version: '1.3.0' });
+    await client.connect(transport);
+
+    try {
+        // 1. Start a read+draft ONLY session (Performer control NOT active yet) and verify hosted_rehearse works!
+        const startedRead = (await ownerJson<HostedStartPairingResult>('/pair/start', {
+            projectId: 'v13-room',
+            scopes: ['read', 'draft'],
+            snapshot: SNAPSHOT_REV3,
+        })).payload.result;
+
+        const redeemedRead = await client.callTool({
+            name: 'hosted_pair_redeem',
+            arguments: { code: startedRead.code },
+        });
+        assert.equal(redeemedRead.isError, false);
+
+        // Non-blocking hosted_rehearse (waitMs: 0) succeeds under read+draft scope without Performer control!
+        const rehQueued = await client.callTool({
+            name: 'hosted_rehearse',
+            arguments: {
+                requestId: 'reh-pre-1',
+                waitMs: 0,
+                sections: [
+                    { bar: 1, label: 'Intro', source: 'stack(\n // drums\n s("bd*4").gain(0.75),\n // bass\n note("f1 c2").s("sawtooth").lpf(220).gain(0.65)\n)' },
+                    { bar: 17, label: 'Drop', source: 'stack(\n // drums\n s("bd*4, ~ cp ~ cp").gain(0.82),\n // bass\n note("f1 f1 ab1 c2").s("sawtooth").lpf(340).gain(0.72)\n)' },
+                ],
+            },
+        });
+        assert.equal(rehQueued.isError, false);
+        assert.equal((rehQueued.structuredContent as { status: string }).status, 'pending');
+
+        // Browser sync delivers the rehearse command even without perform/control scope, then publishes rehearsal sections.
+        const syncReh1 = (await ownerJson<HostedSyncResult>(`/owner/${startedRead.sessionId}/sync`, {
+            snapshot: SNAPSHOT_REV3,
+            maxCommands: 8,
+        }, startedRead.ownerToken)).payload.result;
+        assert.equal(syncReh1.command?.requestId, 'reh-pre-1');
+        assert.equal(syncReh1.commands?.length, 1);
+
+        const rehearsedTakeStatus = {
+            takeId: '',
+            state: 'idle' as const,
+            bar: 0,
+            endBar: 64,
+            bpm: 124,
+            phrase: 1,
+            beatInBar: 1,
+            section: 'Idle',
+            recording: false,
+            elapsedSeconds: 0,
+            hearing: {
+                seconds: 8,
+                key: 'F minor',
+                mix: { loudness: -11.4, peak: -1.3, low: -14.2, mid: -15.0, high: -21.0, crestFactorDb: 9.8 },
+                stems: {
+                    drums: { loudness: -13.5, peak: -2.1, low: -15.1, mid: -17.2, high: -22.0, clear: 88, crestFactorDb: 11.4 },
+                    bass: { loudness: -14.8, peak: -4.2, low: -15.4, mid: -24.0, high: -38.0, clear: 79, pumpingDb: 6.4, crestFactorDb: 8.9 },
+                },
+                dropouts: 0,
+                notes: [],
+                lowEndClash: false,
+                fohHints: [],
+            },
+            rehearsals: [
+                {
+                    requestId: 'reh-pre-1',
+                    bar: 1,
+                    problems: [],
+                    notes: [],
+                    key: 'F minor',
+                    mix: { loudness: -11.2, peak: -1.2, low: -14.0, mid: -15.2, high: -21.4 },
+                    stems: {
+                        drums: { loudness: -13.4, peak: -2.0, low: -15.0, mid: -17.0, high: -22.0 },
+                        bass: { loudness: -14.6, peak: -4.0, low: -15.2, mid: -24.0, high: -38.0 },
+                    },
+                    sections: [
+                        { bar: 1, label: 'Intro', loudness: -13.1, peak: -1.8, deltaLufs: null, key: 'F minor', stemLufs: { drums: -14.5, bass: -16.2 }, problems: [], notes: [] },
+                        { bar: 17, label: 'Drop', loudness: -11.2, peak: -1.2, deltaLufs: 1.9, key: 'F minor', stemLufs: { drums: -13.4, bass: -14.6 }, problems: [], notes: [] },
+                    ],
+                },
+            ],
+            nextCues: [],
+            ledgerTail: [],
+            levels: null,
+        };
+
+        await ownerJson<HostedSyncResult>(`/owner/${startedRead.sessionId}/sync`, {
+            snapshot: { ...SNAPSHOT_REV3, takeStatus: rehearsedTakeStatus },
+            commandAcks: [{ requestId: 'reh-pre-1', status: 'scheduled' }],
+            commandUpdates: [{ requestId: 'reh-pre-1', status: 'completed' }],
+            maxCommands: 8,
+        }, startedRead.ownerToken);
+
+        const tsOut = await client.callTool({ name: 'hosted_take_status', arguments: {} });
+        assert.equal(tsOut.isError, false);
+        const tsData = tsOut.structuredContent as {
+            hearing?: { lowEndClash?: boolean; stems?: { bass?: { pumpingDb?: number } } };
+            rehearsals?: Array<{ requestId: string; sections?: Array<{ label: string; deltaLufs: number | null }> }>;
+        };
+        assert.equal(tsData.hearing?.lowEndClash, false);
+        assert.equal(tsData.hearing?.stems?.bass?.pumpingDb, 6.4);
+        assert.equal(tsData.rehearsals?.[0]?.sections?.length, 2);
+        assert.equal(tsData.rehearsals?.[0]?.sections?.[1]?.deltaLufs, 1.9);
+
+        // 2. Now pair a fresh MCP client with Performer mode (`control` scope) and test batched `moves[]` + `macro` + multi-command sync!
+        const transport2 = new StreamableHTTPClientTransport(
+            new URL(`https://strudelai.netlify.app${PREFIX}/mcp`),
+            {
+                fetch: async (input, init) => {
+                    const url = typeof input === 'string' ? input : input.toString();
+                    const headers = new Headers(init?.headers);
+                    headers.set(NETLIFY_CLIENT_IP_HEADER, '203.0.113.43');
+                    return await route.handleRequest(new Request(url, { ...init, headers }));
+                },
+            },
+        );
+        const perfClient = new Client({ name: 'v13-performer', version: '1.3.0' });
+        await perfClient.connect(transport2);
+        try {
+            const ownerPerf = (await ownerJson<HostedStartPairingResult>('/pair/start', {
+                projectId: 'v13-perf-room',
+                scopes: ['read', 'draft', 'perform'],
+                snapshot: {
+                    ...SNAPSHOT_REV3,
+                    takeStatus: {
+                        ...rehearsedTakeStatus,
+                        takeId: 'take-v13-1',
+                        state: 'running',
+                        bar: 4,
+                    },
+                },
+            })).payload.result;
+
+            const pairReq = await perfClient.callTool({
+                name: 'hosted_pair_request',
+                arguments: { scopes: ['read', 'draft', 'perform', 'control'], performerMinutes: 15, requestId: 'perf-pair-v13' },
+            });
+            assert.equal(pairReq.isError, false);
+
+            const decided = await ownerJson(`/owner/pair-requests/perf-pair-v13/decide`, {
+                decision: 'approve',
+                sessionId: ownerPerf.sessionId,
+                ownerToken: ownerPerf.ownerToken,
+                grantControl: true,
+                performerMinutes: 15,
+            });
+            assert.equal(decided.status, 200);
+
+            // Submit 3 separate Performer commands rapidly (1 batched transition arc with 4 moves, 1 macro shortcut, 1 tempo glide)
+            const batchArc = await perfClient.callTool({
+                name: 'hosted_perform',
+                arguments: {
+                    requestId: 'arc-batch-1',
+                    label: '16-Bar Transition Arc',
+                    moves: [
+                        { targetBar: 13, macro: 'master_lpf_riser_4b' },
+                        { targetBar: 16, macro: 'dub_echo_throw' },
+                        { targetBar: 16, macro: 'pre_drop_cut_2b' },
+                        {
+                            targetBar: 17,
+                            label: 'Drop Score',
+                            source: 'stack(\n // drums\n s("bd*4, ~ cp ~ cp").gain(0.84),\n // bass\n note("f1 f1 ab1 c2").s("sawtooth").lpf(360).gain(0.74)\n)',
+                        },
+                    ],
+                },
+            });
+            assert.equal(batchArc.isError, false);
+
+            // Second score change on Bar 17 must be rejected by per-bar rate cap!
+            const duplicateBar17 = await perfClient.callTool({
+                name: 'hosted_perform',
+                arguments: {
+                    requestId: 'dup-bar17',
+                    targetBar: 17,
+                    source: 'stack(\n // drums\n s("bd*4").gain(0.8)\n)',
+                },
+            });
+            assert.equal(duplicateBar17.isError, true);
+            assert.equal((duplicateBar17.structuredContent as { error: { code: string } }).error.code, 'rate_cap_exceeded');
+
+            now += 10;
+            const macroCmd = await perfClient.callTool({
+                name: 'hosted_perform',
+                arguments: { requestId: 'macro-24', targetBar: 24, macro: 'drum_stutter_fill_2b' },
+            });
+            assert.equal(macroCmd.isError, false);
+
+            now += 10;
+            const glideCmd = await perfClient.callTool({
+                name: 'hosted_perform',
+                arguments: { requestId: 'glide-25', targetBar: 25, bpm: 126, bpmBars: 4 },
+            });
+            assert.equal(glideCmd.isError, false);
+
+            // Single owner sync with maxCommands: 8 receives ALL THREE commands in one round-trip!
+            const multiSync = (await ownerJson<HostedSyncResult>(`/owner/${ownerPerf.sessionId}/sync`, {
+                snapshot: {
+                    ...SNAPSHOT_REV3,
+                    takeStatus: { ...rehearsedTakeStatus, takeId: 'take-v13-1', state: 'running', bar: 5 },
+                },
+                maxCommands: 8,
+            }, ownerPerf.ownerToken)).payload.result;
+            assert.equal(multiSync.commands?.length, 3);
+            assert.deepEqual(multiSync.commands?.map((c) => c.requestId), ['arc-batch-1', 'macro-24', 'glide-25']);
+
+            // Browser acknowledges all 3 commands in one single sync call via commandAcks[]!
+            const ackAll = (await ownerJson<HostedSyncResult>(`/owner/${ownerPerf.sessionId}/sync`, {
+                snapshot: {
+                    ...SNAPSHOT_REV3,
+                    takeStatus: { ...rehearsedTakeStatus, takeId: 'take-v13-1', state: 'running', bar: 5 },
+                },
+                maxCommands: 8,
+                commandAcks: [
+                    { requestId: 'arc-batch-1', status: 'armed', targetBar: 13 },
+                    { requestId: 'macro-24', status: 'armed', targetBar: 24 },
+                    { requestId: 'glide-25', status: 'armed', targetBar: 25 },
+                ],
+            }, ownerPerf.ownerToken)).payload.result;
+            assert.equal(ackAll.commandAckResults?.length, 3);
+            assert.ok(ackAll.commandAckResults?.every((r) => r.accepted === true));
+        } finally {
+            await perfClient.close();
+        }
     } finally {
         await client.close();
         await rm(dir, { recursive: true, force: true });

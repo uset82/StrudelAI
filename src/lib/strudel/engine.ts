@@ -1560,6 +1560,10 @@ export function cancelQueuedCodeCycle(requestId?: string) {
     planQueuedTempo();
 }
 
+export function hasActiveAudioLayer(layerId: string): boolean {
+    return audioLayers.has(layerId);
+}
+
 let tempoIsQueued = false;
 /**
  * A score that brings another tempo or meter gets it exactly on its bar line. Changed in the middle of the scheduler's
@@ -1708,6 +1712,12 @@ export async function updateAudioLayer(layerId: string, code: string, { atBarBou
                     // Batch back-to-back setlist cue armings into a single replEvaluate once the queue drains.
                     if (pendingCodeCycleUpdates === 0) {
                         await evaluateLayers();
+                    }
+                    if (boundary < (getScheduler()?.lastEnd ?? -Infinity)) {
+                        queuedCodeCycles = queuedCodeCycles.filter((item) => item !== staged);
+                        planQueuedTempo();
+                        await evaluateLayers();
+                        throw Error('The requested cycle has already been scheduled.');
                     }
                     transportStart?.committed();
                 } catch (error) {

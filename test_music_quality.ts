@@ -1249,6 +1249,33 @@ assert.match(buildStrudelCode(clearSolo), /\/\/\s+\d+\.\s+Melody/i, 'clearing so
 const soloMuted = applyStudioMixerOperations(mutedMixer, [{ type: 'set_solo', trackId: 'drums', solo: true }]);
 assert.equal(buildStrudelCode(soloMuted), 'silence', 'an explicit mute remains effective even when that channel is soloed');
 
+// DJ3.02 / DJ3.03: Programmatic 5-stem validation without a prompt must never throw TypeError,
+// and DJ3.04: detectScoreMusicalKey must identify F minor on Bar 1 without opening an AudioContext.
+const festiveDeepHouseTracks = {
+    drums: 'stack(s("RolandTR909_bd*4").lpf(1100).gain(0.7).duck("bass:melody:voice").duckdepth(0.42).duckattack(0.18), s("RolandTR909_hh*8").gain(0.14).hpf(6500).swingBy(0.18, 8))',
+    bass: 'note("<[f1 ~ ~ f1 ~ ~ c2 ~] [db1 ~ ~ db1 ~ ~ ab1 ~] [ab1 ~ ~ ab1 ~ ~ eb2 ~] [eb1 ~ ~ eb1 ~ ~ g1 ~]>").s("sine").lpf(720).gain(0.95)',
+    melody: 'note("<[f3,ab3,c4,eb4,g4] [db3,f3,ab3,c4,eb4] [ab3,c4,eb4,g4,bb4] [g3,bb3,eb4,f4]>").struct("x ~ ~ x ~ ~ x ~").s("epiano").gain(0.46)',
+    voice: 'silence',
+    fx: 's("crackle").density(0.08).gain(0.9)',
+};
+const promptlessCheck = validateGeneratedTracks(festiveDeepHouseTracks);
+assert.equal(typeof promptlessCheck.valid, 'boolean', 'validateGeneratedTracks without prompt must return a ValidationResult');
+const undefinedPromptCheck = validateGeneratedTracks(festiveDeepHouseTracks, undefined as unknown as string);
+assert.equal(typeof undefinedPromptCheck.valid, 'boolean', 'validateGeneratedTracks with undefined prompt must not throw');
+
+import { detectScoreMusicalKey } from './src/lib/studio/songKey';
+const festiveIntroScore = `stack(
+  // DRUMS
+  ${festiveDeepHouseTracks.drums},
+  // BASS
+  ${festiveDeepHouseTracks.bass},
+  // MELODY
+  ${festiveDeepHouseTracks.melody}
+)`;
+assert.equal(detectScoreMusicalKey(festiveIntroScore), 'F minor', 'Bar 1 score key detector must identify F minor synchronously');
+assert.equal(detectScoreMusicalKey('stack(\n  // DRUMS\n  s("RolandTR909_bd*4")\n)'), null, 'Drum-only scores must not invent a pitched key');
+assert.equal(detectScoreMusicalKey('n("0 2 4 6").scale("D4:dorian").s("piano")'), 'D minor', 'Explicit .scale("D4:dorian") should map cleanly to D minor');
+
 async function verifyCloudflareMusicGenFallback() {
     const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     const originalFetch = globalThis.fetch;

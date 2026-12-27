@@ -63,6 +63,8 @@ function sleep(ms) {
 
 const peakSamples = [];
 const rmsSamples = [];
+const hearingSnapshots = [];
+let lastHearingKey = '';
 
 function recordTelemetry(data) {
     if (data?.levels && typeof data.levels.peakDbfs === 'number' && Number.isFinite(data.levels.peakDbfs)) {
@@ -70,6 +72,13 @@ function recordTelemetry(data) {
     }
     if (data?.levels && typeof data.levels.rmsDbfs === 'number' && Number.isFinite(data.levels.rmsDbfs)) {
         rmsSamples.push(data.levels.rmsDbfs);
+    }
+    if (data?.hearing && typeof data.hearing.seconds === 'number' && data.hearing.seconds >= 2) {
+        const snapKey = `${data.bar}:${Math.round((data.hearing.mix?.loudness ?? 0) * 10)}`;
+        if (snapKey !== lastHearingKey && hearingSnapshots.length < 32) {
+            lastHearingKey = snapKey;
+            hearingSnapshots.push(data.hearing);
+        }
     }
 }
 
@@ -104,12 +113,13 @@ async function waitForTakeRunning(maxWaitMs = 60_000) {
 async function run() {
     const report = {
         agent: 'reference',
-        model: 'scripted-reference',
-        ide: 'mcp-reference',
+        model: process.env.BENCH_MODEL || 'scripted-reference',
+        ide: process.env.BENCH_IDE || 'mcp-reference',
         taskId: task.id,
         pairLatencyMs: null,
         lateRejectionObserved: false,
         postRevokeBlocked: false,
+        curveballHandled: false,
         steps: [],
     };
 
@@ -124,10 +134,12 @@ async function run() {
     const requestedScopes = task.mode === 'performer'
         ? ['read', 'draft', 'perform', 'control']
         : ['read', 'draft', 'perform'];
+    const room = process.env.BENCH_ROOM || undefined;
     const firstPair = await callTool('hosted_pair_request', {
         scopes: requestedScopes,
         ...(task.mode === 'performer' ? { performerMinutes: task.performerMinutes ?? 10 } : {}),
-        clientLabel: 'Bench Reference',
+        ...(room ? { room } : {}),
+        clientLabel: process.env.BENCH_IDE || 'Bench Reference',
         waitMs: 20_000,
     });
     if (firstPair.isError) throw new Error(`hosted_pair_request failed: ${JSON.stringify(firstPair.data)}`);
@@ -145,7 +157,17 @@ async function run() {
     report.pairLatencyMs = Date.now() - pairStart;
     report.steps.push({ step: 'paired', scopes: pairState.scopes, ms: report.pairLatencyMs });
 
-    // 2. Propose initial setlist when task includes one.
+    // 2. Optional pre-show silent rehearsal before proposing setlist or performing.
+    if (task.rehearseBeforeStart && task.initialSource) {
+        const reh = await callTool('hosted_rehearse', {
+            bar: 1,
+            source: task.initialSource,
+            waitMs: 12_000,
+        });
+        report.steps.push({ step: 'pre_rehearsed', ok: !reh.isError, status: reh.data?.status ?? null });
+    }
+
+    // 3. Propose initial setlist when task includes one.
     const setlistRequestId = `bench-setlist-${task.id}`;
     if (task.setlist) {
         const prop = await callTool('hosted_setlist_propose', {
@@ -228,8 +250,32 @@ async function run() {
         for (const { waitUntilBar, ...move } of task.performerMoves ?? []) {
             await waitForBar(waitUntilBar);
             const res = await callTool('hosted_perform', move);
-            if (res.isError) throw new Error(`hosted_perform "${move.label}" failed: ${JSON.stringify(res.data)}`);
-            report.steps.push({ step: 'perform_sent', label: move.label, targetBar: move.targetBar });
+            if (res.isError) throw new Error(`hosted_perform "${move.label || 'batch'}" failed: ${JSON.stringify(res.data)}`);
+            report.steps.push({ step: 'perform_sent', label: move.label ?? 'batch', targetBar: move.targetBar ?? null });
+        }
+        if (task.curveball && task.curveballResponseMove) {
+            const curveDeadline = Date.now() + 120_000;
+            while (Date.now() < curveDeadline && !report.curveballHandled) {
+                const st = await callTool('hosted_take_status', {});
+                if (!st.isError && st.data) {
+                    recordTelemetry(st.data);
+                    if (st.data.state === 'ended') break;
+                    if (st.data.crowdRequest) {
+                        const resp = await callTool('hosted_perform', task.curveballResponseMove);
+                        if (resp.isError) {
+                            throw new Error(`curveball hosted_perform failed: ${JSON.stringify(resp.data)}`);
+                        }
+                        report.curveballHandled = true;
+                        report.steps.push({
+                            step: 'curveball_answered',
+                            crowdPrompt: st.data.crowdRequest.prompt,
+                            targetBar: task.curveballResponseMove.targetBar ?? null,
+                        });
+                        break;
+                    }
+                }
+                await sleep(400);
+            }
         }
         if (task.stopAiAtBar && task.postRevokeProbeMove) {
             // Wait until musician revokes Performer mode via Stop AI.
@@ -268,6 +314,7 @@ async function run() {
 
     report.maxPeakDbfs = peakSamples.length ? Math.max(...peakSamples) : null;
     report.meanRmsDbfs = rmsSamples.length ? rmsSamples.reduce((a, b) => a + b, 0) / rmsSamples.length : null;
+    report.hearingSnapshots = hearingSnapshots;
     if (resultFile) {
         writeFileSync(resolve(resultFile), JSON.stringify(report, null, 2) + '\n', 'utf8');
     }

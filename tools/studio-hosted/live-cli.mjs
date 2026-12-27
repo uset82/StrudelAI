@@ -190,6 +190,7 @@ async function main() {
             label: { type: 'string' },
             room: { type: 'string' },
             track: { type: 'string' },
+            macro: { type: 'string' },
             source: { type: 'string' },
             'source-file': { type: 'string' },
         },
@@ -314,6 +315,51 @@ async function main() {
         process.exit(out.ok ? 0 : 1);
     }
 
+    if (cmd === 'rehearse') {
+        const rawArgs = (await readJsonOption(values)) ?? {};
+        const source = values['source-file'] ? await readFile(values['source-file'], 'utf8') : values.source;
+        const args = {
+            ...rawArgs,
+            ...(values.bar ? { bar: Number(values.bar) } : {}),
+            ...(values.bpm ? { bpm: Number(values.bpm) } : {}),
+            ...(source !== undefined ? { source: source.trim() } : {}),
+            ...(values['wait-ms'] ? { waitMs: Number(values['wait-ms']) } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+        };
+        if (!args.source && !args.edits && !args.sections) {
+            throw new Error('rehearse requires --source/--source-file or --args/--args-file with sections/edits');
+        }
+        const out = await bridgeCall(port, 'hosted_rehearse', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'macro') {
+        const macroName = values.macro || positionals[1];
+        if (!macroName) throw new Error('Usage: live-cli macro <macroId> [--bar <n>] [--beat <n>] [--for-beats <n>]');
+        const args = {
+            macro: macroName,
+            ...(values.label ? { label: values.label } : {}),
+            ...(values.bar ? { targetBar: Number(values.bar) } : {}),
+            ...(values.beat ? { beat: Number(values.beat) } : {}),
+            ...(values['for-beats'] ? { forBeats: Number(values['for-beats']) } : {}),
+            ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
+        };
+        const out = await bridgeCall(port, 'hosted_perform', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
+    if (cmd === 'batch-perform') {
+        const rawArgs = await readJsonOption(values);
+        if (!rawArgs) throw new Error('batch-perform requires --args <json> or --args-file <path> containing moves[]');
+        const args = Array.isArray(rawArgs) ? { moves: rawArgs } : { ...rawArgs };
+        if (values['request-id']) args.requestId = values['request-id'];
+        const out = await bridgeCall(port, 'hosted_perform', args);
+        process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+        process.exit(out.ok ? 0 : 1);
+    }
+
     if (cmd === 'perform') {
         const rawArgs = (await readJsonOption(values)) ?? {};
         const source = values['source-file'] ? await readFile(values['source-file'], 'utf8') : values.source;
@@ -323,6 +369,7 @@ async function main() {
             ...(values.bar ? { targetBar: Number(values.bar) } : {}),
             ...(values.beat ? { beat: Number(values.beat) } : {}),
             ...(values['for-beats'] ? { forBeats: Number(values['for-beats']) } : {}),
+            ...(values.macro ? { macro: values.macro } : {}),
             ...(source !== undefined ? { source: source.trim() } : {}),
             ...(values.bpm ? { bpm: Number(values.bpm) } : {}),
             ...(values['bpm-bars'] ? { bpmBars: Number(values['bpm-bars']) } : {}),
@@ -331,7 +378,7 @@ async function main() {
             ...(values['request-id'] ? { requestId: values['request-id'] } : {}),
         };
         if (Object.keys(args).length === 0) {
-            throw new Error('perform requires --args/--args-file or at least one of --source/--source-file/--bpm');
+            throw new Error('perform requires --args/--args-file or at least one of --source/--source-file/--macro/--bpm');
         }
         const out = await bridgeCall(port, 'hosted_perform', args);
         process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
@@ -372,7 +419,10 @@ async function main() {
             '  copilot-propose --track melody (--source <code> | --source-file <path>) [--request-id <id>]\n' +
             '  setlist-propose (--plan <json> | --plan-file <path> | --args <json> | --args-file <path>) [--request-id <id>]\n' +
             '  slot-fill --setlist-request-id <id> --slot-id <id> (--source <code> | --source-file <path>) [--request-id <id>]\n' +
-            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-8.75>] [--for-beats <n>] [--source <code>] [--bpm <n>] [--bpm-bars <n>] [--rehearse|--anyway])\n' +
+            '  rehearse (--source <code> | --source-file <path> | --args-file <sections.json>) [--bar <n>] [--wait-ms 12000]\n' +
+            '  macro <macroId> [--bar <n>] [--beat <1-8.75>] [--for-beats <n>]\n' +
+            '  batch-perform (--args <moves.json> | --args-file <path>)\n' +
+            '  perform (--args <json> | --args-file <path> | [--label <text>] [--bar <n>] [--beat <1-8.75>] [--for-beats <n>] [--macro <id>] [--source <code>] [--bpm <n>] [--bpm-bars <n>] [--rehearse|--anyway])\n' +
             '  take-control <start|stop|save_loop|go_back> [--bars <n>] [--tail-seconds <n>] [--bpm <n>] [--check-take]\n' +
             '  shutdown [--port 3859]\n',
         );

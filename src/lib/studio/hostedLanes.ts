@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { arrangementPlanSchema, arrangementSnapshotSchema } from './arrangementPlan';
 import { STUDIO_TRACKS } from './commands';
+import { DJ_MACRO_IDS } from './djMacros';
 import { djSetPlanSchema } from './djSetPlan';
 import {
     hostedAckSchema,
@@ -212,12 +213,23 @@ export const hostedTakeStatusSchema = z.strictObject({
     hearing: z.strictObject({
         seconds: z.number().min(0).max(60),
         key: z.string().max(16).nullable(),
-        mix: soundReadingSchema,
+        mix: soundReadingSchema.extend({
+            crestFactorDb: z.number().min(0).max(120).optional(),
+        }),
         /** `clear`: in how much of its playing time the rest of the mix doesn't cover the stem, in percent. */
-        stems: z.partialRecord(z.enum(STUDIO_TRACKS), soundReadingSchema.extend({ clear: z.number().int().min(0).max(100) })),
+        stems: z.partialRecord(
+            z.enum(STUDIO_TRACKS),
+            soundReadingSchema.extend({
+                clear: z.number().int().min(0).max(100),
+                pumpingDb: z.number().min(0).max(120).optional(),
+                crestFactorDb: z.number().min(0).max(120).optional(),
+            }),
+        ),
         /** Breaks in the speakers' sound since the AI began to listen, or null when the browser doesn't count them. */
         dropouts: z.number().int().nonnegative().nullable(),
         notes: z.array(z.string().max(200)).max(12),
+        lowEndClash: z.boolean().optional(),
+        fohHints: z.array(z.string().max(240)).max(12).optional(),
     }).nullable().optional(),
     /** What the last scores sounded like before anyone heard them, newest first. */
     rehearsals: z.array(z.strictObject({
@@ -228,7 +240,32 @@ export const hostedTakeStatusSchema = z.strictObject({
         key: z.string().max(16).nullable(),
         mix: soundReadingSchema,
         stems: z.partialRecord(z.enum(STUDIO_TRACKS), soundReadingSchema),
+        sections: z.array(z.strictObject({
+            bar: z.number().int().min(1).max(4096),
+            label: z.string().max(160),
+            loudness: decibels,
+            peak: decibels,
+            deltaLufs: z.number().min(-120).max(120).nullable(),
+            key: z.string().max(16).nullable(),
+            stemLufs: z.partialRecord(z.enum(STUDIO_TRACKS), decibels),
+            problems: z.array(z.string().max(200)).max(24),
+            notes: z.array(z.string().max(200)).max(12),
+        })).max(32).optional(),
     })).max(4).optional(),
+    /** Live mid-set crowd request or curveball injected during Live DJ Arena runs. */
+    crowdRequest: z.strictObject({
+        id: hostedRequestIdSchema,
+        injectedAtBar: z.number().int().min(1).max(4096),
+        landByBar: z.number().int().min(1).max(4096),
+        prompt: z.string().min(1).max(400),
+        constraints: z.strictObject({
+            key: z.string().min(1).max(16).optional(),
+            scale: z.string().min(1).max(40).optional(),
+            maxGain: z.number().min(0.05).max(1).optional(),
+            sounds: z.array(z.string().min(1).max(60)).min(1).max(16).optional(),
+            maxEventsPerBar: z.number().int().min(1).max(64).optional(),
+        }).optional(),
+    }).nullable().optional(),
     /** The musician's own recordings, playable by name. `bars` is null for a sound that plays once. */
     ownSounds: z.array(z.strictObject({ name: z.string().max(40), bars: z.number().int().min(1).max(16).nullable(), seconds: z.number().min(0).max(300) })).max(64).optional(),
     /** The loop that go_back returns to. */
@@ -579,7 +616,43 @@ export const hostedSlotFillCommandSchema = z.strictObject({
 });
 export type HostedSlotFillCommand = z.infer<typeof hostedSlotFillCommandSchema>;
 
-/** Live DJ v2 Phase 5: Performer mode direct timed edit + mixer ops (opt-in control scope only). */
+/** Single timed move item inside a batched `hosted_perform` `moves[]` array. */
+export const hostedPerformMoveSchema = z.strictObject({
+    label: z.string().min(1).max(160).optional(),
+    timing: liveTimingSchema.optional(),
+    targetBar: z.number().int().min(1).max(4096).optional(),
+    beat: liveBeatSchema.optional(),
+    forBeats: liveHoldSchema.optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
+    ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+    bpm: z.number().int().min(40).max(240).optional(),
+    bpmBars: liveDurationSchema.optional(),
+    anyway: z.literal(true).optional(),
+}).refine(
+    (m) => m.targetBar !== undefined || m.timing !== undefined,
+    { message: 'Each batched move in moves[] requires targetBar or timing.', path: ['targetBar'] },
+).refine(
+    (m) => m.source !== undefined || m.edits !== undefined || m.operations !== undefined || m.ramps !== undefined || m.macro !== undefined || m.bpm !== undefined,
+    { message: 'Each move needs at least one of source, edits, operations, ramps, macro, or bpm.' },
+).refine(
+    (m) => m.targetBar !== undefined || (m.beat === undefined && m.forBeats === undefined),
+    { message: 'beat and forBeats belong to targetBar. With timing, put them inside timing.', path: ['targetBar'] },
+).refine(
+    (m) => (m.source === undefined && m.edits === undefined) || (m.forBeats ?? m.timing?.forBeats) === undefined,
+    { message: 'forBeats puts mixer moves back. A score stays until the next score.', path: ['forBeats'] },
+).refine(
+    (m) => m.bpmBars === undefined || m.bpm !== undefined,
+    { message: 'bpmBars lets the tempo glide to bpm, so it needs bpm.', path: ['bpmBars'] },
+).refine(
+    (m) => !m.anyway || m.source !== undefined || m.edits !== undefined,
+    { message: 'anyway belongs to a score. Add source or edits.', path: ['source'] },
+);
+export type HostedPerformMove = z.infer<typeof hostedPerformMoveSchema>;
+
+/** Live DJ v2 Phase 5 + v1.3: Performer mode direct timed edit, DJ macro, or batched moves[] (opt-in control scope only). */
 export const hostedPerformCommandSchema = z.strictObject({
     type: z.literal('perform'),
     label: z.string().min(1).max(160).optional(),
@@ -591,6 +664,8 @@ export const hostedPerformCommandSchema = z.strictObject({
     edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
     operations: z.array(hostedCueMixerOpSchema).min(1).max(8).optional(),
     ramps: z.array(liveRampSchema).min(1).max(5).optional(),
+    macro: z.enum(DJ_MACRO_IDS).optional(),
+    moves: z.array(hostedPerformMoveSchema).min(1).max(16).optional(),
     bpm: z.number().int().min(40).max(240).optional(),
     bpmBars: liveDurationSchema.optional(),
     /** Only play the score into memory and report what it sounds like. Nothing is armed. */
@@ -598,8 +673,14 @@ export const hostedPerformCommandSchema = z.strictObject({
     /** Arm the score even if its rehearsal finds a problem. */
     anyway: z.literal(true).optional(),
 }).refine(
-    (cmd) => cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.bpm !== undefined,
-    { message: 'A perform command needs at least one of source, edits, operations, ramps, or bpm.' },
+    (cmd) => {
+        const hasSingleAction = cmd.source !== undefined || cmd.edits !== undefined || cmd.operations !== undefined || cmd.ramps !== undefined || cmd.macro !== undefined || cmd.bpm !== undefined;
+        if (cmd.moves !== undefined) {
+            return !hasSingleAction && cmd.rehearse === undefined && cmd.anyway === undefined && cmd.targetBar === undefined && cmd.timing === undefined && cmd.beat === undefined && cmd.forBeats === undefined;
+        }
+        return hasSingleAction;
+    },
+    { message: 'A perform command needs moves[] (with no top-level single-move fields) or at least one of source, edits, operations, ramps, macro, or bpm.' },
 ).refine(
     (cmd) => cmd.targetBar !== undefined || (cmd.beat === undefined && cmd.forBeats === undefined),
     { message: 'beat and forBeats belong to targetBar. With timing, put them inside timing.', path: ['targetBar'] },
@@ -614,6 +695,25 @@ export const hostedPerformCommandSchema = z.strictObject({
     { message: 'rehearse and anyway belong to a score. Add source or edits.', path: ['source'] },
 );
 export type HostedPerformCommand = z.infer<typeof hostedPerformCommandSchema>;
+
+/** Pre-take or live silent in-memory score/setlist rehearsal (`read` or `draft` scope; makes zero speaker sound). */
+export const hostedRehearseSectionSchema = z.strictObject({
+    bar: z.number().int().min(1).max(4096),
+    label: z.string().min(1).max(160).optional(),
+    source: z.string().min(1).max(32_768),
+});
+export const hostedRehearseCommandSchema = z.strictObject({
+    type: z.literal('rehearse'),
+    bar: z.number().int().min(1).max(4096).optional(),
+    bpm: z.number().int().min(40).max(240).optional(),
+    source: z.string().min(1).max(32_768).optional(),
+    edits: z.array(z.strictObject({ trackId: z.enum(STUDIO_TRACKS), source: z.string().min(1).max(4096) })).min(1).max(5).optional(),
+    sections: z.array(hostedRehearseSectionSchema).min(1).max(16).optional(),
+}).refine(
+    (cmd) => [cmd.source !== undefined, cmd.edits !== undefined, cmd.sections !== undefined].filter(Boolean).length === 1,
+    { message: 'Provide exactly one of source, edits, or sections to rehearse.' },
+);
+export type HostedRehearseCommand = z.infer<typeof hostedRehearseCommandSchema>;
 
 /** Live DJ v2 Phase 5: start or stop a take, or keep a safe loop and go back to it (opt-in control scope only). */
 export const TAKE_CONTROLS = ['start', 'stop', 'save_loop', 'go_back'] as const;
@@ -638,6 +738,7 @@ export const hostedCommandSchemaV12 = z.union([
     hostedSlotFillCommandSchema,
     hostedPerformCommandSchema,
     hostedTakeControlCommandSchema,
+    hostedRehearseCommandSchema,
 ]);
 export type HostedCommandV12 = z.infer<typeof hostedCommandSchemaV12>;
 export const hostedCommandRequestSchemaV12 = hostedCommandRequestSchema.extend({ command: hostedCommandSchemaV12 });
@@ -713,14 +814,18 @@ export function expectsCommandUpdate(command: HostedCommandV12) {
         || (command.type === 'cue' && command.action === 'arm')
         || (command.type === 'take_control' && command.action === 'go_back')
         || command.type === 'slot_fill'
-        || command.type === 'perform';
+        || command.type === 'perform'
+        || command.type === 'rehearse';
 }
 
 export const hostedSyncSchemaV12 = hostedSyncSchema.extend({
     snapshot: hostedSnapshotSchemaV12,
     ack: hostedAckSchemaV12.optional(),
     commandAck: hostedCommandAckSchemaV12.optional(),
+    commandAcks: z.array(hostedCommandAckSchemaV12).min(1).max(8).optional(),
     commandUpdate: hostedCommandUpdateSchema.optional(),
+    commandUpdates: z.array(hostedCommandUpdateSchema).min(1).max(16).optional(),
+    maxCommands: z.number().int().min(1).max(8).optional(),
 });
 export type HostedSyncInputV12 = z.infer<typeof hostedSyncSchemaV12>;
 

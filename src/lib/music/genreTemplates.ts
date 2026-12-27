@@ -1124,8 +1124,8 @@ export function inferGenreFromCode(currentCode?: string): GenreKey | null {
     return null;
 }
 
-export function detectSpecificSong(prompt: string): GenreKey | null {
-    const p = prompt.toLowerCase();
+export function detectSpecificSong(prompt = ''): GenreKey | null {
+    const p = String(prompt ?? '').toLowerCase();
     if (p.includes('blue monday')) return 'blue_monday';
     if (p.includes('stranger things')) return 'stranger_things';
     if (p.includes('music 4 machines') || p.includes('music4machines') || (p.includes('grimes') && p.includes('machines'))) return 'grimes_m4m';
@@ -1144,8 +1144,8 @@ export function detectSpecificSong(prompt: string): GenreKey | null {
 
 // detectArtistOrConcept: helper to catch producer/artist/band names and abstract concepts.
 // Returns a GenreKey so existing routing works.
-export function detectArtistOrConcept(prompt: string): GenreKey | null {
-    const p = prompt.toLowerCase();
+export function detectArtistOrConcept(prompt = ''): GenreKey | null {
+    const p = String(prompt ?? '').toLowerCase();
     // Tiësto / EDM producers
     if (/\b(tiesto|tiësto|tiesto-style|tiesto style|tiësto style)\b/.test(p)) return 'trance';
     if (/\b(koto[-\s]*style|koto)\b.*\b(space\s*synth|spacesynth|synthwave)\b/.test(p)) return 'spacesynth';
@@ -1170,16 +1170,17 @@ export function detectArtistOrConcept(prompt: string): GenreKey | null {
     return null;
 }
 
-export function getTemplateForPrompt(prompt: string, currentCode?: string): GenreTemplate {
-    const songKey = detectSpecificSong(prompt);
+export function getTemplateForPrompt(prompt = '', currentCode?: string): GenreTemplate {
+    const safePrompt = String(prompt ?? '');
+    const songKey = detectSpecificSong(safePrompt);
     if (songKey) {
         return GENRE_TEMPLATES[songKey];
     }
-    if (isMichaelJacksonPrompt(prompt)) {
+    if (isMichaelJacksonPrompt(safePrompt)) {
         return GENRE_TEMPLATES.pop_funk;
     }
-    if (/\bblink\s*-?\s*182\b|\bblink182\b/i.test(prompt)) {
-        if (isDrumOnlyPrompt(prompt)) {
+    if (/\bblink\s*-?\s*182\b|\bblink182\b/i.test(safePrompt)) {
+        if (isDrumOnlyPrompt(safePrompt)) {
             return {
                 id: 'clean_drums',
                 aliases: ['blink 182 drums', 'pop punk drums'],
@@ -1201,27 +1202,27 @@ export function getTemplateForPrompt(prompt: string, currentCode?: string): Genr
         }
         return GENRE_TEMPLATES.punk;
     }
-    if (/\b(?:triple\s*tap|triple|three\s*hit|3\s*hit)\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.triple_tap_drums;
-    if (isDoubleTapDrumPrompt(prompt)) return GENRE_TEMPLATES.double_tap_drums;
-    if (/\bsalsa\b/i.test(prompt) && isDrumOnlyPrompt(prompt)) return salsaPercussion;
-    const recipe = findRecipe(prompt);
-    if (recipe && GENRE_RECIPES[recipe.key].play.drums && isDrumOnlyPrompt(prompt)) return drumsOf(GENRE_TEMPLATES[recipe.key]);
-    if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/i.test(prompt) && /\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.tight_clean_drums;
-    if (/\bclean\s+drums?\b/i.test(prompt)) return GENRE_TEMPLATES.clean_drums;
-    if (isDrumOnlyPrompt(prompt)) return GENRE_TEMPLATES.drums;
+    if (/\b(?:triple\s*tap|triple|three\s*hit|3\s*hit)\b/i.test(safePrompt) && isDrumOnlyPrompt(safePrompt)) return GENRE_TEMPLATES.triple_tap_drums;
+    if (isDoubleTapDrumPrompt(safePrompt)) return GENRE_TEMPLATES.double_tap_drums;
+    if (/\bsalsa\b/i.test(safePrompt) && isDrumOnlyPrompt(safePrompt)) return salsaPercussion;
+    const recipe = findRecipe(safePrompt);
+    if (recipe && GENRE_RECIPES[recipe.key].play.drums && isDrumOnlyPrompt(safePrompt)) return drumsOf(GENRE_TEMPLATES[recipe.key]);
+    if (/\b(?:i\s+said|actually|no,?|cleaner|very\s+clean|super\s+clean)\b/i.test(safePrompt) && /\bclean\s+drums?\b/i.test(safePrompt)) return GENRE_TEMPLATES.tight_clean_drums;
+    if (/\bclean\s+drums?\b/i.test(safePrompt)) return GENRE_TEMPLATES.clean_drums;
+    if (isDrumOnlyPrompt(safePrompt)) return GENRE_TEMPLATES.drums;
 
-    if (isRepairPrompt(prompt)) {
-        const genre = detectGenre(prompt) || inferGenreFromCode(currentCode);
+    if (isRepairPrompt(safePrompt)) {
+        const genre = detectGenre(safePrompt) || inferGenreFromCode(currentCode);
         if (genre === 'metal') return GENRE_TEMPLATES.metal;
         return GENRE_TEMPLATES.clean_rock;
     }
 
-    if (isHumanizePrompt(prompt)) {
-        const genre = detectGenre(prompt) || inferGenreFromCode(currentCode);
+    if (isHumanizePrompt(safePrompt)) {
+        const genre = detectGenre(safePrompt) || inferGenreFromCode(currentCode);
         if (!genre || genre === 'rock' || genre === 'metal' || genre === 'punk') return GENRE_TEMPLATES.humanized_rock;
     }
 
-    const genre = detectGenre(prompt);
+    const genre = detectGenre(safePrompt);
     return genre ? GENRE_TEMPLATES[genre] : GENRE_TEMPLATES.generic;
 }
 

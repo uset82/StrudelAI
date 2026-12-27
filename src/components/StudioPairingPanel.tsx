@@ -11,7 +11,7 @@ import { ssnnPresetPlanSchema, type StudioSsnnSnapshot } from '@/lib/studio/ssnn
 import { voicePresetPlanSchema, type StudioVoiceSnapshot } from '@/lib/studio/voicePlan';
 import { mixerPlanSchema, type StudioMixerSnapshot } from '@/lib/studio/mixerPlan';
 import { browserPairingScopes, canStartBrowserPairing, discoverHostedPairing, resolveBrowserPairingRelay, type BrowserPairingRelay } from '@/lib/studio/browser-pairing-relay';
-import { createBrowserPerformSession, type BrowserCuePort, type BrowserPerformActivity, type BrowserPerformerPort, type BrowserSlotFillPort, type BrowserTakeControlPort } from '@/lib/studio/browser-perform';
+import { createBrowserPerformSession, type BrowserCuePort, type BrowserPerformActivity, type BrowserPerformerPort, type BrowserRehearsePort, type BrowserSlotFillPort, type BrowserTakeControlPort } from '@/lib/studio/browser-perform';
 import { createBrowserStudioControl, type BrowserStudioControl, type BrowserControlPort, type ControlReview } from '@/lib/studio/browser-studio-control';
 import type { StudioDirectAck } from '@/lib/studio/browser-pairing-types';
 import { browserSharedSnapshot, browserWireAck } from '@/lib/studio/browser-shared-lanes';
@@ -231,7 +231,7 @@ function ownerPath(session: OwnerSession, operation: 'revoke' | 'sync' | 'renew'
     return `/v1/owner/${encodeURIComponent(session.sessionId)}/${operation}`;
 }
 
-export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, pairApprovalRef, onPerformerStateChange, onIdePairDecided, onSyncRttMs, activeRoom }: {
+export function StudioPairingPanel({ directPort, project, projectName, draftLabel, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, djPort, djEvents, reviewDj, meter, onGardenExchange, editorBridge, onReviewPending, draftAckQueueRef, commandUpdateQueueRef, onStatusSummary, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, rehearsePort, pairApprovalRef, onPerformerStateChange, onIdePairDecided, onSyncRttMs, activeRoom }: {
     directPort: BrowserControlPort;
     project: StudioProject;
     projectName: string;
@@ -264,6 +264,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     slotFillPort?: BrowserSlotFillPort;
     performerPort?: BrowserPerformerPort;
     takeControlPort?: BrowserTakeControlPort;
+    rehearsePort?: BrowserRehearsePort;
     pairApprovalRef?: React.MutableRefObject<IdePairApprovalHandle | null>;
     onPerformerStateChange?: (status: PerformerModeStatus | null) => void;
     onIdePairDecided?: (requestId: string) => void;
@@ -312,7 +313,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
     const performSession = useRef<ReturnType<typeof createBrowserPerformSession> | null>(null);
     const startup = useRef<AbortController | null>(null);
     const lastAutoRenewAt = useRef(0);
-    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs });
+    const currentProps = useRef({ directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, rehearsePort, onPerformerStateChange, onIdePairDecided, onSyncRttMs });
     const rootApprovalManaged = Boolean(pairApprovalRef);
     const relayConfig = session?.relay ?? resolveBrowserPairingRelay(development, qaPairingOrigin, hostedPairing ?? 'disabled');
     const sameOriginHosted = relayConfig.origin === '';
@@ -374,8 +375,8 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         return () => controller.abort();
     }, []);
 
-    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs }; },
-        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, onPerformerStateChange, onIdePairDecided, onSyncRttMs]);
+    useLayoutEffect(() => { currentProps.current = { directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, rehearsePort, onPerformerStateChange, onIdePairDecided, onSyncRttMs }; },
+        [directPort, project, stageDraft, arrangement, stagePairedArrangement, ssnn, stagePairedSsnn, voice, stagePairedVoice, mixer, stagePairedMixer, isTransportAudioUnlocked, performPairedTransport, meter, editorBridge, draftAckQueueRef, commandUpdateQueueRef, livePerformance, takeStatus, stagePairedSetlist, cuePort, slotFillPort, performerPort, takeControlPort, rehearsePort, onPerformerStateChange, onIdePairDecided, onSyncRttMs]);
 
     // F-017: Poll pending IDE-initiated pairing requests only when NOT lifted to root IdePairApprovalSheet (F-030).
     const relayOriginKey = relayConfig.origin;
@@ -489,21 +490,25 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
         let lastSentDjAck: StudioPairingAck | undefined;
         const isCurrent = () => !controller.signal.aborted && currentSession.current === session;
         const perform = createBrowserPerformSession({
-            allowed: Boolean(session.relay.prefix) && (session.allowPerform || session.allowControl),
-            dj: { check: session.dj.check, execute: (command, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
-                && performance.now() < deadline && session.dj.execute(command, id) },
+            allowed: Boolean(session.relay.prefix),
+            batchLimit: session.relay.prefix ? 8 : 1,
+            dj: {
+                check: (command) => session.allowPerform ? session.dj.check(command) : 'not_shared',
+                execute: (command, id, deadline) => session.allowPerform && isCurrent() && navigator.onLine && Date.now() < session.expiresAt
+                    && performance.now() < deadline && session.dj.execute(command, id),
+            },
             cue: {
-                check: (cmd) => currentProps.current.cuePort
+                check: (cmd) => session.allowPerform && currentProps.current.cuePort
                     ? currentProps.current.cuePort.check(cmd)
                     : { ok: false, reason: 'setlist_not_approved' },
-                execute: (cmd, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
+                execute: (cmd, id, deadline) => session.allowPerform && isCurrent() && navigator.onLine && Date.now() < session.expiresAt
                     && performance.now() < deadline && Boolean(currentProps.current.cuePort?.execute(cmd, id, deadline)),
             },
             slotFill: {
-                check: (cmd) => currentProps.current.slotFillPort
+                check: (cmd) => session.allowPerform && currentProps.current.slotFillPort
                     ? currentProps.current.slotFillPort.check(cmd)
                     : { ok: false, reason: 'setlist_not_approved' },
-                execute: (cmd, id, deadline) => isCurrent() && navigator.onLine && Date.now() < session.expiresAt
+                execute: (cmd, id, deadline) => session.allowPerform && isCurrent() && navigator.onLine && Date.now() < session.expiresAt
                     && performance.now() < deadline && Boolean(currentProps.current.slotFillPort?.execute(cmd, id, deadline)),
             },
             performer: {
@@ -534,8 +539,17 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     return currentProps.current.takeControlPort?.execute(cmd, id, deadline) ?? false;
                 },
             },
-            isAudioUnlocked: () => currentProps.current.isTransportAudioUnlocked(),
-            execute: (action, expiresAt) => currentProps.current.performPairedTransport(action,
+            rehearse: {
+                check: (cmd) => currentProps.current.rehearsePort
+                    ? currentProps.current.rehearsePort.check(cmd)
+                    : { ok: false, reason: 'invalid_draft' },
+                execute: (cmd, id, deadline) => {
+                    if (!isCurrent() || !navigator.onLine || Date.now() >= session.expiresAt || performance.now() >= deadline) return false;
+                    return currentProps.current.rehearsePort?.execute(cmd, id, deadline) ?? false;
+                },
+            },
+            isAudioUnlocked: () => session.allowPerform && currentProps.current.isTransportAudioUnlocked(),
+            execute: (action, expiresAt) => session.allowPerform && currentProps.current.performPairedTransport(action,
                 () => isCurrent() && navigator.onLine && Date.now() < session.expiresAt && performance.now() < expiresAt),
             onAction: (event) => {
                 if (!isCurrent()) return;
@@ -565,8 +579,11 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 }
                 const djSnapshot = session.dj.snapshot();
                 const djUpdate = session.dj.update();
-                const queuedCmdUpdate = !djUpdate ? currentProps.current.commandUpdateQueueRef?.current[0] : undefined;
-                const commandUpdate = djUpdate ?? queuedCmdUpdate;
+                const queuedUpdatesBatch = !djUpdate
+                    ? (currentProps.current.commandUpdateQueueRef?.current.slice(0, 8) ?? [])
+                    : [];
+                const commandUpdate = djUpdate ?? queuedUpdatesBatch[0];
+                const commandUpdates = !djUpdate && queuedUpdatesBatch.length > 1 ? queuedUpdatesBatch : undefined;
                 const djAck = session.dj.receipt();
                 for (const [id, prior] of directResults) {
                     if (prior.status !== 'armed' || reviewedAcks.current.has(id)) continue;
@@ -596,8 +613,9 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const result = await relay<SyncReply>(session.relay, ownerPath(session, 'sync'), {
                     snapshot: { ...browserSharedSnapshot(directSnapshot?.project ?? currentProps.current.project, session, { ...currentProps.current, editor, mixer: directSnapshot?.mixer ?? currentProps.current.mixer }, directSnapshot ? undefined : currentProps.current.meter), ...(perfSnapshot ? { performance: perfSnapshot } : {}), ...(tsSnapshot ? { takeStatus: tsSnapshot } : {}), ...(djSnapshot ? { dj: djSnapshot } : {}), ...(plant ? {garden:plant} : {}) },
                     ...(wireAck ? { ack: wireAck } : {}),
-                    ...(commandUpdate ? { commandUpdate } : {}),
-                    ...(attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
+                    ...(commandUpdates ? { commandUpdates } : commandUpdate ? { commandUpdate } : {}),
+                    ...(attempt.maxCommands ? { maxCommands: attempt.maxCommands } : {}),
+                    ...(attempt.commandAcks ? { commandAcks: attempt.commandAcks } : attempt.commandAck ? { commandAck: attempt.commandAck } : {}),
                 }, { token: session.ownerToken, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) });
                 if (!isCurrent()) return;
                 currentProps.current.onSyncRttMs?.(Math.max(1, performance.now() - syncStartedMs));
@@ -641,8 +659,11 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     }).catch(() => {});
                 }
                 if (djUpdate) session.dj.sent(djUpdate);
-                else if (queuedCmdUpdate && currentProps.current.commandUpdateQueueRef?.current[0] === queuedCmdUpdate) {
-                    currentProps.current.commandUpdateQueueRef.current.shift();
+                else if (queuedUpdatesBatch.length > 0 && currentProps.current.commandUpdateQueueRef) {
+                    const sentSet = new Set(queuedUpdatesBatch);
+                    currentProps.current.commandUpdateQueueRef.current = currentProps.current.commandUpdateQueueRef.current.filter(
+                        (item) => !sentSet.has(item),
+                    );
                 }
                 if (djAck && outgoing === djAck) lastSentDjAck = djAck;
                 if (wasPaired && !result.paired) {
@@ -1283,7 +1304,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                     {remoteActivity.map(entry => (
                         <li key={entry.requestId} data-remote-transport={entry.action} data-remote-result={entry.status} data-remote-reason={entry.status === 'rejected' ? entry.reason : undefined}>
                             <time dateTime={new Date(entry.at).toISOString()} className="mr-2 tabular-nums">{new Date(entry.at).toLocaleTimeString()}</time>
-                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue', slot_fill: 'Fill co-pilot slot', perform: 'Performer live move', take_start: 'Start live take', take_stop: 'Stop live take', take_save_loop: 'Save a safe loop', take_go_back: 'Go back to the safe loop' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
+                            {({ start: 'Start playback', stop: 'Stop playback', dj_play: 'Play DJ deck', dj_stop: 'Stop DJ decks', dj_transition: 'Perform DJ transition', cue_arm: 'Arm timed cue', cue_cancel: 'Cancel timed cue', slot_fill: 'Fill co-pilot slot', perform: 'Performer live move', rehearse: 'Rehearse score in memory', take_start: 'Start live take', take_stop: 'Stop live take', take_save_loop: 'Save a safe loop', take_go_back: 'Go back to the safe loop' })[entry.action]} — {entry.status === 'executed' ? 'sent to transport' : activityReasons[entry.reason]}
                         </li>
                     ))}
                 </ol>

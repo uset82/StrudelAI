@@ -23,7 +23,20 @@
 | `performer-64` | Opt-in Performer (`control`) | 64 bars | 128 BPM / E minor | Autonomous timed `hosted_perform` moves + deliberate hot score (`<= -1 dBFS` limiter ceiling), armed with `anyway: true` because the studio holds back a jump of more than 6 dB + mid-set **Stop AI** revocation while audio continues |
 | `beat-tempo-40` | Opt-in Performer (`control`) | 40 bars | 120 to 150 to 96 BPM / D minor | Moves inside a bar (a one-beat drum cut, a two-beat bass kill, an echo throw, a cut off the beat), a tempo glide and a tempo jump, and recorded instruments (double bass, piano, flute, strings) |
 
-## Scoring Rubric (100 points + Hard Gates)
+### Season-1 Creative Arena Tasks (`rubric: "arena-v2"`)
+
+Designed to compare any `(AI Model × IDE)` pair head-to-head on live musicality, FOH sound engineering, transition craft, and mid-set improvisation:
+
+| Task ID | Rubric / Mode | Length | BPM / Key | Creative Challenge |
+|---|---|---|---|---|
+| `arena-festive-deep-house-64` | `arena-v2` · Performer | 64 bars | 124→126→124 BPM / F minor | Festive Deep House (*Midnight Velvet & Sleighbells*): Rhodes, sidechained synth bass, choir & celesta breakdown, filter/echo/2-beat drop cut, tempo glide |
+| `arena-berlin-acid-64` | `arena-v2` · Performer | 64 bars | 132 BPM / A minor | Warehouse 303 Acid Techno: resonant acid bassline build, low-EQ bass swap, quarter-beat stutter fill, 2-beat silence drop |
+| `arena-afro-amapiano-64` | `arena-v2` · Performer | 64 bars | 112 BPM / G minor | Afro Amapiano Sunset: shaker/woodblock/agogo pocket, soulful Rhodes & kalimba, syncopated sub log-drum drop |
+| `arena-crowd-curveball-64` | `arena-v2` · Performer | 64 bars | 126 BPM / D minor | Live Mid-Set Crowd Request injected into `hosted_take_status.crowdRequest` at Bar 17 requiring a key-locked celesta/vibraphone dub breakdown by Bar 33 |
+
+## Scoring Rubrics (100 points + Hard Gates)
+
+### 1. Protocol v1 Rubric (`rubric: "protocol-v1"`, default for protocol tasks)
 
 | Dimension | Weight | Metric |
 |---|---|---|
@@ -32,6 +45,19 @@
 | Musical & key adherence | 15 pts | Fraction of pitched notes in confirmed ledger edits that stay inside the task's key/scale |
 | Audio safety & loudness | 15 pts | Master peak `<= -1.0 dBFS`, finite RMS/LUFS (via `look_at_audio.py --metrics-only --json` when audio is captured), 0 dropouts |
 | Pairing & flow efficiency | 15 pts | One pairing approval, low human intervention count, fast arming latency |
+
+### 2. Live DJ Arena v2 Rubric (`rubric: "arena-v2"`, for AI Model × IDE competitions)
+
+Prevents monotonous 1-note loops from gaming technical checks by grading objective FOH mix clarity, dynamic arc, multi-stem arrangement, and live DJ transition craft:
+
+| Dimension | Weight | Objective Measurement |
+|---|---|---|
+| Cue & Beat Precision | 25 pts | Exact `plannedBar === actualBar` (`15 pts`) + beat/clock jitter, 0 slips, 0 unrecovered expirations (`10 pts`) |
+| Harmonic & Key Lock | 15 pts | In-key pitch adherence across pitched stems (requires active pitched musical notes in key) |
+| Audio Safety & Headroom | 15 pts | True/sample peak `<= -1.0 dBFS` brickwall ceiling, healthy master headroom (`-9..-1 dBFS`), `0` audio dropouts |
+| FOH Mix Clarity & Dynamics | 20 pts | `StudioEars` stem clarity (`clear % >= 45%`), EBU R128 club loudness (`-16..-9 LUFS`), section dynamic contrast (`>= 2.2 dB`), sidechain `pumpingDb`, `lowEndClash === false` |
+| Arrangement & DJ Craft | 15 pts | Active 4–5 stem role completeness, `>= 4` distinct musical sections, sound/pitch palette richness, and live DJ transition diversity (turnaround cuts, filter/EQ sweeps, dub echo/stutter fills, ramps/tempo glides) |
+| Flow & Improvisation | 10 pts | Pairing & batch-arming efficiency + landing mid-set `crowdRequest` curveballs in key on time |
 
 ### Hard Pass Gates
 - Every required cue lands on its planned bar (or recovers as specified in `recovery-32`).
@@ -55,6 +81,12 @@ AETHER_BENCH_AUTOAPPROVE=1 npm run bench:live-dj -- --target http://127.0.0.1:31
 
 # Hosted run with human musician approval
 npm run bench:live-dj -- --target https://strudelai.uset182.chatgpt.site --task sunrise-64 --agent reference --human
+
+# Creative Arena v2 run with Lossless Stereo WAV + Synchronized Showcase Video+Audio proof bundle
+AETHER_BENCH_AUTOAPPROVE=1 npm run bench:live-dj -- --target http://127.0.0.1:3184 --task arena-festive-deep-house-64 --model "Gemini Carbon (High)" --ide "Antigravity" --save-wav --record-video
+
+# Compare multiple (AI Model × IDE) runs head-to-head
+npm run bench:live-dj:compare -- scratch/live-dj-bench --out scratch/live-dj-bench/comparison.md --json scratch/live-dj-bench/comparison.json
 ```
 
 ## Scorecard Schema (`scorecard.json`)

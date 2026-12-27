@@ -199,6 +199,15 @@ export class LiveTake {
 
     snapshot = () => this.view;
     originCycle = () => this.origin;
+    shiftOriginTo(nextOrigin: number) {
+        if (!this.config || !Number.isInteger(nextOrigin) || nextOrigin <= this.origin) return this.origin;
+        const clock = this.options.clock();
+        if (!clock) return this.origin;
+        this.origin = nextOrigin;
+        this.downbeat = timeOf(clock, this.origin);
+        this.scheduleEnd(clock);
+        return this.origin;
+    }
     subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
     receipt = (id: string) => this.receipts.get(id);
     cues = () => Array.from(this.cueMap.values());

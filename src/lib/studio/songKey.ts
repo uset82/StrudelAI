@@ -116,3 +116,114 @@ export class SongKeyListener {
         this.key = this.next = null;
     }
 }
+
+const NOTE_PITCH_CLASSES: Readonly<Record<string, number>> = {
+    c: 0, 'c#': 1, db: 1,
+    d: 2, 'd#': 3, eb: 3,
+    e: 4, fb: 4, 'e#': 5,
+    f: 5, 'f#': 6, gb: 6,
+    g: 7, 'g#': 8, ab: 8,
+    a: 9, 'a#': 10, bb: 10,
+    b: 11, cb: 11, 'b#': 0,
+};
+
+function canonicalSongKey(pitchClass: number, isMinor: boolean): string {
+    const pc = ((pitchClass % 12) + 12) % 12;
+    return isMinor ? `${MINOR_ROOTS[pc]} minor` : `${MAJOR_ROOTS[pc]} major`;
+}
+
+/**
+ * Synchronously estimates the musical key of a Strudel score string without opening an AudioContext
+ * or waiting for real-time playback bars, so Bar 1 Beat 1 displays the true key from frame 0.
+ */
+export function detectScoreMusicalKey(source: string): string | null {
+    const text = String(source ?? '').trim();
+    if (!text || text === 'silence' || text === 's("~")') return null;
+
+    // 1. Honor explicit .scale("Root:mode") declarations when present.
+    const scaleMatch = text.match(/\.scale\(\s*["'`](?:<\s*)?([A-Ga-g](?:#|b)?)\d*:([A-Za-z_:-]+)/);
+    if (scaleMatch) {
+        const pc = NOTE_PITCH_CLASSES[scaleMatch[1].toLowerCase()];
+        if (pc !== undefined) {
+            const mode = scaleMatch[2].toLowerCase();
+            const isMinor = /minor|dorian|phrygian|aeolian|locrian|bayati|hijaz|saba/.test(mode);
+            return canonicalSongKey(pc, isMinor);
+        }
+    }
+
+    // 2. Strip // DRUMS stem blocks so tuned percussion (e.g. sine kick note("c1*4")) never biases key detection.
+    const lines = text.split(/\r?\n/);
+    const nonDrumLines: string[] = [];
+    let currentRole: 'drums' | 'other' = 'other';
+    for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//')) {
+            if (/\b(?:drums?|perc(?:ussion)?|kick|beat|rhythm)\b/i.test(trimmed)) currentRole = 'drums';
+            else if (/\b(?:bass(?:line)?|sub|melod(?:y|ies)|lead|chord|piano|rhodes|synth|guitar|arp|voice|vocal|choir|vox|fx|atmosphere|pad)\b/i.test(trimmed)) {
+                currentRole = 'other';
+            }
+            continue;
+        }
+        if (currentRole !== 'drums') nonDrumLines.push(line);
+    }
+    const pitchedSource = nonDrumLines.join('\n');
+    if (!pitchedSource.trim()) return null;
+
+    const listener = new SongKeyListener();
+    const noteCalls = pitchedSource.matchAll(/\bnote\(\s*(?:m\(\s*)?(["'`])([^"'`]+)\1/g);
+    let totalEvents = 0;
+
+    for (const call of noteCalls) {
+        const literal = call[2];
+        // Exclude relative interval shifts such as .add(note("0,7")) that lack note letters.
+        if (!/[A-Ga-g]/.test(literal)) continue;
+        // Split top-level `<bar0 bar1 ...>` alternation groups when present so home-bar emphasis lands on bar 0, 4, ...
+        const inner = literal.trim().startsWith('<') && literal.trim().endsWith('>')
+            ? literal.trim().slice(1, -1).trim()
+            : literal.trim();
+        const barChunks: string[] = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < inner.length; i++) {
+            const ch = inner[i];
+            if (ch === '[' || ch === '<' || ch === '{' || ch === '(') depth++;
+            else if (ch === ']' || ch === '>' || ch === '}' || ch === ')') depth = Math.max(0, depth - 1);
+            else if (/\s/.test(ch) && depth === 0) {
+                const slice = inner.slice(start, i).trim();
+                if (slice) barChunks.push(slice);
+                while (i + 1 < inner.length && /\s/.test(inner[i + 1])) i++;
+                start = i + 1;
+            }
+        }
+        const tail = inner.slice(start).trim();
+        if (tail) barChunks.push(tail);
+        const effectiveBars = literal.trim().startsWith('<') && barChunks.length > 1 ? barChunks : [literal];
+
+        // Repeat over 2 cycles so short 2- or 4-bar progressions cross SongKeyListener's confidence threshold cleanly.
+        for (let pass = 0; pass < 2; pass++) {
+            effectiveBars.forEach((barText, barIdx) => {
+                const barNum = pass * effectiveBars.length + barIdx;
+                const tokens = [...barText.matchAll(/([A-Ga-g](?:#|b)?)(-?\d)(?:@(\d+(?:\.\d+)?))?/g)];
+                tokens.forEach((tok, idx) => {
+                    const pc = NOTE_PITCH_CLASSES[tok[1].toLowerCase()];
+                    if (pc === undefined) return;
+                    const octave = Number(tok[2]);
+                    const midi = (octave + 1) * 12 + pc;
+                    const weightUnits = tok[3] ? Number(tok[3]) : 1;
+                    const duration = Math.min(1, Math.max(0.12, (weightUnits / Math.max(4, tokens.length)) * 1.2));
+                    listener.add({
+                        track: midi < 52 ? 'bass' : 'melody',
+                        pitchClass: pc,
+                        midi,
+                        duration,
+                        gain: 0.8,
+                        cycle: barNum + idx / Math.max(1, tokens.length),
+                    } as ScheduledHapEvent, barNum + idx / Math.max(1, tokens.length));
+                    totalEvents++;
+                });
+            });
+        }
+    }
+
+    return totalEvents >= 3 ? listener.read() : null;
+}
