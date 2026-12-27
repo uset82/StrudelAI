@@ -162,7 +162,7 @@ npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts
 npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
 npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
 node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
-npx tsc --noEmit                                                                  # solo falla en el WIP de otra lane (test_dj4_opencode_w1.ts, módulo ./placeholder ausente); ningún archivo DeepSeek aparece
+npx tsc --noEmit                                                                  # 0 errores (verificado @ 14acfac)
 ```
 
 ### D. No probado / límites de esta matriz

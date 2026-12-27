@@ -1,6 +1,7 @@
 # DeepSeek CH2.10 — CLI + MCP stdio surface for state view, lead time, group op, cue controls, preview, recovery and timeline
 
 **Status:** delivered for review (Wave 2, DeepSeek lane; follows accepted DS-W2 `ee2f609` and the CH2.08/09/14 acceptance at `0bcbaf5`).
+**Delivery:** formally assigned as **DS-CH2** by Antigravity (`msg_1798397855156_b9281e76`) covering CH0.04, CH2.10, CH2.11 and CH2.13; delivered at the tested HEAD (includes `3fdd74d` + `14acfac` timeline wrapper/error hardening).
 **Caveat up front:** `timeline` has **CLI tests only** (tests 13/14); no `hosted_timeline` MCP tool was added, because the accepted catalogue is pinned at **32 tools** by `test_studio_hosted_mcp.ts` and the segmented latency needs take-log data the server does not hold. That MCP/stdio test for timeline is the one item of CH2.10's "each has a CLI test and an MCP test" not present; the supervisor was asked (`msg_1798396364260_9844abfb`) and had not answered at delivery time.
 
 ## What CH2.10 asks for, and where each surface is proven
@@ -49,7 +50,7 @@ The plan line: *"CLI + MCP stdio expose the state view (CH2.01), lead time (CH2.
 npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts          # 24/24 (W1 8, W2 16)
 node --test tools/studio-hosted/tests/*.test.mjs                                          # 104: 99 pass, 5 skipped, 0 fail
 npx eslint test_dj4_deepseek_w2.ts                                                        # clean
-npx tsc --noEmit                                                                          # solo falla el WIP de otra lane (test_dj4_opencode_w1.ts, ./placeholder)
+npx tsc --noEmit                                                                          # 0 errores (verificado @ 14acfac)
 ```
 
 ## Residual limits
