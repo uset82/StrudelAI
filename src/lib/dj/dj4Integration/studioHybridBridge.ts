@@ -24,6 +24,7 @@ import {
     type DjStemId,
     type DjTransitionBarsV4,
     type DjTransitionStyleV4,
+    type HearingV3Summary,
     type HybridDeckSnapshot,
     type HybridDjEnginePort,
     type HybridMasterSnapshot,
@@ -114,11 +115,16 @@ function rootFrequencyForKey(musicalKey: string): { rootHz: number; minor: boole
  * verified BPM, duration, and musical key. Used in browser E2E and Championship sessions
  * when offline `bench/` stem WAVs are not publicly mounted under `/public`.
  */
+const SYNTH_BUFFER_CACHE = new Map<string, StemDeckBuffers>();
+
 export function synthesizeCrateStemBuffers(
     ctx: Pick<BaseAudioContext, 'createBuffer' | 'sampleRate'>,
     track: CrateTrackEntry,
 ): StemDeckBuffers {
     const sampleRate = ctx.sampleRate || 48_000;
+    const cacheKey = `${sampleRate}:${track.trackId}:${track.sha256}`;
+    const cached = SYNTH_BUFFER_CACHE.get(cacheKey);
+    if (cached) return cached;
     const durationSec = Math.max(2, Math.min(30, track.durationSec || 8));
     const totalFrames = Math.max(1, Math.round(durationSec * sampleRate));
     const bpm = Math.max(60, Math.min(200, track.bpm || 124));
@@ -144,7 +150,8 @@ export function synthesizeCrateStemBuffers(
     const sL = stereo.getChannelData(0);
     const sR = stereo.getChannelData(1);
 
-    for (let i = 0; i < totalFrames; i += 1) {
+    const loopFrames = Math.min(totalFrames, Math.max(1, Math.round(beatSec * 8 * sampleRate)));
+    for (let i = 0; i < loopFrames; i += 1) {
         const t = i / sampleRate;
         const beatPos = (t % beatSec) / beatSec;
         const halfBeatPos = (t % (beatSec * 0.5)) / (beatSec * 0.5);
@@ -187,11 +194,84 @@ export function synthesizeCrateStemBuffers(
         sR[i] = dR[i] + bR[i] + vR[i] + oR[i];
     }
 
-    return {
+    for (let offset = loopFrames; offset < totalFrames; offset += loopFrames) {
+        const copyLen = Math.min(loopFrames, totalFrames - offset);
+        for (const chan of [dL, dR, bL, bR, vL, vR, oL, oR, sL, sR]) {
+            chan.set(chan.subarray(0, copyLen), offset);
+        }
+    }
+
+    const result: StemDeckBuffers = {
         stereo,
         stems: { drums, bass, vocals, other },
     };
+    if (SYNTH_BUFFER_CACHE.size >= 16) {
+        const oldest = SYNTH_BUFFER_CACHE.keys().next().value;
+        if (oldest) SYNTH_BUFFER_CACHE.delete(oldest);
+    }
+    SYNTH_BUFFER_CACHE.set(cacheKey, result);
+    return result;
 }
+
+/**
+ * Projects `StudioEars.readV3()` onto the strict `hearingV3SummarySchema` wire contract
+ * (stripping any extra keys such as `crestFactorDb` from `postLimiter` so `z.strictObject`
+ * never rejects `/owner/{id}/sync` once audio is running).
+ */
+export function sanitizeHearingV3ForWire(summary: HearingV3Summary | null): HearingV3Summary | null {
+    if (!summary) return null;
+    const clampDb = (v: number, lo = -120, hi = 60) =>
+        Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo;
+    const cleanBands = (b: HearingV3Summary['mix']['bands']) => ({
+        sub: clampDb(b.sub, -160, 60),
+        lowMid: clampDb(b.lowMid, -160, 60),
+        mid: clampDb(b.mid, -160, 60),
+        high: clampDb(b.high, -160, 60),
+    });
+    const mix: HearingV3Summary['mix'] = {
+        loudness: clampDb(summary.mix.loudness),
+        peak: clampDb(summary.mix.peak),
+        low: clampDb(summary.mix.low),
+        mid: clampDb(summary.mix.mid),
+        high: clampDb(summary.mix.high),
+        bands: cleanBands(summary.mix.bands),
+        ...(typeof summary.mix.crestFactorDb === 'number' && Number.isFinite(summary.mix.crestFactorDb)
+            ? { crestFactorDb: Math.max(0, Math.min(120, summary.mix.crestFactorDb)) }
+            : {}),
+    };
+    const postLimiter = summary.postLimiter
+        ? {
+              loudness: clampDb(summary.postLimiter.loudness),
+              peak: clampDb(summary.postLimiter.peak),
+              low: clampDb(summary.postLimiter.low),
+              mid: clampDb(summary.postLimiter.mid),
+              high: clampDb(summary.postLimiter.high),
+              bands: cleanBands(summary.postLimiter.bands),
+          }
+        : undefined;
+    return {
+        mix,
+        ...(postLimiter ? { postLimiter } : {}),
+        meta: {
+            tapPoint: summary.meta.tapPoint,
+            windowSec: Math.max(0, summary.meta.windowSec),
+            ageMs: Math.max(0, summary.meta.ageMs),
+            coverageRatio: Math.max(0, Math.min(1, summary.meta.coverageRatio)),
+            missingSamples: summary.meta.missingSamples.slice(0, 64).map((s) => s.slice(0, 80)),
+            silentStems: summary.meta.silentStems.slice(0, 5),
+            ...(summary.meta.staleDuringReconnect !== undefined
+                ? { staleDuringReconnect: summary.meta.staleDuringReconnect }
+                : {}),
+        },
+        ...(summary.speakerHealth ? { speakerHealth: summary.speakerHealth } : {}),
+        ...(summary.beforeAfterDelta ? { beforeAfterDelta: summary.beforeAfterDelta } : {}),
+        ...(summary.subBassCollapseWarning !== undefined
+            ? { subBassCollapseWarning: summary.subBassCollapseWarning }
+            : {}),
+    };
+}
+
+const CRATE_SHARE_CACHE = new Map<string, { crate: CrateManifest; grant: CrateShareGrant }>();
 
 /**
  * Permissioned crate share payload for `HostedTakeStatus.crateShare`.
@@ -202,14 +282,23 @@ export function buildStudioCrateShare(
     clientLabel?: string,
 ): { crate: CrateManifest; grant: CrateShareGrant } | undefined {
     if (!performerActive) return undefined;
+    const normalizedLabel = (clientLabel && clientLabel.trim()) ? clientLabel.trim().slice(0, 80) : 'Studio performer';
+    const cached = CRATE_SHARE_CACHE.get(normalizedLabel);
+    if (cached) return cached;
     const grant = createCrateShareGrant({
         grantId: 'studio-season1-cc0-grant',
         crateId: SEASON1_CC0_CRATE_MANIFEST.crateId,
-        grantedBy: (clientLabel && clientLabel.trim()) ? clientLabel.trim().slice(0, 80) : 'Studio performer',
+        grantedBy: normalizedLabel,
         trackIds: SEASON1_CC0_CRATE_MANIFEST.tracks.map((track) => track.trackId),
         issuedAt: '2026-12-27T00:00:00.000Z',
     });
-    return { crate: SEASON1_CC0_CRATE_MANIFEST, grant };
+    const share = { crate: SEASON1_CC0_CRATE_MANIFEST, grant };
+    if (CRATE_SHARE_CACHE.size >= 32) {
+        const oldest = CRATE_SHARE_CACHE.keys().next().value;
+        if (oldest) CRATE_SHARE_CACHE.delete(oldest);
+    }
+    CRATE_SHARE_CACHE.set(normalizedLabel, share);
+    return share;
 }
 
 function emptyDeckSnapshot(deck: DjDeckId): HybridDeckSnapshot {
@@ -472,11 +561,23 @@ export function createStudioHybridBridge(options: StudioHybridBridgeOptions): St
             if (loads.length === 0) return { ok: true };
             const live = ensureEngine();
             if (!live) return { ok: false, reason: 'audio_not_unlocked' };
+            const loadedDecks = new Set<DjDeckId>();
             for (const op of loads) {
                 if (typeof op.value !== 'string') return { ok: false, reason: 'invalid_track_id' };
                 const loaded = await live.loadTrack(op.deck, op.value);
                 if (!loaded.ok) return loaded;
                 crateTrackLoaded = true;
+                loadedDecks.add(op.deck);
+            }
+            for (const op of envelope.deckOps) {
+                if (!loadedDecks.has(op.deck)) continue;
+                if (op.action === 'mode' && (op.value === 'stereo' || op.value === 'stems')) {
+                    stagedDecks[op.deck] = { ...stagedDecks[op.deck], mode: op.value };
+                    live.setDeckMode(op.deck, op.value);
+                } else if (op.action === 'key_lock') {
+                    stagedDecks[op.deck] = { ...stagedDecks[op.deck], keyLock: Boolean(op.value) };
+                    live.setKeyLock(op.deck, Boolean(op.value));
+                }
             }
             notify();
             return { ok: true };

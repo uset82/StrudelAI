@@ -5,12 +5,14 @@ import test from 'node:test';
 import {
     buildStudioCrateShare,
     createStudioHybridBridge,
+    sanitizeHearingV3ForWire,
     SEASON1_CC0_CRATE_MANIFEST,
     SEASON1_CC0_CRATE_V1,
     synthesizeCrateStemBuffers,
 } from './src/lib/dj/dj4Integration/studioHybridBridge';
 import { browseCrate } from './src/lib/dj/crateManifest';
 import {
+    hearingV3SummarySchema,
     hostedHybridMasterSnapshotSchema,
     type HostedV14PerformEnvelope,
 } from './src/lib/studio/hostedLanes';
@@ -299,3 +301,40 @@ test('DJ4.69-70 Gate-2 4-stem synthesizer has zero residual stereo drift and exe
     assert.match(String(nonFourFour.reason ?? ''), /4\/4|7\/8|meter/i);
     bridge.dispose();
 });
+
+test('DJ4.68 Gate-2 sanitizeHearingV3ForWire strips postLimiter extra keys so z.strictObject never 400s on sync', () => {
+    const rawWithExtraPostLimiterKey = {
+        mix: {
+            loudness: -13.4,
+            peak: -1.6,
+            low: -16.2,
+            mid: -14.8,
+            high: -22.1,
+            crestFactorDb: 11.8,
+            bands: { sub: -18.4, lowMid: -14.9, mid: -15.1, high: -22.3 },
+        },
+        // StudioEars.readV3() sets postLimiter = post.mix (which carries crestFactorDb)
+        postLimiter: {
+            loudness: -13.5,
+            peak: -1.08,
+            low: -16.3,
+            mid: -14.9,
+            high: -22.2,
+            crestFactorDb: 12.4,
+            bands: { sub: -18.5, lowMid: -15.0, mid: -15.2, high: -22.4 },
+        },
+        meta: {
+            tapPoint: 'pre_limiter' as const,
+            windowSec: 8,
+            ageMs: 42,
+            coverageRatio: 1,
+            missingSamples: [],
+            silentStems: ['voice' as const],
+        },
+        subBassCollapseWarning: false,
+    };
+    const sanitized = sanitizeHearingV3ForWire(rawWithExtraPostLimiterKey);
+    const parsed = hearingV3SummarySchema.safeParse(sanitized);
+    assert.equal(parsed.success, true, parsed.success ? '' : JSON.stringify(parsed.error.issues));
+});
+

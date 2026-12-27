@@ -186,24 +186,25 @@ async function registerPack(url: string) {
     const pack = await response.json(), tuning = readTuning(PACK_TUNING);
     const normalize = (files: SampleBank): SampleBank => Array.isArray(files)
         ? files.map(browserUrl)
-        : Object.fromEntries(Object.entries(files).map(([note, urls]) => [note, urls.map(browserUrl)]));
-    // DJ4.18: pre-build the clean-path fallback bank for every comma-blocked token that has one.
-    const cleanBanks = new Map<string, { bank: SampleBank; takes: Take[] | null }>();
-    for (const token of Object.keys(pack)) {
-        const fallbackToken = CLEAN_FILENAME_FALLBACK_TOKEN[token];
-        const files = fallbackToken ? pack[fallbackToken] : undefined;
-        if (!files) continue;
-        const bank = normalize(files);
-        cleanBanks.set(token, { bank, takes: takesOf(bank, tuning.get(fallbackToken)) });
-    }
+        : Object.fromEntries(Object.entries(files).map(([note, urls]) => [
+            note,
+            (Array.isArray(urls) ? urls : [String(urls)]).map(browserUrl),
+        ]));
+    const processedByToken = new Map<string, { name: string; bank: SampleBank; takes: Take[] | null }>();
     processSampleMap(pack, (token: string, files: SampleBank) => {
         const bank = normalize(files);
         // Where a pack also has a marimba, the plain name keeps the studio's own.
         const name = isInstrument(token) ? 'vcsl_' + token : token, takes = takesOf(bank, tuning.get(token));
-        recordCleanFallbacks(name, bank, takes, cleanBanks.get(token));
+        processedByToken.set(token, { name, bank, takes });
         if (takes) registerTuned(name, bank, takes);
         else registerBank(name, bank);
     }, pack._base);
+    // DJ4.18: wire pitch-matched clean-filename CC0 fallbacks after processSampleMap prepends pack._base.
+    for (const [token, entry] of processedByToken) {
+        const fallbackToken = CLEAN_FILENAME_FALLBACK_TOKEN[token];
+        const clean = fallbackToken ? processedByToken.get(fallbackToken) : undefined;
+        recordCleanFallbacks(entry.name, entry.bank, entry.takes, clean);
+    }
 }
 
 let packs: Promise<unknown> | null = null;

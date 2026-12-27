@@ -67,7 +67,7 @@ import { StudioDraftPanel } from './StudioDraftPanel';
 import { StudioPairingPanel, type IdePairApprovalHandle, type PerformerModeStatus } from './StudioPairingPanel';
 import { MixerDraftPanel } from './MixerDraftPanel';
 import { DJMixerView } from './DJMixerView';
-import { buildStudioCrateShare, createStudioHybridBridge, SEASON1_CC0_CRATE_V1 } from '@/lib/dj/dj4Integration/studioHybridBridge';
+import { buildStudioCrateShare, createStudioHybridBridge, sanitizeHearingV3ForWire, SEASON1_CC0_CRATE_V1 } from '@/lib/dj/dj4Integration/studioHybridBridge';
 import type { DJSetProposal } from './DJSetDraftPanel';
 import type { createDjBrowserSession, DjReview } from '@/lib/studio/browser-dj-session';
 import { StudioEars } from '@/lib/audio/ears';
@@ -212,6 +212,23 @@ type UndoEntry =
 
 type TransportMode = 'PAT' | 'SONG';
 type CodeTab = 'living' | 'source' | 'rack' | 'spectrum';
+
+const StudioDjPane = React.memo(
+    function StudioDjPane(
+        props: React.ComponentProps<typeof DJMixerView> & { hybridRev: number },
+    ) {
+        const { hybridRev: _hybridRev, ...djProps } = props;
+        void _hybridRev;
+        return <DJMixerView {...djProps} />;
+    },
+    (prev, next) =>
+        !prev.active &&
+        !next.active &&
+        prev.hybridEngine === next.hybridEngine &&
+        prev.hybridRev === next.hybridRev &&
+        prev.transitionProposal === next.transitionProposal &&
+        prev.djSetProposal === next.djSetProposal,
+);
 
 const VIBECODER_QUICK_SUGGESTIONS = [
     { id: 'deep-bass', label: 'Add a deeper analog bass', prompt: 'Replace the bass track with a deeper, syncopated analog sub-bass line in C minor and keep the other tracks unchanged.' },
@@ -570,18 +587,20 @@ export default function SonicInterface() {
         const mix = peekStudioMasterOutput();
         return {
             mix,
-            postLimiter: mix && mix.context.state === 'running' ? ensureStudioMasterLimiter(mix) : null,
+            postLimiter: performerActive.current && mix && mix.context.state === 'running' ? ensureStudioMasterLimiter(mix) : null,
             master: !editorLayer.current ? 1 : muted ? 0 : volume,
             stems: Object.fromEntries(CODE_STEMS.map(stem => [stem, getStudioOrbitOutput(orbits[stem])])),
         };
     }));
+    const readFohEars = useCallback(() => ears.readV3(), [ears]);
+    const cachedEarsV3Ref = useRef<{ at: number; value: HostedTakeStatus['earsV3'] }>({ at: 0, value: undefined });
     useEffect(() => () => ears.stop(), [ears]);
     const dropoutsBefore = useRef<ReturnType<typeof readStudioDropouts>>(null);
     const [rehearsed, setRehearsed] = useState<{ requestId: string; bar: number | null; report: Rehearsal; set?: { text: string; ok: boolean; sections?: SetRehearsalSection[] } }[]>([]);
     const unchecked = useRef(new Set<string>());
     const scheduledMixes = useRef(new Map<string, { operations: LiveMixOperation[]; moved: [CodeChannel, MixControl][]; confirmations: (() => boolean)[] }>());
     const [playingCodeStems, setPlayingCodeStems] = useState<InstrumentType[]>([]);
-    const [, setHybridBridgeRev] = useState(0);
+    const [hybridBridgeRev, setHybridBridgeRev] = useState(0);
     const [hybridBridge] = useState(() => createStudioHybridBridge({
         peekMasterOutput: peekStudioMasterOutput,
         ensureLimiter: ensureStudioMasterLimiter,
@@ -2143,27 +2162,34 @@ export default function SonicInterface() {
         return { id: draftRoom + '/' + active, source: doc?.source ?? formatStrudelDisplayCode(editorSource),
             bpm: doc?.bpm ?? explicitRoomBpmRef.current ?? tempo, rackPlaying: livePlaying && !editorLayer.current };
     };
-    // F-007a: On the Code surface, the hosted snapshot's five tracks come directly from the editor's labelled stack
-    // with a monotonic revision that bumps on every editor change.
+    // F-007a & DJ4.65: Keep the hosted snapshot's five tracks bound to the active Code score while
+    // in Code view, while Code playback is running, or during a live take (even when viewing DJ/Arrange),
+    // and guarantee monotonic revision numbering across all workspace switches so /sync never 409s.
     const currentCodeEditorSource = editorDraft ?? formatStrudelDisplayCode(editorSource);
-    const extractedCodeTracks = viewMode === 'simple' ? extractCodeMixerTracks(currentCodeEditorSource) : null;
+    const keepCodeTracksActive = viewMode === 'simple' || editorPlayback === 'playing' || liveTakeActive;
+    const extractedCodeTracks = useMemo(
+        () => (keepCodeTracksActive ? extractCodeMixerTracks(currentCodeEditorSource) : null),
+        [keepCodeTracksActive, currentCodeEditorSource],
+    );
     const hostedProject = useMemo(() => {
-        if (!extractedCodeTracks) return studioProject;
-        const key = JSON.stringify(extractedCodeTracks);
+        const activeTracks = extractedCodeTracks ?? studioProject.tracks;
+        const key = JSON.stringify(activeTracks);
         const tracker = codeSnapshotState.current;
         if (tracker.tracks === null) {
             tracker.revision = Math.max(tracker.revision, studioProject.revision);
             tracker.tracksKey = key;
-            tracker.tracks = extractedCodeTracks;
+            tracker.tracks = activeTracks;
         } else if (tracker.tracksKey !== key) {
             tracker.revision = Math.max(tracker.revision + 1, studioProject.revision + 1);
             tracker.tracksKey = key;
-            tracker.tracks = extractedCodeTracks;
+            tracker.tracks = activeTracks;
+        } else if (studioProject.revision > tracker.revision) {
+            tracker.revision = studioProject.revision;
         }
         return {
             ...studioProject,
             revision: tracker.revision,
-            tracks: extractedCodeTracks,
+            tracks: activeTracks,
         };
     }, [extractedCodeTracks, studioProject]);
     const hostedProjectRef = useRef(hostedProject);
@@ -2172,7 +2198,7 @@ export default function SonicInterface() {
     // F-007b: Stage co-pilot drafts directly against the Code editor's labelled stack when on the Code surface.
     const stagePairedCodeDraft = useCallback((proposal: StudioPairedTrackProposal): StudioPairingAck => {
         const currentSource = readPairedDocument().source;
-        const tracks = viewMode === 'simple' ? extractCodeMixerTracks(currentSource) : null;
+        const tracks = (viewMode === 'simple' || editorPlayback === 'playing' || liveTakeActive) ? extractCodeMixerTracks(currentSource) : null;
         if (!tracks) return stagePairedDraft(proposal);
         const reject = (reason: string): StudioPairingAck => ({ requestId: proposal.requestId, status: 'rejected', reason });
         if (proposal.expiresAt <= Date.now()) return reject('Draft expired.');
@@ -2322,7 +2348,14 @@ export default function SonicInterface() {
             status: underrunTotalMs >= 2000 ? 'stalled' : underrunCount > 0 ? 'degraded' : 'healthy',
         });
         ears.setSpeakerHealth(speakerHealth);
-        const earsV3 = ears.readV3();
+        const nowPerfMs = performance.now();
+        if (nowPerfMs - cachedEarsV3Ref.current.at >= 800) {
+            cachedEarsV3Ref.current = {
+                at: nowPerfMs,
+                value: sanitizeHearingV3ForWire(ears.readV3()) ?? undefined,
+            };
+        }
+        const earsV3 = cachedEarsV3Ref.current.value;
         const mixSnap = codeMixer.snapshot();
         const tone = mixTone(channel => channel === 'master' ? { ...mixSnap.master, reverb: mixSnap.reverb.volume } : mixSnap[channel]);
         const nextPhraseBar = Math.ceil(Math.max(1, snap.bar) / 8) * 8 + 1;
@@ -4508,7 +4541,7 @@ export default function SonicInterface() {
                                 <LiveTakePanel
                                     take={liveTake}
                                     archive={archive}
-                                    fohEars={() => ears.readV3()}
+                                    fohEars={performerStatus?.active && hybridBridge.hasLoadedCrateTrack() ? readFohEars : undefined}
                                     takeBpm={readPairedDocument().bpm}
                                     meter={meterOf(readPairedDocument().source) ?? '4/4'}
                                     agentLatencyBars={agentRttMs > 0 ? Math.max(0, Math.ceil((agentRttMs / 1000) / (60 * barBeats() / Math.max(40, readPairedDocument().bpm)))) : 0}
@@ -4658,8 +4691,8 @@ export default function SonicInterface() {
                     </div>
                     <div hidden={viewMode !== 'garden'} className="wb-pane wb-instrument"><SynplantGarden key={draftKey} projectId={draftKey} onArrangePattern={arrangeGardenPattern} state={state} onApplyPattern={setTrackPattern}
                         patches={<><GardenPatchPanel stagePatch={stageGardenPatch}/><StudioDraftPanel {...studioDraftProps} placement="garden" onShowCode={showStudioDraftInCode}/></>}/></div>
-                    <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><DJMixerView bpm={state?.bpm || 120} active={viewMode === 'djmixer'}
-                        hybridEngine={hybridBridge.hasLoadedCrateTrack() ? hybridBridge : null} fohEars={() => ears.readV3()} crate={SEASON1_CC0_CRATE_V1}
+                    <div hidden={viewMode !== 'djmixer'} className="wb-pane wb-instrument"><StudioDjPane hybridRev={hybridBridgeRev} bpm={state?.bpm || 120} active={viewMode === 'djmixer'}
+                        hybridEngine={hybridBridge.hasLoadedCrateTrack() ? hybridBridge : null} fohEars={viewMode === 'djmixer' ? readFohEars : undefined} crate={SEASON1_CC0_CRATE_V1}
                         transitionProposal={transitionProposal} djSetProposal={djSetProposal} actionsRef={djActions} onDjNotice={djNotice} onTransitionEnd={endDj}
                         onDismissDjSet={id => setDjSetProposal(current => current?.id === id ? null : current)}/></div>
                     {ssnnWorkspace && <div className="wb-pane wb-instrument"><SSNNSynthesizer sessionBpm={state?.bpm || 128} isPlaying={livePlaying} workstationAnalyser={analyser}

@@ -629,7 +629,6 @@ export function LiveTakePanel({
             </summary>
 
             <div className={styles.controls}>
-                <DjFohEarsHud read={fohEars} active={panelOpen} />
                 <div className={styles.row}>
                     <label>
                         Length (bars)
@@ -777,6 +776,8 @@ export function LiveTakePanel({
                         </button>
                     )}
                 </div>
+
+                <DjFohEarsHud read={fohEars} active={panelOpen} />
 
                 <div className={styles.row}>
                     <button type="button" data-live-rehearse className="optical-key optical-key--secondary" disabled={Boolean(rehearsing)}
