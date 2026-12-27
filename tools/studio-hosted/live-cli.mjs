@@ -192,19 +192,37 @@ const TIMELINE_BUCKETS = Object.freeze([
     ['audibleVerifyMs', 'audible verification'],
     ['unmeasuredMs', 'unmeasured'],
 ]);
+// Frozen milestones from src/lib/dj/dj4Contracts.ts (PERFORMANCE_TIMELINE_MILESTONES). A log in
+// that shape (PerformanceTimeline.toJSON(): { events: [{ milestone, atMs, bar, beat, meter, bpm,
+// requestId, deltaMs, deltaBars, missingObservation }], intents: PerformerIntentNote[] }) is read
+// directly, as well as the generic { events: [{ kind, atMs }] } / { requests: [...] } forms.
+const PERFORMANCE_MILESTONES = Object.freeze([
+    'pairing',
+    'audio_unlock',
+    'sample_ready',
+    'bar_1',
+    'cmd_received',
+    'cmd_scheduled',
+    'cmd_armed',
+    'cmd_applied',
+    'audible_verified',
+    'control_disconnected',
+    'control_restored',
+    'revoked',
+]);
 const TIMELINE_EVENT_ALIASES = Object.freeze({
     request_start: ['request_created', 'request_start', 'request_submitted', 'command_requested'],
     model_start: ['model_start', 'model_thinking_start', 'thinking_start'],
     model_end: ['model_end', 'model_thinking_end', 'model_response', 'thinking_end'],
-    receipt: ['command_receipt', 'receipt', 'command_pending', 'command_accepted'],
+    receipt: ['command_receipt', 'receipt', 'command_pending', 'command_accepted', 'cmd_received'],
     delivered: ['command_delivered', 'delivered'],
-    scheduled: ['command_scheduled', 'scheduled'],
-    armed: ['command_armed', 'armed'],
-    audible: ['audible_change', 'audible', 'change_audible'],
+    scheduled: ['command_scheduled', 'scheduled', 'cmd_scheduled'],
+    armed: ['command_armed', 'armed', 'cmd_armed'],
+    audible: ['audible_change', 'audible', 'change_audible', 'cmd_applied'],
     verified: ['audible_verified', 'verified', 'verification'],
     rejected: ['rejected', 'command_rejected', 'action_rejected'],
     retry: ['retry', 'command_retry'],
-    disconnect: ['disconnect', 'disconnected', 'controller_disconnected'],
+    disconnect: ['disconnect', 'disconnected', 'controller_disconnected', 'control_disconnected'],
     reconnect: ['reconnect', 'reconnected'],
     recovered: ['control_restored', 'recovered', 'recovery_complete'],
     intervention: ['user_intervention', 'intervention', 'musician_override'],
@@ -230,33 +248,62 @@ function timelineAtMs(event) {
     return null;
 }
 
+// Bar position (fractional, 1-based) from a musical observation; null when not observed.
+function timelinePosition(event, defaultMeter) {
+    if (!event || typeof event.bar !== 'number' || !Number.isFinite(event.bar)) return null;
+    const quarters = timelineQuarters(event.meter ?? defaultMeter);
+    const beat = typeof event.beat === 'number' && Number.isFinite(event.beat) ? event.beat : 1;
+    return event.bar + (beat - 1) / quarters;
+}
+
+function timelineBarsBetween(from, to, defaultMeter) {
+    const a = timelinePosition(from, defaultMeter);
+    const b = timelinePosition(to, defaultMeter);
+    if (a === null || b === null) return null;
+    return timelineRound(b - a, 3);
+}
+
 function timelineDiff(from, to) {
     if (!from || !to || from.atMs === null || to.atMs === null) return null;
+    // PerformanceTimeline marks an unmeasured hop explicitly; never turn it into 0.
+    if (to.missingObservation === true) return null;
     return timelineRound(to.atMs - from.atMs, 2);
 }
 
+function timelineSource(log) {
+    if (log && typeof log.timeline === 'object' && Array.isArray(log.timeline.events)) return log.timeline;
+    if (log && typeof log.performanceTimeline === 'object' && Array.isArray(log.performanceTimeline.events)) return log.performanceTimeline;
+    if (log && typeof log.performance === 'object' && Array.isArray(log.performance.events)) return log.performance;
+    return log;
+}
+
 function computeTimelineReport(log) {
-    const bpm = Number(log?.bpm ?? 120);
-    const meter = log?.meter ?? '4/4';
-    const barDurationMs = timelineRound((60_000 / bpm) * timelineQuarters(meter), 2);
+    const source = timelineSource(log);
     const rawEvents = [];
-    const push = (event, requestIdDefault = null, indexHint = 0) => {
+    const push = (event, requestIdDefault = null) => {
         if (!event || typeof event !== 'object') return;
-        const kind = String(event.kind ?? event.type ?? '').toLowerCase();
+        const rawKind = String(event.kind ?? event.milestone ?? event.type ?? '').toLowerCase();
         rawEvents.push({
             ...event,
             index: rawEvents.length,
             requestId: event.requestId ?? requestIdDefault ?? undefined,
-            canonical: TIMELINE_EVENT_LOOKUP.get(kind) ?? kind,
+            rawKind,
+            canonical: TIMELINE_EVENT_LOOKUP.get(rawKind) ?? rawKind,
             atMs: timelineAtMs(event),
         });
-        if (indexHint < 0) rawEvents[rawEvents.length - 1].index = indexHint;
     };
-    for (const event of Array.isArray(log?.events) ? log.events : []) push(event);
+    for (const event of Array.isArray(source?.events) ? source.events : []) push(event);
     for (const request of Array.isArray(log?.requests) ? log.requests : []) {
         for (const event of Array.isArray(request?.events) ? request.events : []) push(event, request?.requestId ?? null);
     }
     rawEvents.sort((a, b) => (a.atMs ?? Number.POSITIVE_INFINITY) - (b.atMs ?? Number.POSITIVE_INFINITY) || a.index - b.index);
+
+    // Real PerformanceTimeline events carry bpm/meter per event; fall back to the first observation.
+    const firstTempo = rawEvents.find((event) => typeof event.bpm === 'number' && Number.isFinite(event.bpm)) ?? null;
+    const firstMeter = rawEvents.find((event) => typeof event.meter === 'string') ?? null;
+    const bpm = Number(log?.bpm ?? source?.bpm ?? firstTempo?.bpm ?? 120);
+    const meter = log?.meter ?? source?.meter ?? firstMeter?.meter ?? '4/4';
+    const barDurationMs = timelineRound((60_000 / bpm) * timelineQuarters(meter), 2);
 
     const groups = new Map();
     for (const event of rawEvents) {
@@ -271,6 +318,11 @@ function computeTimelineReport(log) {
             explicitModelThink.set(String(request.requestId ?? '__timeline__'), request.modelThinkMs);
         }
     }
+    const bucketBars = (fromEvent, toEvent, ms) => {
+        if (ms === null) return null;
+        const bars = timelineBarsBetween(fromEvent, toEvent, meter);
+        return bars !== null ? bars : timelineRound(ms / barDurationMs, 3);
+    };
 
     const requestReports = [];
     for (const [requestId, list] of groups) {
@@ -286,31 +338,43 @@ function computeTimelineReport(log) {
         const ideTransportMs = timelineDiff(modelEnd, receipt);
         const engineScheduleDelayMs = timelineDiff(receipt, audible);
         const audibleVerifyMs = timelineDiff(audible, verified);
-        const totalMs = timelineDiff(requestStart ?? modelStart ?? receipt, verified);
+        const startEvent = requestStart ?? modelStart ?? receipt;
+        const totalMs = timelineDiff(startEvent, verified);
         const known = [modelThinkMs, ideTransportMs, engineScheduleDelayMs, audibleVerifyMs];
         const unmeasuredMs = totalMs !== null && known.every((value) => value !== null) ? timelineRound(totalMs - known.reduce((sum, value) => sum + value, 0), 2) : null;
         const segmentedLatency = { modelThinkMs, ideTransportMs, engineScheduleDelayMs, audibleVerifyMs, unmeasuredMs };
-        const buckets = TIMELINE_BUCKETS.map(([key, label]) => ({
-            key,
-            label,
-            ms: segmentedLatency[key],
-            bars: segmentedLatency[key] !== null ? timelineRound(segmentedLatency[key] / barDurationMs, 3) : null,
-            missing: segmentedLatency[key] === null,
-        }));
+        const bucketEndpoints = {
+            modelThinkMs: [modelStart, modelEnd],
+            ideTransportMs: [modelEnd, receipt],
+            engineScheduleDelayMs: [receipt, audible],
+            audibleVerifyMs: [audible, verified],
+        };
+        const buckets = TIMELINE_BUCKETS.map(([key, label]) => {
+            const ms = segmentedLatency[key];
+            const endpoints = bucketEndpoints[key];
+            const bars = endpoints ? bucketBars(endpoints[0], endpoints[1], ms) : ms !== null ? timelineRound(ms / barDurationMs, 3) : null;
+            return { key, label, ms, bars, missing: ms === null };
+        });
+        // Retries: explicit retry events, or (PerformanceTimeline) repeated cmd_received for one request.
+        const explicitRetries = list.filter((event) => event.canonical === 'retry').length;
+        const receiptRepeats = list.filter((event) => event.canonical === 'receipt' && event.requestId !== undefined).length;
+        const retries = explicitRetries > 0 ? explicitRetries : Math.max(0, receiptRepeats - 1);
         const rejected = list.filter((event) => event.canonical === 'rejected');
+        const totalBars = totalMs === null ? null : timelineBarsBetween(startEvent, verified, meter) ?? timelineRound(totalMs / barDurationMs, 3);
         requestReports.push({
             requestId: requestId === '__timeline__' ? null : requestId,
             totalMs,
-            totalBars: totalMs !== null ? timelineRound(totalMs / barDurationMs, 3) : null,
+            totalBars,
             barDurationMs,
             buckets,
             segmentedLatency,
             missingBuckets: buckets.filter((bucket) => bucket.missing).map((bucket) => bucket.key),
             rejectedActions: rejected.map((event) => ({ atMs: event.atMs, reason: event.reason ?? null, requestId: event.requestId ?? null })),
-            retries: list.filter((event) => event.canonical === 'retry').length,
+            retries,
             interventions: list.filter((event) => event.canonical === 'intervention').length,
             firstAudibleAtMs: audible?.atMs ?? null,
             verifiedAtMs: verified?.atMs ?? null,
+            missingObservationEvents: list.filter((event) => event.missingObservation === true).map((event) => ({ rawKind: event.rawKind, atMs: event.atMs, bar: event.bar ?? null })),
         });
     }
     // Recovery is a global property of the take: disconnected -> control restored (or reconnected -> restored).
@@ -325,10 +389,62 @@ function computeTimelineReport(log) {
     const rejectedActions = rawEvents
         .filter((event) => event.canonical === 'rejected')
         .map((event) => ({ atMs: event.atMs, reason: event.reason ?? null, requestId: event.requestId ?? null }));
+
+    // Performer intents (PerformerIntentNote[] from PerformanceTimeline.toJSON() or the log).
+    const rawIntents = Array.isArray(source?.intents) ? source.intents : Array.isArray(log?.intents) ? log.intents : [];
+    const intents = rawIntents
+        .filter((intent) => intent && typeof intent === 'object')
+        .map((intent) => ({
+            id: intent.id ?? null,
+            intendedBar: intent.intendedBar ?? null,
+            beat: intent.beat ?? null,
+            action: intent.action ?? null,
+            status: intent.status ?? 'unknown',
+            reason: intent.reason ?? null,
+            relatedRequestId: intent.relatedRequestId ?? null,
+        }));
+    const intentCounts = {
+        total: intents.length,
+        executed: intents.filter((intent) => intent.status === 'executed').length,
+        postponed: intents.filter((intent) => intent.status === 'postponed').length,
+        abandoned: intents.filter((intent) => intent.status === 'abandoned').length,
+    };
+
+    // Real milestones and explicitly missing observations.
+    const milestoneEvents = rawEvents
+        .filter((event) => PERFORMANCE_MILESTONES.includes(event.rawKind))
+        .map((event) => ({
+            id: event.id ?? null,
+            milestone: event.rawKind,
+            atMs: event.atMs,
+            bar: event.bar ?? null,
+            beat: event.beat ?? null,
+            requestId: event.requestId ?? null,
+            deltaMs: event.deltaMs ?? null,
+            deltaBars: event.deltaBars ?? null,
+            missingObservation: event.missingObservation === true,
+        }));
+    const presentMilestones = new Set(milestoneEvents.map((event) => event.milestone));
+    const missingMilestones = milestoneEvents.length > 0 ? PERFORMANCE_MILESTONES.filter((milestone) => !presentMilestones.has(milestone)) : [];
+    const missingObservationEvents = rawEvents
+        .filter((event) => event.missingObservation === true)
+        .map((event) => ({ rawKind: event.rawKind, atMs: event.atMs, bar: event.bar ?? null, requestId: event.requestId ?? null }));
+    // Retries across the take.
+    const explicitRetryCount = rawEvents.filter((event) => event.canonical === 'retry').length;
+    const receiptCounts = new Map();
+    for (const event of rawEvents) {
+        if (event.canonical === 'receipt' && event.requestId !== undefined) {
+            const key = String(event.requestId);
+            receiptCounts.set(key, (receiptCounts.get(key) ?? 0) + 1);
+        }
+    }
+    const retriesFromReceipts = [...receiptCounts.values()].reduce((sum, count) => sum + Math.max(0, count - 1), 0);
+    const retryCount = explicitRetryCount > 0 ? explicitRetryCount : retriesFromReceipts;
     const primary = requestReports.find((request) => request.verifiedAtMs !== null) ?? requestReports[0] ?? null;
     return {
         schemaVersion: 1,
         kind: 'championship-timeline-v1',
+        format: milestoneEvents.length > 0 || intents.length > 0 ? 'performance-timeline' : 'generic',
         bpm,
         meter,
         barDurationMs,
@@ -336,14 +452,22 @@ function computeTimelineReport(log) {
         segmentedLatency: primary?.segmentedLatency ?? { modelThinkMs: null, ideTransportMs: null, engineScheduleDelayMs: null, audibleVerifyMs: null, unmeasuredMs: null },
         missingBuckets: primary?.missingBuckets ?? TIMELINE_BUCKETS.map(([key]) => key),
         rejectedActions,
-        retryCount: rawEvents.filter((event) => event.canonical === 'retry').length,
+        retryCount,
         interventions: rawEvents.filter((event) => event.canonical === 'intervention').length,
+        intents,
+        intentCounts,
+        rejectedIntentCount: intentCounts.postponed + intentCounts.abandoned,
+        milestones: milestoneEvents,
+        missingMilestones,
+        missingObservations: missingObservationEvents.length,
+        missingObservationEvents,
         recovery: { disconnectAtMs: disconnect?.atMs ?? null, reconnectAtMs: reconnect?.atMs ?? null, recoveredAtMs: recovered?.atMs ?? null, recoveryMs, missing: recoveryMs === null },
     };
 }
 
 function renderTimelineText(report) {
-    const lines = [`Championship timeline — ${report.requests.length} request(s), ${report.bpm} BPM, ${report.meter}, bar ${report.barDurationMs} ms`];
+    const formatNote = report.format === 'performance-timeline' ? ' (PerformanceTimeline format)' : '';
+    const lines = [`Championship timeline — ${report.requests.length} request(s), ${report.bpm} BPM, ${report.meter}, bar ${report.barDurationMs} ms${formatNote}`];
     for (const request of report.requests) {
         lines.push('', `Request ${request.requestId ?? '(unscoped)'}: total ${request.totalMs === null ? 'missing' : `${request.totalMs} ms (${request.totalBars} bars)`}`);
         for (const bucket of request.buckets) {
@@ -351,11 +475,19 @@ function renderTimelineText(report) {
         }
         if (request.rejectedActions.length > 0) lines.push(`  rejected actions: ${request.rejectedActions.map((action) => action.reason ?? 'unknown').join(', ')}`);
         if (request.retries > 0) lines.push(`  retries: ${request.retries}`);
+        if (request.missingObservationEvents.length > 0) lines.push(`  unmeasured hops: ${request.missingObservationEvents.map((event) => event.rawKind).join(', ')} (missing, not 0)`);
     }
     lines.push('', `Rejected actions: ${report.rejectedActions.length}${report.rejectedActions.length ? ` (${report.rejectedActions.map((action) => `${action.requestId ?? '?'}:${action.reason ?? 'unknown'}`).join(', ')})` : ''}`);
     lines.push(`Retries: ${report.retryCount}`);
     lines.push(`Recovery time: ${report.recovery.missing ? 'missing (no disconnect/recovered observations)' : `${report.recovery.recoveryMs} ms`}`);
     lines.push(`User interventions: ${report.interventions}`);
+    if (report.intents.length > 0) {
+        lines.push(`Performer intents: ${report.intentCounts.total} (executed ${report.intentCounts.executed}, postponed ${report.intentCounts.postponed}, abandoned ${report.intentCounts.abandoned})`);
+        const notExecuted = report.intents.filter((intent) => intent.status !== 'executed');
+        if (notExecuted.length > 0) lines.push(`  ${notExecuted.map((intent) => `${intent.action ?? 'move'}@bar${intent.intendedBar ?? '?'}:${intent.status}${intent.reason ? `(${intent.reason})` : ''}`).join('; ')}`);
+    }
+    if (report.missingObservations > 0) lines.push(`Missing observations: ${report.missingObservations} (shown as missing, never 0)`);
+    if (report.missingMilestones.length > 0) lines.push(`Missing milestones: ${report.missingMilestones.join(', ')}`);
     if (report.missingBuckets.length > 0) lines.push(`Unmeasured / missing buckets: ${report.missingBuckets.join(', ')}`);
     return lines.join('\n');
 }

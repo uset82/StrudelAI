@@ -214,6 +214,15 @@ to `code|mixer|deck|stem|transition|bundle`; `leadTimeMs` is computed from the m
   unless every other bucket is known. Take-log event kinds and aliases are documented in
   `live-cli.mjs` (`computeTimelineReport`). Tool receipts do **not** embed `latency`; the server
   has no model-thinking or audible-verification timestamps.
+  - Accepted inputs: the real `PerformanceTimeline.toJSON()` object
+    (`{ events: [{ milestone, atMs, bar, beat, meter, bpm, requestId, missingObservation }], intents }`),
+    a take-log wrapper `{ takeId, timeline }`, or the generic `{ events: [{ kind, atMs }] }` /
+    `{ requests }` fixture forms. Real milestones map as: `cmd_received` → receipt,
+    `cmd_applied` → audible change, `audible_verified` → verification,
+    `control_disconnected` → `control_restored` → recovery. A repeated `cmd_received` for one
+    request is one retry; `intents` report performer `executed`/`postponed`/`abandoned` notes;
+    `missingObservation: true` hops stay `null`. Bars use event `bar`/`beat` positions when
+    present, else `ms / barDurationMs`.
 - **Championship timing:** cue recomputation uses `recomputeCueTimes` / `recompute-audit.mjs`
   (meter-aware; 4/4 @ 120 bar 9 = 16000 ms; 7/8 @ 120 bar 5 = 7000 ms).
 

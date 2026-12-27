@@ -45,6 +45,7 @@ import {
 import { createCrateShareGrant, revokeCrateGrant } from './src/lib/dj/crateManifest';
 import { checkCodeScore } from './src/lib/studio/codeMixerRouting';
 import { validateStrudelDraft } from './src/lib/studio/strudelDraft';
+import { PerformanceTimeline } from './src/lib/studio/performanceTimeline';
 import { compareScorecards } from './tools/live-dj-bench/compare-runs.mjs';
 import { renderScorecardMarkdown, scoreBenchRun } from './tools/live-dj-bench/score.mjs';
 import * as champ from './tools/live-dj-bench/championship.mjs';
@@ -2417,6 +2418,141 @@ test('live-cli timeline: four latency buckets in ms and bars, unmeasured interva
         assert.equal(nested.requests[0].requestId, 'req-nested');
         const missingLog = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline']);
         assert.notEqual(missingLog.code, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// ── CH0.04: timeline consumes the real PerformanceTimeline.toJSON() format ────────────────────
+
+test('live-cli timeline reads real PerformanceTimeline logs: ms and bar/beat bars, retries, intents, recovery, missing observations never 0', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ds-w2-realtimeline-'));
+    try {
+        // Build the log with the real project class (WorkBuddy DJ4.05–06) — not a hand-written mock.
+        const timeline = new PerformanceTimeline({ now: () => 0, meter: '4/4', bpm: 120 });
+        timeline.record('pairing', { atMs: 0 });
+        timeline.record('audio_unlock', { atMs: 100 });
+        timeline.record('sample_ready', { atMs: 200 });
+        timeline.record('bar_1', { atMs: 300 });
+        timeline.record('cmd_received', { atMs: 500, requestId: 'req-real', bar: 8, beat: 1 });
+        timeline.record('cmd_scheduled', { atMs: 550, requestId: 'req-real' });
+        // (cmd_armed and revoked are deliberately absent -> missingMilestones)
+        timeline.record('cmd_applied', { atMs: 1100, requestId: 'req-real', bar: 9, beat: 1 });
+        timeline.record('audible_verified', { atMs: 1200, requestId: 'req-real', bar: 9, beat: 1.1 });
+        timeline.record('control_disconnected', { atMs: 2000 });
+        timeline.record('control_restored', { atMs: 2500 });
+        // Retry: the same request id is received twice (PerformanceTimeline summary counts 1 retry).
+        timeline.record('cmd_received', { atMs: 4000, requestId: 'req-retry', bar: 11, beat: 1 });
+        timeline.record('cmd_received', { atMs: 4300, requestId: 'req-retry', bar: 11, beat: 1 });
+        timeline.record('cmd_applied', { atMs: 4800, requestId: 'req-retry', bar: 12, beat: 1 });
+        timeline.record('audible_verified', { atMs: 4900, requestId: 'req-retry', bar: 12, beat: 1.05 });
+        timeline.recordRejectedMove({ id: 'intent-1', intendedBar: 12, action: 'bass swap', reason: 'cue_locked', status: 'postponed', relatedRequestId: 'req-real' });
+        timeline.noteIntent({ id: 'intent-2', intendedBar: 14, action: 'drop', status: 'abandoned', reason: 'late' });
+        const realJson = timeline.toJSON();
+        assert.equal(realJson.intents.length, 2);
+        assert.equal(timeline.summary().retryCount, 1, 'PerformanceTimeline summary counts the repeated cmd_received');
+        assert.deepEqual(timeline.summary().missingMilestones.sort(), ['cmd_armed', 'revoked']);
+
+        const logPath = join(dir, 'performance-timeline.json');
+        writeFileSync(logPath, `${JSON.stringify(realJson, null, 2)}\n`);
+        const run = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', logPath, '--json']);
+        assert.equal(run.code, 0, run.stderr);
+        const report = JSON.parse(run.stdout);
+        assert.equal(report.format, 'performance-timeline');
+        assert.equal(report.bpm, 120, 'bpm inferred from the timeline events');
+        assert.equal(report.meter, '4/4');
+        assert.equal(report.barDurationMs, 2000);
+        // req-real: receipt 500 -> applied 1100 => 600 ms, bars from bar/beat 8.0 -> 9.0 = 1 bar.
+        // applied 1100 -> verified 1200 => 100 ms, bars 9.0 -> 9.1/4 = 0.025 bars.
+        // Total receipt -> verified = 700 ms, bars 8.0 -> 9.025 = 1.025 bars.
+        // No model_start/model_end in the real timeline: modelThinkMs and ideTransportMs stay null.
+        const real = report.requests.find((request: any) => request.requestId === 'req-real');
+        assert.ok(real);
+        assert.deepEqual(real.segmentedLatency, {
+            modelThinkMs: null,
+            ideTransportMs: null,
+            engineScheduleDelayMs: 600,
+            audibleVerifyMs: 100,
+            unmeasuredMs: null,
+        });
+        assert.deepEqual(real.buckets.map((bucket: any) => [bucket.key, bucket.ms, bucket.bars, bucket.missing]), [
+            ['modelThinkMs', null, null, true],
+            ['ideTransportMs', null, null, true],
+            ['engineScheduleDelayMs', 600, 1, false],
+            ['audibleVerifyMs', 100, 0.025, false],
+            ['unmeasuredMs', null, null, true],
+        ]);
+        assert.deepEqual(real.missingBuckets, ['modelThinkMs', 'ideTransportMs', 'unmeasuredMs']);
+        assert.equal(real.totalMs, 700);
+        assert.equal(real.totalBars, 1.025);
+        const retry = report.requests.find((request: any) => request.requestId === 'req-retry');
+        assert.equal(retry.retries, 1, 'repeated cmd_received for one request counts as one retry');
+        assert.equal(retry.segmentedLatency.engineScheduleDelayMs, 800);
+        assert.equal(retry.segmentedLatency.audibleVerifyMs, 100);
+        // Global: retry count, recovery (control_disconnected -> control_restored), performer intents.
+        assert.equal(report.retryCount, 1);
+        assert.equal(report.recovery.recoveryMs, 500);
+        assert.equal(report.recovery.missing, false);
+        assert.deepEqual(report.intentCounts, { total: 2, executed: 0, postponed: 1, abandoned: 1 });
+        assert.equal(report.rejectedIntentCount, 2);
+        assert.deepEqual(report.intents.map((intent: any) => [intent.id, intent.status, intent.reason]), [
+            ['intent-1', 'postponed', 'cue_locked'],
+            ['intent-2', 'abandoned', 'late'],
+        ]);
+        assert.deepEqual(report.missingMilestones, ['cmd_armed', 'revoked']);
+        // PerformanceTimeline marks the very first event as an unmeasured hop (no earlier reference).
+        assert.equal(report.missingObservations, 1);
+        assert.equal(report.missingObservationEvents[0].rawKind, 'pairing');
+        assert.equal(report.milestones.length, 14, 'every recorded PerformanceTimeline event (including the retry) is listed');
+        assert.equal(report.milestones.some((milestone: any) => milestone.milestone === 'pairing'), true);
+        assert.equal(report.milestones.some((milestone: any) => milestone.milestone === 'cmd_armed'), false);
+        assert.equal(report.milestones.find((milestone: any) => milestone.milestone === 'cmd_received' && milestone.requestId === 'req-real').bar, 8);
+
+        const textRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', logPath]);
+        assert.equal(textRun.code, 0, textRun.stderr);
+        assert.match(textRun.stdout, /PerformanceTimeline format/);
+        assert.match(textRun.stdout, /model thinking\s+missing/);
+        assert.match(textRun.stdout, /engine scheduling\s+600 ms \(1 bars\)/);
+        assert.match(textRun.stdout, /audible verification\s+100 ms \(0\.025 bars\)/);
+        assert.match(textRun.stdout, /Recovery time: 500 ms/);
+        assert.match(textRun.stdout, /Retries: 1/);
+        assert.match(textRun.stdout, /Performer intents: 2 \(executed 0, postponed 1, abandoned 1\)/);
+        assert.match(textRun.stdout, /bass swap@bar12:postponed\(cue_locked\)/);
+        assert.match(textRun.stdout, /Missing milestones: cmd_armed, revoked/);
+
+        // A take-log wrapper { takeId, timeline: PerformanceTimeline.toJSON() } is accepted too.
+        const wrappedPath = join(dir, 'take-log.json');
+        writeFileSync(wrappedPath, `${JSON.stringify({ version: 1, takeId: 'take-real-1', timeline: realJson }, null, 2)}\n`);
+        const wrappedRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', wrappedPath, '--json']);
+        assert.equal(wrappedRun.code, 0, wrappedRun.stderr);
+        const wrapped = JSON.parse(wrappedRun.stdout);
+        assert.equal(wrapped.format, 'performance-timeline');
+        assert.deepEqual(wrapped.segmentedLatency, report.segmentedLatency);
+        assert.equal(wrapped.retryCount, 1);
+        assert.equal(wrapped.recovery.recoveryMs, 500);
+
+        // Missing observation hop: cmd_applied marked missingObservation -> null delta, never 0.
+        const gapTimeline = new PerformanceTimeline({ now: () => 0, meter: '4/4', bpm: 120 });
+        gapTimeline.record('cmd_received', { atMs: 100, requestId: 'req-gap', bar: 4, beat: 1 });
+        gapTimeline.record('cmd_applied', { atMs: 500, requestId: 'req-gap', bar: 5, beat: 1, missingObservation: true });
+        gapTimeline.record('audible_verified', { atMs: 600, requestId: 'req-gap', bar: 5, beat: 1.1 });
+        const gapPath = join(dir, 'gap-timeline.json');
+        writeFileSync(gapPath, `${JSON.stringify(gapTimeline.toJSON(), null, 2)}\n`);
+        const gapRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', gapPath, '--json']);
+        assert.equal(gapRun.code, 0, gapRun.stderr);
+        const gap = JSON.parse(gapRun.stdout);
+        assert.equal(gap.segmentedLatency.engineScheduleDelayMs, null, 'unmeasured hop must be null, never 0');
+        assert.equal(gap.segmentedLatency.audibleVerifyMs, 100);
+        assert.equal(gap.segmentedLatency.unmeasuredMs, null);
+        assert.deepEqual(gap.missingBuckets, ['modelThinkMs', 'ideTransportMs', 'engineScheduleDelayMs', 'unmeasuredMs']);
+        // First event (cmd_received) is unmeasured by definition; cmd_applied is the declared gap.
+        assert.equal(gap.missingObservations, 2);
+        assert.deepEqual(gap.missingObservationEvents.map((event: any) => event.rawKind), ['cmd_received', 'cmd_applied']);
+        const gapText = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', gapPath]);
+        assert.match(gapText.stdout, /engine scheduling\s+missing/);
+        assert.match(gapText.stdout, /unmeasured hops: cmd_received, cmd_applied \(missing, not 0\)/);
+        assert.match(gapText.stdout, /Missing observations: 2 \(shown as missing, never 0\)/);
+        assert.equal(/engine scheduling\s+0 ms/.test(gapText.stdout), false);
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

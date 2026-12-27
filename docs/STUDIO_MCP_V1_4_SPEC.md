@@ -334,6 +334,19 @@ the server has no model-thinking or audible-verification timestamps; that eviden
 take log (browser timeline instrumentation) and is computed by the CLI. Accepted event kinds and
 aliases are documented at the top of `computeTimelineReport` in `live-cli.mjs`.
 
+Timeline input formats: the real **`PerformanceTimeline.toJSON()`** shape
+(`{ events: [{ milestone, atMs, bar, beat, meter, bpm, requestId, deltaMs, deltaBars, missingObservation }], intents: PerformerIntentNote[] }`,
+from `src/lib/studio/performanceTimeline.ts`) is read directly, as is a take-log wrapper
+`{ takeId, timeline: … }` and the generic `{ events: [{ kind, atMs }] }` / `{ requests: [{ requestId, events }] }`
+forms. For real milestones: `cmd_received` → receipt, `cmd_applied` → audible-change proxy,
+`audible_verified` → verification; `control_disconnected` → `control_restored` gives recovery time;
+a repeated `cmd_received` for one request counts as a retry (same rule as `PerformanceTimeline.summary()`);
+`intents` are reported as performer notes (`executed`/`postponed`/`abandoned`, rejected count);
+events flagged `missingObservation: true` keep the affected diff `null` (never 0). Bars are taken
+from the event `bar`/`beat` positions when present (accurate across tempo glides), otherwise
+`ms / barDurationMs`. This keeps the MCP catalogue at 32 tools — timeline remains a CLI report, not
+a new tool.
+
 **CLI / stdio parity (CH2.09).** `tools/studio-hosted/mcp-server.mjs` auto-detects a real hosted
 `/api/studio/v1/mcp` endpoint on `initialize` and proxies every JSON-RPC method (`tools/list`,
 `tools/call`, resources/prompts) to it, keeping the MCP session id in memory; on a legacy REST-only
