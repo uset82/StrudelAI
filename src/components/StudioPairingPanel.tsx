@@ -587,6 +587,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
             let attempt: ReturnType<typeof perform.beginSync> | undefined;
             let sentCommandUpdates: HostedCommandUpdate[] = [];
             let sentDjUpdate: ReturnType<typeof session.dj.update> | undefined;
+            let sentReviewedRequestId: string | null = null;
             try {
                 const now = Date.now();
                 if (now >= session.expiresAt || (session.direct && !session.direct.isOpen())) {
@@ -627,6 +628,7 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const decided = reviewedAcks.current.values().next().value;
                 // The server hears that a proposal arrived before it hears what the musician decided, however quick the click.
                 const reviewed = decided && ack?.requestId !== decided.requestId ? decided : undefined;
+                if (reviewed) sentReviewedRequestId = reviewed.requestId;
                 const outgoing = reviewed ?? ack ?? (djAck !== lastSentDjAck ? djAck : undefined);
                 const wireAck = outgoing && ('result' in outgoing
                     ? (session.relay.prefix ? undefined : outgoing)
@@ -839,6 +841,12 @@ export function StudioPairingPanel({ directPort, project, projectName, draftLabe
                 const refusal = countRefusedSync(refused, sentCommandUpdates, error instanceof PairingRefused ? error.status : null);
                 refused = { head: refusal.head, count: refusal.count };
                 if (refusal.drop && error instanceof PairingRefused) {
+                    // Evict a poisoned reviewed ack so it is not re-sent on every poll,
+                    // which would keep earning the same deterministic 409 forever.
+                    if (sentReviewedRequestId) {
+                        reviewedAcks.current.delete(sentReviewedRequestId);
+                        sentReviewedRequestId = null;
+                    }
                     if (sentDjUpdate) session.dj.sent(sentDjUpdate);
                     const queueRef = currentProps.current.commandUpdateQueueRef;
                     if (queueRef) queueRef.current = queueRef.current.filter((item) => !sentCommandUpdates.includes(item));
