@@ -1,6 +1,6 @@
 # DeepSeek CH0.04 groundwork — `live-cli timeline` reads the real `PerformanceTimeline` format
 
-**Status:** implemented as groundwork; **CH0.04 not formally claimed as delivered** (no CH0.04 assignment message was received; the CLI `timeline` command was already delivered as part of DS-W2/CH2.12). Ready to be attached to CH0.04 when the supervisor assigns it.
+**Status:** implemented as groundwork; **CH0.04 not formally delivered** — the delegator refuses (`No assignment of CH0.04 to deepseek. Tasks given to deepseek: CH2.08, CH2.09, CH2.14, DS-W1, DS-W2`); the supervisor was asked twice to assign it (`msg_1798396364260_9844abfb`, `msg_1798397136372_13367c83`). Ready to be delivered the moment it is assigned. The CLI `timeline` command was already delivered as part of DS-W2/CH2.12.
 
 ## What changed
 
@@ -9,8 +9,15 @@
 - Reads the **real** timeline produced by `src/lib/studio/performanceTimeline.ts`
   (`PerformanceTimeline.toJSON()`):
   `{ events: [{ milestone, atMs, bar, beat, meter, bpm, requestId, deltaMs, deltaBars, missingObservation, note }], intents: PerformerIntentNote[] }`,
-  directly as a file, or wrapped as `{ takeId, timeline: … }` (take-log style), or the existing
-  generic `{ events: [{ kind, atMs }] }` / `{ requests: [...] }` fixtures.
+  directly as a file, or wrapped as `{ takeId, timeline: … }` (take-log style) — also when nested in
+  an archive/export container (`{ snapshot: { timeline } }`, `{ log: … }`, `{ takeLog: … }`,
+  `{ take: … }`, `{ start: { timeline } }`, `{ archive: … }`) — or the existing generic
+  `{ events: [{ kind, atMs }] }` / `{ requests: [...] }` fixtures.
+- **No-timeline logs fail loudly:** a file with neither timeline nor events/requests (for example a
+  take log captured before CH0.03 instrumentation exists) exits non-zero with
+  `timeline: no timeline events found in the log…` instead of printing an empty report that could
+  be mistaken for measurements. An explicit `events: []` still produces the report with everything
+  missing.
 - Milestone mapping: `cmd_received` → command receipt; `cmd_applied` → audible-change proxy;
   `audible_verified` → verification; `control_disconnected` → `control_restored` → recovery time;
   `pairing`, `audio_unlock`, `sample_ready`, `bar_1`, `cmd_scheduled`, `cmd_armed`, `revoked` are
@@ -41,12 +48,15 @@
   `recoveryMs = 500`; `intentCounts {total:2, executed:0, postponed:1, abandoned:1}`;
   `rejectedIntentCount = 2`; `missingMilestones = ['cmd_armed','revoked']`; first-event
   `missingObservation` counted (1).
-- Wrapper `{ takeId, timeline }` produces the same `segmentedLatency` / retry / recovery values.
+- Wrapper `{ takeId, timeline }` and nested wrapper `{ snapshot: { timeline } }` produce the same
+  `segmentedLatency` / retry / recovery values.
+- A bare take log (`{ version: 1, takeId, state, bar, bpm }` without timeline) exits non-zero with
+  the `no timeline events found` message.
 - Gap log: `cmd_applied` with `missingObservation: true` → `engineScheduleDelayMs = null`,
   `unmeasuredMs = null`, `audibleVerifyMs = 100`, text shows
   `unmeasured hops: cmd_received, cmd_applied (missing, not 0)`; never `0 ms`.
 
-Run: `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **22/22**.
+Run: `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **24/24** (W2 test 14 covers the timeline format; W2 test 13 the generic fixtures).
 Docs updated: `docs/STUDIO_MCP_V1_4_SPEC.md` §6, `docs/STUDIO_CLIENT_CONTRACT.md` §7,
 `docs/STUDIO_SWITCHES.md` F.2.
 

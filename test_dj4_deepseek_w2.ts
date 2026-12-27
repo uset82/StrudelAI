@@ -2634,6 +2634,25 @@ test('live-cli timeline reads real PerformanceTimeline logs: ms and bar/beat bar
         assert.equal(wrapped.retryCount, 1);
         assert.equal(wrapped.recovery.recoveryMs, 500);
 
+        // A nested take-archive wrapper ({ snapshot: { takeId, timeline } }) resolves the timeline too.
+        const nestedWrapPath = join(dir, 'take-archive-wrapper.json');
+        writeFileSync(nestedWrapPath, `${JSON.stringify({ version: 1, snapshot: { takeId: 'take-real-2', timeline: realJson } }, null, 2)}\n`);
+        const nestedWrapRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', nestedWrapPath, '--json']);
+        assert.equal(nestedWrapRun.code, 0, nestedWrapRun.stderr);
+        const nestedWrap = JSON.parse(nestedWrapRun.stdout);
+        assert.equal(nestedWrap.format, 'performance-timeline');
+        assert.deepEqual(nestedWrap.segmentedLatency, report.segmentedLatency);
+        assert.equal(nestedWrap.retryCount, 1);
+
+        // A take log captured WITHOUT timeline instrumentation must fail with a clear message
+        // instead of printing an empty report that could be mistaken for valid measurements.
+        const barePath = join(dir, 'take-log-without-timeline.json');
+        writeFileSync(barePath, `${JSON.stringify({ version: 1, takeId: 'take-bare', state: 'ended', bar: 16, bpm: 120 }, null, 2)}\n`);
+        const bareRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', barePath]);
+        assert.notEqual(bareRun.code, 0);
+        assert.match(bareRun.stderr, /no timeline events found in the log/);
+        assert.match(bareRun.stderr, /A take log captured without timeline instrumentation has nothing to measure/);
+
         // Missing observation hop: cmd_applied marked missingObservation -> null delta, never 0.
         const gapTimeline = new PerformanceTimeline({ now: () => 0, meter: '4/4', bpm: 120 });
         gapTimeline.record('cmd_received', { atMs: 100, requestId: 'req-gap', bar: 4, beat: 1 });

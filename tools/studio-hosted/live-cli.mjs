@@ -270,10 +270,22 @@ function timelineDiff(from, to) {
     return timelineRound(to.atMs - from.atMs, 2);
 }
 
-function timelineSource(log) {
-    if (log && typeof log.timeline === 'object' && Array.isArray(log.timeline.events)) return log.timeline;
-    if (log && typeof log.performanceTimeline === 'object' && Array.isArray(log.performanceTimeline.events)) return log.performanceTimeline;
-    if (log && typeof log.performance === 'object' && Array.isArray(log.performance.events)) return log.performance;
+function timelineSource(log, depth = 0) {
+    if (!log || typeof log !== 'object' || depth > 4) return log;
+    // Generic form: { events: [{ kind, atMs }] } (optionally with { requests }).
+    if (Array.isArray(log.events)) return log;
+    for (const key of ['timeline', 'performanceTimeline', 'performance']) {
+        const candidate = log[key];
+        if (candidate && typeof candidate === 'object' && Array.isArray(candidate.events)) return candidate;
+    }
+    // A take archive or handoff file may wrap the take log: { snapshot }, { log }, { takeLog },
+    // { take }, { start } or { archive }. Follow those containers to find the timeline.
+    for (const key of ['log', 'snapshot', 'takeLog', 'take', 'start', 'archive']) {
+        const nested = log[key];
+        if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue;
+        const found = timelineSource(nested, depth + 1);
+        if (found && Array.isArray(found.events)) return found;
+    }
     return log;
 }
 
@@ -292,8 +304,16 @@ function computeTimelineReport(log) {
             atMs: timelineAtMs(event),
         });
     };
+    const requestList = Array.isArray(source?.requests) ? source.requests : Array.isArray(log?.requests) ? log.requests : [];
+    if (!Array.isArray(source?.events) && !Array.isArray(source?.requests)) {
+        throw new Error(
+            'timeline: no timeline events found in the log. Pass PerformanceTimeline.toJSON() ({ events, intents }), ' +
+                'a take-log wrapper ({ takeId, timeline } or { snapshot: { timeline } }), or { events: [{ kind, atMs }] }. ' +
+                'A take log captured without timeline instrumentation has nothing to measure.',
+        );
+    }
     for (const event of Array.isArray(source?.events) ? source.events : []) push(event);
-    for (const request of Array.isArray(log?.requests) ? log.requests : []) {
+    for (const request of requestList) {
         for (const event of Array.isArray(request?.events) ? request.events : []) push(event, request?.requestId ?? null);
     }
     rawEvents.sort((a, b) => (a.atMs ?? Number.POSITIVE_INFINITY) - (b.atMs ?? Number.POSITIVE_INFINITY) || a.index - b.index);
@@ -313,7 +333,7 @@ function computeTimelineReport(log) {
     }
     // A per-request explicit modelThinkMs is still evidence; use it only if model start/end are missing.
     const explicitModelThink = new Map();
-    for (const request of Array.isArray(log?.requests) ? log.requests : []) {
+    for (const request of requestList) {
         if (request && typeof request.modelThinkMs === 'number' && Number.isFinite(request.modelThinkMs)) {
             explicitModelThink.set(String(request.requestId ?? '__timeline__'), request.modelThinkMs);
         }

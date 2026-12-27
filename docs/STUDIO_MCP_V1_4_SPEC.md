@@ -337,8 +337,13 @@ aliases are documented at the top of `computeTimelineReport` in `live-cli.mjs`.
 Timeline input formats: the real **`PerformanceTimeline.toJSON()`** shape
 (`{ events: [{ milestone, atMs, bar, beat, meter, bpm, requestId, deltaMs, deltaBars, missingObservation }], intents: PerformerIntentNote[] }`,
 from `src/lib/studio/performanceTimeline.ts`) is read directly, as is a take-log wrapper
-`{ takeId, timeline: … }` and the generic `{ events: [{ kind, atMs }] }` / `{ requests: [{ requestId, events }] }`
-forms. For real milestones: `cmd_received` → receipt, `cmd_applied` → audible-change proxy,
+`{ takeId, timeline: … }` — also when nested in an archive/export container such as
+`{ snapshot: { timeline } }`, `{ log: … }`, `{ takeLog: … }` or `{ start: { timeline } }` — and the
+generic `{ events: [{ kind, atMs }] }` / `{ requests: [{ requestId, events }] }` forms. A file with
+no timeline/events at all (for example a take log captured before CH0.03 instrumentation) is
+refused with `timeline: no timeline events found in the log…` instead of printing an empty report
+that could be mistaken for measurements; an explicitly empty `events: []` still reports everything
+as missing. For real milestones: `cmd_received` → receipt, `cmd_applied` → audible-change proxy,
 `audible_verified` → verification; `control_disconnected` → `control_restored` gives recovery time;
 a repeated `cmd_received` for one request counts as a retry (same rule as `PerformanceTimeline.summary()`);
 `intents` are reported as performer notes (`executed`/`postponed`/`abandoned`, rejected count);

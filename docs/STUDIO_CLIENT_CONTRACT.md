@@ -216,8 +216,11 @@ to `code|mixer|deck|stem|transition|bundle`; `leadTimeMs` is computed from the m
   has no model-thinking or audible-verification timestamps.
   - Accepted inputs: the real `PerformanceTimeline.toJSON()` object
     (`{ events: [{ milestone, atMs, bar, beat, meter, bpm, requestId, missingObservation }], intents }`),
-    a take-log wrapper `{ takeId, timeline }`, or the generic `{ events: [{ kind, atMs }] }` /
-    `{ requests }` fixture forms. Real milestones map as: `cmd_received` → receipt,
+    a take-log wrapper `{ takeId, timeline }` (also nested in `{ snapshot }`, `{ log }`, `{ takeLog }`,
+    `{ take }`, `{ start }` or `{ archive }`), or the generic `{ events: [{ kind, atMs }] }` /
+    `{ requests }` fixture forms. A log with no timeline/events at all is refused with
+    `timeline: no timeline events found in the log…`; `events: []` explicitly reports everything as
+    missing. Real milestones map as: `cmd_received` → receipt,
     `cmd_applied` → audible change, `audible_verified` → verification,
     `control_disconnected` → `control_restored` → recovery. A repeated `cmd_received` for one
     request is one retry; `intents` report performer `executed`/`postponed`/`abandoned` notes;
