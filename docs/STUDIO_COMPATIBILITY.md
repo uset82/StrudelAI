@@ -1,5 +1,11 @@
 # Compatibilidad del Studio (Aether Sonic) — matriz por tema
 
+> **Actualización 2026-12-27 (contrato 1.4, CH2.08 / CH2.14):** el catálogo vigente es de **32 herramientas**.
+> La matriz por comando (32) y por IDE (ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex, VS Code),
+> con evidencia ejecutada, está en la sección final [«Contrato de cliente v1.4»](#contrato-de-cliente-v14-ch208--ch214--corte-2026-12-27).
+> Los conteos de 12/13 herramientas de las secciones siguientes son históricos de la integración v1.2.
+> Las apps IDE reales no se ejecutaron en esta pasada: se marcan **no probado**.
+
 Estado tras la integración v1.2 en `codex/browser-audio-pipeline` (servidor A1–A4 `c5522a9`,
 `967bd53`, `4de9146`, `ef37da0`, `f76d97a` merge `91d9807`; clientes D4–D9; estudio y navegador
 C1–C12 hasta `34923b9` merge `941106f`, aceptación Chromium C3 `39f57f6` y aceptación Chromium
@@ -78,3 +84,89 @@ alcanzable en el entorno actual. Fuentes citadas:
 2. Validación con Neon real en la nube y límite por cliente entre invocaciones serverless (handoff §«Postgres…»).
 3. Prueba física de auriculares con dos dispositivos reales y firma de escucha humana (handoff §«Comprobar los auriculares reales»).
 4. Preview/despliegue en Netlify: ejecutar `npm run studio:hosted:preflight` (`50731f5`) contra la preview y aplicar `docs/STUDIO_SWITCHES.md`, tras cerrar `STORAGE_DECISION.md`.
+
+---
+
+## Contrato de cliente v1.4 (CH2.08 / CH2.14) — corte 2026-12-27
+
+**Base verificada:** `ee2f609` (DS-W2) + integración Gate 2 (`6e3fee9` actualiza `test_studio_hosted_mcp.ts` a 32 herramientas; `ca151a9` acepta WB-W2). Contrato `1.4` (`CLIENT_CONTRACT_VERSION`; ver `docs/STUDIO_CLIENT_CONTRACT.md`). Esta sección es la referencia vigente del contrato; las secciones anteriores describen la integración v1.2 y sus conteos de 12/13 herramientas son históricos.
+
+Regla de esta sección: **verificado** = ejecutado en este checkout con el comando citado; **no probado** = sin ejecución citada; *no probado nunca se presenta como soportado*. Las aplicaciones IDE reales (ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex, VS Code) **no se ejecutaron** en esta pasada: lo verificado son las tres rutas de cliente compartidas (HTTP MCP real, stdio `mcp-server.mjs`, CLI `live-cli.mjs`) y las recetas de configuración.
+
+### A. Matriz por comando del contrato (32 herramientas)
+
+Evidencia abreviada:
+
+- **w2** = `npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts` → **21/21** (W2: 13 tests; incluye las 7 herramientas v1.4 por HTTP MCP, stdio y CLI, y el contrato CH2.08 contra los esquemas zod).
+- **mcp** = `npx tsx --test --test-force-exit test_studio_hosted_mcp.ts` → **7/7** (catálogo de 32 herramientas, emparejamiento, revocación, MCP sobre File y PGlite).
+- **v12** = `npx tsx --test --test-force-exit test_studio_hosted_v12.ts` → **14/14**.
+- **node** = `node --test "tools/studio-hosted/tests/*.test.mjs"` → **104 tests: 99 pass, 5 skipped (live URL), 0 fail** (incluye `mcp-server` 16/16, `examples`, `ide-examples`, `v14-examples`, `contract`, `parity`).
+
+| # | Comando | Scope | Estado | Evidencia ejecutada |
+|---:|---|---|---|---|
+| 1 | `hosted_pair_redeem` | ninguno | **verificado** | w2 (paridad y herramientas), mcp |
+| 2 | `hosted_project_read` | `read` | **verificado** | mcp |
+| 3 | `hosted_bass_read` | `read` | **verificado** | mcp |
+| 4 | `hosted_draft_propose` | `draft` | **verificado** | mcp |
+| 5 | `hosted_request_status` | `read`/`draft` | **verificado** | mcp |
+| 6 | `hosted_transport` | `perform` | **verificado** | mcp |
+| 7 | `hosted_command_status` | `perform` | **verificado** | mcp, w2 (recepción v1.4) |
+| 8 | `hosted_lane_propose` | `draft` | **verificado** | mcp |
+| 9 | `hosted_dj_read` | `read` | **verificado** | mcp |
+| 10 | `hosted_dj_propose_set` | `draft` | **verificado** | mcp |
+| 11 | `hosted_dj_perform` | `perform` | **verificado** | mcp |
+| 12 | `hosted_multi_draft_propose` | `draft` | **verificado** | mcp, v12 |
+| 13 | `hosted_range_draft_propose` | `draft` | **verificado** | mcp, v12 |
+| 14 | `hosted_pair_request` | ninguno | **verificado** | mcp |
+| 15 | `hosted_take_status` | `read` | **verificado** | mcp; w2 (base de HUD) |
+| 16 | `hosted_setlist_propose` | `draft` | **verificado** | mcp |
+| 17 | `hosted_cue_arm` | `perform` | **verificado** | mcp |
+| 18 | `hosted_take_wait` | `read` | **verificado** | mcp |
+| 19 | `hosted_slot_fill` | `perform` | **verificado** | mcp |
+| 20 | `hosted_perform` | `control` | **verificado** | mcp; w2 (entrega de `perform.v14`) |
+| 21 | `hosted_take_control` | `control` | **no probado** (comportamiento directo) | solo membresía en el catálogo de 32 (mcp/w2); su comportamiento no se re-ejecutó en esta pasada |
+| 22 | `hosted_sound_search` | ninguno | **verificado** | mcp |
+| 23 | `hosted_style_guide` | ninguno | **verificado** | mcp |
+| 24 | `hosted_rehearse` | `read` | **verificado** | mcp |
+| 25 | `hosted_help` | ninguno | **verificado** | mcp, w1, w2 (catálogo de 32 y entradas `since: "1.4"`) |
+| 26 | `hosted_studio_hud` | `read` | **verificado** | w1 (10+), w2 (13); HTTP MCP real, stdio y CLI |
+| 27 | `hosted_crate_browse` | `read` | **verificado** | w2 (12+): grant activo/revocado/caducado/no compartido, sin rutas locales |
+| 28 | `hosted_cue_preview` | `read` | **verificado** | w2 (10+): descriptor aislado determinista, nunca toca el máster |
+| 29 | `hosted_deck_perform` | `control` | **verificado** | w2 (21+): eq/transición/stem/stop/play, `nextSafeBar`, replay, conflicto, scope |
+| 30 | `hosted_bundle_schedule` | `control` | **verificado** | w2 (16+): atómico (inválido → nada guardado), un solo comando, replay/conflicto |
+| 31 | `hosted_cue_replace` | `perform` | **verificado** | w2 (11+): corte de 50 ms a ambos lados, `cue_locked` intacto, `cue_not_found`, replay |
+| 32 | `hosted_cue_cancel` | `perform` | **verificado** | w2 (10+): corte de 50 ms, comando `cue` cancel, replay tras desaparecer de `nextCues` |
+
+### B. Matriz por IDE / cliente (6 nombres + VS Code)
+
+Todas las filas comparten el mismo transporte verificado (`mcp-server.mjs` en modo proxy MCP y `live-cli.mjs`); la columna **App real** es **no probado** en las seis. Los ficheros de configuración están en `tools/studio-hosted/examples/` y se validan en `v14-examples.test.mjs` / `ide-examples.test.mjs`.
+
+| Cliente | Receta de configuración | Descubrimiento (`tools/list` 32) | stdio `mcp-server.mjs` | CLI `live-cli.mjs` | HTTP MCP `/api/studio/v1/mcp` | 7 herramientas v1.4 | App IDE real |
+|---|---|---|---|---|---|---|---|
+| **ZCode** | `examples/mcp-host-configs.md` (host MCP genérico) | **verificado** (transporte compartido) | **verificado** (transporte compartido) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+| **WorkBuddy** | `examples/mcp-host-configs.md` (host MCP genérico) | **verificado** (transporte compartido) | **verificado** (transporte compartido) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+| **DeepSeek** | `examples/mcp-host-configs.md` (host MCP genérico) | **verificado** (transporte compartido) | **verificado** (transporte compartido) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** (la app DeepSeek Harness no se usó como host MCP en la prueba) |
+| **Cursor** | `examples/cursor-mcp.json` (ejecutado por `ide-examples.test.mjs` contra el servidor simulado) | **verificado** (transporte compartido) | **verificado** (receta + paridad) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+| **Claude Code** | `examples/claude-code-mcp.json` (`.mcp.json`; validado estáticamente por `v14-examples.test.mjs`) | **verificado** (transporte compartido) | **verificado** (transporte compartido) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+| **Codex** | `examples/codex-mcp.toml` (`~/.codex/config.toml`; validado estáticamente por `v14-examples.test.mjs`) | **verificado** (transporte compartido) | **verificado** (transporte compartido) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+| **VS Code (Copilot MCP)** | `examples/vscode-mcp.json` (ejecutado por `ide-examples.test.mjs`) | **verificado** (transporte compartido) | **verificado** (receta + paridad) | **verificado** (paridad w2) | **verificado** (ruta real en w2) | **verificado** (w2) | **no probado** |
+
+«Transporte compartido» = el mismo código de `mcp-server.mjs` + `/mcp` alojado que la prueba de paridad ejecuta por HTTP MCP, stdio y `live-cli.mjs`. No implica que la UI, el parser de configuración ni el bucle de modelo de cada IDE se hayan probado aquí.
+
+### C. Comandos de evidencia (reproducibles)
+
+```powershell
+npx tsx --test --test-force-exit test_dj4_deepseek_w1.ts test_dj4_deepseek_w2.ts   # 21/21
+npx tsx --test --test-force-exit test_studio_hosted_mcp.ts                        # 7/7 (32 herramientas)
+npx tsx --test --test-force-exit test_studio_hosted_v12.ts                        # 14/14
+node --test "tools/studio-hosted/tests/*.test.mjs"                                # 104: 99 pass, 5 skipped, 0 fail
+npx tsc --noEmit                                                                  # 0 errores
+```
+
+### D. No probado / límites de esta matriz
+
+- Apps IDE reales de ZCode, WorkBuddy, DeepSeek, Cursor, Claude Code, Codex o VS Code: **no ejecutadas**. Untested no es soportado.
+- `hosted_take_control` (herramienta MCP): solo membresía en catálogo; comportamiento directo no re-ejecutado.
+- Ejecución real de navegador de las tareas de championship (requiere servidor Studio vivo y dispositivo de audio): no ejecutada; la lógica está cubierta por pruebas unitarias/integración.
+- Motores reales Demucs/generativos y bucles de modelo de cada IDE: no ejecutados.
+- La latencia (`SegmentedLatencyBreakdown`) se calcula con `live-cli timeline` desde un take log; no va embebida en los recibos de herramienta.
