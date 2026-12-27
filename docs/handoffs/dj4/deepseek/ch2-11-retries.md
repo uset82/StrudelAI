@@ -1,6 +1,6 @@
 # DeepSeek CH2.11 groundwork — client idempotency and retries
 
-**Status:** evidence strengthened as groundwork; **CH2.11 not formally claimed as delivered** (no CH2.11 assignment message was received). The idempotent server behaviour was already delivered in DS-W2 (`ee2f609`); this adds an explicit lost-reply / slow-model / interrupted-call test.
+**Status:** delivered under **DS-CH2** (Wave-2 bundle CH0.04, CH2.10, CH2.11, CH2.13; delivery msg_1798397935881_142bdbb9 @ `b8fde3a`) and **review accepted** by Antigravity on 2026-12-27 (not integrated yet). Commit `abfeba1`. The idempotent server behaviour was already delivered in DS-W2 (`ee2f609`); this adds an explicit lost-reply / slow-model / interrupted-call test.
 
 ## Test added
 

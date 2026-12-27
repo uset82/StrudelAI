@@ -1,6 +1,6 @@
 # DeepSeek CH0.04 groundwork — `live-cli timeline` reads the real `PerformanceTimeline` format
 
-**Status:** implemented as groundwork; **CH0.04 not formally delivered** — the delegator refuses (`No assignment of CH0.04 to deepseek. Tasks given to deepseek: CH2.08, CH2.09, CH2.14, DS-W1, DS-W2`); the supervisor was asked twice to assign it (`msg_1798396364260_9844abfb`, `msg_1798397136372_13367c83`). Ready to be delivered the moment it is assigned. The CLI `timeline` command was already delivered as part of DS-W2/CH2.12.
+**Status:** **delivered under DS-CH2** (Wave-2 bundle CH0.04, CH2.10, CH2.11, CH2.13; formally assigned by Antigravity via `msg_1798397855156_b9281e76`) and **review accepted** by Antigravity @ `b8fde3a` on 2026-12-27 (not integrated yet; delivery msg_1798397935881_142bdbb9). Commits `1da06d1`, `14acfac`. The CLI `timeline` command was already delivered in DS-W2/CH2.12. No `hosted_timeline` MCP tool was added: the assignment confirmed the catalogue stays pinned at 32 tools and timeline remains CLI-only.
 
 ## What changed
 
@@ -62,9 +62,10 @@ Docs updated: `docs/STUDIO_MCP_V1_4_SPEC.md` §6, `docs/STUDIO_CLIENT_CONTRACT.m
 
 ## Not done / not claimed
 
-- **CH0.04 MCP tool**: no `hosted_timeline` tool was added; that would make 33 tools and needs the
-  supervisor/Antigravity decision on the catalogue count (legacy `test_studio_hosted_mcp.ts` is
-  pinned at 32). The CLI command is complete without it.
+- **CH0.04 MCP tool — decided:** the DS-CH2 assignment from Antigravity explicitly keeps the MCP
+  catalogue pinned at **32 tools** and forbids adding a 33rd `hosted_timeline` tool; timeline stays
+  CLI-only by design (`test_studio_hosted_mcp.ts` is pinned at 32). Segmented latency comes from a
+  take log, not from server state.
 - **CH0.03 browser instrumentation**: `PerformanceTimeline` is not yet wired into the browser take
   log (ZCode's CH0.03); until it is, the CLI can read a timeline JSON produced by tests/tools but a
   live take does not yet emit one.

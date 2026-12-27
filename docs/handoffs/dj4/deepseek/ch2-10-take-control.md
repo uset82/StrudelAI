@@ -2,7 +2,8 @@
 
 **Status:** delivered for review (Wave 2, DeepSeek lane; follows accepted DS-W2 `ee2f609` and the CH2.08/09/14 acceptance at `0bcbaf5`).
 **Delivery:** formally assigned as **DS-CH2** by Antigravity (`msg_1798397855156_b9281e76`) covering CH0.04, CH2.10, CH2.11 and CH2.13; delivered at the tested HEAD (includes `3fdd74d` + `14acfac` timeline wrapper/error hardening).
-**Caveat up front:** `timeline` has **CLI tests only** (tests 13/14); no `hosted_timeline` MCP tool was added, because the accepted catalogue is pinned at **32 tools** by `test_studio_hosted_mcp.ts` and the segmented latency needs take-log data the server does not hold. That MCP/stdio test for timeline is the one item of CH2.10's "each has a CLI test and an MCP test" not present; the supervisor was asked (`msg_1798396364260_9844abfb`) and had not answered at delivery time.
+**Review:** **DS-CH2 accepted** by Antigravity @ `b8fde3a` (2026-12-27T19:00:44Z, not integrated yet; delivery msg_1798397935881_142bdbb9).
+**Caveat up front:** `timeline` has **CLI tests only** (tests 13/14); no `hosted_timeline` MCP tool was added, because the accepted catalogue is pinned at **32 tools** by `test_studio_hosted_mcp.ts` and the segmented latency needs take-log data the server does not hold. Antigravity's DS-CH2 assignment (`msg_1798397855156_b9281e76`) explicitly resolved this: keep the catalogue pinned at 32 tools, do **not** add a 33rd `hosted_timeline` tool — timeline stays CLI-only as documented. So the missing MCP/stdio test for timeline is by design, not an open gap.
 
 ## What CH2.10 asks for, and where each surface is proven
 
@@ -17,7 +18,7 @@ The plan line: *"CLI + MCP stdio expose the state view (CH2.01), lead time (CH2.
 | Cue cancel | `hosted_cue_cancel` / `cue-cancel` | w2 test 8, test 13 | test 13 | test 13 (`cue-cancel` alias) |
 | Recover | `hosted_take_control go_back` / `take-control go_back` | w2 test 16 (see below) | test 13 | test 13 (`take-control go_back`) |
 | Preview | `hosted_cue_preview` / `preview` | w2 test 8 (isolated, determinism, no master track), test 13 | test 13 | test 13 (`preview` alias) |
-| Timeline | `live-cli timeline --log` | **none — no MCP tool** (see caveat) | **none** | w2 tests 13 and 14 |
+| Timeline | `live-cli timeline --log` | **none — no MCP tool by design** (catalogue stays 32 per DS-CH2) | **none** | w2 tests 13 and 14 |
 
 `docs/STUDIO_COMPATIBILITY.md` §A/§D records the same mapping for every command.
 
@@ -55,6 +56,6 @@ npx tsc --noEmit                                                                
 
 ## Residual limits
 
-- **Timeline MCP/stdio test missing** (no tool; see caveat). Timeline CLI covers real `PerformanceTimeline.toJSON()` logs (test 14) and generic fixtures (test 13); CH0.03 browser instrumentation is still not wired into live take logs, so real-format logs are built by tests/tools for now.
+- **Timeline MCP/stdio test absent by design** (catalogue stays at 32 per the DS-CH2 assignment; timeline is CLI-only). Timeline CLI covers real `PerformanceTimeline.toJSON()` logs (test 14) and generic fixtures (test 13); CH0.03 browser instrumentation is still not wired into live take logs, so real-format logs are built by tests/tools for now.
 - Real browser Performer UI, real IDE apps, real championship browser runs and real Demucs/generative engines were not executed.
 - CH2.01–CH2.07 are ZCode's tasks in the plan; the surfaces above are exercised through DS-W2's `hosted_studio_hud`/`hosted_bundle_schedule`/`hosted_cue_*` and the real hosted route. If ZCode's server work changes tool names or adds a dedicated recover tool, this table must be refreshed.

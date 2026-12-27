@@ -1,6 +1,6 @@
 # DeepSeek CH2 handoff — client contract, parity, examples and compatibility docs (CH2.08 / CH2.09 / CH2.14, + CH2.13 support)
 
-**Status:** delivered for review (follows accepted DS-W2 `ee2f609`; integrates with Gate-2 commits `6e3fee9`, `ca151a9`).
+**Status:** CH2.08 / CH2.09 / CH2.14 **accepted** by Antigravity @ `0bcbaf5` (not integrated yet). The CH2.13 examples/matrix support and the wider Wave-2 bundle were re-reviewed and **accepted as DS-CH2** @ `b8fde3a` on 2026-12-27. Follows accepted DS-W2 `ee2f609`; integrates with Gate-2 commits `6e3fee9`, `ca151a9`.
 **Lane:** `deepseek` only.
 
 ## 1. CH2.08 — Versioned client contract
