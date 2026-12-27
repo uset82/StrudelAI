@@ -52,6 +52,8 @@
   `segmentedLatency` / retry / recovery values.
 - A bare take log (`{ version: 1, takeId, state, bar, bpm }` without timeline) exits non-zero with
   the `no timeline events found` message.
+- An explicitly empty `{ events: [], intents: [] }` log exits 0 with an empty request list and all
+  five buckets `null` / listed as missing — distinct from "no timeline at all".
 - Gap log: `cmd_applied` with `missingObservation: true` → `engineScheduleDelayMs = null`,
   `unmeasuredMs = null`, `audibleVerifyMs = 100`, text shows
   `unmeasured hops: cmd_received, cmd_applied (missing, not 0)`; never `0 ms`.

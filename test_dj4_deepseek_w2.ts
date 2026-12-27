@@ -2653,6 +2653,17 @@ test('live-cli timeline reads real PerformanceTimeline logs: ms and bar/beat bar
         assert.match(bareRun.stderr, /no timeline events found in the log/);
         assert.match(bareRun.stderr, /A take log captured without timeline instrumentation has nothing to measure/);
 
+        // An explicitly empty events array is different from "no timeline at all": it succeeds and
+        // reports every bucket as missing (null), never as a measured 0.
+        const emptyPath = join(dir, 'empty-events.json');
+        writeFileSync(emptyPath, `${JSON.stringify({ events: [], intents: [] })}\n`);
+        const emptyRun = await runNodeCli([join(REPO_ROOT, 'tools', 'studio-hosted', 'live-cli.mjs'), 'timeline', '--log', emptyPath, '--json']);
+        assert.equal(emptyRun.code, 0, emptyRun.stderr);
+        const empty = JSON.parse(emptyRun.stdout);
+        assert.equal(empty.requests.length, 0);
+        assert.deepEqual(empty.segmentedLatency, { modelThinkMs: null, ideTransportMs: null, engineScheduleDelayMs: null, audibleVerifyMs: null, unmeasuredMs: null });
+        assert.equal(empty.missingBuckets.length, 5);
+
         // Missing observation hop: cmd_applied marked missingObservation -> null delta, never 0.
         const gapTimeline = new PerformanceTimeline({ now: () => 0, meter: '4/4', bpm: 120 });
         gapTimeline.record('cmd_received', { atMs: 100, requestId: 'req-gap', bar: 4, beat: 1 });
